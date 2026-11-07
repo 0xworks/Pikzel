@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <rtm/matrix3x3f.h>
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
@@ -19,5 +20,21 @@ TEST_CASE("Float4x4 stores RTM matrices row by row", "[renderer][shadertypes]") 
    const pk::Float4x4 result = pk::ToFloat4x4(matrix);
    for (int i = 0; i < 16; ++i) {
       CHECK(result.elements[i] == static_cast<float>(i + 1));
+   }
+}
+
+
+TEST_CASE("Float3x4 stores a 3x3 matrix's rows padded to 16 bytes", "[renderer][shadertypes]") {
+   const rtm::matrix3x3f matrix{
+      rtm::vector_set(1.0f, 2.0f, 3.0f),
+      rtm::vector_set(4.0f, 5.0f, 6.0f),
+      rtm::vector_set(7.0f, 8.0f, 9.0f),
+   };
+
+   const pk::Float3x4 result = pk::ToFloat3x4(matrix);
+   for (int row = 0; row < 3; ++row) {
+      for (int column = 0; column < 3; ++column) {
+         CHECK(result.elements[row * 4 + column] == static_cast<float>(row * 3 + column + 1));
+      }
    }
 }

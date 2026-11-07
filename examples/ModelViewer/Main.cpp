@@ -1,0 +1,574 @@
+// ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
+//
+//    ModelViewer <model.gltf | model.glb> [--d3d12]
+//
+// Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
+//
+// The example shows the path from a source asset to the screen:
+//
+//  - the model is imported on the CPU into the engine's own representation (ModelData,
+//    see Asset/GltfImporter.h), which knows nothing about the GPU;
+//  - every mesh's vertices and indices go into one vertex buffer and one index buffer,
+//    each submesh being a range of them, so geometry is bound once per frame;
+//  - images become textures with full mip chains, sRGB or linear as the importer decided;
+//  - each material becomes a small constant buffer and a descriptor set, created once;
+//  - the node hierarchy is flattened into a list of draws, each with its world matrix,
+//    computed once because nothing moves;
+//  - glTF's alpha modes are honoured: opaque and cut-out (mask) surfaces are drawn first in
+//    any order, as the depth buffer sorts them, then blended surfaces back to front;
+//  - double-sided materials are drawn without culling, and mirrored nodes (negative scale)
+//    with their winding reversed.
+//
+// Shading uses only the base color, lit by one directional light. Physically based
+// shading, which would use the rest of each material, comes later.
+//
+// Sample models are not included in the repository. The Khronos glTF sample assets
+// (https://github.com/KhronosGroup/glTF-Sample-Assets) are a good source; DamagedHelmet
+// and Sponza are a useful pair, one a single detailed object and the other a scene.
+//
+// It runs on Vulkan by default. Pass --d3d12 to run on D3D12 instead (only available when
+// the engine is built with PKZL_ENABLE_D3D12).
+
+#include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Core/Log.h"
+#include "Pikzel/Platform/Window.h"
+#include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/Camera.h"
+#include "Pikzel/Renderer/Color.h"
+#include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Renderer/DescriptorSet.h"
+#include "Pikzel/Renderer/GraphicsDevice.h"
+#include "Pikzel/Renderer/Pipeline.h"
+#include "Pikzel/Renderer/Sampler.h"
+#include "Pikzel/Renderer/Shader.h"
+#include "Pikzel/Renderer/ShaderTypes.h"
+#include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Renderer/Texture.h"
+
+#include <rtm/matrix3x3f.h>
+#include <rtm/matrix3x4f.h>
+#include <rtm/matrix4x4f.h>
+#include <rtm/scalarf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <limits>
+#include <numbers>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+namespace pk = Pikzel;
+
+namespace {
+
+constexpr float s_Pi = std::numbers::pi_v<float>;
+constexpr float s_VerticalFov = s_Pi / 3.0f;
+
+// Mirrors DrawConstants in Model.slang: the push constants.
+struct DrawConstants {
+   pk::Float4x4 model;
+   pk::Float3x4 normalMatrix;
+   uint32_t isMirrored;
+};
+
+static_assert(offsetof(DrawConstants, model) == 0);
+static_assert(offsetof(DrawConstants, normalMatrix) == 64);
+static_assert(offsetof(DrawConstants, isMirrored) == 112);
+static_assert(sizeof(DrawConstants) == 116);
+
+// Mirrors FrameConstants in Model.slang.
+struct FrameConstants {
+   pk::Float4x4 viewProjection;
+   float directionToLight[3];
+   float ambient;
+};
+
+static_assert(offsetof(FrameConstants, directionToLight) == 64);
+static_assert(offsetof(FrameConstants, ambient) == 76);
+static_assert(sizeof(FrameConstants) == 80);
+
+// Mirrors MaterialConstants in Model.slang. The shader struct ends after alphaCutoff (20
+// bytes); the padding rounds this one up to whole 16-byte rows, which is how much a
+// constant buffer actually reads.
+struct MaterialConstants {
+   std::array<float, 4> baseColorFactor;
+   float alphaCutoff;
+   float padding[3];
+};
+
+static_assert(offsetof(MaterialConstants, baseColorFactor) == 0);
+static_assert(offsetof(MaterialConstants, alphaCutoff) == 16);
+static_assert(sizeof(MaterialConstants) == 32);
+
+// Positions of the descriptor sets in the pipeline layout (see CreatePipeline).
+constexpr uint32_t s_FrameSetIndex = 0;
+constexpr uint32_t s_MaterialSetIndex = 1;
+
+
+struct Options {
+   std::filesystem::path modelPath;
+   pk::GraphicsApi api = pk::GraphicsApi::Vulkan;
+};
+
+
+Options ParseOptions(const std::span<char*> arguments) {
+   Options options;
+   for (const std::string_view argument : arguments.subspan(1)) {
+      if (argument == "--d3d12") {
+         options.api = pk::GraphicsApi::D3D12;
+      } else if (argument.starts_with("--")) {
+         throw std::runtime_error(std::format("Unknown option '{}'", argument));
+      } else {
+         options.modelPath = argument;
+      }
+   }
+   if (options.modelPath.empty()) {
+      throw std::runtime_error("Usage: ModelViewer <model.gltf | model.glb> [--d3d12]");
+   }
+   return options;
+}
+
+
+// A camera that circles a target point: yaw turns it around the vertical axis, pitch tilts
+// it up and down, and distance moves it in and out.
+class OrbitCamera {
+public:
+   OrbitCamera(const rtm::vector4f& target, const float distance)
+   : m_Target(target), m_Distance(distance), m_MinDistance(distance * 1e-4f) {}
+
+   void Update(pk::Window& window) {
+      const pk::CursorPosition cursor = window.GetCursorPosition();
+      const auto deltaX = static_cast<float>(cursor.x - m_LastCursor.x);
+      const auto deltaY = static_cast<float>(cursor.y - m_LastCursor.y);
+      m_LastCursor = cursor;
+
+      if (window.IsMouseButtonDown(pk::MouseButton::Left)) {
+         constexpr float radiansPerPixel = 0.005f;
+         m_Yaw -= deltaX * radiansPerPixel;
+         // Stop short of straight up or down, where the view direction would be parallel
+         // to the up vector and the look-at matrix undefined.
+         constexpr float pitchLimit = 0.49f * s_Pi;
+         m_Pitch = std::clamp(m_Pitch + deltaY * radiansPerPixel, -pitchLimit, pitchLimit);
+      }
+
+      if (window.IsMouseButtonDown(pk::MouseButton::Right) || window.IsMouseButtonDown(pk::MouseButton::Middle)) {
+         // Move the target so that the point under the cursor follows it. At the target's
+         // distance the view is 2 * distance * tan(fov / 2) high, spread over the window's
+         // height in pixels.
+         const float windowHeight = static_cast<float>(std::max(window.GetFramebufferSize().height, 1u));
+         const float worldPerPixel = 2.0f * m_Distance * std::tan(s_VerticalFov / 2.0f) / windowHeight;
+         const auto forward = rtm::vector_normalize3(rtm::vector_sub(m_Target, GetPosition()));
+         const auto right = rtm::vector_normalize3(rtm::vector_cross3(forward, rtm::vector_set(0.0f, 1.0f, 0.0f)));
+         const auto up = rtm::vector_cross3(right, forward);
+         // Screen y grows downwards, world up is the other way.
+         m_Target = rtm::vector_add(m_Target, rtm::vector_mul(right, -deltaX * worldPerPixel));
+         m_Target = rtm::vector_add(m_Target, rtm::vector_mul(up, deltaY * worldPerPixel));
+      }
+
+      // Each notch moves a fixed fraction of the way in or out, so zooming feels the same
+      // whatever the distance.
+      const auto scroll = static_cast<float>(window.ConsumeScrollDelta());
+      m_Distance = std::max(m_Distance * std::pow(0.85f, scroll), m_MinDistance);
+   }
+
+   rtm::vector4f GetPosition() const {
+      const float cosPitch = std::cos(m_Pitch);
+      const auto offset = rtm::vector_set(cosPitch * std::sin(m_Yaw), std::sin(m_Pitch), cosPitch * std::cos(m_Yaw));
+      return rtm::vector_add(m_Target, rtm::vector_mul(offset, m_Distance));
+   }
+
+   rtm::matrix4x4f GetViewMatrix() const {
+      return pk::CreateLookAtMatrix(GetPosition(), m_Target, rtm::vector_set(0.0f, 1.0f, 0.0f));
+   }
+
+private:
+   rtm::vector4f m_Target;
+   float m_Distance = 1.0f;
+   float m_MinDistance = 0.0f;
+   float m_Yaw = 0.6f;
+   float m_Pitch = 0.35f;
+   pk::CursorPosition m_LastCursor;
+};
+
+
+// A material's GPU resources, and the pipeline state it needs.
+struct GpuMaterial {
+   pk::Buffer constants;
+   pk::DescriptorSet descriptorSet;
+   bool isBlended = false;
+   bool isDoubleSided = false;
+};
+
+
+// One submesh to draw, at one place in the scene.
+struct DrawItem {
+   DrawConstants constants;
+   const pk::SubmeshData* submesh = nullptr;
+   uint32_t material = 0;
+   // Drawn with front and back faces swapped, because its transform is a mirror image.
+   bool isMirrored = false;
+   // The centre of the submesh's bounds in world space, for sorting blended draws.
+   std::array<float, 3> center = {};
+};
+
+
+// Everything to draw, and the box around it in world space.
+struct Scene {
+   std::vector<DrawItem> items;
+   pk::BoundingBox bounds;
+};
+
+
+// Which way triangles are culled. Index into the pipeline table.
+enum class Culling : uint8_t {
+   Back,
+   Front,
+   None,
+};
+
+constexpr std::size_t s_CullingCount = 3;
+
+
+pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swapChain, const pk::Shader& vertexShader, const pk::Shader& fragmentShader, const bool isBlended, const Culling culling) {
+   constexpr pk::CullMode cullModes[s_CullingCount] = {pk::CullMode::Back, pk::CullMode::Front, pk::CullMode::None};
+   return pk::Pipeline(
+      device,
+      {
+         .vertexShader = &vertexShader,
+         .fragmentShader = &fragmentShader,
+         .vertexAttributes = {
+            {.location = 0, .semanticName = "POSITION", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, position)},
+            {.location = 1, .semanticName = "NORMAL", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, normal)},
+            {.location = 2, .semanticName = "TEXCOORD", .semanticIndex = 0, .format = pk::Format::RG32Float, .offset = offsetof(pk::MeshVertex, uv)},
+         },
+         .vertexStride = sizeof(pk::MeshVertex),
+         .descriptorSets = {
+            // s_FrameSetIndex: per-frame constants, b0 in space1.
+            {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}}},
+            // s_MaterialSetIndex: material constants b0, base color texture t0 and sampler s0,
+            // in space2.
+            {.registerSpace = 2, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}, {.type = pk::DescriptorType::Texture, .baseRegister = 0}, {.type = pk::DescriptorType::Sampler, .baseRegister = 0}}},
+         },
+         .pushConstantsSize = sizeof(DrawConstants),
+         .cullMode = cullModes[static_cast<std::size_t>(culling)],
+         .blendMode = isBlended ? pk::BlendMode::Alpha : pk::BlendMode::Opaque,
+         .colorFormat = swapChain.GetFormat(),
+         .depthFormat = swapChain.GetDepthFormat(),
+         // Blended surfaces are tested against the depth buffer, so opaque surfaces hide
+         // them, but do not write to it: a blended surface must not hide what is behind it.
+         .isDepthWriteEnabled = !isBlended,
+      }
+   );
+}
+
+
+std::vector<pk::Texture> CreateTextures(pk::GraphicsDevice& device, const pk::ModelData& model) {
+   std::vector<pk::Texture> textures;
+   textures.reserve(model.images.size());
+   for (const pk::ImageData& image : model.images) {
+      const auto format = image.colorSpace == pk::ColorSpace::Srgb ? pk::Format::RGBA8Srgb : pk::Format::RGBA8Unorm;
+      textures.emplace_back(device, pk::TextureSettings{.width = image.width, .height = image.height, .format = format, .mipCount = image.mipCount}, image.texels);
+   }
+   return textures;
+}
+
+
+// Creates the GPU side of every material, plus glTF's default material (white, opaque,
+// single-sided) at the end, for submeshes that have none.
+std::vector<GpuMaterial> CreateMaterials(pk::GraphicsDevice& device, const pk::Pipeline& pipeline, const pk::ModelData& model, const std::vector<pk::Texture>& textures, const pk::Texture& whiteTexture, const pk::Sampler& sampler) {
+   std::vector<pk::MaterialData> materials = model.materials;
+   materials.emplace_back().name = "default";
+
+   std::vector<GpuMaterial> gpuMaterials;
+   gpuMaterials.reserve(materials.size());
+   for (const pk::MaterialData& material : materials) {
+      // Only cut-out materials discard fragments. For the others a cutoff of 0 never does,
+      // whatever the texture's alpha.
+      const MaterialConstants constants = {
+         .baseColorFactor = material.baseColorFactor,
+         .alphaCutoff = material.alphaMode == pk::AlphaMode::Mask ? material.alphaCutoff : 0.0f,
+         .padding = {},
+      };
+
+      GpuMaterial& gpuMaterial = gpuMaterials.emplace_back(GpuMaterial{
+         .constants = pk::Buffer(device, pk::BufferUsage::Constant, std::as_bytes(std::span(&constants, 1))),
+         .descriptorSet = pk::DescriptorSet(device, pipeline, s_MaterialSetIndex),
+         .isBlended = material.alphaMode == pk::AlphaMode::Blend,
+         .isDoubleSided = material.isDoubleSided,
+      });
+      gpuMaterial.descriptorSet.SetConstantBuffer(0, gpuMaterial.constants);
+      gpuMaterial.descriptorSet.SetTexture(1, material.baseColorImage ? textures[*material.baseColorImage] : whiteTexture);
+      gpuMaterial.descriptorSet.SetSampler(2, sampler);
+   }
+   return gpuMaterials;
+}
+
+
+// The axis-aligned box, in world space, around a box in local space. Each corner is
+// transformed, since a rotated box is no longer axis-aligned.
+pk::BoundingBox TransformBounds(const pk::BoundingBox& bounds, const rtm::matrix3x4f& world) {
+   auto worldMin = rtm::vector_set(std::numeric_limits<float>::max());
+   auto worldMax = rtm::vector_set(std::numeric_limits<float>::lowest());
+   for (int corner = 0; corner < 8; ++corner) {
+      const auto point = rtm::vector_set(
+         corner & 1 ? rtm::vector_get_x(bounds.max) : rtm::vector_get_x(bounds.min),
+         corner & 2 ? rtm::vector_get_y(bounds.max) : rtm::vector_get_y(bounds.min),
+         corner & 4 ? rtm::vector_get_z(bounds.max) : rtm::vector_get_z(bounds.min)
+      );
+      const auto worldPoint = rtm::matrix_mul_point3(point, world);
+      worldMin = rtm::vector_min(worldMin, worldPoint);
+      worldMax = rtm::vector_max(worldMax, worldPoint);
+   }
+   return {worldMin, worldMax};
+}
+
+
+// Flattens the node hierarchy into one draw per submesh instance.
+Scene BuildScene(const pk::ModelData& model) {
+   const auto defaultMaterial = static_cast<uint32_t>(model.materials.size());
+   const auto worldTransforms = pk::ComputeWorldTransforms(model);
+
+   Scene scene;
+   scene.bounds = {rtm::vector_set(std::numeric_limits<float>::max()), rtm::vector_set(std::numeric_limits<float>::lowest())};
+   for (std::size_t nodeIndex = 0; nodeIndex < model.nodes.size(); ++nodeIndex) {
+      const pk::NodeData& node = model.nodes[nodeIndex];
+      if (!node.mesh) {
+         continue;
+      }
+      const rtm::matrix3x4f& world = worldTransforms[nodeIndex];
+
+      // The determinant of the 3x3 part says how the transform changes volumes: zero means
+      // it flattens the mesh (glTF uses a zero scale to hide nodes), and negative means it
+      // mirrors it. A mirror image reverses the winding of every triangle, so front faces
+      // appear clockwise on screen and the culling must be swapped.
+      const rtm::matrix3x3f linear = rtm::matrix_set(world.x_axis, world.y_axis, world.z_axis);
+      const float determinant = rtm::scalar_cast(rtm::matrix_determinant(linear));
+      if (std::abs(determinant) < std::numeric_limits<float>::min()) {
+         continue;
+      }
+
+      // Normals must be transformed by the inverse transpose of the linear part, which
+      // equals the linear part itself only for rotations and uniform scales.
+      const rtm::matrix3x3f normalMatrix = rtm::matrix_transpose(rtm::matrix_inverse(linear));
+
+      const bool isMirrored = determinant < 0.0f;
+      const DrawConstants constants = {
+         .model = pk::ToFloat4x4(rtm::matrix_cast(world)),
+         .normalMatrix = pk::ToFloat3x4(normalMatrix),
+         .isMirrored = isMirrored ? 1u : 0u,
+      };
+
+      for (const pk::SubmeshData& submesh : model.meshes[*node.mesh].submeshes) {
+         const pk::BoundingBox bounds = TransformBounds(submesh.bounds, world);
+         scene.bounds.min = rtm::vector_min(scene.bounds.min, bounds.min);
+         scene.bounds.max = rtm::vector_max(scene.bounds.max, bounds.max);
+
+         DrawItem& item = scene.items.emplace_back(DrawItem{
+            .constants = constants,
+            .submesh = &submesh,
+            .material = submesh.material.value_or(defaultMaterial),
+            .isMirrored = isMirrored,
+         });
+         rtm::vector_store3(rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f), item.center.data());
+      }
+   }
+
+   if (scene.items.empty()) {
+      // Nothing to draw: frame a unit box around the origin.
+      scene.bounds = {rtm::vector_set(-1.0f), rtm::vector_set(1.0f)};
+   }
+   return scene;
+}
+
+
+void Run(const Options& options) {
+   const pk::ModelData model = pk::ImportGltf(options.modelPath);
+
+   pk::Window window({.title = std::format("Model Viewer - {}", options.modelPath.filename().string())});
+   pk::GraphicsDevice device({.api = options.api});
+   pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
+
+   if (model.vertices.empty()) {
+      PKZL_LOG_WARN("The model has no triangles to draw");
+   }
+
+   // All geometry in one vertex buffer and one index buffer. A buffer cannot be empty, so a
+   // model without geometry gets a placeholder (which nothing draws from).
+   const pk::MeshVertex placeholderVertex = {};
+   const uint32_t placeholderIndex = 0;
+   const auto vertexData = model.vertices.empty() ? std::as_bytes(std::span(&placeholderVertex, 1)) : std::as_bytes(std::span(model.vertices));
+   const auto indexData = model.indices.empty() ? std::as_bytes(std::span(&placeholderIndex, 1)) : std::as_bytes(std::span(model.indices));
+   const pk::Buffer vertexBuffer(device, pk::BufferUsage::Vertex, vertexData);
+   const pk::Buffer indexBuffer(device, pk::BufferUsage::Index, indexData);
+
+   const std::vector<pk::Texture> textures = CreateTextures(device, model);
+   // Bound in place of a base color texture for materials that have none, so the shader can
+   // always sample one: white leaves the base color factor unchanged.
+   constexpr std::array<std::byte, 4> white = {std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+   const pk::Texture whiteTexture(device, {.width = 1, .height = 1, .format = pk::Format::RGBA8Srgb}, white);
+   const pk::Sampler sampler(device, {.filter = pk::Filter::Linear, .addressMode = pk::AddressMode::Repeat, .maxAnisotropy = 16});
+
+   const pk::Shader vertexShader(device, "Model", "VertexMain");
+   const pk::Shader fragmentShader(device, "Model", "FragmentMain");
+
+   // One pipeline for each combination of blending and culling a draw can need. They share
+   // a layout, so descriptor sets made for one work with all of them.
+   std::vector<pk::Pipeline> pipelines;
+   for (const bool isBlended : {false, true}) {
+      for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
+         pipelines.push_back(CreatePipeline(device, swapChain, vertexShader, fragmentShader, isBlended, culling));
+      }
+   }
+   const auto getPipeline = [&](const bool isBlended, const Culling culling) -> const pk::Pipeline& {
+      return pipelines[(isBlended ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
+   };
+
+   const std::vector<GpuMaterial> materials = CreateMaterials(device, pipelines.front(), model, textures, whiteTexture, sampler);
+
+   std::vector<pk::Buffer> frameConstantBuffers;
+   std::vector<pk::DescriptorSet> frameSets;
+   for (uint32_t i = 0; i < swapChain.GetFramesInFlight(); ++i) {
+      const auto& buffer = frameConstantBuffers.emplace_back(device, pk::BufferSettings{.size = sizeof(FrameConstants), .usage = pk::BufferUsage::Constant, .isHostWritable = true});
+      frameSets.emplace_back(device, pipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, buffer);
+   }
+
+   // Split the draws by blending. Opaque draws are sorted by pipeline and material so that
+   // each is bound as few times as possible; the depth buffer takes care of visibility.
+   // Blended draws are sorted every frame, as their order depends on the camera.
+   const Scene scene = BuildScene(model);
+   std::vector<DrawItem> opaqueItems;
+   std::vector<DrawItem> blendedItems;
+   for (const DrawItem& item : scene.items) {
+      (materials[item.material].isBlended ? blendedItems : opaqueItems).push_back(item);
+   }
+   std::ranges::sort(opaqueItems, [&](const DrawItem& a, const DrawItem& b) {
+      const auto key = [&](const DrawItem& item) {
+         return std::tuple(materials[item.material].isDoubleSided, item.isMirrored, item.material);
+      };
+      return key(a) < key(b);
+   });
+
+   const auto center = rtm::vector_mul(rtm::vector_add(scene.bounds.min, scene.bounds.max), 0.5f);
+   const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(scene.bounds.max, scene.bounds.min))), 1e-3f);
+   // Far enough back for a sphere of this radius to fill the view vertically, with a margin.
+   OrbitCamera camera(center, 1.1f * radius / std::sin(s_VerticalFov / 2.0f));
+
+   // With reversed-Z and an infinite far plane, the near plane can be very close without
+   // hurting depth precision much. Scaling it with the model keeps tiny and huge models
+   // alike usable.
+   const float nearDistance = radius * 1e-3f;
+
+   FrameConstants frameConstants = {};
+   rtm::vector_store3(rtm::vector_normalize3(rtm::vector_set(0.4f, 0.8f, 0.45f)), frameConstants.directionToLight);
+   frameConstants.ambient = 0.25f;
+
+   const auto clearColor = pk::Color::FromSrgbHex(0x1A1A1F);
+
+   PKZL_LOG_INFO("{} opaque and {} blended draws. Left drag to orbit, right or middle drag to pan, scroll to zoom.", opaqueItems.size(), blendedItems.size());
+
+   while (!window.ShouldClose()) {
+      pk::Window::PollEvents();
+
+      if (window.IsMinimized()) {
+         pk::Window::WaitEvents();
+         continue;
+      }
+
+      camera.Update(window);
+
+      auto frame = swapChain.BeginFrame();
+      if (!frame) {
+         continue;
+      }
+
+      const float aspectRatio = static_cast<float>(frame->backBuffer.GetWidth()) / static_cast<float>(frame->backBuffer.GetHeight());
+      const rtm::matrix4x4f projection = pk::CreatePerspectiveMatrix(s_VerticalFov, aspectRatio, nearDistance);
+      frameConstants.viewProjection = pk::ToFloat4x4(rtm::matrix_mul(camera.GetViewMatrix(), projection));
+      frameConstantBuffers[frame->inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
+
+      // "Over" blending is order dependent: each blended surface must be drawn after
+      // everything behind it. Sorting whole submeshes by their centres is the usual
+      // approximation; it fails where blended surfaces intersect or enclose each other.
+      const auto eye = camera.GetPosition();
+      const auto distanceToEye = [&](const DrawItem& item) {
+         return static_cast<float>(rtm::vector_distance3(rtm::vector_load3(item.center.data()), eye));
+      };
+      std::ranges::sort(blendedItems, [&](const DrawItem& a, const DrawItem& b) {
+         return distanceToEye(a) > distanceToEye(b);
+      });
+
+      pk::CommandList& commandList = frame->commandList;
+      commandList.BeginRendering({
+         .colorTarget = &frame->backBuffer,
+         .clearColor = clearColor,
+         .depthTarget = &*frame->depthBuffer,
+         .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
+      });
+
+      // Binding a pipeline unbinds the descriptor sets, so they are bound again whenever the
+      // pipeline changes. The vertex and index buffers stay bound.
+      const pk::Pipeline* boundPipeline = nullptr;
+      std::optional<uint32_t> boundMaterial;
+      const auto draw = [&](const DrawItem& item) {
+         const GpuMaterial& material = materials[item.material];
+         const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
+         const pk::Pipeline& pipeline = getPipeline(material.isBlended, culling);
+         if (&pipeline != boundPipeline) {
+            commandList.BindPipeline(pipeline);
+            commandList.BindVertexBuffer(vertexBuffer);
+            commandList.BindIndexBuffer(indexBuffer, pk::IndexType::UInt32);
+            commandList.BindDescriptorSet(s_FrameSetIndex, frameSets[frame->inFlightIndex]);
+            boundPipeline = &pipeline;
+            boundMaterial.reset();
+         }
+         if (boundMaterial != item.material) {
+            commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
+            boundMaterial = item.material;
+         }
+         commandList.PushConstants(item.constants);
+         commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+      };
+
+      for (const DrawItem& item : opaqueItems) {
+         draw(item);
+      }
+      for (const DrawItem& item : blendedItems) {
+         draw(item);
+      }
+
+      commandList.EndRendering();
+      swapChain.EndFrame();
+   }
+
+   device.WaitIdle();
+}
+
+}
+
+
+int main(const int argc, char* argv[]) {
+   pk::Log::Init();
+
+   int exitCode = 0;
+   try {
+      Run(ParseOptions(std::span(argv, static_cast<std::size_t>(argc))));
+   } catch (const std::exception& e) {
+      PKZL_LOG_FATAL("{}", e.what());
+      exitCode = 1;
+   }
+
+   pk::Log::Shutdown();
+   return exitCode;
+}

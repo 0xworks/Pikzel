@@ -13,6 +13,7 @@
 #include <cassert>
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 namespace Pikzel {
 
@@ -48,6 +49,13 @@ Window::Window(const WindowSettings& settings) {
       }
       throw std::runtime_error(std::format("Failed to create window '{}'", settings.title));
    }
+
+   // GLFW callbacks receive the GLFW window; the user pointer leads back to this object.
+   // Window cannot be moved, so the pointer stays valid for the GLFW window's lifetime.
+   glfwSetWindowUserPointer(m_Window, this);
+   glfwSetScrollCallback(m_Window, [](GLFWwindow* glfwWindow, double /*xOffset*/, const double yOffset) {
+      static_cast<Window*>(glfwGetWindowUserPointer(glfwWindow))->m_ScrollDelta += yOffset;
+   });
 
    ++s_WindowCount;
    PKZL_CORE_LOG_DEBUG("Created window '{}' ({}x{})", settings.title, settings.width, settings.height);
@@ -104,6 +112,35 @@ NativeWindowHandle Window::GetNativeHandle() const {
 #else
    #error "Window::GetNativeHandle() is not implemented for this platform"
 #endif
+}
+
+
+bool Window::IsMouseButtonDown(const MouseButton button) const {
+   int glfwButton = GLFW_MOUSE_BUTTON_LEFT;
+   switch (button) {
+      case MouseButton::Left:
+         glfwButton = GLFW_MOUSE_BUTTON_LEFT;
+         break;
+      case MouseButton::Right:
+         glfwButton = GLFW_MOUSE_BUTTON_RIGHT;
+         break;
+      case MouseButton::Middle:
+         glfwButton = GLFW_MOUSE_BUTTON_MIDDLE;
+         break;
+   }
+   return glfwGetMouseButton(m_Window, glfwButton) == GLFW_PRESS;
+}
+
+
+CursorPosition Window::GetCursorPosition() const {
+   CursorPosition position;
+   glfwGetCursorPos(m_Window, &position.x, &position.y);
+   return position;
+}
+
+
+double Window::ConsumeScrollDelta() {
+   return std::exchange(m_ScrollDelta, 0.0);
 }
 
 }

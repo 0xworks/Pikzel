@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Pikzel {
+
+// How an image's color values are encoded.
+//
+// Color images (base color, emissive) are authored in sRGB: their stored values are
+// perceptually spaced, not proportional to light. Data images (normal maps, roughness,
+// occlusion) store values that are used directly in shading maths, so they are linear.
+// glTF does not label images either way; the importer decides from what each image is used
+// for (see GltfImporter.h). The distinction matters twice: when mip levels are generated
+// (averaging must happen on linear values), and when the GPU texture format is chosen
+// (*Srgb formats decode sRGB to linear as shaders sample them).
+enum class ColorSpace : uint8_t {
+   Linear,
+   Srgb,
+};
+
+// A decoded image held in CPU memory, ready to be uploaded to a texture.
+//
+// Texels are always 8-bit RGBA, whatever the source file contained: one format keeps the
+// importer and renderer simple, at the cost of memory for single-channel images and of
+// precision for 16-bit ones. GPU-compressed formats (BC7 and friends, through KTX) are
+// where texture storage will eventually go, and will replace this choice.
+//
+// texels holds every mip level one after another, largest first, each level tightly packed
+// rows, top row first: the layout the Texture constructor expects.
+struct ImageData {
+   std::string name;
+   uint32_t width = 0;
+   uint32_t height = 0;
+   uint32_t mipCount = 0;
+   ColorSpace colorSpace = ColorSpace::Srgb;
+   std::vector<std::byte> texels;
+};
+
+// Decodes a PNG or JPEG file held in memory into an RGBA8 image with a single mip level.
+// The format is detected from the data itself. colorSpace only labels the result: decoding
+// does not change the values. Throws std::runtime_error if the data cannot be decoded.
+ImageData DecodeImage(std::span<const std::byte> fileData, ColorSpace colorSpace);
+
+// Replaces a single-level image with a complete mip chain, down to 1x1.
+//
+// Each level is a box filter of the level above: every texel of the smaller level is the
+// average of the texels it covers in the larger one. When a dimension is odd, a smaller
+// texel covers fractional texels, which are weighted by how much of them it covers. The
+// filtering is done in floating point on linear values (sRGB images are decoded first and
+// re-encoded afterwards), and each level is built from the unrounded level above, so
+// rounding errors do not accumulate down the chain.
+//
+// Colors are averaged weighted by alpha. Fully transparent texels often contain arbitrary
+// color (commonly black), which would otherwise bleed into the visible edges of cut-out
+// textures such as foliage as they are minified.
+void GenerateMipChain(ImageData& image);
+
+}

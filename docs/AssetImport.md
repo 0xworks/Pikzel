@@ -1,0 +1,130 @@
+# Asset Import
+
+This document describes how source models get into the engine: the glTF importer, the model representation it produces, and how images are prepared for the GPU. `ModelViewer` is the example that uses all of it.
+
+## Pieces
+
+| Type / function | Header | Responsibility |
+|---|---|---|
+| `ImportGltf` | `Asset/GltfImporter.h` | Reads a `.gltf` or `.glb` file into a `ModelData`. |
+| `ModelData`, `MeshData`, `SubmeshData`, `MeshVertex`, `MaterialData`, `NodeData` | `Asset/ModelData.h` | The engine's in-memory model: geometry, materials, images and node hierarchy. |
+| `ComputeWorldTransforms` | `Asset/ModelData.h` | Each node's transform into model space, from the hierarchy. |
+| `ImageData`, `ColorSpace` | `Asset/Image.h` | A decoded RGBA8 image with its mip chain. |
+| `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG decoding, and mip generation in the image's color space. |
+
+## Three representations, kept apart
+
+A model passes through three forms:
+
+1. **The source file** (glTF). Whatever the authoring tool wrote: JSON or binary, external or embedded buffers, many possible component types, PNG or JPEG images, node transforms as matrices or as components.
+2. **`ModelData`.** The engine's own description of a model, defined by the engine rather than by any file format. Every mesh is an indexed triangle list with one fixed vertex layout, every image is RGBA8 with a full mip chain, and every node transform is rotation, translation and scale.
+3. **GPU resources.** Buffers, textures and descriptor sets, created from `ModelData` by whoever draws it.
+
+The importer turns (1) into (2) and needs no GPU, so it runs in tests and could run in a command-line tool. The renderer never sees glTF, and fastgltf and stb_image are linked to the engine `PRIVATE`, so no engine header exposes them.
+
+For now, programs import source files directly when they start, which is simple and fine for examples. A full asset pipeline will move this work into an offline **asset compiler**: it will import once, do the expensive processing (decoding, mip generation, texture compression, mesh optimisation), and save the result in a form that loads without parsing. `ModelData` is shaped so that it can become that saved form, or the input to it, without the importer or the renderer having to change.
+
+## The glTF importer
+
+[fastgltf](https://github.com/spnda/fastgltf) does the parsing: JSON (with simdjson), GLB containers, loading external buffers and images, decoding base64 data URIs, and reading accessor data in any component type glTF allows (including normalised integers from `KHR_mesh_quantization`). The importer converts the result into `ModelData`.
+
+### Geometry
+
+All of a model's vertices and indices go into two shared arrays, `ModelData::vertices` and `ModelData::indices`. Each glTF *primitive* becomes a `SubmeshData`: a range of indices, the first vertex those indices count from (`baseVertex`), a material and bounds. A renderer can then use a single vertex buffer and a single index buffer for the whole model and bind them once, drawing each submesh with `DrawIndexed(indexCount, 1, firstIndex, baseVertex)`. Indices stay relative to their own submesh, so they do not depend on where the submesh landed in the shared arrays.
+
+Each primitive is normalised on the way in:
+
+- **Indices.** Non-indexed primitives get indices generated (by fastgltf). Indices are always 32-bit, so one index buffer type serves every model. Each index is checked against the vertex count.
+- **Topology.** Triangle strips and fans are converted to triangle lists. Every other strip triangle has its first two vertices swapped, so all triangles keep the same winding. Point and line primitives are skipped.
+- **Normals.** glTF requires flat shading when a primitive has no normals. Flat normals cannot be shared between triangles, so the primitive is "unwelded": each triangle gets three vertices of its own, all carrying the face normal.
+- **Attributes.** Only position, normal and the first texture coordinate set are kept (`MeshVertex`, 32 bytes). Tangents, more texture coordinate sets, vertex colors and skinning data will be added when the renderer and animation system need them.
+- **Bounds.** Computed from the vertices, rather than trusted from the accessor's optional `min`/`max`.
+
+### Materials
+
+glTF materials are metallic-roughness PBR materials, and `MaterialData` keeps all of their core properties: base color, metallic and roughness factors and textures, normal, occlusion and emissive textures, alpha mode and cutoff, and double-sidedness. The renderer only uses some of these so far, but importing the rest now means physically based shading can be added without revisiting the importer.
+
+A material refers to images directly. glTF puts a *texture* object in between, pairing an image with a sampler. Every texture is currently sampled the same way (repeating, trilinear, anisotropic), which is also glTF's default, so the indirection is dropped.
+
+### Nodes and scenes
+
+Nodes keep their hierarchy (parent and children) and their local transform as RTM's `vqvf`: a rotation quaternion, a translation and a scale. glTF allows a node to give a matrix instead; the importer asks fastgltf to decompose these, so every node has the same form. That is the form animation needs, since animation channels drive translation, rotation and scale separately.
+
+The default scene (or the first scene, if none is marked default) decides which nodes are roots. `ComputeWorldTransforms()` walks down from the roots, combining each node's local transform with its parent's world transform. It uses an explicit stack rather than recursion, so a deep hierarchy cannot overflow the call stack.
+
+### What is not supported
+
+Unsupported glTF content is either an error or skipped with a warning, never silently dropped:
+
+- A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are ignored, as the glTF specification allows.
+- Content the importer understands but does not import yet (animations, skins, morph targets, cameras, lights, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
+
+## Images
+
+### Decoding
+
+glTF images are PNG or JPEG files, which fastgltf hands over undecoded. [stb_image](https://github.com/nothings/stb) decodes them, always to 8-bit RGBA: one format keeps the importer and renderer simple, at the cost of memory for images with fewer channels and of precision for 16-bit PNGs. GPU block-compressed formats (BC7 and friends, stored in KTX2 files) are where texture storage is heading, and will replace this choice when the asset compiler exists. stb_image is not a hardened decoder and should only be given trusted files, which assets in an engine's own projects are.
+
+Images are independent of each other, and decoding plus mip generation dominates import time, so images are processed in parallel with `std::for_each(std::execution::par, ...)`. Image sizes vary a lot within a model, which dynamic scheduling handles well. An exception escaping a parallel algorithm terminates the program, so each image catches its own errors, and the first is rethrown once all are done.
+
+### Color space
+
+An image file does not say whether its values are colors or data; how it is used does. The importer labels each image by its first use: **sRGB** for base color and emissive images, **linear** for metallic-roughness, normal and occlusion images. The label decides two things:
+
+- the texture format: `RGBA8Srgb` makes the GPU decode texels to linear values as they are sampled, while `RGBA8Unorm` passes them through unchanged (see [Color spaces](Renderer.md#color-spaces));
+- how mip levels are averaged, described next.
+
+An image used both ways is very unusual (it would be a mistake in the asset); it is imported in the color space of its first use, with a warning.
+
+### Mip generation
+
+Each texture gets a full mip chain down to 1x1, built on the CPU at import time. Without mips, a texture drawn smaller than its full size is sampled sparsely and shimmers as the camera moves; mips also make sampling more cache friendly. The chain adds a third to the memory.
+
+Each level is a **box filter** of the level above. Three details matter for correct results:
+
+- **Linear space.** sRGB values are not proportional to light, so averaging them directly darkens every mip level: the average of black and white sRGB values is 128, which displays as about 21% of white's brightness instead of 50%. sRGB texels are therefore decoded to linear floats (through a 256-entry table), averaged, and re-encoded. A unit test checks that black and white average to sRGB 188, which is linear 0.5.
+- **No accumulated rounding.** Each level is built from the unrounded floating-point level above, not from the rounded bytes, so rounding errors do not compound down the chain.
+- **Odd sizes.** Halving an odd size, say 5 to 2, leaves each smaller texel covering two and a half larger ones. Instead of dropping or double counting the leftover texel, each source texel is weighted by how much of it the destination texel covers (`ComputeTaps` in `Image.cpp`). For even sizes this is the familiar average of 2x2 texels.
+
+Colors are averaged **weighted by alpha**. Fully transparent texels in cut-out textures (leaves, fences) often have arbitrary color, commonly black, and a plain average would bleed it into the visible edge, leaving dark fringes at a distance. Weighting by alpha keeps only visible colors. Alpha itself is averaged plainly.
+
+A known limitation remains for alpha-tested (`MASK`) materials: averaging alpha lowers it at the edges of cut-outs, so in small mip levels more texels fall below the cutoff, and foliage thins out and disappears with distance. Coverage-preserving mip generation (rescaling each level's alpha to keep the same fraction above the cutoff) or alpha-to-coverage fixes this, and can be added when it becomes noticeable.
+
+## Drawing a model: ModelViewer
+
+`examples/ModelViewer` imports a model given on the command line and draws it with a camera that orbits it (left drag), pans (right or middle drag) and zooms (mouse wheel). It shows what a renderer does with `ModelData`:
+
+- One vertex buffer and one 32-bit index buffer hold all geometry.
+- Each image becomes a texture with its mip chain, in the format its color space calls for. Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
+- Each material becomes a small device-local constant buffer (base color factor, alpha cutoff) and a descriptor set, created once. A default material stands in for submeshes that have none.
+- The node hierarchy is flattened into a list of draws, each with its world matrix and normal matrix, computed once because nothing moves.
+
+Several glTF rules affect the pipeline state:
+
+- **Alpha modes.** `OPAQUE` and `MASK` materials are drawn first, in any order, since the depth buffer resolves visibility; `MASK` discards fragments below the cutoff in the shader. `BLEND` materials are drawn afterwards, sorted back to front by the distance of their bounds' centres every frame, with depth testing but no depth writes. Sorting whole submeshes is the standard approximation; it fails where transparent surfaces intersect.
+- **Double-sided materials** are drawn without culling, and the fragment shader flips the normal on back faces (`SV_IsFrontFace`) so that both sides are lit.
+- **Mirrored transforms.** A node with a negative scale has a transform with a negative determinant, which reverses the winding of every triangle. Such draws cull front faces instead of back faces, and tell the shader, so that double-sided lighting still knows which side is which.
+- **Normal matrices.** Normals are transformed by the inverse transpose of each world matrix's 3x3 part, which keeps them perpendicular to surfaces under non-uniform scale. It is passed to the shader as a `Float3x4` (three rows padded to 16 bytes each, `float3x4` in Slang), because a `float3x3` in a constant buffer is 44 bytes and lets the next member pack into the gap after its last row.
+- **Zero scale.** Nodes whose transform has a zero determinant (glTF's way of hiding something) are skipped.
+
+That is six pipelines (opaque or blended, times back, front or no culling), created up front with one shared layout.
+
+Shading is deliberately basic: base color times one directional light plus a constant ambient term. The rest of each material (metalness, roughness, normal maps, occlusion, emission) waits for physically based shading. Emissive details, such as the glowing visor display on DamagedHelmet, are therefore missing.
+
+The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Assets) are useful for checking the importer. These were used during development, on both Vulkan and D3D12:
+
+| Model | Checks |
+|---|---|
+| `DamagedHelmet` | A typical single object: GLB container, embedded JPEG/PNG images, a node rotation. |
+| `Sponza` | A scene: external `.bin` and 69 image files, 103 submeshes, cut-out foliage, mip mapping on large surfaces. |
+| `OrientationTest` | Node rotations from quaternions and from matrices. Each arrow must point at its target. |
+| `NegativeScaleTest` | Mirrored transforms and double-sided materials. Every cell must show a green tick. |
+| `AlphaBlendModeTest` | Opaque, blended and cut-out materials with several cutoffs. |
+| `MeshPrimitiveModes` | Triangle lists, strips and fans (and the warning for points and lines). |
+
+## Tests
+
+`tests/Asset/` covers what can be checked without a GPU:
+
+- `ImageTests.cpp`: mip counts and dimensions, linear-space averaging of sRGB images, fractional weighting for odd sizes, alpha-weighted color, and rejection of undecodable data.
+- `GltfImporterTests.cpp`: a small glTF file written by the test (with a separate `.bin` buffer) checks indexed and strip primitives, generated flat normals, materials, the node hierarchy and world transforms, and that quaternion and matrix rotations both turn the way glTF specifies; plus files that must fail (missing file, required unknown extension, out-of-range index).

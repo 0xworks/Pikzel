@@ -1,0 +1,285 @@
+#include "Pikzel/Asset/GltfImporter.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <rtm/matrix3x4f.h>
+#include <rtm/vector4f.h>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pk = Pikzel;
+
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr float s_Tolerance = 1e-5f;
+
+// A small glTF file covering the parts of the importer that need no images:
+//  - mesh 0: an indexed triangle with 16-bit indices and explicit normals (pointing +Y,
+//    deliberately not the face normal, to show they are read rather than generated) and
+//    material 0;
+//  - mesh 1: a non-indexed triangle strip of two triangles with no normals and no
+//    material, so indices and flat normals must be generated and the strip converted;
+//  - node 0 ("Parent") with mesh 0, translated (1, 2, 3), whose child node 1 ("Child")
+//    has mesh 1, is translated (10, 0, 0) and scaled 2;
+//  - node 2 ("Matrix"), a second root, placed with a matrix rather than separate
+//    components;
+//  - material 0: a cut-out, double-sided material with a base color factor.
+//
+// Binary buffer layout (bytes): 0 mesh 0 positions, 36 mesh 0 normals, 72 mesh 0 indices
+// (6 bytes, padded to 8), 80 mesh 1 positions.
+constexpr std::string_view s_Gltf = R"({
+   "asset": {"version": "2.0"},
+   "scene": 0,
+   "scenes": [{"nodes": [0, 2]}],
+   "nodes": [
+      {"name": "Parent", "mesh": 0, "translation": [1, 2, 3], "children": [1]},
+      {"name": "Child", "mesh": 1, "translation": [10, 0, 0], "scale": [2, 2, 2]},
+      {"name": "Matrix", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 5, 0, 1]}
+   ],
+   "meshes": [
+      {"name": "Triangle", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": 0}]},
+      {"name": "Strip", "primitives": [{"attributes": {"POSITION": 3}, "mode": 5}]}
+   ],
+   "materials": [
+      {"name": "Leaf", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.25, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.75}, "alphaMode": "MASK", "alphaCutoff": 0.3, "doubleSided": true}
+   ],
+   "accessors": [
+      {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+      {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+      {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"},
+      {"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}
+   ],
+   "bufferViews": [
+      {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+      {"buffer": 0, "byteOffset": 36, "byteLength": 36},
+      {"buffer": 0, "byteOffset": 72, "byteLength": 6},
+      {"buffer": 0, "byteOffset": 80, "byteLength": 48}
+   ],
+   "buffers": [{"uri": "Test.bin", "byteLength": 128}]
+})";
+
+
+std::vector<std::byte> BuildBuffer() {
+   const std::array<float, 9> trianglePositions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+   const std::array<float, 9> triangleNormals = {0, 1, 0, 0, 1, 0, 0, 1, 0};
+   const std::array<uint16_t, 4> triangleIndices = {0, 1, 2, 0}; // the last is padding
+   const std::array<float, 12> stripPositions = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+
+   std::vector<std::byte> buffer;
+   const auto append = [&](const auto& values) {
+      const auto bytes = std::as_bytes(std::span(values));
+      buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+   };
+   append(trianglePositions);
+   append(triangleNormals);
+   append(triangleIndices);
+   append(stripPositions);
+   return buffer;
+}
+
+
+// A directory of its own under the system temporary directory, removed afterwards.
+class TemporaryDirectory {
+public:
+   explicit TemporaryDirectory(const std::string_view name)
+   : m_Path(std::filesystem::temp_directory_path() / "PikzelTests" / name) {
+      std::filesystem::remove_all(m_Path);
+      std::filesystem::create_directories(m_Path);
+   }
+
+   ~TemporaryDirectory() {
+      std::error_code error;
+      std::filesystem::remove_all(m_Path, error);
+   }
+
+   TemporaryDirectory(const TemporaryDirectory&) = delete;
+   TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
+
+   const std::filesystem::path& GetPath() const {
+      return m_Path;
+   }
+
+private:
+   std::filesystem::path m_Path;
+};
+
+
+void WriteFile(const std::filesystem::path& path, const std::span<const std::byte> data) {
+   std::ofstream file(path, std::ios::binary);
+   file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+}
+
+
+void WriteFile(const std::filesystem::path& path, const std::string_view text) {
+   WriteFile(path, std::as_bytes(std::span(text)));
+}
+
+
+void CheckFloat3(const std::array<float, 3>& actual, const float x, const float y, const float z) {
+   CHECK_THAT(actual[0], WithinAbs(x, s_Tolerance));
+   CHECK_THAT(actual[1], WithinAbs(y, s_Tolerance));
+   CHECK_THAT(actual[2], WithinAbs(z, s_Tolerance));
+}
+
+
+void CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
+   CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
+}
+
+}
+
+
+TEST_CASE("glTF meshes, materials and nodes are imported", "[asset][gltf]") {
+   const TemporaryDirectory directory("GltfImport");
+   WriteFile(directory.GetPath() / "Test.gltf", s_Gltf);
+   WriteFile(directory.GetPath() / "Test.bin", BuildBuffer());
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Test.gltf");
+
+   REQUIRE(model.meshes.size() == 2);
+   REQUIRE(model.meshes[0].submeshes.size() == 1);
+   REQUIRE(model.meshes[1].submeshes.size() == 1);
+
+   SECTION("An indexed triangle keeps its vertices, indices and normals") {
+      const pk::SubmeshData& triangle = model.meshes[0].submeshes[0];
+      CHECK(triangle.firstIndex == 0);
+      CHECK(triangle.indexCount == 3);
+      CHECK(triangle.baseVertex == 0);
+      CHECK(triangle.vertexCount == 3);
+      CHECK(triangle.material == 0u);
+      for (uint32_t i = 0; i < 3; ++i) {
+         CHECK(model.indices[triangle.firstIndex + i] == i);
+         CheckFloat3(model.vertices[triangle.baseVertex + i].normal, 0.0f, 1.0f, 0.0f);
+      }
+      CheckVector3(triangle.bounds.min, 0.0f, 0.0f, 0.0f);
+      CheckVector3(triangle.bounds.max, 1.0f, 1.0f, 0.0f);
+   }
+
+   SECTION("A strip without normals becomes a list of flat-shaded triangles") {
+      const pk::SubmeshData& strip = model.meshes[1].submeshes[0];
+      CHECK(strip.firstIndex == 3);
+      CHECK(strip.indexCount == 6);
+      CHECK(strip.baseVertex == 3);
+      CHECK(strip.vertexCount == 6);
+      CHECK_FALSE(strip.material.has_value());
+
+      // Strip vertices 0 1 2 3 make triangles (0 1 2) and (2 1 3): the second has its first
+      // two vertices swapped so that both stay counter-clockwise.
+      const std::array<std::array<float, 3>, 6> expectedPositions = {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 1, 0}, {1, 0, 0}, {1, 1, 0}}};
+      for (uint32_t i = 0; i < 6; ++i) {
+         CHECK(model.indices[strip.firstIndex + i] == i);
+         const pk::MeshVertex& vertex = model.vertices[strip.baseVertex + i];
+         CheckFloat3(vertex.position, expectedPositions[i][0], expectedPositions[i][1], expectedPositions[i][2]);
+         // Counter-clockwise in the XY plane, seen from +Z, so the face normal is +Z.
+         CheckFloat3(vertex.normal, 0.0f, 0.0f, 1.0f);
+      }
+   }
+
+   SECTION("Materials keep their factors and alpha settings") {
+      REQUIRE(model.materials.size() == 1);
+      const pk::MaterialData& material = model.materials[0];
+      CHECK(material.name == "Leaf");
+      CHECK_THAT(material.baseColorFactor[0], WithinAbs(0.5f, s_Tolerance));
+      CHECK_THAT(material.baseColorFactor[1], WithinAbs(0.25f, s_Tolerance));
+      CHECK_THAT(material.baseColorFactor[2], WithinAbs(1.0f, s_Tolerance));
+      CHECK_THAT(material.metallicFactor, WithinAbs(0.0f, s_Tolerance));
+      CHECK_THAT(material.roughnessFactor, WithinAbs(0.75f, s_Tolerance));
+      CHECK(material.alphaMode == pk::AlphaMode::Mask);
+      CHECK_THAT(material.alphaCutoff, WithinAbs(0.3f, s_Tolerance));
+      CHECK(material.isDoubleSided);
+      CHECK_FALSE(material.baseColorImage.has_value());
+      CHECK(model.images.empty());
+   }
+
+   SECTION("Nodes form a hierarchy, and world transforms compose down it") {
+      REQUIRE(model.nodes.size() == 3);
+      CHECK(model.rootNodes == std::vector<uint32_t>{0, 2});
+      CHECK(model.nodes[0].children == std::vector<uint32_t>{1});
+      CHECK(model.nodes[1].parent == 0u);
+      CHECK_FALSE(model.nodes[0].parent.has_value());
+      CHECK(model.nodes[1].mesh == 1u);
+      CHECK_FALSE(model.nodes[2].mesh.has_value());
+
+      const auto world = pk::ComputeWorldTransforms(model);
+      REQUIRE(world.size() == 3);
+      CheckVector3(world[0].w_axis, 1.0f, 2.0f, 3.0f);
+      // The child's own scale does not move its origin, so its world position is just the
+      // two translations added.
+      CheckVector3(world[1].w_axis, 11.0f, 2.0f, 3.0f);
+      CheckVector3(world[1].x_axis, 2.0f, 0.0f, 0.0f);
+      // The matrix was split into components on import; its translation survives.
+      CheckVector3(world[2].w_axis, 0.0f, 5.0f, 0.0f);
+
+      // A point at the child's local (1, 0, 0) is scaled to 2, then moved by both
+      // translations.
+      const auto point = rtm::matrix_mul_point3(rtm::vector_set(1.0f, 0.0f, 0.0f), world[1]);
+      CheckVector3(point, 13.0f, 2.0f, 3.0f);
+   }
+}
+
+
+TEST_CASE("Node rotations turn the way glTF specifies", "[asset][gltf]") {
+   // glTF quaternions are (x, y, z, w) and rotate counter-clockwise about their axis when
+   // looking down it towards the origin (the right-hand rule). A quarter turn about +X
+   // takes +Y to +Z. Node 1 has the same rotation as a matrix, which must agree.
+   const TemporaryDirectory directory("GltfRotation");
+   WriteFile(directory.GetPath() / "Rotation.gltf", R"({
+      "asset": {"version": "2.0"},
+      "scenes": [{"nodes": [0, 1]}],
+      "nodes": [
+         {"rotation": [0.70710678, 0, 0, 0.70710678]},
+         {"matrix": [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]}
+      ]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Rotation.gltf");
+   const auto world = pk::ComputeWorldTransforms(model);
+   REQUIRE(world.size() == 2);
+   for (const rtm::matrix3x4f& transform : world) {
+      CheckVector3(rtm::matrix_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f), transform), 0.0f, 0.0f, 1.0f);
+      CheckVector3(rtm::matrix_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f), transform), 0.0f, -1.0f, 0.0f);
+   }
+}
+
+
+TEST_CASE("glTF files that cannot be imported throw", "[asset][gltf]") {
+   const TemporaryDirectory directory("GltfErrors");
+
+   SECTION("A missing file") {
+      CHECK_THROWS_AS(pk::ImportGltf(directory.GetPath() / "Missing.gltf"), std::runtime_error);
+   }
+
+   SECTION("A required extension the importer does not support") {
+      WriteFile(directory.GetPath() / "Draco.gltf", R"({"asset": {"version": "2.0"}, "extensionsUsed": ["KHR_draco_mesh_compression"], "extensionsRequired": ["KHR_draco_mesh_compression"]})");
+      CHECK_THROWS_AS(pk::ImportGltf(directory.GetPath() / "Draco.gltf"), std::runtime_error);
+   }
+
+   SECTION("An index beyond the vertices") {
+      // Mesh 0's indices go up to 2. Shortening its positions to two vertices makes index 2
+      // out of range.
+      std::string gltf(s_Gltf);
+      const std::string from = R"({"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]})";
+      const std::string to = R"({"bufferView": 0, "componentType": 5126, "count": 2, "type": "VEC3", "min": [0, 0, 0], "max": [1, 0, 0]})";
+      gltf.replace(gltf.find(from), from.size(), to);
+      // The normals must match the position count, so shorten those too.
+      const std::string normalsFrom = R"({"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"})";
+      const std::string normalsTo = R"({"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC3"})";
+      gltf.replace(gltf.find(normalsFrom), normalsFrom.size(), normalsTo);
+
+      WriteFile(directory.GetPath() / "Test.gltf", gltf);
+      WriteFile(directory.GetPath() / "Test.bin", BuildBuffer());
+      CHECK_THROWS_AS(pk::ImportGltf(directory.GetPath() / "Test.gltf"), std::runtime_error);
+   }
+}

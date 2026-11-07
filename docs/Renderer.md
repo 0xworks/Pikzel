@@ -11,12 +11,12 @@ This document describes the first layer of the renderer: getting a GPU device, p
 | `SwapChain`, `Frame` | `Renderer/SwapChain.h` | Back buffers, an optional depth buffer, frames in flight, CPU/GPU synchronisation, resize handling. |
 | `CommandList`, `RenderTarget`, `RenderPassSettings` | `Renderer/CommandList.h` | Recording rendering passes, binding pipelines, buffers, descriptor sets and push constants, and draws. |
 | `Buffer`, `BufferSettings` | `Renderer/Buffer.h` | A GPU buffer and its memory: device-local and filled once, or host-writable and rewritten each frame. |
-| `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture, its memory and its views: sampled by shaders, rendered into, or used as a depth buffer. |
+| `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture with optional mip levels, its memory and its views: sampled by shaders, rendered into, or used as a depth buffer. |
 | `Sampler` | `Renderer/Sampler.h` | Filtering and addressing state for reading textures. |
 | `Pipeline`, `GraphicsPipelineSettings` | `Renderer/Pipeline.h` | A graphics pipeline and its pipeline layout (descriptor sets and push constants). |
 | `DescriptorSet` | `Renderer/DescriptorSet.h` | A group of resource bindings matching one of a pipeline's descriptor set layouts. |
 | `Shader` | `Renderer/Shader.h` | Loads one entry point compiled at build time (SPIR-V or DXIL, for the device's API). |
-| `Float4x4`, `ToFloat4x4` | `Renderer/ShaderTypes.h` | Fixed-layout types that mirror shader data, converted explicitly from RTM. |
+| `Float4x4`, `Float3x4`, `ToFloat4x4`, `ToFloat3x4` | `Renderer/ShaderTypes.h` | Fixed-layout types that mirror shader data, converted explicitly from RTM. |
 | `CreateLookAtMatrix`, `CreatePerspectiveMatrix` | `Renderer/Camera.h` | View and projection matrices in the engine's coordinate conventions. |
 | `Format` | `Renderer/Format.h` | The texture, depth and vertex formats the engine uses. |
 | `Color` | `Renderer/Color.h` | A linear RGBA color, with conversions from sRGB values and hex codes. |
@@ -105,6 +105,8 @@ CPU math types cannot simply be copied into GPU buffers. RTM's types are laid ou
 - `ToFloat4x4()` writes an RTM matrix's rows in that order.
 
 No transposes are needed anywhere. The alternative, column vectors in shaders (`mul(matrix, vector)`), is equally valid but would put a transpose at the CPU/GPU boundary, and the CPU and shader code would then read differently.
+
+3x3 matrices, such as normal matrices, use `Float3x4` and are declared `float3x4` in Slang: each row is padded to 16 bytes, as constant buffers store them, and the struct's size covers the padding after the last row (a Slang `float3x3` would end 4 bytes earlier and let the next member pack into that gap).
 
 **Packing.** Constant buffers and push constants use HLSL's packing rules: members are laid out in order in 16-byte rows, and a member may not straddle a row boundary. A `float3` followed by a `float` share one row; two `float3`s do not. C++ structs that mirror shader data `static_assert` their size and member offsets, so a mismatch is a compile error rather than garbage on screen (see `FrameConstants` in `examples/TexturedCubes/Main.cpp`).
 
@@ -249,7 +251,7 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Vulkan and D3D12 only.** NRI also has D3D11, Metal and WebGPU backends. D3D11 lacks the modern features the renderer is aiming for. Metal and WebGPU would need new shader targets and platforms the engine does not target yet.
 - **Synchronous loading.** Initial uploads of buffers and textures wait for the GPU. Streaming assets in while running will need asynchronous uploads (NRI's streamer, or a copy queue).
 - **One allocation per resource.** Fine for a handful of resources. A real scene will want sub-allocation (NRI can route allocations through VMA).
-- **Single-mip 2D textures.** No mip chains, arrays, cube maps or 3D textures yet. Mip chains will come from the asset pipeline, which generates them offline.
+- **2D textures only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)), but there are no arrays, cube maps or 3D textures yet.
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).
 - **One vertex buffer, one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.

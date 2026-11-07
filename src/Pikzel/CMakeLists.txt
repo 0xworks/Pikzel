@@ -12,6 +12,13 @@ add_library(Pikzel::Pikzel ALIAS Pikzel)
 target_sources(
    Pikzel
    PRIVATE
+      Asset/GltfImporter.h
+      Asset/GltfImporter.cpp
+      Asset/Image.h
+      Asset/Image.cpp
+      Asset/ModelData.h
+      Asset/ModelData.cpp
+
       Core/Filesystem.h
       Core/Filesystem.cpp
       Core/Log.h
@@ -55,7 +62,8 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # spdlog is PUBLIC because the logging macros in Log.h expand to spdlog calls.
 # RTM is PUBLIC because it is the engine's math library, used directly in public headers.
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
-# and the engine's public headers do not include them (see Renderer/Nri.h).
+# and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
+# fastgltf and stb_image are details of the asset importers, which produce engine types.
 target_link_libraries(
    Pikzel
    PUBLIC
@@ -64,6 +72,8 @@ target_link_libraries(
    PRIVATE
       NRI
       glfw
+      fastgltf::fastgltf
+      stb::stb
 )
 
 # The Vulkan binding offsets are defined once, in cmake/Shaders.cmake, and shared with

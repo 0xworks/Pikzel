@@ -43,7 +43,22 @@ struct TextureSettings {
    uint32_t height = 0;
    Format format = Format::Unknown;
    TextureUsage usage = TextureUsage::ShaderResource;
+
+   // Number of mip levels: 1 for just the full-size image, up to GetFullMipCount() for a
+   // complete chain down to 1x1.
+   uint32_t mipCount = 1;
 };
+
+// The number of mip levels in a complete chain for a width x height texture: each level
+// halves the previous one (rounding down, never below 1) until both dimensions reach 1.
+// For example 256x64 has 9 levels: 256x64, 128x32, ... 2x1, 1x1.
+uint32_t GetFullMipCount(uint32_t width, uint32_t height);
+
+// The size of one dimension of mip level mipLevel, given the full-size dimension.
+constexpr uint32_t GetMipDimension(const uint32_t dimension, const uint32_t mipLevel) {
+   const uint32_t mipDimension = dimension >> mipLevel;
+   return mipDimension > 0 ? mipDimension : 1;
+}
 
 // A 2D GPU texture, the memory backing it, and the views (descriptors) through which it is
 // used.
@@ -57,18 +72,28 @@ struct TextureSettings {
 // values and filtering happens in linear space. Data textures (normal maps, roughness)
 // hold values that are already linear and use *Unorm formats.
 //
-// Textures currently have a single mip level and no array layers. Mip chains will arrive
-// with the asset pipeline, which generates them offline (KTX files store them).
+// Mip levels
+// ----------
+// A texture can have a chain of mip levels, each half the size of the one before. When a
+// texture is drawn smaller than its full size, the GPU samples the level whose texels best
+// match the size of a pixel on screen. Without mips, a minified texture is sampled sparsely
+// and shimmers (aliases) as the camera moves; mips also improve cache use, because nearby
+// pixels read nearby texels. The chain costs a third more memory.
+//
+// Texture does not generate mip levels itself: the caller uploads them all. They are
+// generated on the CPU when assets are imported (see Asset/Image.h), as an asset compiler
+// would do offline. Textures have no array layers yet.
 class Texture {
 public:
    // Creates a texture with undefined contents, for example a render target or depth
    // buffer that will be cleared before use.
    Texture(GraphicsDevice& device, const TextureSettings& settings);
 
-   // Creates a texture and uploads data into it. data holds tightly packed rows of texels,
-   // top row first, in the texture's format. The texture is left ready to be sampled by
-   // shaders, so settings.usage must include ShaderResource. Like Buffer's initial upload,
-   // this waits for the GPU to finish.
+   // Creates a texture and uploads data into it. data holds every mip level one after
+   // another, largest first; each level is tightly packed rows of texels, top row first, in
+   // the texture's format. The texture is left ready to be sampled by shaders, so
+   // settings.usage must include ShaderResource. Like Buffer's initial upload, this waits
+   // for the GPU to finish.
    Texture(GraphicsDevice& device, const TextureSettings& settings, std::span<const std::byte> data);
 
    ~Texture();
@@ -82,6 +107,7 @@ public:
    uint32_t GetHeight() const;
    Format GetFormat() const;
    TextureUsage GetUsage() const;
+   uint32_t GetMipCount() const;
 
    // The texture as a target for rendering. Requires ColorAttachment or DepthAttachment usage.
    RenderTarget GetRenderTarget() const;

@@ -39,6 +39,19 @@ struct Float4x4 {
 
 static_assert(sizeof(Float4x4) == 64);
 
+// A 3x3 matrix as constant buffers store it: each row padded to a full 16-byte register.
+// Declare it as float3x4 in Slang, not float3x3: a float3x3 takes the same three rows
+// but its size ends 4 bytes short of the third row's end (44 bytes), so whatever follows it
+// could be packed into that gap, unlike in this struct. A row vector transformed by a
+// float3x4, mul(v, m), comes out as a float4 whose xyz is the product with the 3x3 matrix.
+struct Float3x4 {
+   // Rows one after another, each followed by one unused float: elements[row * 4 + column].
+   std::array<float, 12> elements = {};
+};
+
+static_assert(sizeof(Float3x4) == 48);
+
 Float4x4 ToFloat4x4(const rtm::matrix4x4f& matrix);
+Float3x4 ToFloat3x4(const rtm::matrix3x3f& matrix);
 
 }
