@@ -99,3 +99,28 @@ TEST_CASE("Perspective projection is reversed-Z with an infinite far plane", "[r
       CHECK_THAT(rtm::vector_get_x(right) / rtm::vector_get_w(right), WithinAbs(1.0f, s_Tolerance));
    }
 }
+
+
+TEST_CASE("Orthographic projection is reversed-Z and linear in depth", "[renderer][camera]") {
+   const float nearDistance = 2.0f;
+   const float farDistance = 10.0f;
+   const auto projection = pk::CreateOrthographicMatrix(4.0f, 6.0f, nearDistance, farDistance);
+
+   SECTION("w is always 1") {
+      CHECK_THAT(rtm::vector_get_w(TransformPoint(1.0f, 2.0f, -5.0f, projection)), WithinAbs(1.0f, s_Tolerance));
+   }
+
+   SECTION("the near plane has depth 1 and the far plane depth 0") {
+      CHECK_THAT(rtm::vector_get_z(TransformPoint(0.0f, 0.0f, -nearDistance, projection)), WithinAbs(1.0f, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_z(TransformPoint(0.0f, 0.0f, -farDistance, projection)), WithinAbs(0.0f, s_Tolerance));
+   }
+
+   SECTION("depth is linear in distance") {
+      CHECK_THAT(rtm::vector_get_z(TransformPoint(0.0f, 0.0f, -6.0f, projection)), WithinAbs(0.5f, s_Tolerance));
+   }
+
+   SECTION("the box's edges map to the edges of clip space, whatever the distance") {
+      CheckVector(TransformPoint(2.0f, 3.0f, -nearDistance, projection), 1.0f, 1.0f, 1.0f, 1.0f);
+      CheckVector(TransformPoint(-2.0f, -3.0f, -farDistance, projection), -1.0f, -1.0f, 0.0f, 1.0f);
+   }
+}

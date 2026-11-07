@@ -10,13 +10,15 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
 | Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
 | `Pbr.slang` | `examples/ModelViewer/` | The BRDF, light evaluation, image-based lighting and tone mapping. No resource bindings, so it can be read on its own. |
-| `Model.slang` | `examples/ModelViewer/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. |
+| `Model.slang` | `examples/ModelViewer/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. Also samples the shadow map, and has the shadow pass's shaders. |
 | `GpuLight`, `SetUpLighting` | `examples/ModelViewer/Main.cpp` | Places lights in world space, packs them for the shader, chooses exposure. |
+| `SetUpShadow`, `CreateShadowPipeline` | `examples/ModelViewer/Main.cpp` | Chooses the shadow-casting light, fits its shadow map around the model, and renders it each frame. |
+| `CreateOrthographicMatrix` | `Renderer/Camera.h` | The reversed-Z orthographic projection a directional light's shadow map is rendered with. |
 | `HdrImageData`, `DecodeHdrImage` | `Asset/Image.h` | Decodes Radiance HDR panoramas. |
 | `Environment`, `Ibl.slang` | `examples/ModelViewer/` | Prepares an environment for image-based lighting with compute shaders. |
 | `Skybox.slang` | `examples/ModelViewer/` | Draws the environment behind the model. |
 
-There is no scene renderer yet, so the shading code lives with the example that uses it. It moves into the engine when a second user (the shadow work, or a scene renderer) needs it.
+There is no scene renderer yet, so the shading code lives with the example that uses it. It moves into the engine when a second user, most likely a scene renderer, needs it.
 
 ## Lights
 
@@ -97,6 +99,41 @@ attenuation = saturate(1 − (d / range)⁴)² / d²
 The distance is kept above 1 cm, so that a surface touching a light does not receive infinite light.
 
 **Spot cones.** The intensity falls from full at the inner cone angle to zero at the outer one. It is interpolated in the *cosine* of the angle from the axis, which the shader already has from a dot product, so no `acos` is needed per pixel. The result is squared for a softer edge. `cosAngle × scale + offset` is precomputed on the CPU, which saves two cosines and a division per pixel.
+
+## Shadows
+
+Without shadows, every light reaches every surface that faces it, however much is in the way. ModelViewer shadows one light, the brightest directional light, with a **shadow map**: the scene's depth rendered from the light's point of view. While shading, a point is moved into the light's view and compared with the depth stored there. If the map holds something nearer to the light, the point is in shadow. The renderer features this uses (depth-only passes, depth bias, comparison samplers, border addressing, the transitions) are described in [Renderer](Renderer.md#depth-only-passes-and-sampled-depth).
+
+Only directional lights cast shadows so far. That covers the default sun, but not a model's point and spot lights, and not the sun in an HDR panorama: with `--environment` and no lights of its own, a model has no shadows.
+
+### Fitting the map
+
+A directional light is infinitely far away and its rays are parallel, so it sees the scene through an **orthographic** projection: a box aligned with the light's direction, in which size does not change with distance (`CreateOrthographicMatrix`). ModelViewer fits the box around the model's bounding sphere: `2 × radius` across, with its near face where the sphere first meets the light. Everything that can cast a shadow onto the model is inside it, whatever the light's direction. As with the camera's projection, depth is reversed (1 near the light, 0 far away), but here it is linear in distance, and the far plane is finite.
+
+One 4096 × 4096 map over the whole model gives every part the same resolution, about 1 cm per texel for a building the size of Sponza. That suits a viewer, which looks at one object. In a large scene it wastes resolution: texels near the camera, where detail matters, are as large as those far away. **Cascaded shadow maps** split the camera's view into ranges of distance and fit a map to each, so nearby shadows get small texels. They need the renderer to render into the layers of a texture array, which it cannot do yet.
+
+The map is rendered every frame, although nothing in ModelViewer moves. That is what any scene with moving objects or lights needs, and it exercises the transitions a shadow map goes through each frame: `ShaderResource` → `DepthAttachment` before rendering it, which waits for the previous frame's shaders to stop reading it, and back afterwards.
+
+### The shadow pass
+
+The shadow pass draws opaque and alpha-tested surfaces with depth-only pipelines and the same culling as the main pass. Opaque materials need no fragment shader, since the rasteriser produces depth by itself. Alpha-tested materials (glTF's `MASK` mode) have one that discards their transparent texels, so that the gaps between leaves or in a chain-link fence let light through. Blended surfaces cast no shadow: a partly transparent surface should let part of the light through, which a single depth per texel cannot express.
+
+The material descriptor sets are shared with the main pass. The shadow pipelines declare the same material set layout, so the same sets bind to both. The frame set is different: the main pass's frame set includes the shadow map for sampling, and a texture cannot be sampled in the pass that renders into it.
+
+### Shadow acne and the normal offset
+
+A shadow map texel stores one depth for a patch of surface. Seen from the camera, part of that patch lies slightly behind the stored depth and so shadows itself, in a pattern of stripes or dots: **shadow acne**. The cure is to bias the comparison in the surface's favour, and ModelViewer uses two biases that cover each other's weaknesses:
+
+- **Slope-scaled depth bias** in the shadow pipelines pushes the depths they write away from the light, in proportion to how steeply the surface's depth changes across a texel. A surface facing the light gets almost none, one at a grazing angle much more. The constant part of the bias is left at zero: with a 32-bit float depth buffer its unit is the smallest representable step, far too small to matter.
+- **Normal offset** (Holbein 2011) moves the point being shaded out along its surface normal before it is looked up, by up to 1.5 texels, scaled by `1 − N·L` so that faces turned towards the light move least. At grazing angles a single texel spans a long run of depth, and a depth bias big enough to cover it detaches shadows from the objects casting them ("peter panning"). A sideways move of about a texel fixes the same acne without that.
+
+The offset uses the interpolated vertex normal, not the normal-mapped one. Normal maps change the shading, not the geometry the shadow map recorded.
+
+### Soft edges: percentage-closer filtering
+
+A single comparison per pixel gives blocky shadow edges, since each shadow map texel lights or shadows a whole block of pixels. **Percentage-closer filtering** (PCF; Reeves, Salesin and Cook 1987) compares the point with several texels around it and averages the results. The comparison sampler already compares the four nearest texels and blends them bilinearly; `SampleShadow` adds a 3 × 3 grid of such lookups, one texel apart, which softens edges over about four texels. It averages the comparison *results*, never the depths: across a shadow edge an averaged depth belongs to neither the caster nor the receiver.
+
+PCF softens edges by a fixed amount. Real shadows are sharp near their caster and softer further away, because the sun is not a point. Percentage-closer soft shadows (PCSS) estimate that spread from the distance to the caster, and are a natural next step.
 
 ## Normal mapping
 
@@ -222,6 +259,7 @@ These checks were used during development, on both Vulkan and D3D12:
 - **The same grid with a point light and a spot light**, and no sun. It shows inverse-square falloff, the spot cone's inner and outer edges, light colors, the exposure chosen from the lights, and an emissive sphere at full brightness despite the dim exposure.
 - **Sponza**, for a textured scene with metallic-roughness textures and normal maps. Both copies in circulation (the older one and the current Khronos one) must render identically; see [Normal mapping](#normal-mapping).
 - **DamagedHelmet**, which has a normal map but no tangents in the file, so its tangents come from MikkTSpace.
+- **Sponza under the default sun**, for shadows: arches, columns and hanging cloth cast sharp, attached shadows onto the floors and walls, with no acne on lit surfaces, identical on Vulkan and D3D12, and with no hazards reported by Vulkan's synchronisation validation.
 - **FlightHelmet**, with several normal-mapped materials on one model.
 - **DamagedHelmet and the USD shader ball under a studio HDRI, and Sponza under an outdoor sky** ([Poly Haven](https://polyhaven.com), CC0), for image-based lighting: metals reflect their surroundings, roughness blurs reflections, and the skybox lines up with the reflections in the model. The environment and skybox come out identical on Vulkan and D3D12.
 - **The sphere grid under the default sky**, where the sky's gradient shows in the smooth metals.
@@ -232,7 +270,7 @@ The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/
 
 In roughly the order they are likely to come:
 
-- **Shadows.** Every light currently reaches every surface facing it. Cascaded shadow maps for directional lights come next, with plain shadow maps for spot and point lights.
+- **More shadows.** Only the brightest directional light casts shadows, from one map fitted around the model. Next come cascaded shadow maps for large scenes, then shadows for spot lights (one perspective map each) and point lights (cube maps), soft shadows whose softness depends on the distance to the caster, and shadows from the sun in an HDR panorama.
 - **An HDR render target** and a separate tone mapping pass (see above).
 - **Many lights**, culled per tile or cluster.
 - **Multiple-scattering energy compensation.** A single-scattering microfacet BRDF loses energy on rough surfaces, because light that bounces between facets more than once is dropped. Rough metals come out slightly too dark. Kulla and Conty (2017) give the standard correction.

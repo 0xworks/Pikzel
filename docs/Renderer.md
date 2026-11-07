@@ -171,6 +171,9 @@ A shadow map is a depth buffer rendered from a light's point of view and then sa
 - **Transitions.** `TextureState::DepthAttachment` is the state of a texture being rendered into as a depth target. A shadow map goes `DepthAttachment` → `ShaderResource` after it is rendered, and back again before it is next rendered. On the first frame, when there is nothing to keep or wait for, it starts from `Undefined`. Starting from `Undefined` on later frames would be a mistake even though the map is cleared: the barrier would not wait for the previous frame's shaders to finish reading it.
 - **Comparison samplers.** `SamplerSettings::compareOp` makes a sampler a `SamplerComparisonState`. `SampleCmp` then compares a reference depth with the texels it reads and returns the fraction that pass. With linear filtering, the GPU compares the four nearest texels and blends the results, which is hardware percentage-closer filtering (PCF): shadow edges come out softened instead of stair-stepped. It filters the comparison results, not the depths, because a depth averaged across a shadow edge belongs to neither surface. Under reversed-Z, a point is lit when its depth is greater than or equal to the shadow map's, so shadow lookups use `CompareOp::GreaterEqual`.
 - **Border addressing.** `AddressMode::ClampToBorder` returns `SamplerSettings::borderColor` outside the texture. Only transparent black, opaque black and opaque white are offered, since those are what every API supports without extensions. For a reversed-Z shadow map, black (depth 0, the far plane) makes everything outside the map lit.
+- **Orthographic projection.** `CreateOrthographicMatrix` (`Camera.h`) is the reversed-Z projection a directional light sees the scene through.
+
+ModelViewer puts these together into directional light shadows; see [Lighting](Lighting.md#shadows).
 
 ## Frames in flight
 
