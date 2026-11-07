@@ -38,6 +38,17 @@
 // sphere looks the same from every direction, so the map's size does not change as the
 // camera turns. Together with snapping the map to whole texels as the camera moves, that
 // keeps shadow edges from shimmering, at the cost of some unused texels at the corners.
+//
+// Culling casters
+// ---------------
+// Every cascade is a separate rendering pass, so without culling every caster is drawn
+// once per cascade. A directional light's rays are parallel, so an object outside a
+// cascade's box, across the light's view, can never cast a shadow inside it: its shadow
+// falls straight down the light's direction, outside the box too. Nor can an object
+// beyond the box's far end, which is further from the light than everything the cascade
+// shades. IsSphereInShadowCascade tests for both, which makes skipping such objects exact:
+// no shadow goes missing. The near cascades cover small areas, so most objects are skipped
+// from all but the farthest.
 namespace Pikzel {
 
 // Splits the view distances from nearDistance to farDistance into cascadeCount ranges.
@@ -89,10 +100,20 @@ struct ShadowCascade {
    rtm::matrix4x4f viewProjection;
    // The width of one shadow map texel, in world units.
    float texelSize = 0.0f;
+   // Half the width (and height) of the square the map covers, in world units.
+   float halfSize = 0.0f;
+   // How deep the box is along the light's direction, in world units: depth 1 to 0 in clip
+   // space spans this distance.
+   float depthRange = 0.0f;
 };
 
 // Fits a cascade's orthographic shadow map around a slice of the camera's view. See
 // "Fitting a cascade" above.
 ShadowCascade FitShadowCascade(const ShadowCascadeSettings& settings);
+
+// Whether a sphere, typically the bounds of something that casts shadows, overlaps the
+// cascade's box, and so may cast a shadow into it. See "Culling casters" above. The test is
+// conservative: a sphere near a corner of the box can pass without touching it.
+bool IsSphereInShadowCascade(const ShadowCascade& cascade, rtm::vector4f center, float radius);
 
 }

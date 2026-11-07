@@ -137,6 +137,34 @@ TEST_CASE("A fitted cascade covers its slice and the casters in front of it", "[
 }
 
 
+TEST_CASE("Casters are culled only when they cannot shadow the cascade", "[renderer][shadows]") {
+   const pk::ShadowCascadeSettings settings = MakeSettings(2.0f, 8.0f);
+   const pk::ShadowCascade cascade = pk::FitShadowCascade(settings);
+   const auto direction = settings.lightDirection;
+   const auto up = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   const auto across = rtm::vector_normalize3(rtm::vector_cross3(direction, up));
+   const auto inSlice = rtm::vector_set(0.0f, 0.0f, -5.0f);
+
+   SECTION("A caster in the slice, or up the light's direction from it, is kept") {
+      CHECK(pk::IsSphereInShadowCascade(cascade, inSlice, 0.1f));
+      // Far towards the light, but still inside the depth range, which reaches back to
+      // include every caster.
+      CHECK(pk::IsSphereInShadowCascade(cascade, rtm::vector_mul_add(direction, -40.0f, inSlice), 0.1f));
+   }
+
+   SECTION("A caster off to the side is culled, unless it is big enough to reach in") {
+      const auto aside = rtm::vector_mul_add(across, 3.0f * cascade.halfSize, inSlice);
+      CHECK_FALSE(pk::IsSphereInShadowCascade(cascade, aside, 0.1f));
+      CHECK(pk::IsSphereInShadowCascade(cascade, aside, 2.5f * cascade.halfSize));
+   }
+
+   SECTION("A caster beyond the far end, away from the light, is culled") {
+      const auto beyond = rtm::vector_mul_add(direction, 3.0f * cascade.depthRange, inSlice);
+      CHECK_FALSE(pk::IsSphereInShadowCascade(cascade, beyond, 0.1f));
+   }
+}
+
+
 TEST_CASE("A cascade moves in whole texels as the camera moves", "[renderer][shadows]") {
    // Shadow edges stay still only if a fixed world point lands at the same position within
    // its texel whichever way the camera has moved.

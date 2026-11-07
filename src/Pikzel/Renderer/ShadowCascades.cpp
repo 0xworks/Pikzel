@@ -96,7 +96,20 @@ ShadowCascade FitShadowCascade(const ShadowCascadeSettings& settings) {
    const rtm::vector4f eye = rtm::vector_mul_add(direction, nearOffset, center);
    const rtm::matrix4x4f view = CreateLookAtMatrix(eye, rtm::vector_add(eye, direction), up);
    const rtm::matrix4x4f projection = CreateOrthographicMatrix(2.0f * radius, 2.0f * radius, 0.0f, farOffset - nearOffset);
-   return {.viewProjection = rtm::matrix_mul(view, projection), .texelSize = texelSize};
+   return {.viewProjection = rtm::matrix_mul(view, projection), .texelSize = texelSize, .halfSize = radius, .depthRange = farOffset - nearOffset};
+}
+
+
+bool IsSphereInShadowCascade(const ShadowCascade& cascade, const rtm::vector4f center, const float radius) {
+   // In the cascade's clip space the box is x and y from -1 to +1 and depth from 0 to 1, and
+   // the projection is orthographic, so a sphere stays a sphere, only scaled differently
+   // across the light (1 / halfSize) and along it (1 / depthRange). Testing the centre
+   // against the box grown by the scaled radius is the classic sphere-against-box test,
+   // done separately on each axis.
+   const rtm::vector4f clip = rtm::matrix_mul_vector(rtm::vector_set(rtm::vector_get_x(center), rtm::vector_get_y(center), rtm::vector_get_z(center), 1.0f), cascade.viewProjection);
+   const float acrossRadius = radius / cascade.halfSize;
+   const float depthRadius = radius / cascade.depthRange;
+   return std::abs(rtm::vector_get_x(clip)) <= 1.0f + acrossRadius && std::abs(rtm::vector_get_y(clip)) <= 1.0f + acrossRadius && rtm::vector_get_z(clip) >= -depthRadius && rtm::vector_get_z(clip) <= 1.0f + depthRadius;
 }
 
 }
