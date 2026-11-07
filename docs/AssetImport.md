@@ -37,12 +37,13 @@ Each primitive is normalised on the way in:
 - **Indices.** Non-indexed primitives get indices generated (by fastgltf). Indices are always 32-bit, so one index buffer type serves every model. Each index is checked against the vertex count.
 - **Topology.** Triangle strips and fans are converted to triangle lists. Every other strip triangle has its first two vertices swapped, so all triangles keep the same winding. Point and line primitives are skipped.
 - **Normals.** glTF requires flat shading when a primitive has no normals. Flat normals cannot be shared between triangles, so the primitive is "unwelded": each triangle gets three vertices of its own, all carrying the face normal.
-- **Attributes.** Only position, normal and the first texture coordinate set are kept (`MeshVertex`, 32 bytes). Tangents, more texture coordinate sets, vertex colors and skinning data will be added when the renderer and animation system need them.
+- **Attributes.** Position, normal, the first texture coordinate set and the tangent are kept (`MeshVertex`, 48 bytes). More texture coordinate sets, vertex colors and skinning data will be added when the renderer and animation system need them.
+- **Tangents.** Tangents in the file are used as they are. A primitive whose material has a normal map but whose file gives no tangents gets them generated with [MikkTSpace](http://www.mikktspace.com/), as glTF requires, because that is the frame normal-map baking tools assume. MikkTSpace works per triangle corner, so the triangles are split into separate corners, given tangents, and identical corners are merged back into shared vertices. Primitives without normal maps are left with zero tangents, which nothing reads, because generation is slow on large meshes. See [Normal mapping](Lighting.md#normal-mapping).
 - **Bounds.** Computed from the vertices, rather than trusted from the accessor's optional `min`/`max`.
 
 ### Materials
 
-glTF materials are metallic-roughness PBR materials, and `MaterialData` keeps all of their core properties: base color, metallic and roughness factors and textures, normal, occlusion and emissive textures, alpha mode and cutoff, and double-sidedness. The renderer only uses some of these so far, but importing the rest now means physically based shading can be added without revisiting the importer.
+glTF materials are metallic-roughness PBR materials, and `MaterialData` keeps all of their core properties: base color, metallic and roughness factors and textures, normal, occlusion and emissive textures, alpha mode and cutoff, and double-sidedness. ModelViewer uses all of them.
 
 A material refers to images directly. glTF puts a *texture* object in between, pairing an image with a sampler. Every texture is currently sampled the same way (repeating, trilinear, anisotropic), which is also glTF's default, so the indirection is dropped.
 
@@ -60,7 +61,7 @@ Punctual lights from `KHR_lights_punctual` (directional, point and spot) become 
 
 Unsupported glTF content is either an error or skipped with a warning, never silently dropped:
 
-- A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are ignored, as the glTF specification allows.
+- A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are skipped, as the glTF specification allows, but are listed in the warning below: they often change how a model looks (`KHR_materials_transmission` makes surfaces see-through, for example, and without it they are drawn opaque).
 - Content the importer understands but does not import yet (animations, skins, morph targets, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
 
 ## Images
@@ -113,7 +114,7 @@ Several glTF rules affect the pipeline state:
 
 That is six pipelines (opaque or blended, times back, front or no culling), created up front with one shared layout.
 
-Surfaces are shaded with glTF's metallic-roughness BRDF, lit by the model's own lights (or a sun when it has none) and a simple ambient term, with exposure and tone mapping. [Lighting](Lighting.md) describes it. Normal maps are not used yet, because the importer does not provide tangents.
+Surfaces are shaded with glTF's metallic-roughness BRDF, with normal maps, lit by the model's own lights (or a sun when it has none) and a simple ambient term, with exposure and tone mapping. [Lighting](Lighting.md) describes it.
 
 The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Assets) are useful for checking the importer. These were used during development, on both Vulkan and D3D12:
 

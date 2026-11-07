@@ -27,19 +27,26 @@ namespace Pikzel {
 
 // One vertex, laid out to be copied straight into a vertex buffer.
 //
-// Positions and normals are in the mesh's own (local) space. Texture coordinates follow
-// glTF: (0, 0) is the top-left corner of the image.
+// Positions, normals and tangents are in the mesh's own (local) space. Texture coordinates
+// follow glTF: (0, 0) is the top-left corner of the image.
 //
-// Only what the renderer uses is kept. Tangents (for normal mapping), further texture
-// coordinate sets, vertex colors, and joint indices and weights (for skinning) will be
-// added as the renderer and animation system come to need them.
+// The tangent, with the normal, defines the frame a normal map's values are relative to:
+// xyz points along the surface in the direction texture coordinate u increases, and w
+// (+1 or -1) says which way the bitangent, cross(normal, tangent) * w, points, so that it
+// follows the direction v decreases (up the image). w is -1 where the texture is mirrored.
+// Submeshes whose material has no normal map may have zero tangents, as nothing reads them.
+//
+// Only what the renderer uses is kept. Further texture coordinate sets, vertex colors, and
+// joint indices and weights (for skinning) will be added as the renderer and animation
+// system come to need them.
 struct MeshVertex {
    std::array<float, 3> position = {};
    std::array<float, 3> normal = {};
    std::array<float, 2> uv = {};
+   std::array<float, 4> tangent = {};
 };
 
-static_assert(sizeof(MeshVertex) == 32);
+static_assert(sizeof(MeshVertex) == 48);
 
 struct BoundingBox {
    rtm::vector4f min;

@@ -63,7 +63,8 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # RTM is PUBLIC because it is the engine's math library, used directly in public headers.
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
-# fastgltf and stb_image are details of the asset importers, which produce engine types.
+# fastgltf, stb_image and MikkTSpace are details of the asset importers, which produce
+# engine types.
 target_link_libraries(
    Pikzel
    PUBLIC
@@ -74,6 +75,7 @@ target_link_libraries(
       glfw
       fastgltf::fastgltf
       stb::stb
+      mikktspace::mikktspace
 )
 
 # The Vulkan binding offsets are defined once, in cmake/Shaders.cmake, and shared with

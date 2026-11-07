@@ -70,6 +70,7 @@ The project is built around the following technologies.
 | miniaudio | Audio backend |
 | fastgltf | glTF asset importing |
 | stb_image | PNG and JPEG decoding |
+| MikkTSpace | Tangent generation for normal maps |
 | meshoptimizer | Mesh optimisation |
 | KTX-Software | Texture processing |
 
