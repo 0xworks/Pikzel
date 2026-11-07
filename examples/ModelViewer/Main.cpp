@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--ev100 <exposure value>] [--d3d12]
+//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -19,7 +19,10 @@
 //  - double-sided materials are drawn without culling, and mirrored nodes (negative scale)
 //    with their winding reversed;
 //  - surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the
-//    model's own punctual lights, or a sun when it has none, plus a simple ambient term;
+//    model's own punctual lights and by image-based lighting from an environment: an HDR
+//    panorama given with --environment, or else a simple sky with a sun;
+//  - the environment is prepared with compute shaders at load time (Environment.h) and
+//    drawn behind the model as a skybox;
 //  - light is in photometric units, and a camera exposure value (EV100) turns it into
 //    display values, chosen from the brightest light unless given with --ev100.
 //
@@ -32,8 +35,12 @@
 // It runs on Vulkan by default. Pass --d3d12 to run on D3D12 instead (only available when
 // the engine is built with PKZL_ENABLE_D3D12).
 
+#include "Environment.h"
+
 #include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Buffer.h"
@@ -58,6 +65,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -133,20 +141,37 @@ struct FrameConstants {
    pk::Float4x4 viewProjection;
    std::array<float, 3> cameraPosition = {};
    float exposure = 1.0f;
-   std::array<float, 3> skyLuminance = {};
    uint32_t lightCount = 0;
-   std::array<float, 3> groundLuminance = {};
-   float padding = 0.0f;
+   uint32_t specularMipCount = 0;
+   // The light array starts on the next 16-byte row.
+   std::array<float, 2> padding = {};
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
 static_assert(offsetof(FrameConstants, cameraPosition) == 64);
 static_assert(offsetof(FrameConstants, exposure) == 76);
-static_assert(offsetof(FrameConstants, skyLuminance) == 80);
-static_assert(offsetof(FrameConstants, lightCount) == 92);
-static_assert(offsetof(FrameConstants, groundLuminance) == 96);
-static_assert(offsetof(FrameConstants, lights) == 112);
-static_assert(sizeof(FrameConstants) == 112 + sizeof(GpuLight) * s_MaxLights);
+static_assert(offsetof(FrameConstants, lightCount) == 80);
+static_assert(offsetof(FrameConstants, specularMipCount) == 84);
+static_assert(offsetof(FrameConstants, lights) == 96);
+static_assert(sizeof(FrameConstants) == 96 + sizeof(GpuLight) * s_MaxLights);
+
+// Positions of the frame descriptor set's ranges (see CreatePipeline).
+enum FrameBinding : uint32_t {
+   FrameBindingConstants,
+   FrameBindingIrradiance,
+   FrameBindingSpecular,
+   FrameBindingBrdfLookupTable,
+   FrameBindingSampler,
+};
+
+// Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
+struct SkyboxConstants {
+   pk::Float4x4 inverseViewProjection;
+   float exposure = 1.0f;
+};
+
+static_assert(offsetof(SkyboxConstants, exposure) == 64);
+static_assert(sizeof(SkyboxConstants) == 68);
 
 // Mirrors MaterialConstants in Model.slang.
 struct MaterialConstants {
@@ -185,7 +210,7 @@ constexpr uint32_t s_FrameSetIndex = 0;
 constexpr uint32_t s_MaterialSetIndex = 1;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--ev100 <exposure value>] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--d3d12]";
 
 
 struct Options {
@@ -193,6 +218,8 @@ struct Options {
    pk::GraphicsApi api = pk::GraphicsApi::Vulkan;
    // Empty to choose one from the scene's lights.
    std::optional<float> ev100;
+   // An HDR panorama to light the model with. Empty for a simple sky and a sun.
+   std::filesystem::path environmentPath;
 };
 
 
@@ -202,6 +229,11 @@ Options ParseOptions(const std::span<char*> arguments) {
       const std::string_view argument = arguments[i];
       if (argument == "--d3d12") {
          options.api = pk::GraphicsApi::D3D12;
+      } else if (argument == "--environment") {
+         if (i + 1 >= arguments.size()) {
+            throw std::runtime_error(std::format("--environment needs a file. {}", s_Usage));
+         }
+         options.environmentPath = arguments[++i];
       } else if (argument == "--ev100") {
          if (i + 1 >= arguments.size()) {
             throw std::runtime_error(std::format("--ev100 needs a value. {}", s_Usage));
@@ -342,8 +374,18 @@ pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swa
          },
          .vertexStride = sizeof(pk::MeshVertex),
          .descriptorSets = {
-            // s_FrameSetIndex: per-frame constants, b0 in space1.
-            {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}}},
+            // s_FrameSetIndex: per-frame constants b0, the environment maps t0-t2 and their
+            // sampler s0, in space1, in the order of FrameBinding.
+            {
+               .registerSpace = 1,
+               .ranges = {
+                  {.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 0},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 1},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 2},
+                  {.type = pk::DescriptorType::Sampler, .baseRegister = 0},
+               },
+            },
             // s_MaterialSetIndex: material constants b0, textures t0-t4 and sampler s0, in
             // space2, in the order of MaterialBinding.
             {
@@ -547,9 +589,10 @@ Scene BuildScene(const pk::ModelData& model) {
 }
 
 
-// Reference values for the default lighting. Direct midday sunlight is around 100,000 lux.
-// A clear sky's luminance is roughly 6% of the sun's illuminance (in candela per square
-// metre against lux), and light bounced up from the ground a few percent.
+// Reference values for the default lighting, used when there is no HDR panorama. Direct
+// midday sunlight is around 100,000 lux. A clear sky's luminance is roughly 6% of the sun's
+// illuminance (in candela per square metre against lux), and light bounced up from the
+// ground a few percent.
 constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 constexpr float s_GroundFraction = 0.02f;
@@ -567,8 +610,33 @@ float EstimateIlluminance(const GpuLight& light, const float sceneRadius) {
 }
 
 
-// Fills in the lights, ambient light and exposure of the frame constants. A model without
-// lights gets a sun.
+// The illuminance, in lux, that an HDR panorama delivers to a horizontal surface facing up:
+// the integral of L cos(theta) over the upper hemisphere, summed over the panorama's texels.
+// Texel values are taken as luminance in candela per square metre (the photometric
+// luminance of linear RGB is 0.2126 R + 0.7152 G + 0.0722 B).
+//
+// In an equirectangular image every row spans the same angle of latitude, but rows near the
+// poles cover less of the sphere: a texel's solid angle is (2 pi / width) (pi / height)
+// sin(theta), where theta is the angle from straight up.
+float EstimateEnvironmentIlluminance(const pk::HdrImageData& image) {
+   constexpr float pi = std::numbers::pi_v<float>;
+   const float texelAngle = (2.0f * pi / static_cast<float>(image.width)) * (pi / static_cast<float>(image.height));
+   double illuminance = 0.0;
+   for (uint32_t y = 0; y < image.height / 2; ++y) {
+      const float theta = (static_cast<float>(y) + 0.5f) / static_cast<float>(image.height) * pi;
+      const float weight = std::cos(theta) * std::sin(theta) * texelAngle;
+      for (uint32_t x = 0; x < image.width; ++x) {
+         const float* texel = &image.texels[(static_cast<std::size_t>(y) * image.width + x) * 4];
+         illuminance += (0.2126f * texel[0] + 0.7152f * texel[1] + 0.0722f * texel[2]) * weight;
+      }
+   }
+   return static_cast<float>(illuminance);
+}
+
+
+// Fills in the lights and exposure of the frame constants, and returns the reference
+// illuminance exposure was chosen for. A model without lights, lit by the default sky
+// rather than a panorama, gets a sun. (A panorama brings its own sun, if it has one.)
 //
 // Exposure
 // --------
@@ -588,11 +656,10 @@ float EstimateIlluminance(const GpuLight& light, const float sceneRadius) {
 //    with calibration constant C = 250. A white diffuse surface under E (luminance E / pi)
 //    then shows at (E / pi) / (1.2 * E * 100 / 250), about 0.66, comfortably below white.
 //
-// The ambient term is derived from the same reference illuminance, so a scene lit only by
-// its own small lights does not drown in a sun-strength sky. It stands in for indirect
-// light until there is image-based lighting or global illumination.
-void SetUpLighting(FrameConstants& frameConstants, std::vector<GpuLight> lights, const float sceneRadius, const std::optional<float> ev100Override) {
-   if (lights.empty()) {
+// The reference illuminance is the most any one source delivers: a light, or the
+// environment.
+float SetUpLighting(FrameConstants& frameConstants, std::vector<GpuLight> lights, const float sceneRadius, const std::optional<float> environmentIlluminance, const std::optional<float> ev100Override) {
+   if (lights.empty() && !environmentIlluminance) {
       GpuLight sun;
       sun.type = GpuLightType::Directional;
       // From high in the sky and to one side, so that faces pointing different ways are lit
@@ -610,22 +677,44 @@ void SetUpLighting(FrameConstants& frameConstants, std::vector<GpuLight> lights,
    std::ranges::copy(lights, frameConstants.lights.begin());
    frameConstants.lightCount = static_cast<uint32_t>(lights.size());
 
-   float referenceIlluminance = 0.0f;
+   float referenceIlluminance = environmentIlluminance.value_or(0.0f);
    for (const GpuLight& light : lights) {
       referenceIlluminance = std::max(referenceIlluminance, EstimateIlluminance(light, sceneRadius));
    }
    // Lights of zero intensity would leave nothing to expose for.
    referenceIlluminance = std::max(referenceIlluminance, 1e-3f);
 
-   const float sky = referenceIlluminance * s_SkyFraction;
-   const float ground = referenceIlluminance * s_GroundFraction;
-   frameConstants.skyLuminance = {sky * 0.7f, sky * 0.85f, sky};
-   frameConstants.groundLuminance = {ground, ground * 0.9f, ground * 0.8f};
-
    constexpr float meterCalibration = 250.0f;
    const float ev100 = ev100Override.value_or(std::log2(referenceIlluminance * 100.0f / meterCalibration));
    frameConstants.exposure = 1.0f / (1.2f * std::exp2(ev100));
    PKZL_LOG_INFO("{} light(s), exposure EV100 {:.1f}{}", lights.size(), ev100, ev100Override ? "" : " (pass --ev100 to change it)");
+   return referenceIlluminance;
+}
+
+
+// The skybox: a full-screen triangle at the far plane, drawn after opaque geometry where
+// nothing else has been drawn (see Skybox.slang).
+pk::Pipeline CreateSkyboxPipeline(pk::GraphicsDevice& device, const pk::SwapChain& swapChain) {
+   const pk::Shader vertexShader(device, "Skybox", "VertexMain");
+   const pk::Shader fragmentShader(device, "Skybox", "FragmentMain");
+   return pk::Pipeline(
+      device,
+      {
+         .vertexShader = &vertexShader,
+         .fragmentShader = &fragmentShader,
+         .descriptorSets = {
+            {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::Texture, .baseRegister = 0}, {.type = pk::DescriptorType::Sampler, .baseRegister = 0}}},
+         },
+         .pushConstantsSize = sizeof(SkyboxConstants),
+         .cullMode = pk::CullMode::None,
+         .colorFormat = swapChain.GetFormat(),
+         .depthFormat = swapChain.GetDepthFormat(),
+         // The depth buffer is cleared to 0, the far plane in reversed-Z. Only pixels still at
+         // 0, where no geometry was drawn, pass "greater or equal" against the triangle's 0.
+         .depthCompareOp = pk::CompareOp::GreaterEqual,
+         .isDepthWriteEnabled = false,
+      }
+   );
 }
 
 
@@ -673,13 +762,6 @@ void Run(const Options& options) {
 
    const std::vector<GpuMaterial> materials = CreateMaterials(device, pipelines.front(), model, textures, whiteTexture, sampler);
 
-   std::vector<pk::Buffer> frameConstantBuffers;
-   std::vector<pk::DescriptorSet> frameSets;
-   for (uint32_t i = 0; i < swapChain.GetFramesInFlight(); ++i) {
-      const auto& buffer = frameConstantBuffers.emplace_back(device, pk::BufferSettings{.size = sizeof(FrameConstants), .usage = pk::BufferUsage::Constant, .isHostWritable = true});
-      frameSets.emplace_back(device, pipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, buffer);
-   }
-
    // Split the draws by blending. Opaque draws are sorted by pipeline and material so that
    // each is bound as few times as possible; the depth buffer takes care of visibility.
    // Blended draws are sorted every frame, as their order depends on the camera.
@@ -706,10 +788,52 @@ void Run(const Options& options) {
    // alike usable.
    const float nearDistance = radius * 1e-3f;
 
-   FrameConstants frameConstants = {};
-   SetUpLighting(frameConstants, scene.lights, radius, options.ev100);
+   // The environment: a panorama, or a sky whose brightness follows the scene's lights.
+   std::optional<pk::HdrImageData> panorama;
+   if (!options.environmentPath.empty()) {
+      panorama = pk::DecodeHdrImage(pk::Filesystem::ReadBinaryFile(options.environmentPath));
+      PKZL_LOG_INFO("Environment '{}': {}x{}", options.environmentPath.filename().string(), panorama->width, panorama->height);
+   }
 
-   const auto clearColor = pk::Color::FromSrgbHex(0x1A1A1F);
+   FrameConstants frameConstants = {};
+   const std::optional<float> environmentIlluminance = panorama ? std::optional(EstimateEnvironmentIlluminance(*panorama)) : std::nullopt;
+   const float referenceIlluminance = SetUpLighting(frameConstants, scene.lights, radius, environmentIlluminance, options.ev100);
+
+   const auto environmentStart = std::chrono::steady_clock::now();
+   const Environment environment = [&] {
+      if (panorama) {
+         return Environment(device, *panorama);
+      }
+      // The sky stands in for light from everywhere other than the lights: blue sky, and
+      // light bounced off the ground. It is tied to the brightest light, so a scene lit only
+      // by small lights of its own does not drown in a sun-strength sky.
+      const float sky = referenceIlluminance * s_SkyFraction;
+      const float ground = referenceIlluminance * s_GroundFraction;
+      return Environment(device, {sky * 0.7f, sky * 0.85f, sky}, {ground, ground * 0.9f, ground * 0.8f});
+   }();
+   panorama.reset();
+   PKZL_LOG_INFO("Prepared the environment for image-based lighting in {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - environmentStart).count());
+   frameConstants.specularMipCount = environment.GetSpecularCube().GetMipCount();
+
+   // Clamped, so that the lookup table's edges are not blended with the opposite edges.
+   const pk::Sampler environmentSampler(device, {.filter = pk::Filter::Linear, .addressMode = pk::AddressMode::ClampToEdge});
+
+   std::vector<pk::Buffer> frameConstantBuffers;
+   std::vector<pk::DescriptorSet> frameSets;
+   for (uint32_t i = 0; i < swapChain.GetFramesInFlight(); ++i) {
+      const auto& buffer = frameConstantBuffers.emplace_back(device, pk::BufferSettings{.size = sizeof(FrameConstants), .usage = pk::BufferUsage::Constant, .isHostWritable = true});
+      pk::DescriptorSet& set = frameSets.emplace_back(device, pipelines.front(), s_FrameSetIndex);
+      set.SetConstantBuffer(FrameBindingConstants, buffer);
+      set.SetTexture(FrameBindingIrradiance, environment.GetIrradianceCube());
+      set.SetTexture(FrameBindingSpecular, environment.GetSpecularCube());
+      set.SetTexture(FrameBindingBrdfLookupTable, environment.GetBrdfLookupTable());
+      set.SetSampler(FrameBindingSampler, environmentSampler);
+   }
+
+   const pk::Pipeline skyboxPipeline = CreateSkyboxPipeline(device, swapChain);
+   pk::DescriptorSet skyboxSet(device, skyboxPipeline, 0);
+   skyboxSet.SetTexture(0, environment.GetEnvironmentCube());
+   skyboxSet.SetSampler(1, environmentSampler);
 
    PKZL_LOG_INFO("{} opaque and {} blended draws. Left drag to orbit, right or middle drag to pan, scroll to zoom.", opaqueItems.size(), blendedItems.size());
 
@@ -730,7 +854,8 @@ void Run(const Options& options) {
 
       const float aspectRatio = static_cast<float>(frame->backBuffer.GetWidth()) / static_cast<float>(frame->backBuffer.GetHeight());
       const rtm::matrix4x4f projection = pk::CreatePerspectiveMatrix(s_VerticalFov, aspectRatio, nearDistance);
-      frameConstants.viewProjection = pk::ToFloat4x4(rtm::matrix_mul(camera.GetViewMatrix(), projection));
+      const rtm::matrix4x4f view = camera.GetViewMatrix();
+      frameConstants.viewProjection = pk::ToFloat4x4(rtm::matrix_mul(view, projection));
       rtm::vector_store3(camera.GetPosition(), frameConstants.cameraPosition.data());
       frameConstantBuffers[frame->inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
 
@@ -748,7 +873,7 @@ void Run(const Options& options) {
       pk::CommandList& commandList = frame->commandList;
       commandList.BeginRendering({
          .colorTarget = &frame->backBuffer,
-         .clearColor = clearColor,
+         .clearColor = pk::Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it
          .depthTarget = &*frame->depthBuffer,
          .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
       });
@@ -780,6 +905,21 @@ void Run(const Options& options) {
       for (const DrawItem& item : opaqueItems) {
          draw(item);
       }
+
+      // The skybox, after opaque geometry so that the depth test skips the pixels it covers,
+      // and before blended surfaces, which must be drawn over it. The view's translation is
+      // left out: the environment is infinitely far away.
+      const rtm::matrix4x4f viewRotation = rtm::matrix_set(view.x_axis, view.y_axis, view.z_axis, rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f));
+      const SkyboxConstants skyboxConstants = {
+         .inverseViewProjection = pk::ToFloat4x4(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection))),
+         .exposure = frameConstants.exposure,
+      };
+      commandList.BindPipeline(skyboxPipeline);
+      commandList.BindDescriptorSet(0, skyboxSet);
+      commandList.PushConstants(skyboxConstants);
+      commandList.Draw(3);
+      boundPipeline = nullptr;
+
       for (const DrawItem& item : blendedItems) {
          draw(item);
       }

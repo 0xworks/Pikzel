@@ -72,9 +72,37 @@ nri::DescriptorType ToNri(const DescriptorType type) {
          return nri::DescriptorType::TEXTURE;
       case DescriptorType::Sampler:
          return nri::DescriptorType::SAMPLER;
+      case DescriptorType::StorageTexture:
+         return nri::DescriptorType::STORAGE_TEXTURE;
       case DescriptorType::ConstantBuffer:
       default:
          return nri::DescriptorType::CONSTANT_BUFFER;
+   }
+}
+
+
+void ValidateLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayout>& descriptorSets, const uint32_t pushConstantsSize) {
+   // Push constants live in register space 0 (see GraphicsPipelineSettings), so no
+   // descriptor set may use it. Each set also needs a space of its own.
+   for (std::size_t i = 0; i < descriptorSets.size(); ++i) {
+      const auto space = descriptorSets[i].registerSpace;
+      if (pushConstantsSize > 0 && space == 0) {
+         throw std::invalid_argument("Register space 0 is reserved for push constants; descriptor sets must use other spaces");
+      }
+      for (std::size_t j = 0; j < i; ++j) {
+         if (descriptorSets[j].registerSpace == space) {
+            throw std::invalid_argument(std::format("Two descriptor sets use register space {}", space));
+         }
+      }
+   }
+
+   // NRI requires push constants to be a whole number of 32-bit values.
+   if (pushConstantsSize % 4 != 0) {
+      throw std::invalid_argument("pushConstantsSize must be a multiple of 4");
+   }
+   const auto maxPushConstantsSize = device.GetNri().GetDeviceDesc(device.GetDevice()).pipelineLayout.rootConstantMaxSize;
+   if (pushConstantsSize > maxPushConstantsSize) {
+      throw std::invalid_argument(std::format("pushConstantsSize is {} bytes, but this device supports at most {}", pushConstantsSize, maxPushConstantsSize));
    }
 }
 
@@ -97,45 +125,18 @@ void ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettin
       }
    }
 
-   // Push constants live in register space 0 (see GraphicsPipelineSettings), so no
-   // descriptor set may use it. Each set also needs a space of its own.
-   for (std::size_t i = 0; i < settings.descriptorSets.size(); ++i) {
-      const auto space = settings.descriptorSets[i].registerSpace;
-      if (settings.pushConstantsSize > 0 && space == 0) {
-         throw std::invalid_argument("Register space 0 is reserved for push constants; descriptor sets must use other spaces");
-      }
-      for (std::size_t j = 0; j < i; ++j) {
-         if (settings.descriptorSets[j].registerSpace == space) {
-            throw std::invalid_argument(std::format("Two descriptor sets use register space {}", space));
-         }
-      }
-   }
-
-   // NRI requires push constants to be a whole number of 32-bit values.
-   if (settings.pushConstantsSize % 4 != 0) {
-      throw std::invalid_argument("GraphicsPipelineSettings::pushConstantsSize must be a multiple of 4");
-   }
-   const auto maxPushConstantsSize = device.GetNri().GetDeviceDesc(device.GetDevice()).pipelineLayout.rootConstantMaxSize;
-   if (settings.pushConstantsSize > maxPushConstantsSize) {
-      throw std::invalid_argument(std::format("GraphicsPipelineSettings::pushConstantsSize is {} bytes, but this device supports at most {}", settings.pushConstantsSize, maxPushConstantsSize));
-   }
-}
-
+   ValidateLayout(device, settings.descriptorSets, settings.pushConstantsSize);
 }
 
 
-Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& settings)
-: m_Device(&device), m_DescriptorSetLayouts(settings.descriptorSets), m_VertexStride(settings.vertexStride), m_PushConstantsSize(settings.pushConstantsSize) {
-   ValidateSettings(device, settings);
-
-   const auto& nri = device.GetNri();
-   constexpr auto shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
+// Builds the pipeline layout (descriptor sets and push constants) shared by graphics and
+// compute pipelines. shaderStages are the stages that can see the resources.
+nri::PipelineLayout* CreatePipelineLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayout>& descriptorSets, const uint32_t pushConstantsSize, const nri::StageBits shaderStages) {
    // Translate the descriptor set layouts. The ranges of all sets go into one array, which
    // the per-set descriptions point into, so it is filled completely before any pointers
    // into it are taken.
    std::vector<nri::DescriptorRangeDesc> ranges;
-   for (const auto& set : settings.descriptorSets) {
+   for (const auto& set : descriptorSets) {
       for (const auto& range : set.ranges) {
          ranges.push_back({
             .baseRegisterIndex = range.baseRegister,
@@ -149,7 +150,7 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
 
    std::vector<nri::DescriptorSetDesc> sets;
    std::size_t firstRange = 0;
-   for (const auto& set : settings.descriptorSets) {
+   for (const auto& set : descriptorSets) {
       sets.push_back({
          .registerSpace = set.registerSpace,
          .ranges = ranges.data() + firstRange,
@@ -162,18 +163,31 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
    // register space, 0.
    const nri::RootConstantDesc pushConstants = {
       .registerIndex = 0,
-      .size = settings.pushConstantsSize,
+      .size = pushConstantsSize,
       .shaderStages = shaderStages,
    };
 
    nri::PipelineLayoutDesc layoutDesc = {};
    layoutDesc.rootRegisterSpace = 0;
-   layoutDesc.rootConstants = settings.pushConstantsSize > 0 ? &pushConstants : nullptr;
-   layoutDesc.rootConstantNum = settings.pushConstantsSize > 0 ? 1 : 0;
+   layoutDesc.rootConstants = pushConstantsSize > 0 ? &pushConstants : nullptr;
+   layoutDesc.rootConstantNum = pushConstantsSize > 0 ? 1 : 0;
    layoutDesc.descriptorSets = sets.data();
    layoutDesc.descriptorSetNum = static_cast<uint32_t>(sets.size());
    layoutDesc.shaderStages = shaderStages;
-   CheckNri(nri.CreatePipelineLayout(device.GetDevice(), layoutDesc, m_PipelineLayout), "CreatePipelineLayout");
+   nri::PipelineLayout* layout = nullptr;
+   CheckNri(device.GetNri().CreatePipelineLayout(device.GetDevice(), layoutDesc, layout), "CreatePipelineLayout");
+   return layout;
+}
+
+}
+
+
+Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& settings)
+: m_Device(&device), m_DescriptorSetLayouts(settings.descriptorSets), m_VertexStride(settings.vertexStride), m_PushConstantsSize(settings.pushConstantsSize) {
+   ValidateSettings(device, settings);
+
+   const auto& nri = device.GetNri();
+   m_PipelineLayout = CreatePipelineLayout(device, settings.descriptorSets, settings.pushConstantsSize, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
 
    // The entry point name is only used by Vulkan, where a SPIR-V module may hold several
    // entry points. A DXIL shader has exactly one, so D3D12 has no use for it.
@@ -248,13 +262,34 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
 }
 
 
+Pipeline::Pipeline(GraphicsDevice& device, const ComputePipelineSettings& settings)
+: m_Device(&device), m_DescriptorSetLayouts(settings.descriptorSets), m_PushConstantsSize(settings.pushConstantsSize), m_IsCompute(true) {
+   assert(settings.computeShader && "ComputePipelineSettings::computeShader must be set");
+   ValidateLayout(device, settings.descriptorSets, settings.pushConstantsSize);
+
+   const auto& nri = device.GetNri();
+   m_PipelineLayout = CreatePipelineLayout(device, settings.descriptorSets, settings.pushConstantsSize, nri::StageBits::COMPUTE_SHADER);
+
+   const auto bytecode = settings.computeShader->GetBytecode();
+   nri::ComputePipelineDesc desc = {};
+   desc.pipelineLayout = m_PipelineLayout;
+   desc.shader = {.stage = nri::StageBits::COMPUTE_SHADER, .bytecode = bytecode.data(), .size = bytecode.size(), .entryPointName = settings.computeShader->GetEntryPoint().c_str()};
+
+   const auto result = nri.CreateComputePipeline(device.GetDevice(), desc, m_Pipeline);
+   if (result != nri::Result::SUCCESS) {
+      Release();
+      CheckNri(result, "CreateComputePipeline");
+   }
+}
+
+
 Pipeline::~Pipeline() {
    Release();
 }
 
 
 Pipeline::Pipeline(Pipeline&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_PipelineLayout(std::exchange(other.m_PipelineLayout, nullptr)), m_Pipeline(std::exchange(other.m_Pipeline, nullptr)), m_DescriptorSetLayouts(std::exchange(other.m_DescriptorSetLayouts, {})), m_VertexStride(std::exchange(other.m_VertexStride, 0)), m_PushConstantsSize(std::exchange(other.m_PushConstantsSize, 0)) {}
+: m_Device(std::exchange(other.m_Device, nullptr)), m_PipelineLayout(std::exchange(other.m_PipelineLayout, nullptr)), m_Pipeline(std::exchange(other.m_Pipeline, nullptr)), m_DescriptorSetLayouts(std::exchange(other.m_DescriptorSetLayouts, {})), m_VertexStride(std::exchange(other.m_VertexStride, 0)), m_PushConstantsSize(std::exchange(other.m_PushConstantsSize, 0)), m_IsCompute(std::exchange(other.m_IsCompute, false)) {}
 
 
 Pipeline& Pipeline::operator=(Pipeline&& other) noexcept {
@@ -266,8 +301,14 @@ Pipeline& Pipeline::operator=(Pipeline&& other) noexcept {
       m_DescriptorSetLayouts = std::exchange(other.m_DescriptorSetLayouts, {});
       m_VertexStride = std::exchange(other.m_VertexStride, 0);
       m_PushConstantsSize = std::exchange(other.m_PushConstantsSize, 0);
+      m_IsCompute = std::exchange(other.m_IsCompute, false);
    }
    return *this;
+}
+
+
+bool Pipeline::IsCompute() const {
+   return m_IsCompute;
 }
 
 

@@ -1,5 +1,5 @@
-// Physically based shading: the glTF metallic-roughness BRDF, punctual lights, a simple
-// ambient term and tone mapping.
+// Physically based shading: the glTF metallic-roughness BRDF, punctual lights, image-based
+// lighting from the environment, and tone mapping.
 //
 // This module holds the shading maths and nothing about resource binding, so it can be read
 // (and later reused) on its own. Model.slang binds the data and calls into it. See
@@ -219,47 +219,45 @@ float3 ShadeLight(Surface surface, float3 position, float3 v, Light light) {
 }
 
 // ------------------------------------------------------------------------------------
-// Ambient light
+// Image-based lighting
 // ------------------------------------------------------------------------------------
 //
-// Light that does not come straight from a light: from the sky, and bounced off other
-// surfaces. Without it, everything facing away from the lights is black. This is a
-// placeholder for image-based lighting and global illumination: the environment is a
-// "hemisphere", one luminance above the horizon (the sky) blending into another below it
-// (the ground), in candela per square metre.
+// Light from the environment: every direction around the surface, not just the punctual
+// lights. Integrating it per pixel would be far too slow, so most of the work is done once,
+// when the environment is loaded (see Ibl.slang), leaving three lookups here.
 
-float3 SampleHemisphere(float3 skyLuminance, float3 groundLuminance, float3 direction) {
-   return lerp(groundLuminance, skyLuminance, direction.y * 0.5 + 0.5);
-}
+// The textures image-based lighting reads. Made by Environment.cpp.
+struct EnvironmentMaps {
+   // Irradiance / pi for each normal direction.
+   TextureCube irradiance;
+   // The environment prefiltered by the specular lobe: mip level 0 for a mirror, the last
+   // level for fully rough.
+   TextureCube specular;
+   uint specularMipCount;
+   // The split-sum scale (red) and bias (green) to F0, by N.V (across) and roughness (down).
+   Texture2D brdfLookupTable;
+   SamplerState linearSampler;
+};
 
-// How much of the environment the specular lobe reflects, integrated over all directions,
-// as a function of F0, roughness and N.V. Image-based lighting usually reads this from a
-// precomputed 2D table (the "split sum" approximation, Karis 2013). This is an analytic fit
-// of that table, from Karis 2014, "Physically Based Shading on Mobile", good enough for an
-// environment as smooth as a hemisphere.
-float3 EnvironmentBrdfApprox(float3 f0, float roughness, float nDotV) {
-   const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
-   const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
-   const float4 r = roughness * c0 + c1;
-   const float a004 = min(r.x * r.x, exp2(-9.28 * nDotV)) * r.x + r.y;
-   const float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
-   return f0 * ab.x + ab.y;
-}
-
-// Diffuse reflection of the environment: a Lambertian surface under a sky of uniform
-// luminance L receives pi * L lux, and reflects albedo / pi of it, so it shows albedo * L.
-// Specular reflection: the environment seen in the mirror direction, weighted by how much
-// the specular lobe reflects.
-float3 ShadeAmbient(Surface surface, float3 v, float3 skyLuminance, float3 groundLuminance, float occlusion) {
+float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float occlusion) {
    const float3 n = surface.normal;
    const float nDotV = max(dot(n, v), 1e-4);
+
+   // Diffuse: the irradiance arriving around the normal, times albedo.
+   const float3 diffuse = GetDiffuseColor(surface) * maps.irradiance.SampleLevel(maps.linearSampler, n, 0.0).rgb;
+
+   // Specular, by the split-sum approximation: the environment seen in the mirror direction
+   // through a lobe of this roughness, times the BRDF's integral for this F0, N.V and
+   // roughness. Roughness picks the prefiltered level; levels in between are interpolated,
+   // since the sampler filters between mip levels too.
    const float3 r = reflect(-v, n);
+   const float level = surface.roughness * float(maps.specularMipCount - 1);
+   const float3 prefiltered = maps.specular.SampleLevel(maps.linearSampler, r, level).rgb;
+   const float2 scaleBias = maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(nDotV, surface.roughness), 0.0).rg;
+   const float3 specular = prefiltered * (GetF0(surface) * scaleBias.x + scaleBias.y);
 
-   const float3 diffuse = GetDiffuseColor(surface) * SampleHemisphere(skyLuminance, groundLuminance, n);
-   const float3 specular = EnvironmentBrdfApprox(GetF0(surface), surface.roughness, nDotV) * SampleHemisphere(skyLuminance, groundLuminance, r);
-
-   // Ambient occlusion only darkens ambient light: it says how much of the environment a
-   // point can see, and says nothing about a punctual light, which shadows will handle.
+   // Ambient occlusion only darkens environment light: it says how much of the environment
+   // a point can see, and says nothing about a punctual light, which shadows will handle.
    return (diffuse + specular) * occlusion;
 }
 

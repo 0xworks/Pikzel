@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -12,6 +13,7 @@ struct Queue;
 
 namespace Pikzel {
 
+class CommandList;
 struct NriInterface;
 
 // The low-level graphics API the renderer runs on. Vulkan is always available. D3D12 is
@@ -78,6 +80,12 @@ public:
    // Blocks until the GPU has finished all submitted work. Needed before destroying or
    // recreating objects the GPU may still be using; too slow to call every frame.
    void WaitIdle() const;
+
+   // Records commands with record, submits them to the graphics queue and waits for the
+   // GPU to finish them. For one-off work outside the frame loop, such as precomputing
+   // textures with compute shaders at load time. It waits for the GPU and creates and
+   // destroys its own command buffer each time, so it is too slow to use every frame.
+   void RunCommands(const std::function<void(CommandList&)>& record);
 
    GraphicsApi GetApi() const;
 

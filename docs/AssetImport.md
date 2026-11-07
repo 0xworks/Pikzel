@@ -114,7 +114,7 @@ Several glTF rules affect the pipeline state:
 
 That is six pipelines (opaque or blended, times back, front or no culling), created up front with one shared layout.
 
-Surfaces are shaded with glTF's metallic-roughness BRDF, with normal maps, lit by the model's own lights (or a sun when it has none) and a simple ambient term, with exposure and tone mapping. [Lighting](Lighting.md) describes it.
+Surfaces are shaded with glTF's metallic-roughness BRDF, with normal maps, lit by the model's own lights and by image-based lighting from an HDR environment (or a default sky and sun), with exposure and tone mapping. [Lighting](Lighting.md) describes it.
 
 The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Assets) are useful for checking the importer. These were used during development, on both Vulkan and D3D12:
 
