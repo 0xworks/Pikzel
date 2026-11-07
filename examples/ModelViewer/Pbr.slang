@@ -153,6 +153,9 @@ struct Light {
    // the inner and outer angles.
    float spotScale;
    float spotOffset;
+   // Spot and point lights only: which shadow map is the light's, for shaders that have
+   // shadow maps (see Model.slang). Shading here does not use it.
+   uint shadowIndex;
 };
 
 // How a light reaches one point: the direction towards it, and the illuminance it

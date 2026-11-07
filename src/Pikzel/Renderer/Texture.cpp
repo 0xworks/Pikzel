@@ -59,14 +59,11 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    if (settings.isCube && settings.width != settings.height) {
       throw std::invalid_argument(std::format("Cube map faces must be square, not {}x{}", settings.width, settings.height));
    }
-   if (settings.isCube && (HasFlag(settings.usage, TextureUsage::ColorAttachment) || HasFlag(settings.usage, TextureUsage::DepthAttachment))) {
-      throw std::invalid_argument("Cube maps cannot be rendered into yet");
-   }
    if (settings.layerCount == 0) {
       throw std::invalid_argument("TextureSettings::layerCount must be at least 1");
    }
-   if (settings.isCube && settings.layerCount != 1) {
-      throw std::invalid_argument("Cube map arrays are not supported yet; a cube map's six faces are implied by isCube");
+   if (settings.layerCount > 1 && !settings.isArray) {
+      throw std::invalid_argument(std::format("A texture with {} layers must have TextureSettings::isArray set", settings.layerCount));
    }
 
    const auto& nri = device.GetNri();
@@ -79,8 +76,10 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    desc.height = ToNriDim(settings.height);
    desc.depth = 1;
    desc.mipNum = static_cast<nri::Dim_t>(settings.mipCount);
-   // A cube map is a 2D texture with six array layers; only its views make it a cube.
-   desc.layerNum = static_cast<nri::Dim_t>(settings.isCube ? 6 : settings.layerCount);
+   // A cube map is a 2D texture with six array layers per cube; only its views make it a
+   // cube.
+   const uint32_t layerNum = settings.isCube ? 6 * settings.layerCount : settings.layerCount;
+   desc.layerNum = static_cast<nri::Dim_t>(layerNum);
    desc.sampleNum = 1;
    CheckNri(nri.CreateTexture(device.GetDevice(), desc, m_Texture), "CreateTexture");
 
@@ -101,8 +100,9 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       // mipNum and layerNum of REMAINING (zero) mean "all of them". The shader resource view
       // covers every mip level and layer; the attachment views one layer of the first mip
       // level each, as rendering writes one level of one layer at a time.
-      const bool isArray = settings.layerCount > 1;
-      const auto shaderResourceType = settings.isCube ? nri::TextureView::TEXTURE_CUBE : (isArray ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE);
+      const auto cubeType = settings.isArray ? nri::TextureView::TEXTURE_CUBE_ARRAY : nri::TextureView::TEXTURE_CUBE;
+      const auto flatType = settings.isArray ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE;
+      const auto shaderResourceType = settings.isCube ? cubeType : flatType;
       if (HasFlag(settings.usage, TextureUsage::ShaderResource)) {
          const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = shaderResourceType, .format = desc.format};
          CheckNri(nri.CreateTextureView(viewDesc, m_ShaderResourceView), "CreateTextureView");
@@ -111,7 +111,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       // header). A cube's storage view is a 2D array of its six faces: storage textures
       // are written by texel coordinates, which cube views do not have.
       if (HasFlag(settings.usage, TextureUsage::Storage)) {
-         const auto storageType = (settings.isCube || isArray) ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
+         const auto storageType = (settings.isCube || settings.isArray) ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
          for (uint32_t mipLevel = 0; mipLevel < settings.mipCount; ++mipLevel) {
             const auto mip = static_cast<nri::Dim_t>(mipLevel);
             const nri::TextureViewDesc storageDesc = {.texture = m_Texture, .type = storageType, .format = desc.format, .mipOffset = mip, .mipNum = 1};
@@ -125,7 +125,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       const bool isColorAttachment = HasFlag(settings.usage, TextureUsage::ColorAttachment);
       if (isColorAttachment || HasFlag(settings.usage, TextureUsage::DepthAttachment)) {
          const auto attachmentType = isColorAttachment ? nri::TextureView::COLOR_ATTACHMENT : nri::TextureView::DEPTH_STENCIL_ATTACHMENT;
-         for (uint32_t layer = 0; layer < settings.layerCount; ++layer) {
+         for (uint32_t layer = 0; layer < layerNum; ++layer) {
             const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = attachmentType, .format = desc.format, .mipNum = 1, .layerOffset = static_cast<nri::Dim_t>(layer), .layerNum = 1};
             CheckNri(nri.CreateTextureView(viewDesc, m_AttachmentViews.emplace_back()), "CreateTextureView");
          }
@@ -144,7 +144,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings, const 
    if (!HasFlag(settings.usage, TextureUsage::ShaderResource)) {
       throw std::invalid_argument("A texture created with initial data must have TextureUsage::ShaderResource");
    }
-   if (settings.isCube || settings.layerCount != 1) {
+   if (settings.isCube || settings.isArray) {
       throw std::invalid_argument("Cube maps and texture arrays cannot be created with initial data yet");
    }
 

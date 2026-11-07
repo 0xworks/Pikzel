@@ -6,7 +6,9 @@
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace pk = Pikzel;
@@ -122,5 +124,70 @@ TEST_CASE("Orthographic projection is reversed-Z and linear in depth", "[rendere
    SECTION("the box's edges map to the edges of clip space, whatever the distance") {
       CheckVector(TransformPoint(2.0f, 3.0f, -nearDistance, projection), 1.0f, 1.0f, 1.0f, 1.0f);
       CheckVector(TransformPoint(-2.0f, -3.0f, -farDistance, projection), -1.0f, -1.0f, 0.0f, 1.0f);
+   }
+}
+
+
+TEST_CASE("Cube face views put each direction where the GPU samples it", "[renderer][camera]") {
+   // The GPU's cube lookup, as D3D12 and Vulkan define it: the face is the direction's
+   // largest component, and the other two, divided by it, give the texture coordinates.
+   struct Lookup {
+      uint32_t face;
+      float u;
+      float v;
+   };
+   const auto lookup = [](const float x, const float y, const float z) {
+      const float ax = std::abs(x);
+      const float ay = std::abs(y);
+      const float az = std::abs(z);
+      uint32_t face = 0;
+      float sc = 0.0f;
+      float tc = 0.0f;
+      float ma = 0.0f;
+      if (ax >= ay && ax >= az) {
+         face = x > 0.0f ? 0 : 1;
+         sc = x > 0.0f ? -z : z;
+         tc = -y;
+         ma = ax;
+      } else if (ay >= az) {
+         face = y > 0.0f ? 2 : 3;
+         sc = x;
+         tc = y > 0.0f ? z : -z;
+         ma = ay;
+      } else {
+         face = z > 0.0f ? 4 : 5;
+         sc = z > 0.0f ? x : -x;
+         tc = -y;
+         ma = az;
+      }
+      return Lookup{face, (sc / ma + 1.0f) * 0.5f, (tc / ma + 1.0f) * 0.5f};
+   };
+
+   const auto position = rtm::vector_set(1.0f, -2.0f, 3.0f);
+   const float nearDistance = 0.1f;
+   const auto projection = pk::CreatePerspectiveMatrix(std::numbers::pi_v<float> / 2.0f, 1.0f, nearDistance);
+
+   // Directions into every face, off-centre in both texture coordinates so that a mirrored
+   // or rotated face would fail.
+   const float directions[][3] = {
+      {1.0f, 0.3f, -0.6f},
+      {-1.0f, -0.2f, 0.7f},
+      {0.4f, 1.0f, 0.25f},
+      {-0.35f, -1.0f, 0.5f},
+      {0.6f, -0.45f, 1.0f},
+      {-0.15f, 0.8f, -1.0f},
+   };
+   for (const auto& d : directions) {
+      const Lookup expected = lookup(d[0], d[1], d[2]);
+      const auto view = pk::CreateCubeFaceViewMatrix(position, expected.face);
+      const auto world = rtm::vector_add(position, rtm::vector_mul(rtm::vector_set(d[0], d[1], d[2]), 2.5f));
+      const auto clip = TransformPoint(rtm::vector_get_x(world), rtm::vector_get_y(world), rtm::vector_get_z(world), rtm::matrix_mul(view, projection));
+      const float w = rtm::vector_get_w(clip);
+      // Clip space has +y up, texture coordinates +v down.
+      CHECK_THAT(rtm::vector_get_x(clip) / w * 0.5f + 0.5f, WithinAbs(expected.u, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_y(clip) / w * -0.5f + 0.5f, WithinAbs(expected.v, s_Tolerance));
+      // Depth is near / distance along the face's axis: the largest component.
+      const float majorDistance = 2.5f * std::max({std::abs(d[0]), std::abs(d[1]), std::abs(d[2])});
+      CHECK_THAT(rtm::vector_get_z(clip) / w, WithinAbs(nearDistance / majorDistance, s_Tolerance));
    }
 }

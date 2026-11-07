@@ -12,6 +12,7 @@ target_sources(
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Renderer/CameraTests.cpp
+      Renderer/FrustumTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/ShaderTypesTests.cpp
 )

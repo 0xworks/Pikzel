@@ -79,4 +79,37 @@ rtm::matrix4x4f CreateOrthographicMatrix(const float width, const float height, 
    };
 }
 
+
+rtm::matrix4x4f CreateCubeFaceViewMatrix(const rtm::vector4f position, const uint32_t face) {
+   assert(face < 6 && "A cube has faces 0 to 5");
+
+   // Each face looks down its own axis. The up directions are chosen so that, once x is
+   // mirrored below, each face's right and up match the GPU's layout: +X has u towards -Z
+   // and v towards -Y; +Y has u towards +X and v towards +Z; +Z has u towards +X and v
+   // towards -Y; and the negative faces likewise (see CubeTexelPoint in Ibl.slang).
+   struct FaceAxes {
+      rtm::vector4f forward;
+      rtm::vector4f up;
+   };
+   const FaceAxes axes[6] = {
+      {rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f)},
+      {rtm::vector_set(-1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f)},
+      {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, -1.0f)},
+      {rtm::vector_set(0.0f, -1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, 1.0f)},
+      {rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_set(0.0f, 1.0f, 0.0f)},
+      {rtm::vector_set(0.0f, 0.0f, -1.0f), rtm::vector_set(0.0f, 1.0f, 0.0f)},
+   };
+   const rtm::matrix4x4f view = CreateLookAtMatrix(position, rtm::vector_add(position, axes[face].forward), axes[face].up);
+
+   // View-space x is the first column (p * M uses each column for one output component), so
+   // negating that column mirrors x.
+   const rtm::vector4f mirror = rtm::vector_set(-1.0f, 1.0f, 1.0f, 1.0f);
+   return rtm::matrix4x4f{
+      rtm::vector_mul(view.x_axis, mirror),
+      rtm::vector_mul(view.y_axis, mirror),
+      rtm::vector_mul(view.z_axis, mirror),
+      rtm::vector_mul(view.w_axis, mirror),
+   };
+}
+
 }

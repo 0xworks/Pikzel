@@ -2,6 +2,8 @@
 
 #include <rtm/types.h>
 
+#include <cstdint>
+
 // View and projection matrices, following the engine's coordinate conventions.
 //
 // Coordinate system
@@ -49,5 +51,18 @@ rtm::matrix4x4f CreatePerspectiveMatrix(float verticalFov, float aspectRatio, fl
 // which is how a directional light (infinitely far away) sees the scene. Unlike the
 // perspective projection, depth is linear in distance and the far plane must be finite.
 rtm::matrix4x4f CreateOrthographicMatrix(float width, float height, float nearDistance, float farDistance);
+
+// Returns the view matrix for rendering face `face` (0 to 5, in the order +X, -X, +Y, -Y,
+// +Z, -Z) of a cube map centred on position, with a 90 degree, square perspective
+// projection. The rendered image then lands in the face exactly where the GPU looks when
+// the cube is sampled with a world-space direction from position.
+//
+// The GPU's cube faces are laid out as seen from inside the cube, and that layout is
+// left-handed: on the +X face, for example, u increases towards -Z and v towards -Y. A
+// right-handed camera looking down +X sees +Z to its right instead, the mirror image. So
+// the matrix mirrors view-space x, and like any mirroring transform it reverses the winding
+// of every triangle. Rendering through it must cull front faces where it would otherwise
+// cull back faces (and back where it would cull front).
+rtm::matrix4x4f CreateCubeFaceViewMatrix(rtm::vector4f position, uint32_t face);
 
 }
