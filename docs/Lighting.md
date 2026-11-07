@@ -8,8 +8,9 @@ This document describes how surfaces are lit: the lights a model brings with it,
 |---|---|---|
 | `LightData`, `LightType` | `Asset/ModelData.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
+| Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
 | `Pbr.slang` | `examples/ModelViewer/` | The BRDF, light evaluation, ambient term and tone mapping. No resource bindings, so it can be read on its own. |
-| `Model.slang` | `examples/ModelViewer/` | Binds frame and material data, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. |
+| `Model.slang` | `examples/ModelViewer/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. |
 | `GpuLight`, `SetUpLighting` | `examples/ModelViewer/Main.cpp` | Places lights in world space, packs them for the shader, chooses exposure and ambient light. |
 
 There is no scene renderer yet, so the shading code lives with the example that uses it. It moves into the engine when a second user (the shadow work, or a scene renderer) needs it.
@@ -94,6 +95,35 @@ The distance is kept above 1 cm, so that a surface touching a light does not rec
 
 **Spot cones.** The intensity falls from full at the inner cone angle to zero at the outer one. It is interpolated in the *cosine* of the angle from the axis, which the shader already has from a dot product, so no `acos` is needed per pixel. The result is squared for a softer edge. `cosAngle × scale + offset` is precomputed on the CPU, which saves two cosines and a division per pixel.
 
+## Normal mapping
+
+A normal map adds surface detail that the geometry does not have, such as dents, grooves and scratches, by giving a different normal at every texel. Lighting reacts to these normals as if the detail were real. Only the silhouette gives away that the surface is flat.
+
+### Tangent space
+
+The normals are stored relative to the surface, in **tangent space**: z points along the surface normal, x along the **tangent** and y along the **bitangent**, each mapped from [-1, 1] into the 0-1 range of a texture. An unperturbed normal is (0, 0, 1), stored as (0.5, 0.5, 1). That is why normal maps look mostly lilac. Storing normals relative to the surface rather than in object space means one map works wherever the texture is applied, including on deforming (skinned) meshes and on tiled or reused textures.
+
+The tangent and bitangent follow the texture's axes across the surface: the tangent points where texture coordinate *u* increases, and the bitangent points up the image. A vertex stores the tangent as a float4. xyz is the tangent, and w (+1 or -1) gives the bitangent as *cross(normal, tangent) × w*. w is -1 where the texture is mirrored, which artists do a lot to save texture space (the two halves of a symmetric face share one half of the map).
+
+### The frame must match the baker
+
+A normal map is usually baked from a high-detail model onto a low-detail one. The baker stores each normal relative to the tangent frame *it* computed for the low-detail mesh. The renderer must reconstruct exactly the same frame, or the detail comes out subtly wrong: lighting seams along UV seams, and bumps that turn into dents. There are many ways to compute tangents, but nearly every baker (Blender, Substance, xNormal, Marmoset) uses **MikkTSpace**, and glTF requires it when a file has no tangents. The engine therefore uses the reference implementation rather than its own.
+
+Two details make the frame match:
+
+- **In the importer:** MikkTSpace is given texture coordinates with *v* flipped. glTF puts (0, 0) at the top left of an image, while tangent-space normal maps follow the OpenGL convention, in which the bitangent points up the image.
+- **In the shader:** MikkTSpace's own recipe is followed. The bitangent is rebuilt per pixel from the interpolated normal and tangent, which are not normalised first, and only the final normal is normalised. The vertex shader does normalise both after transforming them: the inverse transpose shrinks normals where the model matrix stretches tangents, and MikkTSpace's frames are defined for unit vectors.
+
+The two copies of Sponza in common circulation show why the bitangent's sign matters. The older copy stores 23 of its normal maps with the green channel inverted, and most of its tangents with w = -1. The current Khronos copy has those maps' green channels flipped back and the signs of w flipped to match. The two flips cancel, so a renderer that honours w draws the two copies identically. In ModelViewer they differ by one pixel in a million (from JPEG re-encoding). A renderer that ignored w would draw one of them with its bumps inverted.
+
+### Transforms and facing
+
+- **Tangents** lie along the surface, so they transform with the model matrix itself. Normals transform with its inverse transpose.
+- **Mirrored transforms** (negative scale) reverse the frame's handedness. The bitangent is rebuilt with a cross product, which does not mirror, so the vertex shader flips w instead.
+- **Back faces** of double-sided materials flip the whole frame: normal, tangent and w. The back is lit as a surface in its own right, with its detail mirrored through the surface.
+
+Materials without a normal map are given the white placeholder texture with a normal scale of 0. White decodes to (1, 1, 1), and the zero scale turns that into (0, 0, 1): the unperturbed normal, with no separate shader path.
+
 ## Ambient light
 
 Without indirect light, everything facing away from the lights is black. Real indirect light comes from the sky and from light bounced off other surfaces. Image-based lighting (IBL) and global illumination model it properly. Until those exist, the environment is a **hemisphere**: a sky luminance above the horizon blending to a ground luminance below it.
@@ -125,16 +155,17 @@ These checks were used during development, on both Vulkan and D3D12:
 
 - **A grid of spheres** (generated, not in the repository), with metalness increasing upwards and roughness increasing to the right, on a ground plane. It shows that highlights spread and dim as roughness rises, that metals take on their base color in reflections and lose diffuse reflection, and that dielectrics keep a white highlight.
 - **The same grid with a point light and a spot light**, and no sun. It shows inverse-square falloff, the spot cone's inner and outer edges, light colors, the exposure chosen from the lights, and an emissive sphere at full brightness despite the dim exposure.
-- **Sponza** (Crytek), for a textured scene with metallic-roughness textures.
+- **Sponza**, for a textured scene with metallic-roughness textures and normal maps. Both copies in circulation (the older one and the current Khronos one) must render identically; see [Normal mapping](#normal-mapping).
+- **DamagedHelmet**, which has a normal map but no tangents in the file, so its tangents come from MikkTSpace.
+- **FlightHelmet**, with several normal-mapped materials on one model.
 
-The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres), [`LightsPunctualLamp`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/LightsPunctualLamp) and `DamagedHelmet` are good further checks.
+The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres), [`LightsPunctualLamp`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/LightsPunctualLamp) and [`NormalTangentMirrorTest`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentMirrorTest) are good further checks. The last is designed to catch exactly the tangent handedness mistakes described above.
 
 ## Not yet done
 
 In roughly the order they are likely to come:
 
 - **Shadows.** Every light currently reaches every surface facing it. Cascaded shadow maps for directional lights come next, with plain shadow maps for spot and point lights.
-- **Normal maps.** These need a tangent per vertex. glTF files may provide tangents. When they do not, the specification requires generating them with the MikkTSpace algorithm, which is what normal-map baking tools assume.
 - **An HDR render target** and a separate tone mapping pass (see above).
 - **Image-based lighting** in place of the hemisphere, from a prefiltered environment map.
 - **Many lights**, culled per tile or cluster.

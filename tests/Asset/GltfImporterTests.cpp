@@ -1,4 +1,5 @@
 #include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Core/Log.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -6,10 +7,14 @@
 #include <rtm/matrix3x4f.h>
 #include <rtm/vector4f.h>
 
+#include <spdlog/sinks/ringbuffer_sink.h>
+
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -255,6 +260,93 @@ TEST_CASE("Node rotations turn the way glTF specifies", "[asset][gltf]") {
 }
 
 
+TEST_CASE("Tangents are generated for normal-mapped primitives that have none", "[asset][gltf]") {
+   // Two quads in the XY plane, facing +Z, both with a normal-mapped material and no
+   // tangents. The first is textured the usual way: u grows along +X, and v grows down the
+   // image, along -Y (glTF puts (0, 0) at the top left). The second has its texture
+   // mirrored left to right, so u grows along -X.
+   //
+   // Expected: the tangent follows u, and w makes the bitangent, cross(normal, tangent) * w,
+   // point up the image (+Y) in both cases. So the first gets (1, 0, 0, +1) and the
+   // mirrored one (-1, 0, 0, -1).
+   //
+   // Buffer layout (bytes): 0 positions, 48 normals, 96 texture coordinates, 128 mirrored
+   // texture coordinates, 160 indices.
+   const std::array<float, 12> positions = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
+   const std::array<float, 12> normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+   const std::array<float, 8> uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+   const std::array<float, 8> mirroredUvs = {1, 1, 0, 1, 0, 0, 1, 0};
+   const std::array<uint32_t, 6> indices = {0, 1, 2, 0, 2, 3};
+   std::vector<std::byte> buffer;
+   const auto append = [&](const auto& values) {
+      const auto bytes = std::as_bytes(std::span(values));
+      buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+   };
+   append(positions);
+   append(normals);
+   append(uvs);
+   append(mirroredUvs);
+   append(indices);
+
+   // The normal map is a 1x1 PNG in a data URI. Its contents do not matter here.
+   const TemporaryDirectory directory("GltfTangents");
+   WriteFile(directory.GetPath() / "Quads.bin", buffer);
+   WriteFile(directory.GetPath() / "Quads.gltf", R"({
+      "asset": {"version": "2.0"},
+      "scenes": [{"nodes": [0]}],
+      "nodes": [{"mesh": 0}],
+      "meshes": [{"primitives": [
+         {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 4, "material": 0},
+         {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 3}, "indices": 4, "material": 0}
+      ]}],
+      "materials": [{"normalTexture": {"index": 0}}],
+      "textures": [{"source": 0}],
+      "images": [{"uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}],
+      "accessors": [
+         {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+         {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+         {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+         {"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC2"},
+         {"bufferView": 4, "componentType": 5125, "count": 6, "type": "SCALAR"}
+      ],
+      "bufferViews": [
+         {"buffer": 0, "byteOffset": 0, "byteLength": 48},
+         {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+         {"buffer": 0, "byteOffset": 96, "byteLength": 32},
+         {"buffer": 0, "byteOffset": 128, "byteLength": 32},
+         {"buffer": 0, "byteOffset": 160, "byteLength": 24}
+      ],
+      "buffers": [{"uri": "Quads.bin", "byteLength": 184}]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Quads.gltf");
+   REQUIRE(model.meshes.size() == 1);
+   REQUIRE(model.meshes[0].submeshes.size() == 2);
+
+   const auto checkSubmesh = [&](const pk::SubmeshData& submesh, const float x, const float w) {
+      // A flat quad has one tangent frame everywhere, so splitting the corners for
+      // MikkTSpace and merging identical ones again gives back the four original vertices.
+      CHECK(submesh.vertexCount == 4);
+      CHECK(submesh.indexCount == 6);
+      for (uint32_t i = 0; i < submesh.vertexCount; ++i) {
+         const pk::MeshVertex& vertex = model.vertices[submesh.baseVertex + i];
+         CHECK_THAT(vertex.tangent[0], WithinAbs(x, s_Tolerance));
+         CHECK_THAT(vertex.tangent[1], WithinAbs(0.0f, s_Tolerance));
+         CHECK_THAT(vertex.tangent[2], WithinAbs(0.0f, s_Tolerance));
+         CHECK_THAT(vertex.tangent[3], WithinAbs(w, s_Tolerance));
+      }
+   };
+
+   SECTION("Texture as usual") {
+      checkSubmesh(model.meshes[0].submeshes[0], 1.0f, 1.0f);
+   }
+
+   SECTION("Texture mirrored") {
+      checkSubmesh(model.meshes[0].submeshes[1], -1.0f, -1.0f);
+   }
+}
+
+
 TEST_CASE("glTF punctual lights are imported and attached to nodes", "[asset][gltf]") {
    // Light 1 gives no cone angles, so takes glTF's defaults; light 2 has an invalid zero
    // range, which is treated as unlimited.
@@ -306,6 +398,35 @@ TEST_CASE("glTF punctual lights are imported and attached to nodes", "[asset][gl
    CHECK(model.nodes[0].light == 0u);
    CHECK_FALSE(model.nodes[1].light.has_value());
    CHECK(model.nodes[2].light == 1u);
+}
+
+
+TEST_CASE("Extensions a file uses but the importer does not support are reported", "[asset][gltf]") {
+   // KHR_materials_transmission is used but not required, so the file imports, without it.
+   // KHR_lights_punctual is supported, so it must not be reported.
+   const TemporaryDirectory directory("GltfUnsupportedExtension");
+   WriteFile(directory.GetPath() / "Glass.gltf", R"({
+      "asset": {"version": "2.0"},
+      "extensionsUsed": ["KHR_materials_transmission", "KHR_lights_punctual"],
+      "materials": [{"name": "Glass", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}}}]
+   })");
+
+   // Capture what the importer logs, alongside the usual console output.
+   const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(16);
+   spdlog::logger& logger = pk::Log::GetCoreLogger();
+   logger.sinks().push_back(sink);
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Glass.gltf");
+   logger.sinks().pop_back();
+
+   CHECK(model.materials.size() == 1);
+   const std::vector<std::string> messages = sink->last_formatted();
+   const auto isWarning = [](const std::string& message) {
+      return message.contains("features the importer does not support");
+   };
+   const auto warning = std::ranges::find_if(messages, isWarning);
+   REQUIRE(warning != messages.end());
+   CHECK(warning->contains("extension KHR_materials_transmission"));
+   CHECK_FALSE(warning->contains("KHR_lights_punctual"));
 }
 
 

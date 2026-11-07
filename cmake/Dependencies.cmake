@@ -153,6 +153,29 @@ add_library(stb INTERFACE)
 add_library(stb::stb ALIAS stb)
 target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
 
+# MikkTSpace: tangent generation for normal mapping.
+#
+# A normal map stores normals relative to a tangent frame at each vertex, and only decodes
+# correctly with the same frame the baking tool used. MikkTSpace is the algorithm nearly all
+# bakers (Blender, Substance, xNormal, Marmoset) use, and glTF requires it when a file has
+# no tangents of its own. Reimplementing it would have to match its every detail to give
+# the same frames, so the reference implementation is used: one C file, zlib licence.
+#
+# It has no release tags, so it is pinned to a commit and checked against a hash, like stb.
+# It is built as a small static library of its own because it is C, not C++.
+FetchContent_Declare(
+   mikktspace
+   URL "https://github.com/mmikk/MikkTSpace/archive/3e895b49d05ea07e4c2133156cfa94369e19e409.zip"
+   URL_HASH SHA256=0fd3d51f10dd521cfb72195c6fc8112fe935a48f7ed86c511f3b2b9ffebea45d
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
+)
+FetchContent_MakeAvailable(mikktspace)
+
+add_library(mikktspace STATIC "${mikktspace_SOURCE_DIR}/mikktspace.c")
+add_library(mikktspace::mikktspace ALIAS mikktspace)
+target_include_directories(mikktspace SYSTEM PUBLIC "${mikktspace_SOURCE_DIR}")
+
 # Catch2: unit testing. Only needed when the tests are built.
 if(PKZL_BUILD_TESTS)
    FetchContent_Declare(
@@ -229,7 +252,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace Catch2 Catch2WithMain)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

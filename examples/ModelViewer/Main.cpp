@@ -148,9 +148,7 @@ static_assert(offsetof(FrameConstants, groundLuminance) == 96);
 static_assert(offsetof(FrameConstants, lights) == 112);
 static_assert(sizeof(FrameConstants) == 112 + sizeof(GpuLight) * s_MaxLights);
 
-// Mirrors MaterialConstants in Model.slang. The shader struct ends after alphaCutoff (44
-// bytes); the padding rounds this one up to whole 16-byte rows, which is how much a
-// constant buffer actually reads.
+// Mirrors MaterialConstants in Model.slang.
 struct MaterialConstants {
    std::array<float, 4> baseColorFactor;
    std::array<float, 3> emissiveFactor;
@@ -158,7 +156,7 @@ struct MaterialConstants {
    float roughnessFactor;
    float occlusionStrength;
    float alphaCutoff;
-   float padding;
+   float normalScale;
 };
 
 static_assert(offsetof(MaterialConstants, baseColorFactor) == 0);
@@ -167,6 +165,7 @@ static_assert(offsetof(MaterialConstants, metallicFactor) == 28);
 static_assert(offsetof(MaterialConstants, roughnessFactor) == 32);
 static_assert(offsetof(MaterialConstants, occlusionStrength) == 36);
 static_assert(offsetof(MaterialConstants, alphaCutoff) == 40);
+static_assert(offsetof(MaterialConstants, normalScale) == 44);
 static_assert(sizeof(MaterialConstants) == 48);
 
 // Positions of the material descriptor set's ranges (see CreatePipeline), which is how
@@ -177,6 +176,7 @@ enum MaterialBinding : uint32_t {
    MaterialBindingMetallicRoughness,
    MaterialBindingOcclusion,
    MaterialBindingEmissive,
+   MaterialBindingNormal,
    MaterialBindingSampler,
 };
 
@@ -338,12 +338,13 @@ pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swa
             {.location = 0, .semanticName = "POSITION", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, position)},
             {.location = 1, .semanticName = "NORMAL", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, normal)},
             {.location = 2, .semanticName = "TEXCOORD", .semanticIndex = 0, .format = pk::Format::RG32Float, .offset = offsetof(pk::MeshVertex, uv)},
+            {.location = 3, .semanticName = "TANGENT", .format = pk::Format::RGBA32Float, .offset = offsetof(pk::MeshVertex, tangent)},
          },
          .vertexStride = sizeof(pk::MeshVertex),
          .descriptorSets = {
             // s_FrameSetIndex: per-frame constants, b0 in space1.
             {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}}},
-            // s_MaterialSetIndex: material constants b0, textures t0-t3 and sampler s0, in
+            // s_MaterialSetIndex: material constants b0, textures t0-t4 and sampler s0, in
             // space2, in the order of MaterialBinding.
             {
                .registerSpace = 2,
@@ -353,6 +354,7 @@ pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swa
                   {.type = pk::DescriptorType::Texture, .baseRegister = 1},
                   {.type = pk::DescriptorType::Texture, .baseRegister = 2},
                   {.type = pk::DescriptorType::Texture, .baseRegister = 3},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 4},
                   {.type = pk::DescriptorType::Sampler, .baseRegister = 0},
                },
             },
@@ -399,7 +401,9 @@ std::vector<GpuMaterial> CreateMaterials(pk::GraphicsDevice& device, const pk::P
          .roughnessFactor = material.roughnessFactor,
          .occlusionStrength = material.occlusionImage ? material.occlusionStrength : 0.0f,
          .alphaCutoff = material.alphaMode == pk::AlphaMode::Mask ? material.alphaCutoff : 0.0f,
-         .padding = 0.0f,
+         // Without a normal map, a scale of 0 makes the white placeholder decode to the
+         // unperturbed surface normal (see Model.slang).
+         .normalScale = material.normalImage ? material.normalScale : 0.0f,
       };
 
       GpuMaterial& gpuMaterial = gpuMaterials.emplace_back(GpuMaterial{
@@ -419,6 +423,7 @@ std::vector<GpuMaterial> CreateMaterials(pk::GraphicsDevice& device, const pk::P
       set.SetTexture(MaterialBindingMetallicRoughness, textureOrWhite(material.metallicRoughnessImage));
       set.SetTexture(MaterialBindingOcclusion, textureOrWhite(material.occlusionImage));
       set.SetTexture(MaterialBindingEmissive, textureOrWhite(material.emissiveImage));
+      set.SetTexture(MaterialBindingNormal, textureOrWhite(material.normalImage));
       set.SetSampler(MaterialBindingSampler, sampler);
    }
    return gpuMaterials;

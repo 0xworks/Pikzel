@@ -11,9 +11,10 @@ namespace Pikzel {
 //
 // What is imported:
 //  - the default scene's node hierarchy, with each node's transform;
-//  - meshes: positions, normals and the first set of texture coordinates, with every
-//    primitive converted to an indexed triangle list. Normals are generated when a
-//    primitive has none (flat, one per triangle, as the glTF specification requires);
+//  - meshes: positions, normals, tangents and the first set of texture coordinates, with
+//    every primitive converted to an indexed triangle list. Normals are generated when a
+//    primitive has none (flat, one per triangle, as the glTF specification requires), and
+//    tangents with MikkTSpace when a normal-mapped primitive has none;
 //  - metallic-roughness materials, including alpha mode and double-sidedness;
 //  - the images materials use, decoded from PNG or JPEG, each with a full mip chain built
 //    in the right color space: sRGB for base color and emissive images, linear for the

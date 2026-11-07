@@ -5,6 +5,8 @@
 #include <fastgltf/tools.hpp>
 #include <fastgltf/types.hpp>
 
+#include <mikktspace.h>
+
 #include <rtm/vqvf.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
@@ -22,12 +24,26 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 
 namespace Pikzel {
 
 namespace {
+
+// Extensions the importer understands. A file that requires any other extension fails to
+// parse, rather than being imported wrongly. A file may also use other extensions without
+// requiring them, as optional enhancements that viewers may skip; the importer skips them
+// and reports them (see ReportUnsupportedExtensions).
+//  - KHR_mesh_quantization allows vertex attributes stored as integers. fastgltf's
+//    accessor functions convert them, so nothing else is needed.
+//  - KHR_texture_transform is parsed only so that its use can be reported more precisely
+//    (see ImportTexture).
+//  - KHR_materials_emissive_strength scales emission (see ImportMaterial).
+//  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
+constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_lights_punctual;
+
 
 // State shared by the steps of one import.
 struct ImportContext {
@@ -122,6 +138,81 @@ void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<uint32_t
 }
 
 
+// Generates MikkTSpace tangents, which is what glTF requires when a file has none.
+//
+// A normal map holds normals relative to a tangent frame, and only decodes correctly in the
+// frame the baking tool used. MikkTSpace is the de facto standard for that frame, and it is
+// defined per triangle corner, not per vertex: corners that share a vertex can need
+// different tangents, for example on either side of a UV seam or of a mirrored texture.
+// So the triangles are first split into separate corners, MikkTSpace fills in each corner's
+// tangent, and corners that came out identical in every attribute are merged back into one
+// vertex.
+//
+// Texture coordinates are given to MikkTSpace with v flipped (1 - v). glTF puts (0, 0) at
+// the top-left of an image, while tangent-space normal maps (and the bakers that make them)
+// expect the bitangent to point up the image, the OpenGL convention.
+void GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices) {
+   std::vector<MeshVertex> corners;
+   corners.reserve(indices.size());
+   for (const uint32_t index : indices) {
+      corners.push_back(vertices[index]);
+   }
+
+   // MikkTSpace is a C library: it asks for mesh data through function pointers, passing
+   // back the user data pointer. Captureless lambdas convert to plain function pointers.
+   SMikkTSpaceInterface callbacks = {};
+   callbacks.m_getNumFaces = [](const SMikkTSpaceContext* context) {
+      return static_cast<int>(static_cast<std::vector<MeshVertex>*>(context->m_pUserData)->size() / 3);
+   };
+   callbacks.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) {
+      return 3;
+   };
+   callbacks.m_getPosition = [](const SMikkTSpaceContext* context, float position[], const int face, const int corner) {
+      const MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      std::ranges::copy(vertex.position, position);
+   };
+   callbacks.m_getNormal = [](const SMikkTSpaceContext* context, float normal[], const int face, const int corner) {
+      const MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      std::ranges::copy(vertex.normal, normal);
+   };
+   callbacks.m_getTexCoord = [](const SMikkTSpaceContext* context, float uv[], const int face, const int corner) {
+      const MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      uv[0] = vertex.uv[0];
+      uv[1] = 1.0f - vertex.uv[1];
+   };
+   callbacks.m_setTSpaceBasic = [](const SMikkTSpaceContext* context, const float tangent[], const float sign, const int face, const int corner) {
+      MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      vertex.tangent = {tangent[0], tangent[1], tangent[2], sign};
+   };
+
+   SMikkTSpaceContext mikkContext = {};
+   mikkContext.m_pInterface = &callbacks;
+   mikkContext.m_pUserData = &corners;
+   if (!genTangSpaceDefault(&mikkContext)) {
+      throw std::runtime_error("Tangent generation failed");
+   }
+
+   // Merge identical corners. Every member of MeshVertex is a float, with no padding, so
+   // comparing bytes compares values. (0.0 and -0.0 differ as bytes, which only means two
+   // such corners stay separate: harmless.) The keys view into corners, which no longer
+   // changes size.
+   static_assert(sizeof(MeshVertex) == 12 * sizeof(float), "MeshVertex must be all floats, with no padding");
+   const auto bytes = [](const MeshVertex& vertex) {
+      return std::string_view(reinterpret_cast<const char*>(&vertex), sizeof(MeshVertex));
+   };
+   std::unordered_map<std::string_view, uint32_t> merged;
+   merged.reserve(corners.size());
+   vertices.clear();
+   for (std::size_t i = 0; i < corners.size(); ++i) {
+      const auto [it, isNew] = merged.try_emplace(bytes(corners[i]), static_cast<uint32_t>(vertices.size()));
+      if (isNew) {
+         vertices.push_back(corners[i]);
+      }
+      indices[i] = it->second;
+   }
+}
+
+
 void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitive, MeshData& mesh) {
    const fastgltf::Asset& asset = context.asset;
 
@@ -160,10 +251,19 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
 
    // Texture coordinates may be stored as normalised integers (KHR_mesh_quantization);
    // fastgltf converts them to floats.
-   if (const fastgltf::Accessor* uvs = FindAccessor(asset, primitive, "TEXCOORD_0")) {
+   const fastgltf::Accessor* uvs = FindAccessor(asset, primitive, "TEXCOORD_0");
+   if (uvs) {
       checkCount(*uvs, "TEXCOORD_0");
       fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(asset, *uvs, [&](const fastgltf::math::fvec2& uv, const std::size_t i) {
          vertices[i].uv = {uv.x(), uv.y()};
+      });
+   }
+
+   const fastgltf::Accessor* tangents = FindAccessor(asset, primitive, "TANGENT");
+   if (tangents) {
+      checkCount(*tangents, "TANGENT");
+      fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(asset, *tangents, [&](const fastgltf::math::fvec4& t, const std::size_t i) {
+         vertices[i].tangent = {t.x(), t.y(), t.z(), t.w()};
       });
    }
 
@@ -195,6 +295,18 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
 
    if (!normals) {
       GenerateFlatNormals(vertices, indices);
+   }
+
+   // Tangents are only needed by normal maps, and generating them is slow on large meshes,
+   // so they are only generated where a normal map will use them. glTF says tangents in the
+   // file must be used as they are, even when normals were generated.
+   const bool hasNormalMap = primitive.materialIndex && *primitive.materialIndex < context.model.materials.size() && context.model.materials[*primitive.materialIndex].normalImage;
+   if (hasNormalMap && !tangents) {
+      if (uvs) {
+         GenerateTangents(vertices, indices);
+      } else {
+         context.ignoredFeatures.insert("normal maps on primitives without texture coordinates");
+      }
    }
 
    SubmeshData submesh;
@@ -491,22 +603,27 @@ void ImportNodes(ImportContext& context) {
 }
 
 
+// Lists the extensions the file uses that the importer does not understand among the
+// skipped features. fastgltf ignores them silently, as the specification allows, but they
+// often change how a model looks: KHR_materials_transmission, for example, makes a surface
+// see-through, and without it the surface is drawn opaque.
+void ReportUnsupportedExtensions(ImportContext& context) {
+   const std::vector<std::string> supported = fastgltf::stringifyExtensionBits(s_SupportedExtensions);
+   for (const std::string& extension : context.asset.extensionsUsed) {
+      if (!std::ranges::contains(supported, extension)) {
+         context.ignoredFeatures.insert(std::format("extension {}", extension));
+      }
+   }
+}
+
+
 fastgltf::Asset Parse(const std::filesystem::path& path) {
    auto data = fastgltf::GltfDataBuffer::FromPath(path);
    if (data.error() != fastgltf::Error::None) {
       throw std::runtime_error(std::format("Failed to read '{}': {}", path.string(), fastgltf::getErrorMessage(data.error())));
    }
 
-   // Extensions the importer understands. A file that requires any other extension fails
-   // to parse, rather than being imported wrongly. Extensions a file uses only optionally
-   // are ignored.
-   //  - KHR_mesh_quantization allows vertex attributes stored as integers. fastgltf's
-   //    accessor functions convert them, so nothing else is needed.
-   //  - KHR_texture_transform is parsed only so that its use can be reported.
-   //  - KHR_materials_emissive_strength scales emission (see ImportMaterial).
-   //  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
-   constexpr auto extensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_lights_punctual;
-   fastgltf::Parser parser(extensions);
+   fastgltf::Parser parser(s_SupportedExtensions);
 
    // Load external buffers and images into memory, split node matrices into translation,
    // rotation and scale, and give every primitive indices.
@@ -551,6 +668,7 @@ ModelData ImportGltf(const std::filesystem::path& path) {
    if (!asset.animations.empty()) {
       context.ignoredFeatures.insert("animations");
    }
+   ReportUnsupportedExtensions(context);
 
    DecodeImages(context);
 
