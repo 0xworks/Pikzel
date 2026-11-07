@@ -110,6 +110,49 @@ add_library(rtm INTERFACE)
 add_library(rtm::rtm ALIAS rtm)
 target_include_directories(rtm SYSTEM INTERFACE "${rtm_SOURCE_DIR}/includes")
 
+# fastgltf: glTF 2.0 parsing.
+#
+# glTF is the engine's main interchange format for models and animation. fastgltf parses
+# the JSON (with simdjson, which its CMake project downloads itself) and binary GLB
+# containers, loads external and embedded buffers, and reads accessor data in any of the
+# component types glTF allows. It does not decode images, and it does not convert anything
+# into an engine representation: that is the importer's job (see Asset/GltfImporter.h).
+set(FASTGLTF_ENABLE_INSTALL OFF)
+
+FetchContent_Declare(
+   fastgltf
+   GIT_REPOSITORY https://github.com/spnda/fastgltf.git
+   GIT_TAG v1.0.1
+   GIT_SHALLOW TRUE
+   SYSTEM
+)
+FetchContent_MakeAvailable(fastgltf)
+
+# stb_image: PNG and JPEG decoding.
+#
+# glTF textures are PNG or JPEG files, which fastgltf hands over undecoded. stb_image is a
+# single public-domain header that decodes both, which is all the importer needs. It is
+# not a hardened decoder, so it should only be given trusted files, which is the case for
+# assets an engine imports from its own projects. (KTX-Software, the engine's intended
+# texture processing library, reads its own KTX format rather than PNG or JPEG.)
+#
+# stb has no release tags, so it is pinned to a commit, downloaded as an archive and
+# checked against a hash. It is header-only with no CMake project of its own, so an
+# interface target is defined here, as for RTM. The implementation is compiled once, in
+# Asset/Image.cpp.
+FetchContent_Declare(
+   stb
+   URL "https://github.com/nothings/stb/archive/4e9b368bfc071e97206ea5c6adba68dd0cbf8897.zip"
+   URL_HASH SHA256=39762cf446c1fa144e810546bf89406c1262e9d2116b5898e1b87cccc7c24a30
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SOURCE_SUBDIR "no-cmake-project" # download and extract only; there is nothing to build
+)
+FetchContent_MakeAvailable(stb)
+
+add_library(stb INTERFACE)
+add_library(stb::stb ALIAS stb)
+target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
+
 # Catch2: unit testing. Only needed when the tests are built.
 if(PKZL_BUILD_TESTS)
    FetchContent_Declare(
@@ -186,7 +229,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson Catch2 Catch2WithMain)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

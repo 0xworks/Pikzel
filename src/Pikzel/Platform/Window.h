@@ -41,6 +41,19 @@ struct FramebufferSize {
    uint32_t height = 0;
 };
 
+enum class MouseButton : uint8_t {
+   Left,
+   Right,
+   Middle,
+};
+
+// A cursor position in screen coordinates, relative to the top-left corner of the window's
+// drawable area. Screen coordinates can differ from pixels on high-DPI displays.
+struct CursorPosition {
+   double x = 0.0;
+   double y = 0.0;
+};
+
 // A desktop window, implemented with GLFW.
 //
 // The window creates no graphics context of its own (GLFW_NO_API): rendering into it is
@@ -77,8 +90,22 @@ public:
 
    NativeWindowHandle GetNativeHandle() const;
 
+   // Mouse input, as of the last PollEvents() or WaitEvents().
+   //
+   // This is deliberately minimal: enough for an example to drive a camera. An input
+   // subsystem (keyboard, gamepads, action mapping, routing input between the game and the
+   // editor) will replace it once there are real requirements to design it around.
+   bool IsMouseButtonDown(MouseButton button) const;
+   CursorPosition GetCursorPosition() const;
+
+   // Returns how far the mouse wheel has scrolled vertically since the last call, in wheel
+   // "notches" (positive away from the user), and resets the count. GLFW only reports
+   // scrolling as events, so the window accumulates them until they are read.
+   double ConsumeScrollDelta();
+
 private:
    GLFWwindow* m_Window = nullptr;
+   double m_ScrollDelta = 0.0;
 };
 
 }

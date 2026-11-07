@@ -8,6 +8,9 @@ add_executable(PikzelTests)
 target_sources(
    PikzelTests
    PRIVATE
+      LogListener.cpp
+      Asset/GltfImporterTests.cpp
+      Asset/ImageTests.cpp
       Renderer/CameraTests.cpp
       Renderer/ShaderTypesTests.cpp
 )

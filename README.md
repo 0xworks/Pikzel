@@ -69,6 +69,7 @@ The project is built around the following technologies.
 | .NET / C# | Managed scripting |
 | miniaudio | Audio backend |
 | fastgltf | glTF asset importing |
+| stb_image | PNG and JPEG decoding |
 | meshoptimizer | Mesh optimisation |
 | KTX-Software | Texture processing |
 
@@ -214,7 +215,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md) and [`docs/AssetImport.md`](docs/AssetImport.md)) |
 
 
 ## Project Status

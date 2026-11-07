@@ -3,10 +3,13 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 
+#include <algorithm>
+#include <bit>
 #include <cassert>
 #include <format>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -29,6 +32,13 @@ nri::TextureUsageBits ToNri(const TextureUsage usage) {
 }
 
 
+uint32_t GetFullMipCount(const uint32_t width, const uint32_t height) {
+   // The number of times the larger dimension can be halved before reaching 1, plus one for
+   // the full-size level: floor(log2(max)) + 1, which is the bit width of max.
+   return static_cast<uint32_t>(std::bit_width(std::max({width, height, 1u})));
+}
+
+
 Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
 : m_Device(&device), m_Settings(settings) {
    if (settings.width == 0 || settings.height == 0) {
@@ -40,6 +50,9 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    if (HasFlag(settings.usage, TextureUsage::DepthAttachment) != IsDepthFormat(settings.format)) {
       throw std::invalid_argument("TextureUsage::DepthAttachment requires a depth format, and depth formats require DepthAttachment usage");
    }
+   if (settings.mipCount == 0 || settings.mipCount > GetFullMipCount(settings.width, settings.height)) {
+      throw std::invalid_argument(std::format("A {}x{} texture can have 1 to {} mip levels, not {}", settings.width, settings.height, GetFullMipCount(settings.width, settings.height), settings.mipCount));
+   }
 
    const auto& nri = device.GetNri();
 
@@ -50,7 +63,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    desc.width = ToNriDim(settings.width);
    desc.height = ToNriDim(settings.height);
    desc.depth = 1;
-   desc.mipNum = 1;
+   desc.mipNum = static_cast<nri::Dim_t>(settings.mipCount);
    desc.layerNum = 1;
    desc.sampleNum = 1;
    CheckNri(nri.CreateTexture(device.GetDevice(), desc, m_Texture), "CreateTexture");
@@ -65,7 +78,9 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       m_Memory.resize(nri.CalculateAllocationNumber(device.GetDevice(), resourceGroupDesc), nullptr);
       CheckNri(nri.AllocateAndBindMemory(device.GetDevice(), resourceGroupDesc, m_Memory.data()), "AllocateAndBindMemory");
 
-      // mipNum and layerNum of REMAINING (zero) mean "all of them", here just the one.
+      // mipNum and layerNum of REMAINING (zero) mean "all of them". The shader resource view
+      // covers every mip level; the attachment views only the first, as rendering writes one
+      // level at a time.
       if (HasFlag(settings.usage, TextureUsage::ShaderResource)) {
          const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = nri::TextureView::TEXTURE, .format = desc.format};
          CheckNri(nri.CreateTextureView(viewDesc, m_ShaderResourceView), "CreateTextureView");
@@ -92,24 +107,27 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings, const 
       throw std::invalid_argument("A texture created with initial data must have TextureUsage::ShaderResource");
    }
 
+   // NRI takes one subresource description per mip level, each pointing at that level's
+   // texels. It copies the rows into a staging buffer with whatever row alignment the
+   // graphics API requires, so the source rows can be tightly packed.
    const auto* formatProps = nri::nriGetFormatProps(ToNri(settings.format));
-   const uint32_t rowPitch = settings.width * formatProps->stride;
-   const uint32_t slicePitch = rowPitch * settings.height;
-   if (data.size() != slicePitch) {
-      throw std::invalid_argument(std::format("Texture data is {} bytes, but a {}x{} {} texture needs {}", data.size(), settings.width, settings.height, formatProps->name, slicePitch));
+   std::vector<nri::TextureSubresourceUploadDesc> subresources;
+   subresources.reserve(settings.mipCount);
+   std::size_t offset = 0;
+   for (uint32_t mipLevel = 0; mipLevel < settings.mipCount; ++mipLevel) {
+      const uint32_t rowPitch = GetMipDimension(settings.width, mipLevel) * formatProps->stride;
+      const uint32_t slicePitch = rowPitch * GetMipDimension(settings.height, mipLevel);
+      if (offset + slicePitch <= data.size()) {
+         subresources.push_back({.slices = data.data() + offset, .sliceNum = 1, .rowPitch = rowPitch, .slicePitch = slicePitch});
+      }
+      offset += slicePitch;
+   }
+   if (data.size() != offset) {
+      throw std::invalid_argument(std::format("Texture data is {} bytes, but a {}x{} {} texture with {} mip level(s) needs {}", data.size(), settings.width, settings.height, formatProps->name, settings.mipCount, offset));
    }
 
-   // NRI copies the rows into a staging buffer with whatever row alignment the graphics API
-   // requires, so the source rows can be tightly packed.
-   const nri::TextureSubresourceUploadDesc subresource = {
-      .slices = data.data(),
-      .sliceNum = 1,
-      .rowPitch = rowPitch,
-      .slicePitch = slicePitch,
-   };
-
    nri::TextureUploadDesc uploadDesc = {};
-   uploadDesc.subresources = &subresource;
+   uploadDesc.subresources = subresources.data();
    uploadDesc.texture = m_Texture;
    uploadDesc.after = {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER};
    CheckNri(device.GetNri().UploadData(device.GetGraphicsQueue(), &uploadDesc, 1, nullptr, 0), "UploadData");
@@ -156,6 +174,11 @@ Format Texture::GetFormat() const {
 
 TextureUsage Texture::GetUsage() const {
    return m_Settings.usage;
+}
+
+
+uint32_t Texture::GetMipCount() const {
+   return m_Settings.mipCount;
 }
 
 
