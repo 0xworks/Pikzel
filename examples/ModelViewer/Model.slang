@@ -6,10 +6,10 @@
 // The register spaces must match the pipeline layouts in Main.cpp:
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
-//   space1  descriptor set  (b0, t0-t3, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
+//   space1  descriptor set  (b0, t0-t5, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
 //   space2  descriptor set  (b0, t0-t4, s0)       per material: constants, textures, sampler
 //
-// The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow cascade with
+// The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow map with
 // the same push constants and material set, but its frame set holds only b1, the cascade's
 // ShadowPassConstants: it renders into the shadow map, so it must not also have it bound
 // for reading.
@@ -19,8 +19,12 @@ import Pbr;
 // Must match s_MaxLights in Main.cpp.
 static const uint MAX_LIGHTS = 16;
 
-// Must match s_NoShadowLight in Main.cpp.
-static const uint NO_SHADOW_LIGHT = 0xFFFFFFFF;
+// Must match s_NoShadow in Main.cpp: no shadow-casting light, or a light without a shadow
+// map.
+static const uint NO_SHADOW = 0xFFFFFFFF;
+
+// Must match s_MaxSpotShadows in Main.cpp. Per-light values are packed in float4s.
+static const uint MAX_SPOT_SHADOWS = 4;
 
 // Must match s_CascadeCount in Main.cpp. Per-cascade values are packed in float4s, so at
 // most 4.
@@ -47,6 +51,11 @@ struct FrameConstants {
    // How far, in world units, a surface point is moved along its normal before it is looked
    // up in each cascade: about one of that cascade's texels. See SampleShadow.
    float4 cascadeNormalOffsets;
+   // Take world space to each shadowed spot light's clip space, indexed by its shadowIndex.
+   float4x4 spotShadowViewProjections[MAX_SPOT_SHADOWS];
+   // The width of a spot light's shadow map texel at distance 1 from the light, for the
+   // normal offset. See SampleSpotShadow.
+   float4 spotShadowTexelScales;
    // World space, for the direction from each surface point to the eye.
    float3 cameraPosition;
    // Scales scene radiance (candela per square metre) to display values, before tone
@@ -57,11 +66,13 @@ struct FrameConstants {
    uint lightCount;
    // The number of mip levels in the specular environment cube.
    uint specularMipCount;
-   // The light that casts shadows, an index into lights, or NO_SHADOW_LIGHT.
+   // The directional light that casts shadows from the cascades, an index into lights, or
+   // NO_SHADOW. Spot and point lights say whether they have shadows with their shadowIndex.
    uint shadowLightIndex;
    // Non-zero to tint each cascade a different colour (--show-cascades).
    uint isCascadeViewEnabled;
-   uint padding;
+   // The near plane distance the point light shadow cubes were rendered with.
+   float pointShadowNear;
    Light lights[MAX_LIGHTS];
 };
 
@@ -94,6 +105,10 @@ SamplerState g_EnvironmentSampler : register(s0, space1);
 // Depth from the shadow-casting light, one layer per cascade, with a comparison sampler
 // (see SampleShadow).
 Texture2DArray g_ShadowMap : register(t3, space1);
+// Spot lights' shadow maps, one layer each, and point lights' shadow cubes, one cube each,
+// indexed by the light's shadowIndex.
+Texture2DArray g_SpotShadowMaps : register(t4, space1);
+TextureCubeArray g_PointShadowMaps : register(t5, space1);
 SamplerComparisonState g_ShadowSampler : register(s1, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
@@ -200,6 +215,24 @@ CascadeChoice SelectCascade(float3 worldPosition) {
    return choice;
 }
 
+// Percentage-closer filtering of one layer of a shadow map array: a 3x3 grid of comparison
+// lookups, one texel apart, each itself blending the 2x2 texels around it. The third
+// texture coordinate picks the layer; filtering stays within it. Returns the fraction lit.
+float FilterShadowMap(Texture2DArray map, float2 uv, uint layer, float depth) {
+   float width, height, layerCount;
+   map.GetDimensions(width, height, layerCount);
+   const float2 texelSize = 1.0 / float2(width, height);
+   float sum = 0.0;
+   [unroll]
+   for (int y = -1; y <= 1; ++y) {
+      [unroll]
+      for (int x = -1; x <= 1; ++x) {
+         sum += map.SampleCmpLevelZero(g_ShadowSampler, float3(uv + float2(x, y) * texelSize, layer), depth);
+      }
+   }
+   return sum / 9.0;
+}
+
 // Looks a point up in one cascade. Returns false, leaving lit at 1, if the point (with the
 // filter's footprint around it) falls outside the cascade's map. That never happens for
 // the cascade SelectCascade chose, whose map covers a sphere around the cascade's slice of
@@ -232,16 +265,7 @@ bool SampleShadowCascade(float3 worldPosition, float3 geometricNormal, float3 di
       return false;
    }
 
-   // The third texture coordinate picks the cascade's layer; filtering stays within it.
-   float sum = 0.0;
-   [unroll]
-   for (int y = -1; y <= 1; ++y) {
-      [unroll]
-      for (int x = -1; x <= 1; ++x) {
-         sum += g_ShadowMap.SampleCmpLevelZero(g_ShadowSampler, float3(uv + float2(x, y) * texelSize, cascade), depth);
-      }
-   }
-   lit = sum / 9.0;
+   lit = FilterShadowMap(g_ShadowMap, uv, cascade, depth);
    return true;
 }
 
@@ -257,6 +281,78 @@ float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directio
       }
    }
    return lit;
+}
+
+// Spot and point lights
+// ----------------------
+//
+// A spot or point light is at a point, so it sees the scene in perspective: through one
+// projection along its axis for a spot light, and through six 90 degree ones, the faces of
+// a cube, for a point light. Both use the engine's reversed-Z projection with the far plane
+// at infinity, so the depth stored is near / distance along the view axis.
+//
+// Their texels grow with distance from the light, so the normal offset does too: about one
+// and a half texels at the point's distance.
+
+// How much of a spot light reaches a point: 0 in shadow, 1 lit.
+float SampleSpotShadow(float3 worldPosition, float3 geometricNormal, Light light) {
+   const float3 toLight = light.position - worldPosition;
+   const float distance = length(toLight);
+   const float nDotL = saturate(dot(geometricNormal, toLight / distance));
+   const float offset = 1.5 * g_Frame.spotShadowTexelScales[light.shadowIndex] * distance * (1.0 - nDotL);
+   const float4 lightClip = mul(float4(worldPosition + geometricNormal * offset, 1.0), g_Frame.spotShadowViewProjections[light.shadowIndex]);
+
+   // A perspective projection needs the divide by w. Points behind the light (w <= 0) are
+   // outside its cone and receive no light anyway.
+   if (lightClip.w <= 0.0) {
+      return 1.0;
+   }
+   const float3 ndc = lightClip.xyz / lightClip.w;
+   const float2 uv = float2(ndc.x * 0.5 + 0.5, ndc.y * -0.5 + 0.5);
+   // Outside the map, past the edge of the cone, the sampler's border leaves points lit.
+   return FilterShadowMap(g_SpotShadowMaps, uv, light.shadowIndex, ndc.z);
+}
+
+// How much of a point light reaches a point: 0 in shadow, 1 lit.
+//
+// The cube is looked up by the direction from the light, and the GPU picks the face: the
+// one along the direction's largest component. That component is also the distance along
+// that face's view axis, so the depth to compare with is near / largest component, with no
+// matrices needed. The cube's faces were rendered in the layout the GPU samples them in
+// (see CreateCubeFaceViewMatrix), so the world-space direction is used as it is.
+float SamplePointShadow(float3 worldPosition, float3 geometricNormal, Light light) {
+   float width, height, cubeCount;
+   g_PointShadowMaps.GetDimensions(width, height, cubeCount);
+   // A face is 2 units across at distance 1 along its axis.
+   const float texelScale = 2.0 / width;
+
+   const float3 fromLight = worldPosition - light.position;
+   const float distance = length(fromLight);
+   const float nDotL = saturate(dot(geometricNormal, -fromLight / distance));
+   const float offset = 1.5 * texelScale * distance * (1.0 - nDotL);
+   const float3 direction = fromLight + geometricNormal * offset;
+
+   const float3 a = abs(direction);
+   const float major = max(a.x, max(a.y, a.z));
+   const float depth = g_Frame.pointShadowNear / major;
+
+   // The same 3x3 filter as for flat maps, with the grid laid out in the plane of the face:
+   // the two axes other than the largest, one texel apart at the face's distance. Near a
+   // face's edge the grid reaches onto the next face, which the GPU handles, though the
+   // depth compared there is still the one for this face.
+   const float3 axisU = a.x == major ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+   const float3 axisV = a.z == major ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
+   const float step = texelScale * major;
+   float sum = 0.0;
+   [unroll]
+   for (int y = -1; y <= 1; ++y) {
+      [unroll]
+      for (int x = -1; x <= 1; ++x) {
+         const float3 sampleDirection = direction + (x * axisU + y * axisV) * step;
+         sum += g_PointShadowMaps.SampleCmpLevelZero(g_ShadowSampler, float4(sampleDirection, light.shadowIndex), depth);
+      }
+   }
+   return sum / 9.0;
 }
 
 [shader("vertex")]
@@ -343,16 +439,22 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
       float3 lightRadiance = ShadeLight(surface, input.worldPosition, v, light);
-      // Only a directional light casts shadows for now, so the direction to it is the same
-      // everywhere. Points it does not reach anyway skip the shadow map lookups.
-      if (i == g_Frame.shadowLightIndex && any(lightRadiance > 0.0)) {
-         lightRadiance *= SampleShadow(input.worldPosition, normalize(vertexNormal), -light.direction, cascade);
+      // Points a light does not reach anyway skip its shadow map lookups.
+      if (any(lightRadiance > 0.0)) {
+         const float3 geometricNormal = normalize(vertexNormal);
+         if (i == g_Frame.shadowLightIndex) {
+            lightRadiance *= SampleShadow(input.worldPosition, geometricNormal, -light.direction, cascade);
+         } else if (light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_SPOT) {
+            lightRadiance *= SampleSpotShadow(input.worldPosition, geometricNormal, light);
+         } else if (light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_POINT) {
+            lightRadiance *= SamplePointShadow(input.worldPosition, geometricNormal, light);
+         }
       }
       radiance += lightRadiance;
    }
 
    // Red, green, blue and yellow, nearest cascade first, fading where the cascades blend.
-   if (g_Frame.isCascadeViewEnabled != 0 && g_Frame.shadowLightIndex != NO_SHADOW_LIGHT) {
+   if (g_Frame.isCascadeViewEnabled != 0 && g_Frame.shadowLightIndex != NO_SHADOW) {
       const float3 tints[CASCADE_COUNT] = {float3(1.0, 0.3, 0.3), float3(0.3, 1.0, 0.3), float3(0.3, 0.3, 1.0), float3(1.0, 1.0, 0.3)};
       const uint next = min(cascade.cascade + 1, CASCADE_COUNT - 1);
       radiance *= lerp(tints[cascade.cascade], tints[next], cascade.blend);

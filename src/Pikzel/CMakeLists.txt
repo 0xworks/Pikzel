@@ -39,6 +39,8 @@ target_sources(
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
       Renderer/Format.h
+      Renderer/Frustum.h
+      Renderer/Frustum.cpp
       Renderer/GraphicsDevice.h
       Renderer/GraphicsDevice.cpp
       Renderer/Nri.h

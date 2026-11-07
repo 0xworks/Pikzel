@@ -53,13 +53,18 @@ struct TextureSettings {
    uint32_t mipCount = 1;
 
    // The number of array layers: images of the same size and format, stored together and
-   // selected by index in shaders (Texture2DArray in Slang). A texture with more than one
-   // layer is viewed as an array; one with a single layer is not. See "Texture arrays".
+   // selected by index in shaders. For a cube map, the number of cubes, each of six faces.
+   // More than one requires isArray. See "Texture arrays".
    uint32_t layerCount = 1;
 
+   // Whether shaders see the texture as an array (Texture2DArray, or TextureCubeArray for
+   // cube maps). The shader's declaration must match, so this is explicit rather than
+   // following from layerCount: an array can have a single layer, for example when the
+   // number of layers depends on the scene and happens to be one.
+   bool isArray = false;
+
    // A cube map: six square faces, sampled by direction rather than by coordinates (see
-   // Texture). width and height must be equal, and layerCount must be 1: the six faces are
-   // implied.
+   // Texture). width and height must be equal.
    bool isCube = false;
 };
 
@@ -116,6 +121,11 @@ constexpr uint32_t GetMipDimension(const uint32_t dimension, const uint32_t mipL
 // Each layer can be rendered into on its own: GetRenderTarget(layer) is a view of just that
 // layer. Transitions (CommandList::TransitionTexture) cover every layer at once.
 //
+// Cube maps can be arrays too, of whole cubes. Each face is still a layer of the underlying
+// texture, so face f of cube c is layer 6 * c + f, and that is the layer GetRenderTarget
+// takes. Rendering into a cube map one face at a time is how point light shadow maps are
+// made.
+//
 // Storage textures and mip levels
 // -------------------------------
 // Compute shaders write a storage texture one mip level at a time: GetNriStorageView(mip)
@@ -153,7 +163,7 @@ public:
    bool IsCube() const;
 
    // One layer of the texture (its first mip level) as a target for rendering. Requires
-   // ColorAttachment or DepthAttachment usage.
+   // ColorAttachment or DepthAttachment usage. For a cube map, layer 6 * cube + face.
    RenderTarget GetRenderTarget(uint32_t layer = 0) const;
 
    // Renderer internal.
