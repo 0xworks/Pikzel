@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Renderer/CompareOp.h"
 #include "Pikzel/Renderer/Format.h"
 
 #include <NRI.h>
@@ -44,5 +45,7 @@ nri::Format ToNri(Format format);
 
 // Returns Format::Unknown for NRI formats the engine does not define.
 Format FromNri(nri::Format format);
+
+nri::CompareOp ToNri(CompareOp compareOp);
 
 }

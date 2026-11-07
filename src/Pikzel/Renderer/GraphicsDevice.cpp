@@ -3,6 +3,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Nri.h"
 
+#include <cstdlib>
 #include <format>
 #include <stdexcept>
 
@@ -35,6 +36,43 @@ void NriMessageCallback(const nri::Message messageType, const char* file, const 
          PKZL_CORE_LOG_ERROR("NRI: {} ({}:{})", message, file, line);
          break;
    }
+}
+
+
+// Sets an environment variable for this process, unless it is already set.
+void SetEnvironmentVariableDefault(const char* name, const char* value) {
+#ifdef _WIN32
+   // MSVC deprecates std::getenv. getenv_s with no buffer reports the value's size, which
+   // is non-zero if the variable is set.
+   std::size_t size = 0;
+   getenv_s(&size, nullptr, 0, name);
+   if (size == 0) {
+      // Also updates the process environment block, which is where the layer looks.
+      _putenv_s(name, value);
+   }
+#else
+   setenv(name, value, 0);
+#endif
+}
+
+
+// NRI creates the Vulkan instance itself and chooses which validation layer features to
+// enable, without an option for synchronisation validation. The layer also reads its
+// settings from environment variables when the instance is created, named
+// VK_KHRONOS_VALIDATION_<SETTING>, so setting them in this process beforehand turns the
+// feature on. Values already in the environment win, so a developer can still turn either
+// setting on or off from outside.
+void RequestVulkanSyncValidation() {
+   SetEnvironmentVariableDefault("VK_KHRONOS_VALIDATION_VALIDATE_SYNC", "true");
+
+   // By default, synchronisation validation only sees accesses made by commands that name
+   // their resources directly: attachments, copies, barriers. It ignores what shaders read
+   // and write through descriptors, which is exactly how textures are sampled (shadow
+   // maps, environment maps) and how compute shaders write storage textures, so most
+   // hazards the engine can make would go unnoticed. This heuristic finds those accesses
+   // by analysing each shader's SPIR-V. The layer warns that it can report false
+   // positives; none have shown up in the engine's examples.
+   SetEnvironmentVariableDefault("VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC", "true");
 }
 
 }
@@ -80,6 +118,10 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
    CheckNri(nri::nriEnumerateAdapters(&adapterDesc, adapterCount, ToNri(settings.api)), "nriEnumerateAdapters");
    if (adapterCount == 0) {
       throw std::runtime_error(std::format("No GPU with {} support was found", ToString(settings.api)));
+   }
+
+   if (settings.api == GraphicsApi::Vulkan && settings.isApiValidationEnabled && settings.isSyncValidationEnabled) {
+      RequestVulkanSyncValidation();
    }
 
    nri::DeviceCreationDesc deviceCreationDesc = {};

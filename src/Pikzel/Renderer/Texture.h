@@ -26,7 +26,8 @@ enum class TextureUsage : uint32_t {
    ShaderResource = 1 << 0,
    // Rendered into as a color target.
    ColorAttachment = 1 << 1,
-   // Used as a depth buffer.
+   // Used as a depth buffer. Combined with ShaderResource, the depth can also be sampled
+   // afterwards, as a shadow map is: shaders see one float channel, the stored depth.
    DepthAttachment = 1 << 2,
    // Written (and read) by compute shaders as a storage texture (RWTexture2D, an unordered
    // access view in D3D12 terms), one mip level at a time.

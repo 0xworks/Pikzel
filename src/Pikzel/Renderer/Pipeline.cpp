@@ -43,29 +43,6 @@ nri::CullMode ToNri(const CullMode cullMode) {
 }
 
 
-nri::CompareOp ToNri(const CompareOp compareOp) {
-   switch (compareOp) {
-      case CompareOp::Never:
-         return nri::CompareOp::NEVER;
-      case CompareOp::Less:
-         return nri::CompareOp::LESS;
-      case CompareOp::Equal:
-         return nri::CompareOp::EQUAL;
-      case CompareOp::LessEqual:
-         return nri::CompareOp::LESS_EQUAL;
-      case CompareOp::Greater:
-         return nri::CompareOp::GREATER;
-      case CompareOp::NotEqual:
-         return nri::CompareOp::NOT_EQUAL;
-      case CompareOp::GreaterEqual:
-         return nri::CompareOp::GREATER_EQUAL;
-      case CompareOp::Always:
-      default:
-         return nri::CompareOp::ALWAYS;
-   }
-}
-
-
 nri::DescriptorType ToNri(const DescriptorType type) {
    switch (type) {
       case DescriptorType::Texture:
@@ -109,9 +86,14 @@ void ValidateLayout(const GraphicsDevice& device, const std::vector<DescriptorSe
 
 void ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettings& settings) {
    assert(settings.vertexShader && "GraphicsPipelineSettings::vertexShader must be set");
-   assert(settings.fragmentShader && "GraphicsPipelineSettings::fragmentShader must be set");
-   if (settings.colorFormat == Format::Unknown) {
-      throw std::invalid_argument("GraphicsPipelineSettings::colorFormat must be set");
+   if (settings.colorFormat == Format::Unknown && settings.depthFormat == Format::Unknown) {
+      throw std::invalid_argument("GraphicsPipelineSettings needs a colorFormat, a depthFormat, or both");
+   }
+   if (settings.colorFormat != Format::Unknown && !settings.fragmentShader) {
+      throw std::invalid_argument("GraphicsPipelineSettings::fragmentShader must be set for a pipeline with a color target");
+   }
+   if (IsDepthFormat(settings.colorFormat)) {
+      throw std::invalid_argument("GraphicsPipelineSettings::colorFormat must not be a depth format");
    }
    if (settings.depthFormat != Format::Unknown && !IsDepthFormat(settings.depthFormat)) {
       throw std::invalid_argument("GraphicsPipelineSettings::depthFormat must be a depth format");
@@ -191,12 +173,13 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
 
    // The entry point name is only used by Vulkan, where a SPIR-V module may hold several
    // entry points. A DXIL shader has exactly one, so D3D12 has no use for it.
+   std::vector<nri::ShaderDesc> shaders;
    const auto vertexBytecode = settings.vertexShader->GetBytecode();
-   const auto fragmentBytecode = settings.fragmentShader->GetBytecode();
-   const nri::ShaderDesc shaders[] = {
-      {.stage = nri::StageBits::VERTEX_SHADER, .bytecode = vertexBytecode.data(), .size = vertexBytecode.size(), .entryPointName = settings.vertexShader->GetEntryPoint().c_str()},
-      {.stage = nri::StageBits::FRAGMENT_SHADER, .bytecode = fragmentBytecode.data(), .size = fragmentBytecode.size(), .entryPointName = settings.fragmentShader->GetEntryPoint().c_str()},
-   };
+   shaders.push_back({.stage = nri::StageBits::VERTEX_SHADER, .bytecode = vertexBytecode.data(), .size = vertexBytecode.size(), .entryPointName = settings.vertexShader->GetEntryPoint().c_str()});
+   if (settings.fragmentShader) {
+      const auto fragmentBytecode = settings.fragmentShader->GetBytecode();
+      shaders.push_back({.stage = nri::StageBits::FRAGMENT_SHADER, .bytecode = fragmentBytecode.data(), .size = fragmentBytecode.size(), .entryPointName = settings.fragmentShader->GetEntryPoint().c_str()});
+   }
 
    // One vertex buffer ("stream") in binding slot 0.
    const nri::VertexStreamDesc vertexStream = {
@@ -244,15 +227,18 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
    desc.rasterization.fillMode = nri::FillMode::SOLID;
    desc.rasterization.cullMode = ToNri(settings.cullMode);
    desc.rasterization.frontCounterClockwise = true;
-   desc.outputMerger.colors = &colorAttachment;
-   desc.outputMerger.colorNum = 1;
+   desc.rasterization.depthBias = {.constant = settings.depthBias.constant, .clamp = settings.depthBias.clamp, .slope = settings.depthBias.slope};
+   if (settings.colorFormat != Format::Unknown) {
+      desc.outputMerger.colors = &colorAttachment;
+      desc.outputMerger.colorNum = 1;
+   }
    if (settings.depthFormat != Format::Unknown) {
       desc.outputMerger.depthStencilFormat = Pikzel::ToNri(settings.depthFormat);
       desc.outputMerger.depth.compareOp = ToNri(settings.depthCompareOp);
       desc.outputMerger.depth.write = settings.isDepthWriteEnabled;
    }
-   desc.shaders = shaders;
-   desc.shaderNum = static_cast<uint32_t>(std::size(shaders));
+   desc.shaders = shaders.data();
+   desc.shaderNum = static_cast<uint32_t>(shaders.size());
 
    const auto result = nri.CreateGraphicsPipeline(device.GetDevice(), desc, m_Pipeline);
    if (result != nri::Result::SUCCESS) {

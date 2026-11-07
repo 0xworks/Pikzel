@@ -64,6 +64,9 @@ struct ScissorRect {
 // What a rendering pass draws into. A target with a clear value is cleared when the pass
 // begins; one without keeps its existing contents.
 //
+// A pass needs at least one target. A pass with only a depth target is a depth-only pass,
+// as used to render shadow maps. When both are given, they must be the same size.
+//
 // The clear color is linear, like every Color; it is encoded for display along with
 // everything else drawn to an sRGB target. With the engine's reversed-Z convention (see
 // Camera.h) the far plane is at depth 0, so a depth buffer is normally cleared to 0.
@@ -99,6 +102,13 @@ enum class TextureState : uint8_t {
    ShaderResource,
    // Written (or read and written) by compute shaders, through a storage view.
    Storage,
+   // Used as the depth target of a rendering pass: depth tested and written.
+   //
+   // A texture rendered into as a depth target and later sampled, such as a shadow map,
+   // moves between this state and ShaderResource. Rendering must finish writing depth
+   // before shaders read it, and the GPU may store depth in a compressed layout that the
+   // texture units cannot read, so the barrier also decompresses it.
+   DepthAttachment,
 };
 
 // Records GPU commands into a command buffer.
@@ -116,8 +126,8 @@ class CommandList {
 public:
    CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer);
 
-   // Starts a rendering pass. settings.colorTarget is required. The viewport and scissor
-   // rectangle are set to cover the whole color target, which is what most passes want.
+   // Starts a rendering pass. The viewport and scissor rectangle are set to cover the whole
+   // target, which is what most passes want.
    void BeginRendering(const RenderPassSettings& settings);
    void EndRendering();
 

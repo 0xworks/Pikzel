@@ -12,13 +12,14 @@ This document describes the first layer of the renderer: getting a GPU device, p
 | `CommandList`, `RenderTarget`, `RenderPassSettings`, `TextureState` | `Renderer/CommandList.h` | Recording rendering passes, binding pipelines, buffers, descriptor sets and push constants, draws, compute dispatches and texture barriers. |
 | `Buffer`, `BufferSettings` | `Renderer/Buffer.h` | A GPU buffer and its memory: device-local and filled once, or host-writable and rewritten each frame. |
 | `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture or cube map with optional mip levels, its memory and its views: sampled by shaders, rendered into, used as a depth buffer, or written by compute shaders. |
-| `Sampler` | `Renderer/Sampler.h` | Filtering and addressing state for reading textures. |
+| `Sampler` | `Renderer/Sampler.h` | Filtering, addressing and comparison state for reading textures. |
 | `Pipeline`, `GraphicsPipelineSettings`, `ComputePipelineSettings` | `Renderer/Pipeline.h` | A graphics or compute pipeline and its pipeline layout (descriptor sets and push constants). |
 | `DescriptorSet` | `Renderer/DescriptorSet.h` | A group of resource bindings matching one of a pipeline's descriptor set layouts. |
 | `Shader` | `Renderer/Shader.h` | Loads one entry point compiled at build time (SPIR-V or DXIL, for the device's API). |
 | `Float4x4`, `Float3x4`, `ToFloat4x4`, `ToFloat3x4` | `Renderer/ShaderTypes.h` | Fixed-layout types that mirror shader data, converted explicitly from RTM. |
 | `CreateLookAtMatrix`, `CreatePerspectiveMatrix` | `Renderer/Camera.h` | View and projection matrices in the engine's coordinate conventions. |
 | `Format` | `Renderer/Format.h` | The texture, depth and vertex formats the engine uses. |
+| `CompareOp` | `Renderer/CompareOp.h` | Comparisons for the depth test and for comparison samplers. |
 | `Color` | `Renderer/Color.h` | A linear RGBA color, with conversions from sRGB values and hex codes. |
 | `NriInterface`, `CheckNri`, conversions | `Renderer/Nri.h` | **Internal.** NRI includes, interface tables, error handling, enum conversions. |
 
@@ -159,6 +160,18 @@ There is one depth buffer, not one per back buffer. Frames execute one after ano
 
 Keeping the depth buffer in `SwapChain` means applications never deal with resizing it. When the renderer moves to off-screen rendering (HDR targets and tone mapping), those targets will own their own depth buffers, and this option will matter less.
 
+## Depth-only passes and sampled depth
+
+A shadow map is a depth buffer rendered from a light's point of view and then sampled while shading: a point is in shadow if the shadow map holds something nearer to the light. The renderer has the pieces this needs, without anything specific to shadows:
+
+- **Depth-only passes.** `RenderPassSettings::colorTarget` is optional, so a pass can have only a depth target. The viewport covers whichever target is given.
+- **Depth-only pipelines.** With `GraphicsPipelineSettings::colorFormat` left `Unknown`, a pipeline has no color output and needs no fragment shader: the rasteriser produces depth by itself. A fragment shader is still allowed, for example to discard the transparent texels of an alpha-tested material.
+- **Depth bias.** `GraphicsPipelineSettings::depthBias` offsets the depth a pipeline writes, by a constant amount and by an amount proportional to the surface's depth slope. Shadow maps need it to avoid "shadow acne", where a surface shadows itself because the shadow map's coarse depth samples fall slightly in front of it. Under reversed-Z, pushing depth away from the light means a *negative* bias. See `DepthBias` in `Pipeline.h`.
+- **Sampled depth textures.** A texture created with `TextureUsage::DepthAttachment | TextureUsage::ShaderResource` can be rendered into as a depth target and then sampled as a single-channel float texture (`Texture2D<float>` in Slang). NRI handles the API differences: D3D12 creates the texture typeless and views its depth as `R32_FLOAT`, Vulkan views its depth aspect.
+- **Transitions.** `TextureState::DepthAttachment` is the state of a texture being rendered into as a depth target. A shadow map goes `DepthAttachment` → `ShaderResource` after it is rendered, and back again before it is next rendered. On the first frame, when there is nothing to keep or wait for, it starts from `Undefined`. Starting from `Undefined` on later frames would be a mistake even though the map is cleared: the barrier would not wait for the previous frame's shaders to finish reading it.
+- **Comparison samplers.** `SamplerSettings::compareOp` makes a sampler a `SamplerComparisonState`. `SampleCmp` then compares a reference depth with the texels it reads and returns the fraction that pass. With linear filtering, the GPU compares the four nearest texels and blends the results, which is hardware percentage-closer filtering (PCF): shadow edges come out softened instead of stair-stepped. It filters the comparison results, not the depths, because a depth averaged across a shadow edge belongs to neither surface. Under reversed-Z, a point is lit when its depth is greater than or equal to the shadow map's, so shadow lookups use `CompareOp::GreaterEqual`.
+- **Border addressing.** `AddressMode::ClampToBorder` returns `SamplerSettings::borderColor` outside the texture. Only transparent black, opaque black and opaque white are offered, since those are what every API supports without extensions. For a reversed-Z shadow map, black (depth 0, the far plane) makes everything outside the map lit.
+
 ## Frames in flight
 
 The CPU records frame N+1 while the GPU executes frame N. Anything the CPU writes during a frame — the command allocator and command buffer, and any per-frame data the application keeps (see [Per-frame data](#per-frame-data)) — exists once per frame in flight (two by default).
@@ -253,7 +266,7 @@ Compute shaders run outside rendering passes, over a grid of thread groups, and 
 - Textures created with `TextureUsage::Storage` get a **storage view of each mip level**, bound with `DescriptorSet::SetStorageTexture` to a `DescriptorType::StorageTexture` range (`RWTexture2D`, or `RWTexture2DArray` for the six faces of a cube, at a `u` register).
 - **Cube maps** (`TextureSettings::isCube`) are 2D textures with six array layers, which their shader resource view presents as a `TextureCube`.
 
-**Barriers are explicit.** GPUs run commands in parallel and keep textures in different internal layouts depending on use, so before a texture is used in a new way, the program must say how it was used and how it will be used next. The GPU then waits for the earlier work, flushes or invalidates the caches involved, and changes the layout. `CommandList::TransitionTexture(texture, before, after, firstMip, mipCount)` does this for a range of mip levels, with the states in `TextureState`: `Undefined` (contents can be discarded), `ShaderResource` (sampled) and `Storage` (written by compute).
+**Barriers are explicit.** GPUs run commands in parallel and keep textures in different internal layouts depending on use, so before a texture is used in a new way, the program must say how it was used and how it will be used next. The GPU then waits for the earlier work, flushes or invalidates the caches involved, and changes the layout. `CommandList::TransitionTexture(texture, before, after, firstMip, mipCount)` does this for a range of mip levels, with the states in `TextureState`: `Undefined` (contents can be discarded), `ShaderResource` (sampled), `Storage` (written by compute) and `DepthAttachment` (rendered into as a depth target).
 
 The engine does not track states behind the scenes. Automatic tracking is convenient, but hides where the GPU waits, and gets complicated with multiple threads and queues. Keeping transitions explicit makes every synchronisation point visible where it happens, which suits an engine meant to be read. A render graph, if the engine grows one, is where tracking would naturally go.
 
@@ -268,14 +281,31 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Vulkan and D3D12 only.** NRI also has D3D11, Metal and WebGPU backends. D3D11 lacks the modern features the renderer is aiming for. Metal and WebGPU would need new shader targets and platforms the engine does not target yet.
 - **Synchronous loading.** Initial uploads of buffers and textures wait for the GPU. Streaming assets in while running will need asynchronous uploads (NRI's streamer, or a copy queue).
 - **One allocation per resource.** Fine for a handful of resources. A real scene will want sub-allocation (NRI can route allocations through VMA).
-- **2D textures and cube maps only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)) or written by compute shaders. There are no general texture arrays or 3D textures yet, and cube maps can be filled by compute shaders but not uploaded or rendered into.
+- **2D textures and cube maps only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)) or written by compute shaders. There are no general texture arrays or 3D textures yet, and cube maps can be filled by compute shaders but not uploaded or rendered into. Cascaded shadow maps will need texture arrays rendered into one layer at a time, and point light shadows will need cube maps as depth targets.
 - **Compute writes textures only.** There are no storage buffers yet, and compute work runs on the graphics queue: an async compute queue, overlapping compute with rendering, comes when there is per-frame compute work to overlap.
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).
-- **One vertex buffer, one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.
+- **One vertex buffer, at most one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.
 - **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). ModelViewer tone-maps each fragment before writing it (see [Lighting](Lighting.md#tone-mapping)); there is no HDR render target or separate tone mapping pass yet.
 - **Swap chain format assumed stable.** Pipelines are created with the format reported at startup. If recreation ever produced a different format (it does not in practice for the same window and display), those pipelines would need rebuilding.
 
 ## Validation
 
 In debug builds `GraphicsDevice` enables both NRI's validation and the graphics API's own validation. On Vulkan that is the validation layers, which come with the [Vulkan SDK](https://vulkan.lunarg.com/). On D3D12 it is the debug layer, which comes with the Windows **Graphics Tools** optional feature (Settings > System > Optional features). Without them, the device is still created, just without API validation. All validation output goes to the engine log, so a validation error shows up as a `CORE` error line.
+
+### Synchronisation validation
+
+Ordinary validation checks each command on its own: valid arguments, correct layouts, objects still alive. It cannot tell whether one command's writes are finished before another reads them, which is what barriers are for. A missing or wrong barrier often works by luck on one GPU, where the work happens to finish in time, and fails on another. Vulkan's **synchronisation validation** finds these hazards by tracking every read and write of every resource across commands and submissions.
+
+In debug builds the engine turns it on for Vulkan (`GraphicsDeviceSettings::isSyncValidationEnabled`). NRI creates the Vulkan instance and has no option for it, so `GraphicsDevice` sets the layer's settings through environment variables before creating the device:
+
+- `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` turns synchronisation validation on.
+- `VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC=true` makes it see what shaders access through descriptors. Without this setting it only sees resources that commands name directly (attachments, copies, barriers), and misses textures being sampled or written by compute shaders: shadow maps, environment maps, mip chains. The layer finds those accesses by analysing each shader's SPIR-V, and warns that this can report false positives. None have shown up in the engine's examples.
+
+Either variable, if already set in the environment, takes precedence, so they can be switched off without rebuilding when synchronisation validation slows a heavy scene too much.
+
+As an example of what it catches: a shadow map must move from `ShaderResource` back to `DepthAttachment` before it is rendered again. Moving it from `Undefined` instead is tempting, since the old contents are about to be cleared. But then the barrier waits for nothing, and the new depth writes race with the shaders still reading the old map. Synchronisation validation reports this as a write-after-read hazard. Without the shader-access setting, the same bug passes silently.
+
+D3D12 has no equivalent enabled yet. Its debug layer validates resource states only when GPU-based validation is enabled, which the engine does not do. So barrier changes should be checked on Vulkan.
+
+On any validation error, NRI's default `AbortExecution` callback triggers a debug break. In a debugger it stops at the offending call, and without one the program ends, so errors cannot be scrolled past unnoticed.

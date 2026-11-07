@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Renderer/CompareOp.h"
 #include "Pikzel/Renderer/Format.h"
 
 #include <cstdint>
@@ -40,19 +41,6 @@ enum class BlendMode : uint8_t {
    // Standard "over" compositing: result = source * source.a + destination * (1 - source.a).
    // On an sRGB render target this blending happens on linear values, before encoding.
    Alpha,
-};
-
-// How a fragment's depth is compared with the depth buffer. The fragment passes (is drawn)
-// when "fragment depth <op> stored depth" holds.
-enum class CompareOp : uint8_t {
-   Never,
-   Less,
-   Equal,
-   LessEqual,
-   Greater,
-   NotEqual,
-   GreaterEqual,
-   Always,
 };
 
 // The kinds of resource a shader can reach through a descriptor set. Each corresponds to a
@@ -101,8 +89,42 @@ struct VertexAttribute {
    uint32_t offset = 0;
 };
 
+// Depth bias offsets the depth of every fragment a pipeline draws, before the depth test
+// and before depth is written:
+//
+//   bias = constant * r + slope * m
+//
+// where r is the smallest difference representable in the depth buffer near the
+// primitive's depth (for a float buffer, it depends on the depth's exponent), and m is how
+// steeply the primitive's depth changes across the screen: its largest depth difference
+// between neighbouring pixels. If clamp is non-zero, the bias goes no further than clamp,
+// which should then have the same sign as the bias.
+//
+// Its main use is in shadow maps. A shadow map stores depth at a coarse resolution, so a
+// lit surface tested against its own shadow map entry can appear slightly behind it and
+// shadow itself in a pattern of stripes ("shadow acne"). Pushing the depths written into
+// the shadow map away from the light prevents that. The slope term matters most: a surface
+// seen at a grazing angle from the light covers a large depth range per texel, and needs a
+// larger offset than one facing the light.
+//
+// With the engine's reversed-Z convention (see Camera.h), "away" means towards 0, so the
+// bias for a shadow map is negative.
+//
+// constant should be a whole number: D3D12 (before its newer rasteriser description)
+// takes it as an integer, so a fraction is truncated there but not on Vulkan.
+struct DepthBias {
+   float constant = 0.0f;
+   float slope = 0.0f;
+   float clamp = 0.0f;
+};
+
 struct GraphicsPipelineSettings {
    // Compiled entry points for each stage, loaded for the same device as the pipeline.
+   //
+   // The fragment shader is optional for a pipeline that only writes depth (colorFormat
+   // Unknown), such as one that renders a shadow map: depth comes from the rasteriser, so
+   // there is nothing for a fragment shader to do. A depth-only pipeline can still have
+   // one, for example to discard the transparent texels of an alpha-tested material.
    const Shader* vertexShader = nullptr;
    const Shader* fragmentShader = nullptr;
 
@@ -131,6 +153,8 @@ struct GraphicsPipelineSettings {
    BlendMode blendMode = BlendMode::Opaque;
 
    // Format of the render target the pipeline draws into, e.g. SwapChain::GetFormat().
+   // Unknown means the pipeline has no color target and only writes depth, in which case
+   // depthFormat must be set.
    Format colorFormat = Format::Unknown;
 
    // Format of the depth buffer, e.g. SwapChain::GetDepthFormat(). Unknown means the
@@ -142,6 +166,9 @@ struct GraphicsPipelineSettings {
    Format depthFormat = Format::Unknown;
    CompareOp depthCompareOp = CompareOp::Greater;
    bool isDepthWriteEnabled = true;
+
+   // Off by default. See DepthBias.
+   DepthBias depthBias;
 };
 
 // A compute pipeline runs a single compute shader, dispatched with CommandList::Dispatch in

@@ -35,6 +35,7 @@ target_sources(
       Renderer/Color.cpp
       Renderer/CommandList.h
       Renderer/CommandList.cpp
+      Renderer/CompareOp.h
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
       Renderer/Format.h
