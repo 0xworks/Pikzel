@@ -9,9 +9,12 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `LightData`, `LightType` | `Asset/ModelData.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
 | Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
-| `Pbr.slang` | `examples/ModelViewer/` | The BRDF, light evaluation, ambient term and tone mapping. No resource bindings, so it can be read on its own. |
+| `Pbr.slang` | `examples/ModelViewer/` | The BRDF, light evaluation, image-based lighting and tone mapping. No resource bindings, so it can be read on its own. |
 | `Model.slang` | `examples/ModelViewer/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. |
-| `GpuLight`, `SetUpLighting` | `examples/ModelViewer/Main.cpp` | Places lights in world space, packs them for the shader, chooses exposure and ambient light. |
+| `GpuLight`, `SetUpLighting` | `examples/ModelViewer/Main.cpp` | Places lights in world space, packs them for the shader, chooses exposure. |
+| `HdrImageData`, `DecodeHdrImage` | `Asset/Image.h` | Decodes Radiance HDR panoramas. |
+| `Environment`, `Ibl.slang` | `examples/ModelViewer/` | Prepares an environment for image-based lighting with compute shaders. |
+| `Skybox.slang` | `examples/ModelViewer/` | Draws the environment behind the model. |
 
 There is no scene renderer yet, so the shading code lives with the example that uses it. It moves into the engine when a second user (the shadow work, or a scene renderer) needs it.
 
@@ -29,7 +32,7 @@ Light is measured in photometric units, the same ones glTF uses:
 |---|---|---|
 | Illuminance *E* | lux (lm/m²) | Light arriving at a surface. Directional light intensities. |
 | Luminous intensity *I* | candela (lm/sr) | Point and spot light intensities. |
-| Luminance *L* | cd/m² (nits) | Light leaving a surface towards the eye, and the ambient sky. |
+| Luminance *L* | cd/m² (nits) | Light leaving a surface towards the eye, and light from the environment. |
 
 A point light of intensity *I* produces illuminance *E = I / d²* at distance *d*. That is the inverse-square law: the light spreads over a sphere whose area grows with *d²*. A directional light delivers its illuminance everywhere. A surface reflects luminance *L = BRDF × E × cos θ*, where θ is the angle between the surface normal and the direction to the light.
 
@@ -43,7 +46,7 @@ A white wall in midday sun reflects about 30,000 cd/m². A desk under a lamp ref
 - The luminance that just saturates the sensor (so it shows as white) is *L_max = 1.2 × 2^EV100*, which comes from the ISO standard for saturation-based sensitivity. The shader multiplies by *exposure = 1 / L_max*.
 - An incident light meter, held in the scene, chooses *EV100 = log₂(E × 100 / C)* for the illuminance *E* it measures, with calibration constant *C = 250*. A white diffuse surface under *E* (luminance *E / π*) then shows at about 0.66, below white with room for highlights.
 
-`ModelViewer` acts as that light meter. It estimates the illuminance each light delivers to the scene (directional lights directly, point and spot lights at the scene's radius), takes the brightest, and derives EV100 from it. `--ev100 <value>` overrides the result. This is a one-off choice when the model loads, not automatic exposure: automatic exposure measures the rendered image every frame, and needs an HDR render target to measure.
+`ModelViewer` acts as that light meter. It estimates the illuminance each light delivers to the scene (directional lights directly, point and spot lights at the scene's radius, an HDR environment from above, see [Image-based lighting](#image-based-lighting)), takes the brightest, and derives EV100 from it. `--ev100 <value>` overrides the result. This is a one-off choice when the model loads, not automatic exposure: automatic exposure measures the rendered image every frame, and needs an HDR render target to measure.
 
 ## The BRDF
 
@@ -124,18 +127,74 @@ The two copies of Sponza in common circulation show why the bitangent's sign mat
 
 Materials without a normal map are given the white placeholder texture with a normal scale of 0. White decodes to (1, 1, 1), and the zero scale turns that into (0, 0, 1): the unperturbed normal, with no separate shader path.
 
-## Ambient light
+## Image-based lighting
 
-Without indirect light, everything facing away from the lights is black. Real indirect light comes from the sky and from light bounced off other surfaces. Image-based lighting (IBL) and global illumination model it properly. Until those exist, the environment is a **hemisphere**: a sky luminance above the horizon blending to a ground luminance below it.
+Without light from the surroundings, everything facing away from the lights is black, and a smooth metal, which reflects nothing but its surroundings, looks black too. Real surfaces are lit from every direction: by the sky, and by light bounced off everything around them. **Image-based lighting** (IBL) captures that as an **environment**, the light arriving at a point from every direction, and lights surfaces with it. It is the standard way real-time renderers handle distant surroundings. Nearby bounced light (global illumination) and shadowing of the environment (occlusion beyond the material's ambient occlusion texture) are separate problems.
 
-- **Diffuse:** a Lambertian surface under a uniform sky of luminance *L* receives *π L* lux and shows *albedo × L*. The hemisphere is sampled in the normal's direction.
-- **Specular:** the hemisphere is sampled in the mirror direction, weighted by how much the specular lobe reflects in total. IBL normally reads that weight from a precomputed table (the "split sum", Karis 2013). Here it comes from Karis's analytic fit of that table (*Physically Based Shading on Mobile*, 2014), which is plenty for an environment this smooth.
+### Where the environment comes from
 
-Ambient occlusion (from the material's occlusion texture) darkens only ambient light. It describes how much of the environment a point can see, which says nothing about a punctual light: that is what shadows are for.
+- **An HDR panorama**, given with `--environment <file.hdr>`: a Radiance HDR image in equirectangular projection (longitude across, latitude down, like a world map). Its centre is straight ahead (-Z), its top straight up, and right in the image is to the right, so it is not mirrored. HDR images store linear light without an upper limit, which is what lets a reflected sun be thousands of times brighter than a reflected wall. `DecodeHdrImage()` (`Asset/Image.h`) reads them with stb_image.
+- **A default sky** when there is none: sky luminance above the horizon blending into ground luminance below it, plus a 100,000 lux sun as a punctual light. The sky is 6% and the ground 2% of the brightest light's illuminance. Against the sun that gives a 6,000 cd/m² sky, about right for a clear day, and a model lit only by small lights of its own is not drowned in a sun-strength sky.
 
-Ambient luminance is set from the same reference illuminance as exposure: the sky is 6% of it and the ground 2%. Against a 100,000 lux sun that gives a 6,000 cd/m² sky, about right for a clear day. A model lit only by its own small lights is not drowned by a sun-strength sky.
+Panorama texel values are taken as luminance in cd/m². Most downloadable HDRIs, including Poly Haven's, are not calibrated to absolute units, so their scale is arbitrary. That is harmless when the panorama is the only light, because exposure adapts to it, but it decides how bright the panorama is relative to a model's own punctual lights. ModelViewer's light meter measures the illuminance the panorama delivers to an upward-facing surface (integrating *L cos θ* over the upper half of the panorama, weighting each texel by the solid angle it covers) and treats it like any other light.
 
-Metals look dark under this ambient light. A smooth metal reflects only its environment, and a two-tone hemisphere is a dull environment to reflect. IBL is what makes metals look like metal.
+### Precomputation
+
+Lighting a pixel with an environment means integrating the environment times the BRDF over the hemisphere around the normal, far too slow per pixel. Most of it is precomputed when the environment loads, by compute shaders (`examples/ModelViewer/Ibl.slang`, run by `Environment.cpp` through `GraphicsDevice::RunCommands`). It takes a few tens of milliseconds:
+
+1. **Environment cube** (512² per face, full mip chain). A cube map stores everything seen from a point as six square faces, and is sampled by direction with filtering across face edges. The panorama is resampled into it, and each mip level is the 2x2 average of the level above, one compute pass per level.
+2. **Specular cube** (256², 6 levels). See below.
+3. **Irradiance cube** (32²). See below.
+4. **BRDF lookup table** (128²). See below.
+
+All are 16-bit float (RGBA16Float): enough range (up to 65504) and precision (about 3 significant digits) for light, at half the memory of 32-bit floats. The very core of a sun in a panorama can exceed 65504, so values are clamped to it.
+
+### Specular: the split-sum approximation
+
+The light a glossy surface reflects is the environment seen through the BRDF's specular lobe. **The split-sum approximation** (Karis, [*Real Shading in Unreal Engine 4*](https://cdn2.unrealengine.com/Resources/files/2013SiggraphPresentationsNotes-26915738.pdf), 2013) splits that integral into a product of two integrals that can each be precomputed:
+
+```
+∫ L(l) f(l, v) cos θ dl  ≈  [ ∫ L(l) D(l) cos θ dl / ∫ D(l) cos θ dl ]  ×  ∫ f(l, v) cos θ dl
+       (per pixel)           (prefiltered environment: direction, roughness)   (BRDF table: N·V, roughness)
+```
+
+The first factor is the environment averaged over the specular lobe. Assuming the lobe is seen head on (*v = n*), it depends only on the reflection direction and roughness, so it is stored in a cube with **one mip level per roughness**: a mirror in level 0, fully rough in the last. Rougher reflections are blurrier and need fewer texels, which mip levels provide naturally. Shading reads level *roughness × (levels − 1)*, and the sampler interpolates between levels. The assumption *v = n* loses the way reflections stretch at grazing angles, the approximation's main visible cost.
+
+Each texel is computed by **GGX importance sampling**: 512 half vectors are drawn with the density of the GGX distribution, using the Hammersley sequence (evenly spread points, so few samples are needed), and each is reflected into a light direction. Bright, small features such as the sun would still turn into scattered dots ("fireflies") with so few samples. **Filtered importance sampling** (Colbert and Křivánek, 2007) fixes that: a sample stands for a patch of about *1 / (N × pdf)* steradians, so it is read from the environment mip level whose texels are that size, averaging the patch instead of picking one point.
+
+The second factor is the BRDF integrated over the hemisphere for a white environment. Schlick's Fresnel term, *F0 + (1 − F0)(1 − V·H)⁵*, splits it into *F0 × A + B*, where *A* and *B* depend only on *N·V* and roughness. They are stored in a 2D **BRDF lookup table**, computed once by integrating with 1024 GGX samples per texel. It does not depend on the environment at all.
+
+### Diffuse: irradiance
+
+A Lambertian surface reflects *albedo / π* times its **irradiance**: the light arriving over the hemisphere around its normal, weighted by *cos θ*. That depends only on the normal, and varies so smoothly with it that a 32² cube is enough. Each texel takes 1024 cosine-distributed samples (Malley's method: uniform points on a disc, projected up onto the hemisphere), so that the average of the samples is directly *irradiance / π*, and shading only multiplies by albedo. Filtered importance sampling keeps it noise-free.
+
+Spherical harmonics are the other common way to store irradiance: nine coefficients instead of a cube, cheaper to store and evaluate, but harder to explain and slightly blurrier. The cube reuses the same sampling code as the specular cube.
+
+### Shading
+
+`ShadeEnvironment()` in `Pbr.slang` does three texture reads per pixel:
+
+- **diffuse** = diffuse color × irradiance cube(*n*);
+- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + B*), with *A* and *B* from the lookup table at (*N·V*, roughness);
+- both are multiplied by the material's ambient occlusion. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.
+
+### Skybox
+
+The environment cube is drawn behind the model (`Skybox.slang`). A single triangle covers the screen. Each pixel runs its screen position backwards through the projection and the camera's rotation (not its position, so the environment stays infinitely far away) to get a view direction, and reads the cube in that direction, exposed and tone-mapped like everything else. It is drawn after opaque geometry at the far plane, with a depth test that passes only where nothing has been drawn, so it shades only the background pixels.
+
+### Compute on the GPU
+
+The precomputation is the renderer's first compute work. It needed:
+
+- **compute pipelines** (`ComputePipelineSettings`), with `CommandList::Dispatch`;
+- **storage textures** (`TextureUsage::Storage`, `DescriptorType::StorageTexture`), written by compute shaders one mip level at a time;
+- **cube maps** (`TextureSettings::isCube`);
+- **explicit barriers** (`CommandList::TransitionTexture`) between passes;
+- **one-off command submission** (`GraphicsDevice::RunCommands`) outside the frame loop.
+
+See [Renderer](Renderer.md) for these. Building a mip chain shows why barriers are needed: level *N* is written by one dispatch, then read by the next to make level *N + 1*. In between, a barrier makes the second dispatch wait for the first, makes its writes visible, and changes level *N* from the storage layout to the shader-resource layout. The other levels stay as they are, so the reading pass uses a view of level *N* alone.
+
+The CPU could do the same work, more slowly, and that is what an asset compiler would do offline: environment maps are assets, and baking them once means loading never pays for it. GPU compute was chosen because it is the faster and more common way to do it at run time, which matters for environments that change, such as reflection probes recaptured as a scene changes.
 
 ## Emission
 
@@ -158,6 +217,8 @@ These checks were used during development, on both Vulkan and D3D12:
 - **Sponza**, for a textured scene with metallic-roughness textures and normal maps. Both copies in circulation (the older one and the current Khronos one) must render identically; see [Normal mapping](#normal-mapping).
 - **DamagedHelmet**, which has a normal map but no tangents in the file, so its tangents come from MikkTSpace.
 - **FlightHelmet**, with several normal-mapped materials on one model.
+- **DamagedHelmet and the USD shader ball under a studio HDRI, and Sponza under an outdoor sky** ([Poly Haven](https://polyhaven.com), CC0), for image-based lighting: metals reflect their surroundings, roughness blurs reflections, and the skybox lines up with the reflections in the model. The environment and skybox come out identical on Vulkan and D3D12.
+- **The sphere grid under the default sky**, where the sky's gradient shows in the smooth metals.
 
 The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres), [`LightsPunctualLamp`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/LightsPunctualLamp) and [`NormalTangentMirrorTest`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentMirrorTest) are good further checks. The last is designed to catch exactly the tangent handedness mistakes described above.
 
@@ -167,7 +228,8 @@ In roughly the order they are likely to come:
 
 - **Shadows.** Every light currently reaches every surface facing it. Cascaded shadow maps for directional lights come next, with plain shadow maps for spot and point lights.
 - **An HDR render target** and a separate tone mapping pass (see above).
-- **Image-based lighting** in place of the hemisphere, from a prefiltered environment map.
 - **Many lights**, culled per tile or cluster.
 - **Multiple-scattering energy compensation.** A single-scattering microfacet BRDF loses energy on rough surfaces, because light that bounces between facets more than once is dropped. Rough metals come out slightly too dark. Kulla and Conty (2017) give the standard correction.
+- **Reflection probes and local reflections.** One environment, infinitely far away, cannot show the room a surface is in. Local probes (environments captured at points in the scene, with parallax correction) and screen-space or ray-traced reflections handle nearby surroundings.
+- **Baking environments offline** in the asset compiler, rather than at load time.
 - **Specular anti-aliasing.** Small, shiny details shimmer under motion. Filtering roughness by how fast the normal changes across a pixel (Tokuyoshi and Kaplanyan 2019) reduces this.

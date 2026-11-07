@@ -3,10 +3,35 @@
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/Nri.h"
 #include "Pikzel/Renderer/Pipeline.h"
+#include "Pikzel/Renderer/Texture.h"
 
 #include <cassert>
 
 namespace Pikzel {
+
+namespace {
+
+nri::BindPoint GetBindPoint(const Pipeline& pipeline) {
+   return pipeline.IsCompute() ? nri::BindPoint::COMPUTE : nri::BindPoint::GRAPHICS;
+}
+
+
+// What each state means to the GPU: which accesses happen, in which layout, at which
+// pipeline stages. Shader reads can happen in any shader stage the engine uses.
+nri::AccessLayoutStage ToNri(const TextureState state) {
+   switch (state) {
+      case TextureState::ShaderResource:
+         return {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER};
+      case TextureState::Storage:
+         return {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE, nri::StageBits::COMPUTE_SHADER};
+      case TextureState::Undefined:
+      default:
+         return {nri::AccessBits::NONE, nri::Layout::UNDEFINED, nri::StageBits::NONE};
+   }
+}
+
+}
+
 
 RenderTarget::RenderTarget(nri::Descriptor& view, const uint32_t width, const uint32_t height)
 : m_View(&view), m_Width(width), m_Height(height) {}
@@ -94,7 +119,7 @@ void CommandList::SetScissor(const ScissorRect& scissor) {
 void CommandList::BindPipeline(const Pipeline& pipeline) {
    // NRI binds the layout (which resources the shaders expect) separately from the
    // pipeline itself. Every engine pipeline owns its layout, so both are bound here.
-   m_Nri->CmdSetPipelineLayout(*m_CommandBuffer, nri::BindPoint::GRAPHICS, pipeline.GetNriPipelineLayout());
+   m_Nri->CmdSetPipelineLayout(*m_CommandBuffer, GetBindPoint(pipeline), pipeline.GetNriPipelineLayout());
    m_Nri->CmdSetPipeline(*m_CommandBuffer, pipeline.GetNriPipeline());
    m_BoundPipeline = &pipeline;
 }
@@ -126,7 +151,7 @@ void CommandList::BindDescriptorSet(const uint32_t setIndex, const DescriptorSet
    const nri::SetDescriptorSetDesc desc = {
       .setIndex = setIndex,
       .descriptorSet = &descriptorSet.GetNriDescriptorSet(),
-      .bindPoint = nri::BindPoint::GRAPHICS,
+      .bindPoint = GetBindPoint(*m_BoundPipeline),
    };
    m_Nri->CmdSetDescriptorSet(*m_CommandBuffer, desc);
 }
@@ -141,7 +166,7 @@ void CommandList::PushConstants(const std::span<const std::byte> data) {
       .data = data.data(),
       .size = static_cast<uint32_t>(data.size()),
       .offset = 0,
-      .bindPoint = nri::BindPoint::GRAPHICS,
+      .bindPoint = GetBindPoint(*m_BoundPipeline),
    };
    m_Nri->CmdSetRootConstants(*m_CommandBuffer, desc);
 }
@@ -157,6 +182,29 @@ void CommandList::DrawIndexed(const uint32_t indexCount, const uint32_t instance
    assert(m_BoundPipeline && "BindPipeline() must be called before DrawIndexed()");
    assert(m_IsIndexBufferBound && "BindIndexBuffer() must be called before DrawIndexed()");
    m_Nri->CmdDrawIndexed(*m_CommandBuffer, {indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
+}
+
+
+void CommandList::Dispatch(const uint32_t groupCountX, const uint32_t groupCountY, const uint32_t groupCountZ) {
+   assert(m_BoundPipeline && m_BoundPipeline->IsCompute() && "A compute pipeline must be bound before Dispatch()");
+   m_Nri->CmdDispatch(*m_CommandBuffer, {groupCountX, groupCountY, groupCountZ});
+}
+
+
+void CommandList::TransitionTexture(const Texture& texture, const TextureState before, const TextureState after, const uint32_t firstMip, const uint32_t mipCount) {
+   assert(firstMip < texture.GetMipCount() && "firstMip is beyond the texture's mip levels");
+   nri::TextureBarrierDesc barrier = {};
+   barrier.texture = &texture.GetNriTexture();
+   barrier.before = ToNri(before);
+   barrier.after = ToNri(after);
+   barrier.mipOffset = static_cast<nri::Dim_t>(firstMip);
+   barrier.mipNum = static_cast<nri::Dim_t>(mipCount); // 0 is NRI's REMAINING
+   barrier.layerNum = nri::REMAINING;
+
+   nri::BarrierDesc desc = {};
+   desc.textures = &barrier;
+   desc.textureNum = 1;
+   m_Nri->CmdBarrier(*m_CommandBuffer, desc);
 }
 
 }

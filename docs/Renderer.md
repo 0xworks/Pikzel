@@ -7,13 +7,13 @@ This document describes the first layer of the renderer: getting a GPU device, p
 | Type | Header | Responsibility |
 |---|---|---|
 | `Window` | `Platform/Window.h` | A GLFW window with no graphics context. Hands out native OS handles. |
-| `GraphicsDevice`, `GraphicsApi` | `Renderer/GraphicsDevice.h` | The NRI device for the chosen graphics API, its interface tables, the graphics queue and the descriptor pool. No window needed. |
+| `GraphicsDevice`, `GraphicsApi` | `Renderer/GraphicsDevice.h` | The NRI device for the chosen graphics API, its interface tables, the graphics queue and the descriptor pool. Runs one-off command lists. No window needed. |
 | `SwapChain`, `Frame` | `Renderer/SwapChain.h` | Back buffers, an optional depth buffer, frames in flight, CPU/GPU synchronisation, resize handling. |
-| `CommandList`, `RenderTarget`, `RenderPassSettings` | `Renderer/CommandList.h` | Recording rendering passes, binding pipelines, buffers, descriptor sets and push constants, and draws. |
+| `CommandList`, `RenderTarget`, `RenderPassSettings`, `TextureState` | `Renderer/CommandList.h` | Recording rendering passes, binding pipelines, buffers, descriptor sets and push constants, draws, compute dispatches and texture barriers. |
 | `Buffer`, `BufferSettings` | `Renderer/Buffer.h` | A GPU buffer and its memory: device-local and filled once, or host-writable and rewritten each frame. |
-| `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture with optional mip levels, its memory and its views: sampled by shaders, rendered into, or used as a depth buffer. |
+| `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture or cube map with optional mip levels, its memory and its views: sampled by shaders, rendered into, used as a depth buffer, or written by compute shaders. |
 | `Sampler` | `Renderer/Sampler.h` | Filtering and addressing state for reading textures. |
-| `Pipeline`, `GraphicsPipelineSettings` | `Renderer/Pipeline.h` | A graphics pipeline and its pipeline layout (descriptor sets and push constants). |
+| `Pipeline`, `GraphicsPipelineSettings`, `ComputePipelineSettings` | `Renderer/Pipeline.h` | A graphics or compute pipeline and its pipeline layout (descriptor sets and push constants). |
 | `DescriptorSet` | `Renderer/DescriptorSet.h` | A group of resource bindings matching one of a pipeline's descriptor set layouts. |
 | `Shader` | `Renderer/Shader.h` | Loads one entry point compiled at build time (SPIR-V or DXIL, for the device's API). |
 | `Float4x4`, `Float3x4`, `ToFloat4x4`, `ToFloat3x4` | `Renderer/ShaderTypes.h` | Fixed-layout types that mirror shader data, converted explicitly from RTM. |
@@ -244,6 +244,23 @@ HLSL-style registers come in four kinds: `b` (constant buffers), `t` (shader res
 
 The shader compiler assigns those bindings, and NRI builds descriptor set layouts that expect them, so both must use the same offsets. The offsets are defined once in `cmake/Shaders.cmake`, passed to slangc as `-fvk-*-shift` flags (for SPIR-V only), and passed to the engine as compile definitions for `DeviceCreationDesc::vkBindingOffsets`, which only NRI's Vulkan backend reads.
 
+## Compute and barriers
+
+Compute shaders run outside rendering passes, over a grid of thread groups, and write their results to **storage textures** (or buffers) rather than render targets. The renderer's first use is precomputing image-based lighting (see [Lighting](Lighting.md#compute-on-the-gpu)).
+
+- `Pipeline` has a second constructor taking `ComputePipelineSettings`: one compute shader and a layout (descriptor sets and push constants, as for graphics pipelines). `CommandList::BindPipeline` binds either kind, and descriptor sets and push constants go to whichever is bound.
+- `CommandList::Dispatch(x, y, z)` runs the bound compute pipeline over that many thread groups. Each group has the size the shader declares with `[numthreads(...)]`.
+- Textures created with `TextureUsage::Storage` get a **storage view of each mip level**, bound with `DescriptorSet::SetStorageTexture` to a `DescriptorType::StorageTexture` range (`RWTexture2D`, or `RWTexture2DArray` for the six faces of a cube, at a `u` register).
+- **Cube maps** (`TextureSettings::isCube`) are 2D textures with six array layers, which their shader resource view presents as a `TextureCube`.
+
+**Barriers are explicit.** GPUs run commands in parallel and keep textures in different internal layouts depending on use, so before a texture is used in a new way, the program must say how it was used and how it will be used next. The GPU then waits for the earlier work, flushes or invalidates the caches involved, and changes the layout. `CommandList::TransitionTexture(texture, before, after, firstMip, mipCount)` does this for a range of mip levels, with the states in `TextureState`: `Undefined` (contents can be discarded), `ShaderResource` (sampled) and `Storage` (written by compute).
+
+The engine does not track states behind the scenes. Automatic tracking is convenient, but hides where the GPU waits, and gets complicated with multiple threads and queues. Keeping transitions explicit makes every synchronisation point visible where it happens, which suits an engine meant to be read. A render graph, if the engine grows one, is where tracking would naturally go.
+
+**Building a mip chain** shows the subtleties. Level *N* is written by one dispatch, then read by the next to make level *N + 1*. The two levels are then in different states, and a view must only cover subresources in the state it is used in. So storage textures also get a shader resource view of each mip level alone (`DescriptorSet::SetTextureMipLevel`), and each level is transitioned on its own.
+
+**One-off work.** `GraphicsDevice::RunCommands(record)` records commands with a function, submits them, and waits for the GPU. It is for work at load time, such as precomputing textures, outside the frame loop and its frames in flight. It creates and destroys a command buffer and fence each time, which is fine for occasional use and too slow for every frame.
+
 ## Current limitations and next steps
 
 These are deliberate omissions, to be filled in as real requirements arrive:
@@ -251,7 +268,8 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Vulkan and D3D12 only.** NRI also has D3D11, Metal and WebGPU backends. D3D11 lacks the modern features the renderer is aiming for. Metal and WebGPU would need new shader targets and platforms the engine does not target yet.
 - **Synchronous loading.** Initial uploads of buffers and textures wait for the GPU. Streaming assets in while running will need asynchronous uploads (NRI's streamer, or a copy queue).
 - **One allocation per resource.** Fine for a handful of resources. A real scene will want sub-allocation (NRI can route allocations through VMA).
-- **2D textures only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)), but there are no arrays, cube maps or 3D textures yet.
+- **2D textures and cube maps only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)) or written by compute shaders. There are no general texture arrays or 3D textures yet, and cube maps can be filled by compute shaders but not uploaded or rendered into.
+- **Compute writes textures only.** There are no storage buffers yet, and compute work runs on the graphics queue: an async compute queue, overlapping compute with rendering, comes when there is per-frame compute work to overlap.
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).
 - **One vertex buffer, one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.

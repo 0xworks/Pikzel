@@ -18,6 +18,7 @@ namespace Pikzel {
 class Buffer;
 class DescriptorSet;
 class Pipeline;
+class Texture;
 struct NriInterface;
 
 // A texture that can be rendered into (a color target or a depth buffer), together with
@@ -81,6 +82,25 @@ enum class IndexType : uint8_t {
    UInt32,
 };
 
+// How a texture is being used, for CommandList::TransitionTexture.
+//
+// GPUs keep textures in different internal layouts (compressed, tiled, ...) depending on
+// how they are used, and caches in front of each unit that touches them. Before a texture
+// is used in a new way, a barrier must say how it was used and how it will be used next.
+// The GPU then waits for the earlier work to finish, flushes or invalidates caches, and
+// changes the layout. Graphics APIs leave this to the application; the engine keeps it
+// explicit rather than tracking states behind the scenes, so every transition is visible
+// where it happens.
+enum class TextureState : uint8_t {
+   // Contents can be discarded: the texture has not been used yet, or what it holds is
+   // about to be overwritten completely.
+   Undefined,
+   // Read by shaders: sampled in a fragment or compute shader.
+   ShaderResource,
+   // Written (or read and written) by compute shaders, through a storage view.
+   Storage,
+};
+
 // Records GPU commands into a command buffer.
 //
 // Recording only stores commands: nothing executes until the command buffer is submitted,
@@ -90,7 +110,8 @@ enum class IndexType : uint8_t {
 //
 // Drawing happens inside a rendering pass, between BeginRendering() and EndRendering().
 // Within a pass, a pipeline must be bound before anything that depends on its layout:
-// vertex buffers, descriptor sets, push constants and draws.
+// vertex buffers, descriptor sets, push constants and draws. Compute work (Dispatch) and
+// texture transitions happen outside rendering passes.
 class CommandList {
 public:
    CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer);
@@ -103,6 +124,8 @@ public:
    void SetViewport(const Viewport& viewport);
    void SetScissor(const ScissorRect& scissor);
 
+   // Binds a graphics or a compute pipeline. Descriptor sets and push constants that follow
+   // go to whichever kind is bound.
    void BindPipeline(const Pipeline& pipeline);
 
    // Binds vertex data for the bound pipeline. The vertex stride comes from the pipeline.
@@ -133,6 +156,16 @@ public:
    // several triangles are stored (and usually transformed) once. vertexOffset is added to
    // every index before the vertex is fetched.
    void DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0);
+
+   // Runs the bound compute pipeline over a grid of thread groups. Each group runs as many
+   // threads as the shader's [numthreads(x, y, z)] attribute declares, so the grid is
+   // usually the size of the output divided by the group size, rounded up.
+   void Dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
+
+   // Inserts a barrier that moves mip levels [firstMip, firstMip + mipCount) of a texture
+   // (all layers, so all faces of a cube) from one state to another. mipCount 0 means every
+   // level from firstMip on. See TextureState.
+   void TransitionTexture(const Texture& texture, TextureState before, TextureState after, uint32_t firstMip = 0, uint32_t mipCount = 0);
 
 private:
    const NriInterface* m_Nri = nullptr;

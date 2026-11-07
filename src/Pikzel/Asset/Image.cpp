@@ -4,10 +4,12 @@
 
 // stb_image is a single-header library: exactly one source file defines
 // STB_IMAGE_IMPLEMENTATION before including it, which compiles the implementation there.
-// Only the decoders glTF needs are built, and only decoding from memory.
+// Only the decoders the engine needs are built (PNG and JPEG for glTF, Radiance HDR for
+// environment maps), and only decoding from memory.
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_HDR
 #define STBI_NO_STDIO
 #include <stb_image.h>
 
@@ -126,6 +128,36 @@ ImageData DecodeImage(const std::span<const std::byte> fileData, const ColorSpac
    image.colorSpace = colorSpace;
    const auto* bytes = reinterpret_cast<const std::byte*>(pixels);
    image.texels.assign(bytes, bytes + static_cast<std::size_t>(width) * height * s_Channels);
+   return image;
+}
+
+
+HdrImageData DecodeHdrImage(const std::span<const std::byte> fileData) {
+   if (fileData.size() > INT_MAX) {
+      throw std::runtime_error(std::format("Image file is too large to decode ({} bytes)", fileData.size()));
+   }
+   const auto* data = reinterpret_cast<const stbi_uc*>(fileData.data());
+   const auto size = static_cast<int>(fileData.size());
+
+   // stb_image would also convert an ordinary image to floats, by undoing an assumed gamma,
+   // but an 8-bit image cannot hold the range of light an environment map needs.
+   if (!stbi_is_hdr_from_memory(data, size)) {
+      throw std::runtime_error("Not a Radiance HDR image");
+   }
+
+   int width = 0;
+   int height = 0;
+   int fileChannels = 0;
+   float* pixels = stbi_loadf_from_memory(data, size, &width, &height, &fileChannels, static_cast<int>(s_Channels));
+   if (!pixels) {
+      throw std::runtime_error(std::format("Failed to decode HDR image: {}", stbi_failure_reason()));
+   }
+   const std::unique_ptr<float, decltype(&stbi_image_free)> owner(pixels, &stbi_image_free);
+
+   HdrImageData image;
+   image.width = static_cast<uint32_t>(width);
+   image.height = static_cast<uint32_t>(height);
+   image.texels.assign(pixels, pixels + static_cast<std::size_t>(width) * height * s_Channels);
    return image;
 }
 

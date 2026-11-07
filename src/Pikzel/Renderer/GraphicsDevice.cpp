@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
+#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Nri.h"
 
@@ -120,6 +121,7 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       poolDesc.constantBufferMaxNum = 1024;
       poolDesc.textureMaxNum = 4096;
       poolDesc.samplerMaxNum = 256;
+      poolDesc.storageTextureMaxNum = 256;
       CheckNri(m_Nri->CreateDescriptorPool(*m_Device, poolDesc, m_DescriptorPool), "CreateDescriptorPool");
    } catch (...) {
       nri::nriDestroyDevice(m_Device);
@@ -158,6 +160,46 @@ nri::Queue& GraphicsDevice::GetGraphicsQueue() const {
 
 nri::DescriptorPool& GraphicsDevice::GetDescriptorPool() const {
    return *m_DescriptorPool;
+}
+
+
+void GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record) {
+   const auto& nri = *m_Nri;
+   nri::CommandAllocator* allocator = nullptr;
+   nri::CommandBuffer* commandBuffer = nullptr;
+   nri::Fence* fence = nullptr;
+   const auto release = [&] {
+      nri.DestroyFence(fence);
+      nri.DestroyCommandBuffer(commandBuffer);
+      nri.DestroyCommandAllocator(allocator);
+   };
+
+   try {
+      CheckNri(nri.CreateCommandAllocator(*m_GraphicsQueue, allocator), "CreateCommandAllocator");
+      CheckNri(nri.CreateCommandBuffer(*allocator, commandBuffer), "CreateCommandBuffer");
+      CheckNri(nri.CreateFence(*m_Device, {.initialValue = 0}, fence), "CreateFence");
+
+      CheckNri(nri.BeginCommandBuffer(*commandBuffer, m_DescriptorPool), "BeginCommandBuffer");
+      CommandList commandList(nri, *commandBuffer);
+      record(commandList);
+      CheckNri(nri.EndCommandBuffer(*commandBuffer), "EndCommandBuffer");
+
+      // The fence goes from 0 to 1 when the GPU has finished the commands.
+      const nri::FenceSubmitDesc signal = {.fence = fence, .value = 1};
+      nri::QueueSubmitDesc submitDesc = {};
+      submitDesc.commandBuffers = &commandBuffer;
+      submitDesc.commandBufferNum = 1;
+      submitDesc.signalFences = &signal;
+      submitDesc.signalFenceNum = 1;
+      CheckNri(nri.QueueSubmit(*m_GraphicsQueue, submitDesc), "QueueSubmit");
+      nri.Wait(*fence, 1);
+   } catch (...) {
+      // Every step that can throw comes before or is the submission itself, so nothing is
+      // left running on the GPU.
+      release();
+      throw;
+   }
+   release();
 }
 
 

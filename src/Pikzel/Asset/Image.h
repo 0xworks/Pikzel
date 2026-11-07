@@ -45,6 +45,24 @@ struct ImageData {
 // does not change the values. Throws std::runtime_error if the data cannot be decoded.
 ImageData DecodeImage(std::span<const std::byte> fileData, ColorSpace colorSpace);
 
+// A decoded high dynamic range image, such as an environment map for image-based lighting.
+//
+// Ordinary images store values between 0 and 1. Light in the real world spans many orders
+// of magnitude: the sun is hundreds of thousands of times brighter than a shadowed wall.
+// HDR images store linear light values without an upper limit, here as 32-bit floats in
+// RGBA order (alpha always 1), tightly packed rows, top row first, with a single mip level.
+struct HdrImageData {
+   uint32_t width = 0;
+   uint32_t height = 0;
+   std::vector<float> texels;
+};
+
+// Decodes a Radiance HDR (.hdr, RGBE) file held in memory. RGBE stores each texel as three
+// 8-bit mantissas sharing one 8-bit exponent, a compact format that covers a huge range
+// with about 1% precision, which is why it is the usual format for environment maps.
+// Throws std::runtime_error if the data is not an HDR image or cannot be decoded.
+HdrImageData DecodeHdrImage(std::span<const std::byte> fileData);
+
 // Replaces a single-level image with a complete mip chain, down to 1x1.
 //
 // Each level is a box filter of the level above: every texel of the smaller level is the

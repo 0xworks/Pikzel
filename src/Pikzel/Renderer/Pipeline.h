@@ -58,13 +58,15 @@ enum class CompareOp : uint8_t {
 // The kinds of resource a shader can reach through a descriptor set. Each corresponds to a
 // Slang (HLSL) resource type and register kind:
 //
-//   ConstantBuffer   ConstantBuffer<T>   b registers
-//   Texture          Texture2D           t registers
-//   Sampler          SamplerState        s registers
+//   ConstantBuffer   ConstantBuffer<T>                         b registers
+//   Texture          Texture2D, TextureCube                    t registers
+//   Sampler          SamplerState                              s registers
+//   StorageTexture   RWTexture2D, RWTexture2DArray (cubes)     u registers
 enum class DescriptorType : uint8_t {
    ConstantBuffer,
    Texture,
    Sampler,
+   StorageTexture,
 };
 
 // A run of descriptors of one type, bound to consecutive registers starting at
@@ -142,8 +144,18 @@ struct GraphicsPipelineSettings {
    bool isDepthWriteEnabled = true;
 };
 
-// A compiled graphics pipeline: shaders plus all the fixed-function state (vertex layout,
-// rasterisation, blending, attachment formats) needed to draw with them.
+// A compute pipeline runs a single compute shader, dispatched with CommandList::Dispatch in
+// a grid of thread groups, outside any rendering pass. It has no fixed-function state,
+// only the shader and its layout, which work as in GraphicsPipelineSettings.
+struct ComputePipelineSettings {
+   const Shader* computeShader = nullptr;
+   std::vector<DescriptorSetLayout> descriptorSets;
+   uint32_t pushConstantsSize = 0;
+};
+
+// A compiled pipeline: either a graphics pipeline (shaders plus all the fixed-function state,
+// such as vertex layout, rasterisation, blending and attachment formats, needed to draw
+// with them) or a compute pipeline.
 //
 // Creating a pipeline is expensive, because the driver compiles the shaders to GPU machine
 // code at this point. Pipelines are created up front and reused, never per frame.
@@ -159,6 +171,7 @@ struct GraphicsPipelineSettings {
 class Pipeline {
 public:
    Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& settings);
+   Pipeline(GraphicsDevice& device, const ComputePipelineSettings& settings);
    ~Pipeline();
 
    Pipeline(const Pipeline&) = delete;
@@ -166,6 +179,7 @@ public:
    Pipeline(Pipeline&& other) noexcept;
    Pipeline& operator=(Pipeline&& other) noexcept;
 
+   bool IsCompute() const;
    uint32_t GetVertexStride() const;
    uint32_t GetPushConstantsSize() const;
    const std::vector<DescriptorSetLayout>& GetDescriptorSetLayouts() const;
@@ -183,6 +197,7 @@ private:
    std::vector<DescriptorSetLayout> m_DescriptorSetLayouts;
    uint32_t m_VertexStride = 0;
    uint32_t m_PushConstantsSize = 0;
+   bool m_IsCompute = false;
 };
 
 }

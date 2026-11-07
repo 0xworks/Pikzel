@@ -52,6 +52,13 @@ public:
    void SetTexture(uint32_t rangeIndex, const Texture& texture, uint32_t arrayIndex = 0);
    void SetSampler(uint32_t rangeIndex, const Sampler& sampler, uint32_t arrayIndex = 0);
 
+   // A single mip level of a texture created with ShaderResource and Storage usage, for a
+   // compute pass that reads one level while writing another (see Texture).
+   void SetTextureMipLevel(uint32_t rangeIndex, const Texture& texture, uint32_t mipLevel, uint32_t arrayIndex = 0);
+
+   // A single mip level of a texture created with Storage usage, for a StorageTexture range.
+   void SetStorageTexture(uint32_t rangeIndex, const Texture& texture, uint32_t mipLevel, uint32_t arrayIndex = 0);
+
    // Renderer internal.
    nri::DescriptorSet& GetNriDescriptorSet() const;
 

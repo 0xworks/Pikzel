@@ -28,6 +28,9 @@ enum class TextureUsage : uint32_t {
    ColorAttachment = 1 << 1,
    // Used as a depth buffer.
    DepthAttachment = 1 << 2,
+   // Written (and read) by compute shaders as a storage texture (RWTexture2D, an unordered
+   // access view in D3D12 terms), one mip level at a time.
+   Storage = 1 << 3,
 };
 
 constexpr TextureUsage operator|(const TextureUsage lhs, const TextureUsage rhs) {
@@ -47,6 +50,10 @@ struct TextureSettings {
    // Number of mip levels: 1 for just the full-size image, up to GetFullMipCount() for a
    // complete chain down to 1x1.
    uint32_t mipCount = 1;
+
+   // A cube map: six square faces, sampled by direction rather than by coordinates (see
+   // Texture). width and height must be equal.
+   bool isCube = false;
 };
 
 // The number of mip levels in a complete chain for a width x height texture: each level
@@ -80,9 +87,26 @@ constexpr uint32_t GetMipDimension(const uint32_t dimension, const uint32_t mipL
 // and shimmers (aliases) as the camera moves; mips also improve cache use, because nearby
 // pixels read nearby texels. The chain costs a third more memory.
 //
-// Texture does not generate mip levels itself: the caller uploads them all. They are
-// generated on the CPU when assets are imported (see Asset/Image.h), as an asset compiler
-// would do offline. Textures have no array layers yet.
+// Texture does not generate mip levels itself. The caller uploads them all (asset images
+// get theirs on the CPU when imported, see Asset/Image.h), or writes them with compute
+// shaders.
+//
+// Cube maps
+// ---------
+// A cube map is six square faces (array layers, in the order +X, -X, +Y, -Y, +Z, -Z) that
+// together surround a point. Shaders sample it with a direction instead of texture
+// coordinates (TextureCube in Slang), and the GPU picks the face and filters across face
+// edges. That makes cube maps the usual way of storing everything visible from a point, such
+// as the environment used for image-based lighting.
+//
+// Storage textures and mip levels
+// -------------------------------
+// Compute shaders write a storage texture one mip level at a time: GetNriStorageView(mip)
+// is a view of a single level (all six faces, as an RWTexture2DArray, for a cube). Building
+// a mip chain on the GPU also means reading level N - 1 while writing level N. The two
+// levels are then in different states (see CommandList::TransitionTexture), and a view must
+// only cover subresources in the state it is used in, so storage textures also get a
+// shader resource view of each single mip level.
 class Texture {
 public:
    // Creates a texture with undefined contents, for example a render target or depth
@@ -93,7 +117,7 @@ public:
    // another, largest first; each level is tightly packed rows of texels, top row first, in
    // the texture's format. The texture is left ready to be sampled by shaders, so
    // settings.usage must include ShaderResource. Like Buffer's initial upload, this waits
-   // for the GPU to finish.
+   // for the GPU to finish. Not available for cube maps yet.
    Texture(GraphicsDevice& device, const TextureSettings& settings, std::span<const std::byte> data);
 
    ~Texture();
@@ -108,13 +132,19 @@ public:
    Format GetFormat() const;
    TextureUsage GetUsage() const;
    uint32_t GetMipCount() const;
+   bool IsCube() const;
 
    // The texture as a target for rendering. Requires ColorAttachment or DepthAttachment usage.
    RenderTarget GetRenderTarget() const;
 
    // Renderer internal.
    nri::Texture& GetNriTexture() const;
+   // All mip levels. Requires ShaderResource usage.
    nri::Descriptor& GetNriShaderResourceView() const;
+   // A single mip level. Requires ShaderResource and Storage usage.
+   nri::Descriptor& GetNriShaderResourceView(uint32_t mipLevel) const;
+   // A single mip level. Requires Storage usage.
+   nri::Descriptor& GetNriStorageView(uint32_t mipLevel) const;
 
 private:
    void Release();
@@ -123,6 +153,8 @@ private:
    nri::Texture* m_Texture = nullptr;
    nri::Descriptor* m_ShaderResourceView = nullptr;
    nri::Descriptor* m_AttachmentView = nullptr;
+   std::vector<nri::Descriptor*> m_MipShaderResourceViews;
+   std::vector<nri::Descriptor*> m_StorageViews;
    std::vector<nri::Memory*> m_Memory;
    TextureSettings m_Settings;
 };

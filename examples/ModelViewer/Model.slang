@@ -6,7 +6,7 @@
 // The register spaces must match the pipeline layout in Main.cpp:
 //
 //   space0  push constants  (b0)                per draw: model and normal matrices
-//   space1  descriptor set  (b0)                per frame: camera, exposure and lights
+//   space1  descriptor set  (b0, t0-t2, s0)     per frame: camera, exposure, lights, environment
 //   space2  descriptor set  (b0, t0-t4, s0)     per material: constants, textures, sampler
 
 import Pbr;
@@ -32,11 +32,9 @@ struct FrameConstants {
    // Scales scene radiance (candela per square metre) to display values, before tone
    // mapping. See Main.cpp for how it is derived from an exposure value.
    float exposure;
-   // The ambient hemisphere, in candela per square metre (see ShadeAmbient in Pbr.slang).
-   float3 skyLuminance;
    uint lightCount;
-   float3 groundLuminance;
-   float padding;
+   // The number of mip levels in the specular environment cube.
+   uint specularMipCount;
    Light lights[MAX_LIGHTS];
 };
 
@@ -61,6 +59,11 @@ struct MaterialConstants {
 
 [[vk::push_constant]] ConstantBuffer<DrawConstants> g_Draw : register(b0, space0);
 ConstantBuffer<FrameConstants> g_Frame : register(b0, space1);
+// The environment, prepared for image-based lighting (see EnvironmentMaps in Pbr.slang).
+TextureCube g_IrradianceMap : register(t0, space1);
+TextureCube g_SpecularMap : register(t1, space1);
+Texture2D g_BrdfLookupTable : register(t2, space1);
+SamplerState g_EnvironmentSampler : register(s0, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
 // Materials without one of these textures get a white texture in its place, so every
@@ -166,7 +169,14 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
    const float3 v = normalize(g_Frame.cameraPosition - input.worldPosition);
 
-   float3 radiance = ShadeAmbient(surface, v, g_Frame.skyLuminance, g_Frame.groundLuminance, occlusion);
+   EnvironmentMaps environment;
+   environment.irradiance = g_IrradianceMap;
+   environment.specular = g_SpecularMap;
+   environment.specularMipCount = g_Frame.specularMipCount;
+   environment.brdfLookupTable = g_BrdfLookupTable;
+   environment.linearSampler = g_EnvironmentSampler;
+
+   float3 radiance = ShadeEnvironment(surface, v, environment, occlusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       radiance += ShadeLight(surface, input.worldPosition, v, g_Frame.lights[i]);
    }

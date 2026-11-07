@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -104,4 +105,35 @@ TEST_CASE("Transparent texels do not bleed their color into mips", "[asset][imag
 TEST_CASE("Decoding invalid image data throws", "[asset][image]") {
    const std::vector<std::byte> garbage(64, std::byte{0x5A});
    CHECK_THROWS_AS(pk::DecodeImage(garbage, pk::ColorSpace::Srgb), std::runtime_error);
+}
+
+
+TEST_CASE("Radiance HDR images decode to linear floats beyond 1", "[asset][image]") {
+   // A 2x1 image, uncompressed (scanlines narrower than 8 texels cannot be run-length
+   // encoded). Each texel is three mantissas and a shared exponent e, decoding to
+   // mantissa * 2^(e - 136), so (128, 64, 32, 129) is (1, 0.5, 0.25) and (192, 128, 64, 131)
+   // is (6, 4, 2): brighter than 1, which an ordinary image cannot hold.
+   const std::string_view header = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n";
+   std::vector<std::byte> file;
+   for (const char c : header) {
+      file.push_back(static_cast<std::byte>(c));
+   }
+   for (const int value : {128, 64, 32, 129, 192, 128, 64, 131}) {
+      file.push_back(static_cast<std::byte>(value));
+   }
+
+   const pk::HdrImageData image = pk::DecodeHdrImage(file);
+   REQUIRE(image.width == 2);
+   REQUIRE(image.height == 1);
+   REQUIRE(image.texels.size() == 8);
+   const std::vector<float> expected = {1.0f, 0.5f, 0.25f, 1.0f, 6.0f, 4.0f, 2.0f, 1.0f};
+   for (std::size_t i = 0; i < expected.size(); ++i) {
+      CHECK(image.texels[i] == expected[i]);
+   }
+}
+
+
+TEST_CASE("Decoding a non-HDR image as HDR throws", "[asset][image]") {
+   const std::vector<std::byte> garbage(64, std::byte{0x5A});
+   CHECK_THROWS_AS(pk::DecodeHdrImage(garbage), std::runtime_error);
 }
