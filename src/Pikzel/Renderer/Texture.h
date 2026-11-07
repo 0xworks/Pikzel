@@ -52,8 +52,14 @@ struct TextureSettings {
    // complete chain down to 1x1.
    uint32_t mipCount = 1;
 
+   // The number of array layers: images of the same size and format, stored together and
+   // selected by index in shaders (Texture2DArray in Slang). A texture with more than one
+   // layer is viewed as an array; one with a single layer is not. See "Texture arrays".
+   uint32_t layerCount = 1;
+
    // A cube map: six square faces, sampled by direction rather than by coordinates (see
-   // Texture). width and height must be equal.
+   // Texture). width and height must be equal, and layerCount must be 1: the six faces are
+   // implied.
    bool isCube = false;
 };
 
@@ -100,6 +106,16 @@ constexpr uint32_t GetMipDimension(const uint32_t dimension, const uint32_t mipL
 // edges. That makes cube maps the usual way of storing everything visible from a point, such
 // as the environment used for image-based lighting.
 //
+// Texture arrays
+// --------------
+// A texture with several layers holds one image per layer, all of the same size. Shaders see
+// it as one Texture2DArray and pick a layer with a third texture coordinate, so a single
+// descriptor binds them all. Filtering never crosses from one layer into the next. Shadow
+// cascades are the first use: one depth map per cascade (see ShadowCascades.h).
+//
+// Each layer can be rendered into on its own: GetRenderTarget(layer) is a view of just that
+// layer. Transitions (CommandList::TransitionTexture) cover every layer at once.
+//
 // Storage textures and mip levels
 // -------------------------------
 // Compute shaders write a storage texture one mip level at a time: GetNriStorageView(mip)
@@ -133,10 +149,12 @@ public:
    Format GetFormat() const;
    TextureUsage GetUsage() const;
    uint32_t GetMipCount() const;
+   uint32_t GetLayerCount() const;
    bool IsCube() const;
 
-   // The texture as a target for rendering. Requires ColorAttachment or DepthAttachment usage.
-   RenderTarget GetRenderTarget() const;
+   // One layer of the texture (its first mip level) as a target for rendering. Requires
+   // ColorAttachment or DepthAttachment usage.
+   RenderTarget GetRenderTarget(uint32_t layer = 0) const;
 
    // Renderer internal.
    nri::Texture& GetNriTexture() const;
@@ -153,7 +171,8 @@ private:
    GraphicsDevice* m_Device = nullptr;
    nri::Texture* m_Texture = nullptr;
    nri::Descriptor* m_ShaderResourceView = nullptr;
-   nri::Descriptor* m_AttachmentView = nullptr;
+   // One per layer.
+   std::vector<nri::Descriptor*> m_AttachmentViews;
    std::vector<nri::Descriptor*> m_MipShaderResourceViews;
    std::vector<nri::Descriptor*> m_StorageViews;
    std::vector<nri::Memory*> m_Memory;

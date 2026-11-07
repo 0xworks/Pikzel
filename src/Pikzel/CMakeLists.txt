@@ -51,6 +51,8 @@ target_sources(
       Renderer/Shader.cpp
       Renderer/ShaderTypes.h
       Renderer/ShaderTypes.cpp
+      Renderer/ShadowCascades.h
+      Renderer/ShadowCascades.cpp
       Renderer/SwapChain.h
       Renderer/SwapChain.cpp
       Renderer/Texture.h
