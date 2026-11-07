@@ -3,16 +3,23 @@
 // This file binds resources and assembles each material from its factors and textures.
 // The shading itself (BRDF, lights, ambient light, tone mapping) is in Pbr.slang.
 //
-// The register spaces must match the pipeline layout in Main.cpp:
+// The register spaces must match the pipeline layouts in Main.cpp:
 //
-//   space0  push constants  (b0)                per draw: model and normal matrices
-//   space1  descriptor set  (b0, t0-t2, s0)     per frame: camera, exposure, lights, environment
-//   space2  descriptor set  (b0, t0-t4, s0)     per material: constants, textures, sampler
+//   space0  push constants  (b0)                  per draw: model and normal matrices
+//   space1  descriptor set  (b0, t0-t3, s0-s1)    per frame: camera, exposure, lights, environment, shadow map
+//   space2  descriptor set  (b0, t0-t4, s0)       per material: constants, textures, sampler
+//
+// The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders the shadow map with the
+// same push constants and material set, but its frame set holds only b0: it renders into
+// the shadow map, so it must not also have it bound for reading.
 
 import Pbr;
 
 // Must match s_MaxLights in Main.cpp.
 static const uint MAX_LIGHTS = 16;
+
+// Must match s_NoShadowLight in Main.cpp.
+static const uint NO_SHADOW_LIGHT = 0xFFFFFFFF;
 
 struct DrawConstants {
    float4x4 model;
@@ -27,6 +34,8 @@ struct DrawConstants {
 
 struct FrameConstants {
    float4x4 viewProjection;
+   // Takes world space to the shadow-casting light's clip space, which the shadow map covers.
+   float4x4 shadowViewProjection;
    // World space, for the direction from each surface point to the eye.
    float3 cameraPosition;
    // Scales scene radiance (candela per square metre) to display values, before tone
@@ -35,6 +44,11 @@ struct FrameConstants {
    uint lightCount;
    // The number of mip levels in the specular environment cube.
    uint specularMipCount;
+   // The light that casts shadows, an index into lights, or NO_SHADOW_LIGHT.
+   uint shadowLightIndex;
+   // How far, in world units, a surface point is moved along its normal before it is looked
+   // up in the shadow map: about one shadow map texel. See SampleShadow.
+   float shadowNormalOffset;
    Light lights[MAX_LIGHTS];
 };
 
@@ -64,6 +78,9 @@ TextureCube g_IrradianceMap : register(t0, space1);
 TextureCube g_SpecularMap : register(t1, space1);
 Texture2D g_BrdfLookupTable : register(t2, space1);
 SamplerState g_EnvironmentSampler : register(s0, space1);
+// Depth from the shadow-casting light, with a comparison sampler (see SampleShadow).
+Texture2D g_ShadowMap : register(t3, space1);
+SamplerComparisonState g_ShadowSampler : register(s1, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
 // Materials without one of these textures get a white texture in its place, so every
@@ -95,6 +112,64 @@ struct VertexOutput {
 // Normalises a vector, leaving a zero vector zero instead of making it NaN.
 float3 SafeNormalize(float3 v) {
    return v * rsqrt(max(dot(v, v), 1e-20));
+}
+
+// ------------------------------------------------------------------------------------
+// Shadows
+// ------------------------------------------------------------------------------------
+//
+// A shadow map is the scene's depth as seen from the light. A point is lit if nothing lies
+// between it and the light: if, moved into the light's clip space, it is at least as near
+// to the light as the depth the shadow map holds there. Under reversed-Z, nearer is
+// greater, so the comparison is "point >= map".
+//
+// Two things go wrong with the bare comparison:
+//
+//  - Shadow acne. Each shadow map texel holds one depth for a patch of surface. Seen from
+//    the eye, part of that patch lies behind the stored depth and shadows itself, in
+//    stripes. The fix is to bias the comparison in the point's favour. The shadow pipelines
+//    push the depths they write away from the light, more for surfaces at a steep angle to
+//    it (see DepthBias in Pipeline.h), and SampleShadow moves the point out along its
+//    normal before looking it up ("normal offset", Holbein 2011). The two complement each
+//    other. At grazing angles a texel covers a long run of depth, and a depth bias large
+//    enough to remove acne there also detaches shadows from their casters ("peter
+//    panning"); a sideways move of about one texel does not.
+//  - Aliasing. One texel lights or shadows a whole block of pixels, so shadow edges are
+//    stair-stepped. Percentage-closer filtering (PCF, Reeves et al. 1987) compares the
+//    point with several nearby texels and averages the results (not the depths, which
+//    would give a depth belonging to neither surface across an edge). The comparison
+//    sampler already does this for the 2x2 texels around each lookup, blended
+//    bilinearly; SampleShadow adds a 3x3 grid of such lookups, which softens edges over
+//    about four texels.
+
+// How much of the shadow-casting light reaches a point: 0 in shadow, 1 lit, and in between
+// at the softened edges. geometricNormal is the interpolated vertex normal, not the
+// normal-mapped one: the offset must follow the surface the shadow map recorded.
+float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directionToLight) {
+   // The offset grows as the surface turns away from the light, where acne is worst. A
+   // face pointing straight at the light needs little.
+   const float nDotL = saturate(dot(geometricNormal, directionToLight));
+   const float offset = g_Frame.shadowNormalOffset * (1.0 - nDotL);
+   const float4 lightClip = mul(float4(worldPosition + geometricNormal * offset, 1.0), g_Frame.shadowViewProjection);
+
+   // The light's projection is orthographic, so w is 1 and there is no divide. Clip space
+   // has +y up and texture coordinates +v down.
+   const float2 uv = float2(lightClip.x * 0.5 + 0.5, lightClip.y * -0.5 + 0.5);
+   const float depth = lightClip.z;
+
+   // Outside the map, the sampler's border (depth 0, the far plane) leaves the point lit.
+   float width, height;
+   g_ShadowMap.GetDimensions(width, height);
+   const float2 texelSize = 1.0 / float2(width, height);
+   float lit = 0.0;
+   [unroll]
+   for (int y = -1; y <= 1; ++y) {
+      [unroll]
+      for (int x = -1; x <= 1; ++x) {
+         lit += g_ShadowMap.SampleCmpLevelZero(g_ShadowSampler, uv + float2(x, y) * texelSize, depth);
+      }
+   }
+   return lit / 9.0;
 }
 
 [shader("vertex")]
@@ -178,7 +253,14 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
    float3 radiance = ShadeEnvironment(surface, v, environment, occlusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
-      radiance += ShadeLight(surface, input.worldPosition, v, g_Frame.lights[i]);
+      const Light light = g_Frame.lights[i];
+      float3 lightRadiance = ShadeLight(surface, input.worldPosition, v, light);
+      // Only a directional light casts shadows for now, so the direction to it is the same
+      // everywhere. Points it does not reach anyway skip the shadow map lookups.
+      if (i == g_Frame.shadowLightIndex && any(lightRadiance > 0.0)) {
+         lightRadiance *= SampleShadow(input.worldPosition, normalize(vertexNormal), -light.direction);
+      }
+      radiance += lightRadiance;
    }
 
    // glTF gives emission no physical unit, so it cannot be exposed like reflected light. It
@@ -190,4 +272,45 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // The back buffer is sRGB, so the GPU encodes the tone-mapped linear value as it is
    // written. Alpha only matters for blended materials; the opaque pipelines ignore it.
    return float4(ToneMapPbrNeutral(color), baseColor.a);
+}
+
+
+// ------------------------------------------------------------------------------------
+// Shadow pass
+// ------------------------------------------------------------------------------------
+//
+// Renders the shadow map: depth only, from the light. Opaque materials need only the vertex
+// shader, since the rasteriser produces depth by itself. Cut-out (alpha mask) materials
+// also need ShadowFragmentMain, so that their holes, such as the gaps between leaves, let
+// light through.
+
+// Only the vertex attributes the shadow pass reads. D3D12 requires the pipeline to provide
+// every input the vertex shader declares, and Vulkan warns about attributes it provides
+// that the shader does not read, so the shadow pass declares its own subset of VertexInput.
+struct ShadowVertexInput {
+   [[vk::location(0)]] float3 position : POSITION;
+   [[vk::location(2)]] float2 uv : TEXCOORD0;
+};
+
+struct ShadowVertexOutput {
+   float4 position : SV_Position;
+   float2 uv : TEXCOORD0;
+};
+
+[shader("vertex")]
+ShadowVertexOutput ShadowVertexMain(ShadowVertexInput input) {
+   const float4 worldPosition = mul(float4(input.position, 1.0), g_Draw.model);
+
+   ShadowVertexOutput output;
+   output.position = mul(worldPosition, g_Frame.shadowViewProjection);
+   output.uv = input.uv;
+   return output;
+}
+
+[shader("fragment")]
+void ShadowFragmentMain(ShadowVertexOutput input) {
+   const float alpha = g_Material.baseColorFactor.a * g_BaseColor.Sample(g_Sampler, input.uv).a;
+   if (alpha < g_Material.alphaCutoff) {
+      discard;
+   }
 }

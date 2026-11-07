@@ -8,7 +8,7 @@ target_sources(
       Main.cpp
 )
 
-pikzel_add_shader(ModelViewer Model.slang ENTRY_POINTS VertexMain FragmentMain)
+pikzel_add_shader(ModelViewer Model.slang ENTRY_POINTS VertexMain FragmentMain ShadowVertexMain ShadowFragmentMain)
 pikzel_add_shader(ModelViewer Skybox.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(ModelViewer Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
 

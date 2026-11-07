@@ -43,4 +43,11 @@ rtm::matrix4x4f CreateLookAtMatrix(rtm::vector4f eye, rtm::vector4f target, rtm:
 // verticalFov is the full vertical field of view, in radians; aspectRatio is width / height.
 rtm::matrix4x4f CreatePerspectiveMatrix(float verticalFov, float aspectRatio, float nearDistance);
 
+// Returns a reversed-Z orthographic projection of a box in view space: width by height,
+// centred on the view axis, from nearDistance to farDistance in front of the camera.
+// Orthographic projection keeps parallel lines parallel and sizes independent of distance,
+// which is how a directional light (infinitely far away) sees the scene. Unlike the
+// perspective projection, depth is linear in distance and the far plane must be finite.
+rtm::matrix4x4f CreateOrthographicMatrix(float width, float height, float nearDistance, float farDistance);
+
 }

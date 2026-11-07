@@ -21,6 +21,8 @@
 //  - surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the
 //    model's own punctual lights and by image-based lighting from an environment: an HDR
 //    panorama given with --environment, or else a simple sky with a sun;
+//  - the brightest directional light casts shadows, from a shadow map rendered each frame
+//    with an orthographic projection fitted around the model;
 //  - the environment is prepared with compute shaders at load time (Environment.h) and
 //    drawn behind the model as a skybox;
 //  - light is in photometric units, and a camera exposure value (EV100) turns it into
@@ -136,24 +138,31 @@ static_assert(sizeof(GpuLight) == 64);
 // many lights need them in a structured buffer, culled per screen tile or cluster.
 constexpr std::size_t s_MaxLights = 16;
 
+// Must match NO_SHADOW_LIGHT in Model.slang.
+constexpr uint32_t s_NoShadowLight = 0xFFFFFFFF;
+
 // Mirrors FrameConstants in Model.slang.
 struct FrameConstants {
    pk::Float4x4 viewProjection;
+   pk::Float4x4 shadowViewProjection;
    std::array<float, 3> cameraPosition = {};
    float exposure = 1.0f;
    uint32_t lightCount = 0;
    uint32_t specularMipCount = 0;
-   // The light array starts on the next 16-byte row.
-   std::array<float, 2> padding = {};
+   uint32_t shadowLightIndex = s_NoShadowLight;
+   float shadowNormalOffset = 0.0f;
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
-static_assert(offsetof(FrameConstants, cameraPosition) == 64);
-static_assert(offsetof(FrameConstants, exposure) == 76);
-static_assert(offsetof(FrameConstants, lightCount) == 80);
-static_assert(offsetof(FrameConstants, specularMipCount) == 84);
-static_assert(offsetof(FrameConstants, lights) == 96);
-static_assert(sizeof(FrameConstants) == 96 + sizeof(GpuLight) * s_MaxLights);
+static_assert(offsetof(FrameConstants, shadowViewProjection) == 64);
+static_assert(offsetof(FrameConstants, cameraPosition) == 128);
+static_assert(offsetof(FrameConstants, exposure) == 140);
+static_assert(offsetof(FrameConstants, lightCount) == 144);
+static_assert(offsetof(FrameConstants, specularMipCount) == 148);
+static_assert(offsetof(FrameConstants, shadowLightIndex) == 152);
+static_assert(offsetof(FrameConstants, shadowNormalOffset) == 156);
+static_assert(offsetof(FrameConstants, lights) == 160);
+static_assert(sizeof(FrameConstants) == 160 + sizeof(GpuLight) * s_MaxLights);
 
 // Positions of the frame descriptor set's ranges (see CreatePipeline).
 enum FrameBinding : uint32_t {
@@ -161,8 +170,15 @@ enum FrameBinding : uint32_t {
    FrameBindingIrradiance,
    FrameBindingSpecular,
    FrameBindingBrdfLookupTable,
+   FrameBindingShadowMap,
    FrameBindingSampler,
+   FrameBindingShadowSampler,
 };
+
+// The shadow map's width and height in texels. It covers the whole model, so its texels
+// are spread over the model's bounding sphere: at 4096, a model 40 m across (a building
+// such as Sponza) gets about 1 cm per texel. That costs 64 MB of 32-bit depth.
+constexpr uint32_t s_ShadowMapSize = 4096;
 
 // Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
 struct SkyboxConstants {
@@ -205,7 +221,8 @@ enum MaterialBinding : uint32_t {
    MaterialBindingSampler,
 };
 
-// Positions of the descriptor sets in the pipeline layout (see CreatePipeline).
+// Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
+// pipelines use the same positions.
 constexpr uint32_t s_FrameSetIndex = 0;
 constexpr uint32_t s_MaterialSetIndex = 1;
 
@@ -325,6 +342,7 @@ struct GpuMaterial {
    pk::Buffer constants;
    pk::DescriptorSet descriptorSet;
    bool isBlended = false;
+   bool isAlphaTested = false;
    bool isDoubleSided = false;
 };
 
@@ -358,24 +376,49 @@ enum class Culling : uint8_t {
 
 constexpr std::size_t s_CullingCount = 3;
 
+constexpr pk::CullMode s_CullModes[s_CullingCount] = {pk::CullMode::Back, pk::CullMode::Front, pk::CullMode::None};
+
+
+// The layout of pk::MeshVertex, in the order of the shader's vertex input locations.
+const std::vector<pk::VertexAttribute> s_VertexAttributes = {
+   {.location = 0, .semanticName = "POSITION", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, position)},
+   {.location = 1, .semanticName = "NORMAL", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, normal)},
+   {.location = 2, .semanticName = "TEXCOORD", .semanticIndex = 0, .format = pk::Format::RG32Float, .offset = offsetof(pk::MeshVertex, uv)},
+   {.location = 3, .semanticName = "TANGENT", .format = pk::Format::RGBA32Float, .offset = offsetof(pk::MeshVertex, tangent)},
+};
+
+
+// s_MaterialSetIndex: material constants b0, textures t0-t4 and sampler s0, in space2, in
+// the order of MaterialBinding. The main and shadow pipelines both use this layout, so one
+// descriptor set per material serves both.
+pk::DescriptorSetLayout GetMaterialSetLayout() {
+   return {
+      .registerSpace = 2,
+      .ranges = {
+         {.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0},
+         {.type = pk::DescriptorType::Texture, .baseRegister = 0},
+         {.type = pk::DescriptorType::Texture, .baseRegister = 1},
+         {.type = pk::DescriptorType::Texture, .baseRegister = 2},
+         {.type = pk::DescriptorType::Texture, .baseRegister = 3},
+         {.type = pk::DescriptorType::Texture, .baseRegister = 4},
+         {.type = pk::DescriptorType::Sampler, .baseRegister = 0},
+      },
+   };
+}
+
 
 pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swapChain, const pk::Shader& vertexShader, const pk::Shader& fragmentShader, const bool isBlended, const Culling culling) {
-   constexpr pk::CullMode cullModes[s_CullingCount] = {pk::CullMode::Back, pk::CullMode::Front, pk::CullMode::None};
    return pk::Pipeline(
       device,
       {
          .vertexShader = &vertexShader,
          .fragmentShader = &fragmentShader,
-         .vertexAttributes = {
-            {.location = 0, .semanticName = "POSITION", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, position)},
-            {.location = 1, .semanticName = "NORMAL", .format = pk::Format::RGB32Float, .offset = offsetof(pk::MeshVertex, normal)},
-            {.location = 2, .semanticName = "TEXCOORD", .semanticIndex = 0, .format = pk::Format::RG32Float, .offset = offsetof(pk::MeshVertex, uv)},
-            {.location = 3, .semanticName = "TANGENT", .format = pk::Format::RGBA32Float, .offset = offsetof(pk::MeshVertex, tangent)},
-         },
+         .vertexAttributes = s_VertexAttributes,
          .vertexStride = sizeof(pk::MeshVertex),
          .descriptorSets = {
-            // s_FrameSetIndex: per-frame constants b0, the environment maps t0-t2 and their
-            // sampler s0, in space1, in the order of FrameBinding.
+            // s_FrameSetIndex: per-frame constants b0, the environment maps t0-t2, the shadow
+            // map t3, the environment sampler s0 and the shadow map's comparison sampler s1,
+            // in space1, in the order of FrameBinding.
             {
                .registerSpace = 1,
                .ranges = {
@@ -383,32 +426,59 @@ pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swa
                   {.type = pk::DescriptorType::Texture, .baseRegister = 0},
                   {.type = pk::DescriptorType::Texture, .baseRegister = 1},
                   {.type = pk::DescriptorType::Texture, .baseRegister = 2},
-                  {.type = pk::DescriptorType::Sampler, .baseRegister = 0},
-               },
-            },
-            // s_MaterialSetIndex: material constants b0, textures t0-t4 and sampler s0, in
-            // space2, in the order of MaterialBinding.
-            {
-               .registerSpace = 2,
-               .ranges = {
-                  {.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0},
-                  {.type = pk::DescriptorType::Texture, .baseRegister = 0},
-                  {.type = pk::DescriptorType::Texture, .baseRegister = 1},
-                  {.type = pk::DescriptorType::Texture, .baseRegister = 2},
                   {.type = pk::DescriptorType::Texture, .baseRegister = 3},
-                  {.type = pk::DescriptorType::Texture, .baseRegister = 4},
                   {.type = pk::DescriptorType::Sampler, .baseRegister = 0},
+                  {.type = pk::DescriptorType::Sampler, .baseRegister = 1},
                },
             },
+            GetMaterialSetLayout(),
          },
          .pushConstantsSize = sizeof(DrawConstants),
-         .cullMode = cullModes[static_cast<std::size_t>(culling)],
+         .cullMode = s_CullModes[static_cast<std::size_t>(culling)],
          .blendMode = isBlended ? pk::BlendMode::Alpha : pk::BlendMode::Opaque,
          .colorFormat = swapChain.GetFormat(),
          .depthFormat = swapChain.GetDepthFormat(),
          // Blended surfaces are tested against the depth buffer, so opaque surfaces hide
          // them, but do not write to it: a blended surface must not hide what is behind it.
          .isDepthWriteEnabled = !isBlended,
+      }
+   );
+}
+
+
+// A pipeline that renders the shadow map: depth only, from the light. Alpha-tested materials
+// need a fragment shader to discard their holes; everything else needs none (see the shadow
+// pass in Model.slang).
+//
+// Its frame set holds only the frame constants, not the shadow map: a texture cannot be
+// rendered into and read in the same pass. The material set is the main pipelines' own,
+// so materials need no second descriptor set.
+pk::Pipeline CreateShadowPipeline(pk::GraphicsDevice& device, const pk::Shader& vertexShader, const pk::Shader* fragmentShader, const Culling culling) {
+   return pk::Pipeline(
+      device,
+      {
+         .vertexShader = &vertexShader,
+         .fragmentShader = fragmentShader,
+         // Position and texture coordinates, which is all ShadowVertexInput declares. The
+         // stride is still the whole vertex.
+         .vertexAttributes = {s_VertexAttributes[0], s_VertexAttributes[2]},
+         .vertexStride = sizeof(pk::MeshVertex),
+         .descriptorSets = {
+            {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}}},
+            GetMaterialSetLayout(),
+         },
+         .pushConstantsSize = sizeof(DrawConstants),
+         // The same culling as the main pass. Culling front faces instead, so that only
+         // back faces reach the shadow map, is an old trick against acne on lit surfaces,
+         // but it fails for open meshes and moves the acne to the shadowed side.
+         .cullMode = s_CullModes[static_cast<std::size_t>(culling)],
+         .depthFormat = pk::Format::D32Float,
+         // Push depths away from the light, in proportion to how steeply the surface's depth
+         // changes across a texel, against shadow acne (see DepthBias and Model.slang). The
+         // constant term is left at 0: with a float depth buffer its unit, the smallest
+         // representable step, is far too small to matter at the depths an orthographic
+         // projection produces.
+         .depthBias = {.slope = -2.0f},
       }
    );
 }
@@ -452,6 +522,7 @@ std::vector<GpuMaterial> CreateMaterials(pk::GraphicsDevice& device, const pk::P
          .constants = pk::Buffer(device, pk::BufferUsage::Constant, std::as_bytes(std::span(&constants, 1))),
          .descriptorSet = pk::DescriptorSet(device, pipeline, s_MaterialSetIndex),
          .isBlended = material.alphaMode == pk::AlphaMode::Blend,
+         .isAlphaTested = material.alphaMode == pk::AlphaMode::Mask,
          .isDoubleSided = material.isDoubleSided,
       });
       // A missing texture is replaced by white, which leaves its factor unchanged. White is
@@ -692,6 +763,50 @@ float SetUpLighting(FrameConstants& frameConstants, std::vector<GpuLight> lights
 }
 
 
+// Chooses the light that casts shadows, the brightest directional light, and fits the
+// shadow map around the scene's bounding sphere. Fills in the shadow fields of the frame
+// constants, which keep s_NoShadowLight if there is no directional light.
+//
+// A directional light's rays are parallel, so it sees the scene through an orthographic
+// projection: a box, aligned with the light's direction. The box here is the smallest one
+// around the bounding sphere, whatever the light's direction: 2 * radius across, with its
+// near face where the sphere first meets the light. Everything that can cast a shadow onto
+// the model is inside it.
+//
+// One map stretched over the whole model gives every part of it the same resolution,
+// however close the camera is. That suits a model viewer, which looks at one object, but
+// not a large scene: the texels near the camera are as big as those far away. Cascaded
+// shadow maps fix that by fitting several maps to successive ranges of the camera's view.
+void SetUpShadow(FrameConstants& frameConstants, const rtm::vector4f& center, const float radius) {
+   std::optional<uint32_t> shadowLight;
+   float brightest = 0.0f;
+   for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
+      const GpuLight& light = frameConstants.lights[i];
+      if (light.type == GpuLightType::Directional && std::ranges::max(light.intensity) > brightest) {
+         shadowLight = i;
+         brightest = std::ranges::max(light.intensity);
+      }
+   }
+   if (!shadowLight) {
+      PKZL_LOG_INFO("No directional light, so no shadows");
+      return;
+   }
+
+   const auto direction = rtm::vector_load3(frameConstants.lights[*shadowLight].direction.data());
+   const auto eye = rtm::vector_sub(center, rtm::vector_mul(direction, radius));
+   // Any up direction will do, as long as it is not parallel to the light.
+   const auto up = std::abs(rtm::vector_get_y(direction)) < 0.99f ? rtm::vector_set(0.0f, 1.0f, 0.0f) : rtm::vector_set(0.0f, 0.0f, 1.0f);
+   const rtm::matrix4x4f view = pk::CreateLookAtMatrix(eye, center, up);
+   const rtm::matrix4x4f projection = pk::CreateOrthographicMatrix(2.0f * radius, 2.0f * radius, 0.0f, 2.0f * radius);
+
+   frameConstants.shadowViewProjection = pk::ToFloat4x4(rtm::matrix_mul(view, projection));
+   frameConstants.shadowLightIndex = *shadowLight;
+   // About one and a half texels, which in testing removes acne without visibly moving
+   // shadows. See SampleShadow in Model.slang.
+   frameConstants.shadowNormalOffset = 1.5f * 2.0f * radius / static_cast<float>(s_ShadowMapSize);
+}
+
+
 // The skybox: a full-screen triangle at the far plane, drawn after opaque geometry where
 // nothing else has been drawn (see Skybox.slang).
 pk::Pipeline CreateSkyboxPipeline(pk::GraphicsDevice& device, const pk::SwapChain& swapChain) {
@@ -762,6 +877,28 @@ void Run(const Options& options) {
 
    const std::vector<GpuMaterial> materials = CreateMaterials(device, pipelines.front(), model, textures, whiteTexture, sampler);
 
+   // The shadow pipelines, for opaque and alpha-tested materials and each culling mode.
+   // Blended surfaces cast no shadow: a partly transparent surface would need to let part
+   // of the light through, which a depth map cannot express.
+   const pk::Shader shadowVertexShader(device, "Model", "ShadowVertexMain");
+   const pk::Shader shadowFragmentShader(device, "Model", "ShadowFragmentMain");
+   std::vector<pk::Pipeline> shadowPipelines;
+   for (const bool isAlphaTested : {false, true}) {
+      for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
+         shadowPipelines.push_back(CreateShadowPipeline(device, shadowVertexShader, isAlphaTested ? &shadowFragmentShader : nullptr, culling));
+      }
+   }
+   const auto getShadowPipeline = [&](const bool isAlphaTested, const Culling culling) -> const pk::Pipeline& {
+      return shadowPipelines[(isAlphaTested ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
+   };
+
+   const pk::Texture shadowMap(device, {.width = s_ShadowMapSize, .height = s_ShadowMapSize, .format = pk::Format::D32Float, .usage = pk::TextureUsage::DepthAttachment | pk::TextureUsage::ShaderResource});
+   const pk::RenderTarget shadowMapTarget = shadowMap.GetRenderTarget();
+   // Linear filtering makes each lookup compare the four nearest texels and blend the
+   // results (hardware PCF). Outside the map, the border's depth of 0 (the far plane under
+   // reversed-Z) leaves everything lit.
+   const pk::Sampler shadowSampler(device, {.filter = pk::Filter::Linear, .addressMode = pk::AddressMode::ClampToBorder, .borderColor = pk::BorderColor::OpaqueBlack, .compareOp = pk::CompareOp::GreaterEqual});
+
    // Split the draws by blending. Opaque draws are sorted by pipeline and material so that
    // each is bound as few times as possible; the depth buffer takes care of visibility.
    // Blended draws are sorted every frame, as their order depends on the camera.
@@ -798,6 +935,7 @@ void Run(const Options& options) {
    FrameConstants frameConstants = {};
    const std::optional<float> environmentIlluminance = panorama ? std::optional(EstimateEnvironmentIlluminance(*panorama)) : std::nullopt;
    const float referenceIlluminance = SetUpLighting(frameConstants, scene.lights, radius, environmentIlluminance, options.ev100);
+   SetUpShadow(frameConstants, center, radius);
 
    const auto environmentStart = std::chrono::steady_clock::now();
    const Environment environment = [&] {
@@ -820,6 +958,7 @@ void Run(const Options& options) {
 
    std::vector<pk::Buffer> frameConstantBuffers;
    std::vector<pk::DescriptorSet> frameSets;
+   std::vector<pk::DescriptorSet> shadowFrameSets;
    for (uint32_t i = 0; i < swapChain.GetFramesInFlight(); ++i) {
       const auto& buffer = frameConstantBuffers.emplace_back(device, pk::BufferSettings{.size = sizeof(FrameConstants), .usage = pk::BufferUsage::Constant, .isHostWritable = true});
       pk::DescriptorSet& set = frameSets.emplace_back(device, pipelines.front(), s_FrameSetIndex);
@@ -827,7 +966,10 @@ void Run(const Options& options) {
       set.SetTexture(FrameBindingIrradiance, environment.GetIrradianceCube());
       set.SetTexture(FrameBindingSpecular, environment.GetSpecularCube());
       set.SetTexture(FrameBindingBrdfLookupTable, environment.GetBrdfLookupTable());
+      set.SetTexture(FrameBindingShadowMap, shadowMap);
       set.SetSampler(FrameBindingSampler, environmentSampler);
+      set.SetSampler(FrameBindingShadowSampler, shadowSampler);
+      shadowFrameSets.emplace_back(device, shadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, buffer);
    }
 
    const pk::Pipeline skyboxPipeline = CreateSkyboxPipeline(device, swapChain);
@@ -836,6 +978,9 @@ void Run(const Options& options) {
    skyboxSet.SetSampler(1, environmentSampler);
 
    PKZL_LOG_INFO("{} opaque and {} blended draws. Left drag to orbit, right or middle drag to pan, scroll to zoom.", opaqueItems.size(), blendedItems.size());
+
+   // On the first frame, the shadow map has no previous contents or use to wait for.
+   bool isFirstFrame = true;
 
    while (!window.ShouldClose()) {
       pk::Window::PollEvents();
@@ -871,6 +1016,50 @@ void Run(const Options& options) {
       });
 
       pk::CommandList& commandList = frame->commandList;
+
+      // The shadow pass. Nothing in the scene moves, so the shadow map could be rendered
+      // once. Rendering it every frame is what a scene with anything moving would need, and
+      // it shows the transitions a shadow map goes through each frame: from being sampled
+      // by the previous frame to being rendered into, and back.
+      //
+      // The first transition must name ShaderResource, not Undefined, after the first
+      // frame, even though the map is about to be cleared: it is what makes these depth
+      // writes wait for the previous frame's fragment shaders to finish reading the map.
+      if (frameConstants.shadowLightIndex != s_NoShadowLight) {
+         commandList.TransitionTexture(shadowMap, isFirstFrame ? pk::TextureState::Undefined : pk::TextureState::ShaderResource, pk::TextureState::DepthAttachment);
+         commandList.BeginRendering({.depthTarget = &shadowMapTarget, .clearDepth = 0.0f});
+         const pk::Pipeline* boundShadowPipeline = nullptr;
+         std::optional<uint32_t> boundShadowMaterial;
+         for (const DrawItem& item : opaqueItems) {
+            const GpuMaterial& material = materials[item.material];
+            const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
+            const pk::Pipeline& pipeline = getShadowPipeline(material.isAlphaTested, culling);
+            if (&pipeline != boundShadowPipeline) {
+               commandList.BindPipeline(pipeline);
+               commandList.BindVertexBuffer(vertexBuffer);
+               commandList.BindIndexBuffer(indexBuffer, pk::IndexType::UInt32);
+               commandList.BindDescriptorSet(s_FrameSetIndex, shadowFrameSets[frame->inFlightIndex]);
+               boundShadowPipeline = &pipeline;
+               boundShadowMaterial.reset();
+            }
+            // Only alpha-tested materials read their material set here.
+            if (material.isAlphaTested && boundShadowMaterial != item.material) {
+               commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
+               boundShadowMaterial = item.material;
+            }
+            commandList.PushConstants(item.constants);
+            commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+         }
+         commandList.EndRendering();
+         commandList.TransitionTexture(shadowMap, pk::TextureState::DepthAttachment, pk::TextureState::ShaderResource);
+      } else if (isFirstFrame) {
+         // Without a shadow-casting light the map is never rendered, but the main pass still
+         // has it bound, so it must be in a state that can be sampled. Clearing would be
+         // tidier but needs a pass; an undefined map that nothing reads is harmless.
+         commandList.TransitionTexture(shadowMap, pk::TextureState::Undefined, pk::TextureState::ShaderResource);
+      }
+      isFirstFrame = false;
+
       commandList.BeginRendering({
          .colorTarget = &frame->backBuffer,
          .clearColor = pk::Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it

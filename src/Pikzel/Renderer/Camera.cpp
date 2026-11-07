@@ -58,4 +58,25 @@ rtm::matrix4x4f CreatePerspectiveMatrix(const float verticalFov, const float asp
    };
 }
 
+
+rtm::matrix4x4f CreateOrthographicMatrix(const float width, const float height, const float nearDistance, const float farDistance) {
+   assert(width > 0.0f && height > 0.0f && "width and height must be positive");
+   assert(farDistance > nearDistance && "farDistance must be beyond nearDistance");
+
+   // A view-space point (x, y, z) in front of the camera has z < 0, and is -z in front of it.
+   // x and y are scaled so that the box's edges land on -1 and +1. Depth is
+   //
+   //    (farDistance - (-z)) / (farDistance - nearDistance)
+   //
+   // which is 1 at the near plane and 0 at the far plane, as reversed-Z wants. w stays 1, so
+   // there is no perspective divide and depth is linear in distance.
+   const float depthRange = farDistance - nearDistance;
+   return rtm::matrix4x4f{
+      rtm::vector_set(2.0f / width, 0.0f, 0.0f, 0.0f),
+      rtm::vector_set(0.0f, 2.0f / height, 0.0f, 0.0f),
+      rtm::vector_set(0.0f, 0.0f, 1.0f / depthRange, 0.0f),
+      rtm::vector_set(0.0f, 0.0f, farDistance / depthRange, 1.0f),
+   };
+}
+
 }
