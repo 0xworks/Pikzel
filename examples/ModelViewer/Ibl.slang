@@ -20,7 +20,7 @@ struct IblConstants {
    // PrefilterSpecular: the perceptual roughness this mip level is filtered for.
    float roughness;
    float3 groundLuminance;
-   // PrefilterSpecular and ConvolveIrradiance: how many directions to sample per texel.
+   // PrefilterSpecular: how many directions to sample per texel.
    uint sampleCount;
 };
 
@@ -41,22 +41,35 @@ static const float MAX_HALF = 65504.0;
 // Directions
 // ------------------------------------------------------------------------------------
 
-// The direction through the centre of texel (x, y) of a cube face. Faces are in the order
-// +X, -X, +Y, -Y, +Z, -Z, and each face's texture u runs right and v down as seen from the
-// centre of the cube, which is how the GPU picks a texel when a cube is sampled by
-// direction. The mapping is the same in D3D12 and Vulkan.
-float3 CubeTexelDirection(uint3 texel, uint size) {
+// The point on the cube [-1, 1]^3 through the centre of texel (x, y) of a cube face, not
+// normalised. Faces are in the order +X, -X, +Y, -Y, +Z, -Z, and each face's texture u runs
+// right and v down as seen from the centre of the cube, which is how the GPU picks a texel
+// when a cube is sampled by direction. The mapping is the same in D3D12 and Vulkan.
+float3 CubeTexelPoint(uint3 texel, uint size) {
    const float2 uv = (float2(texel.xy) + 0.5) / float(size) * 2.0 - 1.0;
-   float3 direction;
    switch (texel.z) {
-      case 0: direction = float3(1.0, -uv.y, -uv.x); break;
-      case 1: direction = float3(-1.0, -uv.y, uv.x); break;
-      case 2: direction = float3(uv.x, 1.0, uv.y); break;
-      case 3: direction = float3(uv.x, -1.0, -uv.y); break;
-      case 4: direction = float3(uv.x, -uv.y, 1.0); break;
-      default: direction = float3(-uv.x, -uv.y, -1.0); break;
+      case 0: return float3(1.0, -uv.y, -uv.x);
+      case 1: return float3(-1.0, -uv.y, uv.x);
+      case 2: return float3(uv.x, 1.0, uv.y);
+      case 3: return float3(uv.x, -1.0, -uv.y);
+      case 4: return float3(uv.x, -uv.y, 1.0);
+      default: return float3(-uv.x, -uv.y, -1.0);
    }
-   return normalize(direction);
+}
+
+// The direction through the centre of texel (x, y) of a cube face.
+float3 CubeTexelDirection(uint3 texel, uint size) {
+   return normalize(CubeTexelPoint(texel, size));
+}
+
+// The solid angle a cube texel covers, given the point through its centre. A texel of side
+// 2 / size on the face plane at distance 1 is seen at distance |p|, and tilted by the angle
+// whose cosine is 1 / |p|, so it covers (2 / size)^2 / |p|^3 steradians. Texels near a face's
+// corners cover about a fifth of those at its centre.
+float CubeTexelSolidAngle(float3 p, uint size) {
+   const float side = 2.0 / float(size);
+   const float lengthSquared = dot(p, p);
+   return side * side / (lengthSquared * sqrt(lengthSquared));
 }
 
 // An orthonormal frame around n, for turning samples generated around +Z into samples
@@ -131,6 +144,36 @@ void DownsampleCube(uint3 id : SV_DispatchThreadID) {
 }
 
 // ------------------------------------------------------------------------------------
+// Summing a whole environment level
+// ------------------------------------------------------------------------------------
+//
+// Both the specular and the diffuse precomputation integrate the environment times a lobe
+// around a direction. The usual way is to sample: pick directions where the lobe is large
+// and average what the environment holds there. Outdoor skies defeat it. A clear sun can
+// be ten thousand times brighter than the sky while covering a ten-thousandth of it, so it
+// supplies most of the light on the sunny side, yet only a handful of samples land on it.
+// How many, and with what filter weights, changes from texel to texel, and the result
+// comes out blotchy. More samples only make the blotches smaller (filtered importance
+// sampling, below, then reads a sharper level, where the sun is just as hard to hit).
+//
+// Wide lobes are instead integrated exactly over a small level of the environment: every
+// one of its texels is visited and weighted by the lobe and by the solid angle it covers.
+// Each level is the box-filtered average of the one above, so it keeps all of the light, a
+// small, intensely bright sun included; summing just moves the sun to the centre of its
+// texel, a few degrees, which a wide lobe cannot show.
+
+// The size of the level summed: 32x32 per face, 6144 texels per output texel, each about
+// 2.8 degrees across.
+static const uint SUM_SOURCE_SIZE = 32;
+
+// The mip level of an environment of the given size that is SUM_SOURCE_SIZE across.
+// Sampling the direction through a texel's centre there, with bilinear filtering, returns
+// exactly that texel.
+float SumSourceLevel(uint environmentSize) {
+   return log2(float(environmentSize) / float(SUM_SOURCE_SIZE));
+}
+
+// ------------------------------------------------------------------------------------
 // Specular: prefiltering for the split-sum approximation
 // ------------------------------------------------------------------------------------
 //
@@ -173,6 +216,43 @@ float SampleMipLevel(float pdf, uint sampleCount, float environmentSize) {
    return max(0.5 * log2(sampleSolidAngle / texelSolidAngle), 0.0);
 }
 
+// Which lobes are summed exactly over the SUM_SOURCE_SIZE level, rather than sampled.
+//
+// Summing is exact only if the source texels are small next to the lobe. A GGX lobe in
+// light directions is about 2 alpha radians in radius (twice the spread of h, as l is h's
+// reflection), and a source texel is about (pi / 2) / SUM_SOURCE_SIZE = 0.05 radians across,
+// so 2 alpha >= 6 texels needs alpha >= 0.15, roughness 0.39 and up. Narrower lobes would
+// need a finer level, and the cost grows with its texel count times the output's: the 0.2
+// roughness level, 128x128 per face, summed over a 128x128 level, is ten billion fetches.
+// Narrow lobes are sampled instead, which works far better for them anyway: their samples
+// are packed so closely that many of them land on the sun.
+static const float EXACT_SPECULAR_MIN_ALPHA = 0.15;
+
+// The environment averaged over the GGX lobe around n, with the same weights the sampling
+// below converges to: D(h) (N.L), where h is the half vector between v = n and l.
+float3 PrefilterSpecularExact(float3 n, float alpha, uint environmentSize) {
+   const float level = SumSourceLevel(environmentSize);
+   float3 sum = 0.0;
+   float weight = 0.0;
+   for (uint face = 0; face < 6; ++face) {
+      for (uint y = 0; y < SUM_SOURCE_SIZE; ++y) {
+         for (uint x = 0; x < SUM_SOURCE_SIZE; ++x) {
+            const float3 p = CubeTexelPoint(uint3(x, y, face), SUM_SOURCE_SIZE);
+            const float3 l = normalize(p);
+            const float nDotL = dot(n, l);
+            if (nDotL > 0.0) {
+               // h = normalize(n + l), so N.H = |n + l| / 2 = sqrt((1 + N.L) / 2).
+               const float nDotH = sqrt(0.5 + 0.5 * nDotL);
+               const float w = DistributionGgx(nDotH, alpha) * nDotL * CubeTexelSolidAngle(p, SUM_SOURCE_SIZE);
+               sum += g_SourceCube.SampleLevel(g_Sampler, l, level).rgb * w;
+               weight += w;
+            }
+         }
+      }
+   }
+   return sum / max(weight, 1e-6);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void PrefilterSpecular(uint3 id : SV_DispatchThreadID) {
@@ -198,6 +278,11 @@ void PrefilterSpecular(uint3 id : SV_DispatchThreadID) {
    // The same minimum roughness as the BRDF, so the two agree.
    const float roughness = max(g_Constants.roughness, 0.045);
    const float alpha = roughness * roughness;
+   if (alpha >= EXACT_SPECULAR_MIN_ALPHA) {
+      g_OutputCube[id] = float4(PrefilterSpecularExact(n, alpha, environmentSize), 1.0);
+      return;
+   }
+
    float3 sum = 0.0;
    float weight = 0.0;
    for (uint i = 0; i < g_Constants.sampleCount; ++i) {
@@ -228,8 +313,8 @@ void PrefilterSpecular(uint3 id : SV_DispatchThreadID) {
 // the normal, so it can be stored per direction. It varies smoothly, so a small cube holds
 // it. The cube stores irradiance / pi, so that shading only multiplies by albedo.
 //
-// Samples are taken in proportion to cos(theta) (cosine-weighted importance sampling), so
-// the estimate of (1 / pi) * integral of L cos is simply the average of the samples.
+// It is summed exactly over the SUM_SOURCE_SIZE level, as described above: the cosine lobe
+// is as wide as lobes come.
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -241,25 +326,23 @@ void ConvolveIrradiance(uint3 id : SV_DispatchThreadID) {
    }
    uint environmentSize, environmentHeight, environmentMips;
    g_SourceCube.GetDimensions(0, environmentSize, environmentHeight, environmentMips);
+   const float level = SumSourceLevel(environmentSize);
 
    const float3 n = CubeTexelDirection(id, width);
-   float3 tangent, bitangent;
-   BuildFrame(n, tangent, bitangent);
-
    float3 sum = 0.0;
-   for (uint i = 0; i < g_Constants.sampleCount; ++i) {
-      const float2 xi = Hammersley(i, g_Constants.sampleCount);
-      // A uniform point on a disc, projected up onto the hemisphere, is cosine distributed
-      // (Malley's method).
-      const float radius = sqrt(xi.y);
-      const float phi = 2.0 * PI * xi.x;
-      const float cosTheta = sqrt(1.0 - xi.y);
-      const float3 l = tangent * (radius * cos(phi)) + bitangent * (radius * sin(phi)) + n * cosTheta;
-      const float pdf = cosTheta / PI;
-      const float level = SampleMipLevel(pdf, g_Constants.sampleCount, float(environmentSize));
-      sum += g_SourceCube.SampleLevel(g_Sampler, l, level).rgb;
+   for (uint face = 0; face < 6; ++face) {
+      for (uint y = 0; y < SUM_SOURCE_SIZE; ++y) {
+         for (uint x = 0; x < SUM_SOURCE_SIZE; ++x) {
+            const float3 p = CubeTexelPoint(uint3(x, y, face), SUM_SOURCE_SIZE);
+            const float3 l = normalize(p);
+            const float nDotL = dot(n, l);
+            if (nDotL > 0.0) {
+               sum += g_SourceCube.SampleLevel(g_Sampler, l, level).rgb * (nDotL * CubeTexelSolidAngle(p, SUM_SOURCE_SIZE));
+            }
+         }
+      }
    }
-   g_OutputCube[id] = float4(sum / float(g_Constants.sampleCount), 1.0);
+   g_OutputCube[id] = float4(sum / PI, 1.0);
 }
 
 // ------------------------------------------------------------------------------------

@@ -28,10 +28,11 @@ constexpr uint32_t s_SpecularMipCount = 6;
 constexpr uint32_t s_IrradianceSize = 32;
 constexpr uint32_t s_BrdfLookupTableSize = 128;
 
-// Samples per texel. Filtered importance sampling (see SampleMipLevel in Ibl.slang) keeps
-// these modest counts free of visible noise.
+// Samples per texel for the narrow specular lobes. Filtered importance sampling (see
+// SampleMipLevel in Ibl.slang) keeps this modest count free of visible noise. Wide lobes and
+// irradiance are summed over a whole small environment level instead (see "Summing a whole
+// environment level" in Ibl.slang).
 constexpr uint32_t s_SpecularSampleCount = 512;
-constexpr uint32_t s_IrradianceSampleCount = 1024;
 
 // 16-bit floats cover the range of light in an environment (up to 65504) with about three
 // significant digits, at half the memory and bandwidth of 32-bit floats.
@@ -195,7 +196,7 @@ Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData* ima
       commands.TransitionTexture(m_IrradianceCube, Undefined, Storage);
       commands.BindPipeline(irradiance);
       commands.BindDescriptorSet(0, irradianceSet);
-      commands.PushConstants(IblConstants{.sampleCount = s_IrradianceSampleCount});
+      commands.PushConstants(IblConstants{});
       dispatchCube(s_IrradianceSize);
       commands.TransitionTexture(m_IrradianceCube, Storage, ShaderResource);
 
