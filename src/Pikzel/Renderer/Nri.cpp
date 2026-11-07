@@ -109,4 +109,27 @@ Format FromNri(const nri::Format format) {
    }
 }
 
+
+nri::CompareOp ToNri(const CompareOp compareOp) {
+   switch (compareOp) {
+      case CompareOp::Never:
+         return nri::CompareOp::NEVER;
+      case CompareOp::Less:
+         return nri::CompareOp::LESS;
+      case CompareOp::Equal:
+         return nri::CompareOp::EQUAL;
+      case CompareOp::LessEqual:
+         return nri::CompareOp::LESS_EQUAL;
+      case CompareOp::Greater:
+         return nri::CompareOp::GREATER;
+      case CompareOp::NotEqual:
+         return nri::CompareOp::NOT_EQUAL;
+      case CompareOp::GreaterEqual:
+         return nri::CompareOp::GREATER_EQUAL;
+      case CompareOp::Always:
+      default:
+         return nri::CompareOp::ALWAYS;
+   }
+}
+
 }

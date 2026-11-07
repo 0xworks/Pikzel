@@ -26,10 +26,31 @@ nri::AddressMode ToNri(const AddressMode addressMode) {
          return nri::AddressMode::MIRRORED_REPEAT;
       case AddressMode::ClampToEdge:
          return nri::AddressMode::CLAMP_TO_EDGE;
+      case AddressMode::ClampToBorder:
+         return nri::AddressMode::CLAMP_TO_BORDER;
       case AddressMode::Repeat:
       default:
          return nri::AddressMode::REPEAT;
    }
+}
+
+
+// NRI takes any color, and maps these three onto the predefined border colors each API has.
+nri::Color ToNri(const BorderColor borderColor) {
+   nri::Color color = {};
+   switch (borderColor) {
+      case BorderColor::OpaqueBlack:
+         color.f = {0.0f, 0.0f, 0.0f, 1.0f};
+         break;
+      case BorderColor::OpaqueWhite:
+         color.f = {1.0f, 1.0f, 1.0f, 1.0f};
+         break;
+      case BorderColor::TransparentBlack:
+      default:
+         color.f = {0.0f, 0.0f, 0.0f, 0.0f};
+         break;
+   }
+   return color;
 }
 
 }
@@ -43,6 +64,9 @@ Sampler::Sampler(GraphicsDevice& device, const SamplerSettings& settings)
    nri::SamplerDesc desc = {};
    desc.filters = {.min = filter, .mag = filter, .mip = filter};
    desc.addressModes = {.u = addressMode, .v = addressMode, .w = addressMode};
+   desc.borderColor = ToNri(settings.borderColor);
+   // NONE leaves comparison off: an ordinary sampler.
+   desc.compareOp = settings.compareOp ? ToNri(*settings.compareOp) : nri::CompareOp::NONE;
    // NRI treats 0 and 1 alike (anisotropy off). Values above 16 are clamped, as no
    // hardware supports more.
    desc.anisotropy = static_cast<uint8_t>(std::clamp(settings.maxAnisotropy, 1u, 16u));

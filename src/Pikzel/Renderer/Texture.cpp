@@ -88,6 +88,10 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       m_Memory.resize(nri.CalculateAllocationNumber(device.GetDevice(), resourceGroupDesc), nullptr);
       CheckNri(nri.AllocateAndBindMemory(device.GetDevice(), resourceGroupDesc, m_Memory.data()), "AllocateAndBindMemory");
 
+      // A depth texture's shader resource view keeps its depth format. NRI translates it for
+      // each API: D3D12 creates such textures typeless and views their depth as R32_FLOAT,
+      // and Vulkan views the depth aspect.
+      //
       // mipNum and layerNum of REMAINING (zero) mean "all of them". The shader resource view
       // covers every mip level; the attachment views only the first, as rendering writes one
       // level at a time.

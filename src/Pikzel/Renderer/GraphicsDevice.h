@@ -44,6 +44,30 @@ struct GraphicsDeviceSettings {
    bool isApiValidationEnabled = true;
    bool isNriValidationEnabled = true;
 #endif
+
+   // Vulkan only, and only with API validation. Synchronisation validation tracks every
+   // read and write of every resource across commands and submissions, and reports
+   // hazards: a texture sampled while it may still be being written, written while an
+   // earlier read may not have finished, used in the wrong layout, and so on. Missing or
+   // wrong barriers often work by luck on one GPU and fail on another, so this is the only
+   // reliable way to find them. It is slower than the rest of validation put together, so
+   // it can be turned off for heavy scenes in debug builds.
+   //
+   // It includes accesses shaders make through descriptors (sampled and storage textures),
+   // which the layer otherwise ignores. See RequestVulkanSyncValidation() in the .cpp.
+   //
+   // It can also be overridden from outside, without rebuilding: if the environment
+   // variables VK_KHRONOS_VALIDATION_VALIDATE_SYNC or
+   // VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC are already set, their values
+   // are used.
+   //
+   // D3D12's debug layer has no equivalent at this level of detail. Its GPU-based
+   // validation checks resource states, but is not enabled by the engine yet.
+#ifdef NDEBUG
+   bool isSyncValidationEnabled = false;
+#else
+   bool isSyncValidationEnabled = true;
+#endif
 };
 
 // The GPU device: the root object from which all other GPU objects are created.

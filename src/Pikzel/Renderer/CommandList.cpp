@@ -24,6 +24,8 @@ nri::AccessLayoutStage ToNri(const TextureState state) {
          return {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER};
       case TextureState::Storage:
          return {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE, nri::StageBits::COMPUTE_SHADER};
+      case TextureState::DepthAttachment:
+         return {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
       case TextureState::Undefined:
       default:
          return {nri::AccessBits::NONE, nri::Layout::UNDEFINED, nri::StageBits::NONE};
@@ -57,26 +59,28 @@ CommandList::CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuf
 
 
 void CommandList::BeginRendering(const RenderPassSettings& settings) {
-   assert(settings.colorTarget && "RenderPassSettings::colorTarget must be set");
-   const RenderTarget& colorTarget = *settings.colorTarget;
+   assert((settings.colorTarget || settings.depthTarget) && "RenderPassSettings needs a colorTarget, a depthTarget, or both");
+   assert((!settings.colorTarget || !settings.depthTarget || (settings.colorTarget->GetWidth() == settings.depthTarget->GetWidth() && settings.colorTarget->GetHeight() == settings.depthTarget->GetHeight())) && "The color and depth targets of a pass must be the same size");
+
+   nri::RenderingDesc renderingDesc = {};
 
    // The load operation says what happens to a target's existing contents at the start of
    // the pass: CLEAR replaces them, LOAD keeps them. Clearing is cheaper than it sounds, and
    // on tiled (mobile) GPUs it is cheaper than loading, because nothing is read from memory.
    nri::AttachmentDesc colorAttachment = {};
-   colorAttachment.descriptor = &colorTarget.GetNriView();
-   colorAttachment.storeOp = nri::StoreOp::STORE;
-   if (settings.clearColor) {
-      const Color& clearColor = *settings.clearColor;
-      colorAttachment.loadOp = nri::LoadOp::CLEAR;
-      colorAttachment.clearValue.color.f = {clearColor.r, clearColor.g, clearColor.b, clearColor.a};
-   } else {
-      colorAttachment.loadOp = nri::LoadOp::LOAD;
+   if (settings.colorTarget) {
+      colorAttachment.descriptor = &settings.colorTarget->GetNriView();
+      colorAttachment.storeOp = nri::StoreOp::STORE;
+      if (settings.clearColor) {
+         const Color& clearColor = *settings.clearColor;
+         colorAttachment.loadOp = nri::LoadOp::CLEAR;
+         colorAttachment.clearValue.color.f = {clearColor.r, clearColor.g, clearColor.b, clearColor.a};
+      } else {
+         colorAttachment.loadOp = nri::LoadOp::LOAD;
+      }
+      renderingDesc.colors = &colorAttachment;
+      renderingDesc.colorNum = 1;
    }
-
-   nri::RenderingDesc renderingDesc = {};
-   renderingDesc.colors = &colorAttachment;
-   renderingDesc.colorNum = 1;
 
    if (settings.depthTarget) {
       renderingDesc.depth.descriptor = &settings.depthTarget->GetNriView();
@@ -93,8 +97,9 @@ void CommandList::BeginRendering(const RenderPassSettings& settings) {
 
    // Viewport and scissor are dynamic state in NRI: they are set while recording rather
    // than baked into pipelines, so a resized window does not need new pipelines.
-   SetViewport({.width = static_cast<float>(colorTarget.GetWidth()), .height = static_cast<float>(colorTarget.GetHeight())});
-   SetScissor({.width = colorTarget.GetWidth(), .height = colorTarget.GetHeight()});
+   const RenderTarget& target = settings.colorTarget ? *settings.colorTarget : *settings.depthTarget;
+   SetViewport({.width = static_cast<float>(target.GetWidth()), .height = static_cast<float>(target.GetHeight())});
+   SetScissor({.width = target.GetWidth(), .height = target.GetHeight()});
 }
 
 
