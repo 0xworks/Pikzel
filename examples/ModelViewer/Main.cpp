@@ -385,8 +385,10 @@ struct DrawItem {
    uint32_t material = 0;
    // Drawn with front and back faces swapped, because its transform is a mirror image.
    bool isMirrored = false;
-   // The centre of the submesh's bounds in world space, for sorting blended draws.
+   // A sphere around the submesh's bounds in world space: its centre sorts blended draws,
+   // and the whole sphere decides which shadow cascades it is drawn into.
    std::array<float, 3> center = {};
+   float radius = 0.0f;
 };
 
 
@@ -680,6 +682,7 @@ Scene BuildScene(const pk::ModelData& model) {
             .isMirrored = isMirrored,
          });
          rtm::vector_store3(rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f), item.center.data());
+         item.radius = 0.5f * rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min));
       }
    }
 
@@ -812,7 +815,8 @@ void SetUpShadowLight(FrameConstants& frameConstants) {
 
 
 // Fits the shadow cascades to the camera's current view, filling in the cascade fields of
-// the frame constants. See ShadowCascades.h for how a cascade is fitted.
+// the frame constants, and returns them for culling the shadow pass's draws. See
+// ShadowCascades.h for how a cascade is fitted.
 //
 // Only the part of the view that the model can occupy needs shadows: from where its bounding
 // box begins along the view direction to where it ends. The cascades split that range, not
@@ -827,7 +831,7 @@ void SetUpShadowLight(FrameConstants& frameConstants) {
 //
 // Shadows can also be cast by anything in the model, so the caster sphere is the model's
 // bounding sphere.
-void UpdateShadowCascades(FrameConstants& frameConstants, const rtm::vector4f& cameraPosition, const rtm::vector4f& cameraForward, const float aspectRatio, const float nearDistance, const pk::BoundingBox& bounds, const float radius) {
+std::array<pk::ShadowCascade, s_CascadeCount> UpdateShadowCascades(FrameConstants& frameConstants, const rtm::vector4f& cameraPosition, const rtm::vector4f& cameraForward, const float aspectRatio, const float nearDistance, const pk::BoundingBox& bounds, const float radius) {
    // How far the box extends along the view direction either side of its centre: the sum of
    // its half-extents, each weighted by how closely the view direction follows that axis.
    const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
@@ -838,8 +842,9 @@ void UpdateShadowCascades(FrameConstants& frameConstants, const rtm::vector4f& c
    const float shadowFar = std::max(centerDistance + extentAlongView, shadowNear * 2.0f);
    const std::vector<float> splits = pk::ComputeCascadeSplits(shadowNear, shadowFar, s_CascadeCount, s_CascadeLogarithmicWeight);
 
+   std::array<pk::ShadowCascade, s_CascadeCount> cascades;
    for (uint32_t i = 0; i < s_CascadeCount; ++i) {
-      const pk::ShadowCascade cascade = pk::FitShadowCascade({
+      const pk::ShadowCascade& cascade = cascades[i] = pk::FitShadowCascade({
          .cameraPosition = cameraPosition,
          .cameraForward = cameraForward,
          .verticalFov = s_VerticalFov,
@@ -857,6 +862,7 @@ void UpdateShadowCascades(FrameConstants& frameConstants, const rtm::vector4f& c
       // shadows. See SampleShadow in Model.slang.
       frameConstants.cascadeNormalOffsets[i] = 1.5f * cascade.texelSize;
    }
+   return cascades;
 }
 
 
@@ -1069,8 +1075,9 @@ void Run(const Options& options) {
       rtm::vector_store3(camera.GetPosition(), frameConstants.cameraPosition.data());
       rtm::vector_store3(camera.GetForward(), frameConstants.cameraForward.data());
       const bool hasShadows = frameConstants.shadowLightIndex != s_NoShadowLight;
+      std::array<pk::ShadowCascade, s_CascadeCount> cascades;
       if (hasShadows) {
-         UpdateShadowCascades(frameConstants, camera.GetPosition(), camera.GetForward(), aspectRatio, nearDistance, scene.bounds, radius);
+         cascades = UpdateShadowCascades(frameConstants, camera.GetPosition(), camera.GetForward(), aspectRatio, nearDistance, scene.bounds, radius);
          for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
             const ShadowPassConstants shadowPassConstants = {.viewProjection = frameConstants.cascadeViewProjections[cascade]};
             shadowPassBuffers[frame->inFlightIndex * s_CascadeCount + cascade].Write(std::as_bytes(std::span(&shadowPassConstants, 1)));
@@ -1094,8 +1101,8 @@ void Run(const Options& options) {
       // The shadow pass: each cascade's map is rendered into its own layer of the shadow map,
       // in a depth-only pass of its own. The cascades follow the camera, so they must be
       // rendered again whenever it moves; this renders them every frame, as a scene with
-      // anything moving would need. Every caster is drawn into every cascade. Culling the
-      // draws against each cascade's box first would save most of that work in a large scene.
+      // anything moving would need. Each cascade draws only the casters that can shadow
+      // something inside it (see "Culling casters" in ShadowCascades.h).
       //
       // The first transition must name ShaderResource, not Undefined, after the first
       // frame, even though the maps are about to be cleared: it is what makes these depth
@@ -1109,6 +1116,9 @@ void Run(const Options& options) {
             const pk::Pipeline* boundShadowPipeline = nullptr;
             std::optional<uint32_t> boundShadowMaterial;
             for (const DrawItem& item : opaqueItems) {
+               if (!pk::IsSphereInShadowCascade(cascades[cascade], rtm::vector_load3(item.center.data()), item.radius)) {
+                  continue;
+               }
                const GpuMaterial& material = materials[item.material];
                const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
                const pk::Pipeline& pipeline = getShadowPipeline(material.isAlphaTested, culling);
