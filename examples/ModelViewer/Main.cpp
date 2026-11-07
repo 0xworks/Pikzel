@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--d3d12]
+//    ModelViewer <model.gltf | model.glb> [--ev100 <exposure value>] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -17,10 +17,13 @@
 //  - glTF's alpha modes are honoured: opaque and cut-out (mask) surfaces are drawn first in
 //    any order, as the depth buffer sorts them, then blended surfaces back to front;
 //  - double-sided materials are drawn without culling, and mirrored nodes (negative scale)
-//    with their winding reversed.
+//    with their winding reversed;
+//  - surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the
+//    model's own punctual lights, or a sun when it has none, plus a simple ambient term;
+//  - light is in photometric units, and a camera exposure value (EV100) turns it into
+//    display values, chosen from the brightest light unless given with --ev100.
 //
-// Shading uses only the base color, lit by one directional light. Physically based
-// shading, which would use the rest of each material, comes later.
+// See docs/Lighting.md for the lighting model.
 //
 // Sample models are not included in the repository. The Khronos glTF sample assets
 // (https://github.com/KhronosGroup/glTF-Sample-Assets) are a good source; DamagedHelmet
@@ -54,6 +57,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -65,7 +69,9 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <vector>
 
@@ -88,54 +94,133 @@ static_assert(offsetof(DrawConstants, normalMatrix) == 64);
 static_assert(offsetof(DrawConstants, isMirrored) == 112);
 static_assert(sizeof(DrawConstants) == 116);
 
+// Mirrors LIGHT_TYPE_* in Pbr.slang.
+enum class GpuLightType : uint32_t {
+   Directional = 0,
+   Point = 1,
+   Spot = 2,
+};
+
+// Mirrors Light in Pbr.slang: one light in world space, with everything the shader needs
+// precomputed. In a constant buffer array every element starts on a 16-byte row, so the
+// struct is padded to a whole number of rows (64 bytes).
+struct GpuLight {
+   std::array<float, 3> position = {};
+   float inverseRange = 0.0f;
+   std::array<float, 3> direction = {0.0f, 0.0f, -1.0f};
+   GpuLightType type = GpuLightType::Point;
+   std::array<float, 3> intensity = {};
+   float spotScale = 0.0f;
+   float spotOffset = 1.0f;
+   std::array<float, 3> padding = {};
+};
+
+static_assert(offsetof(GpuLight, inverseRange) == 12);
+static_assert(offsetof(GpuLight, direction) == 16);
+static_assert(offsetof(GpuLight, type) == 28);
+static_assert(offsetof(GpuLight, intensity) == 32);
+static_assert(offsetof(GpuLight, spotScale) == 44);
+static_assert(offsetof(GpuLight, spotOffset) == 48);
+static_assert(sizeof(GpuLight) == 64);
+
+// Must match MAX_LIGHTS in Model.slang. A fixed-size array in the frame constants is the
+// simplest way to give the shader its lights, and plenty for single models. Scenes with
+// many lights need them in a structured buffer, culled per screen tile or cluster.
+constexpr std::size_t s_MaxLights = 16;
+
 // Mirrors FrameConstants in Model.slang.
 struct FrameConstants {
    pk::Float4x4 viewProjection;
-   float directionToLight[3];
-   float ambient;
+   std::array<float, 3> cameraPosition = {};
+   float exposure = 1.0f;
+   std::array<float, 3> skyLuminance = {};
+   uint32_t lightCount = 0;
+   std::array<float, 3> groundLuminance = {};
+   float padding = 0.0f;
+   std::array<GpuLight, s_MaxLights> lights = {};
 };
 
-static_assert(offsetof(FrameConstants, directionToLight) == 64);
-static_assert(offsetof(FrameConstants, ambient) == 76);
-static_assert(sizeof(FrameConstants) == 80);
+static_assert(offsetof(FrameConstants, cameraPosition) == 64);
+static_assert(offsetof(FrameConstants, exposure) == 76);
+static_assert(offsetof(FrameConstants, skyLuminance) == 80);
+static_assert(offsetof(FrameConstants, lightCount) == 92);
+static_assert(offsetof(FrameConstants, groundLuminance) == 96);
+static_assert(offsetof(FrameConstants, lights) == 112);
+static_assert(sizeof(FrameConstants) == 112 + sizeof(GpuLight) * s_MaxLights);
 
-// Mirrors MaterialConstants in Model.slang. The shader struct ends after alphaCutoff (20
+// Mirrors MaterialConstants in Model.slang. The shader struct ends after alphaCutoff (44
 // bytes); the padding rounds this one up to whole 16-byte rows, which is how much a
 // constant buffer actually reads.
 struct MaterialConstants {
    std::array<float, 4> baseColorFactor;
+   std::array<float, 3> emissiveFactor;
+   float metallicFactor;
+   float roughnessFactor;
+   float occlusionStrength;
    float alphaCutoff;
-   float padding[3];
+   float padding;
 };
 
 static_assert(offsetof(MaterialConstants, baseColorFactor) == 0);
-static_assert(offsetof(MaterialConstants, alphaCutoff) == 16);
-static_assert(sizeof(MaterialConstants) == 32);
+static_assert(offsetof(MaterialConstants, emissiveFactor) == 16);
+static_assert(offsetof(MaterialConstants, metallicFactor) == 28);
+static_assert(offsetof(MaterialConstants, roughnessFactor) == 32);
+static_assert(offsetof(MaterialConstants, occlusionStrength) == 36);
+static_assert(offsetof(MaterialConstants, alphaCutoff) == 40);
+static_assert(sizeof(MaterialConstants) == 48);
+
+// Positions of the material descriptor set's ranges (see CreatePipeline), which is how
+// DescriptorSet refers to them.
+enum MaterialBinding : uint32_t {
+   MaterialBindingConstants,
+   MaterialBindingBaseColor,
+   MaterialBindingMetallicRoughness,
+   MaterialBindingOcclusion,
+   MaterialBindingEmissive,
+   MaterialBindingSampler,
+};
 
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline).
 constexpr uint32_t s_FrameSetIndex = 0;
 constexpr uint32_t s_MaterialSetIndex = 1;
 
 
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--ev100 <exposure value>] [--d3d12]";
+
+
 struct Options {
    std::filesystem::path modelPath;
    pk::GraphicsApi api = pk::GraphicsApi::Vulkan;
+   // Empty to choose one from the scene's lights.
+   std::optional<float> ev100;
 };
 
 
 Options ParseOptions(const std::span<char*> arguments) {
    Options options;
-   for (const std::string_view argument : arguments.subspan(1)) {
+   for (std::size_t i = 1; i < arguments.size(); ++i) {
+      const std::string_view argument = arguments[i];
       if (argument == "--d3d12") {
          options.api = pk::GraphicsApi::D3D12;
+      } else if (argument == "--ev100") {
+         if (i + 1 >= arguments.size()) {
+            throw std::runtime_error(std::format("--ev100 needs a value. {}", s_Usage));
+         }
+         const std::string_view value = arguments[++i];
+         float ev100 = 0.0f;
+         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), ev100);
+         if (error != std::errc() || end != value.data() + value.size()) {
+            throw std::runtime_error(std::format("'{}' is not a number. {}", value, s_Usage));
+         }
+         options.ev100 = ev100;
       } else if (argument.starts_with("--")) {
-         throw std::runtime_error(std::format("Unknown option '{}'", argument));
+         throw std::runtime_error(std::format("Unknown option '{}'. {}", argument, s_Usage));
       } else {
          options.modelPath = argument;
       }
    }
    if (options.modelPath.empty()) {
-      throw std::runtime_error("Usage: ModelViewer <model.gltf | model.glb> [--d3d12]");
+      throw std::runtime_error(std::string(s_Usage));
    }
    return options;
 }
@@ -224,10 +309,11 @@ struct DrawItem {
 };
 
 
-// Everything to draw, and the box around it in world space.
+// Everything to draw, the box around it in world space, and the lights.
 struct Scene {
    std::vector<DrawItem> items;
    pk::BoundingBox bounds;
+   std::vector<GpuLight> lights;
 };
 
 
@@ -257,9 +343,19 @@ pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swa
          .descriptorSets = {
             // s_FrameSetIndex: per-frame constants, b0 in space1.
             {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}}},
-            // s_MaterialSetIndex: material constants b0, base color texture t0 and sampler s0,
-            // in space2.
-            {.registerSpace = 2, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}, {.type = pk::DescriptorType::Texture, .baseRegister = 0}, {.type = pk::DescriptorType::Sampler, .baseRegister = 0}}},
+            // s_MaterialSetIndex: material constants b0, textures t0-t3 and sampler s0, in
+            // space2, in the order of MaterialBinding.
+            {
+               .registerSpace = 2,
+               .ranges = {
+                  {.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 0},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 1},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 2},
+                  {.type = pk::DescriptorType::Texture, .baseRegister = 3},
+                  {.type = pk::DescriptorType::Sampler, .baseRegister = 0},
+               },
+            },
          },
          .pushConstantsSize = sizeof(DrawConstants),
          .cullMode = cullModes[static_cast<std::size_t>(culling)],
@@ -298,8 +394,12 @@ std::vector<GpuMaterial> CreateMaterials(pk::GraphicsDevice& device, const pk::P
       // whatever the texture's alpha.
       const MaterialConstants constants = {
          .baseColorFactor = material.baseColorFactor,
+         .emissiveFactor = material.emissiveFactor,
+         .metallicFactor = material.metallicFactor,
+         .roughnessFactor = material.roughnessFactor,
+         .occlusionStrength = material.occlusionImage ? material.occlusionStrength : 0.0f,
          .alphaCutoff = material.alphaMode == pk::AlphaMode::Mask ? material.alphaCutoff : 0.0f,
-         .padding = {},
+         .padding = 0.0f,
       };
 
       GpuMaterial& gpuMaterial = gpuMaterials.emplace_back(GpuMaterial{
@@ -308,9 +408,18 @@ std::vector<GpuMaterial> CreateMaterials(pk::GraphicsDevice& device, const pk::P
          .isBlended = material.alphaMode == pk::AlphaMode::Blend,
          .isDoubleSided = material.isDoubleSided,
       });
-      gpuMaterial.descriptorSet.SetConstantBuffer(0, gpuMaterial.constants);
-      gpuMaterial.descriptorSet.SetTexture(1, material.baseColorImage ? textures[*material.baseColorImage] : whiteTexture);
-      gpuMaterial.descriptorSet.SetSampler(2, sampler);
+      // A missing texture is replaced by white, which leaves its factor unchanged. White is
+      // 1.0 whether the texture is read as sRGB or linear, so one placeholder serves both.
+      const auto textureOrWhite = [&](const std::optional<uint32_t> image) -> const pk::Texture& {
+         return image ? textures[*image] : whiteTexture;
+      };
+      pk::DescriptorSet& set = gpuMaterial.descriptorSet;
+      set.SetConstantBuffer(MaterialBindingConstants, gpuMaterial.constants);
+      set.SetTexture(MaterialBindingBaseColor, textureOrWhite(material.baseColorImage));
+      set.SetTexture(MaterialBindingMetallicRoughness, textureOrWhite(material.metallicRoughnessImage));
+      set.SetTexture(MaterialBindingOcclusion, textureOrWhite(material.occlusionImage));
+      set.SetTexture(MaterialBindingEmissive, textureOrWhite(material.emissiveImage));
+      set.SetSampler(MaterialBindingSampler, sampler);
    }
    return gpuMaterials;
 }
@@ -335,7 +444,44 @@ pk::BoundingBox TransformBounds(const pk::BoundingBox& bounds, const rtm::matrix
 }
 
 
-// Flattens the node hierarchy into one draw per submesh instance.
+// Places a light at a node, converting it into the form the shader reads.
+GpuLight ToGpuLight(const pk::LightData& light, const rtm::matrix3x4f& world) {
+   GpuLight gpuLight;
+   rtm::vector_store3(world.w_axis, gpuLight.position.data());
+   // glTF lights shine down their node's -Z axis. With row vectors, the matrix's z_axis row
+   // is where the local Z axis ends up. It is normalised because the node may be scaled;
+   // glTF says scale moves a light but changes none of its properties.
+   rtm::vector_store3(rtm::vector_normalize3(rtm::vector_neg(world.z_axis)), gpuLight.direction.data());
+
+   for (std::size_t i = 0; i < 3; ++i) {
+      gpuLight.intensity[i] = light.color[i] * light.intensity;
+   }
+   gpuLight.inverseRange = light.range ? 1.0f / *light.range : 0.0f;
+
+   switch (light.type) {
+      case pk::LightType::Directional:
+         gpuLight.type = GpuLightType::Directional;
+         break;
+      case pk::LightType::Point:
+         gpuLight.type = GpuLightType::Point;
+         break;
+      case pk::LightType::Spot: {
+         gpuLight.type = GpuLightType::Spot;
+         // The cone falls off linearly in the cosine of the angle from the axis: 0 at the
+         // outer angle, 1 at the inner angle. The shader evaluates cosAngle * scale + offset,
+         // so precomputing scale and offset saves it two cosines and a division per pixel.
+         const float cosOuter = std::cos(light.outerConeAngle);
+         const float cosInner = std::cos(light.innerConeAngle);
+         gpuLight.spotScale = 1.0f / std::max(cosInner - cosOuter, 1e-4f);
+         gpuLight.spotOffset = -cosOuter * gpuLight.spotScale;
+         break;
+      }
+   }
+   return gpuLight;
+}
+
+
+// Flattens the node hierarchy into one draw per submesh instance, and collects the lights.
 Scene BuildScene(const pk::ModelData& model) {
    const auto defaultMaterial = static_cast<uint32_t>(model.materials.size());
    const auto worldTransforms = pk::ComputeWorldTransforms(model);
@@ -344,10 +490,13 @@ Scene BuildScene(const pk::ModelData& model) {
    scene.bounds = {rtm::vector_set(std::numeric_limits<float>::max()), rtm::vector_set(std::numeric_limits<float>::lowest())};
    for (std::size_t nodeIndex = 0; nodeIndex < model.nodes.size(); ++nodeIndex) {
       const pk::NodeData& node = model.nodes[nodeIndex];
+      const rtm::matrix3x4f& world = worldTransforms[nodeIndex];
+      if (node.light) {
+         scene.lights.push_back(ToGpuLight(model.lights[*node.light], world));
+      }
       if (!node.mesh) {
          continue;
       }
-      const rtm::matrix3x4f& world = worldTransforms[nodeIndex];
 
       // The determinant of the 3x3 part says how the transform changes volumes: zero means
       // it flattens the mesh (glTF uses a zero scale to hide nodes), and negative means it
@@ -390,6 +539,88 @@ Scene BuildScene(const pk::ModelData& model) {
       scene.bounds = {rtm::vector_set(-1.0f), rtm::vector_set(1.0f)};
    }
    return scene;
+}
+
+
+// Reference values for the default lighting. Direct midday sunlight is around 100,000 lux.
+// A clear sky's luminance is roughly 6% of the sun's illuminance (in candela per square
+// metre against lux), and light bounced up from the ground a few percent.
+constexpr float s_SunIlluminance = 100'000.0f;
+constexpr float s_SkyFraction = 0.06f;
+constexpr float s_GroundFraction = 0.02f;
+
+
+// Roughly how much light one light delivers to the scene, in lux: what an incident light
+// meter held in the scene would read. Point and spot lights are measured at the scene's
+// radius, a crude but serviceable stand-in for "where the subject is".
+float EstimateIlluminance(const GpuLight& light, const float sceneRadius) {
+   const float intensity = std::ranges::max(light.intensity);
+   if (light.type == GpuLightType::Directional) {
+      return intensity;
+   }
+   return intensity / (sceneRadius * sceneRadius);
+}
+
+
+// Fills in the lights, ambient light and exposure of the frame constants. A model without
+// lights gets a sun.
+//
+// Exposure
+// --------
+// Scene values are physical: a white wall in sunlight reflects about 30,000 candela per
+// square metre, and one lit by a desk lamp perhaps 30. A display shows 0 to 1. Like a
+// camera, the renderer needs an exposure that maps the scene's range onto the display's.
+// The engine uses photographers' terms, following Lagarde and de Rousiers 2014 ("Moving
+// Frostbite to Physically Based Rendering"):
+//
+//  - An exposure value at ISO 100, EV100, sums up a camera's aperture and shutter time.
+//    Each step of 1 halves the light reaching the sensor. A sunny day is about EV100 15, a
+//    lit room about 7.
+//  - The luminance that just saturates the sensor, displayed as white, is
+//    Lmax = 1.2 * 2^EV100 (from the ISO standard for saturation-based sensitivity), so
+//    exposure = 1 / Lmax.
+//  - A camera's incident light meter picks EV100 = log2(E * 100 / C) for illuminance E,
+//    with calibration constant C = 250. A white diffuse surface under E (luminance E / pi)
+//    then shows at (E / pi) / (1.2 * E * 100 / 250), about 0.66, comfortably below white.
+//
+// The ambient term is derived from the same reference illuminance, so a scene lit only by
+// its own small lights does not drown in a sun-strength sky. It stands in for indirect
+// light until there is image-based lighting or global illumination.
+void SetUpLighting(FrameConstants& frameConstants, std::vector<GpuLight> lights, const float sceneRadius, const std::optional<float> ev100Override) {
+   if (lights.empty()) {
+      GpuLight sun;
+      sun.type = GpuLightType::Directional;
+      // From high in the sky and to one side, so that faces pointing different ways are lit
+      // differently.
+      rtm::vector_store3(rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f)), sun.direction.data());
+      // Slightly warm, as sunlight looks next to the bluish sky.
+      sun.intensity = {s_SunIlluminance, s_SunIlluminance * 0.96f, s_SunIlluminance * 0.9f};
+      lights.push_back(sun);
+      PKZL_LOG_INFO("The model has no lights. Lighting it with a sun of {:.0f} lux.", s_SunIlluminance);
+   }
+   if (lights.size() > s_MaxLights) {
+      PKZL_LOG_WARN("The model has {} lights. Only the first {} are used.", lights.size(), s_MaxLights);
+      lights.resize(s_MaxLights);
+   }
+   std::ranges::copy(lights, frameConstants.lights.begin());
+   frameConstants.lightCount = static_cast<uint32_t>(lights.size());
+
+   float referenceIlluminance = 0.0f;
+   for (const GpuLight& light : lights) {
+      referenceIlluminance = std::max(referenceIlluminance, EstimateIlluminance(light, sceneRadius));
+   }
+   // Lights of zero intensity would leave nothing to expose for.
+   referenceIlluminance = std::max(referenceIlluminance, 1e-3f);
+
+   const float sky = referenceIlluminance * s_SkyFraction;
+   const float ground = referenceIlluminance * s_GroundFraction;
+   frameConstants.skyLuminance = {sky * 0.7f, sky * 0.85f, sky};
+   frameConstants.groundLuminance = {ground, ground * 0.9f, ground * 0.8f};
+
+   constexpr float meterCalibration = 250.0f;
+   const float ev100 = ev100Override.value_or(std::log2(referenceIlluminance * 100.0f / meterCalibration));
+   frameConstants.exposure = 1.0f / (1.2f * std::exp2(ev100));
+   PKZL_LOG_INFO("{} light(s), exposure EV100 {:.1f}{}", lights.size(), ev100, ev100Override ? "" : " (pass --ev100 to change it)");
 }
 
 
@@ -471,8 +702,7 @@ void Run(const Options& options) {
    const float nearDistance = radius * 1e-3f;
 
    FrameConstants frameConstants = {};
-   rtm::vector_store3(rtm::vector_normalize3(rtm::vector_set(0.4f, 0.8f, 0.45f)), frameConstants.directionToLight);
-   frameConstants.ambient = 0.25f;
+   SetUpLighting(frameConstants, scene.lights, radius, options.ev100);
 
    const auto clearColor = pk::Color::FromSrgbHex(0x1A1A1F);
 
@@ -496,6 +726,7 @@ void Run(const Options& options) {
       const float aspectRatio = static_cast<float>(frame->backBuffer.GetWidth()) / static_cast<float>(frame->backBuffer.GetHeight());
       const rtm::matrix4x4f projection = pk::CreatePerspectiveMatrix(s_VerticalFov, aspectRatio, nearDistance);
       frameConstants.viewProjection = pk::ToFloat4x4(rtm::matrix_mul(camera.GetViewMatrix(), projection));
+      rtm::vector_store3(camera.GetPosition(), frameConstants.cameraPosition.data());
       frameConstantBuffers[frame->inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
 
       // "Over" blending is order dependent: each blended surface must be drawn after

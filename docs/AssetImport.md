@@ -52,12 +52,16 @@ Nodes keep their hierarchy (parent and children) and their local transform as RT
 
 The default scene (or the first scene, if none is marked default) decides which nodes are roots. `ComputeWorldTransforms()` walks down from the roots, combining each node's local transform with its parent's world transform. It uses an explicit stack rather than recursion, so a deep hierarchy cannot overflow the call stack.
 
+### Lights
+
+Punctual lights from `KHR_lights_punctual` (directional, point and spot) become `LightData`, and the nodes that carry them refer to them through `NodeData::light`. Intensities stay in glTF's photometric units (lux for directional lights, candela for the others). Cone angles are clamped to the valid range, and a range of zero or less is treated as unlimited. See [Lighting](Lighting.md#lights).
+
 ### What is not supported
 
 Unsupported glTF content is either an error or skipped with a warning, never silently dropped:
 
 - A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are ignored, as the glTF specification allows.
-- Content the importer understands but does not import yet (animations, skins, morph targets, cameras, lights, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
+- Content the importer understands but does not import yet (animations, skins, morph targets, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
 
 ## Images
 
@@ -96,7 +100,7 @@ A known limitation remains for alpha-tested (`MASK`) materials: averaging alpha 
 
 - One vertex buffer and one 32-bit index buffer hold all geometry.
 - Each image becomes a texture with its mip chain, in the format its color space calls for. Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
-- Each material becomes a small device-local constant buffer (base color factor, alpha cutoff) and a descriptor set, created once. A default material stands in for submeshes that have none.
+- Each material becomes a small device-local constant buffer (its factors and alpha cutoff) and a descriptor set with its base color, metallic-roughness, occlusion and emissive textures, created once. A default material stands in for submeshes that have none.
 - The node hierarchy is flattened into a list of draws, each with its world matrix and normal matrix, computed once because nothing moves.
 
 Several glTF rules affect the pipeline state:
@@ -109,7 +113,7 @@ Several glTF rules affect the pipeline state:
 
 That is six pipelines (opaque or blended, times back, front or no culling), created up front with one shared layout.
 
-Shading is deliberately basic: base color times one directional light plus a constant ambient term. The rest of each material (metalness, roughness, normal maps, occlusion, emission) waits for physically based shading. Emissive details, such as the glowing visor display on DamagedHelmet, are therefore missing.
+Surfaces are shaded with glTF's metallic-roughness BRDF, lit by the model's own lights (or a sun when it has none) and a simple ambient term, with exposure and tone mapping. [Lighting](Lighting.md) describes it. Normal maps are not used yet, because the importer does not provide tangents.
 
 The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Assets) are useful for checking the importer. These were used during development, on both Vulkan and D3D12:
 
