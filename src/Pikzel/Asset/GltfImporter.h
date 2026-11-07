@@ -17,9 +17,10 @@ namespace Pikzel {
 //  - metallic-roughness materials, including alpha mode and double-sidedness;
 //  - the images materials use, decoded from PNG or JPEG, each with a full mip chain built
 //    in the right color space: sRGB for base color and emissive images, linear for the
-//    rest. Images are decoded in parallel, as decoding dominates import time.
+//    rest. Images are decoded in parallel, as decoding dominates import time;
+//  - punctual lights (KHR_lights_punctual): directional, point and spot.
 //
-// Anything else in the file (animations, skins, morph targets, cameras, lights, vertex
+// Anything else in the file (animations, skins, morph targets, cameras, vertex
 // colors, texture transforms, sampler settings, point and line primitives) is skipped,
 // and listed in a single warning so that it is clear why a model may look different from
 // other viewers.

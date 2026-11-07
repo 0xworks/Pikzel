@@ -215,7 +215,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md) and [`docs/AssetImport.md`](docs/AssetImport.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md) and [`docs/Lighting.md`](docs/Lighting.md)) |
 
 
 ## Project Status

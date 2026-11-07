@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -251,6 +252,60 @@ TEST_CASE("Node rotations turn the way glTF specifies", "[asset][gltf]") {
       CheckVector3(rtm::matrix_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f), transform), 0.0f, 0.0f, 1.0f);
       CheckVector3(rtm::matrix_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f), transform), 0.0f, -1.0f, 0.0f);
    }
+}
+
+
+TEST_CASE("glTF punctual lights are imported and attached to nodes", "[asset][gltf]") {
+   // Light 1 gives no cone angles, so takes glTF's defaults; light 2 has an invalid zero
+   // range, which is treated as unlimited.
+   const TemporaryDirectory directory("GltfLights");
+   WriteFile(directory.GetPath() / "Lights.gltf", R"({
+      "asset": {"version": "2.0"},
+      "extensionsUsed": ["KHR_lights_punctual"],
+      "extensions": {"KHR_lights_punctual": {"lights": [
+         {"name": "Sun", "type": "directional", "color": [1, 0.9, 0.8], "intensity": 3},
+         {"name": "Torch", "type": "spot", "intensity": 40, "range": 12, "spot": {}},
+         {"name": "Bulb", "type": "point", "intensity": 5, "range": 0},
+         {"name": "Narrow", "type": "spot", "spot": {"innerConeAngle": 0.1, "outerConeAngle": 0.3}}
+      ]}},
+      "scenes": [{"nodes": [0, 1, 2]}],
+      "nodes": [
+         {"name": "SunNode", "extensions": {"KHR_lights_punctual": {"light": 0}}},
+         {"name": "Empty"},
+         {"name": "TorchNode", "extensions": {"KHR_lights_punctual": {"light": 1}}}
+      ]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Lights.gltf");
+
+   REQUIRE(model.lights.size() == 4);
+
+   const pk::LightData& sun = model.lights[0];
+   CHECK(sun.name == "Sun");
+   CHECK(sun.type == pk::LightType::Directional);
+   CheckFloat3(sun.color, 1.0f, 0.9f, 0.8f);
+   CHECK_THAT(sun.intensity, WithinAbs(3.0f, s_Tolerance));
+
+   const pk::LightData& torch = model.lights[1];
+   CHECK(torch.type == pk::LightType::Spot);
+   CHECK_THAT(torch.intensity, WithinAbs(40.0f, s_Tolerance));
+   REQUIRE(torch.range.has_value());
+   CHECK_THAT(*torch.range, WithinAbs(12.0f, s_Tolerance));
+   CHECK_THAT(torch.innerConeAngle, WithinAbs(0.0f, s_Tolerance));
+   CHECK_THAT(torch.outerConeAngle, WithinAbs(std::numbers::pi_v<float> / 4.0f, s_Tolerance));
+
+   const pk::LightData& bulb = model.lights[2];
+   CHECK(bulb.type == pk::LightType::Point);
+   CHECK_FALSE(bulb.range.has_value());
+
+   const pk::LightData& narrow = model.lights[3];
+   CHECK_THAT(narrow.innerConeAngle, WithinAbs(0.1f, s_Tolerance));
+   CHECK_THAT(narrow.outerConeAngle, WithinAbs(0.3f, s_Tolerance));
+
+   REQUIRE(model.nodes.size() == 3);
+   CHECK(model.nodes[0].light == 0u);
+   CHECK_FALSE(model.nodes[1].light.has_value());
+   CHECK(model.nodes[2].light == 1u);
 }
 
 

@@ -16,6 +16,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <ranges>
 #include <set>
 #include <stdexcept>
@@ -397,6 +398,46 @@ void DecodeImages(ImportContext& context) {
 }
 
 
+LightData ImportLight(const fastgltf::Light& gltfLight) {
+   LightData light;
+   light.name = gltfLight.name;
+   light.color = {gltfLight.color.x(), gltfLight.color.y(), gltfLight.color.z()};
+   light.intensity = gltfLight.intensity;
+
+   switch (gltfLight.type) {
+      case fastgltf::LightType::Directional:
+         light.type = LightType::Directional;
+         break;
+      case fastgltf::LightType::Point:
+         light.type = LightType::Point;
+         break;
+      case fastgltf::LightType::Spot:
+         light.type = LightType::Spot;
+         break;
+   }
+
+   // glTF says a range of zero or less is invalid; such a light is treated as unlimited
+   // rather than as having no effect at all.
+   if (gltfLight.range && *gltfLight.range > 0.0f) {
+      light.range = *gltfLight.range;
+   }
+
+   if (light.type == LightType::Spot) {
+      if (gltfLight.innerConeAngle) {
+         light.innerConeAngle = *gltfLight.innerConeAngle;
+      }
+      if (gltfLight.outerConeAngle) {
+         light.outerConeAngle = *gltfLight.outerConeAngle;
+      }
+      // glTF requires 0 <= inner < outer <= pi / 2. A renderer divides by the difference of
+      // the angles' cosines, so make sure the cone has some width rather than trusting it.
+      light.outerConeAngle = std::clamp(light.outerConeAngle, 1e-3f, std::numbers::pi_v<float> / 2.0f);
+      light.innerConeAngle = std::clamp(light.innerConeAngle, 0.0f, light.outerConeAngle * 0.999f);
+   }
+   return light;
+}
+
+
 void ImportNodes(ImportContext& context) {
    const fastgltf::Asset& asset = context.asset;
    ModelData& model = context.model;
@@ -425,7 +466,10 @@ void ImportNodes(ImportContext& context) {
          context.ignoredFeatures.insert("cameras");
       }
       if (gltfNode.lightIndex) {
-         context.ignoredFeatures.insert("lights");
+         if (*gltfNode.lightIndex >= model.lights.size()) {
+            throw std::runtime_error(std::format("Node '{}' has light {}, but there are only {} lights", node.name, *gltfNode.lightIndex, model.lights.size()));
+         }
+         node.light = ToUint32(*gltfNode.lightIndex, "lights");
       }
    }
 
@@ -460,7 +504,8 @@ fastgltf::Asset Parse(const std::filesystem::path& path) {
    //    accessor functions convert them, so nothing else is needed.
    //  - KHR_texture_transform is parsed only so that its use can be reported.
    //  - KHR_materials_emissive_strength scales emission (see ImportMaterial).
-   constexpr auto extensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength;
+   //  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
+   constexpr auto extensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_lights_punctual;
    fastgltf::Parser parser(extensions);
 
    // Load external buffers and images into memory, split node matrices into translation,
@@ -493,6 +538,12 @@ ModelData ImportGltf(const std::filesystem::path& path) {
    model.meshes.reserve(asset.meshes.size());
    for (const fastgltf::Mesh& mesh : asset.meshes) {
       model.meshes.push_back(ImportMesh(context, mesh));
+   }
+
+   // Lights before nodes, which refer to them.
+   model.lights.reserve(asset.lights.size());
+   for (const fastgltf::Light& light : asset.lights) {
+      model.lights.push_back(ImportLight(light));
    }
 
    ImportNodes(context);

@@ -255,7 +255,7 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).
 - **One vertex buffer, one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.
-- **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). Linear values above 1.0 are clipped, not tone-mapped. HDR rendering targets and tone mapping will come with the lighting work.
+- **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). ModelViewer tone-maps each fragment before writing it (see [Lighting](Lighting.md#tone-mapping)); there is no HDR render target or separate tone mapping pass yet.
 - **Swap chain format assumed stable.** Pipelines are created with the format reported at startup. If recreation ever produced a different format (it does not in practice for the same window and display), those pipelines would need rebuilding.
 
 ## Validation

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,8 +21,8 @@
 // programs import source files directly when they start; an asset compiler would instead
 // import once, offline, and save the result in a form that loads without parsing.
 //
-// Indices into the arrays (ModelData::meshes, ::materials, ::images, ::nodes) are how the
-// parts refer to each other.
+// Indices into the arrays (ModelData::meshes, ::materials, ::images, ::lights, ::nodes) are
+// how the parts refer to each other.
 namespace Pikzel {
 
 // One vertex, laid out to be copied straight into a vertex buffer.
@@ -120,8 +121,49 @@ struct MaterialData {
    bool isDoubleSided = false;
 };
 
+enum class LightType : uint8_t {
+   // Infinitely far away, like the sun: every point receives light from the same direction.
+   Directional,
+   // Emits equally in all directions from a point.
+   Point,
+   // A point light limited to a cone.
+   Spot,
+};
+
+// A punctual light: one that emits from a single point or direction, with no area (glTF's
+// KHR_lights_punctual). Area lights, which give soft highlights and shadows, are not
+// representable here.
+//
+// A light has no position or direction of its own. The node it is attached to places it,
+// and directional and spot lights shine along that node's local -Z axis.
+//
+// Intensities are photometric, as in glTF, so lights from different sources can be mixed
+// and a renderer can treat them like a camera treats real light (see the exposure notes in
+// docs/Lighting.md):
+//  - directional lights give an illuminance, in lux (lumens per square metre), the same at
+//    every distance;
+//  - point and spot lights give a luminous intensity, in candela (lumens per steradian),
+//    and the illuminance they produce falls off with the square of the distance.
+struct LightData {
+   std::string name;
+   LightType type = LightType::Point;
+
+   // Linear color. Multiplied by intensity.
+   std::array<float, 3> color = {1.0f, 1.0f, 1.0f};
+   float intensity = 1.0f;
+
+   // Point and spot lights only: the distance beyond which the light has no effect. Empty
+   // means unlimited, with the inverse-square falloff never quite reaching zero.
+   std::optional<float> range;
+
+   // Spot lights only: angles from the cone's axis, in radians. Full intensity inside the
+   // inner angle, fading to nothing at the outer angle.
+   float innerConeAngle = 0.0f;
+   float outerConeAngle = std::numbers::pi_v<float> / 4.0f; // glTF's default
+};
+
 // A node in the scene hierarchy. A node's transform is relative to its parent, and places
-// the node's mesh (if it has one) and its children.
+// the node's mesh and light (if it has them) and its children.
 //
 // The transform is kept as separate rotation, translation and scale (RTM's vqvf), as glTF
 // stores it, because that is the form animation works on: animation channels replace one
@@ -130,6 +172,8 @@ struct NodeData {
    std::string name;
    rtm::vqvf localTransform;
    std::optional<uint32_t> mesh;
+   // Index into ModelData::lights.
+   std::optional<uint32_t> light;
    std::optional<uint32_t> parent;
    std::vector<uint32_t> children;
 };
@@ -141,6 +185,7 @@ struct ModelData {
    std::vector<MeshData> meshes;
    std::vector<MaterialData> materials;
    std::vector<ImageData> images;
+   std::vector<LightData> lights;
 
    std::vector<NodeData> nodes;
    // The nodes of the model's scene that have no parent: where traversal starts.
