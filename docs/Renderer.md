@@ -11,13 +11,14 @@ This document describes the first layer of the renderer: getting a GPU device, p
 | `SwapChain`, `Frame` | `Renderer/SwapChain.h` | Back buffers, an optional depth buffer, frames in flight, CPU/GPU synchronisation, resize handling. |
 | `CommandList`, `RenderTarget`, `RenderPassSettings`, `TextureState` | `Renderer/CommandList.h` | Recording rendering passes, binding pipelines, buffers, descriptor sets and push constants, draws, compute dispatches and texture barriers. |
 | `Buffer`, `BufferSettings` | `Renderer/Buffer.h` | A GPU buffer and its memory: device-local and filled once, or host-writable and rewritten each frame. |
-| `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture or cube map with optional mip levels, its memory and its views: sampled by shaders, rendered into, used as a depth buffer, or written by compute shaders. |
+| `Texture`, `TextureSettings` | `Renderer/Texture.h` | A 2D texture, texture array or cube map with optional mip levels, its memory and its views: sampled by shaders, rendered into, used as a depth buffer, or written by compute shaders. |
 | `Sampler` | `Renderer/Sampler.h` | Filtering, addressing and comparison state for reading textures. |
 | `Pipeline`, `GraphicsPipelineSettings`, `ComputePipelineSettings` | `Renderer/Pipeline.h` | A graphics or compute pipeline and its pipeline layout (descriptor sets and push constants). |
 | `DescriptorSet` | `Renderer/DescriptorSet.h` | A group of resource bindings matching one of a pipeline's descriptor set layouts. |
 | `Shader` | `Renderer/Shader.h` | Loads one entry point compiled at build time (SPIR-V or DXIL, for the device's API). |
 | `Float4x4`, `Float3x4`, `ToFloat4x4`, `ToFloat3x4` | `Renderer/ShaderTypes.h` | Fixed-layout types that mirror shader data, converted explicitly from RTM. |
 | `CreateLookAtMatrix`, `CreatePerspectiveMatrix` | `Renderer/Camera.h` | View and projection matrices in the engine's coordinate conventions. |
+| `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Cascaded shadow map fitting for a directional light: where each cascade begins and ends, and the light's view-projection for each. |
 | `Format` | `Renderer/Format.h` | The texture, depth and vertex formats the engine uses. |
 | `CompareOp` | `Renderer/CompareOp.h` | Comparisons for the depth test and for comparison samplers. |
 | `Color` | `Renderer/Color.h` | A linear RGBA color, with conversions from sRGB values and hex codes. |
@@ -173,7 +174,7 @@ A shadow map is a depth buffer rendered from a light's point of view and then sa
 - **Border addressing.** `AddressMode::ClampToBorder` returns `SamplerSettings::borderColor` outside the texture. Only transparent black, opaque black and opaque white are offered, since those are what every API supports without extensions. For a reversed-Z shadow map, black (depth 0, the far plane) makes everything outside the map lit.
 - **Orthographic projection.** `CreateOrthographicMatrix` (`Camera.h`) is the reversed-Z projection a directional light sees the scene through.
 
-ModelViewer puts these together into directional light shadows; see [Lighting](Lighting.md#shadows).
+ModelViewer puts these together into cascaded shadow maps for a directional light, with one texture array layer per cascade; see [Lighting](Lighting.md#shadows).
 
 ## Frames in flight
 
@@ -268,6 +269,7 @@ Compute shaders run outside rendering passes, over a grid of thread groups, and 
 - `CommandList::Dispatch(x, y, z)` runs the bound compute pipeline over that many thread groups. Each group has the size the shader declares with `[numthreads(...)]`.
 - Textures created with `TextureUsage::Storage` get a **storage view of each mip level**, bound with `DescriptorSet::SetStorageTexture` to a `DescriptorType::StorageTexture` range (`RWTexture2D`, or `RWTexture2DArray` for the six faces of a cube, at a `u` register).
 - **Cube maps** (`TextureSettings::isCube`) are 2D textures with six array layers, which their shader resource view presents as a `TextureCube`.
+- **Texture arrays** (`TextureSettings::layerCount`) are 2D textures with several layers of the same size, which shaders see as one `Texture2DArray` and index with a third texture coordinate. Each layer can be rendered into on its own through `Texture::GetRenderTarget(layer)`; transitions cover all layers. Shadow cascades are the first use, one layer per cascade.
 
 **Barriers are explicit.** GPUs run commands in parallel and keep textures in different internal layouts depending on use, so before a texture is used in a new way, the program must say how it was used and how it will be used next. The GPU then waits for the earlier work, flushes or invalidates the caches involved, and changes the layout. `CommandList::TransitionTexture(texture, before, after, firstMip, mipCount)` does this for a range of mip levels, with the states in `TextureState`: `Undefined` (contents can be discarded), `ShaderResource` (sampled), `Storage` (written by compute) and `DepthAttachment` (rendered into as a depth target).
 
@@ -284,7 +286,7 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Vulkan and D3D12 only.** NRI also has D3D11, Metal and WebGPU backends. D3D11 lacks the modern features the renderer is aiming for. Metal and WebGPU would need new shader targets and platforms the engine does not target yet.
 - **Synchronous loading.** Initial uploads of buffers and textures wait for the GPU. Streaming assets in while running will need asynchronous uploads (NRI's streamer, or a copy queue).
 - **One allocation per resource.** Fine for a handful of resources. A real scene will want sub-allocation (NRI can route allocations through VMA).
-- **2D textures and cube maps only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)) or written by compute shaders. There are no general texture arrays or 3D textures yet, and cube maps can be filled by compute shaders but not uploaded or rendered into. Cascaded shadow maps will need texture arrays rendered into one layer at a time, and point light shadows will need cube maps as depth targets.
+- **2D textures, texture arrays and cube maps only.** Textures can have mip chains, uploaded by the caller (the importer generates them on the CPU, see [Asset Import](AssetImport.md#mip-generation)) or written by compute shaders. There are no 3D textures yet. Texture arrays can be rendered into a layer at a time but not uploaded, and cube maps can be filled by compute shaders but not uploaded or rendered into. Point light shadows will need cube maps as depth targets.
 - **Compute writes textures only.** There are no storage buffers yet, and compute work runs on the graphics queue: an async compute queue, overlapping compute with rendering, comes when there is per-frame compute work to overlap.
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).

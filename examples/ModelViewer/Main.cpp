@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--d3d12]
+//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -21,8 +21,8 @@
 //  - surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the
 //    model's own punctual lights and by image-based lighting from an environment: an HDR
 //    panorama given with --environment, or else a simple sky with a sun;
-//  - the brightest directional light casts shadows, from a shadow map rendered each frame
-//    with an orthographic projection fitted around the model;
+//  - the brightest directional light casts shadows, from cascaded shadow maps fitted to the
+//    camera's view each frame (--show-cascades tints each cascade a different colour);
 //  - the environment is prepared with compute shaders at load time (Environment.h) and
 //    drawn behind the model as a skybox;
 //  - light is in photometric units, and a camera exposure value (EV100) turns it into
@@ -55,6 +55,7 @@
 #include "Pikzel/Renderer/Sampler.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Renderer/ShaderTypes.h"
+#include "Pikzel/Renderer/ShadowCascades.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Renderer/Texture.h"
 
@@ -141,28 +142,55 @@ constexpr std::size_t s_MaxLights = 16;
 // Must match NO_SHADOW_LIGHT in Model.slang.
 constexpr uint32_t s_NoShadowLight = 0xFFFFFFFF;
 
+// The number of shadow cascades. Must match CASCADE_COUNT in Model.slang, which keeps
+// per-cascade values in float4s, so it is at most 4.
+constexpr uint32_t s_CascadeCount = 4;
+
+// Each cascade's shadow map width and height in texels. Four 2048 x 2048 cascades cost 64 MB
+// of 32-bit depth, the same as one 4096 x 4096 map, but put far more of it near the camera.
+constexpr uint32_t s_ShadowMapSize = 2048;
+
+// How the cascades' ranges are chosen, from uniform (0) to logarithmic (1). See
+// ComputeCascadeSplits in ShadowCascades.h.
+constexpr float s_CascadeLogarithmicWeight = 0.75f;
+
 // Mirrors FrameConstants in Model.slang.
 struct FrameConstants {
    pk::Float4x4 viewProjection;
-   pk::Float4x4 shadowViewProjection;
+   std::array<pk::Float4x4, s_CascadeCount> cascadeViewProjections;
+   std::array<float, s_CascadeCount> cascadeEnds = {};
+   std::array<float, s_CascadeCount> cascadeNormalOffsets = {};
    std::array<float, 3> cameraPosition = {};
    float exposure = 1.0f;
+   std::array<float, 3> cameraForward = {};
    uint32_t lightCount = 0;
    uint32_t specularMipCount = 0;
    uint32_t shadowLightIndex = s_NoShadowLight;
-   float shadowNormalOffset = 0.0f;
+   uint32_t isCascadeViewEnabled = 0;
+   uint32_t padding = 0;
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
-static_assert(offsetof(FrameConstants, shadowViewProjection) == 64);
-static_assert(offsetof(FrameConstants, cameraPosition) == 128);
-static_assert(offsetof(FrameConstants, exposure) == 140);
-static_assert(offsetof(FrameConstants, lightCount) == 144);
-static_assert(offsetof(FrameConstants, specularMipCount) == 148);
-static_assert(offsetof(FrameConstants, shadowLightIndex) == 152);
-static_assert(offsetof(FrameConstants, shadowNormalOffset) == 156);
-static_assert(offsetof(FrameConstants, lights) == 160);
-static_assert(sizeof(FrameConstants) == 160 + sizeof(GpuLight) * s_MaxLights);
+static_assert(offsetof(FrameConstants, cascadeViewProjections) == 64);
+static_assert(offsetof(FrameConstants, cascadeEnds) == 320);
+static_assert(offsetof(FrameConstants, cascadeNormalOffsets) == 336);
+static_assert(offsetof(FrameConstants, cameraPosition) == 352);
+static_assert(offsetof(FrameConstants, exposure) == 364);
+static_assert(offsetof(FrameConstants, cameraForward) == 368);
+static_assert(offsetof(FrameConstants, lightCount) == 380);
+static_assert(offsetof(FrameConstants, specularMipCount) == 384);
+static_assert(offsetof(FrameConstants, shadowLightIndex) == 388);
+static_assert(offsetof(FrameConstants, isCascadeViewEnabled) == 392);
+static_assert(offsetof(FrameConstants, lights) == 400);
+static_assert(sizeof(FrameConstants) == 400 + sizeof(GpuLight) * s_MaxLights);
+
+// Mirrors ShadowPassConstants in Model.slang: what the shadow pass needs to render one
+// cascade.
+struct ShadowPassConstants {
+   pk::Float4x4 viewProjection;
+};
+
+static_assert(sizeof(ShadowPassConstants) == 64);
 
 // Positions of the frame descriptor set's ranges (see CreatePipeline).
 enum FrameBinding : uint32_t {
@@ -174,11 +202,6 @@ enum FrameBinding : uint32_t {
    FrameBindingSampler,
    FrameBindingShadowSampler,
 };
-
-// The shadow map's width and height in texels. It covers the whole model, so its texels
-// are spread over the model's bounding sphere: at 4096, a model 40 m across (a building
-// such as Sponza) gets about 1 cm per texel. That costs 64 MB of 32-bit depth.
-constexpr uint32_t s_ShadowMapSize = 4096;
 
 // Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
 struct SkyboxConstants {
@@ -227,7 +250,7 @@ constexpr uint32_t s_FrameSetIndex = 0;
 constexpr uint32_t s_MaterialSetIndex = 1;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--d3d12]";
 
 
 struct Options {
@@ -237,6 +260,8 @@ struct Options {
    std::optional<float> ev100;
    // An HDR panorama to light the model with. Empty for a simple sky and a sun.
    std::filesystem::path environmentPath;
+   // Tint each shadow cascade a different colour, to show where they begin and end.
+   bool isCascadeViewEnabled = false;
 };
 
 
@@ -246,6 +271,8 @@ Options ParseOptions(const std::span<char*> arguments) {
       const std::string_view argument = arguments[i];
       if (argument == "--d3d12") {
          options.api = pk::GraphicsApi::D3D12;
+      } else if (argument == "--show-cascades") {
+         options.isCascadeViewEnabled = true;
       } else if (argument == "--environment") {
          if (i + 1 >= arguments.size()) {
             throw std::runtime_error(std::format("--environment needs a file. {}", s_Usage));
@@ -303,7 +330,7 @@ public:
          // height in pixels.
          const float windowHeight = static_cast<float>(std::max(window.GetFramebufferSize().height, 1u));
          const float worldPerPixel = 2.0f * m_Distance * std::tan(s_VerticalFov / 2.0f) / windowHeight;
-         const auto forward = rtm::vector_normalize3(rtm::vector_sub(m_Target, GetPosition()));
+         const auto forward = GetForward();
          const auto right = rtm::vector_normalize3(rtm::vector_cross3(forward, rtm::vector_set(0.0f, 1.0f, 0.0f)));
          const auto up = rtm::vector_cross3(right, forward);
          // Screen y grows downwards, world up is the other way.
@@ -321,6 +348,10 @@ public:
       const float cosPitch = std::cos(m_Pitch);
       const auto offset = rtm::vector_set(cosPitch * std::sin(m_Yaw), std::sin(m_Pitch), cosPitch * std::cos(m_Yaw));
       return rtm::vector_add(m_Target, rtm::vector_mul(offset, m_Distance));
+   }
+
+   rtm::vector4f GetForward() const {
+      return rtm::vector_normalize3(rtm::vector_sub(m_Target, GetPosition()));
    }
 
    rtm::matrix4x4f GetViewMatrix() const {
@@ -446,13 +477,13 @@ pk::Pipeline CreatePipeline(pk::GraphicsDevice& device, const pk::SwapChain& swa
 }
 
 
-// A pipeline that renders the shadow map: depth only, from the light. Alpha-tested materials
-// need a fragment shader to discard their holes; everything else needs none (see the shadow
-// pass in Model.slang).
+// A pipeline that renders one shadow cascade: depth only, from the light. Alpha-tested
+// materials need a fragment shader to discard their holes; everything else needs none (see
+// the shadow pass in Model.slang).
 //
-// Its frame set holds only the frame constants, not the shadow map: a texture cannot be
-// rendered into and read in the same pass. The material set is the main pipelines' own,
-// so materials need no second descriptor set.
+// Its frame set holds only the cascade's ShadowPassConstants (b1), not the frame constants
+// or the shadow map: a texture cannot be rendered into and read in the same pass. The
+// material set is the main pipelines' own, so materials need no second descriptor set.
 pk::Pipeline CreateShadowPipeline(pk::GraphicsDevice& device, const pk::Shader& vertexShader, const pk::Shader* fragmentShader, const Culling culling) {
    return pk::Pipeline(
       device,
@@ -464,7 +495,7 @@ pk::Pipeline CreateShadowPipeline(pk::GraphicsDevice& device, const pk::Shader& 
          .vertexAttributes = {s_VertexAttributes[0], s_VertexAttributes[2]},
          .vertexStride = sizeof(pk::MeshVertex),
          .descriptorSets = {
-            {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 0}}},
+            {.registerSpace = 1, .ranges = {{.type = pk::DescriptorType::ConstantBuffer, .baseRegister = 1}}},
             GetMaterialSetLayout(),
          },
          .pushConstantsSize = sizeof(DrawConstants),
@@ -763,47 +794,69 @@ float SetUpLighting(FrameConstants& frameConstants, std::vector<GpuLight> lights
 }
 
 
-// Chooses the light that casts shadows, the brightest directional light, and fits the
-// shadow map around the scene's bounding sphere. Fills in the shadow fields of the frame
-// constants, which keep s_NoShadowLight if there is no directional light.
-//
-// A directional light's rays are parallel, so it sees the scene through an orthographic
-// projection: a box, aligned with the light's direction. The box here is the smallest one
-// around the bounding sphere, whatever the light's direction: 2 * radius across, with its
-// near face where the sphere first meets the light. Everything that can cast a shadow onto
-// the model is inside it.
-//
-// One map stretched over the whole model gives every part of it the same resolution,
-// however close the camera is. That suits a model viewer, which looks at one object, but
-// not a large scene: the texels near the camera are as big as those far away. Cascaded
-// shadow maps fix that by fitting several maps to successive ranges of the camera's view.
-void SetUpShadow(FrameConstants& frameConstants, const rtm::vector4f& center, const float radius) {
-   std::optional<uint32_t> shadowLight;
+// Chooses the light that casts shadows, the brightest directional light, and records it in
+// the frame constants. Without a directional light, shadowLightIndex keeps s_NoShadowLight.
+void SetUpShadowLight(FrameConstants& frameConstants) {
    float brightest = 0.0f;
    for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
       const GpuLight& light = frameConstants.lights[i];
       if (light.type == GpuLightType::Directional && std::ranges::max(light.intensity) > brightest) {
-         shadowLight = i;
+         frameConstants.shadowLightIndex = i;
          brightest = std::ranges::max(light.intensity);
       }
    }
-   if (!shadowLight) {
+   if (frameConstants.shadowLightIndex == s_NoShadowLight) {
       PKZL_LOG_INFO("No directional light, so no shadows");
-      return;
    }
+}
 
-   const auto direction = rtm::vector_load3(frameConstants.lights[*shadowLight].direction.data());
-   const auto eye = rtm::vector_sub(center, rtm::vector_mul(direction, radius));
-   // Any up direction will do, as long as it is not parallel to the light.
-   const auto up = std::abs(rtm::vector_get_y(direction)) < 0.99f ? rtm::vector_set(0.0f, 1.0f, 0.0f) : rtm::vector_set(0.0f, 0.0f, 1.0f);
-   const rtm::matrix4x4f view = pk::CreateLookAtMatrix(eye, center, up);
-   const rtm::matrix4x4f projection = pk::CreateOrthographicMatrix(2.0f * radius, 2.0f * radius, 0.0f, 2.0f * radius);
 
-   frameConstants.shadowViewProjection = pk::ToFloat4x4(rtm::matrix_mul(view, projection));
-   frameConstants.shadowLightIndex = *shadowLight;
-   // About one and a half texels, which in testing removes acne without visibly moving
-   // shadows. See SampleShadow in Model.slang.
-   frameConstants.shadowNormalOffset = 1.5f * 2.0f * radius / static_cast<float>(s_ShadowMapSize);
+// Fits the shadow cascades to the camera's current view, filling in the cascade fields of
+// the frame constants. See ShadowCascades.h for how a cascade is fitted.
+//
+// Only the part of the view that the model can occupy needs shadows: from where its bounding
+// box begins along the view direction to where it ends. The cascades split that range, not
+// a fixed shadow distance, which gives the most resolution whether the camera is inside
+// the model or looking at it from afar. The box is used rather than the bounding sphere
+// because it is much tighter around flat or long models: looking down on a building, the
+// sphere would reach far above the roof and give the nearest cascades empty air.
+//
+// A game would more often use a fixed distance, beyond which shadows fade out, since its
+// world has no single bounding box. Tighter still is to read the nearest and farthest
+// depths actually visible back from the depth buffer ("sample distribution shadow maps").
+//
+// Shadows can also be cast by anything in the model, so the caster sphere is the model's
+// bounding sphere.
+void UpdateShadowCascades(FrameConstants& frameConstants, const rtm::vector4f& cameraPosition, const rtm::vector4f& cameraForward, const float aspectRatio, const float nearDistance, const pk::BoundingBox& bounds, const float radius) {
+   // How far the box extends along the view direction either side of its centre: the sum of
+   // its half-extents, each weighted by how closely the view direction follows that axis.
+   const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
+   const rtm::vector4f halfExtent = rtm::vector_mul(rtm::vector_sub(bounds.max, bounds.min), 0.5f);
+   const float extentAlongView = rtm::vector_dot3(rtm::vector_abs(cameraForward), halfExtent);
+   const float centerDistance = rtm::vector_dot3(rtm::vector_sub(center, cameraPosition), cameraForward);
+   const float shadowNear = std::max(centerDistance - extentAlongView, nearDistance);
+   const float shadowFar = std::max(centerDistance + extentAlongView, shadowNear * 2.0f);
+   const std::vector<float> splits = pk::ComputeCascadeSplits(shadowNear, shadowFar, s_CascadeCount, s_CascadeLogarithmicWeight);
+
+   for (uint32_t i = 0; i < s_CascadeCount; ++i) {
+      const pk::ShadowCascade cascade = pk::FitShadowCascade({
+         .cameraPosition = cameraPosition,
+         .cameraForward = cameraForward,
+         .verticalFov = s_VerticalFov,
+         .aspectRatio = aspectRatio,
+         .nearDistance = splits[i],
+         .farDistance = splits[i + 1],
+         .lightDirection = rtm::vector_load3(frameConstants.lights[frameConstants.shadowLightIndex].direction.data()),
+         .casterCenter = center,
+         .casterRadius = radius,
+         .mapSize = s_ShadowMapSize,
+      });
+      frameConstants.cascadeViewProjections[i] = pk::ToFloat4x4(cascade.viewProjection);
+      frameConstants.cascadeEnds[i] = splits[i + 1];
+      // About one and a half texels, which in testing removes acne without visibly moving
+      // shadows. See SampleShadow in Model.slang.
+      frameConstants.cascadeNormalOffsets[i] = 1.5f * cascade.texelSize;
+   }
 }
 
 
@@ -892,8 +945,13 @@ void Run(const Options& options) {
       return shadowPipelines[(isAlphaTested ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
    };
 
-   const pk::Texture shadowMap(device, {.width = s_ShadowMapSize, .height = s_ShadowMapSize, .format = pk::Format::D32Float, .usage = pk::TextureUsage::DepthAttachment | pk::TextureUsage::ShaderResource});
-   const pk::RenderTarget shadowMapTarget = shadowMap.GetRenderTarget();
+   // One layer per cascade, each rendered into on its own and all sampled through one
+   // Texture2DArray.
+   const pk::Texture shadowMap(device, {.width = s_ShadowMapSize, .height = s_ShadowMapSize, .format = pk::Format::D32Float, .usage = pk::TextureUsage::DepthAttachment | pk::TextureUsage::ShaderResource, .layerCount = s_CascadeCount});
+   std::vector<pk::RenderTarget> shadowMapTargets;
+   for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
+      shadowMapTargets.push_back(shadowMap.GetRenderTarget(cascade));
+   }
    // Linear filtering makes each lookup compare the four nearest texels and blend the
    // results (hardware PCF). Outside the map, the border's depth of 0 (the far plane under
    // reversed-Z) leaves everything lit.
@@ -935,7 +993,8 @@ void Run(const Options& options) {
    FrameConstants frameConstants = {};
    const std::optional<float> environmentIlluminance = panorama ? std::optional(EstimateEnvironmentIlluminance(*panorama)) : std::nullopt;
    const float referenceIlluminance = SetUpLighting(frameConstants, scene.lights, radius, environmentIlluminance, options.ev100);
-   SetUpShadow(frameConstants, center, radius);
+   SetUpShadowLight(frameConstants);
+   frameConstants.isCascadeViewEnabled = options.isCascadeViewEnabled ? 1 : 0;
 
    const auto environmentStart = std::chrono::steady_clock::now();
    const Environment environment = [&] {
@@ -958,6 +1017,9 @@ void Run(const Options& options) {
 
    std::vector<pk::Buffer> frameConstantBuffers;
    std::vector<pk::DescriptorSet> frameSets;
+   // The shadow pass's constants, one buffer and set per cascade in each frame in flight:
+   // index inFlightIndex * s_CascadeCount + cascade.
+   std::vector<pk::Buffer> shadowPassBuffers;
    std::vector<pk::DescriptorSet> shadowFrameSets;
    for (uint32_t i = 0; i < swapChain.GetFramesInFlight(); ++i) {
       const auto& buffer = frameConstantBuffers.emplace_back(device, pk::BufferSettings{.size = sizeof(FrameConstants), .usage = pk::BufferUsage::Constant, .isHostWritable = true});
@@ -969,7 +1031,10 @@ void Run(const Options& options) {
       set.SetTexture(FrameBindingShadowMap, shadowMap);
       set.SetSampler(FrameBindingSampler, environmentSampler);
       set.SetSampler(FrameBindingShadowSampler, shadowSampler);
-      shadowFrameSets.emplace_back(device, shadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, buffer);
+      for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
+         const auto& shadowPassBuffer = shadowPassBuffers.emplace_back(device, pk::BufferSettings{.size = sizeof(ShadowPassConstants), .usage = pk::BufferUsage::Constant, .isHostWritable = true});
+         shadowFrameSets.emplace_back(device, shadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, shadowPassBuffer);
+      }
    }
 
    const pk::Pipeline skyboxPipeline = CreateSkyboxPipeline(device, swapChain);
@@ -1002,6 +1067,15 @@ void Run(const Options& options) {
       const rtm::matrix4x4f view = camera.GetViewMatrix();
       frameConstants.viewProjection = pk::ToFloat4x4(rtm::matrix_mul(view, projection));
       rtm::vector_store3(camera.GetPosition(), frameConstants.cameraPosition.data());
+      rtm::vector_store3(camera.GetForward(), frameConstants.cameraForward.data());
+      const bool hasShadows = frameConstants.shadowLightIndex != s_NoShadowLight;
+      if (hasShadows) {
+         UpdateShadowCascades(frameConstants, camera.GetPosition(), camera.GetForward(), aspectRatio, nearDistance, scene.bounds, radius);
+         for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
+            const ShadowPassConstants shadowPassConstants = {.viewProjection = frameConstants.cascadeViewProjections[cascade]};
+            shadowPassBuffers[frame->inFlightIndex * s_CascadeCount + cascade].Write(std::as_bytes(std::span(&shadowPassConstants, 1)));
+         }
+      }
       frameConstantBuffers[frame->inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
 
       // "Over" blending is order dependent: each blended surface must be drawn after
@@ -1017,40 +1091,45 @@ void Run(const Options& options) {
 
       pk::CommandList& commandList = frame->commandList;
 
-      // The shadow pass. Nothing in the scene moves, so the shadow map could be rendered
-      // once. Rendering it every frame is what a scene with anything moving would need, and
-      // it shows the transitions a shadow map goes through each frame: from being sampled
-      // by the previous frame to being rendered into, and back.
+      // The shadow pass: each cascade's map is rendered into its own layer of the shadow map,
+      // in a depth-only pass of its own. The cascades follow the camera, so they must be
+      // rendered again whenever it moves; this renders them every frame, as a scene with
+      // anything moving would need. Every caster is drawn into every cascade. Culling the
+      // draws against each cascade's box first would save most of that work in a large scene.
       //
       // The first transition must name ShaderResource, not Undefined, after the first
-      // frame, even though the map is about to be cleared: it is what makes these depth
-      // writes wait for the previous frame's fragment shaders to finish reading the map.
-      if (frameConstants.shadowLightIndex != s_NoShadowLight) {
+      // frame, even though the maps are about to be cleared: it is what makes these depth
+      // writes wait for the previous frame's fragment shaders to finish reading them. The
+      // transitions cover every layer.
+      if (hasShadows) {
          commandList.TransitionTexture(shadowMap, isFirstFrame ? pk::TextureState::Undefined : pk::TextureState::ShaderResource, pk::TextureState::DepthAttachment);
-         commandList.BeginRendering({.depthTarget = &shadowMapTarget, .clearDepth = 0.0f});
-         const pk::Pipeline* boundShadowPipeline = nullptr;
-         std::optional<uint32_t> boundShadowMaterial;
-         for (const DrawItem& item : opaqueItems) {
-            const GpuMaterial& material = materials[item.material];
-            const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
-            const pk::Pipeline& pipeline = getShadowPipeline(material.isAlphaTested, culling);
-            if (&pipeline != boundShadowPipeline) {
-               commandList.BindPipeline(pipeline);
-               commandList.BindVertexBuffer(vertexBuffer);
-               commandList.BindIndexBuffer(indexBuffer, pk::IndexType::UInt32);
-               commandList.BindDescriptorSet(s_FrameSetIndex, shadowFrameSets[frame->inFlightIndex]);
-               boundShadowPipeline = &pipeline;
-               boundShadowMaterial.reset();
+         for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
+            commandList.BeginRendering({.depthTarget = &shadowMapTargets[cascade], .clearDepth = 0.0f});
+            const pk::DescriptorSet& shadowFrameSet = shadowFrameSets[frame->inFlightIndex * s_CascadeCount + cascade];
+            const pk::Pipeline* boundShadowPipeline = nullptr;
+            std::optional<uint32_t> boundShadowMaterial;
+            for (const DrawItem& item : opaqueItems) {
+               const GpuMaterial& material = materials[item.material];
+               const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
+               const pk::Pipeline& pipeline = getShadowPipeline(material.isAlphaTested, culling);
+               if (&pipeline != boundShadowPipeline) {
+                  commandList.BindPipeline(pipeline);
+                  commandList.BindVertexBuffer(vertexBuffer);
+                  commandList.BindIndexBuffer(indexBuffer, pk::IndexType::UInt32);
+                  commandList.BindDescriptorSet(s_FrameSetIndex, shadowFrameSet);
+                  boundShadowPipeline = &pipeline;
+                  boundShadowMaterial.reset();
+               }
+               // Only alpha-tested materials read their material set here.
+               if (material.isAlphaTested && boundShadowMaterial != item.material) {
+                  commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
+                  boundShadowMaterial = item.material;
+               }
+               commandList.PushConstants(item.constants);
+               commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
             }
-            // Only alpha-tested materials read their material set here.
-            if (material.isAlphaTested && boundShadowMaterial != item.material) {
-               commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
-               boundShadowMaterial = item.material;
-            }
-            commandList.PushConstants(item.constants);
-            commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+            commandList.EndRendering();
          }
-         commandList.EndRendering();
          commandList.TransitionTexture(shadowMap, pk::TextureState::DepthAttachment, pk::TextureState::ShaderResource);
       } else if (isFirstFrame) {
          // Without a shadow-casting light the map is never rendered, but the main pass still

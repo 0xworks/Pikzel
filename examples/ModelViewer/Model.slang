@@ -6,12 +6,13 @@
 // The register spaces must match the pipeline layouts in Main.cpp:
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
-//   space1  descriptor set  (b0, t0-t3, s0-s1)    per frame: camera, exposure, lights, environment, shadow map
+//   space1  descriptor set  (b0, t0-t3, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
 //   space2  descriptor set  (b0, t0-t4, s0)       per material: constants, textures, sampler
 //
-// The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders the shadow map with the
-// same push constants and material set, but its frame set holds only b0: it renders into
-// the shadow map, so it must not also have it bound for reading.
+// The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow cascade with
+// the same push constants and material set, but its frame set holds only b1, the cascade's
+// ShadowPassConstants: it renders into the shadow map, so it must not also have it bound
+// for reading.
 
 import Pbr;
 
@@ -20,6 +21,10 @@ static const uint MAX_LIGHTS = 16;
 
 // Must match s_NoShadowLight in Main.cpp.
 static const uint NO_SHADOW_LIGHT = 0xFFFFFFFF;
+
+// Must match s_CascadeCount in Main.cpp. Per-cascade values are packed in float4s, so at
+// most 4.
+static const uint CASCADE_COUNT = 4;
 
 struct DrawConstants {
    float4x4 model;
@@ -34,21 +39,29 @@ struct DrawConstants {
 
 struct FrameConstants {
    float4x4 viewProjection;
-   // Takes world space to the shadow-casting light's clip space, which the shadow map covers.
-   float4x4 shadowViewProjection;
+   // Take world space to each shadow cascade's clip space, which its shadow map covers.
+   float4x4 cascadeViewProjections[CASCADE_COUNT];
+   // Where each cascade ends, as a distance from the camera along cameraForward. A point
+   // uses the first cascade that ends beyond it.
+   float4 cascadeEnds;
+   // How far, in world units, a surface point is moved along its normal before it is looked
+   // up in each cascade: about one of that cascade's texels. See SampleShadow.
+   float4 cascadeNormalOffsets;
    // World space, for the direction from each surface point to the eye.
    float3 cameraPosition;
    // Scales scene radiance (candela per square metre) to display values, before tone
    // mapping. See Main.cpp for how it is derived from an exposure value.
    float exposure;
+   // The unit direction the camera looks in, for each point's distance into the view.
+   float3 cameraForward;
    uint lightCount;
    // The number of mip levels in the specular environment cube.
    uint specularMipCount;
    // The light that casts shadows, an index into lights, or NO_SHADOW_LIGHT.
    uint shadowLightIndex;
-   // How far, in world units, a surface point is moved along its normal before it is looked
-   // up in the shadow map: about one shadow map texel. See SampleShadow.
-   float shadowNormalOffset;
+   // Non-zero to tint each cascade a different colour (--show-cascades).
+   uint isCascadeViewEnabled;
+   uint padding;
    Light lights[MAX_LIGHTS];
 };
 
@@ -78,8 +91,9 @@ TextureCube g_IrradianceMap : register(t0, space1);
 TextureCube g_SpecularMap : register(t1, space1);
 Texture2D g_BrdfLookupTable : register(t2, space1);
 SamplerState g_EnvironmentSampler : register(s0, space1);
-// Depth from the shadow-casting light, with a comparison sampler (see SampleShadow).
-Texture2D g_ShadowMap : register(t3, space1);
+// Depth from the shadow-casting light, one layer per cascade, with a comparison sampler
+// (see SampleShadow).
+Texture2DArray g_ShadowMap : register(t3, space1);
 SamplerComparisonState g_ShadowSampler : register(s1, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
@@ -141,16 +155,36 @@ float3 SafeNormalize(float3 v) {
 //    sampler already does this for the 2x2 texels around each lookup, blended
 //    bilinearly; SampleShadow adds a 3x3 grid of such lookups, which softens edges over
 //    about four texels.
+//
+// The light's view is split into cascades (see Renderer/ShadowCascades.h): one shadow map
+// for each range of distance from the camera, the nearer ones covering less of the scene
+// with finer texels. Each point is looked up in the cascade for its distance.
+
+// The cascade a point is looked up in: the first that ends beyond the point's distance
+// into the view. Each cascade's map covers a sphere around its slice of the view, so the
+// point is always inside it.
+uint SelectCascade(float3 worldPosition) {
+   const float distance = dot(worldPosition - g_Frame.cameraPosition, g_Frame.cameraForward);
+   uint cascade = 0;
+   [unroll]
+   for (uint i = 0; i < CASCADE_COUNT - 1; ++i) {
+      if (distance > g_Frame.cascadeEnds[i]) {
+         cascade = i + 1;
+      }
+   }
+   return cascade;
+}
 
 // How much of the shadow-casting light reaches a point: 0 in shadow, 1 lit, and in between
 // at the softened edges. geometricNormal is the interpolated vertex normal, not the
 // normal-mapped one: the offset must follow the surface the shadow map recorded.
-float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directionToLight) {
+float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directionToLight, uint cascade) {
    // The offset grows as the surface turns away from the light, where acne is worst. A
-   // face pointing straight at the light needs little.
+   // face pointing straight at the light needs little. It is a texel or so of the
+   // cascade's own map, so further cascades, with bigger texels, move points further.
    const float nDotL = saturate(dot(geometricNormal, directionToLight));
-   const float offset = g_Frame.shadowNormalOffset * (1.0 - nDotL);
-   const float4 lightClip = mul(float4(worldPosition + geometricNormal * offset, 1.0), g_Frame.shadowViewProjection);
+   const float offset = g_Frame.cascadeNormalOffsets[cascade] * (1.0 - nDotL);
+   const float4 lightClip = mul(float4(worldPosition + geometricNormal * offset, 1.0), g_Frame.cascadeViewProjections[cascade]);
 
    // The light's projection is orthographic, so w is 1 and there is no divide. Clip space
    // has +y up and texture coordinates +v down.
@@ -158,15 +192,16 @@ float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directio
    const float depth = lightClip.z;
 
    // Outside the map, the sampler's border (depth 0, the far plane) leaves the point lit.
-   float width, height;
-   g_ShadowMap.GetDimensions(width, height);
+   // The third texture coordinate picks the cascade's layer; filtering stays within it.
+   float width, height, layerCount;
+   g_ShadowMap.GetDimensions(width, height, layerCount);
    const float2 texelSize = 1.0 / float2(width, height);
    float lit = 0.0;
    [unroll]
    for (int y = -1; y <= 1; ++y) {
       [unroll]
       for (int x = -1; x <= 1; ++x) {
-         lit += g_ShadowMap.SampleCmpLevelZero(g_ShadowSampler, uv + float2(x, y) * texelSize, depth);
+         lit += g_ShadowMap.SampleCmpLevelZero(g_ShadowSampler, float3(uv + float2(x, y) * texelSize, cascade), depth);
       }
    }
    return lit / 9.0;
@@ -251,6 +286,7 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    environment.brdfLookupTable = g_BrdfLookupTable;
    environment.linearSampler = g_EnvironmentSampler;
 
+   const uint cascade = SelectCascade(input.worldPosition);
    float3 radiance = ShadeEnvironment(surface, v, environment, occlusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
@@ -258,9 +294,15 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
       // Only a directional light casts shadows for now, so the direction to it is the same
       // everywhere. Points it does not reach anyway skip the shadow map lookups.
       if (i == g_Frame.shadowLightIndex && any(lightRadiance > 0.0)) {
-         lightRadiance *= SampleShadow(input.worldPosition, normalize(vertexNormal), -light.direction);
+         lightRadiance *= SampleShadow(input.worldPosition, normalize(vertexNormal), -light.direction, cascade);
       }
       radiance += lightRadiance;
+   }
+
+   // Red, green, blue and yellow, nearest cascade first.
+   if (g_Frame.isCascadeViewEnabled != 0 && g_Frame.shadowLightIndex != NO_SHADOW_LIGHT) {
+      const float3 tints[CASCADE_COUNT] = {float3(1.0, 0.3, 0.3), float3(0.3, 1.0, 0.3), float3(0.3, 0.3, 1.0), float3(1.0, 1.0, 0.3)};
+      radiance *= tints[cascade];
    }
 
    // glTF gives emission no physical unit, so it cannot be exposed like reflected light. It
@@ -279,8 +321,8 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 // Shadow pass
 // ------------------------------------------------------------------------------------
 //
-// Renders the shadow map: depth only, from the light. Opaque materials need only the vertex
-// shader, since the rasteriser produces depth by itself. Cut-out (alpha mask) materials
+// Renders one cascade of the shadow map: depth only, from the light. Opaque materials need
+// only the vertex shader, since the rasteriser produces depth by itself. Cut-out (alpha mask) materials
 // also need ShadowFragmentMain, so that their holes, such as the gaps between leaves, let
 // light through.
 
@@ -292,6 +334,15 @@ struct ShadowVertexInput {
    [[vk::location(2)]] float2 uv : TEXCOORD0;
 };
 
+struct ShadowPassConstants {
+   // Takes world space to the clip space of the cascade being rendered.
+   float4x4 viewProjection;
+};
+
+// Not b0, where the main pass has its FrameConstants: the shadow pass's frame set holds only
+// this. Its register differs so that the two never claim the same binding.
+ConstantBuffer<ShadowPassConstants> g_ShadowPass : register(b1, space1);
+
 struct ShadowVertexOutput {
    float4 position : SV_Position;
    float2 uv : TEXCOORD0;
@@ -302,7 +353,7 @@ ShadowVertexOutput ShadowVertexMain(ShadowVertexInput input) {
    const float4 worldPosition = mul(float4(input.position, 1.0), g_Draw.model);
 
    ShadowVertexOutput output;
-   output.position = mul(worldPosition, g_Frame.shadowViewProjection);
+   output.position = mul(worldPosition, g_ShadowPass.viewProjection);
    output.uv = input.uv;
    return output;
 }

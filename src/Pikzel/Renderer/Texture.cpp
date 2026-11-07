@@ -62,6 +62,12 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    if (settings.isCube && (HasFlag(settings.usage, TextureUsage::ColorAttachment) || HasFlag(settings.usage, TextureUsage::DepthAttachment))) {
       throw std::invalid_argument("Cube maps cannot be rendered into yet");
    }
+   if (settings.layerCount == 0) {
+      throw std::invalid_argument("TextureSettings::layerCount must be at least 1");
+   }
+   if (settings.isCube && settings.layerCount != 1) {
+      throw std::invalid_argument("Cube map arrays are not supported yet; a cube map's six faces are implied by isCube");
+   }
 
    const auto& nri = device.GetNri();
 
@@ -74,7 +80,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    desc.depth = 1;
    desc.mipNum = static_cast<nri::Dim_t>(settings.mipCount);
    // A cube map is a 2D texture with six array layers; only its views make it a cube.
-   desc.layerNum = settings.isCube ? 6 : 1;
+   desc.layerNum = static_cast<nri::Dim_t>(settings.isCube ? 6 : settings.layerCount);
    desc.sampleNum = 1;
    CheckNri(nri.CreateTexture(device.GetDevice(), desc, m_Texture), "CreateTexture");
 
@@ -93,9 +99,10 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       // and Vulkan views the depth aspect.
       //
       // mipNum and layerNum of REMAINING (zero) mean "all of them". The shader resource view
-      // covers every mip level; the attachment views only the first, as rendering writes one
-      // level at a time.
-      const auto shaderResourceType = settings.isCube ? nri::TextureView::TEXTURE_CUBE : nri::TextureView::TEXTURE;
+      // covers every mip level and layer; the attachment views one layer of the first mip
+      // level each, as rendering writes one level of one layer at a time.
+      const bool isArray = settings.layerCount > 1;
+      const auto shaderResourceType = settings.isCube ? nri::TextureView::TEXTURE_CUBE : (isArray ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE);
       if (HasFlag(settings.usage, TextureUsage::ShaderResource)) {
          const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = shaderResourceType, .format = desc.format};
          CheckNri(nri.CreateTextureView(viewDesc, m_ShaderResourceView), "CreateTextureView");
@@ -104,7 +111,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
       // header). A cube's storage view is a 2D array of its six faces: storage textures
       // are written by texel coordinates, which cube views do not have.
       if (HasFlag(settings.usage, TextureUsage::Storage)) {
-         const auto storageType = settings.isCube ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
+         const auto storageType = (settings.isCube || isArray) ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
          for (uint32_t mipLevel = 0; mipLevel < settings.mipCount; ++mipLevel) {
             const auto mip = static_cast<nri::Dim_t>(mipLevel);
             const nri::TextureViewDesc storageDesc = {.texture = m_Texture, .type = storageType, .format = desc.format, .mipOffset = mip, .mipNum = 1};
@@ -115,12 +122,13 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
             }
          }
       }
-      if (HasFlag(settings.usage, TextureUsage::ColorAttachment)) {
-         const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = nri::TextureView::COLOR_ATTACHMENT, .format = desc.format};
-         CheckNri(nri.CreateTextureView(viewDesc, m_AttachmentView), "CreateTextureView");
-      } else if (HasFlag(settings.usage, TextureUsage::DepthAttachment)) {
-         const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = nri::TextureView::DEPTH_STENCIL_ATTACHMENT, .format = desc.format};
-         CheckNri(nri.CreateTextureView(viewDesc, m_AttachmentView), "CreateTextureView");
+      const bool isColorAttachment = HasFlag(settings.usage, TextureUsage::ColorAttachment);
+      if (isColorAttachment || HasFlag(settings.usage, TextureUsage::DepthAttachment)) {
+         const auto attachmentType = isColorAttachment ? nri::TextureView::COLOR_ATTACHMENT : nri::TextureView::DEPTH_STENCIL_ATTACHMENT;
+         for (uint32_t layer = 0; layer < settings.layerCount; ++layer) {
+            const nri::TextureViewDesc viewDesc = {.texture = m_Texture, .type = attachmentType, .format = desc.format, .mipNum = 1, .layerOffset = static_cast<nri::Dim_t>(layer), .layerNum = 1};
+            CheckNri(nri.CreateTextureView(viewDesc, m_AttachmentViews.emplace_back()), "CreateTextureView");
+         }
       }
    } catch (...) {
       Release();
@@ -136,8 +144,8 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings, const 
    if (!HasFlag(settings.usage, TextureUsage::ShaderResource)) {
       throw std::invalid_argument("A texture created with initial data must have TextureUsage::ShaderResource");
    }
-   if (settings.isCube) {
-      throw std::invalid_argument("Cube maps cannot be created with initial data yet");
+   if (settings.isCube || settings.layerCount != 1) {
+      throw std::invalid_argument("Cube maps and texture arrays cannot be created with initial data yet");
    }
 
    // NRI takes one subresource description per mip level, each pointing at that level's
@@ -173,7 +181,7 @@ Texture::~Texture() {
 
 
 Texture::Texture(Texture&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_Texture(std::exchange(other.m_Texture, nullptr)), m_ShaderResourceView(std::exchange(other.m_ShaderResourceView, nullptr)), m_AttachmentView(std::exchange(other.m_AttachmentView, nullptr)), m_MipShaderResourceViews(std::exchange(other.m_MipShaderResourceViews, {})), m_StorageViews(std::exchange(other.m_StorageViews, {})), m_Memory(std::exchange(other.m_Memory, {})), m_Settings(std::exchange(other.m_Settings, {})) {}
+: m_Device(std::exchange(other.m_Device, nullptr)), m_Texture(std::exchange(other.m_Texture, nullptr)), m_ShaderResourceView(std::exchange(other.m_ShaderResourceView, nullptr)), m_AttachmentViews(std::exchange(other.m_AttachmentViews, {})), m_MipShaderResourceViews(std::exchange(other.m_MipShaderResourceViews, {})), m_StorageViews(std::exchange(other.m_StorageViews, {})), m_Memory(std::exchange(other.m_Memory, {})), m_Settings(std::exchange(other.m_Settings, {})) {}
 
 
 Texture& Texture::operator=(Texture&& other) noexcept {
@@ -182,7 +190,7 @@ Texture& Texture::operator=(Texture&& other) noexcept {
       m_Device = std::exchange(other.m_Device, nullptr);
       m_Texture = std::exchange(other.m_Texture, nullptr);
       m_ShaderResourceView = std::exchange(other.m_ShaderResourceView, nullptr);
-      m_AttachmentView = std::exchange(other.m_AttachmentView, nullptr);
+      m_AttachmentViews = std::exchange(other.m_AttachmentViews, {});
       m_MipShaderResourceViews = std::exchange(other.m_MipShaderResourceViews, {});
       m_StorageViews = std::exchange(other.m_StorageViews, {});
       m_Memory = std::exchange(other.m_Memory, {});
@@ -217,14 +225,20 @@ uint32_t Texture::GetMipCount() const {
 }
 
 
+uint32_t Texture::GetLayerCount() const {
+   return m_Settings.layerCount;
+}
+
+
 bool Texture::IsCube() const {
    return m_Settings.isCube;
 }
 
 
-RenderTarget Texture::GetRenderTarget() const {
-   assert(m_AttachmentView && "Only textures with ColorAttachment or DepthAttachment usage can be rendered into");
-   return RenderTarget(*m_AttachmentView, m_Settings.width, m_Settings.height);
+RenderTarget Texture::GetRenderTarget(const uint32_t layer) const {
+   assert(!m_AttachmentViews.empty() && "Only textures with ColorAttachment or DepthAttachment usage can be rendered into");
+   assert(layer < m_AttachmentViews.size() && "The texture has no such layer");
+   return RenderTarget(*m_AttachmentViews[layer], m_Settings.width, m_Settings.height);
 }
 
 
@@ -258,7 +272,9 @@ void Texture::Release() {
    }
    const auto& nri = m_Device->GetNri();
    nri.DestroyDescriptor(m_ShaderResourceView);
-   nri.DestroyDescriptor(m_AttachmentView);
+   for (nri::Descriptor* view : m_AttachmentViews) {
+      nri.DestroyDescriptor(view);
+   }
    for (nri::Descriptor* view : m_MipShaderResourceViews) {
       nri.DestroyDescriptor(view);
    }
@@ -270,7 +286,7 @@ void Texture::Release() {
       nri.FreeMemory(memory);
    }
    m_ShaderResourceView = nullptr;
-   m_AttachmentView = nullptr;
+   m_AttachmentViews.clear();
    m_MipShaderResourceViews.clear();
    m_StorageViews.clear();
    m_Texture = nullptr;
