@@ -159,26 +159,58 @@ float3 SafeNormalize(float3 v) {
 // The light's view is split into cascades (see Renderer/ShadowCascades.h): one shadow map
 // for each range of distance from the camera, the nearer ones covering less of the scene
 // with finer texels. Each point is looked up in the cascade for its distance.
+//
+// Where one cascade hands over to the next, the texel size jumps several times over, and
+// with it the softness and stair-stepping of any shadow edge crossing the boundary. The
+// boundary also moves with the camera, so the jump slides across the scene. To hide it,
+// the last part of each cascade's range is a band in which the point is looked up in both
+// that cascade and the next, and the results fade from one to the other. Only points in
+// a band pay for the second lookup.
 
-// The cascade a point is looked up in: the first that ends beyond the point's distance
-// into the view. Each cascade's map covers a sphere around its slice of the view, so the
-// point is always inside it.
-uint SelectCascade(float3 worldPosition) {
+// The fraction of each cascade's range, at its far end, over which it fades into the next.
+static const float CASCADE_BLEND_FRACTION = 0.1;
+
+// Which cascade a point is looked up in, and how far it has faded into the next one.
+struct CascadeChoice {
+   // The first cascade that ends beyond the point's distance into the view.
+   uint cascade;
+   // How much of the next cascade to use: 0 outside the blend band, rising to 1 at the
+   // cascade's end. Always 0 in the last cascade, which has nothing to fade into.
+   float blend;
+};
+
+CascadeChoice SelectCascade(float3 worldPosition) {
    const float distance = dot(worldPosition - g_Frame.cameraPosition, g_Frame.cameraForward);
-   uint cascade = 0;
+   CascadeChoice choice;
+   choice.cascade = 0;
    [unroll]
    for (uint i = 0; i < CASCADE_COUNT - 1; ++i) {
       if (distance > g_Frame.cascadeEnds[i]) {
-         cascade = i + 1;
+         choice.cascade = i + 1;
       }
    }
-   return cascade;
+
+   choice.blend = 0.0;
+   if (choice.cascade < CASCADE_COUNT - 1) {
+      const float cascadeStart = choice.cascade > 0 ? g_Frame.cascadeEnds[choice.cascade - 1] : 0.0;
+      const float cascadeEnd = g_Frame.cascadeEnds[choice.cascade];
+      const float bandStart = cascadeEnd - CASCADE_BLEND_FRACTION * (cascadeEnd - cascadeStart);
+      choice.blend = saturate((distance - bandStart) / (cascadeEnd - bandStart));
+   }
+   return choice;
 }
 
-// How much of the shadow-casting light reaches a point: 0 in shadow, 1 lit, and in between
-// at the softened edges. geometricNormal is the interpolated vertex normal, not the
-// normal-mapped one: the offset must follow the surface the shadow map recorded.
-float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directionToLight, uint cascade) {
+// Looks a point up in one cascade. Returns false, leaving lit at 1, if the point (with the
+// filter's footprint around it) falls outside the cascade's map. That never happens for
+// the cascade SelectCascade chose, whose map covers a sphere around the cascade's slice of
+// the view. It can for the next cascade, whose sphere surrounds its own slice and need not
+// reach back into the blend band near the corners of the view.
+//
+// geometricNormal is the interpolated vertex normal, not the normal-mapped one: the offset
+// must follow the surface the shadow map recorded.
+bool SampleShadowCascade(float3 worldPosition, float3 geometricNormal, float3 directionToLight, uint cascade, out float lit) {
+   lit = 1.0;
+
    // The offset grows as the surface turns away from the light, where acne is worst. A
    // face pointing straight at the light needs little. It is a texel or so of the
    // cascade's own map, so further cascades, with bigger texels, move points further.
@@ -191,20 +223,40 @@ float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directio
    const float2 uv = float2(lightClip.x * 0.5 + 0.5, lightClip.y * -0.5 + 0.5);
    const float depth = lightClip.z;
 
-   // Outside the map, the sampler's border (depth 0, the far plane) leaves the point lit.
-   // The third texture coordinate picks the cascade's layer; filtering stays within it.
+   // The 3x3 grid of bilinear lookups reads up to two texels either side of the point.
    float width, height, layerCount;
    g_ShadowMap.GetDimensions(width, height, layerCount);
    const float2 texelSize = 1.0 / float2(width, height);
-   float lit = 0.0;
+   const float2 margin = 2.0 * texelSize;
+   if (any(uv < margin) || any(uv > 1.0 - margin) || depth < 0.0 || depth > 1.0) {
+      return false;
+   }
+
+   // The third texture coordinate picks the cascade's layer; filtering stays within it.
+   float sum = 0.0;
    [unroll]
    for (int y = -1; y <= 1; ++y) {
       [unroll]
       for (int x = -1; x <= 1; ++x) {
-         lit += g_ShadowMap.SampleCmpLevelZero(g_ShadowSampler, float3(uv + float2(x, y) * texelSize, cascade), depth);
+         sum += g_ShadowMap.SampleCmpLevelZero(g_ShadowSampler, float3(uv + float2(x, y) * texelSize, cascade), depth);
       }
    }
-   return lit / 9.0;
+   lit = sum / 9.0;
+   return true;
+}
+
+// How much of the shadow-casting light reaches a point: 0 in shadow, 1 lit, and in between
+// at softened edges and in the bands where one cascade fades into the next.
+float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directionToLight, CascadeChoice choice) {
+   float lit;
+   SampleShadowCascade(worldPosition, geometricNormal, directionToLight, choice.cascade, lit);
+   if (choice.blend > 0.0) {
+      float nextLit;
+      if (SampleShadowCascade(worldPosition, geometricNormal, directionToLight, choice.cascade + 1, nextLit)) {
+         lit = lerp(lit, nextLit, choice.blend);
+      }
+   }
+   return lit;
 }
 
 [shader("vertex")]
@@ -286,7 +338,7 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    environment.brdfLookupTable = g_BrdfLookupTable;
    environment.linearSampler = g_EnvironmentSampler;
 
-   const uint cascade = SelectCascade(input.worldPosition);
+   const CascadeChoice cascade = SelectCascade(input.worldPosition);
    float3 radiance = ShadeEnvironment(surface, v, environment, occlusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
@@ -299,10 +351,11 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
       radiance += lightRadiance;
    }
 
-   // Red, green, blue and yellow, nearest cascade first.
+   // Red, green, blue and yellow, nearest cascade first, fading where the cascades blend.
    if (g_Frame.isCascadeViewEnabled != 0 && g_Frame.shadowLightIndex != NO_SHADOW_LIGHT) {
       const float3 tints[CASCADE_COUNT] = {float3(1.0, 0.3, 0.3), float3(0.3, 1.0, 0.3), float3(0.3, 0.3, 1.0), float3(1.0, 1.0, 0.3)};
-      radiance *= tints[cascade];
+      const uint next = min(cascade.cascade + 1, CASCADE_COUNT - 1);
+      radiance *= lerp(tints[cascade.cascade], tints[next], cascade.blend);
    }
 
    // glTF gives emission no physical unit, so it cannot be exposed like reflected light. It
