@@ -3,7 +3,11 @@
 #include <rtm/matrix3x3f.h>
 #include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
+#include <rtm/scalarf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
+
+#include <array>
 
 namespace Pikzel {
 
@@ -27,6 +31,30 @@ rtm::vector4f AnyPerpendicular(const rtm::vector4f v) {
       other = rtm::vector_set(0.0f, 1.0f, 0.0f);
    }
    return rtm::vector_normalize3(rtm::vector_cross3(v, other));
+}
+
+
+// value / divisor on each axis, or fallback's value on axes where divisor is too close to
+// zero to divide by.
+rtm::vector4f DivideOrKeep(const rtm::vector4f value, const rtm::vector4f divisor, const rtm::vector4f fallback) {
+   const std::array<float, 3> values = {rtm::vector_get_x(value), rtm::vector_get_y(value), rtm::vector_get_z(value)};
+   const std::array<float, 3> divisors = {rtm::vector_get_x(divisor), rtm::vector_get_y(divisor), rtm::vector_get_z(divisor)};
+   const std::array<float, 3> fallbacks = {rtm::vector_get_x(fallback), rtm::vector_get_y(fallback), rtm::vector_get_z(fallback)};
+   std::array<float, 3> result{};
+   for (size_t axis = 0; axis < 3; ++axis) {
+      result[axis] = rtm::scalar_abs(divisors[axis]) > s_MinAxisLength ? values[axis] / divisors[axis] : fallbacks[axis];
+   }
+   return rtm::vector_set(result[0], result[1], result[2], 0.0f);
+}
+
+
+bool HasNegativeComponent(const rtm::vector4f scale) {
+   return rtm::vector_any_less_than3(scale, rtm::vector_zero());
+}
+
+
+bool HasCollapsedAxis(const rtm::vector4f scale) {
+   return rtm::vector_any_less_equal3(rtm::vector_abs(scale), rtm::vector_set(s_MinAxisLength));
 }
 
 }
@@ -95,6 +123,58 @@ Transform TransformFromMatrix(const rtm::matrix3x4f& matrix) {
       .Rotation = rtm::quat_normalize(rtm::quat_from_matrix(rtm::matrix_set(rotationX, rotationY, rotationZ))),
       .Scale = rtm::vector_set(scaleX, scaleY, scaleZ, 0.0f),
    };
+}
+
+
+Transform CombineTransforms(const Transform& local, const Transform& parent) {
+   // RTM orders products as local_to_world = vqv_mul(local_to_parent, parent_to_world), the
+   // same order as row-vector matrices.
+   const rtm::vqvf world = rtm::vqv_mul(rtm::vqv_set(local.Rotation, local.Translation, local.Scale), rtm::vqv_set(parent.Rotation, parent.Translation, parent.Scale));
+   return Transform{.Translation = world.translation, .Rotation = world.rotation, .Scale = world.scale};
+}
+
+
+// Undoing each line of CombineTransforms in turn:
+//
+//    scale:       world = local * parent, so local = world / parent
+//    translation: world = parentRotation(local * parentScale) + parentTranslation, so
+//                 local = inverseParentRotation(world - parentTranslation) / parentScale
+//    rotation:    world = local then parent, so local = world then inverse parent
+//
+// The rotation line is only how vqv_mul combines when neither scale is negative. Otherwise it
+// combines through matrices (see CombineTransforms), so the rotation is recovered the same
+// way: from the matrix world * parent^-1, with the local scale divided back out of its axes.
+Transform RelativeTransform(const Transform& world, const Transform& parent, const Transform& fallback) {
+   const rtm::quatf inverseParentRotation = rtm::quat_conjugate(parent.Rotation);
+
+   Transform local;
+   local.Scale = DivideOrKeep(world.Scale, parent.Scale, fallback.Scale);
+   const rtm::vector4f offset = rtm::quat_mul_vector3(rtm::vector_sub(world.Translation, parent.Translation), inverseParentRotation);
+   local.Translation = DivideOrKeep(offset, parent.Scale, fallback.Translation);
+
+   if (!HasNegativeComponent(local.Scale) && !HasNegativeComponent(parent.Scale)) {
+      local.Rotation = rtm::quat_normalize(rtm::quat_mul(world.Rotation, inverseParentRotation));
+   } else if (HasCollapsedAxis(parent.Scale)) {
+      // The matrix route needs the parent's inverse, which a collapsed axis does not have.
+      local.Rotation = fallback.Rotation;
+   } else {
+      const rtm::matrix3x4f localMatrix = rtm::matrix_mul(MatrixFromTransform(world), rtm::matrix_inverse(MatrixFromTransform(parent)));
+      const std::array<rtm::vector4f, 3> axes = {localMatrix.x_axis, localMatrix.y_axis, localMatrix.z_axis};
+      const std::array<float, 3> scale = {rtm::vector_get_x(local.Scale), rtm::vector_get_y(local.Scale), rtm::vector_get_z(local.Scale)};
+      std::array<rtm::vector4f, 3> unscaled = axes;
+      for (size_t axis = 0; axis < 3; ++axis) {
+         if (rtm::scalar_abs(scale[axis]) > s_MinAxisLength) {
+            unscaled[axis] = rtm::vector_mul(axes[axis], 1.0f / scale[axis]);
+         }
+      }
+      local.Rotation = TransformFromMatrix(rtm::matrix_set(unscaled[0], unscaled[1], unscaled[2], rtm::vector_zero())).Rotation;
+   }
+   return local;
+}
+
+
+rtm::matrix3x4f MatrixFromTransform(const Transform& transform) {
+   return rtm::matrix_from_vqv(transform.Rotation, transform.Translation, transform.Scale);
 }
 
 }

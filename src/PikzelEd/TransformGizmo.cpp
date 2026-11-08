@@ -17,11 +17,6 @@ namespace Pikzel {
 
 namespace {
 
-// A parent whose world matrix has a determinant this close to zero has collapsed at least one
-// axis to nothing (a zero scale), and cannot be inverted: there is no local transform that
-// would put the child where the gizmo moved it.
-constexpr float s_MinParentDeterminant = 1e-12f;
-
 // Scales closer to zero than this are left alone when separating rotation from scale.
 constexpr float s_MinScale = 1e-6f;
 
@@ -70,22 +65,23 @@ ImGuizmo::OPERATION ToImGuizmo(const TransformGizmo::Operation operation) {
 }
 
 
-// Writes the part of transform that operation changes, taken from local: the entity's new
-// local matrix (relative to its parent).
-void ApplyToTransform(const TransformGizmo::Operation operation, const rtm::matrix3x4f& local, Transform& transform) {
-   const std::array<rtm::vector4f, 3> axes = {local.x_axis, local.y_axis, local.z_axis};
+// Writes the part of transform that operation changes, taken from matrix, which is transform's
+// matrix as ImGuizmo changed it. Both are in the same space (the world, here).
+void ApplyToTransform(const TransformGizmo::Operation operation, const rtm::matrix3x4f& matrix, Transform& transform) {
+   const std::array<rtm::vector4f, 3> axes = {matrix.x_axis, matrix.y_axis, matrix.z_axis};
    const std::array<float, 3> oldScale = {rtm::vector_get_x(transform.Scale), rtm::vector_get_y(transform.Scale), rtm::vector_get_z(transform.Scale)};
 
    switch (operation) {
       case TransformGizmo::Operation::Translate:
-         transform.Translation = rtm::vector_set(rtm::vector_get_x(local.w_axis), rtm::vector_get_y(local.w_axis), rtm::vector_get_z(local.w_axis), 0.0f);
+         transform.Translation = rtm::vector_set(rtm::vector_get_x(matrix.w_axis), rtm::vector_get_y(matrix.w_axis), rtm::vector_get_z(matrix.w_axis), 0.0f);
          break;
 
       case TransformGizmo::Operation::Rotate: {
          // Each axis is its scale times the rotated unit axis. Dividing by the scale the entity
          // already has, sign included, leaves just the rotation, so a mirrored entity keeps its
          // mirror on the axis it had it on. TransformFromMatrix then takes the rotation from
-         // what is left, correcting any shear from a non-uniformly scaled parent.
+         // what is left, which is already a rotation up to rounding: the matrix ImGuizmo was
+         // given had perpendicular axes, and turning it keeps them perpendicular.
          std::array<rtm::vector4f, 3> unscaled = axes;
          for (size_t axis = 0; axis < 3; ++axis) {
             if (rtm::scalar_abs(oldScale[axis]) > s_MinScale) {
@@ -153,14 +149,12 @@ void TransformGizmo::BeginFrame() {
 
 bool TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
    const Entity parent = scene.GetParent(entity);
-   const rtm::matrix3x4f parentWorld = parent.IsNull() ? rtm::matrix_identity() : scene.ComputeWorldMatrix(parent);
-   if (rtm::scalar_abs(rtm::scalar_cast(rtm::matrix_determinant(parentWorld))) < s_MinParentDeterminant) {
-      return false;
-   }
+   const Transform parentWorld = parent.IsNull() ? Transform{} : scene.ComputeWorldTransform(parent);
+   Transform world = scene.ComputeWorldTransform(entity);
 
    const FloatMatrix viewFloats = ToFloats(view);
    const FloatMatrix projectionFloats = ToFloats(projection);
-   FloatMatrix world = ToFloats(scene.ComputeWorldMatrix(entity));
+   FloatMatrix worldFloats = ToFloats(MatrixFromTransform(world));
 
    std::array<float, 3> snap{};
    switch (m_Operation) {
@@ -182,14 +176,29 @@ bool TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x
    ImGuizmo::SetDrawlist();
    ImGuizmo::SetRect(position.x, position.y, size.x, size.y);
    ImGuizmo::Enable(isEnabled);
-   const bool isChanged = ImGuizmo::Manipulate(viewFloats.data(), projectionFloats.data(), ToImGuizmo(m_Operation), mode, world.data(), nullptr, m_IsSnapping ? snap.data() : nullptr);
+   const bool isChanged = ImGuizmo::Manipulate(viewFloats.data(), projectionFloats.data(), ToImGuizmo(m_Operation), mode, worldFloats.data(), nullptr, m_IsSnapping ? snap.data() : nullptr);
    if (!isChanged) {
       return false;
    }
 
-   // Back into the parent's space: world = local * parentWorld, so local = world * parentWorld^-1.
-   const rtm::matrix3x4f local = rtm::matrix_mul(ToAffineMatrix(world), rtm::matrix_inverse(parentWorld));
-   ApplyToTransform(m_Operation, local, scene.Get<Transform>(entity));
+   // The change is applied to the world transform, which is then expressed relative to the
+   // parent. Only the part the operation changes is copied into the entity's Transform: the
+   // others come back from RelativeTransform equal up to rounding, and writing them would
+   // nudge them a little on every frame of a drag.
+   ApplyToTransform(m_Operation, ToAffineMatrix(worldFloats), world);
+   Transform& local = scene.Get<Transform>(entity);
+   const Transform newLocal = RelativeTransform(world, parentWorld, local);
+   switch (m_Operation) {
+      case Operation::Translate:
+         local.Translation = newLocal.Translation;
+         break;
+      case Operation::Rotate:
+         local.Rotation = newLocal.Rotation;
+         break;
+      case Operation::Scale:
+         local.Scale = newLocal.Scale;
+         break;
+   }
    return true;
 }
 

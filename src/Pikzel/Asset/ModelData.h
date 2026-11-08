@@ -193,8 +193,14 @@ struct ModelData {
 
 // Returns each node's world transform (the transform from its local space to the model's
 // space), indexed like ModelData::nodes. A node's world transform is its local transform
-// followed by its parent's world transform. Nodes not reachable from rootNodes get the
-// identity.
+// followed by its parent's world transform, combined part by part as the scene does (see
+// CombineTransforms in Scene/Components/Transform.h). Nodes not reachable from rootNodes get
+// the identity.
+//
+// glTF defines a node's world transform as the product of matrices, so a model authored with a
+// rotated node under a non-uniformly scaled one, which is sheared in glTF, is shown here
+// without the shear. Such models are rare, and the engine's hierarchy never shears (see
+// CombineTransforms for why).
 std::vector<rtm::matrix3x4f> ComputeWorldTransforms(const ModelData& model);
 
 }

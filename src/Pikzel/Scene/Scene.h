@@ -186,7 +186,9 @@ public:
 
    // Makes child the last child of parent, or a root if parent is null. The child keeps its
    // Transform, which is now relative to the new parent, so it moves in the world if the old
-   // and new parents differ in placement. Moving it into its own subtree is a programmer
+   // and new parents differ in placement. To keep its place in the world instead, set its
+   // Transform to RelativeTransform(ComputeWorldTransform(child), the new parent's world
+   // transform, ...) as well. Moving it into its own subtree is a programmer
    // error, as that would make the hierarchy a cycle.
    void SetParent(Entity child, Entity parent);
 
@@ -214,11 +216,17 @@ public:
    // WorldTransform.
    void UpdateWorldTransforms();
 
-   // The entity's local-to-world matrix, computed now from the Transforms of it and its
-   // ancestors. Unlike WorldTransform, it reflects changes made since the last
+   // The entity's world transform, computed now from the Transforms of it and its ancestors
+   // (see CombineTransforms). Unlike WorldTransform, it reflects changes made since the last
    // UpdateWorldTransforms, which is what code that edits transforms part way through a frame
-   // (an editor gizmo, say) needs. It walks up the hierarchy, so it costs one matrix product
-   // per ancestor: for single entities, not for updating a whole scene.
+   // (an editor gizmo, say) needs. It walks up the hierarchy, so it costs one combination per
+   // ancestor: for single entities, not for updating a whole scene.
+   //
+   // Returned as a Transform rather than a matrix so that it can be edited in world space and
+   // turned back into a local Transform exactly, with RelativeTransform.
+   Transform ComputeWorldTransform(Entity entity) const;
+
+   // As ComputeWorldTransform, as a matrix: the same as WorldTransform after an update.
    rtm::matrix3x4f ComputeWorldMatrix(Entity entity) const;
 
 private:

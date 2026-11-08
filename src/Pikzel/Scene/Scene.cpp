@@ -145,44 +145,50 @@ bool Scene::IsAncestorOf(const Entity ancestor, const Entity entity) const {
 void Scene::UpdateWorldTransforms() {
    // Depth-first from each root, so that an entity is always visited after its parent and
    // its parent's world transform is ready. Each stack entry carries the parent's world
-   // transform with it, so nothing needs to be looked up twice.
+   // transform with it, so nothing needs to be looked up twice. The world transform is
+   // carried as a Transform, combined part by part (see CombineTransforms), and turned into
+   // a matrix only to be stored.
    //
    // Every root's subtree is independent of every other's, which is what a job system will
    // be able to use: one task per subtree, or per group of small subtrees.
-   std::vector<std::pair<Entity, rtm::matrix3x4f>> stack;
+   std::vector<std::pair<Entity, Transform>> stack;
    for (const auto [entity, hierarchy] : m_Registry.view<const Hierarchy>().each()) {
       if (hierarchy.Parent.IsNull()) {
-         stack.emplace_back(FromEntt(entity), rtm::matrix_identity());
+         stack.emplace_back(FromEntt(entity), m_Registry.get<const Transform>(entity));
       }
    }
 
    while (!stack.empty()) {
-      const auto [entity, parentWorld] = stack.back();
+      const auto [entity, world] = stack.back();
       stack.pop_back();
+      m_Registry.get<WorldTransform>(ToEntt(entity)).Matrix = MatrixFromTransform(world);
 
-      // Row vectors: the local transform applies first, then the parent's (see
-      // Renderer/ShaderTypes.h).
-      const Transform& transform = m_Registry.get<const Transform>(ToEntt(entity));
-      const rtm::vqvf local = {transform.Rotation, transform.Translation, transform.Scale};
-      const rtm::matrix3x4f world = rtm::matrix_mul(rtm::matrix_from_vqv(local), parentWorld);
-      m_Registry.get<WorldTransform>(ToEntt(entity)).Matrix = world;
-
-      ForEachChild(entity, [&stack, &world](const Entity child) {
-         stack.emplace_back(child, world);
+      ForEachChild(entity, [this, &stack, &world](const Entity child) {
+         stack.emplace_back(child, CombineTransforms(m_Registry.get<const Transform>(ToEntt(child)), world));
       });
    }
 }
 
 
-rtm::matrix3x4f Scene::ComputeWorldMatrix(const Entity entity) const {
-   // Row vectors: each ancestor's transform is applied after its child's, so walking up the
-   // hierarchy multiplies on the right.
-   rtm::matrix3x4f world = rtm::matrix_identity();
+Transform Scene::ComputeWorldTransform(const Entity entity) const {
+   // Combining part by part is not associative when scales are non-uniform: each step applies
+   // the parent's world scale to the child's own axes. To agree with UpdateWorldTransforms, the
+   // world transform is built the same way, from the root down, so the chain of ancestors is
+   // gathered first.
+   std::vector<Entity> chain;
    for (Entity current = entity; !current.IsNull(); current = GetParent(current)) {
-      const Transform& transform = Get<Transform>(current);
-      world = rtm::matrix_mul(world, rtm::matrix_from_vqv(transform.Rotation, transform.Translation, transform.Scale));
+      chain.push_back(current);
+   }
+   Transform world = Get<Transform>(chain.back());
+   for (auto it = chain.rbegin() + 1; it != chain.rend(); ++it) {
+      world = CombineTransforms(Get<Transform>(*it), world);
    }
    return world;
+}
+
+
+rtm::matrix3x4f Scene::ComputeWorldMatrix(const Entity entity) const {
+   return MatrixFromTransform(ComputeWorldTransform(entity));
 }
 
 

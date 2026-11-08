@@ -11,6 +11,7 @@
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
+#include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
@@ -340,6 +341,9 @@ void Editor::DrawMenuBar() {
    const ImGuiInputFlags repeatFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
    bool isUndoRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, repeatFlags);
    bool isRedoRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, repeatFlags) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, repeatFlags);
+   // Delete works wherever the focus is, the viewport included. A text field being typed in
+   // owns the Delete key while it is active, so deleting characters never deletes the entity.
+   bool isDeleteRequested = ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteGlobal);
 
    if (ImGui::BeginMenu("File")) {
       if (ImGui::MenuItem("New")) {
@@ -388,6 +392,13 @@ void Editor::DrawMenuBar() {
       if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_History.CanRedo())) {
          isRedoRequested = true;
       }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Create Entity")) {
+         CreateEntity(m_Context, {});
+      }
+      if (ImGui::MenuItem("Delete", "Del", false, m_Scene.IsValid(m_Context.selection))) {
+         isDeleteRequested = true;
+      }
       ImGui::EndMenu();
    }
 
@@ -395,6 +406,8 @@ void Editor::DrawMenuBar() {
       Undo();
    } else if (isRedoRequested) {
       Redo();
+   } else if (isDeleteRequested && m_Scene.IsValid(m_Context.selection) && !IsEditUnderWay()) {
+      DeleteEntity(m_Context, m_Context.selection);
    }
 
    if (ImGui::BeginMenu("View")) {

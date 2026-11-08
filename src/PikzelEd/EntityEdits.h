@@ -1,0 +1,46 @@
+#pragma once
+
+#include "Pikzel/Scene/Entity.h"
+
+// Edits to the scene's set of entities and their hierarchy, made by the user from the editor's
+// menus and panels, each recorded as one undo step (see UndoHistory.h).
+//
+// Edits to an entity's components are made in place by widgets and recorded by
+// EntityEditRecorder. These are different: each is a single action, finished as soon as it is
+// made, so it can capture the state before, make the change, capture the state after and
+// record the step in one go.
+//
+// None of these may be called while the scene is being iterated (inside Scene::Each or
+// Scene::ForEachChild), since they create, destroy or move entities. Panels that draw from
+// inside such a loop note what was asked for and call these afterwards.
+namespace Pikzel {
+
+class Scene;
+struct EditorContext;
+
+// Creates an entity named "Entity", as the last child of parent or as a root if parent is
+// null, selects it and records the step.
+Entity CreateEntity(EditorContext& context, Entity parent);
+
+// Destroys entity and all of its descendants, as one step. The selection is cleared if it was
+// any of them.
+void DeleteEntity(EditorContext& context, Entity entity);
+
+// Whether entity can be moved under newParent (null meaning "make it a root"): not under
+// itself or one of its own descendants, which would make the hierarchy a cycle, and not where
+// it already is.
+bool CanReparent(const Scene& scene, Entity entity, Entity newParent);
+
+// Moves entity, with its descendants, to be the last child of newParent, or a root if
+// newParent is null, and records the step. CanReparent must be true.
+//
+// The entity keeps its place in the world, as it does in most editors: its Transform is
+// recomputed relative to the new parent. Scene::SetParent on its own keeps the Transform
+// instead, which would make the entity jump when the parents' placements differ. The new
+// Transform is exact, whatever the new parent's scale, because the hierarchy never shears (see
+// CombineTransforms). The one exception is a new parent with a zero scale on some axis, which
+// flattens everything under it on that axis: the translation and scale on that axis are left
+// as they were (see RelativeTransform).
+void ReparentEntity(EditorContext& context, Entity entity, Entity newParent);
+
+}

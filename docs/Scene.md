@@ -112,19 +112,42 @@ Roots are not linked to each other. They are found by querying for entities whos
 
 The links must agree on both sides: if A's `NextSibling` is B, B's `PrevSibling` must be A. To make that a property of the code rather than of every caller's care, only `Scene` changes them. Non-const `Get<Hierarchy>`, `TryGet<Hierarchy>` and `Each<Hierarchy>` are compile errors (as they are for `Id`); callers read `const Hierarchy` and change the structure through `CreateEntity(name, parent)`, `SetParent` and `DestroyEntity`.
 
-`SetParent` keeps the entity's local `Transform`, so the entity moves in the world when it changes to a differently placed parent. Keeping the world position instead (as editors usually do when dragging in a hierarchy panel) needs the world transforms to be up to date and an inverse of the new parent's; it can be built on top when the editor needs it. Moving an entity into its own subtree would create a cycle, and is caught by an assertion.
+`SetParent` keeps the entity's local `Transform`, so the entity moves in the world when it changes to a differently placed parent. Keeping the world position instead, as the editor does when an entity is dragged in the hierarchy panel, is `RelativeTransform(world, newParentWorld, ...)` on top (see below). Moving an entity into its own subtree would create a cycle, and is caught by an assertion.
 
 `DestroyEntity` destroys the whole subtree. It first unlinks the entity from its siblings and parent, then collects the subtree with an explicit stack (so deep hierarchies cannot overflow the call stack) and destroys it. Links inside the subtree need no repair, because nothing in it survives.
 
 ### World transforms
 
-`UpdateWorldTransforms` recomputes every `WorldTransform` in one pass: depth-first from each root, with each stack entry carrying its parent's world matrix, so an entity is always processed after its parent. With RTM's row vectors, `world = local * parentWorld`.
+`UpdateWorldTransforms` recomputes every `WorldTransform` in one pass: depth-first from each root, with each stack entry carrying its parent's world transform, so an entity is always processed after its parent.
+
+**Combining transforms without shear.** The obvious way to combine a child's transform with its parent's is to multiply their matrices, `world = local * parentWorld` with row vectors. It goes wrong when the parent has non-uniform scale and the child is rotated relative to it. The parent stretches everything below it along its own axes, which are not the child's, so the child's axes stop being perpendicular: a cube becomes a slanted box. That *shear* is a problem beyond looking odd. A `Transform` can only scale along its own axes, so no `Transform` has the sheared matrix. Nothing that works in world space (a gizmo, physics handing back a pose, keeping an entity in place as it is reparented) can then express its result as a local `Transform` without approximating, and approximations drift each time they are applied.
+
+So `CombineTransforms` (in `Components/Transform.h`) combines the parts separately instead:
+
+```
+rotation    = local rotation, then parent rotation
+scale       = local scale * parent scale, axis by axis
+translation = parent rotation applied to (local translation * parent scale), plus parent translation
+```
+
+This is RTM's `vqv_mul`, used directly. Without non-uniform scale, or when the child is not rotated relative to it, it is the same as multiplying matrices. Otherwise the difference is where the parent's scale goes: it still spreads the children out (it scales their positions, along the parent's axes) and still sizes them, but along each child's own axes, so it never skews them. The world transform is always a `Transform` (perpendicular axes, as a matrix), and any world-space edit can be turned back into a local one exactly.
+
+`RelativeTransform` is the inverse: the local `Transform` that, combined with a given parent, produces a given world transform. It undoes each line above in turn (divide the scale, un-rotate and divide the offset, un-rotate the rotation), with no matrix inverse involved. On an axis where the parent's scale is zero every child position lands in the same place, so the translation and scale on that axis cannot be recovered, and are taken from a fallback, normally the entity's current `Transform`.
+
+Mirrors (negative scale) need care. With rotations and scales combined separately, a mirror on the parent would be applied along the child's axis rather than the parent's, which flips a mirrored copy the wrong way. `vqv_mul` therefore combines through a matrix whenever a scale is negative, then strips the scale off again. When the parent's scale has the same size on every axis, as a mirrored copy's normally does, that is exactly the matrix product. `RelativeTransform` recovers the rotation the same way in that case.
+
+The trade-offs, and why this was chosen:
+
+- **It is not the matrix product.** Unreal Engine combines transforms this way (`FTransform`); Unity and Godot multiply matrices and let the world transform shear. glTF defines a model by the matrix product, so a model with a rotated node under a non-uniformly scaled one appears here without the shear it has in viewers that multiply matrices. Such models are rare, and `ComputeWorldTransforms` for imported models uses the same rule, so a model looks the same before and after it is instantiated.
+- **It is not associative.** Applying the parent's world scale along the child's axes means `(a * b) * c` and `a * (b * c)` can differ, so world transforms must be built from the root down. `UpdateWorldTransforms` and `ComputeWorldTransform` both do.
+- **Storing shear instead** (a full affine matrix per entity) would let the editor keep sheared results, at the cost of a transform that animation, physics, the inspector and scene files could no longer treat as translation, rotation and scale.
+- **Forbidding non-uniform scale on parents**, or ignoring parent scale altogether, avoids shear by taking away something authors expect to be able to do.
 
 World transforms are not updated when a `Transform` changes. Recomputing everything in one place, once per frame, keeps changing a transform free and avoids dirty-flag bookkeeping, at the cost of touching entities that did not move. The work is also naturally parallel: separate roots' subtrees are independent, so the job system can split the pass by subtree. If static scenes make the full pass expensive, dirty flags or sorting entities so that parents precede children in storage (which turns the pass into a linear sweep) are the next steps, to be taken when profiling calls for them.
 
-`ComputeWorldMatrix(entity)` computes one entity's world matrix on demand, by multiplying the `Transform`s up its chain of ancestors. It does not depend on the last update, which is what code that changes transforms part way through a frame needs, such as the editor's gizmo. It costs one matrix product per ancestor, so it is for single entities, not a substitute for the pass.
+`ComputeWorldTransform(entity)` computes one entity's world transform on demand, by combining the `Transform`s of its chain of ancestors from the root down, and `ComputeWorldMatrix(entity)` gives it as a matrix. They do not depend on the last update, which is what code that changes transforms part way through a frame needs, such as the editor's gizmo. They cost one combination per ancestor, so they are for single entities, not a substitute for the pass.
 
-`TransformFromMatrix` goes the other way, splitting an affine matrix into translation, rotation and scale. Not every matrix has an exact `Transform`: see [Editor.md](Editor.md#the-transform-gizmo) for how it handles shear, mirroring and collapsed axes.
+`TransformFromMatrix` splits an affine matrix into translation, rotation and scale. The hierarchy never produces a matrix without an exact `Transform`, but imported or hand-made matrices can have shear: the function then keeps the X axis's direction, makes Y perpendicular to it (Gram-Schmidt), and takes Z from both, which gives the nearest rotation that keeps the X axis exact. Mirroring matrices get a negative X scale, and collapsed axes a scale of zero.
 
 ## Instantiating models
 

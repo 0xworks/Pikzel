@@ -13,6 +13,14 @@ namespace Pikzel {
 // model), the panel reveals the selected entity: it opens the entity's ancestors and scrolls
 // the tree so the entity can be seen. A selection made by clicking in the panel is already in
 // view, so it is left alone, and the panel does not jump while it is being used.
+//
+// The tree also edits the hierarchy (see EntityEdits.h):
+//  - right-clicking an entity offers to create a child of it or delete it, and right-clicking
+//    empty space offers to create a root entity;
+//  - dragging an entity onto another makes it that entity's last child, and dragging it onto
+//    empty space makes it a root.
+// Siblings cannot be reordered by dragging, because the scene keeps no sibling order of its
+// own yet: an entity moved to a new parent always becomes its last child.
 class HierarchyPanel final : public Panel {
 public:
    HierarchyPanel();
@@ -21,7 +29,29 @@ protected:
    void OnImGui(EditorContext& context) override;
 
 private:
+   // An edit asked for while the tree was being drawn. The tree is drawn from inside
+   // Scene::ForEachChild, which must not see the hierarchy change, so the edit is made once
+   // the tree is finished.
+   struct PendingEdit {
+      enum class Kind {
+         None,
+         Create,
+         Delete,
+         Reparent,
+      };
+      Kind kind = Kind::None;
+      // The entity to delete or move. Unused for Create.
+      Entity entity;
+      // The parent to create under or move to. Null for a root.
+      Entity parent;
+   };
+
    void DrawEntity(EditorContext& context, Entity entity);
+   void DrawEntityContextMenu(Entity entity);
+   void DrawEntityDragAndDrop(const EditorContext& context, Entity entity);
+   void ApplyPendingEdit(EditorContext& context);
+
+   PendingEdit m_PendingEdit;
 
    // The selection as of the end of the last frame the panel was drawn, to notice when
    // something else changes it. Checked when the panel is next drawn, so a selection made
