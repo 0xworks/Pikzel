@@ -1,0 +1,60 @@
+# PikzelEd, the Pikzel editor.
+#
+# The editor is a program built on the engine, like a game would be. The engine library does
+# not depend on it, or on Dear ImGui. Editor sources live under src/PikzelEd and are included
+# by their path from src, e.g. "PikzelEd/UI/Theme.h", like the engine's.
+
+add_executable(PikzelEd)
+
+target_sources(
+   PikzelEd
+   PRIVATE
+      Main.cpp
+      Editor.h
+      Editor.cpp
+      EditorCamera.h
+      EditorCamera.cpp
+
+      ImGui/ImGuiLayer.h
+      ImGui/ImGuiLayer.cpp
+      ImGui/ImGuiRenderer.h
+      ImGui/ImGuiRenderer.cpp
+
+      Panels/ConsolePanel.h
+      Panels/ConsolePanel.cpp
+      Panels/HierarchyPanel.h
+      Panels/HierarchyPanel.cpp
+      Panels/PropertiesPanel.h
+      Panels/PropertiesPanel.cpp
+      Panels/Panel.h
+      Panels/Panel.cpp
+      Panels/ViewportPanel.h
+      Panels/ViewportPanel.cpp
+
+      UI/LogicalPixels.h
+      UI/Scoped.h
+      UI/Theme.h
+      UI/Theme.cpp
+      UI/Widgets.h
+      UI/Widgets.cpp
+)
+
+pikzel_add_shader(PikzelEd ImGui/ImGui.slang ENTRY_POINTS VertexMain FragmentMain)
+
+# The fonts and their licences (see Resources/Fonts/README.md) go in a Fonts folder next to
+# the executable, where Theme::LoadFonts looks for them.
+add_custom_command(
+   TARGET PikzelEd POST_BUILD
+   COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts" "$<TARGET_FILE_DIR:PikzelEd>/Fonts"
+   VERBATIM
+)
+
+target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
+
+# The engine keeps GLFW private. ImGui's GLFW platform backend, compiled into the imgui
+# target, links it there; the editor only passes it the window's handle
+# (Window::GetGlfwWindow()).
+target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui)
+
+pikzel_set_compile_options(PikzelEd)
+set_target_properties(PikzelEd PROPERTIES FOLDER "Editor")

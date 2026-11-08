@@ -41,6 +41,8 @@ Window::Window(const WindowSettings& settings) {
 
    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
    glfwWindowHint(GLFW_RESIZABLE, settings.isResizable ? GLFW_TRUE : GLFW_FALSE);
+   glfwWindowHint(GLFW_MAXIMIZED, settings.isMaximized ? GLFW_TRUE : GLFW_FALSE);
+   glfwWindowHint(GLFW_SCALE_TO_MONITOR, settings.isScaledToMonitor ? GLFW_TRUE : GLFW_FALSE);
 
    m_Window = glfwCreateWindow(static_cast<int>(settings.width), static_cast<int>(settings.height), settings.title.c_str(), nullptr, nullptr);
    if (!m_Window) {
@@ -58,7 +60,8 @@ Window::Window(const WindowSettings& settings) {
    });
 
    ++s_WindowCount;
-   PKZL_CORE_LOG_DEBUG("Created window '{}' ({}x{})", settings.title, settings.width, settings.height);
+   const FramebufferSize size = GetFramebufferSize();
+   PKZL_CORE_LOG_DEBUG("Created window '{}' ({}x{} pixels, content scale {})", settings.title, size.width, size.height, GetContentScale());
 }
 
 
@@ -90,6 +93,14 @@ FramebufferSize Window::GetFramebufferSize() const {
    int height = 0;
    glfwGetFramebufferSize(m_Window, &width, &height);
    return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+}
+
+
+float Window::GetContentScale() const {
+   float xScale = 1.0f;
+   float yScale = 1.0f;
+   glfwGetWindowContentScale(m_Window, &xScale, &yScale);
+   return xScale;
 }
 
 
@@ -141,6 +152,11 @@ CursorPosition Window::GetCursorPosition() const {
 
 double Window::ConsumeScrollDelta() {
    return std::exchange(m_ScrollDelta, 0.0);
+}
+
+
+GLFWwindow* Window::GetGlfwWindow() const {
+   return m_Window;
 }
 
 }

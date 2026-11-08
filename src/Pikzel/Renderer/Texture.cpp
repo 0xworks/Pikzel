@@ -140,38 +140,47 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
 Texture::Texture(GraphicsDevice& device, const TextureSettings& settings, const std::span<const std::byte> data)
 : Texture(device, settings) {
    // From here on the object is fully constructed (the delegated constructor finished), so
-   // if anything throws, the destructor releases the texture.
-   if (!HasFlag(settings.usage, TextureUsage::ShaderResource)) {
-      throw std::invalid_argument("A texture created with initial data must have TextureUsage::ShaderResource");
+   // if anything throws, the destructor releases the texture. A brand new texture is not in
+   // use by the GPU, so uploading straight away is safe.
+   Upload(data);
+}
+
+
+void Texture::Upload(const std::span<const std::byte> data) {
+   if (!HasFlag(m_Settings.usage, TextureUsage::ShaderResource)) {
+      throw std::invalid_argument("Uploading to a texture requires TextureUsage::ShaderResource");
    }
-   if (settings.isCube || settings.isArray) {
-      throw std::invalid_argument("Cube maps and texture arrays cannot be created with initial data yet");
+   if (m_Settings.isCube || m_Settings.isArray) {
+      throw std::invalid_argument("Cube maps and texture arrays cannot be uploaded to yet");
    }
 
    // NRI takes one subresource description per mip level, each pointing at that level's
    // texels. It copies the rows into a staging buffer with whatever row alignment the
    // graphics API requires, so the source rows can be tightly packed.
-   const auto* formatProps = nri::nriGetFormatProps(ToNri(settings.format));
+   const auto* formatProps = nri::nriGetFormatProps(ToNri(m_Settings.format));
    std::vector<nri::TextureSubresourceUploadDesc> subresources;
-   subresources.reserve(settings.mipCount);
+   subresources.reserve(m_Settings.mipCount);
    std::size_t offset = 0;
-   for (uint32_t mipLevel = 0; mipLevel < settings.mipCount; ++mipLevel) {
-      const uint32_t rowPitch = GetMipDimension(settings.width, mipLevel) * formatProps->stride;
-      const uint32_t slicePitch = rowPitch * GetMipDimension(settings.height, mipLevel);
+   for (uint32_t mipLevel = 0; mipLevel < m_Settings.mipCount; ++mipLevel) {
+      const uint32_t rowPitch = GetMipDimension(m_Settings.width, mipLevel) * formatProps->stride;
+      const uint32_t slicePitch = rowPitch * GetMipDimension(m_Settings.height, mipLevel);
       if (offset + slicePitch <= data.size()) {
          subresources.push_back({.slices = data.data() + offset, .sliceNum = 1, .rowPitch = rowPitch, .slicePitch = slicePitch});
       }
       offset += slicePitch;
    }
    if (data.size() != offset) {
-      throw std::invalid_argument(std::format("Texture data is {} bytes, but a {}x{} {} texture with {} mip level(s) needs {}", data.size(), settings.width, settings.height, formatProps->name, settings.mipCount, offset));
+      throw std::invalid_argument(std::format("Texture data is {} bytes, but a {}x{} {} texture with {} mip level(s) needs {}", data.size(), m_Settings.width, m_Settings.height, formatProps->name, m_Settings.mipCount, offset));
    }
 
+   // NRI's upload starts with a barrier from "undefined", which neither waits for earlier
+   // work nor keeps the old contents. That is why Upload is only safe while the GPU is not
+   // using the texture: see the header.
    nri::TextureUploadDesc uploadDesc = {};
    uploadDesc.subresources = subresources.data();
    uploadDesc.texture = m_Texture;
    uploadDesc.after = {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER};
-   CheckNri(device.GetNri().UploadData(device.GetGraphicsQueue(), &uploadDesc, 1, nullptr, 0), "UploadData");
+   CheckNri(m_Device->GetNri().UploadData(m_Device->GetGraphicsQueue(), &uploadDesc, 1, nullptr, 0), "UploadData");
 }
 
 

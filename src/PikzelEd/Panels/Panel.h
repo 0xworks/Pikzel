@@ -1,0 +1,62 @@
+#pragma once
+
+#include "Pikzel/Scene/Entity.h"
+
+#include <imgui.h>
+
+#include <string>
+
+namespace Pikzel {
+
+class Scene;
+
+// What the editor's panels share: the scene being edited and the current selection.
+//
+// Panels never talk to each other directly. The hierarchy sets the selection and the
+// properties panel shows it, without either knowing the other exists, so a panel can be added,
+// removed or studied on its own.
+struct EditorContext {
+   Scene& scene;
+   // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
+   // the one selected.
+   Entity selection;
+};
+
+// What the panels show in place of the name of an entity with no name.
+inline constexpr const char* UnnamedEntityLabel = "<unnamed entity>";
+
+// A dockable editor window.
+//
+// Each panel is an ImGui window that it draws every frame, with a name (its title, and the
+// key ImGui saves its docked position under) and an open/closed state that the View menu
+// toggles. Draw() does the parts every panel shares, and calls OnImGui for the contents.
+class Panel {
+public:
+   // isPadded false removes the space between the window's edges and its contents, for
+   // panels that fill themselves edge to edge, such as a viewport.
+   explicit Panel(std::string name, ImGuiWindowFlags windowFlags = ImGuiWindowFlags_None, bool isPadded = true);
+   virtual ~Panel() = default;
+
+   Panel(const Panel&) = delete;
+   Panel& operator=(const Panel&) = delete;
+
+   // Draws the panel's window, if it is open.
+   void Draw(EditorContext& context);
+
+   const std::string& GetName() const;
+   bool IsOpen() const;
+   void SetOpen(bool isOpen);
+
+protected:
+   // Draws the window's contents. Called between ImGui::Begin and ImGui::End, only while the
+   // window is visible.
+   virtual void OnImGui(EditorContext& context) = 0;
+
+private:
+   std::string m_Name;
+   ImGuiWindowFlags m_WindowFlags = ImGuiWindowFlags_None;
+   bool m_IsPadded = true;
+   bool m_IsOpen = true;
+};
+
+}

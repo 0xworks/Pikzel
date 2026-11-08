@@ -1,0 +1,115 @@
+#pragma once
+
+#include <imgui.h>
+
+#include <array>
+#include <span>
+#include <string>
+#include <string_view>
+
+// The editor's standard controls for viewing and editing values.
+//
+// Panels build their property editors from these functions rather than from ImGui's widgets
+// directly, so every property in the editor is laid out, labelled and behaves the same way:
+// a label column on the left, the value filling the column on the right, the same drag speeds
+// and reset behaviour, the same axis colors. Styling lives in the Theme; these functions
+// decide layout and behaviour.
+//
+// They are free functions in ImGui's own immediate-mode style: call one each frame to show a
+// value, and it reports whether the user changed it. Values are edited in place, through a
+// reference.
+//
+// Property rows only make sense inside a PropertyTable, which sets up the two columns:
+//
+//    if (const PropertyTable table("Transform"); table) {
+//       Widgets::Vec3("Translation", translation);
+//       Widgets::Float("Intensity", intensity, {.speed = 10.0f, .min = 0.0f});
+//    }
+namespace Pikzel {
+
+// What happened to a property this frame.
+//
+// isChanged is all most code needs, and the result converts to it. The other two describe a
+// whole edit, which may span many frames (dragging a value, typing into a field): isStarted is
+// set on the frame it began, isFinished on the frame the user let go or confirmed. An undo
+// system records one step per edit rather than one per frame from these.
+struct EditResult {
+   bool isChanged = false;
+   bool isStarted = false;
+   bool isFinished = false;
+
+   explicit operator bool() const {
+      return isChanged;
+   }
+
+   EditResult& operator|=(const EditResult& other) {
+      isChanged |= other.isChanged;
+      isStarted |= other.isStarted;
+      isFinished |= other.isFinished;
+      return *this;
+   }
+};
+
+// A two-column table for property rows. Contents are only drawn when it converts to true,
+// which it does unless the table is clipped away entirely.
+class PropertyTable {
+public:
+   explicit PropertyTable(const char* id);
+   ~PropertyTable();
+
+   PropertyTable(const PropertyTable&) = delete;
+   PropertyTable& operator=(const PropertyTable&) = delete;
+
+   explicit operator bool() const {
+      return m_IsOpen;
+   }
+
+private:
+   bool m_IsOpen = false;
+};
+
+namespace Widgets {
+
+struct FloatSettings {
+   // Change per pixel dragged.
+   float speed = 0.01f;
+   float min = 0.0f;
+   float max = 0.0f; // min == max means no limits
+   const char* format = "%.3f";
+};
+
+// A heading whose text can be edited in place, such as an entity's name. Drawn on its own
+// line, outside any PropertyTable, in the heading font size and with a pencil icon in front
+// to show that it can be edited. When the text is empty, placeholder is shown greyed out.
+EditResult EditableHeading(const char* id, std::string& text, const char* placeholder);
+
+// A section of related properties, such as one component, that can be collapsed. Returns
+// whether it is open.
+bool Section(const char* label, bool isOpenByDefault = true);
+
+// A read-only row.
+void Text(const char* label, std::string_view value);
+
+EditResult Float(const char* label, float& value, const FloatSettings& settings = {});
+
+// An angle stored in radians and shown in degrees, which people find easier to read.
+EditResult Angle(const char* label, float& radians, float minDegrees = 0.0f, float maxDegrees = 0.0f);
+
+// Three values with colored X, Y and Z labels. Clicking a label resets that component to
+// resetValue.
+EditResult Vec3(const char* label, std::array<float, 3>& value, float resetValue = 0.0f, const FloatSettings& settings = {});
+
+EditResult Checkbox(const char* label, bool& value);
+
+EditResult InputText(const char* label, std::string& value);
+
+// A choice from a list, such as an enum's values. index is the chosen item.
+EditResult Combo(const char* label, int& index, std::span<const char* const> items);
+
+// A color picker for a linear RGB color, such as a light's. Colors are picked and shown in
+// sRGB, as in every other program, and converted to linear in and out.
+EditResult LinearColor(const char* label, std::array<float, 3>& value);
+
+}
+
+}

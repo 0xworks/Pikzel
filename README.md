@@ -66,6 +66,7 @@ The project is built around the following technologies.
 | Box3D | Physics simulation |
 | GLFW | Windowing and input |
 | Dear ImGui | Editor interface |
+| Noto Sans, Cascadia Mono | Editor fonts |
 | .NET / C# | Managed scripting |
 | miniaudio | Audio backend |
 | fastgltf | glTF asset importing |
@@ -97,7 +98,7 @@ Planned subsystems include:
 
 ### Editor
 
-The editor provides development and authoring tools built using Dear ImGui.
+The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport, an entity hierarchy and a properties panel (see [docs/Editor.md](docs/Editor.md)).
 
 Planned functionality includes:
 

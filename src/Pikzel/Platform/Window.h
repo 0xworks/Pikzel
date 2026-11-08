@@ -10,9 +10,22 @@ namespace Pikzel {
 
 struct WindowSettings {
    std::string title = "Pikzel";
+   // The size of the drawable area, at 100% display scale. See isScaledToMonitor.
    uint32_t width = 1280;
    uint32_t height = 720;
    bool isResizable = true;
+   // Open maximized. width and height are then the size the window returns to when it is
+   // restored.
+   bool isMaximized = false;
+
+   // Scale the window with the display's scale setting (Windows' "Scale" in display
+   // settings, for example 150%), so it looks the same size on any display. The window is
+   // also resized when it moves to a monitor with a different scale.
+   //
+   // On Windows and X11, window sizes are in pixels; this multiplies them by the content
+   // scale. On macOS and Wayland window sizes are already in scaled units, and this has no
+   // effect.
+   bool isScaledToMonitor = true;
 };
 
 // Operating-system handles that identify a window to a graphics API.
@@ -88,6 +101,15 @@ public:
 
    bool IsMinimized() const;
 
+   // The ratio between the display's current scale setting and its default: 1 at 100%,
+   // 1.5 at 150%, and so on. It changes when the window moves to a monitor with a different
+   // scale, or the user changes the setting. Interfaces use it to size text and controls so
+   // that they look the same physical size on any display.
+   //
+   // The horizontal and vertical scales are the same on every platform GLFW supports in
+   // practice, so a single value is returned.
+   float GetContentScale() const;
+
    NativeWindowHandle GetNativeHandle() const;
 
    // Mouse input, as of the last PollEvents() or WaitEvents().
@@ -102,6 +124,11 @@ public:
    // "notches" (positive away from the user), and resets the count. GLFW only reports
    // scrolling as events, so the window accumulates them until they are read.
    double ConsumeScrollDelta();
+
+   // Platform internal: the underlying GLFW window, for code that is itself built on GLFW,
+   // such as the editor's Dear ImGui platform backend. Everything else should use the
+   // functions above, so that the engine is not tied to GLFW beyond this class.
+   GLFWwindow* GetGlfwWindow() const;
 
 private:
    GLFWwindow* m_Window = nullptr;
