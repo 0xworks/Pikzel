@@ -231,8 +231,8 @@ The project is currently at the foundation and architecture stage.
 Planned development milestones:
 - [x] Core infrastructure and platform layer
 - [x] Rendering foundation
-- [ ] Scene management and ECS integration
-- [ ] Editor foundation
+- [x] Scene management and ECS integration
+- [x] Editor foundation
 - [ ] Asset pipeline
 - [ ] Physics integration
 - [ ] Animation and IK
