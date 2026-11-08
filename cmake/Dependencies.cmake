@@ -176,6 +176,23 @@ add_library(mikktspace STATIC "${mikktspace_SOURCE_DIR}/mikktspace.c")
 add_library(mikktspace::mikktspace ALIAS mikktspace)
 target_include_directories(mikktspace SYSTEM PUBLIC "${mikktspace_SOURCE_DIR}")
 
+# EnTT: entity component system storage.
+#
+# EnTT stores each component type in its own sparse set (see docs/EcsStorage.md for why
+# this was chosen over an archetype ECS). It is header-only; its CMake project defines the
+# EnTT::EnTT interface target and builds nothing unless its own tests are requested.
+# SYSTEM matters here: at C++23 EnTT's headers trigger deprecation warnings (its
+# user-defined literals use the older `operator"" _hs` spelling), and marking the include
+# directory as a system one silences those without hiding warnings in engine code.
+FetchContent_Declare(
+   entt
+   GIT_REPOSITORY https://github.com/skypjack/entt.git
+   GIT_TAG v4.0.0
+   GIT_SHALLOW TRUE
+   SYSTEM
+)
+FetchContent_MakeAvailable(entt)
+
 # Catch2: unit testing. Only needed when the tests are built.
 if(PKZL_BUILD_TESTS)
    FetchContent_Declare(

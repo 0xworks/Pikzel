@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/Image.h"
+#include "Pikzel/Asset/LightType.h"
 
 #include <rtm/types.h>
 
@@ -126,15 +127,6 @@ struct MaterialData {
    // Double-sided surfaces are drawn from both sides (without back-face culling), with
    // their normals flipped on the back.
    bool isDoubleSided = false;
-};
-
-enum class LightType : uint8_t {
-   // Infinitely far away, like the sun: every point receives light from the same direction.
-   Directional,
-   // Emits equally in all directions from a point.
-   Point,
-   // A point light limited to a cone.
-   Spot,
 };
 
 // A punctual light: one that emits from a single point or direction, with no area (glTF's

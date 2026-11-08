@@ -16,6 +16,7 @@ target_sources(
       Asset/GltfImporter.cpp
       Asset/Image.h
       Asset/Image.cpp
+      Asset/LightType.h
       Asset/ModelData.h
       Asset/ModelData.cpp
 
@@ -59,6 +60,17 @@ target_sources(
       Renderer/SwapChain.cpp
       Renderer/Texture.h
       Renderer/Texture.cpp
+
+      Scene/Components/Identity.h
+      Scene/Components/Light.h
+      Scene/Components/MeshInstance.h
+      Scene/Components/Transform.h
+      Scene/Entity.h
+      Scene/Entity.cpp
+      Scene/ModelInstantiation.h
+      Scene/ModelInstantiation.cpp
+      Scene/Scene.h
+      Scene/Scene.cpp
 )
 
 # Engine headers are included by their path from src, e.g. "Pikzel/Core/Log.h".
@@ -66,6 +78,8 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 
 # spdlog is PUBLIC because the logging macros in Log.h expand to spdlog calls.
 # RTM is PUBLIC because it is the engine's math library, used directly in public headers.
+# EnTT is PUBLIC because Scene's component functions are templates that call into it; no
+# engine interface exposes EnTT types (see Scene/Scene.h).
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
 # fastgltf, stb_image and MikkTSpace are details of the asset importers, which produce
@@ -75,6 +89,7 @@ target_link_libraries(
    PUBLIC
       spdlog::spdlog
       rtm::rtm
+      EnTT::EnTT
    PRIVATE
       NRI
       glfw

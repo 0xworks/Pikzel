@@ -1,0 +1,392 @@
+#include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/ModelInstantiation.h"
+#include "Pikzel/Scene/Scene.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <rtm/matrix3x4f.h>
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <format>
+#include <numbers>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace pk = Pikzel;
+
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr float s_Tolerance = 1e-5f;
+
+// A component used only by these tests.
+struct Health {
+   int Value = 100;
+};
+
+// A tag component: no data, used only to select entities.
+struct Selected {};
+
+std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity parent) {
+   std::vector<pk::Entity> children;
+   scene.ForEachChild(parent, [&children](const pk::Entity child) {
+      children.push_back(child);
+   });
+   return children;
+}
+
+void CheckTranslation(const rtm::matrix3x4f& matrix, const float x, const float y, const float z) {
+   CHECK_THAT(rtm::vector_get_x(matrix.w_axis), WithinAbs(x, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(matrix.w_axis), WithinAbs(y, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(matrix.w_axis), WithinAbs(z, s_Tolerance));
+}
+
+void CheckMatricesEqual(const rtm::matrix3x4f& a, const rtm::matrix3x4f& b) {
+   const rtm::vector4f aAxes[] = {a.x_axis, a.y_axis, a.z_axis, a.w_axis};
+   const rtm::vector4f bAxes[] = {b.x_axis, b.y_axis, b.z_axis, b.w_axis};
+   for (int axis = 0; axis < 4; ++axis) {
+      CHECK_THAT(rtm::vector_get_x(aAxes[axis]), WithinAbs(rtm::vector_get_x(bAxes[axis]), s_Tolerance));
+      CHECK_THAT(rtm::vector_get_y(aAxes[axis]), WithinAbs(rtm::vector_get_y(bAxes[axis]), s_Tolerance));
+      CHECK_THAT(rtm::vector_get_z(aAxes[axis]), WithinAbs(rtm::vector_get_z(bAxes[axis]), s_Tolerance));
+   }
+}
+
+}
+
+
+TEST_CASE("Entity handles", "[Scene]") {
+   pk::Scene scene;
+
+   SECTION("a default handle is null and never valid") {
+      const pk::Entity entity;
+      CHECK(entity.IsNull());
+      CHECK_FALSE(scene.IsValid(entity));
+      CHECK(std::format("{}", entity) == "Entity(null)");
+   }
+
+   SECTION("created entities have the core components") {
+      const pk::Entity entity = scene.CreateEntity();
+      REQUIRE(scene.IsValid(entity));
+      CHECK_FALSE(entity.IsNull());
+      CHECK(scene.GetEntityCount() == 1);
+      CHECK(scene.Get<const pk::Id>(entity).Value != 0);
+      CHECK(scene.Has<pk::Transform>(entity));
+      CHECK(scene.Has<pk::WorldTransform>(entity));
+      CHECK(scene.Get<const pk::Hierarchy>(entity).Parent.IsNull());
+      CHECK_FALSE(scene.Has<pk::Name>(entity));
+   }
+
+   SECTION("names are optional") {
+      const pk::Entity named = scene.CreateEntity("Crate");
+      CHECK(scene.Get<pk::Name>(named).Value == "Crate");
+      scene.Remove<pk::Name>(named);
+      CHECK_FALSE(scene.Has<pk::Name>(named));
+
+      const pk::Entity unnamed = scene.CreateEntity();
+      scene.Add<pk::Name>(unnamed, "Later");
+      CHECK(scene.Get<pk::Name>(unnamed).Value == "Later");
+   }
+
+   SECTION("a destroyed entity's handle stays invalid when its slot is reused") {
+      const pk::Entity first = scene.CreateEntity();
+      scene.DestroyEntity(first);
+      CHECK_FALSE(scene.IsValid(first));
+      CHECK(scene.GetEntityCount() == 0);
+
+      const pk::Entity second = scene.CreateEntity();
+      CHECK(scene.IsValid(second));
+      CHECK_FALSE(scene.IsValid(first));
+      CHECK(second != first);
+      CHECK(second.GetIndex() == first.GetIndex());
+      CHECK(second.GetVersion() != first.GetVersion());
+   }
+
+   SECTION("handles hash by identity") {
+      std::unordered_set<pk::Entity> set;
+      const pk::Entity a = scene.CreateEntity();
+      const pk::Entity b = scene.CreateEntity();
+      set.insert(a);
+      set.insert(b);
+      set.insert(a);
+      CHECK(set.size() == 2);
+   }
+}
+
+
+TEST_CASE("Entity Ids", "[Scene]") {
+   pk::Scene scene;
+
+   SECTION("every entity gets a distinct Id that finds it") {
+      std::unordered_set<pk::Id> ids;
+      std::vector<pk::Entity> entities;
+      for (int i = 0; i < 100; ++i) {
+         entities.push_back(scene.CreateEntity());
+         ids.insert(scene.Get<const pk::Id>(entities.back()));
+      }
+      CHECK(ids.size() == 100);
+      CHECK_FALSE(ids.contains(pk::Id{}));
+      for (const pk::Entity entity : entities) {
+         CHECK(scene.FindEntity(scene.Get<const pk::Id>(entity)) == entity);
+      }
+   }
+
+   SECTION("a destroyed entity's Id no longer finds anything") {
+      const pk::Entity parent = scene.CreateEntity();
+      const pk::Entity child = scene.CreateEntity(parent);
+      const pk::Id parentId = scene.Get<const pk::Id>(parent);
+      const pk::Id childId = scene.Get<const pk::Id>(child);
+      scene.DestroyEntity(parent);
+      CHECK(scene.FindEntity(parentId).IsNull());
+      CHECK(scene.FindEntity(childId).IsNull());
+      CHECK(scene.GetEntityCount() == 0);
+   }
+
+   SECTION("entities can be recreated with a saved Id") {
+      const pk::Id saved = {0x1234'5678'9abc'def0};
+      const pk::Entity parent = scene.CreateEntity();
+      const pk::Entity entity = scene.CreateEntityWithId(saved, parent);
+      CHECK(scene.Get<const pk::Id>(entity) == saved);
+      CHECK(scene.FindEntity(saved) == entity);
+      CHECK(scene.GetParent(entity) == parent);
+      CHECK(std::format("{}", saved) == "123456789abcdef0");
+   }
+
+   SECTION("an explicit seed makes Ids reproducible") {
+      pk::Scene first(42);
+      pk::Scene second(42);
+      for (int i = 0; i < 10; ++i) {
+         CHECK(first.Get<const pk::Id>(first.CreateEntity()) == second.Get<const pk::Id>(second.CreateEntity()));
+      }
+   }
+
+   SECTION("unknown Ids find nothing") {
+      CHECK(scene.FindEntity(pk::Id{}).IsNull());
+      CHECK(scene.FindEntity(pk::Id{12345}).IsNull());
+   }
+}
+
+
+TEST_CASE("Components", "[Scene]") {
+   pk::Scene scene;
+   const pk::Entity entity = scene.CreateEntity();
+
+   SECTION("add, get, try-get and remove") {
+      CHECK_FALSE(scene.Has<Health>(entity));
+      CHECK(scene.TryGet<Health>(entity) == nullptr);
+
+      scene.Add<Health>(entity, 50).Value += 1;
+      REQUIRE(scene.Has<Health>(entity));
+      CHECK(scene.Get<Health>(entity).Value == 51);
+      REQUIRE(scene.TryGet<Health>(entity) != nullptr);
+
+      scene.Remove<Health>(entity);
+      CHECK_FALSE(scene.Has<Health>(entity));
+   }
+
+   SECTION("tag components") {
+      scene.Add<Selected>(entity);
+      CHECK(scene.Has<Selected>(entity));
+      scene.Remove<Selected>(entity);
+      CHECK_FALSE(scene.Has<Selected>(entity));
+   }
+
+   SECTION("Each visits exactly the entities with every listed component") {
+      const pk::Entity other = scene.CreateEntity();
+      const pk::Entity selected = scene.CreateEntity();
+      scene.Add<Health>(entity);
+      scene.Add<Health>(selected, 10);
+      scene.Add<Selected>(selected);
+
+      int healthCount = 0;
+      scene.Each<Health>([&](pk::Entity, Health& health) {
+         health.Value -= 5;
+         ++healthCount;
+      });
+      CHECK(healthCount == 2);
+      CHECK(scene.Get<Health>(entity).Value == 95);
+
+      std::vector<pk::Entity> visited;
+      const pk::Scene& constScene = scene;
+      constScene.Each<const Health, const Selected>([&](const pk::Entity e, const Health& health) {
+         CHECK(health.Value == 5);
+         visited.push_back(e);
+      });
+      CHECK(visited == std::vector{selected});
+
+      int idCount = 0;
+      constScene.Each<const pk::Id>([&](pk::Entity, const pk::Id&) {
+         ++idCount;
+      });
+      CHECK(idCount == 3);
+      CHECK(scene.IsValid(other));
+   }
+
+   SECTION("destroying an entity removes its components") {
+      scene.Add<Health>(entity);
+      scene.DestroyEntity(entity);
+      int count = 0;
+      scene.Each<Health>([&](pk::Entity, Health&) {
+         ++count;
+      });
+      CHECK(count == 0);
+   }
+}
+
+
+TEST_CASE("Hierarchy", "[Scene]") {
+   pk::Scene scene;
+   const pk::Entity parent = scene.CreateEntity("Parent");
+   const pk::Entity a = scene.CreateEntity("A", parent);
+   const pk::Entity b = scene.CreateEntity("B", parent);
+   const pk::Entity c = scene.CreateEntity("C", parent);
+
+   SECTION("children keep the order they were added in") {
+      CHECK(GetChildren(scene, parent) == std::vector{a, b, c});
+      CHECK(scene.GetParent(b) == parent);
+      CHECK(scene.Get<const pk::Hierarchy>(b).PrevSibling == a);
+      CHECK(scene.Get<const pk::Hierarchy>(b).NextSibling == c);
+   }
+
+   SECTION("re-parenting a middle child relinks its siblings") {
+      const pk::Entity other = scene.CreateEntity("Other");
+      scene.SetParent(b, other);
+      CHECK(GetChildren(scene, parent) == std::vector{a, c});
+      CHECK(scene.Get<const pk::Hierarchy>(a).NextSibling == c);
+      CHECK(scene.Get<const pk::Hierarchy>(c).PrevSibling == a);
+      CHECK(GetChildren(scene, other) == std::vector{b});
+      CHECK(scene.Get<const pk::Hierarchy>(b).PrevSibling.IsNull());
+      CHECK(scene.Get<const pk::Hierarchy>(b).NextSibling.IsNull());
+   }
+
+   SECTION("re-parenting the first child, then making it a root") {
+      scene.SetParent(a, c);
+      CHECK(GetChildren(scene, parent) == std::vector{b, c});
+      CHECK(scene.Get<const pk::Hierarchy>(parent).FirstChild == b);
+      CHECK(scene.Get<const pk::Hierarchy>(b).PrevSibling.IsNull());
+      CHECK(scene.IsAncestorOf(parent, a));
+
+      scene.SetParent(a, {});
+      CHECK(scene.GetParent(a).IsNull());
+      CHECK(GetChildren(scene, c).empty());
+      CHECK_FALSE(scene.IsAncestorOf(parent, a));
+   }
+
+   SECTION("setting the same parent again keeps the order") {
+      scene.SetParent(a, parent);
+      CHECK(GetChildren(scene, parent) == std::vector{a, b, c});
+   }
+
+   SECTION("ancestry") {
+      const pk::Entity grandchild = scene.CreateEntity("Grandchild", b);
+      CHECK(scene.IsAncestorOf(parent, grandchild));
+      CHECK(scene.IsAncestorOf(b, grandchild));
+      CHECK_FALSE(scene.IsAncestorOf(a, grandchild));
+      CHECK_FALSE(scene.IsAncestorOf(grandchild, grandchild));
+      CHECK_FALSE(scene.IsAncestorOf(grandchild, parent));
+   }
+
+   SECTION("destroying an entity destroys its subtree and relinks its siblings") {
+      const pk::Entity grandchild = scene.CreateEntity("Grandchild", b);
+      scene.DestroyEntity(b);
+      CHECK_FALSE(scene.IsValid(b));
+      CHECK_FALSE(scene.IsValid(grandchild));
+      CHECK(scene.GetEntityCount() == 3);
+      CHECK(GetChildren(scene, parent) == std::vector{a, c});
+
+      scene.DestroyEntity(parent);
+      CHECK(scene.GetEntityCount() == 0);
+   }
+}
+
+
+TEST_CASE("World transforms", "[Scene]") {
+   pk::Scene scene;
+   const pk::Entity parent = scene.CreateEntity("Parent");
+   const pk::Entity child = scene.CreateEntity("Child", parent);
+
+   pk::Transform& parentTransform = scene.Get<pk::Transform>(parent);
+   parentTransform.Translation = rtm::vector_set(1.0f, 2.0f, 3.0f);
+   parentTransform.Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float> / 2.0f);
+   parentTransform.Scale = rtm::vector_set(2.0f);
+
+   scene.Get<pk::Transform>(child).Translation = rtm::vector_set(10.0f, 0.0f, 0.0f);
+
+   scene.UpdateWorldTransforms();
+
+   CheckTranslation(scene.Get<pk::WorldTransform>(parent).Matrix, 1.0f, 2.0f, 3.0f);
+
+   // The child's offset of 10 along X is scaled by 2, then turned 90 degrees about +Y,
+   // which takes +X to -Z, then moved by the parent's translation.
+   CheckTranslation(scene.Get<pk::WorldTransform>(child).Matrix, 1.0f, 2.0f, 3.0f - 20.0f);
+
+   SECTION("re-parenting takes effect at the next update") {
+      scene.SetParent(child, {});
+      CheckTranslation(scene.Get<pk::WorldTransform>(child).Matrix, 1.0f, 2.0f, -17.0f);
+      scene.UpdateWorldTransforms();
+      CheckTranslation(scene.Get<pk::WorldTransform>(child).Matrix, 10.0f, 0.0f, 0.0f);
+   }
+}
+
+
+TEST_CASE("Instantiating a model", "[Scene]") {
+   // Node 0 (a root) has children 1 and 2, in that order; node 1 has a mesh and node 2 a
+   // light. Node 3 is a second root. Node 4 is unreachable and must be skipped.
+   pk::ModelData model;
+   model.lights.push_back({.name = "Lamp", .type = pk::LightType::Spot, .intensity = 500.0f, .range = 25.0f});
+   model.nodes.resize(5);
+   for (pk::NodeData& node : model.nodes) {
+      node.localTransform = {rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)};
+   }
+   model.nodes[0].name = "Root";
+   model.nodes[0].localTransform.translation = rtm::vector_set(0.0f, 5.0f, 0.0f);
+   model.nodes[0].children = {1, 2};
+   model.nodes[1].name = "Body";
+   model.nodes[1].mesh = 7;
+   model.nodes[1].parent = 0;
+   model.nodes[1].localTransform.translation = rtm::vector_set(1.0f, 0.0f, 0.0f);
+   model.nodes[2].light = 0;
+   model.nodes[2].parent = 0;
+   model.nodes[3].name = "Second";
+   model.rootNodes = {0, 3};
+
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, model, "Robot");
+   scene.UpdateWorldTransforms();
+
+   CHECK(scene.GetEntityCount() == 5); // the model root plus nodes 0 to 3
+   CHECK(scene.Get<pk::Name>(modelRoot).Value == "Robot");
+
+   const std::vector<pk::Entity> roots = GetChildren(scene, modelRoot);
+   REQUIRE(roots.size() == 2);
+   CHECK(scene.Get<pk::Name>(roots[0]).Value == "Root");
+   CHECK(scene.Get<pk::Name>(roots[1]).Value == "Second");
+
+   const std::vector<pk::Entity> children = GetChildren(scene, roots[0]);
+   REQUIRE(children.size() == 2);
+   const pk::Entity body = children[0];
+   const pk::Entity lamp = children[1];
+   CHECK(scene.Get<pk::Name>(body).Value == "Body");
+   CHECK(scene.Get<pk::Name>(lamp).Value == "Node 2");
+
+   REQUIRE(scene.Has<pk::MeshInstance>(body));
+   CHECK(scene.Get<pk::MeshInstance>(body).MeshIndex == 7);
+   CHECK_FALSE(scene.Has<pk::Light>(body));
+
+   REQUIRE(scene.Has<pk::Light>(lamp));
+   const pk::Light& light = scene.Get<pk::Light>(lamp);
+   CHECK(light.Type == pk::LightType::Spot);
+   CHECK(light.Intensity == 500.0f);
+   CHECK(light.Range == 25.0f);
+
+   // World transforms agree with the model's own computation.
+   const std::vector<rtm::matrix3x4f> expected = pk::ComputeWorldTransforms(model);
+   CheckMatricesEqual(scene.Get<pk::WorldTransform>(roots[0]).Matrix, expected[0]);
+   CheckMatricesEqual(scene.Get<pk::WorldTransform>(body).Matrix, expected[1]);
+   CheckMatricesEqual(scene.Get<pk::WorldTransform>(lamp).Matrix, expected[2]);
+   CheckTranslation(scene.Get<pk::WorldTransform>(body).Matrix, 1.0f, 5.0f, 0.0f);
+}
