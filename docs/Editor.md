@@ -19,9 +19,10 @@ PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>]
 | `ScopedId`, `ScopedStyle`, ... | `PikzelEd/UI/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
 | `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history). |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
+| `CreateEntity`, `DeleteEntity`, `ReparentEntity` | `PikzelEd/EntityEdits.h` | Creating, deleting and reparenting entities, each as one undo step. |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |
 | `SelectionOutline` | `PikzelEd/SelectionOutline.h` | Draws an outline around the selection in the viewport. |
-| `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection. |
+| `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection; creates, deletes and reparents entities. |
 | `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
@@ -139,13 +140,13 @@ The gizmo is ImGuizmo's. Drawing handles at a constant size on screen, finding t
 
 **From a world matrix back to a Transform.** ImGuizmo edits a world matrix. The scene stores a `Transform` relative to the parent, split into translation, rotation and scale. `TransformGizmo` converts both ways:
 
-1. The entity's world matrix comes from `Scene::ComputeWorldMatrix`, which multiplies the `Transform`s up the hierarchy, rather than from `WorldTransform`, which is only updated after the UI is built and may lag behind an edit made earlier in the frame.
-2. After a drag, the new world matrix goes back into the parent's space: `world = local * parentWorld`, so `local = world * inverse(parentWorld)`.
-3. Only the part of the `Transform` that the operation changes is written: the translation when moving, the rotation when rotating, the scale when scaling.
+1. The entity's world transform comes from `Scene::ComputeWorldTransform`, which combines the `Transform`s down the hierarchy, rather than from `WorldTransform`, which is only updated after the UI is built and may lag behind an edit made earlier in the frame. ImGuizmo is given its matrix.
+2. After a drag, the part the operation changed is read from the new matrix into the world transform: the translation when moving, the rotation when rotating, the scale when scaling.
+3. The world transform is expressed relative to the parent with `RelativeTransform` (see [Scene.md](Scene.md#world-transforms)), and only the part the operation changes is written into the entity's `Transform`.
 
-The third step matters because a matrix does not hold a `Transform` exactly. Splitting one into rotation and scale involves choices (a mirror can be put on any axis) and rounding, so writing all three parts back would, for example, change a moved entity's scale from 1 to 0.9999999, and could move a mirror from one axis to another. When rotating, the axes are divided by the scale the entity already has, sign included, and `TransformFromMatrix` takes the rotation from what is left. When scaling, each axis's new length becomes its scale, keeping the old sign.
+Writing back only one part matters because the other two come back equal only up to rounding, and writing them on every frame of a drag would, for example, change a moved entity's scale from 1 to 0.9999999. Reading a part from the matrix also involves a choice: a mirror can be put on any axis. When rotating, the axes are divided by the scale the entity already has, sign included, and `TransformFromMatrix` takes the rotation from what is left. When scaling, each axis's new length becomes its scale, keeping the old sign.
 
-`TransformFromMatrix` handles matrices that no `Transform` makes exactly. Rotating a child of a parent with non-uniform scale produces *shear*, axes that are no longer perpendicular, since the child's rotation happens inside the parent's stretched space. The function keeps the X axis's direction, makes Y perpendicular to it (Gram-Schmidt), and takes Z from both, which gives the nearest rotation that keeps the X axis exact. Mirroring matrices get a negative X scale, and collapsed axes a scale of zero. A parent with a zero scale cannot be inverted at all, so no gizmo is shown for its children.
+None of this approximates. The scene combines transforms so that a world transform always has perpendicular axes, even under a parent with non-uniform scale, so the matrices ImGuizmo is given and returns are always exact `Transform`s, and going back to the parent's space undoes each part separately rather than multiplying by an inverse matrix. Under the usual matrix product, rotating a child of a stretched parent would produce *shear*, which no `Transform` can store, and the gizmo would have to settle for the nearest one, so the child would drift as it was dragged. Under a parent with a zero scale on some axis, nothing can move the child along that axis, and the gizmo leaves its translation and scale on that axis alone.
 
 **Sharing the mouse with the camera.** The viewport's camera listens to an invisible button covering the panel, and ImGuizmo only starts a drag when no ImGui item is hovered: it draws into the window but is not an ImGui item, so it cannot take part in ImGui's usual arbitration of the mouse. So while the mouse is over a handle the button is left out of that frame, and a click there reaches the gizmo alone. ImGuizmo reports hovering a frame late, so a handle takes over the mouse a frame after the cursor reaches it, which is too short to notice. While the camera is being dragged, the gizmo is drawn but ignores the mouse.
 
@@ -204,17 +205,33 @@ The default layout (hierarchy above properties on the left, console along the bo
 
 ## Undo and redo
 
-Edit > Undo and Redo, or Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z), step back and forth through edits made in the properties panel, with the gizmo, and by importing models. The menu names the step ("Undo Move Lamp"), and undoing or redoing selects the entity it changed. The history holds the last 256 steps, and is cleared when another scene is created or opened.
+Edit > Undo and Redo, or Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z), step back and forth through edits made in the properties panel, with the gizmo, in the hierarchy, and by importing models. The menu names the step ("Undo Move Lamp"), and undoing or redoing selects the entity it changed. The history holds the last 256 steps, and is cleared when another scene is created or opened.
 
 **Snapshots rather than commands.** The usual design is the command pattern: a class per kind of edit (set a field, add a component, import a model), each knowing how to apply and reverse itself. `UndoHistory` instead records, for each step, the state of every entity it changed before and after, as `EntitySnapshot`s (see [Scene.md](Scene.md#entity-snapshots)): copies of the entity's registered components, its `Id` and its parent's `Id`. Undo restores the "before" snapshots, redo the "after" ones; a missing "before" means the step created the entity, and a missing "after" that it destroyed it. The reasons:
 
-- **One mechanism for every edit.** Field edits, renames, added and removed components, gizmo drags and imports all become the same thing, and a new kind of edit (deleting or reparenting entities, say) needs no new command class and no hand-written inverse to get wrong.
+- **One mechanism for every edit.** Field edits, renames, added and removed components, gizmo drags and imports all become the same thing, and a new kind of edit (deleting or reparenting entities) needs no new command class and no hand-written inverse to get wrong.
 - **It fits immediate mode.** ImGui widgets and ImGuizmo write straight into the values they are given, so edits happen before any code could wrap them in a command. Capturing state around them needs no change to the widgets.
 - **It works for any registered component**, including a game's own, through the registry's `copy` and `assign` functions (see [ComponentReflection.md](ComponentReflection.md)).
 
 The cost is memory: a step holds whole copies of the entities it changed, rather than one field's old and new values. Components are small and hand edits touch one entity, so this is little; an import's step holds a copy of every entity in the model, but not its meshes, which stay uploaded.
 
 Steps name entities by `Id`, not `Entity` handle. Undoing an import destroys its entities and redoing recreates them, and the recreated entities may land in different storage slots, which would invalidate any handle a later step held. Their `Id`s are the same, so the steps after stay valid.
+
+A step is applied in two passes: first every entity with a state on the side being restored is restored, in the step's order, which is parents before children; then every entity without one is destroyed, children first. Restoring in order is what lets undoing a deletion recreate a subtree, since a child can only be recreated under a parent that already exists.
+
+## Editing the hierarchy
+
+Right-clicking an entity in the hierarchy offers to create a child of it or delete it; right-clicking empty space creates a root entity. Edit > Create Entity creates a root entity too, and the Delete key, or Edit > Delete, deletes the selection wherever the focus is (a text field being typed in keeps the key for itself). Deleting an entity deletes its descendants.
+
+Dragging an entity onto another makes it that entity's last child; dragging it onto empty space makes it a root. An entity cannot be dropped onto itself or its own descendants, which would make the hierarchy a cycle: those nodes do not highlight, and show a "not allowed" cursor. The whole window is also a drop target, for "make it a root", and ImGui gives an overlapping drop to the smallest target, so a node wins over the window behind it. A node that rejects the entity still claims the drop, or it would fall through to the window and the entity would become a root. The drag carries the entity's `Id`, not its handle.
+
+A reparented entity keeps its place in the world, as in most editors: its world transform is taken from its old place and expressed relative to its new parent with `RelativeTransform`. `Scene::SetParent` alone keeps the local `Transform` instead, and the entity would jump. The result is exact under any parent, because the hierarchy never shears (see [Scene.md](Scene.md#world-transforms)), so moving an entity under a stretched parent and back leaves it as it was. The one exception is a parent with a zero scale on some axis, which flattens everything under it: the translation and scale on that axis are kept as they were.
+
+Each of these is one undo step (`PikzelEd/EntityEdits.h`), taken in one go rather than by `EntityEditRecorder`, since the action is over as soon as it is made. A reparent step holds only the moved entity, because its descendants are relative to it and do not change; a deletion holds the whole subtree.
+
+The tree is drawn from inside `Scene::ForEachChild`, which must not see the hierarchy change, so the panel notes what was asked for and makes the edit once the tree is finished.
+
+Siblings cannot be reordered: the scene keeps no sibling order of its own yet, and an entity given a new parent always becomes its last child. Undoing a deletion or a reparent likewise puts the entity back as its parent's last child.
 
 **Recording in-place edits.** By the time a widget reports a change, the old value is gone. `EntityEditRecorder` therefore captures the selected entity's state before the panel draws, every frame, for as long as no edit is under way; for one entity that is a copy of a few components, which costs nothing measurable. When an edit finishes, the state captured before it and the state now become one step. An edit is under way while any widget is held (a drag, a text field being typed in), or, for the gizmo, while ImGuizmo reports a drag, so a drag lasting a hundred frames is one step. Single-click edits, such as checkboxes and menu items, finish in the frame they happen. This asks whether any item is active rather than using each widget's `isStarted` and `isFinished`, because clicking a field without changing it starts an edit that never reports finishing, and because the panel's own actions (Add Component, Remove Component) are not widgets with an `EditResult`.
 

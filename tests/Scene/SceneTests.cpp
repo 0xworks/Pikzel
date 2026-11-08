@@ -366,6 +366,75 @@ TEST_CASE("Computing a world matrix without an update", "[Scene]") {
 }
 
 
+TEST_CASE("The hierarchy never shears", "[Scene]") {
+   // A parent stretched along X, with a child turned 45 degrees about Z. Multiplying their
+   // matrices would stretch the child along the parent's X, which is diagonal to the child's
+   // own axes, and skew it.
+   pk::Scene scene;
+   const pk::Entity parent = scene.CreateEntity("Parent");
+   const pk::Entity child = scene.CreateEntity("Child", parent);
+   scene.Get<pk::Transform>(parent).Scale = rtm::vector_set(3.0f, 1.0f, 1.0f);
+   pk::Transform& childTransform = scene.Get<pk::Transform>(child);
+   childTransform.Translation = rtm::vector_set(1.0f, 1.0f, 0.0f);
+   childTransform.Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), std::numbers::pi_v<float> / 4.0f);
+   scene.UpdateWorldTransforms();
+
+   const rtm::matrix3x4f world = scene.Get<pk::WorldTransform>(child).Matrix;
+   CHECK_THAT(rtm::vector_dot3(world.x_axis, world.y_axis), WithinAbs(0.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_dot3(world.x_axis, world.z_axis), WithinAbs(0.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_dot3(world.y_axis, world.z_axis), WithinAbs(0.0f, s_Tolerance));
+
+   // The parent's scale still sizes the child, along the child's own axes, and still spreads
+   // out its position, along the parent's.
+   CHECK_THAT(static_cast<float>(rtm::vector_length3(world.x_axis)), WithinAbs(3.0f, s_Tolerance));
+   CHECK_THAT(static_cast<float>(rtm::vector_length3(world.y_axis)), WithinAbs(1.0f, s_Tolerance));
+   CheckTranslation(world, 3.0f, 1.0f, 0.0f);
+}
+
+
+TEST_CASE("Relative transforms undo combining", "[Scene]") {
+   const auto checkTransformsEqual = [](const pk::Transform& a, const pk::Transform& b) {
+      CheckMatricesEqual(pk::MatrixFromTransform(a), pk::MatrixFromTransform(b));
+   };
+
+   const pk::Transform local{
+      .Translation = rtm::vector_set(1.0f, -2.0f, 3.0f),
+      .Rotation = rtm::quat_normalize(rtm::quat_set(0.2f, -0.5f, 0.3f, 0.8f)),
+      .Scale = rtm::vector_set(0.5f, 2.0f, 1.5f),
+   };
+
+   SECTION("under a rotated parent with non-uniform scale") {
+      const pk::Transform parent{
+         .Translation = rtm::vector_set(4.0f, 0.0f, -1.0f),
+         .Rotation = rtm::quat_from_axis_angle(rtm::vector_normalize3(rtm::vector_set(1.0f, 1.0f, 0.0f)), 0.9f),
+         .Scale = rtm::vector_set(2.0f, 1.0f, 3.0f),
+      };
+      const pk::Transform world = pk::CombineTransforms(local, parent);
+      checkTransformsEqual(pk::RelativeTransform(world, parent, {}), local);
+   }
+
+   SECTION("under a mirrored parent") {
+      // Mirrors combine through matrices, so with a parent scale of the same size on every
+      // axis the result is exactly the matrix product, and undoing it gets the local back.
+      const pk::Transform parent{
+         .Translation = rtm::vector_set(0.0f, 1.0f, 0.0f),
+         .Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.6f),
+         .Scale = rtm::vector_set(-2.0f, 2.0f, 2.0f),
+      };
+      const pk::Transform world = pk::CombineTransforms(local, parent);
+      CheckMatricesEqual(pk::MatrixFromTransform(world), rtm::matrix_mul(pk::MatrixFromTransform(local), pk::MatrixFromTransform(parent)));
+      checkTransformsEqual(pk::RelativeTransform(world, parent, {}), local);
+   }
+
+   SECTION("a collapsed parent axis keeps the fallback's translation and scale on it") {
+      const pk::Transform parent{.Scale = rtm::vector_set(1.0f, 0.0f, 1.0f)};
+      const pk::Transform world = pk::CombineTransforms(local, parent);
+      const pk::Transform result = pk::RelativeTransform(world, parent, local);
+      checkTransformsEqual(result, local);
+   }
+}
+
+
 TEST_CASE("Transforms from matrices", "[Scene]") {
    const auto roundTrip = [](const pk::Transform& transform) {
       const rtm::matrix3x4f matrix = rtm::matrix_from_vqv(transform.Rotation, transform.Translation, transform.Scale);

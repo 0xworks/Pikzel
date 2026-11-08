@@ -1,16 +1,55 @@
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/UI/Scoped.h"
 #include "PikzelEd/UI/Theme.h"
 
 // ScrollToItem is part of ImGui's internal API, announced to become public. It scrolls only
-// when the item is out of view, which SetScrollHereY cannot tell.
+// when the item is out of view, which SetScrollHereY cannot tell. The window-wide drop target
+// (BeginDragDropTargetCustom) is internal too.
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cstring>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
+
+namespace {
+
+// The type of an entity being dragged in the tree. The payload is the entity's Id, which,
+// unlike its handle, cannot come to mean another entity while the drag is in progress.
+constexpr const char* s_EntityPayloadType = "PKZL_ENTITY";
+
+
+// Call between BeginDragDropTarget and EndDragDropTarget. Returns the entity dropped on
+// newParent (null for the empty space that stands for "no parent") once the mouse is
+// released, if it may be moved there.
+//
+// A target that rejects the entity still claims the drop, without highlighting itself, and
+// shows a "not allowed" cursor. Otherwise the drop would fall through to the larger target
+// behind it, the whole window, and dropping an entity onto one of its own descendants would
+// make it a root.
+Entity AcceptEntityDrop(const Scene& scene, const Entity newParent) {
+   const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(s_EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
+   if (peek == nullptr) {
+      return {};
+   }
+   Id id;
+   std::memcpy(&id, peek->Data, sizeof(id));
+   const Entity entity = scene.FindEntity(id);
+   if (entity.IsNull() || !CanReparent(scene, entity, newParent)) {
+      ImGui::AcceptDragDropPayload(s_EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+      ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+      return {};
+   }
+   const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(s_EntityPayloadType);
+   return payload != nullptr && payload->IsDelivery() ? entity : Entity();
+}
+
+}
+
 
 HierarchyPanel::HierarchyPanel()
 : Panel("Hierarchy") {}
@@ -53,8 +92,31 @@ void HierarchyPanel::OnImGui(EditorContext& context) {
       context.selection = {};
    }
 
+   // Right-clicking empty space offers to create a root entity.
+   if (ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+      if (ImGui::MenuItem("Create Entity")) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::Create};
+      }
+      ImGui::EndPopup();
+   }
+
+   // The whole window is a drop target that makes the dropped entity a root. Where targets
+   // overlap, ImGui gives the drop to the smallest, so an entity's own node takes precedence
+   // over this one.
+   ImGuiWindow* window = ImGui::GetCurrentWindow();
+   if (ImGui::BeginDragDropTargetCustom(window->InnerRect, window->ID)) {
+      if (const Entity dropped = AcceptEntityDrop(scene, {}); !dropped.IsNull()) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped};
+      }
+      ImGui::EndDragDropTarget();
+   }
+
    // Includes selections made by clicking in the panel this frame, so they are not revealed.
+   // An edit made below changes the selection afterwards, so the entity it creates or moves
+   // is revealed next frame, which opens its new parent.
    m_KnownSelection = context.selection;
+
+   ApplyPendingEdit(context);
 }
 
 
@@ -62,7 +124,7 @@ void HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    const Scene& scene = context.scene;
    const bool hasChildren = !scene.Get<Hierarchy>(entity).FirstChild.IsNull();
 
-   ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DrawLinesToNodes;
+   ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DrawLinesToNodes | ImGuiTreeNodeFlags_FramePadding;
    if (!hasChildren) {
       flags |= ImGuiTreeNodeFlags_Leaf;
    }
@@ -81,12 +143,22 @@ void HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    const bool isNamed = name != nullptr && !name->Value.empty();
    bool isOpen = false;
    {
+      // Rows normally sit ItemSpacing.y apart, and the gap between them belongs to the
+      // window-wide drop target, so dragging down a list of nodes would flicker between "make
+      // child" and "make root". Moving the spacing into the row's own padding keeps the same
+      // row pitch but makes the rows touch, so there is no gap to hover.
+      const ImGuiStyle& style = ImGui::GetStyle();
+      const ScopedStyle padding(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.ItemSpacing.y * 0.5f));
+      const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, 0.0f));
       const ScopedColor color(ImGuiCol_Text, isNamed ? Theme::Text : Theme::TextDisabled);
       isOpen = ImGui::TreeNodeEx("##Entity", flags, "%s", isNamed ? name->Value.c_str() : UnnamedEntityLabel);
    }
-   if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+   // Right-clicking selects too, so the context menu acts on what is selected.
+   if ((ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
       context.selection = entity;
    }
+   DrawEntityContextMenu(entity);
+   DrawEntityDragAndDrop(context, entity);
    // Scrolls only if the node is out of view, and then centres it, so there is context
    // around it. The scroll takes effect next frame, when the window is laid out again.
    if (m_IsScrollToSelectionPending && entity == context.selection) {
@@ -99,6 +171,70 @@ void HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
          DrawEntity(context, child);
       });
       ImGui::TreePop();
+   }
+}
+
+
+void HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
+   if (!ImGui::BeginPopupContextItem()) {
+      return;
+   }
+   if (ImGui::MenuItem("Create Child Entity")) {
+      m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
+   }
+   if (ImGui::MenuItem("Delete", "Del")) {
+      m_PendingEdit = {.kind = PendingEdit::Kind::Delete, .entity = entity};
+   }
+   ImGui::EndPopup();
+}
+
+
+// Each node is both a drag source, carrying its entity's Id, and a drop target that makes the
+// dropped entity its child.
+void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity entity) {
+   const Scene& scene = context.scene;
+   if (ImGui::BeginDragDropSource()) {
+      const Id id = scene.Get<Id>(entity);
+      ImGui::SetDragDropPayload(s_EntityPayloadType, &id, sizeof(id));
+      ImGui::TextUnformatted(GetEntityLabel(scene, entity).c_str());
+      ImGui::EndDragDropSource();
+   }
+   if (ImGui::BeginDragDropTarget()) {
+      if (const Entity dropped = AcceptEntityDrop(scene, entity); !dropped.IsNull()) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped, .parent = entity};
+      }
+      ImGui::EndDragDropTarget();
+   }
+
+   // ImGui never makes an item a target for its own drag, so without this, dropping a node
+   // back onto itself would fall through to the window-wide target and make the entity a
+   // root. A separate target over the node's rectangle claims that drop and does nothing,
+   // which is what dragging a node and letting go where it started should do.
+   const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+   if (payload != nullptr && payload->SourceId == ImGui::GetItemID()) {
+      if (ImGui::BeginDragDropTargetCustom(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), ImGui::GetID("##DropOnSelf"))) {
+         ImGui::AcceptDragDropPayload(s_EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+         ImGui::EndDragDropTarget();
+      }
+   }
+}
+
+
+void HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
+   const PendingEdit edit = std::exchange(m_PendingEdit, {});
+   switch (edit.kind) {
+      case PendingEdit::Kind::None:
+         break;
+      case PendingEdit::Kind::Create:
+         CreateEntity(context, edit.parent);
+         break;
+      case PendingEdit::Kind::Delete:
+         DeleteEntity(context, edit.entity);
+         break;
+      case PendingEdit::Kind::Reparent:
+         ReparentEntity(context, edit.entity, edit.parent);
+         context.selection = edit.entity;
+         break;
    }
 }
 

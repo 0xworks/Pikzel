@@ -2,7 +2,6 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/Panel.h"
 
-#include <algorithm>
 #include <ranges>
 #include <utility>
 
@@ -15,23 +14,28 @@ const Id& GetId(const EntityChange& change) {
 }
 
 
-// Makes the scene match one side of an edit. Going forwards (redo) the changes are applied in
-// order, so parents are recreated before their children; going backwards (undo) in reverse,
-// so children are dealt with before their parents. A change whose state on this side is
-// missing destroys the entity, unless destroying its parent already did.
+// Makes the scene match one side of an edit, in two passes. First every entity that has a
+// state on this side is restored, in order, so parents are recreated before their children
+// (undoing a deletion or redoing an import). Then every entity that has none is destroyed, in
+// reverse, so children go before their parents, unless destroying the parent already took
+// them. Restoring first means a destroyed entity's children that the edit keeps have already
+// been moved elsewhere by then.
 Entity Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, const bool isUndo) {
-   const auto applyChange = [&](const EntityChange& change) {
-      const std::optional<EntitySnapshot>& state = isUndo ? change.before : change.after;
-      if (state) {
+   const auto getState = [isUndo](const EntityChange& change) -> const std::optional<EntitySnapshot>& {
+      return isUndo ? change.before : change.after;
+   };
+   for (const EntityChange& change : edit.changes) {
+      if (const std::optional<EntitySnapshot>& state = getState(change)) {
          RestoreEntity(scene, registry, *state);
-      } else if (const Entity entity = scene.FindEntity(GetId(change)); !entity.IsNull()) {
+      }
+   }
+   for (const EntityChange& change : edit.changes | std::views::reverse) {
+      if (getState(change)) {
+         continue;
+      }
+      if (const Entity entity = scene.FindEntity(GetId(change)); !entity.IsNull()) {
          scene.DestroyEntity(entity);
       }
-   };
-   if (isUndo) {
-      std::ranges::for_each(edit.changes | std::views::reverse, applyChange);
-   } else {
-      std::ranges::for_each(edit.changes, applyChange);
    }
 
    for (const EntityChange& change : edit.changes) {

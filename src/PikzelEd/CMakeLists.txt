@@ -14,6 +14,8 @@ target_sources(
       Editor.cpp
       EditorCamera.h
       EditorCamera.cpp
+      EntityEdits.h
+      EntityEdits.cpp
       FileDialogs.h
       FileDialogs.cpp
       SelectionOutline.h

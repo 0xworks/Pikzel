@@ -18,12 +18,20 @@ class Scene;
 // whereas the scene stores each entity's Transform relative to its parent, split into
 // translation, rotation and scale. This class translates between the two:
 //
-//  1. the entity's world matrix is computed from the Transforms (Scene::ComputeWorldMatrix),
-//     rather than read from WorldTransform, which may be a frame old by now;
-//  2. ImGuizmo changes the world matrix;
-//  3. the new matrix is taken back into the parent's space, by multiplying by the inverse of
-//     the parent's world matrix, and only the part of the Transform that the operation
-//     changes is written back (see ApplyToTransform).
+//  1. the entity's world transform is computed from the Transforms
+//     (Scene::ComputeWorldTransform), rather than read from WorldTransform, which may be a
+//     frame old by now, and ImGuizmo is given its matrix;
+//  2. ImGuizmo changes the matrix;
+//  3. the part the operation changes (translation, rotation or scale) is read from the new
+//     matrix into the world transform (see ApplyToTransform), which is then expressed
+//     relative to the parent with RelativeTransform, and only that part of the entity's
+//     Transform is written back.
+//
+// The world transform always has perpendicular axes, since the hierarchy never shears (see
+// CombineTransforms), so reading a rotation or scale back from the matrix is exact, and so is
+// going back to the parent's space. A matrix-only approach, multiplying by the inverse of the
+// parent's world matrix, would produce shear under a non-uniformly scaled parent, which no
+// Transform can store.
 //
 // Writing back only one part matters because a matrix does not hold a Transform exactly: the
 // split into rotation and scale has choices in it (a mirror can go on any axis) and rounding
