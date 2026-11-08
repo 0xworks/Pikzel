@@ -15,7 +15,7 @@ class CommandList;
 class GraphicsDevice;
 class SceneRenderer;
 
-// Shows the scene, seen through an orbiting camera, in a panel of its own.
+// Shows the scene, seen through the editor camera, in a panel of its own.
 //
 // The scene is rendered off screen, into a texture the size of the panel, and the panel draws
 // that texture as an image. This is how editors put a 3D view inside a 2D layout: the scene

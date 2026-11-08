@@ -22,7 +22,7 @@ PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>]
 | `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection. |
 | `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
-| `EditorCamera` | `PikzelEd/EditorCamera.h` | An orbit camera, independent of ImGui. |
+| `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open and save dialogs. |
 
 ## A client of the engine
@@ -113,6 +113,21 @@ BeginFrame (ImGui)  ->  build UI  ->  UpdateWorldTransforms  ->  SwapChain::Begi
 One color texture serves every frame in flight. The barriers order this frame's rendering after the previous frame's sampling, as they do for shadow maps. Resizing the panel waits for the GPU to go idle before replacing the textures. That stalls the CPU while dragging a splitter, but avoids a queue of resources waiting to be destroyed, which the editor does not need yet.
 
 Camera input comes from an invisible button covering the panel. Once a drag starts there, the button stays active even if the cursor leaves the panel, so the camera keeps turning. `EditorCamera` takes plain deltas (`CameraInput`), not ImGui state, so it can be used and tested without the UI.
+
+**The camera.** `EditorCamera` is placed by a target point it looks at, a distance from that point, and yaw and pitch angles. It moves in two ways:
+
+| Input | Action |
+|---|---|
+| Left drag | Orbit around the target |
+| Middle drag | Pan: move the target across the view |
+| Wheel | Zoom toward or away from the target |
+| Right drag | Fly: look around from where the camera is |
+| Right button + W/A/S/D | Fly forward, left, back, right |
+| Right button + Q/E | Fly down, up |
+| Right button + Shift | Fly faster |
+| Right button + wheel | Change flying speed |
+
+Orbiting suits looking at an object. On its own it gets stuck inside a large scene such as Sponza: each wheel notch moves a fixed fraction of the remaining distance to the target, and panning moves the target at a speed proportional to that distance, so close to the target both slow to nothing. Two things fix this. Zooming in stops at a minimum distance, and further notches push the target ahead of the camera, so the wheel always moves it forward. Flying, as in most editors, keeps the camera where it is while turning and carries the target along in front of it, so leaving fly mode orbits around a point just ahead. The minimum distance and the starting flying speed are fractions of the distance the scene was framed from, so they suit both small models and large scenes.
 
 ## Panels and shared state
 
