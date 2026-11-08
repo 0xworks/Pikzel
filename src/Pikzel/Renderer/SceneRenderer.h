@@ -9,6 +9,7 @@
 #include "Pikzel/Renderer/Sampler.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Entity.h"
 
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Pikzel {
@@ -29,6 +31,7 @@ struct GpuMaterial;
 struct GpuMesh;
 struct RenderModel;
 class RenderTarget;
+struct ScissorRect;
 
 // Where the scene is seen from, and how the camera exposes it. Passed to every
 // SceneRenderer::Render call: the camera is not (yet) part of the scene.
@@ -124,8 +127,33 @@ public:
    // ColorAttachment and DepthAttachment states, and are left in them.
    void Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, uint32_t inFlightIndex);
 
+   // The format of the target RenderEntityIds draws into.
+   static constexpr Format EntityIdFormat = Format::R32Uint;
+
+   // Renders, for each pixel, which entity's mesh is visible there: the entity's handle plus
+   // one (Entity::GetHandle), or 0 where there is no mesh. Scene::FindEntityByHandle turns a
+   // handle back into an Entity. This is how an editor finds what was clicked: render the ids,
+   // then read back the pixel under the mouse.
+   //
+   // Only pixels inside region are rendered, since picking needs one pixel and the rest of the
+   // pass would be wasted. idTarget must have EntityIdFormat, and depthTarget the renderer's
+   // depth format; both must be in the ColorAttachment and DepthAttachment states, and are
+   // cleared. The view should be the one the visible image was rendered with, so that the
+   // pixels line up.
+   void RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, uint32_t inFlightIndex);
+
+   // Like RenderEntityIds, over the whole target, but draws only the meshes of the given
+   // entities (not their children: list those too if they should be included). Nothing else
+   // hides them, so the result is the full silhouette of the entities, including any parts
+   // behind other meshes. The editor outlines the selection with it.
+   void RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, std::span<const Entity> entities, uint32_t inFlightIndex);
+
 private:
    struct DrawItem;
+
+   // The work shared by RenderEntityIds and RenderEntityMask. ids, if not empty, is sorted and
+   // lists the entity ids (handles plus one) to draw; empty means draw everything.
+   void DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, std::span<const uint32_t> ids, uint32_t inFlightIndex);
 
    // Collects one DrawItem per submesh of every MeshInstance into m_OpaqueItems and
    // m_BlendedItems, sorted for drawing, and returns the box around them all.
@@ -149,6 +177,8 @@ private:
    // and culling), and the skybox's.
    std::vector<Pipeline> m_Pipelines;
    std::vector<Pipeline> m_ShadowPipelines;
+   // The entity id pipelines, by culling.
+   std::vector<Pipeline> m_EntityIdPipelines;
    Pipeline m_SkyboxPipeline;
 
    // Uploaded models, and the materials and meshes they brought, which MeshHandles index.
@@ -168,6 +198,10 @@ private:
    std::vector<Buffer> m_ShadowPassBuffers;
    std::vector<DescriptorSet> m_ShadowPassSets;
    DescriptorSet m_SkyboxSet;
+   // Per frame in flight: the entity id pass's constants (the camera's view-projection) and
+   // its frame set.
+   std::vector<Buffer> m_EntityIdPassBuffers;
+   std::vector<DescriptorSet> m_EntityIdPassSets;
 
    // This frame's draws, kept between frames only to reuse their memory.
    std::vector<DrawItem> m_OpaqueItems;

@@ -19,6 +19,7 @@ PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>]
 | `ScopedId`, `ScopedStyle`, ... | `PikzelEd/UI/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
 | `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection). |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |
+| `SelectionOutline` | `PikzelEd/SelectionOutline.h` | Draws an outline around the selection in the viewport. |
 | `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection. |
 | `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
@@ -100,12 +101,12 @@ An `ImTextureID` is the address of the `DescriptorSet` that binds the texture. `
 
 The scene is rendered off screen into a texture the size of the viewport panel, and the panel draws that texture as an ImGui image. Each frame has two steps, because ImGui decides layout while the UI is built, but GPU work is recorded only once a frame begins:
 
-1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, places the image, draws the transform gizmo, and handles camera input.
-2. In the frame, `ViewportPanel::Render` renders the scene into the texture.
+1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, places the image, draws the transform gizmo, and handles camera input and clicks.
+2. In the frame, `ViewportPanel::Render` renders the scene into the texture, outlines the selection (see [The selection outline](#the-selection-outline)), and, after a click, runs the entity id pass (see [Picking](#picking)).
 
 ```
 BeginFrame (ImGui)  ->  build UI  ->  UpdateWorldTransforms  ->  SwapChain::BeginFrame
-   ->  ViewportPanel::Render: color texture ShaderResource -> ColorAttachment, render scene, -> ShaderResource
+   ->  ViewportPanel::Render: color texture ShaderResource -> ColorAttachment, render scene, outline selection, -> ShaderResource
    ->  ImGuiLayer::Render: draw the UI (sampling the viewport texture) into the back buffer
    ->  SwapChain::EndFrame
 ```
@@ -149,9 +150,46 @@ The third step matters because a matrix does not hold a `Transform` exactly. Spl
 
 Edits made with the gizmo change the scene directly, like those made in the properties panel, until there is undo.
 
+## Picking
+
+Clicking an entity in the viewport selects it; clicking empty space clears the selection. A left click counts only if the mouse did not stray past ImGui's drag threshold while the button was held, so orbiting the camera never changes the selection.
+
+**Finding what is under the mouse.** There are two usual ways. One casts a ray from the camera through the mouse and intersects it with every mesh's triangles on the CPU. That needs a CPU copy of all the geometry, an acceleration structure (a bounding volume hierarchy) to be fast in a large scene, and a CPU repeat of anything the GPU does to vertices, such as skinning once characters animate. The other asks the GPU, which already knows exactly what it drew: render each entity's id instead of its color, and read back the pixel under the mouse. Pikzel does the second. It needs no extra data, and it picks exactly what is visible, including through the holes in cut-out materials.
+
+`SceneRenderer::RenderEntityIds` draws every mesh into an `R32Uint` texture, writing the entity's handle plus one, so that the cleared value 0 means "nothing". It reuses the shadow pass's vertex shader, since it too needs only positions and texture coordinates, with the camera's view-projection in place of a light's; its fragment shader tests cut-out alpha and returns the id. Blended surfaces are drawn as if opaque, so clicking a window picks the window. The pass runs only on the frame after a click, and a one-pixel scissor rectangle around the mouse means only that pixel is shaded: the cost is little more than transforming the vertices.
+
+**Getting the result back.** The CPU cannot read GPU memory the moment a command is recorded: the frame has not run yet, and the GPU runs a frame or two behind. Waiting for it (`WaitIdle`) would stall the editor for a frame on every click. Instead:
+
+1. The clicked pixel is copied (`CommandList::CopyTextureToBuffer`) into a small host-readable buffer, one per frame in flight.
+2. When that in-flight slot comes round again, `SwapChain::BeginFrame` has already waited for the GPU to finish the frame that used it, so `ViewportPanel::Render` reads the buffer then (`CollectPick`).
+3. The next time the UI is built, the selection changes to the entity found.
+
+The selection therefore changes two or three frames after the click, which is too short to notice, and nothing ever waits for the GPU. The same pattern suits any small GPU result the CPU needs: occlusion query counts, GPU timings, or the depth under the mouse.
+
+The id is turned back into an entity with `Scene::FindEntityByHandle`, which checks that the entity still exists: a handle includes the entity's version, so if it was destroyed between the click and the readback, nothing is selected rather than whichever entity took its slot.
+
+Clicking picks the entity whose mesh was hit, which for an imported model is the node inside it rather than the model's root. Selecting the root, or cycling up the hierarchy with repeated clicks, can come later if it proves useful.
+
+## The selection outline
+
+The selected entity is outlined in the viewport, in orange, with its children: selecting an imported model's root outlines the whole model. The outline follows the entity's silhouette and shows through anything in front of it, so a selection hidden behind something else can still be found.
+
+It takes two passes, both after the scene is rendered:
+
+1. `SceneRenderer::RenderEntityMask` draws only the selected entities' meshes into an `R32Uint` mask, nonzero where they cover a pixel. It is the picking pass over the whole image, with every other mesh skipped, so nothing hides the selection. It reuses the viewport's depth buffer, which the scene no longer needs.
+2. `SelectionOutline.slang` runs over every pixel of the viewport's image. A pixel outside the mask, but within the outline's width of a pixel inside it, is blended towards the outline color. The distance to the nearest inside pixel fades the outline's outer pixel, so its edge is smooth rather than stair-stepped.
+
+**Why a mask.** The common alternative uses the stencil buffer: draw the selection, marking its pixels, then draw it again, pushed outwards along its normals, only where nothing is marked. It needs no extra texture, but pushing vertices along normals splits hard edges apart and gives thin parts uneven outlines, and the width is in world units, not pixels, unless the vertex shader corrects for distance. The renderer has no stencil support either. The mask gives an outline of even width in screen space, whatever the mesh, and needs only the picking pass and a small shader.
+
+**Cost.** The mask pass draws only the selection. The outline pass reads up to (2w + 1)² mask texels per pixel, 25 for the default 2 pixel width, which is negligible at editor resolutions. Wide outlines would want a jump flood instead, which finds every pixel's nearest inside pixel in log₂(w) passes. Neither pass runs when nothing is selected.
+
+The width is 2 logical pixels, scaled by the display scale like the rest of the UI (see [Display scaling](#display-scaling)).
+
 ## Panels and shared state
 
 A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection and the component registry: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
+
+**Revealing the selection.** The selection can change without the hierarchy's involvement, by picking in the viewport or importing a model. The hierarchy then opens the selected entity's ancestors and, if the entity is out of view, scrolls to centre it. It notices by comparing the selection with the one it saw last frame, rather than being told: panels share state, not messages, and a selection made while the hierarchy was closed is still revealed when it reopens. Selections made by clicking in the hierarchy are already in view, and are left alone so the tree does not move under the mouse.
 
 The default layout (hierarchy above properties on the left, console along the bottom, viewport filling the rest) is built with ImGui's dock builder when there is no saved layout. The hierarchy, properties and viewport start with their tab bars hidden; the triangle in a panel's corner shows it again. View > Reset Layout gets it back, as does deleting `PikzelEd.ini`.
 
@@ -182,5 +220,5 @@ The environment (sky or panorama) and the viewport's exposure belong to the rend
 - **Undo and redo**: commands applied to the scene, one per `EditResult` edit. The properties panel edits the scene directly for now.
 - **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. That needs edits to go through commands, like undo.
 - **An asset browser** panel, for finding and dragging in models and scenes from the project, alongside the native dialogs.
-- **Picking**: selecting an entity by clicking it in the viewport.
+- **Picking lights and other entities without meshes**, which the id pass cannot see. Icons drawn in the viewport, and drawn into the id pass too, would give them something to click.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

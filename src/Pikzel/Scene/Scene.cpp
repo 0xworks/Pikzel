@@ -101,6 +101,12 @@ Entity Scene::FindEntity(const Id id) const {
 }
 
 
+Entity Scene::FindEntityByHandle(const uint32_t handle) const {
+   const Entity entity{handle};
+   return IsValid(entity) ? entity : Entity{};
+}
+
+
 std::size_t Scene::GetEntityCount() const {
    return m_EntitiesById.size();
 }

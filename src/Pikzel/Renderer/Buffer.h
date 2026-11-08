@@ -43,6 +43,12 @@ struct BufferSettings {
    //  - true: memory the CPU writes directly with Write(), and the GPU reads from. Used for
    //    data that changes every frame, such as per-frame constants.
    bool isHostWritable = false;
+
+   // Memory the GPU writes (with CommandList::CopyTextureToBuffer) and the CPU reads back
+   // with Read(): system memory that the CPU caches, so reading it is fast. For getting
+   // results back from the GPU, such as the entity under the mouse when picking. Exclusive
+   // with isHostWritable.
+   bool isHostReadable = false;
 };
 
 // A GPU buffer together with the memory backing it.
@@ -84,9 +90,14 @@ public:
    // Copies data into a host-writable buffer, starting offset bytes in.
    void Write(std::span<const std::byte> data, uint64_t offset = 0);
 
+   // Copies a host-readable buffer's contents, starting offset bytes in, into data. Like
+   // Write(), it does not synchronise with the GPU: the GPU must have finished writing.
+   void Read(std::span<std::byte> data, uint64_t offset = 0) const;
+
    uint64_t GetSize() const;
    BufferUsage GetUsage() const;
    bool IsHostWritable() const;
+   bool IsHostReadable() const;
 
    // Renderer internal.
    nri::Buffer& GetNriBuffer() const;
@@ -103,6 +114,7 @@ private:
    uint64_t m_Size = 0;
    BufferUsage m_Usage = BufferUsage::None;
    bool m_IsHostWritable = false;
+   bool m_IsHostReadable = false;
 };
 
 }

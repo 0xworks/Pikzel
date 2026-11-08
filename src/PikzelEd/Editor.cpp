@@ -102,7 +102,7 @@ Editor::Editor(const EditorSettings& settings)
 : m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene, .components = m_Components}, m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
 
-   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer);
+   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());

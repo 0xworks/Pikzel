@@ -107,6 +107,19 @@ TEST_CASE("Entity handles", "[Scene]") {
       CHECK(second.GetVersion() != first.GetVersion());
    }
 
+   SECTION("raw handles find their entity while it lives") {
+      const pk::Entity first = scene.CreateEntity();
+      const uint32_t handle = first.GetHandle();
+      CHECK(scene.FindEntityByHandle(handle) == first);
+      CHECK(scene.FindEntityByHandle(pk::Entity{}.GetHandle()).IsNull());
+
+      // The slot is reused, but the old handle's version no longer matches.
+      scene.DestroyEntity(first);
+      const pk::Entity second = scene.CreateEntity();
+      CHECK(scene.FindEntityByHandle(handle).IsNull());
+      CHECK(scene.FindEntityByHandle(second.GetHandle()) == second);
+   }
+
    SECTION("handles hash by identity") {
       std::unordered_set<pk::Entity> set;
       const pk::Entity a = scene.CreateEntity();

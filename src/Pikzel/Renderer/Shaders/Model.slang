@@ -13,6 +13,10 @@
 // the same push constants and material set, but its frame set holds only b1, the cascade's
 // ShadowPassConstants: it renders into the shadow map, so it must not also have it bound
 // for reading.
+//
+// The entity id pass (ShadowVertexMain again, with PickFragmentMain) renders the id of the
+// entity at each pixel, for picking in the editor. It has the shadow pass's layout, with the
+// camera's view-projection in place of a light's.
 
 import Pbr;
 
@@ -39,6 +43,9 @@ struct DrawConstants {
    // reverses the winding of every triangle, so the rasteriser sees front faces as back
    // faces and the other way round.
    uint isMirrored;
+   // Which entity the mesh belongs to, for the entity id pass: its handle plus one, so that 0
+   // can mean "no entity". Unused by the other passes.
+   uint entityId;
 };
 
 struct FrameConstants {
@@ -519,4 +526,28 @@ void ShadowFragmentMain(ShadowVertexOutput input) {
    if (alpha < g_Material.alphaCutoff) {
       discard;
    }
+}
+
+
+// ------------------------------------------------------------------------------------
+// Entity id pass
+// ------------------------------------------------------------------------------------
+//
+// Writes the id of the entity each pixel shows, so that the editor can find what is under
+// the mouse by reading back one pixel. It reuses ShadowVertexMain, with the camera's
+// view-projection as the pass's constants, since it too needs only positions and texture
+// coordinates.
+//
+// Every surface is drawn as if opaque, blended ones included: clicking a window should pick
+// the window. Cut-out materials still discard their holes, so clicking through the gap
+// between two leaves picks what is behind them. Materials that are not cut-outs have an
+// alphaCutoff of 0, and alpha is never below 0, so for them the test never discards.
+
+[shader("fragment")]
+uint PickFragmentMain(ShadowVertexOutput input) : SV_Target {
+   const float alpha = g_Material.baseColorFactor.a * g_BaseColor.Sample(g_Sampler, input.uv).a;
+   if (alpha < g_Material.alphaCutoff) {
+      discard;
+   }
+   return g_Draw.entityId;
 }
