@@ -28,6 +28,8 @@ nri::AccessLayoutStage ToNri(const TextureState state) {
          return {nri::AccessBits::COLOR_ATTACHMENT, nri::Layout::COLOR_ATTACHMENT, nri::StageBits::COLOR_ATTACHMENT};
       case TextureState::DepthAttachment:
          return {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
+      case TextureState::CopySource:
+         return {nri::AccessBits::COPY_SOURCE, nri::Layout::COPY_SOURCE, nri::StageBits::COPY};
       case TextureState::Undefined:
       default:
          return {nri::AccessBits::NONE, nri::Layout::UNDEFINED, nri::StageBits::NONE};
@@ -211,6 +213,44 @@ void CommandList::TransitionTexture(const Texture& texture, const TextureState b
    nri::BarrierDesc desc = {};
    desc.textures = &barrier;
    desc.textureNum = 1;
+   m_Nri->CmdBarrier(*m_CommandBuffer, desc);
+}
+
+
+void CommandList::CopyTextureToBuffer(const Texture& texture, const ScissorRect& region, const Buffer& buffer, const uint32_t rowPitch) {
+   assert(buffer.IsHostReadable() && "CopyTextureToBuffer() needs a buffer created with isHostReadable");
+   assert(region.x >= 0 && region.y >= 0 && region.x + region.width <= texture.GetWidth() && region.y + region.height <= texture.GetHeight() && "CopyTextureToBuffer() region must be inside the texture");
+   assert(static_cast<uint64_t>(rowPitch) * region.height <= buffer.GetSize() && "CopyTextureToBuffer() buffer is too small for the region");
+
+   const nri::TextureRegionDesc source = {
+      .x = static_cast<nri::Dim_t>(region.x),
+      .y = static_cast<nri::Dim_t>(region.y),
+      .z = 0,
+      .width = static_cast<nri::Dim_t>(region.width),
+      .height = static_cast<nri::Dim_t>(region.height),
+      .depth = 1,
+      .mipOffset = 0,
+      .layerOffset = 0,
+      .planes = nri::PlaneBits::ALL,
+   };
+   const nri::TextureDataLayoutDesc destination = {
+      .offset = 0,
+      .rowPitch = rowPitch,
+      .slicePitch = rowPitch * region.height,
+   };
+   m_Nri->CmdReadbackTextureToBuffer(*m_CommandBuffer, buffer.GetNriBuffer(), destination, texture.GetNriTexture(), source);
+
+   // On Vulkan, writes by the GPU are not visible to the CPU until a barrier makes them
+   // available to the host. Waiting for the frame's fence then makes them visible. This is a
+   // global (memory) barrier rather than one on the buffer: it has the same effect, and NRI's
+   // validation rejects host access in buffer barriers.
+   nri::GlobalBarrierDesc barrier = {};
+   barrier.before = {nri::AccessBits::COPY_DESTINATION, nri::StageBits::COPY};
+   barrier.after = {nri::AccessBits::HOST_READ, nri::StageBits::HOST};
+
+   nri::BarrierDesc desc = {};
+   desc.globals = &barrier;
+   desc.globalNum = 1;
    m_Nri->CmdBarrier(*m_CommandBuffer, desc);
 }
 

@@ -86,6 +86,12 @@ public:
 
    std::size_t GetEntityCount() const;
 
+   // The entity whose raw handle (Entity::GetHandle) is handle, or null if no live entity has
+   // it. For handles that went somewhere as plain numbers and came back, such as the entity
+   // ids the renderer draws for picking. A handle includes the entity's version, so one kept
+   // after its entity was destroyed does not find a new entity in the same slot.
+   Entity FindEntityByHandle(uint32_t handle) const;
+
    // Attaches a component, constructed from args, and returns it. The entity must not have
    // one already. Aggregate components are easiest to pass whole:
    //    scene.Add<Light>(entity, Light{.Type = LightType::Spot, .Intensity = 500.0f});

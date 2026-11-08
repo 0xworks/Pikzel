@@ -254,4 +254,9 @@ GraphicsApi GraphicsDevice::GetApi() const {
    return m_Api;
 }
 
+
+uint32_t GraphicsDevice::GetTextureCopyRowAlignment() const {
+   return m_Nri->GetDeviceDesc(*m_Device).memoryAlignment.uploadBufferTextureRow;
+}
+
 }

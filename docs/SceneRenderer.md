@@ -85,6 +85,12 @@ The alternatives need information the renderer does not have. Caching the maps o
 
 The shadow map textures are created at their largest (4 spot layers, 4 cubes: 16 MB and 24 MB of 32-bit depth), so the number of shadowed lights can change from frame to frame. Every layer is cleared when the renderer is created (D3D12 does not allow a depth texture to be sampled before it has been cleared; see [Renderer](Renderer.md#depth-only-passes-and-sampled-depth)). Layers that no light uses this frame keep whatever they last held, which is harmless: no light's `shadowIndex` refers to them.
 
+## Entity ids
+
+`RenderEntityIds` is a separate pass, for picking: it draws each pixel's entity (its handle plus one, 0 for nothing) into an `R32Uint` target, within a scissor rectangle, typically a single pixel. It gathers draws itself rather than reusing the last `Render`'s, so it can be called on its own, and shares the shadow pass's vertex shader and layout. The draw constants carry the entity id for it; the other passes ignore it. See [Editor](Editor.md#picking) for how the editor uses it.
+
+`RenderEntityMask` is the same pass over the whole target, drawing only the meshes of a given list of entities. With nothing else drawn, the result is the entities' full silhouette, and the editor outlines it to show the selection (see [Editor](Editor.md#the-selection-outline)).
+
 ## Camera and exposure
 
 The camera is a `SceneView` passed to `Render`, not an entity in the scene. A camera component makes sense once there is an editor with several viewports, or a game that switches between cameras; until then, an argument is the simplest thing that works and keeps the choice of camera visibly in the caller's hands.

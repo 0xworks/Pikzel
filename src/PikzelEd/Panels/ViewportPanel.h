@@ -1,20 +1,25 @@
 #pragma once
 
 #include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/ImGui/ImGuiRenderer.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/SelectionOutline.h"
 #include "PikzelEd/TransformGizmo.h"
 
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace Pikzel {
 
 class CommandList;
 class GraphicsDevice;
 class SceneRenderer;
+struct SceneView;
 
 // Shows the scene, seen through the editor camera, in a panel of its own.
 //
@@ -27,13 +32,30 @@ class SceneRenderer;
 //  1. OnImGui, while the UI is built: works out the panel's size (recreating the textures if
 //     it changed), places the image, draws the transform gizmo over the selected entity, and
 //     handles camera input;
-//  2. Render, in the frame: renders the scene into the texture, ready for ImGui to sample.
+//  2. Render, in the frame: renders the scene into the texture, outlines the selection (see
+//     SelectionOutline), and leaves the texture ready for ImGui to sample.
 //
 // The image texture moves between two states (see TextureState). The scene renderer draws
 // into it as a ColorAttachment, then it is transitioned to ShaderResource for ImGui to sample
 // later in the same frame. The barriers order those uses on the GPU, and also order this
 // frame's rendering after the previous frame's sampling, so one texture serves every frame in
 // flight.
+//
+// Picking
+// -------
+// Clicking the viewport selects the entity under the mouse. The scene renderer draws entity
+// ids into an integer texture (SceneRenderer::RenderEntityIds), only at the clicked pixel,
+// and that pixel is copied into a buffer the CPU can read. The CPU cannot read it at once: the
+// GPU runs a frame or two behind. Each frame in flight has its own buffer, and a frame's
+// buffer is read when its in-flight slot comes round again, by which time the swap chain has
+// waited for the GPU to finish that frame. The selection therefore changes a couple of frames
+// after the click, which is not noticeable, and nothing ever waits for the GPU.
+//
+// The alternative, casting a ray from the mouse against every mesh's triangles on the CPU,
+// needs a CPU copy of all geometry (and an acceleration structure to be fast), and must
+// repeat whatever the GPU does to vertices, such as skinning once there is animation. The id
+// pass sees exactly what was drawn, cut-out holes included, for the cost of one extra pass
+// on the frames that need it.
 class ViewportPanel final : public Panel {
 public:
    // The formats of the viewport's color and depth textures, which the SceneRenderer must be
@@ -41,10 +63,12 @@ public:
    static constexpr Format ColorFormat = Format::RGBA8Srgb;
    static constexpr Format DepthFormat = Format::D32Float;
 
-   ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer);
+   // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
+   ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, uint32_t framesInFlight);
 
-   // Records rendering the scene into the viewport's image, if the panel was drawn this frame.
-   // WorldTransforms must be up to date.
+   // Records rendering the scene into the viewport's image, if the panel was drawn this frame,
+   // and the entity id pass if there was a click to pick from. Reads back the result of a
+   // pick made when inFlightIndex was last used. WorldTransforms must be up to date.
    void Render(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
 
    // Points the camera at a box, so that it fills the view.
@@ -58,6 +82,11 @@ protected:
 
 private:
    void Resize(uint32_t width, uint32_t height);
+   SceneView GetSceneView() const;
+   // Records the entity id pass for the requested pick, and the copy of its pixel.
+   void RecordPick(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
+   // Reads the entity a pick made with this in-flight slot found, if there was one.
+   void CollectPick(const Scene& scene, uint32_t inFlightIndex);
    void HandleGizmoShortcuts();
    void DrawOverlay();
 
@@ -66,10 +95,16 @@ private:
 
    Texture m_ColorTexture;
    Texture m_DepthTexture;
+   // The entity id under each pixel, rendered only when picking.
+   Texture m_EntityIdTexture;
    ImGuiImage m_Image;
+   SelectionOutline m_SelectionOutline;
    // The textures have just been created, and hold nothing: their first transition comes
    // from the Undefined state.
    bool m_AreTexturesNew = true;
+   // m_EntityIdTexture has not been rendered into since it was created. Otherwise it was
+   // last left in the CopySource state.
+   bool m_IsEntityIdTextureNew = true;
    // Whether OnImGui placed the image this frame. A hidden panel's scene is not rendered.
    bool m_IsImagePlaced = false;
 
@@ -78,6 +113,29 @@ private:
    // of the last frame. While it is, the gizmo ignores the mouse.
    bool m_IsCameraMoving = false;
    TransformGizmo m_Gizmo;
+
+   // A pixel of the viewport's textures that was clicked, to be picked from in the next
+   // Render.
+   struct PickRequest {
+      uint32_t x = 0;
+      uint32_t y = 0;
+   };
+   std::optional<PickRequest> m_PickRequest;
+   // Per frame in flight: a buffer the clicked pixel's id is copied into, and whether a pick
+   // was recorded in that frame and awaits reading.
+   std::vector<Buffer> m_PickBuffers;
+   std::vector<bool> m_IsPickPending;
+   // The bytes between rows in the pick buffers. One row is copied, but the copy still needs
+   // an aligned row pitch.
+   uint32_t m_PickRowPitch = 0;
+   // A finished pick's result, for OnImGui to make the selection: the entity clicked, or null
+   // for empty space.
+   std::optional<Entity> m_PickedEntity;
+   // The selected entity and its descendants, as of OnImGui, for Render to outline. Selecting
+   // a model's root outlines the whole model.
+   std::vector<Entity> m_OutlinedEntities;
+   // The outline's width in pixels of the texture, from the UI and display scales.
+   float m_OutlineWidth = 2.0f;
    float m_NearDistance = 0.01f;
    float m_Ev100 = 15.0f;
    bool m_IsCascadeViewEnabled = false;

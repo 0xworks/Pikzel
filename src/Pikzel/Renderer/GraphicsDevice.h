@@ -113,6 +113,10 @@ public:
 
    GraphicsApi GetApi() const;
 
+   // The alignment, in bytes, of each row of texels in a buffer that a texture is copied to
+   // (see CommandList::CopyTextureToBuffer). 256 on D3D12; usually smaller on Vulkan.
+   uint32_t GetTextureCopyRowAlignment() const;
+
    // Renderer internal: used by the other renderer classes to call into NRI.
    const NriInterface& GetNri() const;
    nri::Device& GetDevice() const;

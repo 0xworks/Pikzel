@@ -13,6 +13,7 @@ namespace Pikzel {
 //  - Unorm: unsigned integer mapped to [0, 1]
 //  - Srgb:  as Unorm, but the GPU converts from sRGB to linear when reading and back
 //           when writing
+//  - Uint:  unsigned integer, read and written as it is
 enum class Format : uint8_t {
    Unknown,
 
@@ -29,6 +30,10 @@ enum class Format : uint8_t {
    BGRA8Srgb,
    RGB10A2Unorm,
    RGBA16Float,
+
+   // Integer render targets, holding values that are not colors: the editor's entity ids,
+   // for picking. Integer targets cannot be blended or filtered.
+   R32Uint,
 
    // Depth buffers
    D32Float,

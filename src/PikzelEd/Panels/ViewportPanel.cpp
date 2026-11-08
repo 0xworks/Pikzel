@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace Pikzel {
 
@@ -19,6 +20,15 @@ namespace {
 
 // The textures start small; the first frame resizes them to the panel.
 constexpr uint32_t s_InitialSize = 64;
+
+
+// Appends entity and all its descendants to entities.
+void CollectSubtree(const Scene& scene, const Entity entity, std::vector<Entity>& entities) {
+   entities.push_back(entity);
+   scene.ForEachChild(entity, [&](const Entity child) {
+      CollectSubtree(scene, child, entities);
+   });
+}
 
 
 Texture CreateColorTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
@@ -30,14 +40,30 @@ Texture CreateDepthTexture(GraphicsDevice& device, const uint32_t width, const u
    return Texture(device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
 }
 
+
+Texture CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
+   return Texture(device, {.width = width, .height = height, .format = SceneRenderer::EntityIdFormat, .usage = TextureUsage::ColorAttachment});
+}
+
 }
 
 
-ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer)
-: Panel("Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false), m_Device(device), m_SceneRenderer(sceneRenderer), m_ColorTexture(CreateColorTexture(device, s_InitialSize, s_InitialSize)), m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize)), m_Image(imGuiRenderer, m_ColorTexture) {}
+ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const uint32_t framesInFlight)
+: Panel("Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false), m_Device(device), m_SceneRenderer(sceneRenderer), m_ColorTexture(CreateColorTexture(device, s_InitialSize, s_InitialSize)), m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize)), m_EntityIdTexture(CreateEntityIdTexture(device, s_InitialSize, s_InitialSize)), m_Image(imGuiRenderer, m_ColorTexture), m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize), m_IsPickPending(framesInFlight, false) {
+   // One 4-byte id, in a row padded to the alignment copies need.
+   const uint32_t alignment = device.GetTextureCopyRowAlignment();
+   m_PickRowPitch = (static_cast<uint32_t>(sizeof(uint32_t)) + alignment - 1) / alignment * alignment;
+   for (uint32_t i = 0; i < framesInFlight; ++i) {
+      m_PickBuffers.emplace_back(device, BufferSettings{.size = m_PickRowPitch, .isHostReadable = true});
+   }
+}
 
 
 void ViewportPanel::Render(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+   // Before anything else: a pick made in this slot's previous frame is finished now, even if
+   // the panel is hidden this frame.
+   CollectPick(scene, inFlightIndex);
+
    if (!m_IsImagePlaced) {
       return;
    }
@@ -49,24 +75,73 @@ void ViewportPanel::Render(const Scene& scene, CommandList& commandList, const u
    commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
    m_AreTexturesNew = false;
 
-   m_SceneRenderer.Render(
-      scene,
-      {
-         .viewMatrix = m_Camera.GetViewMatrix(),
-         .position = m_Camera.GetPosition(),
-         .forward = m_Camera.GetForward(),
-         .verticalFov = m_Camera.GetVerticalFov(),
-         .nearDistance = m_NearDistance,
-         .ev100 = m_Ev100,
-         .isCascadeViewEnabled = m_IsCascadeViewEnabled,
-      },
-      commandList,
-      m_ColorTexture.GetRenderTarget(),
-      m_DepthTexture.GetRenderTarget(),
-      inFlightIndex
-   );
-
+   const SceneView view = GetSceneView();
+   m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
+   if (!m_OutlinedEntities.empty()) {
+      // The outline's mask pass reuses the depth texture; the barrier orders its depth writes
+      // after the scene's.
+      commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
+      const ImVec4& color = Theme::SelectionOutline;
+      m_SelectionOutline.Render(m_SceneRenderer, scene, view, m_OutlinedEntities, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), Color::FromSrgb(color.x, color.y, color.z, color.w), m_OutlineWidth, inFlightIndex);
+   }
    commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+
+   if (m_PickRequest) {
+      RecordPick(scene, commandList, inFlightIndex);
+      m_PickRequest.reset();
+   }
+}
+
+
+SceneView ViewportPanel::GetSceneView() const {
+   return {
+      .viewMatrix = m_Camera.GetViewMatrix(),
+      .position = m_Camera.GetPosition(),
+      .forward = m_Camera.GetForward(),
+      .verticalFov = m_Camera.GetVerticalFov(),
+      .nearDistance = m_NearDistance,
+      .ev100 = m_Ev100,
+      .isCascadeViewEnabled = m_IsCascadeViewEnabled,
+   };
+}
+
+
+void ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+   // The panel may have been resized since the click.
+   const ScissorRect pixel = {
+      .x = static_cast<int32_t>(std::min(m_PickRequest->x, m_EntityIdTexture.GetWidth() - 1)),
+      .y = static_cast<int32_t>(std::min(m_PickRequest->y, m_EntityIdTexture.GetHeight() - 1)),
+      .width = 1,
+      .height = 1,
+   };
+
+   // The id pass reuses the depth texture, which the scene was just rendered into: the
+   // DepthAttachment-to-DepthAttachment barrier orders the id pass's depth writes after the
+   // scene's. The id texture's first use comes from Undefined, and later ones from the
+   // CopySource state the previous pick left it in.
+   commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
+   commandList.TransitionTexture(m_EntityIdTexture, m_IsEntityIdTextureNew ? TextureState::Undefined : TextureState::CopySource, TextureState::ColorAttachment);
+   m_IsEntityIdTextureNew = false;
+
+   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), pixel, inFlightIndex);
+
+   commandList.TransitionTexture(m_EntityIdTexture, TextureState::ColorAttachment, TextureState::CopySource);
+   commandList.CopyTextureToBuffer(m_EntityIdTexture, pixel, m_PickBuffers[inFlightIndex], m_PickRowPitch);
+   m_IsPickPending[inFlightIndex] = true;
+}
+
+
+void ViewportPanel::CollectPick(const Scene& scene, const uint32_t inFlightIndex) {
+   if (!m_IsPickPending[inFlightIndex]) {
+      return;
+   }
+   m_IsPickPending[inFlightIndex] = false;
+
+   uint32_t id = 0;
+   m_PickBuffers[inFlightIndex].Read(std::as_writable_bytes(std::span(&id, 1)));
+   // Ids are handles plus one, with 0 for empty space (see SceneRenderer::RenderEntityIds).
+   // The entity may have been destroyed since, in which case nothing is found.
+   m_PickedEntity = id == 0 ? Entity{} : scene.FindEntityByHandle(id - 1);
 }
 
 
@@ -112,7 +187,19 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    // The gizmo is drawn over the image, with the projection the scene is rendered with, so its
    // handles sit exactly on the entity.
    HandleGizmoShortcuts();
+   // A pick finished since the last frame: select what it found, or nothing if it found
+   // empty space.
+   if (m_PickedEntity) {
+      context.selection = *m_PickedEntity;
+      m_PickedEntity.reset();
+   }
+
    const bool hasSelection = context.scene.IsValid(context.selection);
+   m_OutlinedEntities.clear();
+   if (hasSelection) {
+      CollectSubtree(context.scene, context.selection, m_OutlinedEntities);
+   }
+   m_OutlineWidth = 2.0f * GetUiScale() * framebufferScale.x;
    if (hasSelection) {
       const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
       m_Gizmo.SetSnapping(ImGui::GetIO().KeyCtrl);
@@ -135,9 +222,23 @@ void ViewportPanel::OnImGui(EditorContext& context) {
       isHovered = ImGui::IsWindowHovered();
       ImGui::Dummy(size);
    } else {
-      ImGui::InvisibleButton("##Viewport", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+      const bool isClicked = ImGui::InvisibleButton("##Viewport", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
       isHovered = ImGui::IsItemHovered();
       isActive = ImGui::IsItemActive();
+
+      // A left click that did not turn into a drag (an orbit) picks the entity under the
+      // mouse. The button reports the click when the button is released over it. How far
+      // the mouse strayed while held is checked, rather than where it ended up, so an orbit
+      // that comes back to where it started does not count as a click.
+      const ImGuiIO& clickIo = ImGui::GetIO();
+      const bool isDrag = clickIo.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= clickIo.MouseDragThreshold * clickIo.MouseDragThreshold;
+      if (isClicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !isDrag) {
+         const ImVec2 mouse = ImGui::GetMousePos();
+         m_PickRequest = PickRequest{
+            .x = static_cast<uint32_t>(std::max(0.0f, (mouse.x - position.x) * framebufferScale.x)),
+            .y = static_cast<uint32_t>(std::max(0.0f, (mouse.y - position.y) * framebufferScale.y)),
+         };
+      }
    }
    m_IsCameraMoving = isActive;
 
@@ -181,6 +282,9 @@ void ViewportPanel::Resize(const uint32_t width, const uint32_t height) {
    m_Device.WaitIdle();
    m_ColorTexture = CreateColorTexture(m_Device, width, height);
    m_DepthTexture = CreateDepthTexture(m_Device, width, height);
+   m_EntityIdTexture = CreateEntityIdTexture(m_Device, width, height);
+   m_IsEntityIdTextureNew = true;
+   m_SelectionOutline.Resize(width, height);
    m_Image.SetTexture(m_ColorTexture);
    m_AreTexturesNew = true;
 }

@@ -113,6 +113,8 @@ enum class TextureState : uint8_t {
    // before shaders read it, and the GPU may store depth in a compressed layout that the
    // texture units cannot read, so the barrier also decompresses it.
    DepthAttachment,
+   // Read by a copy command, such as CommandList::CopyTextureToBuffer.
+   CopySource,
 };
 
 // Records GPU commands into a command buffer.
@@ -180,6 +182,19 @@ public:
    // (all layers, so all faces of a cube) from one state to another. mipCount 0 means every
    // level from firstMip on. See TextureState.
    void TransitionTexture(const Texture& texture, TextureState before, TextureState after, uint32_t firstMip = 0, uint32_t mipCount = 0);
+
+   // Copies a rectangle of a texture's first mip level and layer into a host-readable buffer,
+   // for the CPU to read once the GPU has finished (see Buffer::Read). The texture must be in
+   // the CopySource state.
+   //
+   // In the buffer, each row of texels starts rowPitch bytes after the previous one. GPUs
+   // copy rows to and from buffers at aligned addresses, so rowPitch must be a multiple of
+   // GraphicsDevice::GetTextureCopyRowAlignment(), and at least a row's worth of texels.
+   //
+   // A barrier after the copy makes its writes visible to the CPU. The CPU must still wait
+   // for the GPU to finish the frame before reading, which SwapChain::BeginFrame does when
+   // the frame's in-flight slot comes round again.
+   void CopyTextureToBuffer(const Texture& texture, const ScissorRect& region, const Buffer& buffer, uint32_t rowPitch);
 
 private:
    const NriInterface* m_Nri = nullptr;

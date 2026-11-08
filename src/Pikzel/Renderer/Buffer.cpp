@@ -85,7 +85,7 @@ Buffer::~Buffer() {
 
 
 Buffer::Buffer(Buffer&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_Buffer(std::exchange(other.m_Buffer, nullptr)), m_ConstantBufferView(std::exchange(other.m_ConstantBufferView, nullptr)), m_Memory(std::exchange(other.m_Memory, {})), m_Size(std::exchange(other.m_Size, 0)), m_Usage(std::exchange(other.m_Usage, BufferUsage::None)), m_IsHostWritable(std::exchange(other.m_IsHostWritable, false)) {}
+: m_Device(std::exchange(other.m_Device, nullptr)), m_Buffer(std::exchange(other.m_Buffer, nullptr)), m_ConstantBufferView(std::exchange(other.m_ConstantBufferView, nullptr)), m_Memory(std::exchange(other.m_Memory, {})), m_Size(std::exchange(other.m_Size, 0)), m_Usage(std::exchange(other.m_Usage, BufferUsage::None)), m_IsHostWritable(std::exchange(other.m_IsHostWritable, false)), m_IsHostReadable(std::exchange(other.m_IsHostReadable, false)) {}
 
 
 Buffer& Buffer::operator=(Buffer&& other) noexcept {
@@ -98,6 +98,7 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
       m_Size = std::exchange(other.m_Size, 0);
       m_Usage = std::exchange(other.m_Usage, BufferUsage::None);
       m_IsHostWritable = std::exchange(other.m_IsHostWritable, false);
+      m_IsHostReadable = std::exchange(other.m_IsHostReadable, false);
    }
    return *this;
 }
@@ -119,6 +120,22 @@ void Buffer::Write(const std::span<const std::byte> data, const uint64_t offset)
 }
 
 
+void Buffer::Read(const std::span<std::byte> data, const uint64_t offset) const {
+   assert(m_IsHostReadable && "Read() needs a buffer created with isHostReadable");
+   assert(offset + data.size() <= m_Size && "Read() past the end of the buffer");
+
+   // On Vulkan, mapping invalidates CPU caches if the memory is not host-coherent, so the
+   // CPU sees what the GPU wrote rather than stale cached data.
+   const auto& nri = m_Device->GetNri();
+   const void* source = nri.MapBuffer(*m_Buffer, offset, data.size());
+   if (!source) {
+      throw std::runtime_error("MapBuffer failed");
+   }
+   std::memcpy(data.data(), source, data.size());
+   nri.UnmapBuffer(*m_Buffer);
+}
+
+
 uint64_t Buffer::GetSize() const {
    return m_Size;
 }
@@ -131,6 +148,11 @@ BufferUsage Buffer::GetUsage() const {
 
 bool Buffer::IsHostWritable() const {
    return m_IsHostWritable;
+}
+
+
+bool Buffer::IsHostReadable() const {
+   return m_IsHostReadable;
 }
 
 
@@ -147,10 +169,12 @@ nri::Descriptor& Buffer::GetNriConstantBufferView() const {
 
 void Buffer::Create(const BufferSettings& settings) {
    assert(settings.size > 0 && "A buffer cannot be empty");
+   assert(!(settings.isHostWritable && settings.isHostReadable) && "A buffer is host-writable or host-readable, not both");
 
    m_Size = settings.size;
    m_Usage = settings.usage;
    m_IsHostWritable = settings.isHostWritable;
+   m_IsHostReadable = settings.isHostReadable;
 
    const auto& nri = m_Device->GetNri();
    const auto& deviceDesc = nri.GetDeviceDesc(m_Device->GetDevice());
@@ -165,7 +189,7 @@ void Buffer::Create(const BufferSettings& settings) {
    // object whose constructor threw, so release what has been created so far on failure.
    try {
       nri::ResourceGroupDesc resourceGroupDesc = {};
-      resourceGroupDesc.memoryLocation = settings.isHostWritable ? nri::MemoryLocation::DEVICE_UPLOAD : nri::MemoryLocation::DEVICE;
+      resourceGroupDesc.memoryLocation = settings.isHostWritable ? nri::MemoryLocation::DEVICE_UPLOAD : (settings.isHostReadable ? nri::MemoryLocation::HOST_READBACK : nri::MemoryLocation::DEVICE);
       resourceGroupDesc.buffers = &m_Buffer;
       resourceGroupDesc.bufferNum = 1;
 

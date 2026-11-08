@@ -41,12 +41,14 @@ struct DrawConstants {
    Float4x4 model;
    Float3x4 normalMatrix;
    uint32_t isMirrored;
+   uint32_t entityId;
 };
 
 static_assert(offsetof(DrawConstants, model) == 0);
 static_assert(offsetof(DrawConstants, normalMatrix) == 64);
 static_assert(offsetof(DrawConstants, isMirrored) == 112);
-static_assert(sizeof(DrawConstants) == 116);
+static_assert(offsetof(DrawConstants, entityId) == 116);
+static_assert(sizeof(DrawConstants) == 120);
 
 // The number of shadow cascades. Must match CASCADE_COUNT in Model.slang, which keeps
 // per-cascade values in float4s, so it is at most 4.
@@ -247,6 +249,31 @@ Pipeline CreateShadowPipeline(GraphicsDevice& device, const Shader& vertexShader
          // representable step, is far too small to matter at the depths an orthographic
          // projection produces.
          .depthBias = {.slope = -2.0f},
+      }
+   );
+}
+
+
+// A pipeline for the entity id pass (see RenderEntityIds): the shadow pass's vertex shader
+// and layout, so that the pass's frame set holds only its view-projection, with a fragment
+// shader that writes each draw's entity id. Every material binds its material set, for the
+// cut-out test.
+Pipeline CreateEntityIdPipeline(GraphicsDevice& device, const Format depthFormat, const Shader& vertexShader, const Shader& fragmentShader, const Culling culling) {
+   return Pipeline(
+      device,
+      {
+         .vertexShader = &vertexShader,
+         .fragmentShader = &fragmentShader,
+         .vertexAttributes = {s_VertexAttributes[0], s_VertexAttributes[2]},
+         .vertexStride = sizeof(MeshVertex),
+         .descriptorSets = {
+            {.registerSpace = 1, .ranges = {{.type = DescriptorType::ConstantBuffer, .baseRegister = 1}}},
+            GetMaterialSetLayout(),
+         },
+         .pushConstantsSize = sizeof(DrawConstants),
+         .cullMode = s_CullModes[static_cast<std::size_t>(culling)],
+         .colorFormat = SceneRenderer::EntityIdFormat,
+         .depthFormat = depthFormat,
       }
    );
 }
@@ -543,6 +570,11 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings
       }
    }
 
+   const Shader entityIdFragmentShader(device, "Model", "PickFragmentMain");
+   for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
+      m_EntityIdPipelines.push_back(CreateEntityIdPipeline(device, settings.depthFormat, shadowVertexShader, entityIdFragmentShader, culling));
+   }
+
    // The environment's textures are bound by SetEnvironment.
    for (uint32_t i = 0; i < settings.framesInFlight; ++i) {
       const Buffer& buffer = m_FrameConstantBuffers.emplace_back(device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
@@ -553,6 +585,8 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings
       set.SetTexture(FrameBindingPointShadowMaps, m_PointShadowMaps);
       set.SetSampler(FrameBindingSampler, m_EnvironmentSampler);
       set.SetSampler(FrameBindingShadowSampler, m_ShadowSampler);
+      const Buffer& entityIdBuffer = m_EntityIdPassBuffers.emplace_back(device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
+      m_EntityIdPassSets.emplace_back(device, m_EntityIdPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, entityIdBuffer);
       for (uint32_t pass = 0; pass < s_MaxShadowPasses; ++pass) {
          const Buffer& passBuffer = m_ShadowPassBuffers.emplace_back(device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
          m_ShadowPassSets.emplace_back(device, m_ShadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, passBuffer);
@@ -658,7 +692,7 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
    m_BlendedItems.clear();
    std::optional<BoundingBox> bounds;
 
-   scene.Each<const MeshInstance, const WorldTransform>([&](Entity, const MeshInstance& instance, const WorldTransform& worldTransform) {
+   scene.Each<const MeshInstance, const WorldTransform>([&](const Entity entity, const MeshInstance& instance, const WorldTransform& worldTransform) {
       // Not resolved to an uploaded mesh (see MeshInstance), so there is nothing to draw.
       if (instance.Mesh.IsNull()) {
          return;
@@ -683,6 +717,7 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
          .model = ToFloat4x4(rtm::matrix_cast(world)),
          .normalMatrix = ToFloat3x4(normalMatrix),
          .isMirrored = isMirrored ? 1u : 0u,
+         .entityId = entity.GetHandle() + 1,
       };
 
       const GpuMesh& mesh = m_Meshes[instance.Mesh.Index];
@@ -926,6 +961,88 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    commandList.Draw(3);
    boundPipeline = nullptr;
 
+   for (const DrawItem& item : m_BlendedItems) {
+      draw(item);
+   }
+
+   commandList.EndRendering();
+}
+
+
+void SceneRenderer::RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const uint32_t inFlightIndex) {
+   DrawEntityIds(scene, view, commandList, idTarget, depthTarget, region, {}, inFlightIndex);
+}
+
+
+void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, const std::span<const Entity> entities, const uint32_t inFlightIndex) {
+   std::vector<uint32_t> ids;
+   ids.reserve(entities.size());
+   for (const Entity entity : entities) {
+      ids.push_back(entity.GetHandle() + 1);
+   }
+   std::ranges::sort(ids);
+   const ScissorRect everything = {.width = maskTarget.GetWidth(), .height = maskTarget.GetHeight()};
+   DrawEntityIds(scene, view, commandList, maskTarget, depthTarget, everything, ids, inFlightIndex);
+}
+
+
+void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids, const uint32_t inFlightIndex) {
+   assert(inFlightIndex < m_EntityIdPassSets.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+
+   // The draws are gathered afresh rather than reusing those of the last Render, so that this
+   // works on its own. Gathering walks the scene's meshes once, which is cheap next to drawing
+   // them.
+   GatherDraws(scene, view.position);
+
+   const float aspectRatio = static_cast<float>(idTarget.GetWidth()) / static_cast<float>(idTarget.GetHeight());
+   const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
+   const ShadowPassConstants constants = {.viewProjection = ToFloat4x4(rtm::matrix_mul(view.viewMatrix, projection))};
+   m_EntityIdPassBuffers[inFlightIndex].Write(std::as_bytes(std::span(&constants, 1)));
+
+   // Clearing to 0 means "no entity". The clear value is given as floats, and 0.0 has the
+   // same bits as the integer 0.
+   commandList.BeginRendering({
+      .colorTarget = &idTarget,
+      .clearColor = Color{0.0f, 0.0f, 0.0f, 0.0f},
+      .depthTarget = &depthTarget,
+      .clearDepth = 0.0f,
+   });
+   // Fragments outside the region are discarded before they are shaded, so the pass costs
+   // little more than transforming the vertices.
+   commandList.SetScissor(region);
+
+   const Pipeline* boundPipeline = nullptr;
+   std::optional<uint32_t> boundModel;
+   std::optional<uint32_t> boundMaterial;
+   const auto draw = [&](const DrawItem& item) {
+      if (!ids.empty() && !std::ranges::binary_search(ids, item.constants.entityId)) {
+         return;
+      }
+      const GpuMaterial& material = m_Materials[item.submesh->material];
+      const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
+      const Pipeline& pipeline = m_EntityIdPipelines[static_cast<std::size_t>(culling)];
+      if (&pipeline != boundPipeline) {
+         commandList.BindPipeline(pipeline);
+         commandList.BindDescriptorSet(s_FrameSetIndex, m_EntityIdPassSets[inFlightIndex]);
+         boundPipeline = &pipeline;
+         boundModel.reset();
+         boundMaterial.reset();
+      }
+      if (boundModel != item.model) {
+         commandList.BindVertexBuffer(m_Models[item.model].vertexBuffer);
+         commandList.BindIndexBuffer(m_Models[item.model].indexBuffer, IndexType::UInt32);
+         boundModel = item.model;
+      }
+      if (boundMaterial != item.submesh->material) {
+         commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
+         boundMaterial = item.submesh->material;
+      }
+      commandList.PushConstants(item.constants);
+      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+   };
+   for (const DrawItem& item : m_OpaqueItems) {
+      draw(item);
+   }
    for (const DrawItem& item : m_BlendedItems) {
       draw(item);
    }
