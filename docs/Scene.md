@@ -1,6 +1,6 @@
 # Scenes and Entities
 
-This document describes the scene layer: how entities and components are stored, how the transform hierarchy works, and how an imported model becomes entities. [EcsStorage.md](EcsStorage.md) explains why the storage underneath is EnTT's sparse sets rather than an archetype ECS.
+This document describes the scene layer: how entities and components are stored, how the transform hierarchy works, and how an imported model becomes entities. [EcsStorage.md](EcsStorage.md) explains why the storage underneath is EnTT's sparse sets rather than an archetype ECS, and [SceneSerialization.md](SceneSerialization.md) how scenes are saved and loaded.
 
 ## Pieces
 
@@ -10,9 +10,10 @@ This document describes the scene layer: how entities and components are stored,
 | `Entity` | `Scene/Entity.h` | A handle to an entity: a small value, validated by the scene. |
 | `Id`, `Name` | `Scene/Components/Identity.h` | The entity's stable identity (core) and an optional human-readable name. |
 | `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
-| `MeshInstance`, `MeshHandle` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform, and the handle that names an uploaded mesh. |
+| `MeshInstance`, `MeshSource`, `MeshHandle` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform: where it comes from, and the handle that names it once uploaded. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
 | `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelData`'s node hierarchy. |
+| `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | Saves scenes to, and loads them from, scene files (see [SceneSerialization.md](SceneSerialization.md)). |
 
 ## Scene: the boundary around EnTT
 
@@ -83,11 +84,12 @@ Ids are random rather than counted up from 1 because random Ids need no coordina
 
 Each `Scene` has its own generator (`std::mt19937_64`), seeded from `std::random_device`, so there is no global random state. `Scene(idSeed)` seeds it explicitly, so tests get the same Ids on every run.
 
-How saved references will work, once there is a serializer:
+Saved scenes use Ids this way (see [SceneSerialization.md](SceneSerialization.md)):
 
 - Each entity is written with its `Id`, its components, and its parent's `Id`. Children are written in sibling order, and the sibling links themselves are not saved: loading rebuilds them by setting parents in file order.
-- Loading takes two passes, because a reference may point at an entity later in the file: first create every entity with its saved `Id`, then fill in components, translating saved Ids back into handles with `FindEntity`.
-- Duplicating entities, pasting them or instantiating a prefab gives the copies new Ids, and a table from old Id to new rewrites references within the copied set.
+- Loading takes separate passes, because a reference may point at an entity later in the file: first create every entity with its saved `Id`, then set parents and fill in components, translating saved Ids back into handles with `FindEntity`.
+
+Duplicating entities, pasting them or instantiating a prefab will give the copies new Ids, with a table from old Id to new to rewrite references within the copied set.
 
 ## The transform hierarchy
 
@@ -121,14 +123,14 @@ World transforms are not updated when a `Transform` changes. Recomputing everyth
 
 ## Instantiating models
 
-`InstantiateModel(scene, model, meshes, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
+`InstantiateModel(scene, model, modelPath, meshes, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
 
-`MeshInstance` holds a `MeshHandle`, not a reference to GPU data. `meshes` says which handle each of the model's meshes became: `SceneRenderer::AddModel` uploads a model and returns them, one per mesh. The scene stores the handle as plain data and never looks inside it, so it stays independent of the renderer and works headlessly: passing an empty `meshes` instantiates the hierarchy and lights without any `MeshInstance`, for tools and tests with no GPU. A handle is an index into the renderer's mesh table for now; it gains a version, like `Entity`, when the resource manager arrives and meshes can be unloaded. See [SceneRenderer](SceneRenderer.md#mesh-handles).
+`MeshInstance` holds a `MeshSource` (the model file and mesh index, which is what a saved scene records) and a `MeshHandle`, not a reference to GPU data. `meshes` says which handle each of the model's meshes became: `SceneRenderer::AddModel` uploads a model and returns them, one per mesh. The scene stores the handle as plain data and never looks inside it, so it stays independent of the renderer and works headlessly: passing an empty `meshes` gives every `MeshInstance` a null handle, for tools and tests with no GPU, and the renderer skips instances with null handles. A handle is an index into the renderer's mesh table for now; it gains a version, like `Entity`, when the resource manager arrives and meshes can be unloaded. See [SceneRenderer](SceneRenderer.md#mesh-handles).
 
 The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit stack, skipping nodes already visited to survive malformed files. Since the scene appends each child after its existing siblings, children are pushed in reverse so they come off the stack, and are created, in their original order. A test checks that the resulting world transforms match `ComputeWorldTransforms` for the same model.
 
 ## Not yet
 
 - **Command buffers** for structural changes made during iteration or from worker threads.
-- **Serialization**, in an engine-defined format rather than a dump of the registry, using `Id`s as described above. Translating `Entity` fields inside arbitrary components to and from Ids will need per-component metadata (reflection).
+- **Serialization of every component type.** Scenes are saved and loaded (see [SceneSerialization.md](SceneSerialization.md)), but only the engine's own components, by hand-written code. Saving other subsystems' components, and translating `Entity` fields inside them to and from Ids, will need per-component metadata (reflection).
 - **Scene-level events**, such as reacting to components being added or removed.

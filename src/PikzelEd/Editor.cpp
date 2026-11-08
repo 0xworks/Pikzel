@@ -6,7 +6,9 @@
 #include "Pikzel/Renderer/Environment.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
+#include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
@@ -21,8 +23,14 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <array>
+#include <exception>
+#include <format>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace Pikzel {
 
@@ -60,11 +68,36 @@ bool HasLights(const Scene& scene) {
    return hasLights;
 }
 
+
+// Runs action, logging any exception as an error rather than letting it end the program: a
+// file that fails to open or save is something to tell the user about, not a fatal error.
+template<typename Action>
+void TryFileAction(Action&& action) {
+   try {
+      action();
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+   }
+}
+
+
+std::filesystem::path ToAbsolute(const std::filesystem::path& path) {
+   return std::filesystem::absolute(path).lexically_normal();
+}
+
+
+// For showing paths in the UI and the log, which take UTF-8. path::string() would convert to
+// the system's narrow encoding, which on Windows is often not UTF-8.
+std::string ToUtf8(const std::filesystem::path& path) {
+   const std::u8string text = path.u8string();
+   return {text.begin(), text.end()};
+}
+
 }
 
 
 Editor::Editor(const EditorSettings& settings)
-: m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene} {
+: m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene}, m_FileDialogs(m_Window) {
    auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer);
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
@@ -73,7 +106,34 @@ Editor::Editor(const EditorSettings& settings)
    // Before LoadScene, so the console shows what loading the scene logs.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
 
-   LoadScene(settings);
+   // Failing to open what was asked for on the command line ends the program, rather than
+   // leaving the user looking at an empty scene they might mistake for theirs.
+   if (!settings.scenePath.empty()) {
+      OpenScene(settings.scenePath);
+   } else if (!settings.modelPath.empty()) {
+      // The model, lit by the sun if it brings no lights of its own.
+      ImportModel(settings.modelPath);
+      if (!HasLights(m_Scene)) {
+         AddSun(m_Scene);
+      }
+      SetScene(std::move(m_Scene), {});
+   } else {
+      NewScene();
+   }
+
+   // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
+   // their own lights, or by a panorama, may need the exposure adjusting in the viewport.
+   m_Viewport->SetEv100(ComputeMeteredEv100(s_SunIlluminance));
+
+   // The environment belongs to the renderer, not the scene, so it is not saved with scenes.
+   if (!settings.environmentPath.empty()) {
+      const HdrImageData panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(settings.environmentPath));
+      m_SceneRenderer.SetEnvironment(Environment(m_Device, panorama));
+   } else {
+      const float sky = s_SunIlluminance * s_SkyFraction;
+      const float ground = s_SunIlluminance * s_GroundFraction;
+      m_SceneRenderer.SetEnvironment(Environment(m_Device, {sky * 0.7f, sky * 0.85f, sky}, {ground, ground * 0.9f, ground * 0.8f}));
+   }
 }
 
 
@@ -109,37 +169,97 @@ void Editor::Run() {
 }
 
 
-// A model, if one was given, then lights and an environment. This stands in for opening a
-// saved scene, which needs scene serialization.
-void Editor::LoadScene(const EditorSettings& settings) {
-   if (!settings.modelPath.empty()) {
-      const ModelData model = ImportGltf(settings.modelPath);
-      InstantiateModel(m_Scene, model, m_SceneRenderer.AddModel(model), settings.modelPath.stem().string());
-   }
+void Editor::NewScene() {
+   Scene scene;
+   AddSun(scene);
+   SetScene(std::move(scene), {});
+}
 
-   if (!HasLights(m_Scene)) {
-      AddSun(m_Scene);
-   }
+
+void Editor::OpenScene(const std::filesystem::path& path) {
+   SetScene(LoadScene(path), ToAbsolute(path));
+   PKZL_LOG_INFO("Opened scene '{}' ({} entities)", ToUtf8(m_ScenePath), m_Scene.GetEntityCount());
+}
+
+
+void Editor::SaveScene(const std::filesystem::path& path) {
+   const std::filesystem::path absolutePath = ToAbsolute(path);
+   Pikzel::SaveScene(m_Scene, absolutePath);
+   m_ScenePath = absolutePath;
+   UpdateTitle();
+   PKZL_LOG_INFO("Saved scene to '{}'", ToUtf8(m_ScenePath));
+}
+
+
+// The model becomes a new root entity, with its nodes below it. Its mesh sources are
+// absolute paths; saving makes them relative to the scene file.
+void Editor::ImportModel(const std::filesystem::path& path) {
+   const std::filesystem::path modelPath = ToAbsolute(path);
+   const ModelData model = ImportGltf(modelPath);
+   const Entity root = InstantiateModel(m_Scene, model, modelPath, GetModelMeshes(modelPath, &model), modelPath.stem().string());
    m_Scene.UpdateWorldTransforms();
+   m_Context.selection = root;
+   PKZL_LOG_INFO("Imported '{}'", ToUtf8(modelPath));
+}
 
+
+void Editor::SetScene(Scene scene, std::filesystem::path path) {
+   // m_Context refers to m_Scene, which stays the same object: only its contents are
+   // replaced. Entity handles from the old scene mean nothing in the new one, so the
+   // selection goes.
+   m_Scene = std::move(scene);
+   m_ScenePath = std::move(path);
+   m_Context.selection = {};
+
+   ResolveMeshes();
+   m_Scene.UpdateWorldTransforms();
    if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_Scene)) {
       m_Viewport->FrameBounds(*bounds);
    }
+   UpdateTitle();
+}
 
-   // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
-   // their own lights, or by a panorama, may need the exposure adjusting in the viewport.
-   m_Viewport->SetEv100(ComputeMeteredEv100(s_SunIlluminance));
 
-   if (!settings.environmentPath.empty()) {
-      const HdrImageData panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(settings.environmentPath));
-      m_SceneRenderer.SetEnvironment(Environment(m_Device, panorama));
-   } else {
-      const float sky = s_SunIlluminance * s_SkyFraction;
-      const float ground = s_SunIlluminance * s_GroundFraction;
-      m_SceneRenderer.SetEnvironment(Environment(m_Device, {sky * 0.7f, sky * 0.85f, sky}, {ground, ground * 0.9f, ground * 0.8f}));
+void Editor::ResolveMeshes() {
+   // A model that fails to load is remembered for the rest of this pass, so a broken model
+   // used by many instances is reported once rather than once per instance. It is tried
+   // again next time, in case the file has been fixed.
+   std::set<std::filesystem::path> failedModels;
+   m_Scene.Each<MeshInstance>([&](Entity, MeshInstance& instance) {
+      if (!instance.Mesh.IsNull()) {
+         return;
+      }
+      const std::filesystem::path modelPath = ToAbsolute(instance.Source.Model);
+      if (failedModels.contains(modelPath)) {
+         return;
+      }
+      try {
+         const std::vector<MeshHandle>& meshes = GetModelMeshes(modelPath);
+         if (instance.Source.Index < meshes.size()) {
+            instance.Mesh = meshes[instance.Source.Index];
+         } else {
+            PKZL_LOG_WARN("'{}' has no mesh {}: it has {}", ToUtf8(modelPath), instance.Source.Index, meshes.size());
+         }
+      } catch (const std::exception& e) {
+         PKZL_LOG_ERROR("{}", e.what());
+         failedModels.insert(modelPath);
+      }
+   });
+}
+
+
+const std::vector<MeshHandle>& Editor::GetModelMeshes(const std::filesystem::path& path, const ModelData* model) {
+   if (const auto found = m_ModelMeshes.find(path); found != m_ModelMeshes.end()) {
+      return found->second;
    }
+   std::vector<MeshHandle> meshes = model != nullptr ? m_SceneRenderer.AddModel(*model) : m_SceneRenderer.AddModel(ImportGltf(path));
+   return m_ModelMeshes.emplace(path, std::move(meshes)).first->second;
+}
 
-   PKZL_LOG_INFO("Scene has {} entities", m_Scene.GetEntityCount());
+
+void Editor::UpdateTitle() {
+   const std::string name = m_ScenePath.empty() ? std::string("Untitled") : ToUtf8(m_ScenePath.filename());
+   m_Window.SetTitle(std::format("{} - PikzelEd", name));
 }
 
 
@@ -147,6 +267,7 @@ void Editor::DrawUi() {
    // The menu bar comes first: it takes its height off the top of the main viewport's work
    // area, which the dock space then fills.
    DrawMenuBar();
+   RunFileAction();
    DrawDockSpace();
 
    for (const std::unique_ptr<Panel>& panel : m_Panels) {
@@ -164,11 +285,45 @@ void Editor::DrawMenuBar() {
       return;
    }
 
+   // File actions run as soon as they are chosen, while the UI is being built. That is safe
+   // because nothing is iterating over the scene at this point: the panels that read it have
+   // not been drawn yet this frame.
+   bool isSaveRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
+
    if (ImGui::BeginMenu("File")) {
+      if (ImGui::MenuItem("New")) {
+         NewScene();
+      }
+      if (ImGui::MenuItem("Open...")) {
+         m_FileAction = FileAction::Open;
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Save", "Ctrl+S")) {
+         isSaveRequested = true;
+      }
+      if (ImGui::MenuItem("Save As...")) {
+         m_FileAction = FileAction::SaveAs;
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Import Model...")) {
+         m_FileAction = FileAction::ImportModel;
+      }
+      ImGui::Separator();
       if (ImGui::MenuItem("Exit")) {
          m_IsExitRequested = true;
       }
       ImGui::EndMenu();
+   }
+
+   // Saving a scene that has never been saved asks where to save it.
+   if (isSaveRequested) {
+      if (m_ScenePath.empty()) {
+         m_FileAction = FileAction::SaveAs;
+      } else {
+         TryFileAction([&] {
+            SaveScene(m_ScenePath);
+         });
+      }
    }
 
    if (ImGui::BeginMenu("View")) {
@@ -189,6 +344,60 @@ void Editor::DrawMenuBar() {
    }
 
    ImGui::EndMainMenuBar();
+}
+
+
+// Shows the file dialog that a menu item asked for, and acts on the file chosen.
+//
+// Menu items only record the action, and the dialog is shown here, after the menu bar has been
+// drawn, rather than from inside the menu: the dialog blocks until it is closed, and the menu
+// would otherwise be left half built for that time.
+//
+// While a native dialog is open, the editor's window receives no input, so ImGui never hears
+// about keys and buttons released over the dialog: the Ctrl of Ctrl+S, or the mouse button that
+// clicked the dialog's OK. ImGui would go on thinking they were held down. Its input state is
+// cleared afterwards so that it starts afresh.
+void Editor::RunFileAction() {
+   if (m_FileAction == FileAction::None) {
+      return;
+   }
+   const FileAction action = std::exchange(m_FileAction, FileAction::None);
+
+   static constexpr std::array sceneFilters = {FileFilter{.name = "Pikzel scene", .extensions = "pkscene"}};
+   static constexpr std::array modelFilters = {FileFilter{.name = "glTF model", .extensions = "gltf,glb"}};
+   const std::filesystem::path sceneDirectory = m_ScenePath.parent_path();
+
+   TryFileAction([&] {
+      switch (action) {
+         case FileAction::Open:
+            if (const auto path = m_FileDialogs.Open(sceneFilters, sceneDirectory)) {
+               OpenScene(*path);
+            }
+            break;
+         case FileAction::SaveAs: {
+            const std::string name = m_ScenePath.empty() ? std::string("Untitled") : ToUtf8(m_ScenePath.stem());
+            if (auto path = m_FileDialogs.Save(sceneFilters, sceneDirectory, name)) {
+               // Not every platform's dialog adds the extension of the chosen filter.
+               if (!path->has_extension()) {
+                  *path += SceneFileExtension;
+               }
+               SaveScene(*path);
+            }
+            break;
+         }
+         case FileAction::ImportModel:
+            if (const auto path = m_FileDialogs.Open(modelFilters)) {
+               ImportModel(*path);
+            }
+            break;
+         case FileAction::None:
+            break;
+      }
+   });
+
+   ImGuiIO& io = ImGui::GetIO();
+   io.ClearInputKeys();
+   io.ClearInputMouse();
 }
 
 

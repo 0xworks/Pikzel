@@ -12,7 +12,7 @@
 
 namespace Pikzel {
 
-Entity InstantiateModel(Scene& scene, const ModelData& model, const std::span<const MeshHandle> meshes, std::string name, const Entity parent) {
+Entity InstantiateModel(Scene& scene, const ModelData& model, const std::filesystem::path& modelPath, const std::span<const MeshHandle> meshes, std::string name, const Entity parent) {
    assert((meshes.empty() || meshes.size() == model.meshes.size()) && "meshes must be empty or have one handle per model mesh");
 
    const Entity modelRoot = scene.CreateEntity(std::move(name), parent);
@@ -44,8 +44,8 @@ Entity InstantiateModel(Scene& scene, const ModelData& model, const std::span<co
       transform.Rotation = node.localTransform.rotation;
       transform.Scale = node.localTransform.scale;
 
-      if (node.mesh && !meshes.empty()) {
-         scene.Add<MeshInstance>(entity, meshes[*node.mesh]);
+      if (node.mesh) {
+         scene.Add<MeshInstance>(entity, MeshInstance{.Source = {.Model = modelPath, .Index = *node.mesh}, .Mesh = meshes.empty() ? MeshHandle{} : meshes[*node.mesh]});
       }
       if (node.light) {
          const LightData& source = model.lights[*node.light];

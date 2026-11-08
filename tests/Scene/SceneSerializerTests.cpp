@@ -1,0 +1,262 @@
+#include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Scene/SceneSerializer.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <rtm/matrix3x4f.h>
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <array>
+#include <filesystem>
+#include <format>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace pk = Pikzel;
+
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr float s_Tolerance = 1e-6f;
+
+// A project laid out as  <project>/Scenes/*.pkscene  and  <project>/Models/*.gltf. Nothing is
+// created on disk except by the test that saves a file.
+const std::filesystem::path s_ProjectDirectory = std::filesystem::absolute("SceneSerializerTestProject");
+const std::filesystem::path s_SceneDirectory = s_ProjectDirectory / "Scenes";
+const std::filesystem::path s_RobotModel = s_ProjectDirectory / "Models" / "Robot.gltf";
+
+
+std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity parent) {
+   std::vector<pk::Entity> children;
+   scene.ForEachChild(parent, [&children](const pk::Entity child) {
+      children.push_back(child);
+   });
+   return children;
+}
+
+
+std::string GetName(const pk::Scene& scene, const pk::Entity entity) {
+   return scene.Get<pk::Name>(entity).Value;
+}
+
+
+void CheckVectorsEqual(const rtm::vector4f& actual, const float x, const float y, const float z) {
+   CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
+}
+
+
+// Light
+//  └ Robot (scaled, rotated, with a child that has a mesh and an unnamed child)
+//     ├ Body  (MeshInstance)
+//     └ <unnamed>
+// Sun (directional)
+pk::Scene CreateTestScene() {
+   pk::Scene scene(1234);
+
+   const pk::Entity lamp = scene.CreateEntity("Lamp");
+   scene.Get<pk::Transform>(lamp).Translation = rtm::vector_set(0.0f, 2.5f, -1.0f);
+   scene.Add<pk::Light>(lamp, pk::Light{.Type = pk::LightType::Spot, .Color = {1.0f, 0.5f, 0.25f}, .Intensity = 800.0f, .Range = 12.0f, .InnerConeAngle = 0.1f, .OuterConeAngle = 0.6f});
+
+   const pk::Entity robot = scene.CreateEntity("Robot", lamp);
+   pk::Transform& robotTransform = scene.Get<pk::Transform>(robot);
+   robotTransform.Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float> / 2.0f);
+   robotTransform.Scale = rtm::vector_set(2.0f, 2.0f, 2.0f);
+
+   const pk::Entity body = scene.CreateEntity("Body", robot);
+   scene.Add<pk::MeshInstance>(body, pk::MeshInstance{.Source = {.Model = s_RobotModel, .Index = 3}, .Mesh = {.Index = 42}});
+   scene.CreateEntity(robot);
+
+   const pk::Entity sun = scene.CreateEntity("Sun");
+   scene.Add<pk::Light>(sun, pk::Light{.Type = pk::LightType::Directional, .Intensity = 100'000.0f});
+   return scene;
+}
+
+
+pk::Entity FindByName(const pk::Scene& scene, const std::string& name) {
+   pk::Entity found;
+   scene.Each<const pk::Name>([&](const pk::Entity entity, const pk::Name& entityName) {
+      if (entityName.Value == name) {
+         found = entity;
+      }
+   });
+   REQUIRE_FALSE(found.IsNull());
+   return found;
+}
+
+
+// A minimal scene file around the given entities array.
+std::string MakeSceneFile(const std::string& entities) {
+   return R"({"format": "Pikzel Scene", "version": 1, "entities": )" + entities + "}";
+}
+
+}
+
+
+TEST_CASE("Saving and loading a scene preserves its entities and components", "[Scene][Serialization]") {
+   const pk::Scene original = CreateTestScene();
+   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, s_SceneDirectory), s_SceneDirectory);
+
+   REQUIRE(loaded.GetEntityCount() == original.GetEntityCount());
+
+   // Every entity keeps its Id, its parent and its name (or lack of one).
+   original.Each<const pk::Id>([&](const pk::Entity entity, const pk::Id& id) {
+      const pk::Entity copy = loaded.FindEntity(id);
+      REQUIRE_FALSE(copy.IsNull());
+      const pk::Entity parent = original.GetParent(entity);
+      const pk::Entity copyParent = loaded.GetParent(copy);
+      CHECK(parent.IsNull() == copyParent.IsNull());
+      if (!parent.IsNull() && !copyParent.IsNull()) {
+         CHECK(original.Get<pk::Id>(parent) == loaded.Get<pk::Id>(copyParent));
+      }
+      CHECK(original.Has<pk::Name>(entity) == loaded.Has<pk::Name>(copy));
+   });
+
+   const pk::Entity lamp = FindByName(loaded, "Lamp");
+   CheckVectorsEqual(loaded.Get<pk::Transform>(lamp).Translation, 0.0f, 2.5f, -1.0f);
+   REQUIRE(loaded.Has<pk::Light>(lamp));
+   const pk::Light& spot = loaded.Get<pk::Light>(lamp);
+   CHECK(spot.Type == pk::LightType::Spot);
+   CHECK(spot.Color == std::array{1.0f, 0.5f, 0.25f});
+   CHECK(spot.Intensity == 800.0f);
+   CHECK(spot.Range == 12.0f);
+   CHECK(spot.InnerConeAngle == 0.1f);
+   CHECK(spot.OuterConeAngle == 0.6f);
+
+   const pk::Light& sun = loaded.Get<pk::Light>(FindByName(loaded, "Sun"));
+   CHECK(sun.Type == pk::LightType::Directional);
+   CHECK_FALSE(sun.Range.has_value());
+
+   // Children keep their order.
+   const pk::Entity robot = FindByName(loaded, "Robot");
+   const std::vector<pk::Entity> children = GetChildren(loaded, robot);
+   REQUIRE(children.size() == 2);
+   CHECK(GetName(loaded, children[0]) == "Body");
+   CHECK_FALSE(loaded.Has<pk::Name>(children[1]));
+
+   // The mesh source survives; the handle, which only meant something to the renderer that
+   // issued it, does not.
+   REQUIRE(loaded.Has<pk::MeshInstance>(children[0]));
+   const pk::MeshInstance& instance = loaded.Get<pk::MeshInstance>(children[0]);
+   CHECK(instance.Source == pk::MeshSource{.Model = s_RobotModel, .Index = 3});
+   CHECK(instance.Mesh.IsNull());
+
+   // World transforms are computed on load: Body is at the origin of Robot, which is at the
+   // Lamp's position.
+   const rtm::matrix3x4f& bodyWorld = loaded.Get<pk::WorldTransform>(children[0]).Matrix;
+   CheckVectorsEqual(bodyWorld.w_axis, 0.0f, 2.5f, -1.0f);
+   CheckVectorsEqual(bodyWorld.x_axis, 0.0f, 0.0f, -2.0f);
+}
+
+
+TEST_CASE("Saving an unchanged scene gives an identical file", "[Scene][Serialization]") {
+   // The loaded scene's entities are created in a different order, and so sit in different
+   // storage slots, from the original's. The file must not depend on that.
+   const std::string first = pk::SerializeScene(CreateTestScene(), s_SceneDirectory);
+   const std::string second = pk::SerializeScene(pk::DeserializeScene(first, s_SceneDirectory), s_SceneDirectory);
+   CHECK(first == second);
+}
+
+
+TEST_CASE("Scene files store Ids as text and paths relative to the scene", "[Scene][Serialization]") {
+   const pk::Scene scene = CreateTestScene();
+   const std::string text = pk::SerializeScene(scene, s_SceneDirectory);
+
+   CHECK_THAT(text, ContainsSubstring(R"("format": "Pikzel Scene")"));
+   CHECK_THAT(text, ContainsSubstring(std::format(R"("id": "{}")", scene.Get<pk::Id>(FindByName(scene, "Lamp")))));
+   CHECK_THAT(text, ContainsSubstring(R"("model": "../Models/Robot.gltf")"));
+   // Floats are written in their shortest form.
+   CHECK_THAT(text, ContainsSubstring("0.1,"));
+
+   // Parents come before their children.
+   CHECK(text.find(R"("value": "Lamp")") < text.find(R"("value": "Robot")"));
+   CHECK(text.find(R"("value": "Robot")") < text.find(R"("value": "Body")"));
+}
+
+
+TEST_CASE("Loading a scene file whose children come before their parents", "[Scene][Serialization]") {
+   const pk::Scene scene = pk::DeserializeScene(MakeSceneFile(R"([
+      {"id": "2", "parent": "1", "components": {"Name": {"value": "First child"}}},
+      {"id": "3", "parent": "1", "components": {"Name": {"value": "Second child"}}},
+      {"id": "1", "components": {"Name": {"value": "Parent"}, "Transform": {"translation": [1, 2, 3]}}}
+   ])"),
+                                                s_SceneDirectory);
+
+   const pk::Entity parent = scene.FindEntity({1});
+   const std::vector<pk::Entity> children = GetChildren(scene, parent);
+   REQUIRE(children.size() == 2);
+   CHECK(GetName(scene, children[0]) == "First child");
+   CHECK(GetName(scene, children[1]) == "Second child");
+
+   // Fields left out keep their defaults.
+   const pk::Transform& transform = scene.Get<pk::Transform>(parent);
+   CheckVectorsEqual(transform.Translation, 1.0f, 2.0f, 3.0f);
+   CheckVectorsEqual(transform.Scale, 1.0f, 1.0f, 1.0f);
+   CheckVectorsEqual(scene.Get<pk::WorldTransform>(children[0]).Matrix.w_axis, 1.0f, 2.0f, 3.0f);
+}
+
+
+TEST_CASE("Loading skips unknown components and fields", "[Scene][Serialization]") {
+   const pk::Scene scene = pk::DeserializeScene(MakeSceneFile(R"([
+      {"id": "a", "flavour": "strange", "components": {"Name": {"value": "Thing", "colour": "blue"}, "Teleporter": {"target": "b"}}}
+   ])"),
+                                                s_SceneDirectory);
+
+   REQUIRE(scene.GetEntityCount() == 1);
+   CHECK(GetName(scene, scene.FindEntity({0xa})) == "Thing");
+}
+
+
+TEST_CASE("Loading rejects invalid scene files", "[Scene][Serialization]") {
+   const auto check = [](const std::string& text, const std::string& expectedMessage) {
+      CHECK_THROWS_WITH(pk::DeserializeScene(text, s_SceneDirectory), ContainsSubstring(expectedMessage));
+   };
+
+   check("{ not json", "not valid JSON");
+   check(R"({"format": "Some Other Thing", "version": 1, "entities": []})", "not a scene file");
+   check(R"({"format": "Pikzel Scene", "version": 999, "entities": []})", "version 999");
+   check(MakeSceneFile(R"([{"components": {}}])"), "'id' is missing");
+   check(MakeSceneFile(R"([{"id": 5}])"), "must be a string");
+   check(MakeSceneFile(R"([{"id": "0"}])"), "zero");
+   check(MakeSceneFile(R"([{"id": "xyz"}])"), "not a valid Id");
+   check(MakeSceneFile(R"([{"id": "1"}, {"id": "1"}])"), "more than one entity");
+   check(MakeSceneFile(R"([{"id": "1", "parent": "2"}])"), "not in the file");
+   check(MakeSceneFile(R"([{"id": "1", "parent": "1"}])"), "cycle");
+   check(MakeSceneFile(R"([{"id": "1", "parent": "2"}, {"id": "2", "parent": "1"}])"), "cycle");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"Transform": {"scale": [1, 2]}}}])"), "Transform.scale");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"Transform": {"rotation": [0, 0, 0, 0]}}}])"), "must not be zero");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"Light": {"type": "Laser"}}}])"), "Light.type");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {"meshIndex": 0}}}])"), "MeshInstance.model");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {"model": "a.gltf", "meshIndex": -1}}}])"), "MeshInstance.meshIndex");
+
+   // Errors say which entity they are in.
+   check(MakeSceneFile(R"([{"id": "1"}, {"id": "2", "components": {"Light": {"intensity": "bright"}}}])"), "entity 1 (id 2)");
+}
+
+
+TEST_CASE("Saving a scene to a file and loading it back", "[Scene][Serialization]") {
+   const std::filesystem::path path = s_SceneDirectory / "Test.pkscene";
+   std::filesystem::create_directories(s_SceneDirectory);
+
+   pk::SaveScene(CreateTestScene(), path);
+   const pk::Scene loaded = pk::LoadScene(path);
+   CHECK(loaded.GetEntityCount() == 5);
+
+   // The relative path in the file is resolved against the scene file's directory.
+   const pk::MeshInstance& instance = loaded.Get<pk::MeshInstance>(FindByName(loaded, "Body"));
+   CHECK(instance.Source.Model == s_RobotModel);
+
+   CHECK_THROWS_WITH(pk::LoadScene(s_SceneDirectory / "Missing.pkscene"), ContainsSubstring("Missing.pkscene"));
+
+   std::filesystem::remove_all(s_ProjectDirectory);
+}

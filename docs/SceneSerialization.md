@@ -1,0 +1,147 @@
+# Scene Serialization
+
+This document describes how scenes are saved to and loaded from files: the file format, how entities and their references survive the trip, how meshes are referred to before there is a resource manager, and how loading deals with files that are wrong. [Scene.md](Scene.md) describes the scene itself.
+
+## Pieces
+
+| Type / function | Header | Responsibility |
+|---|---|---|
+| `SerializeScene`, `DeserializeScene` | `Scene/SceneSerializer.h` | Convert between a `Scene` and the text of a scene file. |
+| `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | The same, to and from files. |
+| `MeshSource` | `Scene/Components/MeshInstance.h` | Where a mesh comes from: a model file and a mesh index. Saved with the scene. |
+| `Filesystem::WriteFile` | `Core/Filesystem.h` | Replaces a file without risking a half-written one. |
+
+```cpp
+Pikzel::SaveScene(scene, "Scenes/Level1.pkscene");
+Pikzel::Scene loaded = Pikzel::LoadScene("Scenes/Level1.pkscene");
+```
+
+## An engine-defined format, not a registry dump
+
+EnTT can snapshot a registry: write out its entity identifiers and component storage, and restore them exactly. That was not used, for three reasons:
+
+- **Handles are not identity.** A snapshot saves entity handles, which name storage slots. The engine's identity for an entity is its `Id` (see [Scene.md](Scene.md#ids-identity-that-survives-saving)), and handles are deliberately allowed to differ from run to run.
+- **Derived and runtime data.** A snapshot saves every component it is given, including `WorldTransform` (derived from the transforms), `Hierarchy`'s sibling links (implied by the order of children), and `MeshHandle`s (meaningless outside the run that issued them). A scene file should hold only what an author decided.
+- **The file outlives the library.** The format is the engine's, so it can stay the same if the ECS underneath changes, and a person or a script can read it without knowing EnTT exists.
+
+## The format
+
+Scene files are JSON, with the extension `.pkscene`:
+
+```json
+{
+   "format": "Pikzel Scene",
+   "version": 1,
+   "entities": [
+      {
+         "id": "0d9a4f2b6c1e8a35",
+         "components": {
+            "Name": {"value": "Robot"},
+            "Transform": {"translation": [0.0, 1.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]}
+         }
+      },
+      {
+         "id": "5c3e0f6a9b2d4e71",
+         "parent": "0d9a4f2b6c1e8a35",
+         "components": {
+            "Name": {"value": "Body"},
+            "Transform": {"translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+            "MeshInstance": {"model": "../Models/Robot.glb", "meshIndex": 0}
+         }
+      }
+   ]
+}
+```
+
+(The engine writes each array element on its own line; it is compacted here to fit.)
+
+**Why JSON.** A text format can be read, diffed and merged under version control, and in an emergency fixed by hand, which matters for files people keep their work in. JSON was chosen over YAML, the other common choice for engine scene files, for its far simpler specification (YAML has many ways to write the same thing, and some surprising implicit conversions) and its universal tooling. A binary format would load faster, and is what a shipping game should eventually load; it belongs in the asset compiler, which can convert scene files into a runtime form, not in the format people edit.
+
+**Why nlohmann/json.** It is the most widely used C++ JSON library, and its value-based interface (`json["id"] = ...`, `json.find("parent")`) reads naturally. It is slow to compile, so only `SceneSerializer.cpp` includes it: nothing in an engine header exposes it. The serializer uses a `basic_json` configured with `float` numbers and insertion-ordered objects. Keys then come out in a sensible order (`id`, `parent`, `components`) rather than alphabetically, and floats are printed in their shortest exact form: `0.1f` is written `0.1`, where the default `double` would give `0.10000000149011612`.
+
+**A flat list of entities.** Each entity names its parent by `Id`, rather than being nested inside its parent. Moving an entity to a new parent then changes one line, rather than re-indenting a whole subtree, so diffs show what actually changed. The same `Id` references work for any component that will refer to another entity (a constraint's target, say), which nesting would not help with.
+
+**Components by type name.** Everything an entity has, other than its identity and its place in the hierarchy, is a component, saved under its C++ type name with its fields in camelCase. That is the shape component metadata (reflection) will generate, so the format will not need to change when the hand-written code below is replaced.
+
+**Ids as strings.** `Id`s are written as 16 hexadecimal digits, not JSON numbers. JSON puts no limit on numbers, but many readers (JavaScript, and so most web tooling) hold every number as a `double`, which represents integers exactly only up to 2^53. A random 64-bit `Id` read by such a tool would quietly become a different `Id`.
+
+**Paths relative to the scene.** A mesh's model path is written relative to the scene file's directory, with forward slashes on every platform, so a project's scenes and models can be moved or checked out elsewhere together. A path that cannot be made relative (another drive, on Windows) is written as it is. Paths go through UTF-8 explicitly (`generic_u8string`), because `path::string()` uses the system's narrow encoding, which on Windows is often not UTF-8.
+
+**Versioning.** `version` is incremented only for changes that older loaders would get wrong. Adding a component type or an optional field needs no new version, because loaders skip what they do not know (below). A loader rejects files newer than it understands, with a message saying so.
+
+## What is saved
+
+| Data | Saved as |
+|---|---|
+| `Id` | `id` |
+| `Hierarchy` | `parent` (the parent's `Id`), and the order of children in the file. Sibling links are not saved: they are rebuilt. |
+| `Name` | `Name` component, if the entity has one |
+| `Transform` | `Transform` component, always |
+| `WorldTransform` | Not saved. Derived, and recomputed after loading. |
+| `Light` | `Light` component. `range` is left out when the light has none. |
+| `MeshInstance` | `MeshInstance` component: the `Source` (model and mesh index). The `MeshHandle` is not saved. |
+
+Components of any other type are not saved yet. Saving them needs either this file to know every subsystem's components, which would make the scene depend on all of them, or component metadata that each subsystem registers. The second is the plan; until then, the four component types above are written and read by hand, one pair of small functions each, which also shows plainly what reflection will need to generate.
+
+### Order, and identical saves
+
+Entities are written depth first: every parent before its children, and children in sibling order. Roots are sorted by `Id`. The scene's own storage order depends on the history of creation and destruction, and loading recreates entities in a different order, so without sorting, saving an unchanged scene could produce a different file every time. With it, the file depends only on the scene's contents, and version control shows only real changes. A test checks that save, load, save gives identical text.
+
+One detail makes that true for rotations: loading normalises quaternions (a hand-typed one may not be unit length), but leaves alone those that are already unit length, as everything the engine writes is. Normalising them again could change the last bit, and the next save would differ from the file it came from.
+
+## Loading
+
+`DeserializeScene` takes three passes over the entities:
+
+1. **Create** every entity as a root, with its saved `Id` (`Scene::CreateEntityWithId`).
+2. **Parent** them, in file order, translating each `parent` `Id` into a handle with `FindEntity`. Each entity is appended to its parent's children as its parent is set, so taking them in file order recreates the saved sibling order.
+3. **Read components.**
+
+The engine always writes parents first, so a single pass would do for its own files. The separate passes let a hand-edited or merged file list a child before its parent, and are what component references to other entities will need: every entity must exist before any reference can be resolved.
+
+Finally, world transforms are computed, so the scene is ready to use.
+
+### Files that are wrong
+
+A scene file is data from outside the program: it may have been edited by hand, merged badly, or written by another version of the engine. Loading must not trust it.
+
+- **Structural errors are rejected** with a `std::runtime_error` saying what and where, such as `entity 3 (id 5c3e0f6a9b2d4e71): 'Transform.scale' must be an array of 3 numbers`. These are: invalid JSON (nlohmann reports the line and column), the wrong `format`, a newer `version`, a missing, malformed, zero or duplicated `Id`, a `parent` that is not in the file or that would make a cycle, and a field with a value of the wrong type or out of range (non-finite numbers, a zero quaternion, an unknown light type).
+- **Unknown components and fields are skipped**, with a warning in the log. A file written by a newer engine, with components this one does not have, then still opens with everything this version understands.
+- **Fields that are absent keep their defaults**, so a hand-written file need only give what differs: `"Transform": {"translation": [0, 2, 0]}` is enough.
+
+Some of these, such as cycles and duplicate Ids, are assertions in `Scene`, because in code they are programmer errors. In a file they are data errors, so the loader checks for them first and reports them, rather than letting the scene assert.
+
+The scene is built in a local variable and returned only when everything has succeeded. A failed load leaves nothing half-loaded behind, and the editor's current scene untouched.
+
+### Saving safely
+
+`SaveScene` writes through `Filesystem::WriteFile`, which writes to a temporary file next to the destination and then renames it over the original. A rename within a directory replaces the file in one step, so a crash or full disk part way through a save leaves the previous version intact rather than a truncated file.
+
+## Meshes, before the resource manager
+
+A `MeshHandle` is an index into the renderer's mesh table, issued when a model is uploaded. It means nothing in a file, nor to a headless tool with no renderer. The scene needs a persistent way to say which mesh an entity shows, and the engine does not yet have asset identifiers.
+
+`MeshInstance` therefore holds both:
+
+```cpp
+struct MeshInstance {
+   MeshSource Source; // persistent: model file and mesh index, saved with the scene
+   MeshHandle Mesh;   // runtime: the uploaded mesh Source was resolved to, or null
+};
+```
+
+`InstantiateModel` fills in both. Loading a scene fills in only `Source`, and leaves `Mesh` null. Resolving sources into handles is the job of whoever owns a renderer: the editor, after opening a scene, imports and uploads each model the scene refers to (once per model, however many instances use it) and fills in the handles (`Editor::ResolveMeshes`). The renderer skips instances whose handle is still null, so a scene whose model is missing still opens and draws everything else, and a headless program can load and save scenes without losing their mesh references.
+
+Two alternatives were considered:
+
+- **A resolver callback passed to `LoadScene`**, called for each mesh to get a handle. That makes loading a scene depend on uploading models, so a headless load needs a dummy resolver, and saving needs the reverse mapping from handles back to sources, which only the resolver knows.
+- **Storing the source only on the model's root entity**, with mesh instances holding just an index. Smaller, but an entity moved out from under its model's root would lose its mesh.
+
+When the resource manager arrives, `MeshSource` becomes an asset identifier, and resolving becomes asking the resource manager for the asset. The shape stays the same: a persistent reference that is saved, and a runtime handle that is not.
+
+## Not yet
+
+- **Component reflection**, so subsystems' own components are saved without the serializer knowing them, and entity references inside components are translated to and from `Id`s automatically.
+- **Prefabs**, and the stable identities for nodes inside imported models that they need (see [Scene.md](Scene.md#instantiating-models)).
+- **Scene settings**, such as the environment and exposure, which belong to the renderer and the editor for now and are not saved.
+- **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games.

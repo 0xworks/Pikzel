@@ -16,6 +16,7 @@ target_sources(
       Renderer/GpuLightTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/ShaderTypesTests.cpp
+      Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
 )
 

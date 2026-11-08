@@ -4,6 +4,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 #if defined(_WIN32)
    #include <windows.h>
@@ -49,6 +50,35 @@ std::vector<std::byte> ReadBinaryFile(const std::filesystem::path& path) {
       throw std::runtime_error(std::format("Failed to read file '{}'", path.string()));
    }
    return data;
+}
+
+
+void WriteFile(const std::filesystem::path& path, const std::span<const std::byte> contents) {
+   std::filesystem::path temporaryPath = path;
+   temporaryPath += ".tmp";
+
+   {
+      std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
+      if (!file) {
+         throw std::runtime_error(std::format("Failed to create file '{}'", temporaryPath.string()));
+      }
+      file.write(reinterpret_cast<const char*>(contents.data()), static_cast<std::streamsize>(contents.size()));
+      // Closing flushes, and a failed flush is a failed write, so it is checked too.
+      file.close();
+      if (!file) {
+         std::error_code ignored;
+         std::filesystem::remove(temporaryPath, ignored);
+         throw std::runtime_error(std::format("Failed to write file '{}'", temporaryPath.string()));
+      }
+   }
+
+   std::error_code error;
+   std::filesystem::rename(temporaryPath, path, error);
+   if (error) {
+      std::error_code ignored;
+      std::filesystem::remove(temporaryPath, ignored);
+      throw std::runtime_error(std::format("Failed to replace file '{}': {}", path.string(), error.message()));
+   }
 }
 
 }

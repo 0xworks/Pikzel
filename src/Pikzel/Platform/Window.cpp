@@ -88,6 +88,11 @@ bool Window::ShouldClose() const {
 }
 
 
+void Window::SetTitle(const std::string& title) {
+   glfwSetWindowTitle(m_Window, title.c_str());
+}
+
+
 FramebufferSize Window::GetFramebufferSize() const {
    int width = 0;
    int height = 0;

@@ -301,7 +301,7 @@ void Run(const Options& options) {
    // The model's meshes go to the GPU, and its nodes become entities that refer to them.
    pk::Scene scene;
    const std::vector<pk::MeshHandle> meshes = renderer.AddModel(model);
-   pk::InstantiateModel(scene, model, meshes, options.modelPath.stem().string());
+   pk::InstantiateModel(scene, model, options.modelPath, meshes, options.modelPath.stem().string());
    scene.UpdateWorldTransforms();
 
    const pk::BoundingBox bounds = renderer.ComputeBounds(scene).value_or(pk::BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});

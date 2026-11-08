@@ -95,6 +95,9 @@ public:
 
    bool ShouldClose() const;
 
+   // The text in the window's title bar, encoded as UTF-8.
+   void SetTitle(const std::string& title);
+
    // The size of the window's drawable area in pixels. On high-DPI displays this can
    // differ from the window size in screen coordinates. Zero while the window is minimised.
    FramebufferSize GetFramebufferSize() const;
