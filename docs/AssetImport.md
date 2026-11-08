@@ -1,6 +1,6 @@
 # Asset Import
 
-This document describes how source models get into the engine: the glTF importer, the model representation it produces, and how images are prepared for the GPU. `ModelViewer` is the example that uses all of it.
+This document describes how source models get into the engine: the glTF importer, the model representation it produces, and how images are prepared for the GPU. `ModelViewer` is the example that uses all of it, through the [scene renderer](SceneRenderer.md).
 
 ## Pieces
 
@@ -97,12 +97,12 @@ A known limitation remains for alpha-tested (`MASK`) materials: averaging alpha 
 
 ## Drawing a model: ModelViewer
 
-`examples/ModelViewer` imports a model given on the command line and draws it with a camera that orbits it (left drag), pans (right or middle drag) and zooms (mouse wheel). It shows what a renderer does with `ModelData`:
+`examples/ModelViewer` imports a model given on the command line and draws it with a camera that orbits it (left drag), pans (right or middle drag) and zooms (mouse wheel). The model is uploaded with `SceneRenderer::AddModel` and instantiated into a `Scene`, which the scene renderer draws. This is what the renderer does with `ModelData`:
 
-- One vertex buffer and one 32-bit index buffer hold all geometry.
+- One vertex buffer and one 32-bit index buffer hold all of a model's geometry.
 - Each image becomes a texture with its mip chain, in the format its color space calls for. Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
 - Each material becomes a small device-local constant buffer (its factors and alpha cutoff) and a descriptor set with its base color, metallic-roughness, occlusion and emissive textures, created once. A default material stands in for submeshes that have none.
-- The node hierarchy is flattened into a list of draws, each with its world matrix and normal matrix, computed once because nothing moves.
+- The node hierarchy becomes entities (see [Scene](Scene.md#instantiating-models)), and each frame the renderer gathers a list of draws from them, each with its world matrix and normal matrix.
 
 Several glTF rules affect the pipeline state:
 

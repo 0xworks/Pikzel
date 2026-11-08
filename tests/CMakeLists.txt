@@ -13,6 +13,7 @@ target_sources(
       Asset/ImageTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
+      Renderer/GpuLightTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/ShaderTypesTests.cpp
       Scene/SceneTests.cpp

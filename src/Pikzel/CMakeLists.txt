@@ -39,17 +39,26 @@ target_sources(
       Renderer/CompareOp.h
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
+      Renderer/Environment.h
+      Renderer/Environment.cpp
+      Renderer/Exposure.h
       Renderer/Format.h
       Renderer/Frustum.h
       Renderer/Frustum.cpp
+      Renderer/GpuLight.h
+      Renderer/GpuLight.cpp
       Renderer/GraphicsDevice.h
       Renderer/GraphicsDevice.cpp
       Renderer/Nri.h
       Renderer/Nri.cpp
       Renderer/Pipeline.h
       Renderer/Pipeline.cpp
+      Renderer/RenderModel.h
+      Renderer/RenderModel.cpp
       Renderer/Sampler.h
       Renderer/Sampler.cpp
+      Renderer/SceneRenderer.h
+      Renderer/SceneRenderer.cpp
       Renderer/Shader.h
       Renderer/Shader.cpp
       Renderer/ShaderTypes.h
@@ -72,6 +81,17 @@ target_sources(
       Scene/Scene.h
       Scene/Scene.cpp
 )
+
+# The renderer's shaders. They are compiled into the shared runtime output directory's
+# Shaders folder, next to every executable, so any program linking the engine finds them.
+pikzel_add_shader(Pikzel Renderer/Shaders/Model.slang ENTRY_POINTS VertexMain FragmentMain ShadowVertexMain ShadowFragmentMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/Skybox.slang ENTRY_POINTS VertexMain FragmentMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
+
+# Imported by the shaders above (slangc finds it next to the importing file, and its
+# depfile rebuilds their outputs when it changes). Listed only so that it shows in IDEs.
+target_sources(Pikzel PRIVATE Renderer/Shaders/Pbr.slang)
+set_source_files_properties(Renderer/Shaders/Pbr.slang PROPERTIES HEADER_FILE_ONLY ON)
 
 # Engine headers are included by their path from src, e.g. "Pikzel/Core/Log.h".
 target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")

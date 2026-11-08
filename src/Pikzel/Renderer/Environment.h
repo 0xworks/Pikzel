@@ -6,9 +6,9 @@
 #include <cstdint>
 
 namespace Pikzel {
+
 class GraphicsDevice;
 struct HdrImageData;
-}
 
 // The light surrounding the scene, prepared for image-based lighting (IBL).
 //
@@ -35,23 +35,25 @@ class Environment {
 public:
    // An environment from an HDR panorama (equirectangular projection), whose texel values
    // are taken as luminance.
-   Environment(Pikzel::GraphicsDevice& device, const Pikzel::HdrImageData& image);
+   Environment(GraphicsDevice& device, const HdrImageData& image);
 
    // A simple environment of a sky above the horizon and ground below it, for when there is
    // no panorama. Luminances are linear RGB, in candela per square metre.
-   Environment(Pikzel::GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
+   Environment(GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
 
-   const Pikzel::Texture& GetEnvironmentCube() const;
-   const Pikzel::Texture& GetSpecularCube() const;
-   const Pikzel::Texture& GetIrradianceCube() const;
-   const Pikzel::Texture& GetBrdfLookupTable() const;
+   const Texture& GetEnvironmentCube() const;
+   const Texture& GetSpecularCube() const;
+   const Texture& GetIrradianceCube() const;
+   const Texture& GetBrdfLookupTable() const;
 
 private:
    // Builds everything from the environment cube's level 0, which the constructors fill.
-   Environment(Pikzel::GraphicsDevice& device, const Pikzel::HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
+   Environment(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
 
-   Pikzel::Texture m_EnvironmentCube;
-   Pikzel::Texture m_SpecularCube;
-   Pikzel::Texture m_IrradianceCube;
-   Pikzel::Texture m_BrdfLookupTable;
+   Texture m_EnvironmentCube;
+   Texture m_SpecularCube;
+   Texture m_IrradianceCube;
+   Texture m_BrdfLookupTable;
 };
+
+}

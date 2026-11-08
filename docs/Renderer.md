@@ -25,6 +25,16 @@ This document describes the first layer of the renderer: getting a GPU device, p
 | `Color` | `Renderer/Color.h` | A linear RGBA color, with conversions from sRGB values and hex codes. |
 | `NriInterface`, `CheckNri`, conversions | `Renderer/Nri.h` | **Internal.** NRI includes, interface tables, error handling, enum conversions. |
 
+On top of these sits the [scene renderer](SceneRenderer.md), which draws a `Scene` with physically based shading and shadows:
+
+| Type | Header | Responsibility |
+|---|---|---|
+| `SceneRenderer`, `SceneView` | `Renderer/SceneRenderer.h` | Owns uploaded meshes and materials, and draws a scene's meshes and lights each frame from a camera. |
+| `RenderModel`, `GpuMaterial`, `GpuMesh` | `Renderer/RenderModel.h` | **Internal.** The GPU side of an imported model. |
+| `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A light as the shader reads it. |
+| `ComputeExposure`, `ComputeMeteredEv100` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
+| `Environment` | `Renderer/Environment.h` | Prepares an environment for image-based lighting. |
+
 Dependencies point one way: the renderer knows about `Window` (to build a swap chain), but `Window` knows nothing about the renderer or NRI. It exposes a `NativeWindowHandle` (a variant of Win32, X11 and Wayland handles), and `SwapChain` converts that into NRI's window description.
 
 `GraphicsDevice` does not need a window, so off-screen GPU work (for example in tools) does not require one. A program that does no rendering at all simply never creates a `GraphicsDevice`.
@@ -171,12 +181,12 @@ A shadow map is a depth buffer rendered from a light's point of view and then sa
 - **Depth bias.** `GraphicsPipelineSettings::depthBias` offsets the depth a pipeline writes, by a constant amount and by an amount proportional to the surface's depth slope. Shadow maps need it to avoid "shadow acne", where a surface shadows itself because the shadow map's coarse depth samples fall slightly in front of it. Under reversed-Z, pushing depth away from the light means a *negative* bias. See `DepthBias` in `Pipeline.h`.
 - **Sampled depth textures.** A texture created with `TextureUsage::DepthAttachment | TextureUsage::ShaderResource` can be rendered into as a depth target and then sampled as a single-channel float texture (`Texture2D<float>` in Slang). NRI handles the API differences: D3D12 creates the texture typeless and views its depth as `R32_FLOAT`, Vulkan views its depth aspect.
 - **Transitions.** `TextureState::DepthAttachment` is the state of a texture being rendered into as a depth target. A shadow map goes `DepthAttachment` → `ShaderResource` after it is rendered, and back again before it is next rendered. Only its very first transition starts from `Undefined`. Starting from `Undefined` later would be a mistake even though the map is about to be cleared: the barrier would not wait for the previous frame's shaders to finish reading it.
-- **Initialising depth textures.** D3D12 does not allow a depth (or color) target to be used at all, even just bound for sampling, before it has been cleared, discarded or copied into: its memory may hold anything, including compression metadata the hardware would misread. Vulkan does not complain, but the contents are just as undefined. A shadow map that might not be rendered before it is first sampled, such as one for a light that may not exist, must therefore be cleared first. ModelViewer clears all of its shadow maps at load time.
+- **Initialising depth textures.** D3D12 does not allow a depth (or color) target to be used at all, even just bound for sampling, before it has been cleared, discarded or copied into: its memory may hold anything, including compression metadata the hardware would misread. Vulkan does not complain, but the contents are just as undefined. A shadow map that might not be rendered before it is first sampled, such as one for a light that may not exist, must therefore be cleared first. The scene renderer clears all of its shadow maps when it is created.
 - **Comparison samplers.** `SamplerSettings::compareOp` makes a sampler a `SamplerComparisonState`. `SampleCmp` then compares a reference depth with the texels it reads and returns the fraction that pass. With linear filtering, the GPU compares the four nearest texels and blends the results, which is hardware percentage-closer filtering (PCF): shadow edges come out softened instead of stair-stepped. It filters the comparison results, not the depths, because a depth averaged across a shadow edge belongs to neither surface. Under reversed-Z, a point is lit when its depth is greater than or equal to the shadow map's, so shadow lookups use `CompareOp::GreaterEqual`.
 - **Border addressing.** `AddressMode::ClampToBorder` returns `SamplerSettings::borderColor` outside the texture. Only transparent black, opaque black and opaque white are offered, since those are what every API supports without extensions. For a reversed-Z shadow map, black (depth 0, the far plane) makes everything outside the map lit.
 - **Orthographic projection.** `CreateOrthographicMatrix` (`Camera.h`) is the reversed-Z projection a directional light sees the scene through.
 
-ModelViewer puts these together into cascaded shadow maps for a directional light, with one texture array layer per cascade; see [Lighting](Lighting.md#shadows).
+The [scene renderer](SceneRenderer.md) puts these together into cascaded shadow maps for a directional light, with one texture array layer per cascade; see [Lighting](Lighting.md#shadows).
 
 ## Frames in flight
 
@@ -293,7 +303,7 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).
 - **One vertex buffer, at most one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.
-- **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). ModelViewer tone-maps each fragment before writing it (see [Lighting](Lighting.md#tone-mapping)); there is no HDR render target or separate tone mapping pass yet.
+- **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). The scene renderer tone-maps each fragment before writing it (see [Lighting](Lighting.md#tone-mapping)); there is no HDR render target or separate tone mapping pass yet.
 - **Swap chain format assumed stable.** Pipelines are created with the format reported at startup. If recreation ever produced a different format (it does not in practice for the same window and display), those pipelines would need rebuilding.
 
 ## Validation
