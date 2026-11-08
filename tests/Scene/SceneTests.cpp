@@ -334,6 +334,72 @@ TEST_CASE("World transforms", "[Scene]") {
 }
 
 
+TEST_CASE("Computing a world matrix without an update", "[Scene]") {
+   pk::Scene scene;
+   const pk::Entity parent = scene.CreateEntity("Parent");
+   const pk::Entity child = scene.CreateEntity("Child", parent);
+   const pk::Entity grandchild = scene.CreateEntity("Grandchild", child);
+
+   scene.Get<pk::Transform>(parent).Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.7f);
+   scene.Get<pk::Transform>(parent).Scale = rtm::vector_set(2.0f, 1.0f, 3.0f);
+   scene.Get<pk::Transform>(child).Translation = rtm::vector_set(1.0f, 2.0f, 3.0f);
+   scene.Get<pk::Transform>(child).Rotation = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), -0.4f);
+   scene.Get<pk::Transform>(grandchild).Translation = rtm::vector_set(0.0f, 0.0f, -5.0f);
+
+   // Computed straight from the Transforms, before any update, it agrees with the update.
+   const rtm::matrix3x4f computed = scene.ComputeWorldMatrix(grandchild);
+   scene.UpdateWorldTransforms();
+   CheckMatricesEqual(computed, scene.Get<pk::WorldTransform>(grandchild).Matrix);
+}
+
+
+TEST_CASE("Transforms from matrices", "[Scene]") {
+   const auto roundTrip = [](const pk::Transform& transform) {
+      const rtm::matrix3x4f matrix = rtm::matrix_from_vqv(transform.Rotation, transform.Translation, transform.Scale);
+      const pk::Transform result = pk::TransformFromMatrix(matrix);
+      CheckMatricesEqual(rtm::matrix_from_vqv(result.Rotation, result.Translation, result.Scale), matrix);
+      return result;
+   };
+
+   SECTION("a transform's matrix gives back the same transform") {
+      const pk::Transform transform{
+         .Translation = rtm::vector_set(1.0f, -2.0f, 3.0f),
+         .Rotation = rtm::quat_normalize(rtm::quat_set(0.2f, -0.5f, 0.3f, 0.8f)),
+         .Scale = rtm::vector_set(0.5f, 2.0f, 4.0f),
+      };
+      const pk::Transform result = roundTrip(transform);
+      CHECK_THAT(rtm::vector_get_x(result.Scale), WithinAbs(0.5f, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_y(result.Scale), WithinAbs(2.0f, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_z(result.Scale), WithinAbs(4.0f, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_z(result.Translation), WithinAbs(3.0f, s_Tolerance));
+      // q and -q are the same rotation, so compare up to sign.
+      CHECK_THAT(rtm::scalar_abs(rtm::quat_dot(result.Rotation, transform.Rotation)), WithinAbs(1.0f, s_Tolerance));
+   }
+
+   SECTION("a mirror goes into the X scale") {
+      const pk::Transform result = roundTrip({.Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), 1.0f), .Scale = rtm::vector_set(1.0f, -2.0f, 1.0f)});
+      CHECK(rtm::vector_get_x(result.Scale) < 0.0f);
+      CHECK(rtm::vector_get_y(result.Scale) > 0.0f);
+   }
+
+   SECTION("a collapsed axis gets zero scale") {
+      const pk::Transform result = roundTrip({.Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.5f), .Scale = rtm::vector_set(1.0f, 0.0f, 2.0f)});
+      CHECK_THAT(rtm::vector_get_y(result.Scale), WithinAbs(0.0f, s_Tolerance));
+   }
+
+   SECTION("a sheared matrix keeps its X axis and axis lengths") {
+      // X along +X, Y leaning towards X: a parallelogram, which no Transform makes.
+      const rtm::matrix3x4f sheared = rtm::matrix_set(rtm::vector_set(2.0f, 0.0f, 0.0f), rtm::vector_set(1.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f));
+      const pk::Transform result = pk::TransformFromMatrix(sheared);
+      const rtm::matrix3x4f rebuilt = rtm::matrix_from_vqv(result.Rotation, result.Translation, result.Scale);
+      CHECK_THAT(rtm::vector_get_x(rebuilt.x_axis), WithinAbs(2.0f, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_y(rebuilt.x_axis), WithinAbs(0.0f, s_Tolerance));
+      CHECK_THAT(static_cast<float>(rtm::vector_length3(rebuilt.y_axis)), WithinAbs(std::numbers::sqrt2_v<float>, s_Tolerance));
+      CHECK_THAT(rtm::vector_get_x(rebuilt.y_axis), WithinAbs(0.0f, s_Tolerance));
+   }
+}
+
+
 TEST_CASE("Instantiating a model", "[Scene]") {
    // Node 0 (a root) has children 1 and 2, in that order; node 1 has a mesh and node 2 a
    // light. Node 3 is a second root. Node 4 is unreachable and must be skipped.

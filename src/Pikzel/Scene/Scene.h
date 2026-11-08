@@ -208,6 +208,13 @@ public:
    // WorldTransform.
    void UpdateWorldTransforms();
 
+   // The entity's local-to-world matrix, computed now from the Transforms of it and its
+   // ancestors. Unlike WorldTransform, it reflects changes made since the last
+   // UpdateWorldTransforms, which is what code that edits transforms part way through a frame
+   // (an editor gizmo, say) needs. It walks up the hierarchy, so it costs one matrix product
+   // per ancestor: for single entities, not for updating a whole scene.
+   rtm::matrix3x4f ComputeWorldMatrix(Entity entity) const;
+
 private:
    static entt::entity ToEntt(const Entity entity) {
       return static_cast<entt::entity>(entity.m_Handle);

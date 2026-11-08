@@ -16,6 +16,8 @@ target_sources(
       EditorCamera.cpp
       FileDialogs.h
       FileDialogs.cpp
+      TransformGizmo.h
+      TransformGizmo.cpp
 
       ImGui/ImGuiLayer.h
       ImGui/ImGuiLayer.cpp
@@ -57,8 +59,9 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # target, links it there; the editor only passes it the window's handle
 # (Window::GetGlfwWindow()).
 #
+# ImGuizmo draws and drives the viewport's transform gizmo (see TransformGizmo.h).
 # nativefiledialog-extended shows the operating system's file dialogs (see FileDialogs.h).
-target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui nfd::nfd)
+target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui imguizmo::imguizmo nfd::nfd)
 
 pikzel_set_compile_options(PikzelEd)
 set_target_properties(PikzelEd PROPERTIES FOLDER "Editor")

@@ -100,7 +100,7 @@ An `ImTextureID` is the address of the `DescriptorSet` that binds the texture. `
 
 The scene is rendered off screen into a texture the size of the viewport panel, and the panel draws that texture as an ImGui image. Each frame has two steps, because ImGui decides layout while the UI is built, but GPU work is recorded only once a frame begins:
 
-1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, handles camera input, and places the image.
+1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, places the image, draws the transform gizmo, and handles camera input.
 2. In the frame, `ViewportPanel::Render` renders the scene into the texture.
 
 ```
@@ -128,6 +128,26 @@ Camera input comes from an invisible button covering the panel. Once a drag star
 | Right button + wheel | Change flying speed |
 
 Orbiting suits looking at an object. On its own it gets stuck inside a large scene such as Sponza: each wheel notch moves a fixed fraction of the remaining distance to the target, and panning moves the target at a speed proportional to that distance, so close to the target both slow to nothing. Two things fix this. Zooming in stops at a minimum distance, and further notches push the target ahead of the camera, so the wheel always moves it forward. Flying, as in most editors, keeps the camera where it is while turning and carries the target along in front of it, so leaving fly mode orbits around a point just ahead. The minimum distance and the starting flying speed are fractions of the distance the scene was framed from, so they suit both small models and large scenes.
+
+## The transform gizmo
+
+The selected entity gets handles in the viewport that move, rotate or scale it when dragged. W, E and R switch between the three, as in most 3D editors, as do the buttons in the viewport's overlay; the overlay also switches the handles between the world's axes and the entity's own. Holding Ctrl snaps: moves to steps of 0.25 units, turns to steps of 15 degrees, and scales to steps of 0.1.
+
+The gizmo is ImGuizmo's. Drawing handles at a constant size on screen, finding the one under the mouse, and projecting a drag onto an axis or plane that may be nearly edge-on to the camera are fiddly to get right, and none of it is engine technology the editor gains anything by reimplementing. ImGuizmo is immediate mode like the rest of the editor, and is given the same view and projection matrices the scene is rendered with, so the handles sit exactly on the entity. Its matrix layout (16 floats, row after row, translation last) is RTM's row-vector layout, so the matrices pass through unchanged; and it copes with the engine's reversed-Z projection and infinite far plane.
+
+**From a world matrix back to a Transform.** ImGuizmo edits a world matrix. The scene stores a `Transform` relative to the parent, split into translation, rotation and scale. `TransformGizmo` converts both ways:
+
+1. The entity's world matrix comes from `Scene::ComputeWorldMatrix`, which multiplies the `Transform`s up the hierarchy, rather than from `WorldTransform`, which is only updated after the UI is built and may lag behind an edit made earlier in the frame.
+2. After a drag, the new world matrix goes back into the parent's space: `world = local * parentWorld`, so `local = world * inverse(parentWorld)`.
+3. Only the part of the `Transform` that the operation changes is written: the translation when moving, the rotation when rotating, the scale when scaling.
+
+The third step matters because a matrix does not hold a `Transform` exactly. Splitting one into rotation and scale involves choices (a mirror can be put on any axis) and rounding, so writing all three parts back would, for example, change a moved entity's scale from 1 to 0.9999999, and could move a mirror from one axis to another. When rotating, the axes are divided by the scale the entity already has, sign included, and `TransformFromMatrix` takes the rotation from what is left. When scaling, each axis's new length becomes its scale, keeping the old sign.
+
+`TransformFromMatrix` handles matrices that no `Transform` makes exactly. Rotating a child of a parent with non-uniform scale produces *shear*, axes that are no longer perpendicular, since the child's rotation happens inside the parent's stretched space. The function keeps the X axis's direction, makes Y perpendicular to it (Gram-Schmidt), and takes Z from both, which gives the nearest rotation that keeps the X axis exact. Mirroring matrices get a negative X scale, and collapsed axes a scale of zero. A parent with a zero scale cannot be inverted at all, so no gizmo is shown for its children.
+
+**Sharing the mouse with the camera.** The viewport's camera listens to an invisible button covering the panel, and ImGuizmo only starts a drag when no ImGui item is hovered: it draws into the window but is not an ImGui item, so it cannot take part in ImGui's usual arbitration of the mouse. So while the mouse is over a handle the button is left out of that frame, and a click there reaches the gizmo alone. ImGuizmo reports hovering a frame late, so a handle takes over the mouse a frame after the cursor reaches it, which is too short to notice. While the camera is being dragged, the gizmo is drawn but ignores the mouse.
+
+Edits made with the gizmo change the scene directly, like those made in the properties panel, until there is undo.
 
 ## Panels and shared state
 
@@ -162,5 +182,5 @@ The environment (sky or panorama) and the viewport's exposure belong to the rend
 - **Undo and redo**: commands applied to the scene, one per `EditResult` edit. The properties panel edits the scene directly for now.
 - **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. That needs edits to go through commands, like undo.
 - **An asset browser** panel, for finding and dragging in models and scenes from the project, alongside the native dialogs.
-- **Picking and gizmos**: selecting in the viewport, and moving things with ImGuizmo.
+- **Picking**: selecting an entity by clicking it in the viewport.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

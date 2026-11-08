@@ -14,6 +14,7 @@
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/TransformGizmo.h"
 
 // The dock builder, which lays out the default arrangement of panels, is part of ImGui's
 // internal API: stable in practice, and the documented way to do this, but not covered by
@@ -267,6 +268,9 @@ void Editor::UpdateTitle() {
 
 
 void Editor::DrawUi() {
+   // ImGuizmo keeps per-frame state of its own, reset here before any panel draws a gizmo.
+   TransformGizmo::BeginFrame();
+
    // The menu bar comes first: it takes its height off the top of the main viewport's work
    // area, which the dock space then fills.
    DrawMenuBar();

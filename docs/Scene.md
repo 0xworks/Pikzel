@@ -121,6 +121,10 @@ The links must agree on both sides: if A's `NextSibling` is B, B's `PrevSibling`
 
 World transforms are not updated when a `Transform` changes. Recomputing everything in one place, once per frame, keeps changing a transform free and avoids dirty-flag bookkeeping, at the cost of touching entities that did not move. The work is also naturally parallel: separate roots' subtrees are independent, so the job system can split the pass by subtree. If static scenes make the full pass expensive, dirty flags or sorting entities so that parents precede children in storage (which turns the pass into a linear sweep) are the next steps, to be taken when profiling calls for them.
 
+`ComputeWorldMatrix(entity)` computes one entity's world matrix on demand, by multiplying the `Transform`s up its chain of ancestors. It does not depend on the last update, which is what code that changes transforms part way through a frame needs, such as the editor's gizmo. It costs one matrix product per ancestor, so it is for single entities, not a substitute for the pass.
+
+`TransformFromMatrix` goes the other way, splitting an affine matrix into translation, rotation and scale. Not every matrix has an exact `Transform`: see [Editor.md](Editor.md#the-transform-gizmo) for how it handles shear, mirroring and collapsed axes.
+
 ## Instantiating models
 
 `InstantiateModel(scene, model, modelPath, meshes, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
