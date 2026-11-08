@@ -113,14 +113,30 @@ void ViewportPanel::OnImGui(EditorContext& /*context*/) {
    ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
    m_IsImagePlaced = true;
 
-   // Left drag orbits, right or middle drag pans, and the wheel zooms.
+   // Left drag orbits, middle drag pans, and the wheel zooms. Holding the right button flies:
+   // the mouse looks around, WASD moves, Q and E go down and up, Shift goes faster, and the
+   // wheel sets the speed. The keys only count while the right button is held, so they stay
+   // free for other uses.
    const ImGuiIO& io = ImGui::GetIO();
+   const bool isFlying = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+   const auto axis = [isFlying](const ImGuiKey negative, const ImGuiKey positive) {
+      if (!isFlying) {
+         return 0.0f;
+      }
+      return (ImGui::IsKeyDown(positive) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(negative) ? 1.0f : 0.0f);
+   };
    m_Camera.Update({
       .deltaX = isActive ? io.MouseDelta.x : 0.0f,
       .deltaY = isActive ? io.MouseDelta.y : 0.0f,
-      .scroll = isHovered ? io.MouseWheel : 0.0f,
-      .isOrbiting = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
-      .isPanning = isActive && (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle)),
+      .scroll = isHovered || isFlying ? io.MouseWheel : 0.0f,
+      .isOrbiting = isActive && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Left),
+      .isPanning = isActive && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
+      .isFlying = isFlying,
+      .moveRight = axis(ImGuiKey_A, ImGuiKey_D),
+      .moveUp = axis(ImGuiKey_Q, ImGuiKey_E),
+      .moveForward = axis(ImGuiKey_S, ImGuiKey_W),
+      .isMovingFast = isFlying && io.KeyShift,
+      .deltaTime = io.DeltaTime,
       .viewportHeight = size.y,
    });
 
