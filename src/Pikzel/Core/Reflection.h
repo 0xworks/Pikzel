@@ -1,0 +1,300 @@
+#pragma once
+
+#include <rtm/quatf.h>
+#include <rtm/types.h>
+#include <rtm/vector4f.h>
+
+#include <array>
+#include <cassert>
+#include <concepts>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+// Field reflection: descriptions of a struct's data members, so that code can work with the
+// fields of a struct it does not know about.
+//
+// C++23 has no reflection of its own (static reflection is coming in C++26), so the
+// descriptions are written by hand, one line per field:
+//
+//    MakeField<&Light::Intensity>("intensity", {.min = 0.0f, .unit = "cd"})
+//
+// Each description records the field's name, its type as one of a small set of FieldTypes,
+// some hints for tools (a label, limits, units), and a function that finds the field inside
+// an object. Code that handles every field the same way, such as a serializer or a property
+// editor, switches on the FieldType, and needs a case for each FieldType rather than for each
+// field of each struct.
+//
+// Why a runtime table rather than compile-time machinery (tuples of member pointers visited
+// with generic lambdas)? A table can be stored, searched by name and walked by code that is
+// not a template, which is what tools need: an undo command that remembers "Light.intensity",
+// a script setting a field by name, a property panel walking whatever component is selected.
+// The cost is a switch and an indirect call per field access, which is nothing next to
+// parsing JSON or drawing a widget. Code that needs a field fast uses the member directly.
+//
+// FieldType is a closed set on purpose. Each new type means a case in every tool, so types
+// are added when a component needs one, not in advance.
+namespace Pikzel {
+
+enum class FieldType {
+   Bool,
+   Float,
+   Uint32,
+   String,
+   Path,          // std::filesystem::path, saved relative to the file it is saved in
+   Float3,        // std::array<float, 3>
+   OptionalFloat, // std::optional<float>, where absent means "not set" (such as "no limit")
+   Vector3,       // rtm::vector4f with w unused
+   Quaternion,    // rtm::quatf, a rotation
+   Enum,          // any enum, with its values named by FieldSettings::enumValues
+};
+
+// How tools should present a field, where its type alone does not say.
+enum class FieldHint {
+   None,
+   Color, // a Float3 holding a linear RGB color
+   Angle, // a Float holding an angle in radians, shown in degrees
+};
+
+// The name of one value of an enum, for saving it as text and choosing it from a list.
+struct EnumValue {
+   std::string_view name;
+   int64_t value = 0;
+};
+
+// The optional parts of a field's description. Strings are views, so they must outlive the
+// description: normally they are string literals.
+struct FieldSettings {
+   // Shown in tools. Empty means one made from the field's name: "innerConeAngle" is shown as
+   // "Inner Cone Angle".
+   std::string_view label;
+   FieldHint hint = FieldHint::None;
+   // Limits for editing, in the field's own units (radians for an Angle). min == max means no
+   // limits. They guide tools; nothing enforces them on loading or in code.
+   float min = 0.0f;
+   float max = 0.0f;
+   // Change per pixel dragged in the editor. Zero means the editor's default.
+   float speed = 0.0f;
+   // Appended to the value in tools, such as "m" or "lux".
+   std::string_view unit;
+   // Whether the field is saved. Runtime-only state, which means nothing in another run of the
+   // program, is not.
+   bool isSaved = true;
+   // Whether tools may change the field. Fields that are not are shown but not edited.
+   bool isEditable = true;
+   // Whether loading fails when the field is absent. Normally an absent field keeps its default.
+   bool isRequired = false;
+   // For an Enum field: the name of each value. Must outlive the description.
+   std::span<const EnumValue> enumValues;
+};
+
+// Makes a label for people from a name in camelCase or PascalCase: "meshIndex" becomes
+// "Mesh Index", "MeshInstance" becomes "Mesh Instance".
+std::string MakeDisplayLabel(std::string_view name);
+
+// One data member of a struct. Build these with MakeField, MakeVector3Field or
+// MakeQuaternionField (below), which fill in the type and the access functions so they cannot
+// disagree with the member.
+struct FieldDescription {
+   // The field's name in saved data and when it is looked up by name.
+   std::string_view name;
+   // The field's name for people: settings.label, or one made from name.
+   std::string label;
+   FieldType type = FieldType::Float;
+   FieldSettings settings;
+
+   // Returns the address of the field inside an object of the struct it belongs to.
+   void* (*access)(void* object) = nullptr;
+
+   // For Enum fields: read and write the field (given its address) as a 64-bit integer, so
+   // that enums of any underlying type can be handled the same way.
+   int64_t (*loadEnum)(const void* field) = nullptr;
+   void (*storeEnum)(void* field, int64_t value) = nullptr;
+
+   // The field's value inside object, as T. T must match the field's type: float for a Float,
+   // rtm::vector4f for a Vector3, and so on.
+   template<typename T>
+   T& Get(void* object) const;
+
+   template<typename T>
+   const T& Get(const void* object) const;
+
+   int64_t GetEnum(const void* object) const;
+   void SetEnum(void* object, int64_t value) const;
+
+   // The name of an enum value, or an empty view if the value has none.
+   std::string_view GetEnumName(int64_t value) const;
+   std::optional<int64_t> FindEnumValue(std::string_view enumName) const;
+};
+
+namespace Detail {
+
+template<typename T>
+struct MemberPointerTraits;
+
+template<typename Class, typename Member>
+struct MemberPointerTraits<Member Class::*> {
+   using ClassType = Class;
+};
+
+// The struct that a chain of member pointers starts from: for &MeshInstance::Source,
+// &MeshSource::Model, that is MeshInstance. (A struct does the work, because an alias template
+// cannot split a pack into its first element and the rest.)
+template<auto First, auto... Rest>
+struct FirstMember {
+   using OwnerType = MemberPointerTraits<decltype(First)>::ClassType;
+};
+
+template<auto... Members>
+using OwnerOf = FirstMember<Members...>::OwnerType;
+
+// Follows a chain of member pointers from object: (object.*First).*Second, and so on. A chain
+// of more than one member describes a field of a nested struct, such as a MeshInstance's
+// Source.Model, which saves as a field of MeshInstance itself.
+//
+// This is a fold expression over the .* operator, one of the operators C++ allows in folds.
+template<auto... Members>
+auto& FollowMembers(OwnerOf<Members...>& object) {
+   return (object.*....*Members);
+}
+
+template<auto... Members>
+using FieldValueType = std::remove_reference_t<decltype(FollowMembers<Members...>(std::declval<OwnerOf<Members...>&>()))>;
+
+template<auto... Members>
+void* AccessField(void* object) {
+   return std::addressof(FollowMembers<Members...>(*static_cast<OwnerOf<Members...>*>(object)));
+}
+
+template<typename E>
+int64_t LoadEnum(const void* field) {
+   return static_cast<int64_t>(*static_cast<const E*>(field));
+}
+
+template<typename E>
+void StoreEnum(void* field, const int64_t value) {
+   *static_cast<E*>(field) = static_cast<E>(value);
+}
+
+template<typename T>
+inline constexpr bool s_IsRtmType = std::same_as<T, rtm::vector4f> || std::same_as<T, rtm::quatf>;
+
+// The FieldType for a member of type T.
+//
+// RTM's vector and quaternion types are not deduced. With SIMD enabled, rtm::vector4f and
+// rtm::quatf can be the same type (__m128), so the C++ type cannot tell a position from a
+// rotation; those fields say which they are by using MakeVector3Field or MakeQuaternionField.
+template<typename T>
+consteval FieldType DeduceFieldType() {
+   static_assert(!s_IsRtmType<T>, "RTM vectors and quaternions can be the same C++ type: use MakeVector3Field or MakeQuaternionField");
+   if constexpr (std::same_as<T, bool>) {
+      return FieldType::Bool;
+   } else if constexpr (std::same_as<T, float>) {
+      return FieldType::Float;
+   } else if constexpr (std::same_as<T, uint32_t>) {
+      return FieldType::Uint32;
+   } else if constexpr (std::same_as<T, std::string>) {
+      return FieldType::String;
+   } else if constexpr (std::same_as<T, std::filesystem::path>) {
+      return FieldType::Path;
+   } else if constexpr (std::same_as<T, std::array<float, 3>>) {
+      return FieldType::Float3;
+   } else if constexpr (std::same_as<T, std::optional<float>>) {
+      return FieldType::OptionalFloat;
+   } else if constexpr (std::is_enum_v<T>) {
+      return FieldType::Enum;
+   } else {
+      static_assert(sizeof(T) == 0, "This member's type has no FieldType. Add one if a component needs it.");
+   }
+}
+
+// Whether T is the C++ type that fields of the given type hold.
+template<typename T>
+constexpr bool IsValueTypeOf(const FieldType type) {
+   switch (type) {
+      case FieldType::Bool:
+         return std::same_as<T, bool>;
+      case FieldType::Float:
+         return std::same_as<T, float>;
+      case FieldType::Uint32:
+         return std::same_as<T, uint32_t>;
+      case FieldType::String:
+         return std::same_as<T, std::string>;
+      case FieldType::Path:
+         return std::same_as<T, std::filesystem::path>;
+      case FieldType::Float3:
+         return std::same_as<T, std::array<float, 3>>;
+      case FieldType::OptionalFloat:
+         return std::same_as<T, std::optional<float>>;
+      case FieldType::Vector3:
+         return std::same_as<T, rtm::vector4f>;
+      case FieldType::Quaternion:
+         return std::same_as<T, rtm::quatf>;
+      case FieldType::Enum:
+         return std::is_enum_v<T>;
+   }
+   return false;
+}
+
+template<auto... Members>
+FieldDescription MakeFieldDescription(const std::string_view name, const FieldType type, const FieldSettings& settings) {
+   using Value = FieldValueType<Members...>;
+   FieldDescription field;
+   field.name = name;
+   field.label = settings.label.empty() ? MakeDisplayLabel(name) : std::string(settings.label);
+   field.type = type;
+   field.settings = settings;
+   field.access = &AccessField<Members...>;
+   if constexpr (std::is_enum_v<Value>) {
+      assert(!settings.enumValues.empty() && "An Enum field needs its values' names in FieldSettings::enumValues");
+      field.loadEnum = &LoadEnum<Value>;
+      field.storeEnum = &StoreEnum<Value>;
+   }
+   return field;
+}
+
+}
+
+// Describes the member reached through Members (one member pointer, or a chain of them for a
+// member of a nested struct), with its FieldType worked out from the member's type.
+template<auto... Members>
+FieldDescription MakeField(const std::string_view name, const FieldSettings& settings = {}) {
+   return Detail::MakeFieldDescription<Members...>(name, Detail::DeduceFieldType<Detail::FieldValueType<Members...>>(), settings);
+}
+
+// Describes an rtm::vector4f member that holds a 3D vector (w unused).
+template<auto... Members>
+FieldDescription MakeVector3Field(const std::string_view name, const FieldSettings& settings = {}) {
+   static_assert(std::same_as<Detail::FieldValueType<Members...>, rtm::vector4f>, "A Vector3 field must be an rtm::vector4f");
+   return Detail::MakeFieldDescription<Members...>(name, FieldType::Vector3, settings);
+}
+
+// Describes an rtm::quatf member that holds a rotation.
+template<auto... Members>
+FieldDescription MakeQuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
+   static_assert(std::same_as<Detail::FieldValueType<Members...>, rtm::quatf>, "A Quaternion field must be an rtm::quatf");
+   return Detail::MakeFieldDescription<Members...>(name, FieldType::Quaternion, settings);
+}
+
+
+template<typename T>
+T& FieldDescription::Get(void* object) const {
+   assert(Detail::IsValueTypeOf<T>(type) && "Get<T>() with the wrong type for this field");
+   return *static_cast<T*>(access(object));
+}
+
+
+template<typename T>
+const T& FieldDescription::Get(const void* object) const {
+   assert(Detail::IsValueTypeOf<T>(type) && "Get<T>() with the wrong type for this field");
+   // access only computes an address, so it is safe to give it a const object.
+   return *static_cast<const T*>(access(const_cast<void*>(object)));
+}
+
+}

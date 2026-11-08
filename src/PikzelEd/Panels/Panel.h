@@ -8,15 +8,18 @@
 
 namespace Pikzel {
 
+class ComponentRegistry;
 class Scene;
 
-// What the editor's panels share: the scene being edited and the current selection.
+// What the editor's panels share: the scene being edited, the current selection, and the
+// registry describing the component types that can be shown and edited.
 //
 // Panels never talk to each other directly. The hierarchy sets the selection and the
 // properties panel shows it, without either knowing the other exists, so a panel can be added,
 // removed or studied on its own.
 struct EditorContext {
    Scene& scene;
+   const ComponentRegistry& components;
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;

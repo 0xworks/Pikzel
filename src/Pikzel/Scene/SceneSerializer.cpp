@@ -1,8 +1,8 @@
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Scene/Components/Light.h"
-#include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Core/Reflection.h"
+#include "Pikzel/Scene/ComponentRegistry.h"
 
 #include <nlohmann/json.hpp>
 
@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -19,8 +20,10 @@
 #include <exception>
 #include <format>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -213,191 +216,161 @@ void WarnUnknownField(const std::string_view owner, const std::string_view key) 
 
 // --- Components ---
 //
-// One pair of functions per component type. Once components have metadata (reflection),
-// these will be generated from it instead, and subsystems will be able to save their own
-// components without this file knowing about them.
+// Components are written and read through their descriptions in the registry (see
+// ComponentRegistry.h), with one case per FieldType, so this file knows nothing about any
+// particular component.
 
-constexpr std::string_view ToText(const LightType type) {
-   switch (type) {
-      case LightType::Directional:
-         return "Directional";
-      case LightType::Point:
-         return "Point";
-      case LightType::Spot:
-         return "Spot";
-   }
-   return "Point";
-}
-
-
-LightType ParseLightType(const Json& value) {
-   const std::string& text = ReadString(value, "Light.type");
-   for (const LightType type : {LightType::Directional, LightType::Point, LightType::Spot}) {
-      if (text == ToText(type)) {
-         return type;
+Json WriteField(const FieldDescription& field, const void* component, const std::filesystem::path& baseDirectory) {
+   switch (field.type) {
+      case FieldType::Bool:
+         return field.Get<bool>(component);
+      case FieldType::Float:
+         return field.Get<float>(component);
+      case FieldType::Uint32:
+         return field.Get<uint32_t>(component);
+      case FieldType::String:
+         return field.Get<std::string>(component);
+      case FieldType::Path:
+         return ToScenePath(field.Get<std::filesystem::path>(component), baseDirectory);
+      case FieldType::Float3:
+         return field.Get<std::array<float, 3>>(component);
+      case FieldType::OptionalFloat:
+         // Only called when the value is present (see WriteComponent).
+         return *field.Get<std::optional<float>>(component);
+      case FieldType::Vector3:
+         return WriteVector3(field.Get<rtm::vector4f>(component));
+      case FieldType::Quaternion:
+         return WriteQuaternion(field.Get<rtm::quatf>(component));
+      case FieldType::Enum: {
+         const std::string_view name = field.GetEnumName(field.GetEnum(component));
+         assert(!name.empty() && "An Enum field holds a value that has no name");
+         return std::string(name);
       }
    }
-   throw std::runtime_error(std::format("'Light.type' must be Directional, Point or Spot, not \"{}\"", text));
+   return nullptr;
 }
 
 
-// Each Read function takes the fields it knows and warns about the rest. A field that is
-// absent keeps the component's default.
-
-Json WriteName(const Name& name) {
-   return Json{{"value", name.Value}};
-}
-
-
-Name ReadName(const Json& json) {
-   RequireObject(json, "Name");
-   Name name;
-   for (const auto& [key, value] : json.items()) {
-      if (key == "value") {
-         name.Value = ReadString(value, "Name.value");
-      } else {
-         WarnUnknownField("Name", key);
+// what names the field in error messages, such as "Light.intensity".
+void ReadField(const FieldDescription& field, const Json& value, void* component, const std::string_view what, const std::filesystem::path& baseDirectory) {
+   switch (field.type) {
+      case FieldType::Bool:
+         if (!value.is_boolean()) {
+            throw std::runtime_error(std::format("'{}' must be true or false", what));
+         }
+         field.Get<bool>(component) = value.get<bool>();
+         return;
+      case FieldType::Float:
+         field.Get<float>(component) = ReadFloat(value, what);
+         return;
+      case FieldType::Uint32:
+         field.Get<uint32_t>(component) = ReadUint32(value, what);
+         return;
+      case FieldType::String:
+         field.Get<std::string>(component) = ReadString(value, what);
+         return;
+      case FieldType::Path:
+         field.Get<std::filesystem::path>(component) = FromScenePath(ReadString(value, what), baseDirectory);
+         return;
+      case FieldType::Float3:
+         field.Get<std::array<float, 3>>(component) = ReadFloats<3>(value, what);
+         return;
+      case FieldType::OptionalFloat:
+         field.Get<std::optional<float>>(component) = ReadFloat(value, what);
+         return;
+      case FieldType::Vector3:
+         field.Get<rtm::vector4f>(component) = ReadVector3(value, what);
+         return;
+      case FieldType::Quaternion:
+         field.Get<rtm::quatf>(component) = ReadQuaternion(value, what);
+         return;
+      case FieldType::Enum: {
+         const std::string& text = ReadString(value, what);
+         const std::optional<int64_t> enumValue = field.FindEnumValue(text);
+         if (!enumValue) {
+            std::string names;
+            for (const EnumValue& enumName : field.settings.enumValues) {
+               names += std::format("{}{}", names.empty() ? "" : ", ", enumName.name);
+            }
+            throw std::runtime_error(std::format("'{}' must be one of {}, not \"{}\"", what, names, text));
+         }
+         field.SetEnum(component, *enumValue);
+         return;
       }
    }
-   return name;
 }
 
 
-Json WriteTransform(const Transform& transform) {
-   return Json{
-      {"translation", WriteVector3(transform.Translation)},
-      {"rotation", WriteQuaternion(transform.Rotation)},
-      {"scale", WriteVector3(transform.Scale)},
-   };
-}
-
-
-void ReadTransform(const Json& json, Transform& transform) {
-   RequireObject(json, "Transform");
-   for (const auto& [key, value] : json.items()) {
-      if (key == "translation") {
-         transform.Translation = ReadVector3(value, "Transform.translation");
-      } else if (key == "rotation") {
-         transform.Rotation = ReadQuaternion(value, "Transform.rotation");
-      } else if (key == "scale") {
-         transform.Scale = ReadVector3(value, "Transform.scale");
-      } else {
-         WarnUnknownField("Transform", key);
+Json WriteComponent(const ComponentDescription& description, const void* component, const std::filesystem::path& baseDirectory) {
+   Json json = Json::object();
+   for (const FieldDescription& field : description.fields) {
+      if (!field.settings.isSaved) {
+         continue;
       }
+      // An optional value that is absent is left out of the file, and reads back as absent.
+      if (field.type == FieldType::OptionalFloat && !field.Get<std::optional<float>>(component)) {
+         continue;
+      }
+      json[field.name] = WriteField(field, component, baseDirectory);
    }
-}
-
-
-Json WriteLight(const Light& light) {
-   Json json = {
-      {"type", ToText(light.Type)},
-      {"color", light.Color},
-      {"intensity", light.Intensity},
-   };
-   // Absent means no range: the light reaches indefinitely, falling off with distance.
-   if (light.Range) {
-      json["range"] = *light.Range;
-   }
-   // Written for every type of light, although only spot lights use them, so that changing
-   // a light's type and back does not lose them.
-   json["innerConeAngle"] = light.InnerConeAngle;
-   json["outerConeAngle"] = light.OuterConeAngle;
    return json;
 }
 
 
-Light ReadLight(const Json& json) {
-   RequireObject(json, "Light");
-   Light light;
+// Reads the fields the description knows and warns about the rest. A field that is absent
+// keeps the value already in the component: its default, for a component that was just added.
+void ReadComponent(const ComponentDescription& description, const Json& json, void* component, const std::filesystem::path& baseDirectory) {
+   RequireObject(json, description.name);
    for (const auto& [key, value] : json.items()) {
-      if (key == "type") {
-         light.Type = ParseLightType(value);
-      } else if (key == "color") {
-         light.Color = ReadFloats<3>(value, "Light.color");
-      } else if (key == "intensity") {
-         light.Intensity = ReadFloat(value, "Light.intensity");
-      } else if (key == "range") {
-         light.Range = ReadFloat(value, "Light.range");
-      } else if (key == "innerConeAngle") {
-         light.InnerConeAngle = ReadFloat(value, "Light.innerConeAngle");
-      } else if (key == "outerConeAngle") {
-         light.OuterConeAngle = ReadFloat(value, "Light.outerConeAngle");
-      } else {
-         WarnUnknownField("Light", key);
+      const FieldDescription* field = description.FindField(key);
+      if (field == nullptr || !field->settings.isSaved) {
+         WarnUnknownField(description.name, key);
+         continue;
+      }
+      ReadField(*field, value, component, std::format("{}.{}", description.name, key), baseDirectory);
+   }
+   // A required field is one without which the component makes no sense, such as the model
+   // of a MeshInstance: its absence is almost certainly a mistake in the file.
+   for (const FieldDescription& field : description.fields) {
+      if (field.settings.isRequired && !json.contains(field.name)) {
+         throw std::runtime_error(std::format("'{}.{}' is missing", description.name, field.name));
       }
    }
-   return light;
-}
-
-
-Json WriteMeshInstance(const MeshInstance& instance, const std::filesystem::path& baseDirectory) {
-   return Json{
-      {"model", ToScenePath(instance.Source.Model, baseDirectory)},
-      {"meshIndex", instance.Source.Index},
-   };
-}
-
-
-MeshInstance ReadMeshInstance(const Json& json, const std::filesystem::path& baseDirectory) {
-   RequireObject(json, "MeshInstance");
-   MeshInstance instance;
-   bool hasModel = false;
-   for (const auto& [key, value] : json.items()) {
-      if (key == "model") {
-         instance.Source.Model = FromScenePath(ReadString(value, "MeshInstance.model"), baseDirectory);
-         hasModel = true;
-      } else if (key == "meshIndex") {
-         instance.Source.Index = ReadUint32(value, "MeshInstance.meshIndex");
-      } else {
-         WarnUnknownField("MeshInstance", key);
-      }
-   }
-   // A mesh instance without a model refers to nothing, and is almost certainly a mistake.
-   if (!hasModel) {
-      throw std::runtime_error("'MeshInstance.model' is missing");
-   }
-   return instance;
 }
 
 
 // --- Entities ---
 
-Json WriteEntity(const Scene& scene, const Entity entity, const std::filesystem::path& baseDirectory) {
+Json WriteEntity(const Scene& scene, const ComponentRegistry& registry, const Entity entity, const std::filesystem::path& baseDirectory) {
    Json json = {{"id", ToText(scene.Get<Id>(entity))}};
    if (const Entity parent = scene.GetParent(entity); !parent.IsNull()) {
       json["parent"] = ToText(scene.Get<Id>(parent));
    }
 
+   // In the registry's order. Components of types that are not registered are not saved.
    Json components = Json::object();
-   if (const Name* name = scene.TryGet<Name>(entity)) {
-      components["Name"] = WriteName(*name);
-   }
-   components["Transform"] = WriteTransform(scene.Get<Transform>(entity));
-   if (const Light* light = scene.TryGet<Light>(entity)) {
-      components["Light"] = WriteLight(*light);
-   }
-   if (const MeshInstance* instance = scene.TryGet<MeshInstance>(entity)) {
-      components["MeshInstance"] = WriteMeshInstance(*instance, baseDirectory);
+   for (const ComponentDescription& description : registry.GetComponents()) {
+      if (const void* component = description.tryGetConst(scene, entity)) {
+         components[description.name] = WriteComponent(description, component, baseDirectory);
+      }
    }
    json["components"] = std::move(components);
    return json;
 }
 
 
-void ReadComponents(Scene& scene, const Entity entity, const Json& components, const std::filesystem::path& baseDirectory) {
+void ReadComponents(Scene& scene, const ComponentRegistry& registry, const Entity entity, const Json& components, const std::filesystem::path& baseDirectory) {
    RequireObject(components, "components");
-   for (const auto& [type, value] : components.items()) {
-      if (type == "Name") {
-         scene.Add<Name>(entity, ReadName(value));
-      } else if (type == "Transform") {
-         ReadTransform(value, scene.Get<Transform>(entity));
-      } else if (type == "Light") {
-         scene.Add<Light>(entity, ReadLight(value));
-      } else if (type == "MeshInstance") {
-         scene.Add<MeshInstance>(entity, ReadMeshInstance(value, baseDirectory));
-      } else {
-         PKZL_CORE_LOG_WARN("Scene file: skipped unknown component '{}'", type);
+   for (const auto& [name, value] : components.items()) {
+      const ComponentDescription* description = registry.Find(name);
+      if (description == nullptr) {
+         PKZL_CORE_LOG_WARN("Scene file: skipped unknown component '{}'", name);
+         continue;
       }
+      // Every entity already has its core components, which are read into. Others are added,
+      // with their default values, and then read into.
+      void* component = description->isCore ? description->tryGet(scene, entity) : description->add(scene, entity);
+      ReadComponent(*description, value, component, baseDirectory);
    }
 }
 
@@ -428,7 +401,7 @@ void ForEachEntity(const Json& entities, Func&& read) {
 }
 
 
-std::string SerializeScene(const Scene& scene, const std::filesystem::path& baseDirectory) {
+std::string SerializeScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
    // Roots are sorted by Id because the scene's storage order depends on the order entities
    // were created and destroyed, and loading recreates them in a different order. Sorting
    // makes the file depend only on the scene's contents, so saving an unchanged scene gives
@@ -452,7 +425,7 @@ std::string SerializeScene(const Scene& scene, const std::filesystem::path& base
    while (!stack.empty()) {
       const Entity entity = stack.back();
       stack.pop_back();
-      entities.push_back(WriteEntity(scene, entity, baseDirectory));
+      entities.push_back(WriteEntity(scene, registry, entity, baseDirectory));
 
       children.clear();
       scene.ForEachChild(entity, [&children](const Entity child) {
@@ -472,7 +445,7 @@ std::string SerializeScene(const Scene& scene, const std::filesystem::path& base
 }
 
 
-Scene DeserializeScene(const std::string_view text, const std::filesystem::path& baseDirectory) {
+Scene DeserializeScene(const std::string_view text, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
    Json document;
    try {
       document = Json::parse(text);
@@ -545,7 +518,7 @@ Scene DeserializeScene(const std::string_view text, const std::filesystem::path&
    ForEachEntity(*entitiesJson, [&](const std::size_t index, const Json& json) {
       for (const auto& [key, value] : json.items()) {
          if (key == "components") {
-            ReadComponents(scene, entities[index], value, baseDirectory);
+            ReadComponents(scene, registry, entities[index], value, baseDirectory);
          } else if (key != "id" && key != "parent") {
             PKZL_CORE_LOG_WARN("Scene file: skipped unknown entity field '{}'", key);
          }
@@ -557,17 +530,17 @@ Scene DeserializeScene(const std::string_view text, const std::filesystem::path&
 }
 
 
-void SaveScene(const Scene& scene, const std::filesystem::path& path) {
-   const std::string text = SerializeScene(scene, path.parent_path());
+void SaveScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& path) {
+   const std::string text = SerializeScene(scene, registry, path.parent_path());
    Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
 }
 
 
-Scene LoadScene(const std::filesystem::path& path) {
+Scene LoadScene(const std::filesystem::path& path, const ComponentRegistry& registry) {
    const std::vector<std::byte> contents = Filesystem::ReadBinaryFile(path);
    const std::string_view text(reinterpret_cast<const char*>(contents.data()), contents.size());
    try {
-      return DeserializeScene(text, path.parent_path());
+      return DeserializeScene(text, registry, path.parent_path());
    } catch (const std::exception& e) {
       throw std::runtime_error(std::format("Failed to load scene '{}': {}", path.string(), e.what()));
    }

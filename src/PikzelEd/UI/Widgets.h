@@ -3,6 +3,8 @@
 #include <imgui.h>
 
 #include <array>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -91,6 +93,12 @@ bool Section(const char* label, bool isOpenByDefault = true);
 void Text(const char* label, std::string_view value);
 
 EditResult Float(const char* label, float& value, const FloatSettings& settings = {});
+
+// An optional value: a checkbox for whether it is set, and the value beside it when it is.
+// Setting it starts it at valueWhenSet.
+EditResult OptionalFloat(const char* label, std::optional<float>& value, float valueWhenSet, const FloatSettings& settings = {});
+
+EditResult Uint32(const char* label, uint32_t& value);
 
 // An angle stored in radians and shown in degrees, which people find easier to read.
 EditResult Angle(const char* label, float& radians, float minDegrees = 0.0f, float maxDegrees = 0.0f);

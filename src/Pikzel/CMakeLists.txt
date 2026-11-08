@@ -24,6 +24,8 @@ target_sources(
       Core/Filesystem.cpp
       Core/Log.h
       Core/Log.cpp
+      Core/Reflection.h
+      Core/Reflection.cpp
 
       Platform/Window.h
       Platform/Window.cpp
@@ -70,6 +72,8 @@ target_sources(
       Renderer/Texture.h
       Renderer/Texture.cpp
 
+      Scene/ComponentRegistry.h
+      Scene/ComponentRegistry.cpp
       Scene/Components/Identity.h
       Scene/Components/Light.h
       Scene/Components/MeshInstance.h
@@ -80,6 +84,8 @@ target_sources(
       Scene/ModelInstantiation.cpp
       Scene/Scene.h
       Scene/Scene.cpp
+      Scene/SceneComponents.h
+      Scene/SceneComponents.cpp
       Scene/SceneSerializer.h
       Scene/SceneSerializer.cpp
 )

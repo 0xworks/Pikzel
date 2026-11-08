@@ -44,7 +44,7 @@ A retained-mode layer on top of ImGui (widget objects that persist, are laid out
 | Want | Answer here |
 |---|---|
 | A consistent look | One theme for all colors and sizes; standard widget functions. |
-| Generic property editing | Component metadata (reflection) driving the standard widgets, later. |
+| Generic property editing | Component reflection driving the standard widgets (below). |
 | Undo and redo | Commands on the data, fed by `EditResult` (below), not by widgets. |
 | Saved layouts | ImGui docking, saved to `PikzelEd.ini` next to the executable. |
 
@@ -116,7 +116,7 @@ Camera input comes from an invisible button covering the panel. Once a drag star
 
 ## Panels and shared state
 
-A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene and the current selection: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
+A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection and the component registry: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
 
 The default layout (hierarchy above properties on the left, console along the bottom, viewport filling the rest) is built with ImGui's dock builder when there is no saved layout. The hierarchy, properties and viewport start with their tab bars hidden; the triangle in a panel's corner shows it again. View > Reset Layout gets it back, as does deleting `PikzelEd.ini`.
 
@@ -124,7 +124,9 @@ The default layout (hierarchy above properties on the left, console along the bo
 
 **Iteration and structural changes.** The hierarchy collects root entities before drawing them, so nothing a click does can change the scene's storage during iteration (see [Scene.md](Scene.md)). The same rule will apply when panels can create and destroy entities: they will record commands, applied after the UI is built, rather than changing the scene from inside a loop over it.
 
-**Rotations.** The properties panel edits rotations as Euler angles (X, then Y, then Z, about the world axes), but the scene stores quaternions. Several sets of angles describe the same rotation, so converting edited angles to a quaternion and straight back can give a different set, and the fields would jump while being dragged. The properties panel keeps the angles it last showed, and only works them out afresh when the rotation was changed by something else.
+**The properties panel** lists components from the `ComponentRegistry` in the `EditorContext`, so it shows every registered component, including ones the editor knows nothing about (see [ComponentReflection.md](ComponentReflection.md)). Each is drawn from its field descriptions by default, one widget per field chosen by its `FieldType` and hint, disabled when the field is not editable. Components whose editing needs more than their fields get a hand-written section instead: `Light` shows only the fields its type of light uses, with units that follow the type, and `Transform` resets scale to 1. Right-clicking a section's header removes the component (except core components, which every entity has), and Add Component lists the registered components the entity does not have.
+
+**Rotations.** The properties panel edits rotations as Euler angles (X, then Y, then Z, about the world axes), but the scene stores quaternions. Several sets of angles describe the same rotation, so converting edited angles to a quaternion and straight back can give a different set, and the fields would jump while being dragged. The properties panel keeps the angles it last showed, and only works them out afresh when the rotation was changed by something else. Generated sections edit every `Quaternion` field the same way.
 
 ## Scene files
 
@@ -143,7 +145,6 @@ The environment (sky or panorama) and the viewport's exposure belong to the rend
 ## Not yet
 
 - **Undo and redo**: commands applied to the scene, one per `EditResult` edit. The properties panel edits the scene directly for now.
-- **Component reflection**: metadata that drives a generic properties panel, scene serialization, and scripting.
 - **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. That needs edits to go through commands, like undo.
 - **An asset browser** panel, for finding and dragging in models and scenes from the project, alongside the native dialogs.
 - **Picking and gizmos**: selecting in the viewport, and moving things with ImGuizmo.

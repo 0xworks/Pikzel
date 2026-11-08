@@ -132,5 +132,5 @@ The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit sta
 ## Not yet
 
 - **Command buffers** for structural changes made during iteration or from worker threads.
-- **Serialization of every component type.** Scenes are saved and loaded (see [SceneSerialization.md](SceneSerialization.md)), but only the engine's own components, by hand-written code. Saving other subsystems' components, and translating `Entity` fields inside them to and from Ids, will need per-component metadata (reflection).
+- **Entity fields in saved components.** Any registered component is saved (see [SceneSerialization.md](SceneSerialization.md) and [ComponentReflection.md](ComponentReflection.md)), but `Entity` fields inside components are not yet translated to and from Ids.
 - **Scene-level events**, such as reacting to components being added or removed.
