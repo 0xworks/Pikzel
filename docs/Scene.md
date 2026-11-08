@@ -10,7 +10,7 @@ This document describes the scene layer: how entities and components are stored,
 | `Entity` | `Scene/Entity.h` | A handle to an entity: a small value, validated by the scene. |
 | `Id`, `Name` | `Scene/Components/Identity.h` | The entity's stable identity (core) and an optional human-readable name. |
 | `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
-| `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform. |
+| `MeshInstance`, `MeshHandle` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform, and the handle that names an uploaded mesh. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
 | `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelData`'s node hierarchy. |
 
@@ -121,15 +121,14 @@ World transforms are not updated when a `Transform` changes. Recomputing everyth
 
 ## Instantiating models
 
-`InstantiateModel(scene, model, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
+`InstantiateModel(scene, model, meshes, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
 
-`MeshInstance` holds an index into the model's `meshes`, not a reference to GPU data. That index only means something alongside the `ModelData` it came from, so for now whoever renders the scene has to keep the two together. It is a placeholder for the typed mesh handles a resource manager will provide; the component will change then, and code that creates it is confined to `InstantiateModel`.
+`MeshInstance` holds a `MeshHandle`, not a reference to GPU data. `meshes` says which handle each of the model's meshes became: `SceneRenderer::AddModel` uploads a model and returns them, one per mesh. The scene stores the handle as plain data and never looks inside it, so it stays independent of the renderer and works headlessly: passing an empty `meshes` instantiates the hierarchy and lights without any `MeshInstance`, for tools and tests with no GPU. A handle is an index into the renderer's mesh table for now; it gains a version, like `Entity`, when the resource manager arrives and meshes can be unloaded. See [SceneRenderer](SceneRenderer.md#mesh-handles).
 
 The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit stack, skipping nodes already visited to survive malformed files. Since the scene appends each child after its existing siblings, children are pushed in reverse so they come off the stack, and are created, in their original order. A test checks that the resulting world transforms match `ComputeWorldTransforms` for the same model.
 
 ## Not yet
 
-- **Rendering from a scene.** ModelViewer still flattens `ModelData` itself. Drawing from `MeshInstance` and `Light` components needs the resource manager to give meshes and materials engine-wide handles.
 - **Command buffers** for structural changes made during iteration or from worker threads.
 - **Serialization**, in an engine-defined format rather than a dump of the registry, using `Id`s as described above. Translating `Entity` fields inside arbitrary components to and from Ids will need per-component metadata (reflection).
 - **Scene-level events**, such as reacting to components being added or removed.

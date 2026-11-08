@@ -1,9 +1,9 @@
-// ModelViewer shaders: draw imported glTF meshes with physically based shading.
+// Scene renderer shaders: draw meshes with physically based shading.
 //
 // This file binds resources and assembles each material from its factors and textures.
 // The shading itself (BRDF, lights, ambient light, tone mapping) is in Pbr.slang.
 //
-// The register spaces must match the pipeline layouts in Main.cpp:
+// The register spaces must match the pipeline layouts in SceneRenderer.cpp:
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
 //   space1  descriptor set  (b0, t0-t5, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
@@ -16,17 +16,17 @@
 
 import Pbr;
 
-// Must match s_MaxLights in Main.cpp.
+// Must match s_MaxLights in GpuLight.h.
 static const uint MAX_LIGHTS = 16;
 
-// Must match s_NoShadow in Main.cpp: no shadow-casting light, or a light without a shadow
+// Must match s_NoShadow in GpuLight.h: no shadow-casting light, or a light without a shadow
 // map.
 static const uint NO_SHADOW = 0xFFFFFFFF;
 
-// Must match s_MaxSpotShadows in Main.cpp. Per-light values are packed in float4s.
+// Must match s_MaxSpotShadows in SceneRenderer.cpp. Per-light values are packed in float4s.
 static const uint MAX_SPOT_SHADOWS = 4;
 
-// Must match s_CascadeCount in Main.cpp. Per-cascade values are packed in float4s, so at
+// Must match s_CascadeCount in SceneRenderer.cpp. Per-cascade values are packed in float4s, so at
 // most 4.
 static const uint CASCADE_COUNT = 4;
 
@@ -59,7 +59,7 @@ struct FrameConstants {
    // World space, for the direction from each surface point to the eye.
    float3 cameraPosition;
    // Scales scene radiance (candela per square metre) to display values, before tone
-   // mapping. See Main.cpp for how it is derived from an exposure value.
+   // mapping. See Exposure.h for how it is derived from an exposure value.
    float exposure;
    // The unit direction the camera looks in, for each point's distance into the view.
    float3 cameraForward;

@@ -9,7 +9,7 @@
 // after the opaque geometry, with a depth test that only passes where nothing has been
 // drawn: the depth buffer is cleared to 0, and the test is "greater or equal".
 //
-// The register spaces must match the skybox pipeline in Main.cpp:
+// The register spaces must match the skybox pipeline in SceneRenderer.cpp:
 //
 //   space0  push constants  (b0)        the inverse view-projection and exposure
 //   space1  descriptor set  (t0, s0)    the environment cube and its sampler

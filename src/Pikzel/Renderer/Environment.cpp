@@ -1,4 +1,4 @@
-#include "Environment.h"
+#include "Pikzel/Renderer/Environment.h"
 
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Renderer/CommandList.h"
@@ -13,7 +13,8 @@
 #include <span>
 #include <vector>
 
-namespace pk = Pikzel;
+namespace Pikzel {
+
 
 namespace {
 
@@ -36,7 +37,7 @@ constexpr uint32_t s_SpecularSampleCount = 512;
 
 // 16-bit floats cover the range of light in an environment (up to 65504) with about three
 // significant digits, at half the memory and bandwidth of 32-bit floats.
-constexpr pk::Format s_Format = pk::Format::RGBA16Float;
+constexpr Format s_Format = Format::RGBA16Float;
 
 // Ibl.slang declares a group size of 8x8 threads.
 constexpr uint32_t s_GroupSize = 8;
@@ -74,15 +75,15 @@ enum PassBinding : uint32_t {
 };
 
 
-pk::Pipeline CreatePassPipeline(pk::GraphicsDevice& device, const char* entryPoint, const Input input, const Output output) {
-   const pk::Shader shader(device, "Ibl", entryPoint);
-   pk::DescriptorSetLayout set = {.registerSpace = 1};
-   set.ranges.push_back({.type = pk::DescriptorType::StorageTexture, .baseRegister = output == Output::Cube ? 0u : 1u});
+Pipeline CreatePassPipeline(GraphicsDevice& device, const char* entryPoint, const Input input, const Output output) {
+   const Shader shader(device, "Ibl", entryPoint);
+   DescriptorSetLayout set = {.registerSpace = 1};
+   set.ranges.push_back({.type = DescriptorType::StorageTexture, .baseRegister = output == Output::Cube ? 0u : 1u});
    if (input != Input::None) {
-      set.ranges.push_back({.type = pk::DescriptorType::Texture, .baseRegister = input == Input::Equirectangular ? 0u : 1u});
-      set.ranges.push_back({.type = pk::DescriptorType::Sampler, .baseRegister = 0});
+      set.ranges.push_back({.type = DescriptorType::Texture, .baseRegister = input == Input::Equirectangular ? 0u : 1u});
+      set.ranges.push_back({.type = DescriptorType::Sampler, .baseRegister = 0});
    }
-   return pk::Pipeline(device, pk::ComputePipelineSettings{.computeShader = &shader, .descriptorSets = {set}, .pushConstantsSize = sizeof(IblConstants)});
+   return Pipeline(device, ComputePipelineSettings{.computeShader = &shader, .descriptorSets = {set}, .pushConstantsSize = sizeof(IblConstants)});
 }
 
 
@@ -91,44 +92,44 @@ uint32_t GroupCount(const uint32_t size) {
 }
 
 
-pk::Texture CreateCube(pk::GraphicsDevice& device, const uint32_t size, const uint32_t mipCount) {
-   return pk::Texture(device, {.width = size, .height = size, .format = s_Format, .usage = pk::TextureUsage::ShaderResource | pk::TextureUsage::Storage, .mipCount = mipCount, .isCube = true});
+Texture CreateCube(GraphicsDevice& device, const uint32_t size, const uint32_t mipCount) {
+   return Texture(device, {.width = size, .height = size, .format = s_Format, .usage = TextureUsage::ShaderResource | TextureUsage::Storage, .mipCount = mipCount, .isCube = true});
 }
 
 }
 
 
-Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData& image)
+Environment::Environment(GraphicsDevice& device, const HdrImageData& image)
 : Environment(device, &image, {}, {}) {}
 
 
-Environment::Environment(pk::GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
+Environment::Environment(GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
 : Environment(device, nullptr, skyLuminance, groundLuminance) {}
 
 
-Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
-: m_EnvironmentCube(CreateCube(device, s_EnvironmentSize, pk::GetFullMipCount(s_EnvironmentSize, s_EnvironmentSize))), m_SpecularCube(CreateCube(device, s_SpecularSize, s_SpecularMipCount)), m_IrradianceCube(CreateCube(device, s_IrradianceSize, 1)), m_BrdfLookupTable(device, {.width = s_BrdfLookupTableSize, .height = s_BrdfLookupTableSize, .format = s_Format, .usage = pk::TextureUsage::ShaderResource | pk::TextureUsage::Storage}) {
+Environment::Environment(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
+: m_EnvironmentCube(CreateCube(device, s_EnvironmentSize, GetFullMipCount(s_EnvironmentSize, s_EnvironmentSize))), m_SpecularCube(CreateCube(device, s_SpecularSize, s_SpecularMipCount)), m_IrradianceCube(CreateCube(device, s_IrradianceSize, 1)), m_BrdfLookupTable(device, {.width = s_BrdfLookupTableSize, .height = s_BrdfLookupTableSize, .format = s_Format, .usage = TextureUsage::ShaderResource | TextureUsage::Storage}) {
    // The panorama is only needed while the environment cube is made from it. 32-bit floats
    // keep the full range of the file. Linear filtering of them is supported by every
    // desktop GPU, though not guaranteed on mobile ones.
-   std::optional<pk::Texture> equirectangular;
+   std::optional<Texture> equirectangular;
    if (image) {
-      equirectangular.emplace(device, pk::TextureSettings{.width = image->width, .height = image->height, .format = pk::Format::RGBA32Float}, std::as_bytes(std::span(image->texels)));
+      equirectangular.emplace(device, TextureSettings{.width = image->width, .height = image->height, .format = Format::RGBA32Float}, std::as_bytes(std::span(image->texels)));
    }
    // Repeating, so that the panorama's left and right edges, which meet, filter into each
    // other. Cube maps are filtered across face edges whatever the address mode.
-   const pk::Sampler sampler(device, {.filter = pk::Filter::Linear, .addressMode = pk::AddressMode::Repeat});
+   const Sampler sampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat});
 
-   const pk::Pipeline toCube = image ? CreatePassPipeline(device, "EquirectangularToCube", Input::Equirectangular, Output::Cube) : CreatePassPipeline(device, "HemisphereToCube", Input::None, Output::Cube);
-   const pk::Pipeline downsample = CreatePassPipeline(device, "DownsampleCube", Input::Cube, Output::Cube);
-   const pk::Pipeline prefilter = CreatePassPipeline(device, "PrefilterSpecular", Input::Cube, Output::Cube);
-   const pk::Pipeline irradiance = CreatePassPipeline(device, "ConvolveIrradiance", Input::Cube, Output::Cube);
-   const pk::Pipeline brdf = CreatePassPipeline(device, "IntegrateBrdf", Input::None, Output::Texture);
+   const Pipeline toCube = image ? CreatePassPipeline(device, "EquirectangularToCube", Input::Equirectangular, Output::Cube) : CreatePassPipeline(device, "HemisphereToCube", Input::None, Output::Cube);
+   const Pipeline downsample = CreatePassPipeline(device, "DownsampleCube", Input::Cube, Output::Cube);
+   const Pipeline prefilter = CreatePassPipeline(device, "PrefilterSpecular", Input::Cube, Output::Cube);
+   const Pipeline irradiance = CreatePassPipeline(device, "ConvolveIrradiance", Input::Cube, Output::Cube);
+   const Pipeline brdf = CreatePassPipeline(device, "IntegrateBrdf", Input::None, Output::Texture);
 
    // Descriptor sets are written before recording starts and must stay alive until the GPU
    // has finished, so one is made for every pass up front.
-   const auto makeSet = [&](const pk::Pipeline& pipeline, const pk::Texture& output, const uint32_t outputMip) {
-      pk::DescriptorSet set(device, pipeline, 0);
+   const auto makeSet = [&](const Pipeline& pipeline, const Texture& output, const uint32_t outputMip) {
+      DescriptorSet set(device, pipeline, 0);
       set.SetStorageTexture(PassBindingOutput, output, outputMip);
       if (pipeline.GetDescriptorSetLayouts()[0].ranges.size() > PassBindingSampler) {
          set.SetSampler(PassBindingSampler, sampler);
@@ -136,30 +137,30 @@ Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData* ima
       return set;
    };
 
-   pk::DescriptorSet toCubeSet = makeSet(toCube, m_EnvironmentCube, 0);
+   DescriptorSet toCubeSet = makeSet(toCube, m_EnvironmentCube, 0);
    if (equirectangular) {
       toCubeSet.SetTexture(PassBindingInput, *equirectangular);
    }
 
    // Level N is made from level N - 1 alone, through a view of just that level.
-   std::vector<pk::DescriptorSet> downsampleSets;
+   std::vector<DescriptorSet> downsampleSets;
    for (uint32_t mip = 1; mip < m_EnvironmentCube.GetMipCount(); ++mip) {
       downsampleSets.push_back(makeSet(downsample, m_EnvironmentCube, mip));
       downsampleSets.back().SetTextureMipLevel(PassBindingInput, m_EnvironmentCube, mip - 1);
    }
 
    // Prefiltering and irradiance read the whole environment chain.
-   std::vector<pk::DescriptorSet> prefilterSets;
+   std::vector<DescriptorSet> prefilterSets;
    for (uint32_t mip = 0; mip < s_SpecularMipCount; ++mip) {
       prefilterSets.push_back(makeSet(prefilter, m_SpecularCube, mip));
       prefilterSets.back().SetTexture(PassBindingInput, m_EnvironmentCube);
    }
-   pk::DescriptorSet irradianceSet = makeSet(irradiance, m_IrradianceCube, 0);
+   DescriptorSet irradianceSet = makeSet(irradiance, m_IrradianceCube, 0);
    irradianceSet.SetTexture(PassBindingInput, m_EnvironmentCube);
-   const pk::DescriptorSet brdfSet = makeSet(brdf, m_BrdfLookupTable, 0);
+   const DescriptorSet brdfSet = makeSet(brdf, m_BrdfLookupTable, 0);
 
-   device.RunCommands([&](pk::CommandList& commands) {
-      using enum pk::TextureState;
+   device.RunCommands([&](CommandList& commands) {
+      using enum TextureState;
       const auto dispatchCube = [&](const uint32_t size) {
          commands.Dispatch(GroupCount(size), GroupCount(size), 6);
       };
@@ -177,7 +178,7 @@ Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData* ima
       for (uint32_t mip = 1; mip < m_EnvironmentCube.GetMipCount(); ++mip) {
          commands.TransitionTexture(m_EnvironmentCube, Storage, ShaderResource, mip - 1, 1);
          commands.BindDescriptorSet(0, downsampleSets[mip - 1]);
-         dispatchCube(pk::GetMipDimension(s_EnvironmentSize, mip));
+         dispatchCube(GetMipDimension(s_EnvironmentSize, mip));
       }
       commands.TransitionTexture(m_EnvironmentCube, Storage, ShaderResource, m_EnvironmentCube.GetMipCount() - 1, 1);
 
@@ -188,7 +189,7 @@ Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData* ima
          const float roughness = static_cast<float>(mip) / static_cast<float>(s_SpecularMipCount - 1);
          commands.BindDescriptorSet(0, prefilterSets[mip]);
          commands.PushConstants(IblConstants{.roughness = roughness, .sampleCount = s_SpecularSampleCount});
-         dispatchCube(pk::GetMipDimension(s_SpecularSize, mip));
+         dispatchCube(GetMipDimension(s_SpecularSize, mip));
       }
       commands.TransitionTexture(m_SpecularCube, Storage, ShaderResource);
 
@@ -211,21 +212,23 @@ Environment::Environment(pk::GraphicsDevice& device, const pk::HdrImageData* ima
 }
 
 
-const pk::Texture& Environment::GetEnvironmentCube() const {
+const Texture& Environment::GetEnvironmentCube() const {
    return m_EnvironmentCube;
 }
 
 
-const pk::Texture& Environment::GetSpecularCube() const {
+const Texture& Environment::GetSpecularCube() const {
    return m_SpecularCube;
 }
 
 
-const pk::Texture& Environment::GetIrradianceCube() const {
+const Texture& Environment::GetIrradianceCube() const {
    return m_IrradianceCube;
 }
 
 
-const pk::Texture& Environment::GetBrdfLookupTable() const {
+const Texture& Environment::GetBrdfLookupTable() const {
    return m_BrdfLookupTable;
+}
+
 }

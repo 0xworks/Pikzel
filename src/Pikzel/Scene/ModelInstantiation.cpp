@@ -3,6 +3,7 @@
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Scene.h"
 
+#include <cassert>
 #include <cstdint>
 #include <format>
 #include <ranges>
@@ -11,7 +12,9 @@
 
 namespace Pikzel {
 
-Entity InstantiateModel(Scene& scene, const ModelData& model, std::string name, const Entity parent) {
+Entity InstantiateModel(Scene& scene, const ModelData& model, const std::span<const MeshHandle> meshes, std::string name, const Entity parent) {
+   assert((meshes.empty() || meshes.size() == model.meshes.size()) && "meshes must be empty or have one handle per model mesh");
+
    const Entity modelRoot = scene.CreateEntity(std::move(name), parent);
 
    // Depth-first, like ComputeWorldTransforms, so that a node's parent entity exists before
@@ -41,8 +44,8 @@ Entity InstantiateModel(Scene& scene, const ModelData& model, std::string name, 
       transform.Rotation = node.localTransform.rotation;
       transform.Scale = node.localTransform.scale;
 
-      if (node.mesh) {
-         scene.Add<MeshInstance>(entity, *node.mesh);
+      if (node.mesh && !meshes.empty()) {
+         scene.Add<MeshInstance>(entity, meshes[*node.mesh]);
       }
       if (node.light) {
          const LightData& source = model.lights[*node.light];

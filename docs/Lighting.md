@@ -1,6 +1,6 @@
 # Lighting and Physically Based Shading
 
-This document describes how surfaces are lit: the lights a model brings with it, the physical units light is measured in, the BRDF that decides how a material reflects light, and how the result is mapped onto the display. `ModelViewer` is where it all comes together; the shading code is in `examples/ModelViewer/Pbr.slang`.
+This document describes how surfaces are lit: the lights a model brings with it, the physical units light is measured in, the BRDF that decides how a material reflects light, and how the result is mapped onto the display. The [scene renderer](SceneRenderer.md) is where it all comes together, and `ModelViewer` shows it; the shading code is in `src/Pikzel/Renderer/Shaders/Pbr.slang`.
 
 ## Pieces
 
@@ -9,25 +9,28 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `LightData`, `LightType` | `Asset/ModelData.h`, `Asset/LightType.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
 | Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
-| `Pbr.slang` | `examples/ModelViewer/` | The BRDF, light evaluation, image-based lighting and tone mapping. No resource bindings, so it can be read on its own. |
-| `Model.slang` | `examples/ModelViewer/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. Also samples the shadow map, and has the shadow pass's shaders. |
-| `GpuLight`, `SetUpLighting` | `examples/ModelViewer/Main.cpp` | Places lights in world space, packs them for the shader, chooses exposure. |
-| `SetUpShadowLight`, `UpdateShadowCascades`, `CreateShadowPipeline` | `examples/ModelViewer/Main.cpp` | Chooses the shadow-casting light, fits the shadow cascades to the camera's view of the model, and renders them each frame. |
-| `SetUpLocalShadows` | `examples/ModelViewer/Main.cpp` | Chooses the spot and point lights that cast shadows and sets up the passes that render their maps, once at load time. |
+| `Pbr.slang` | `Renderer/Shaders/` | The BRDF, light evaluation, image-based lighting and tone mapping. No resource bindings, so it can be read on its own. |
+| `Model.slang` | `Renderer/Shaders/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. Also samples the shadow map, and has the shadow pass's shaders. |
+| `Light` | `Scene/Components/Light.h` | A light in a scene, placed by its entity's world transform. |
+| `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | Places lights in world space and packs them for the shader. |
+| `ComputeExposure`, `ComputeMeteredEv100` | `Renderer/Exposure.h` | Turns a camera's EV100 into the exposure the shader applies, and an illuminance into the EV100 a light meter picks. |
+| `ChooseReferenceIlluminance` | `examples/ModelViewer/Main.cpp` | ModelViewer's light meter: chooses what illuminance to expose for. |
+| `ChooseShadowLight`, `FitShadowCascades`, `CreateShadowPipeline` | `Renderer/SceneRenderer.cpp` | Chooses the shadow-casting light, fits the shadow cascades to the camera's view of the scene, and renders them each frame. |
+| `ChooseLocalShadows` | `Renderer/SceneRenderer.cpp` | Chooses the spot and point lights that cast shadows and sets up the passes that render their maps, each frame. |
 | `CreateCubeFaceViewMatrix`, `IsSphereInFrustum` | `Renderer/Camera.h`, `Renderer/Frustum.h` | The view for each face of a point light's shadow cube, and culling casters against each shadow map's view. |
 | `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Splits the camera's view into cascades and fits a directional light's shadow map to each. |
 | `CreateOrthographicMatrix` | `Renderer/Camera.h` | The reversed-Z orthographic projection a directional light's shadow map is rendered with. |
 | `HdrImageData`, `DecodeHdrImage` | `Asset/Image.h` | Decodes Radiance HDR panoramas. |
-| `Environment`, `Ibl.slang` | `examples/ModelViewer/` | Prepares an environment for image-based lighting with compute shaders. |
-| `Skybox.slang` | `examples/ModelViewer/` | Draws the environment behind the model. |
+| `Environment`, `Ibl.slang` | `Renderer/`, `Renderer/Shaders/` | Prepares an environment for image-based lighting with compute shaders. |
+| `Skybox.slang` | `Renderer/Shaders/` | Draws the environment behind the scene. |
 
-There is no scene renderer yet, so the shading code lives with the example that uses it. It moves into the engine when a second user, most likely a scene renderer, needs it.
+Choosing the exposure is left to the application: the renderer takes an EV100, and ModelViewer acts as the light meter (see below).
 
 ## Lights
 
 A model's lights come from glTF's `KHR_lights_punctual` extension. *Punctual* means each light emits from a single point (point and spot lights) or from a single direction (directional lights). They are not physically possible, since real lights have area, but they are cheap and are what most real-time lighting is built on. Area lights give softer highlights and soft shadows; they can come later.
 
-A light has no transform of its own. It is attached to a node (`NodeData::light`), which places it, and directional and spot lights shine down their node's local **-Z** axis. When the model is drawn, `ToGpuLight()` takes the node's world transform: the translation row is the light's position, and the negated, normalised Z row is its direction. Scaling a node moves a light but, as glTF specifies, does not change its range or intensity.
+A light has no transform of its own. In a model it is attached to a node (`NodeData::light`), and in a scene to an entity (the `Light` component), which places it; directional and spot lights shine down the local **-Z** axis. Each frame, `ToGpuLight()` takes the entity's world transform: the translation row is the light's position, and the negated, normalised Z row is its direction. Scaling a node moves a light but, as glTF specifies, does not change its range or intensity.
 
 ## Physical units
 
@@ -105,7 +108,7 @@ The distance is kept above 1 cm, so that a surface touching a light does not rec
 
 ## Shadows
 
-Without shadows, every light reaches every surface that faces it, however much is in the way. ModelViewer shadows one light, the brightest directional light, with a **shadow map**: the scene's depth rendered from the light's point of view. While shading, a point is moved into the light's view and compared with the depth stored there. If the map holds something nearer to the light, the point is in shadow. The renderer features this uses (depth-only passes, depth bias, comparison samplers, border addressing, the transitions) are described in [Renderer](Renderer.md#depth-only-passes-and-sampled-depth).
+Without shadows, every light reaches every surface that faces it, however much is in the way. The scene renderer shadows one light, the brightest directional light, with a **shadow map**: the scene's depth rendered from the light's point of view. While shading, a point is moved into the light's view and compared with the depth stored there. If the map holds something nearer to the light, the point is in shadow. The renderer features this uses (depth-only passes, depth bias, comparison samplers, border addressing, the transitions) are described in [Renderer](Renderer.md#depth-only-passes-and-sampled-depth).
 
 The brightest directional light casts shadows from cascaded maps that follow the camera. Up to four spot lights and four point lights, the brightest of each, cast shadows too, from maps rendered once at load time (see [Spot and point lights](#spot-and-point-lights)). The sun in an HDR panorama casts none: with `--environment` and no lights of its own, a model has no shadows.
 
@@ -115,7 +118,7 @@ A directional light is infinitely far away and its rays are parallel, so it sees
 
 The simplest shadow map is one box around the whole scene. Its texels are then spread evenly over everything, but the camera does not see everything evenly: nearby surfaces cover many pixels and distant ones few. Near the camera a texel covers a block of pixels and shadow edges turn into stairs; far away several texels fall into one pixel and are wasted. One 4096 × 4096 map around Sponza gives about 1 cm per texel everywhere, which looks blocky as soon as the camera comes close.
 
-**Cascaded shadow maps** (Zhang et al. 2006, "parallel-split shadow maps"; Dimitrov 2007) split the camera's view into ranges of distance, the cascades, and give each its own map. Each map covers only its slice of the view, so the near cascades, covering small slices, get small texels. ModelViewer uses four cascades of 2048 × 2048: the same 64 MB as the single 4096 map, but with texels a few millimetres across close to the camera. `--show-cascades` tints each cascade (red, green, blue, yellow from near to far) to show where they fall.
+**Cascaded shadow maps** (Zhang et al. 2006, "parallel-split shadow maps"; Dimitrov 2007) split the camera's view into ranges of distance, the cascades, and give each its own map. Each map covers only its slice of the view, so the near cascades, covering small slices, get small texels. The scene renderer uses four cascades of 2048 × 2048: the same 64 MB as the single 4096 map, but with texels a few millimetres across close to the camera. `--show-cascades` tints each cascade (red, green, blue, yellow from near to far) to show where they fall.
 
 **Splitting the view.** If each cascade's far distance is a fixed multiple of its near distance (a logarithmic split), texels look about the same size on screen at every distance, which is the ideal. In practice the near plane is very close to the camera, and a purely logarithmic split gives the first cascades slivers of space with nothing in them. A uniform split has the opposite fault. `ComputeCascadeSplits` blends the two (Zhang's "practical split"), with a weight of 0.75 towards the logarithmic one.
 
@@ -128,7 +131,7 @@ The range being split is where the model can be: from where its bounding box beg
 
 Along the light's direction the box reaches back past the slice to include the whole model, since a caster can be far outside the camera's view, between the slice and the sun.
 
-**Choosing a cascade.** While shading, each point is looked up in the first cascade whose far distance is beyond the point's distance along the camera's view direction (`SelectCascade`). Each cascade's map covers a sphere around its slice, so the point is always inside it. Where one cascade hands over to the next, the texel size jumps several times over, and so does the softness of any shadow edge crossing the boundary. The boundary moves with the camera, so an unhidden seam slides across the scene. ModelViewer hides it by blending: over the last 10% of each cascade's range, the point is looked up in that cascade and the next, and the results fade from one to the other. Only pixels in these bands pay for the second lookup. One detail matters: the next cascade's map surrounds its own slice of the view, and near the corners of the view it may not reach back into the band. `SampleShadowCascade` therefore checks that the point, with the filter's footprint around it, lands inside the map, and when it does not, the current cascade is used alone. The last cascade does not fade out, since the cascades end where the model does and anything there still needs its shadows.
+**Choosing a cascade.** While shading, each point is looked up in the first cascade whose far distance is beyond the point's distance along the camera's view direction (`SelectCascade`). Each cascade's map covers a sphere around its slice, so the point is always inside it. Where one cascade hands over to the next, the texel size jumps several times over, and so does the softness of any shadow edge crossing the boundary. The boundary moves with the camera, so an unhidden seam slides across the scene. The renderer hides it by blending: over the last 10% of each cascade's range, the point is looked up in that cascade and the next, and the results fade from one to the other. Only pixels in these bands pay for the second lookup. One detail matters: the next cascade's map surrounds its own slice of the view, and near the corners of the view it may not reach back into the band. `SampleShadowCascade` therefore checks that the point, with the filter's footprint around it, lands inside the map, and when it does not, the current cascade is used alone. The last cascade does not fade out, since the cascades end where the scene does and anything there still needs its shadows.
 
 How much blending shows depends on the view. In the Sponza views checked so far, edges were already close enough in softness on both sides that the seam was hard to see without blending; it matters more where neighbouring cascades differ more, such as a near cascade covering only a few metres. Dithering between the two cascades instead (one lookup, chosen at random per pixel) is cheaper, but its noise needs temporal anti-aliasing to smooth it, which the engine does not have.
 
@@ -142,7 +145,7 @@ Both use the engine's reversed-Z perspective projection, with the far plane at i
 
 **Cube face orientation.** The GPU lays out each cube face as seen from inside the cube, and that layout is left-handed: on the +X face, for example, texture u runs towards −Z. A right-handed camera looking down +X has +Z on its right, the mirror image. `CreateCubeFaceViewMatrix` therefore mirrors view-space x, so that each face is rendered exactly as the GPU will sample it, and the cube can be looked up with the world-space direction as it is. Like any mirroring transform it reverses every triangle's winding, so the cube's passes cull front faces where they would otherwise cull back faces, the same swap the renderer makes for mirrored nodes. A unit test checks every face against the GPU's lookup rules, which is much easier than debugging a wrong face from a picture.
 
-**Rendered once.** The cascades follow the camera and are rendered every frame, but these maps depend only on the lights and the scene, and in ModelViewer neither moves. They are rendered once at load time (with `GraphicsDevice::RunCommands`) and stay in the `ShaderResource` state. A light or object that moved would need its maps rendered again; engines with many lights usually update a few lights' maps per frame, or cache the static part of the scene and render only moving objects on top.
+**Rendered every frame.** These maps depend only on the lights and the scene, not the camera, so in a static scene they could be rendered once. The scene renderer renders them every frame anyway, because it does not know what has moved: with no record of changes, re-rendering is the only way to be sure the maps are current. The cost is up to 28 extra depth passes per frame, kept down by culling (below). Engines with many lights usually update a few lights' maps per frame, or cache the static part of the scene and render only moving objects on top; both need to know what moved, and can be added when profiling shows the passes matter. See [SceneRenderer](SceneRenderer.md#local-shadow-maps).
 
 **Culling.** Each pass draws only casters inside its view (`IsSphereInFrustum`, which reads the view's planes straight out of its view-projection matrix) and within the light's range, if it has one. A cube face sees only a sixth of the space around the light, so most casters are skipped from most faces: in the shadow test scene, 45 draws instead of 104.
 
@@ -158,7 +161,7 @@ The material descriptor sets are shared with the main pass. The shadow pipelines
 
 ### Shadow acne and the normal offset
 
-A shadow map texel stores one depth for a patch of surface. Seen from the camera, part of that patch lies slightly behind the stored depth and so shadows itself, in a pattern of stripes or dots: **shadow acne**. The cure is to bias the comparison in the surface's favour, and ModelViewer uses two biases that cover each other's weaknesses:
+A shadow map texel stores one depth for a patch of surface. Seen from the camera, part of that patch lies slightly behind the stored depth and so shadows itself, in a pattern of stripes or dots: **shadow acne**. The cure is to bias the comparison in the surface's favour, and the scene renderer uses two biases that cover each other's weaknesses:
 
 - **Slope-scaled depth bias** in the shadow pipelines pushes the depths they write away from the light, in proportion to how steeply the surface's depth changes across a texel. A surface facing the light gets almost none, one at a grazing angle much more. The constant part of the bias is left at zero: with a 32-bit float depth buffer its unit is the smallest representable step, far too small to matter.
 - **Normal offset** (Holbein 2011) moves the point being shaded out along its surface normal before it is looked up, by up to 1.5 texels of the point's cascade, scaled by `1 − N·L` so that faces turned towards the light move least. At grazing angles a single texel spans a long run of depth, and a depth bias big enough to cover it detaches shadows from the objects casting them ("peter panning"). A sideways move of about a texel fixes the same acne without that.
@@ -213,7 +216,7 @@ Panorama texel values are taken as luminance in cd/m². Most downloadable HDRIs,
 
 ### Precomputation
 
-Lighting a pixel with an environment means integrating the environment times the BRDF over the hemisphere around the normal, far too slow per pixel. Most of it is precomputed when the environment loads, by compute shaders (`examples/ModelViewer/Ibl.slang`, run by `Environment.cpp` through `GraphicsDevice::RunCommands`). It takes about a quarter of a second:
+Lighting a pixel with an environment means integrating the environment times the BRDF over the hemisphere around the normal, far too slow per pixel. Most of it is precomputed when the environment loads, by compute shaders (`src/Pikzel/Renderer/Shaders/Ibl.slang`, run by `Renderer/Environment.cpp` through `GraphicsDevice::RunCommands`). It takes about a quarter of a second:
 
 1. **Environment cube** (512² per face, full mip chain). A cube map stores everything seen from a point as six square faces, and is sampled by direction with filtering across face edges. The panorama is resampled into it, and each mip level is the 2x2 average of the level above, one compute pass per level.
 2. **Specular cube** (256², 6 levels). See below.

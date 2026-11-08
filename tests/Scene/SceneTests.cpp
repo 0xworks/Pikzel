@@ -10,6 +10,7 @@
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
+#include <cstdint>
 #include <format>
 #include <numbers>
 #include <string>
@@ -353,9 +354,17 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    model.nodes[2].parent = 0;
    model.nodes[3].name = "Second";
    model.rootNodes = {0, 3};
+   model.meshes.resize(8);
+
+   // Uploaded handles deliberately differ from the model's mesh indices, so the test shows
+   // that the mapping is applied.
+   std::vector<pk::MeshHandle> meshes;
+   for (uint32_t i = 0; i < model.meshes.size(); ++i) {
+      meshes.push_back({.Index = 100 + i});
+   }
 
    pk::Scene scene;
-   const pk::Entity modelRoot = pk::InstantiateModel(scene, model, "Robot");
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, model, meshes, "Robot");
    scene.UpdateWorldTransforms();
 
    CHECK(scene.GetEntityCount() == 5); // the model root plus nodes 0 to 3
@@ -374,7 +383,7 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    CHECK(scene.Get<pk::Name>(lamp).Value == "Node 2");
 
    REQUIRE(scene.Has<pk::MeshInstance>(body));
-   CHECK(scene.Get<pk::MeshInstance>(body).MeshIndex == 7);
+   CHECK(scene.Get<pk::MeshInstance>(body).Mesh == pk::MeshHandle{.Index = 107});
    CHECK_FALSE(scene.Has<pk::Light>(body));
 
    REQUIRE(scene.Has<pk::Light>(lamp));
@@ -389,4 +398,21 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    CheckMatricesEqual(scene.Get<pk::WorldTransform>(body).Matrix, expected[1]);
    CheckMatricesEqual(scene.Get<pk::WorldTransform>(lamp).Matrix, expected[2]);
    CheckTranslation(scene.Get<pk::WorldTransform>(body).Matrix, 1.0f, 5.0f, 0.0f);
+}
+
+
+TEST_CASE("Instantiating a model without meshes", "[Scene]") {
+   // Headless use: an empty span of handles creates the hierarchy but no MeshInstances.
+   pk::ModelData model;
+   model.meshes.resize(1);
+   model.nodes.resize(1);
+   model.nodes[0].localTransform = {rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)};
+   model.nodes[0].mesh = 0;
+   model.rootNodes = {0};
+
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, model, {});
+   const std::vector<pk::Entity> roots = GetChildren(scene, modelRoot);
+   REQUIRE(roots.size() == 1);
+   CHECK_FALSE(scene.Has<pk::MeshInstance>(roots[0]));
 }

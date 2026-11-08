@@ -137,7 +137,7 @@ static const uint LIGHT_TYPE_DIRECTIONAL = 0;
 static const uint LIGHT_TYPE_POINT = 1;
 static const uint LIGHT_TYPE_SPOT = 2;
 
-// One light, in world space, as the CPU prepares it (see GpuLight in Main.cpp). 64 bytes.
+// One light, in world space, as the CPU prepares it (see GpuLight in GpuLight.h). 64 bytes.
 struct Light {
    float3 position;
    // 1 / range, or 0 for unlimited range. Point and spot lights only.
