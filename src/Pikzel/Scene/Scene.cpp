@@ -168,6 +168,18 @@ void Scene::UpdateWorldTransforms() {
 }
 
 
+rtm::matrix3x4f Scene::ComputeWorldMatrix(const Entity entity) const {
+   // Row vectors: each ancestor's transform is applied after its child's, so walking up the
+   // hierarchy multiplies on the right.
+   rtm::matrix3x4f world = rtm::matrix_identity();
+   for (Entity current = entity; !current.IsNull(); current = GetParent(current)) {
+      const Transform& transform = Get<Transform>(current);
+      world = rtm::matrix_mul(world, rtm::matrix_from_vqv(transform.Rotation, transform.Translation, transform.Scale));
+   }
+   return world;
+}
+
+
 void Scene::Link(const Entity child, const Entity parent) {
    Hierarchy& childHierarchy = GetHierarchy(child);
    assert(childHierarchy.Parent.IsNull() && childHierarchy.PrevSibling.IsNull() && childHierarchy.NextSibling.IsNull() && "Link() needs an unlinked entity");

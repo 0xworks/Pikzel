@@ -278,6 +278,31 @@ if(PKZL_BUILD_EDITOR)
       SYSTEM
    )
    FetchContent_MakeAvailable(nfd)
+
+   # ImGuizmo: the viewport's transform gizmo (arrows, rings and boxes for moving, turning and
+   # scaling the selected entity).
+   #
+   # A gizmo looks simple but is fiddly to get right: picking the handle under the mouse in
+   # 3D, projecting a drag onto an axis or plane that may be nearly edge-on to the camera, and
+   # drawing so it stays a constant size on screen. ImGuizmo does this in one source file, with
+   # an immediate-mode interface that fits the rest of the editor.
+   #
+   # It has no release since 1.10, and later commits keep it compiling against current ImGui,
+   # so it is pinned to a commit and checked against a hash, like stb. Only ImGuizmo.cpp is
+   # built: the repository's other widgets (sequencer, curve editor, ...) are not used.
+   FetchContent_Declare(
+      imguizmo
+      URL "https://github.com/CedricGuillemet/ImGuizmo/archive/105e4fde45e4e74aae8973d98750820ef7aca7e2.zip"
+      URL_HASH SHA256=754fca4e8c66c5a255f953239b5181385228923f646d1a39bdca5ba18acc7cfd
+      DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+      SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
+   )
+   FetchContent_MakeAvailable(imguizmo)
+
+   add_library(imguizmo STATIC "${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp")
+   add_library(imguizmo::imguizmo ALIAS imguizmo)
+   target_include_directories(imguizmo SYSTEM PUBLIC "${imguizmo_SOURCE_DIR}/src")
+   target_link_libraries(imguizmo PUBLIC imgui)
 endif()
 
 # Catch2: unit testing. Only needed when the tests are built.
@@ -356,7 +381,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui nfd Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui imguizmo nfd Catch2 Catch2WithMain)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

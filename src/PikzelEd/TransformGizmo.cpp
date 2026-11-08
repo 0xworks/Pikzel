@@ -1,0 +1,216 @@
+#include "PikzelEd/TransformGizmo.h"
+#include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/UI/LogicalPixels.h"
+#include "PikzelEd/UI/Theme.h"
+
+#include <imgui.h>
+#include <ImGuizmo.h>
+
+#include <rtm/matrix3x4f.h>
+#include <rtm/matrix4x4f.h>
+#include <rtm/scalarf.h>
+#include <rtm/vector4f.h>
+
+#include <array>
+
+namespace Pikzel {
+
+namespace {
+
+// A parent whose world matrix has a determinant this close to zero has collapsed at least one
+// axis to nothing (a zero scale), and cannot be inverted: there is no local transform that
+// would put the child where the gizmo moved it.
+constexpr float s_MinParentDeterminant = 1e-12f;
+
+// Scales closer to zero than this are left alone when separating rotation from scale.
+constexpr float s_MinScale = 1e-6f;
+
+
+// ImGuizmo takes matrices as 16 floats, row after row. With RTM's row-vector convention,
+// rows are the matrix's axes, followed by the translation: the same layout ImGuizmo expects.
+using FloatMatrix = std::array<float, 16>;
+
+
+FloatMatrix ToFloats(const rtm::matrix4x4f& matrix) {
+   FloatMatrix floats{};
+   rtm::vector_store(matrix.x_axis, &floats[0]);
+   rtm::vector_store(matrix.y_axis, &floats[4]);
+   rtm::vector_store(matrix.z_axis, &floats[8]);
+   rtm::vector_store(matrix.w_axis, &floats[12]);
+   return floats;
+}
+
+
+// A 3x4 matrix leaves the fourth column implicit: 0 for the axes, 1 for the translation.
+FloatMatrix ToFloats(const rtm::matrix3x4f& matrix) {
+   FloatMatrix floats = ToFloats(rtm::matrix4x4f{matrix.x_axis, matrix.y_axis, matrix.z_axis, matrix.w_axis});
+   floats[3] = 0.0f;
+   floats[7] = 0.0f;
+   floats[11] = 0.0f;
+   floats[15] = 1.0f;
+   return floats;
+}
+
+
+rtm::matrix3x4f ToAffineMatrix(const FloatMatrix& floats) {
+   return rtm::matrix_set(rtm::vector_load(&floats[0]), rtm::vector_load(&floats[4]), rtm::vector_load(&floats[8]), rtm::vector_load(&floats[12]));
+}
+
+
+ImGuizmo::OPERATION ToImGuizmo(const TransformGizmo::Operation operation) {
+   switch (operation) {
+      case TransformGizmo::Operation::Translate:
+         return ImGuizmo::TRANSLATE;
+      case TransformGizmo::Operation::Rotate:
+         return ImGuizmo::ROTATE;
+      case TransformGizmo::Operation::Scale:
+         return ImGuizmo::SCALE;
+   }
+   return ImGuizmo::TRANSLATE;
+}
+
+
+// Writes the part of transform that operation changes, taken from local: the entity's new
+// local matrix (relative to its parent).
+void ApplyToTransform(const TransformGizmo::Operation operation, const rtm::matrix3x4f& local, Transform& transform) {
+   const std::array<rtm::vector4f, 3> axes = {local.x_axis, local.y_axis, local.z_axis};
+   const std::array<float, 3> oldScale = {rtm::vector_get_x(transform.Scale), rtm::vector_get_y(transform.Scale), rtm::vector_get_z(transform.Scale)};
+
+   switch (operation) {
+      case TransformGizmo::Operation::Translate:
+         transform.Translation = rtm::vector_set(rtm::vector_get_x(local.w_axis), rtm::vector_get_y(local.w_axis), rtm::vector_get_z(local.w_axis), 0.0f);
+         break;
+
+      case TransformGizmo::Operation::Rotate: {
+         // Each axis is its scale times the rotated unit axis. Dividing by the scale the entity
+         // already has, sign included, leaves just the rotation, so a mirrored entity keeps its
+         // mirror on the axis it had it on. TransformFromMatrix then takes the rotation from
+         // what is left, correcting any shear from a non-uniformly scaled parent.
+         std::array<rtm::vector4f, 3> unscaled = axes;
+         for (size_t axis = 0; axis < 3; ++axis) {
+            if (rtm::scalar_abs(oldScale[axis]) > s_MinScale) {
+               unscaled[axis] = rtm::vector_mul(axes[axis], 1.0f / oldScale[axis]);
+            }
+         }
+         transform.Rotation = TransformFromMatrix(rtm::matrix_set(unscaled[0], unscaled[1], unscaled[2], rtm::vector_zero())).Rotation;
+         break;
+      }
+
+      case TransformGizmo::Operation::Scale: {
+         // ImGuizmo scales along the entity's own axes, so each axis's new length is its new
+         // scale. Lengths have no sign: the old scale's sign is kept, so a mirror survives.
+         std::array<float, 3> scale{};
+         for (size_t axis = 0; axis < 3; ++axis) {
+            const float length = rtm::vector_length3(axes[axis]);
+            scale[axis] = oldScale[axis] < 0.0f ? -length : length;
+         }
+         transform.Scale = rtm::vector_set(scale[0], scale[1], scale[2], 0.0f);
+         break;
+      }
+   }
+}
+
+}
+
+
+void TransformGizmo::BeginFrame() {
+   ImGuizmo::BeginFrame();
+
+   // Starting from ImGuizmo's defaults each frame keeps the sizes in step with the display
+   // scale, which can change when the window moves to another monitor. ImGuizmo's sizes are in
+   // pixels, so they are scaled like any other size the editor gives ImGui (see
+   // LogicalPixels.h).
+   ImGuizmo::Style& style = ImGuizmo::GetStyle();
+   style = ImGuizmo::Style();
+   const float scale = GetUiScale();
+   style.TranslationLineThickness *= scale;
+   style.TranslationLineArrowSize *= scale;
+   style.RotationLineThickness *= scale;
+   style.RotationOuterLineThickness *= scale;
+   style.ScaleLineThickness *= scale;
+   style.ScaleLineCircleSize *= scale;
+   style.HatchedAxisLineThickness *= scale;
+   style.CenterCircleSize *= scale;
+
+   // The axes in the colours the properties panel uses for X, Y and Z.
+   style.Colors[ImGuizmo::DIRECTION_X] = Theme::AxisX;
+   style.Colors[ImGuizmo::DIRECTION_Y] = Theme::AxisY;
+   style.Colors[ImGuizmo::DIRECTION_Z] = Theme::AxisZ;
+   style.Colors[ImGuizmo::PLANE_X] = Theme::WithAlpha(Theme::AxisX, 0.38f);
+   style.Colors[ImGuizmo::PLANE_Y] = Theme::WithAlpha(Theme::AxisY, 0.38f);
+   style.Colors[ImGuizmo::PLANE_Z] = Theme::WithAlpha(Theme::AxisZ, 0.38f);
+}
+
+
+void TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
+   const Entity parent = scene.GetParent(entity);
+   const rtm::matrix3x4f parentWorld = parent.IsNull() ? rtm::matrix_identity() : scene.ComputeWorldMatrix(parent);
+   if (rtm::scalar_abs(rtm::scalar_cast(rtm::matrix_determinant(parentWorld))) < s_MinParentDeterminant) {
+      return;
+   }
+
+   const FloatMatrix viewFloats = ToFloats(view);
+   const FloatMatrix projectionFloats = ToFloats(projection);
+   FloatMatrix world = ToFloats(scene.ComputeWorldMatrix(entity));
+
+   std::array<float, 3> snap{};
+   switch (m_Operation) {
+      case Operation::Translate:
+         snap.fill(m_TranslationStep);
+         break;
+      case Operation::Rotate:
+         // ImGuizmo takes the rotation step in degrees, in the first element.
+         snap.fill(m_RotationStepDegrees);
+         break;
+      case Operation::Scale:
+         snap.fill(m_ScaleStep);
+         break;
+   }
+
+   const ImGuizmo::MODE mode = m_Space == Space::Local || m_Operation == Operation::Scale ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+
+   ImGuizmo::SetOrthographic(false);
+   ImGuizmo::SetDrawlist();
+   ImGuizmo::SetRect(position.x, position.y, size.x, size.y);
+   ImGuizmo::Enable(isEnabled);
+   const bool isChanged = ImGuizmo::Manipulate(viewFloats.data(), projectionFloats.data(), ToImGuizmo(m_Operation), mode, world.data(), nullptr, m_IsSnapping ? snap.data() : nullptr);
+   if (!isChanged) {
+      return;
+   }
+
+   // Back into the parent's space: world = local * parentWorld, so local = world * parentWorld^-1.
+   const rtm::matrix3x4f local = rtm::matrix_mul(ToAffineMatrix(world), rtm::matrix_inverse(parentWorld));
+   ApplyToTransform(m_Operation, local, scene.Get<Transform>(entity));
+}
+
+
+bool TransformGizmo::IsOver() {
+   return ImGuizmo::IsOver();
+}
+
+
+TransformGizmo::Operation TransformGizmo::GetOperation() const {
+   return m_Operation;
+}
+
+
+void TransformGizmo::SetOperation(const Operation operation) {
+   m_Operation = operation;
+}
+
+
+TransformGizmo::Space TransformGizmo::GetSpace() const {
+   return m_Space;
+}
+
+
+void TransformGizmo::SetSpace(const Space space) {
+   m_Space = space;
+}
+
+
+void TransformGizmo::SetSnapping(const bool isSnapping) {
+   m_IsSnapping = isSnapping;
+}
+
+}

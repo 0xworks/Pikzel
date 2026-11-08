@@ -25,6 +25,22 @@ struct Transform {
    rtm::vector4f Scale = rtm::vector_set(1.0f);
 };
 
+// Splits an affine matrix (row vectors, as WorldTransform) into the Transform that makes it:
+// the inverse of building a matrix from a Transform.
+//
+// Not every affine matrix is a Transform. Scale applied before rotation can only stretch along
+// the entity's own axes, so a Transform's matrix always has perpendicular axes. A matrix with
+// shear (axes not perpendicular), which comes from rotating a child under a parent with
+// non-uniform scale, has no exact Transform. The closest one is returned instead: the axes'
+// lengths are the scale, and the rotation is that of the axes after they are made
+// perpendicular again (see the definition).
+//
+// A mirroring matrix (negative determinant) gets a negative X scale, since a rotation cannot
+// mirror. The same mirror could equally be put on another axis, or on all three; the X axis
+// is a convention. Axes of zero length are given a scale of zero, and do not contribute to
+// the rotation.
+Transform TransformFromMatrix(const rtm::matrix3x4f& matrix);
+
 // The transform from the entity's local space to the scene's (world) space: its Transform
 // combined with those of all its ancestors.
 //

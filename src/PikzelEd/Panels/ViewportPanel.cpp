@@ -1,7 +1,9 @@
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
+#include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/UI/LogicalPixels.h"
 #include "PikzelEd/UI/Scoped.h"
 #include "PikzelEd/UI/Theme.h"
@@ -89,7 +91,7 @@ void ViewportPanel::SetEv100(const float ev100) {
 }
 
 
-void ViewportPanel::OnImGui(EditorContext& /*context*/) {
+void ViewportPanel::OnImGui(EditorContext& context) {
    const ImVec2 size = ImGui::GetContentRegionAvail();
    if (size.x < 1.0f || size.y < 1.0f) {
       return;
@@ -103,15 +105,41 @@ void ViewportPanel::OnImGui(EditorContext& /*context*/) {
       Resize(width, height);
    }
 
-   // An invisible button covering the panel takes the mouse, so that a drag which starts in
-   // the viewport keeps steering the camera even if the cursor leaves it. The image is drawn
-   // in the same place.
    const ImVec2 position = ImGui::GetCursorScreenPos();
-   ImGui::InvisibleButton("##Viewport", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-   const bool isHovered = ImGui::IsItemHovered();
-   const bool isActive = ImGui::IsItemActive();
    ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
    m_IsImagePlaced = true;
+
+   // The gizmo is drawn over the image, with the projection the scene is rendered with, so its
+   // handles sit exactly on the entity.
+   HandleGizmoShortcuts();
+   const bool hasSelection = context.scene.IsValid(context.selection);
+   if (hasSelection) {
+      const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
+      m_Gizmo.SetSnapping(ImGui::GetIO().KeyCtrl);
+      m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
+   }
+
+   // An invisible button covering the panel takes the mouse, so that a drag which starts in
+   // the viewport keeps steering the camera even if the cursor leaves it.
+   //
+   // While the mouse is over one of the gizmo's handles the button is left out, for two
+   // reasons. A click there is meant for the gizmo, not the camera. And ImGuizmo only starts a
+   // drag when no ImGui item is hovered (it is not an ImGui item itself, so it cannot take part
+   // in ImGui's usual arbitration of who gets the mouse). IsOver reports the previous frame,
+   // so the handle under the mouse takes over a frame after the mouse reaches it, which is
+   // too short to notice.
+   const bool isGizmoUnderMouse = hasSelection && !m_IsCameraMoving && TransformGizmo::IsOver();
+   bool isHovered = false;
+   bool isActive = false;
+   if (isGizmoUnderMouse) {
+      isHovered = ImGui::IsWindowHovered();
+      ImGui::Dummy(size);
+   } else {
+      ImGui::InvisibleButton("##Viewport", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+      isHovered = ImGui::IsItemHovered();
+      isActive = ImGui::IsItemActive();
+   }
+   m_IsCameraMoving = isActive;
 
    // Left drag orbits, middle drag pans, and the wheel zooms. Holding the right button flies:
    // the mouse looks around, WASD moves, Q and E go down and up, Shift goes faster, and the
@@ -158,6 +186,25 @@ void ViewportPanel::Resize(const uint32_t width, const uint32_t height) {
 }
 
 
+// W, E and R pick the gizmo's operation, as in most 3D editors, while the viewport is hovered
+// or focused. They are left alone while the right button is held, when W and E fly the camera,
+// with Ctrl held, and while text is being typed anywhere.
+void ViewportPanel::HandleGizmoShortcuts() {
+   const ImGuiIO& io = ImGui::GetIO();
+   const bool isViewportTargeted = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+   if (!isViewportTargeted || io.WantTextInput || io.KeyCtrl || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+      return;
+   }
+   if (ImGui::IsKeyPressed(ImGuiKey_W, false)) {
+      m_Gizmo.SetOperation(TransformGizmo::Operation::Translate);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_E, false)) {
+      m_Gizmo.SetOperation(TransformGizmo::Operation::Rotate);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
+      m_Gizmo.SetOperation(TransformGizmo::Operation::Scale);
+   }
+}
+
+
 // Viewport settings, floating over the top-left corner of the image. It is a child window,
 // so that it takes the mouse ahead of the viewport underneath.
 void ViewportPanel::DrawOverlay() {
@@ -165,6 +212,32 @@ void ViewportPanel::DrawOverlay() {
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
    const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
    if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
+      // The gizmo's operation, as three buttons with the current one highlighted, and the
+      // space its handles follow.
+      const auto operationButton = [this](const char* label, const TransformGizmo::Operation operation, const char* tooltip) {
+         const bool isCurrent = m_Gizmo.GetOperation() == operation;
+         const ScopedColor color(ImGuiCol_Button, isCurrent ? Theme::Accent : Theme::Background3);
+         if (ImGui::Button(label)) {
+            m_Gizmo.SetOperation(operation);
+         }
+         ImGui::SetItemTooltip("%s", tooltip);
+         ImGui::SameLine(0.0f, 2_lp);
+      };
+      operationButton("Move", TransformGizmo::Operation::Translate, "Move the selection (W). Hold Ctrl to snap.");
+      operationButton("Rotate", TransformGizmo::Operation::Rotate, "Rotate the selection (E). Hold Ctrl to snap.");
+      operationButton("Scale", TransformGizmo::Operation::Scale, "Scale the selection (R). Hold Ctrl to snap.");
+
+      ImGui::SameLine();
+      {
+         const bool isLocal = m_Gizmo.GetSpace() == TransformGizmo::Space::Local;
+         const ScopedDisabled disabled(m_Gizmo.GetOperation() == TransformGizmo::Operation::Scale);
+         if (ImGui::Button(isLocal ? "Local" : "World")) {
+            m_Gizmo.SetSpace(isLocal ? TransformGizmo::Space::World : TransformGizmo::Space::Local);
+         }
+         ImGui::SetItemTooltip("Whether the handles follow the world's axes or the selection's own. Scaling always uses the selection's own.");
+      }
+
+      ImGui::SameLine();
       ImGui::AlignTextToFramePadding();
       ImGui::TextUnformatted("EV100");
       ImGui::SameLine();
