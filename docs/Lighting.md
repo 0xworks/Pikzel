@@ -6,7 +6,7 @@ This document describes how surfaces are lit: the lights a model brings with it,
 
 | Piece | Where | Responsibility |
 |---|---|---|
-| `LightData`, `LightType` | `Asset/ModelData.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
+| `LightData`, `LightType` | `Asset/ModelData.h`, `Asset/LightType.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
 | Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
 | `Pbr.slang` | `examples/ModelViewer/` | The BRDF, light evaluation, image-based lighting and tone mapping. No resource bindings, so it can be read on its own. |

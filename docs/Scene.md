@@ -1,0 +1,135 @@
+# Scenes and Entities
+
+This document describes the scene layer: how entities and components are stored, how the transform hierarchy works, and how an imported model becomes entities. [EcsStorage.md](EcsStorage.md) explains why the storage underneath is EnTT's sparse sets rather than an archetype ECS.
+
+## Pieces
+
+| Type / function | Header | Responsibility |
+|---|---|---|
+| `Scene` | `Scene/Scene.h` | Owns entities and their components; maintains the transform hierarchy; computes world transforms. |
+| `Entity` | `Scene/Entity.h` | A handle to an entity: a small value, validated by the scene. |
+| `Id`, `Name` | `Scene/Components/Identity.h` | The entity's stable identity (core) and an optional human-readable name. |
+| `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
+| `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform. |
+| `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
+| `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelData`'s node hierarchy. |
+
+## Scene: the boundary around EnTT
+
+An ECS separates identity (the entity), data (components) and behaviour (code that queries for entities with particular components). `Scene` is the engine's whole interface to that model. Underneath it is an `entt::registry`, but the registry is a private member and nothing in Scene's interface uses an EnTT type. Callers work with `Entity` handles and their own component structs:
+
+```cpp
+Pikzel::Scene scene;
+const Pikzel::Entity crate = scene.CreateEntity("Crate");
+scene.Get<Pikzel::Transform>(crate).Translation = rtm::vector_set(0.0f, 1.0f, 0.0f);
+scene.Add<Health>(crate, 100);
+
+scene.Each<const Health, Pikzel::Transform>([](Pikzel::Entity entity, const Health& health, Pikzel::Transform& transform) {
+   // ...
+});
+```
+
+Keeping EnTT behind this boundary is what lets the storage be changed later (see the decision in EcsStorage.md) and keeps the ECS library out of every subsystem's headers. The boundary is deliberately thin, though: `Add`, `Get`, `Each` and the rest are one-line forwards to the registry, with assertions added. A thicker layer, such as type-erased component access or a custom query language, would add code to read without adding capability.
+
+### Queries declare what they read and write
+
+`Each<Components...>` passes components listed as `const` by const reference and the rest by mutable reference. On a `const Scene`, every listed component must be `const`. This makes the template argument list an exact statement of what a loop reads and what it writes. For now that is documentation and type safety; when the job system arrives, it is the information a scheduler needs to decide which loops can run at the same time. No separate dependency declaration will be needed.
+
+### Rules that keep it simple
+
+- **Single-threaded.** A Scene is not internally synchronised. Parallel work over a scene will come with the job system, built on the access declarations above.
+- **No structural changes during iteration.** Adding or removing components of a type being iterated, or creating or destroying entities, inside `Each` is not allowed. Deferred changes (command buffers) will lift this when they are needed.
+- **References are short-lived.** A reference returned by `Get` stays valid until a component of the same type is added to or removed from any entity, since that can reallocate the type's storage. Store `Entity` handles, not component pointers.
+
+## Entity handles
+
+`Entity` wraps a 32-bit identifier made of a 20-bit index (a slot in the scene's storage) and a 12-bit version (how many times that slot has been reused). When an entity is destroyed, its slot's version is incremented, so `Scene::IsValid` can tell that an old handle no longer refers to a live entity, even after the slot holds a new one. Every Scene function asserts that the handles it is given are valid, which turns use-after-destroy into an immediate failure in debug builds rather than silently reading another entity's data.
+
+A handle only lasts for one run of the program. Which slot an entity gets depends on the order entities were created and destroyed, so a saved and reloaded entity lands in a different slot. Anything that must survive saving uses the entity's `Id` instead (see below).
+
+A handle is plain data: it does not know its scene and keeps nothing alive. That makes it safe to store inside components (the hierarchy does), to put in containers (`std::hash` is specialised), and later to hand to managed scripting code. The alternative, a handle that carries a `Scene*` and offers `entity.Get<T>()`, reads more fluently but doubles the handle's size, can dangle if the scene is destroyed, and is awkward to store in a component.
+
+`Entity.h` does not include EnTT. Only `Scene` converts identifiers to and from EnTT's type, and `Scene.h` checks at compile time that the null value and integer type agree.
+
+## Components
+
+Components are plain data: no behaviour, no pointers to other components, and references to other entities only as `Entity` handles. Code that acts on them lives in `Scene` and, as the engine grows, in systems that query the scene for the components they need.
+
+The engine's components live in `Scene/Components/`, a few closely related types per header, rather than in one header for all of them. A file that uses lights then includes `Light.h` and does not pay to compile, or get rebuilt for changes to, every other component. That matters more as components are added by other subsystems (physics, animation, AI), each of which should be able to define its components next to its own code without one shared header depending on all of them. `Scene.h` includes only the headers for the core components, which every entity has.
+
+## Core components
+
+Every entity has four components, which cannot be removed (enforced with `static_assert`):
+
+- **`Id`**: the entity's stable identity, described below.
+- **`Transform`**: translation, rotation and scale relative to the parent. Kept separate, rather than as a matrix, because animation, physics and gizmos each change one part at a time.
+- **`WorldTransform`**: the local-to-world matrix, derived from the transforms along the path to the root.
+- **`Hierarchy`**: the entity's place in the transform hierarchy.
+
+Making these universal means every entity can be identified, placed and parented without checking first. The cost is a few dozen bytes for entities that never need a position, which is small next to the simplicity it buys.
+
+`Name` is deliberately not on the list. Nothing in the engine depends on names: they exist for people, in the editor and in debugging output. Making them universal would cost every entity a `std::string` (32 bytes with MSVC, plus a heap allocation for long names), including the many runtime entities, such as projectiles, that nobody will ever look at by name. `CreateEntity(name, parent)` adds one; `CreateEntity(parent)` does not; and the editor can fall back to showing the handle or `Id` for unnamed entities.
+
+## Ids: identity that survives saving
+
+Saved scenes, editor undo history, prefab overrides and scripts all need to refer to entities in a way that outlasts one run, which `Entity` handles cannot do. Each entity's `Id` component holds a random 64-bit number for this. Lookups are needed in both directions:
+
+- **Entity to Id**, when saving or displaying: `scene.Get<const Id>(entity)`. This is ordinary component access.
+- **Id to entity**, when loading or resolving a saved reference: `scene.FindEntity(id)`. A component alone cannot answer this without searching every entity, so `Scene` also keeps an `std::unordered_map` from `Id` to `Entity`.
+
+Because the map must agree with the components, only `Scene` assigns Ids. It generates one in `CreateEntity`, and removes it from the map in `DestroyEntity`. `Id` is handed out only as const, like `Hierarchy`. Loading recreates entities with their saved Ids through `CreateEntityWithId`, which asserts that the Id is unused.
+
+Ids are random rather than counted up from 1 because random Ids need no coordination. Two scenes, or two people, can create entities independently and later merge them without renumbering anything, which also keeps saved files stable under version control. With 64 bits, a collision only becomes likely at around four billion entities, and `GenerateId` checks the map and retries anyway. Zero is never assigned, so a zero `Id` can mean "none" in saved data. 128-bit GUIDs would remove even the theoretical risk, at twice the size, which nothing here needs.
+
+Each `Scene` has its own generator (`std::mt19937_64`), seeded from `std::random_device`, so there is no global random state. `Scene(idSeed)` seeds it explicitly, so tests get the same Ids on every run.
+
+How saved references will work, once there is a serializer:
+
+- Each entity is written with its `Id`, its components, and its parent's `Id`. Children are written in sibling order, and the sibling links themselves are not saved: loading rebuilds them by setting parents in file order.
+- Loading takes two passes, because a reference may point at an entity later in the file: first create every entity with its saved `Id`, then fill in components, translating saved Ids back into handles with `FindEntity`.
+- Duplicating entities, pasting them or instantiating a prefab gives the copies new Ids, and a table from old Id to new rewrites references within the copied set.
+
+## The transform hierarchy
+
+### Storage: links inside the components
+
+Each entity's `Hierarchy` holds four handles: `Parent`, `FirstChild`, `PrevSibling` and `NextSibling`. A parent's children are a doubly linked list threaded through the children's own components:
+
+```
+Parent      FirstChild ──► A ◄──► B ◄──► C
+                           │      │      │
+                           └──────┴──────┴──► Parent
+```
+
+The obvious alternative is a `std::vector<Entity>` of children on each parent. The linked form was chosen because every `Hierarchy` is the same small size with no heap allocation, and attaching, detaching or reordering a child updates a fixed number of links rather than searching and shifting a vector. The cost is that walking children means following links, and finding the last child (to append) walks the list. A `LastChild` link would make appending constant time, but entities rarely have enough children for that to matter.
+
+Roots are not linked to each other. They are found by querying for entities whose `Parent` is null, so their order is unspecified. If the editor needs a stable root order, that will be added then.
+
+### Keeping the links consistent
+
+The links must agree on both sides: if A's `NextSibling` is B, B's `PrevSibling` must be A. To make that a property of the code rather than of every caller's care, only `Scene` changes them. Non-const `Get<Hierarchy>`, `TryGet<Hierarchy>` and `Each<Hierarchy>` are compile errors (as they are for `Id`); callers read `const Hierarchy` and change the structure through `CreateEntity(name, parent)`, `SetParent` and `DestroyEntity`.
+
+`SetParent` keeps the entity's local `Transform`, so the entity moves in the world when it changes to a differently placed parent. Keeping the world position instead (as editors usually do when dragging in a hierarchy panel) needs the world transforms to be up to date and an inverse of the new parent's; it can be built on top when the editor needs it. Moving an entity into its own subtree would create a cycle, and is caught by an assertion.
+
+`DestroyEntity` destroys the whole subtree. It first unlinks the entity from its siblings and parent, then collects the subtree with an explicit stack (so deep hierarchies cannot overflow the call stack) and destroys it. Links inside the subtree need no repair, because nothing in it survives.
+
+### World transforms
+
+`UpdateWorldTransforms` recomputes every `WorldTransform` in one pass: depth-first from each root, with each stack entry carrying its parent's world matrix, so an entity is always processed after its parent. With RTM's row vectors, `world = local * parentWorld`.
+
+World transforms are not updated when a `Transform` changes. Recomputing everything in one place, once per frame, keeps changing a transform free and avoids dirty-flag bookkeeping, at the cost of touching entities that did not move. The work is also naturally parallel: separate roots' subtrees are independent, so the job system can split the pass by subtree. If static scenes make the full pass expensive, dirty flags or sorting entities so that parents precede children in storage (which turns the pass into a linear sweep) are the next steps, to be taken when profiling calls for them.
+
+## Instantiating models
+
+`InstantiateModel(scene, model, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
+
+`MeshInstance` holds an index into the model's `meshes`, not a reference to GPU data. That index only means something alongside the `ModelData` it came from, so for now whoever renders the scene has to keep the two together. It is a placeholder for the typed mesh handles a resource manager will provide; the component will change then, and code that creates it is confined to `InstantiateModel`.
+
+The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit stack, skipping nodes already visited to survive malformed files. Since the scene appends each child after its existing siblings, children are pushed in reverse so they come off the stack, and are created, in their original order. A test checks that the resulting world transforms match `ComputeWorldTransforms` for the same model.
+
+## Not yet
+
+- **Rendering from a scene.** ModelViewer still flattens `ModelData` itself. Drawing from `MeshInstance` and `Light` components needs the resource manager to give meshes and materials engine-wide handles.
+- **Command buffers** for structural changes made during iteration or from worker threads.
+- **Serialization**, in an engine-defined format rather than a dump of the registry, using `Id`s as described above. Translating `Entity` fields inside arbitrary components to and from Ids will need per-component metadata (reflection).
+- **Scene-level events**, such as reacting to components being added or removed.

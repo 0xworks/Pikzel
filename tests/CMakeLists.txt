@@ -15,6 +15,7 @@ target_sources(
       Renderer/FrustumTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/ShaderTypesTests.cpp
+      Scene/SceneTests.cpp
 )
 
 target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain)
