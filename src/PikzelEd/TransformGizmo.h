@@ -47,6 +47,8 @@ public:
       Local,
    };
 
+   TransformGizmo();
+
    // Starts ImGuizmo's frame, and applies the editor's colours and display scale to its
    // style.
    static void BeginFrame();

@@ -113,6 +113,15 @@ void ApplyToTransform(const TransformGizmo::Operation operation, const rtm::matr
 }
 
 
+TransformGizmo::TransformGizmo() {
+   // By default ImGuizmo flips an axis that points away from the camera so its handle stays easy
+   // to grab, marking the flipped arrow with dark hatching. The editor always shows the positive
+   // axes instead, so an arrow's direction can be read at a glance, as in most DCC tools. The
+   // setting lives in ImGuizmo's global context and persists, so it is set once here.
+   ImGuizmo::AllowAxisFlip(false);
+}
+
+
 void TransformGizmo::BeginFrame() {
    ImGuizmo::BeginFrame();
 
