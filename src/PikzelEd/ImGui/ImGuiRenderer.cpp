@@ -96,7 +96,10 @@ std::span<const std::byte> GetPixels(ImTextureData& textureData) {
 
 
 ImGuiRenderer::ImGuiRenderer(GraphicsDevice& device, const Format colorFormat, const uint32_t framesInFlight)
-: m_Device(device), m_Pipeline(CreatePipeline(device, colorFormat)), m_Sampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge}), m_FramesInFlight(framesInFlight) {
+: m_Device(device)
+, m_Pipeline(CreatePipeline(device, colorFormat))
+, m_Sampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
+, m_FramesInFlight(framesInFlight) {
    ImGuiIO& io = ImGui::GetIO();
    assert(io.BackendRendererUserData == nullptr && "An ImGui renderer backend is already installed");
    io.BackendRendererUserData = this;

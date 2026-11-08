@@ -20,7 +20,8 @@ IndentPPDirectives: BeforeHash
 PPIndentWidth: 3
 
 BreakBeforeBraces: Attach
-BreakConstructorInitializers: BeforeColon
+BreakConstructorInitializers: BeforeComma
+PackConstructorInitializers: Never
 AlignAfterOpenBracket: BlockIndent
 AlignTrailingComments: true
 

@@ -84,7 +84,8 @@ Sampler::~Sampler() {
 
 
 Sampler::Sampler(Sampler&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_Sampler(std::exchange(other.m_Sampler, nullptr)) {}
+: m_Device(std::exchange(other.m_Device, nullptr))
+, m_Sampler(std::exchange(other.m_Sampler, nullptr)) {}
 
 
 Sampler& Sampler::operator=(Sampler&& other) noexcept {

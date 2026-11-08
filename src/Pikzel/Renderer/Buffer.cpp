@@ -85,7 +85,14 @@ Buffer::~Buffer() {
 
 
 Buffer::Buffer(Buffer&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_Buffer(std::exchange(other.m_Buffer, nullptr)), m_ConstantBufferView(std::exchange(other.m_ConstantBufferView, nullptr)), m_Memory(std::exchange(other.m_Memory, {})), m_Size(std::exchange(other.m_Size, 0)), m_Usage(std::exchange(other.m_Usage, BufferUsage::None)), m_IsHostWritable(std::exchange(other.m_IsHostWritable, false)), m_IsHostReadable(std::exchange(other.m_IsHostReadable, false)) {}
+: m_Device(std::exchange(other.m_Device, nullptr))
+, m_Buffer(std::exchange(other.m_Buffer, nullptr))
+, m_ConstantBufferView(std::exchange(other.m_ConstantBufferView, nullptr))
+, m_Memory(std::exchange(other.m_Memory, {}))
+, m_Size(std::exchange(other.m_Size, 0))
+, m_Usage(std::exchange(other.m_Usage, BufferUsage::None))
+, m_IsHostWritable(std::exchange(other.m_IsHostWritable, false))
+, m_IsHostReadable(std::exchange(other.m_IsHostReadable, false)) {}
 
 
 Buffer& Buffer::operator=(Buffer&& other) noexcept {

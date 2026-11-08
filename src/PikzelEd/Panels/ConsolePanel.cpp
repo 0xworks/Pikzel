@@ -88,7 +88,8 @@ ImVec4 GetLevelColor(const spdlog::level::level_enum level) {
 // Changing a logger's sinks is not thread safe, so the panel is created and destroyed on the
 // main thread while nothing else is logging, as the editor's panels are.
 ConsolePanel::ConsolePanel()
-: Panel("Console"), m_Sink(std::make_shared<Sink>()) {
+: Panel("Console")
+, m_Sink(std::make_shared<Sink>()) {
    // The level is shown by color, and every message here is from the app logger, so neither
    // needs to be in the text.
    m_Sink->set_pattern("[%T] %v");

@@ -40,7 +40,9 @@ nri::AccessLayoutStage ToNri(const TextureState state) {
 
 
 RenderTarget::RenderTarget(nri::Descriptor& view, const uint32_t width, const uint32_t height)
-: m_View(&view), m_Width(width), m_Height(height) {}
+: m_View(&view)
+, m_Width(width)
+, m_Height(height) {}
 
 
 uint32_t RenderTarget::GetWidth() const {
@@ -59,7 +61,8 @@ nri::Descriptor& RenderTarget::GetNriView() const {
 
 
 CommandList::CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer)
-: m_Nri(&nri), m_CommandBuffer(&commandBuffer) {}
+: m_Nri(&nri)
+, m_CommandBuffer(&commandBuffer) {}
 
 
 void CommandList::BeginRendering(const RenderPassSettings& settings) {

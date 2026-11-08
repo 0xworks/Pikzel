@@ -47,7 +47,10 @@ Texture CreateMask(GraphicsDevice& device, const uint32_t width, const uint32_t 
 
 
 SelectionOutline::SelectionOutline(GraphicsDevice& device, const Format colorFormat, const uint32_t width, const uint32_t height)
-: m_Device(device), m_Pipeline(CreatePipeline(device, colorFormat)), m_Mask(CreateMask(device, width, height)), m_MaskSet(device, m_Pipeline, s_MaskSetIndex) {
+: m_Device(device)
+, m_Pipeline(CreatePipeline(device, colorFormat))
+, m_Mask(CreateMask(device, width, height))
+, m_MaskSet(device, m_Pipeline, s_MaskSetIndex) {
    m_MaskSet.SetTexture(s_MaskRange, m_Mask);
 }
 

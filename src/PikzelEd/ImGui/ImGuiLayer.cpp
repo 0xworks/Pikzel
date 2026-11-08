@@ -124,7 +124,12 @@ ImGuiLayer::PlatformBackend::~PlatformBackend() {
 
 
 ImGuiLayer::ImGuiLayer(Window& window, GraphicsDevice& device, const SwapChain& swapChain)
-: m_Window(window), m_ContentScale(window.GetContentScale()), m_LayoutScale(m_ContentScale), m_SettingsPath(Filesystem::GetExecutableDirectory() / "PikzelEd.ini"), m_PlatformBackend(window), m_Renderer(device, swapChain.GetFormat(), swapChain.GetFramesInFlight()) {
+: m_Window(window)
+, m_ContentScale(window.GetContentScale())
+, m_LayoutScale(m_ContentScale)
+, m_SettingsPath(Filesystem::GetExecutableDirectory() / "PikzelEd.ini")
+, m_PlatformBackend(window)
+, m_Renderer(device, swapChain.GetFormat(), swapChain.GetFramesInFlight()) {
    ImGuiIO& io = ImGui::GetIO();
    // ImGui would read and write the settings file itself, in physical pixels. With no file
    // name it leaves that to the layer (see LoadSettings and SaveSettings), and only sets

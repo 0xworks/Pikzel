@@ -54,7 +54,9 @@ nri::Format GetSrgbViewFormat(const nri::Format format) {
 
 
 SwapChain::SwapChain(GraphicsDevice& device, const Window& window, const SwapChainSettings& settings)
-: m_Device(device), m_Window(window), m_Settings(settings) {
+: m_Device(device)
+, m_Window(window)
+, m_Settings(settings) {
    assert(settings.framesInFlight > 0);
    if (settings.depthFormat != Format::Unknown && !IsDepthFormat(settings.depthFormat)) {
       throw std::invalid_argument("SwapChainSettings::depthFormat must be a depth format");
