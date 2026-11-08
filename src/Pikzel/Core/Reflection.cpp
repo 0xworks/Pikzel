@@ -1,0 +1,53 @@
+#include "Pikzel/Core/Reflection.h"
+
+#include <cctype>
+
+namespace Pikzel {
+
+std::string MakeDisplayLabel(const std::string_view name) {
+   std::string label;
+   label.reserve(name.size() + 4);
+   for (std::size_t i = 0; i < name.size(); ++i) {
+      const unsigned char c = static_cast<unsigned char>(name[i]);
+      // A capital letter starts a new word, unless it follows another capital, as in "HDR".
+      if (i > 0 && std::isupper(c) && !std::isupper(static_cast<unsigned char>(name[i - 1]))) {
+         label += ' ';
+      }
+      label += static_cast<char>(i == 0 ? std::toupper(c) : c);
+   }
+   return label;
+}
+
+
+int64_t FieldDescription::GetEnum(const void* object) const {
+   assert(type == FieldType::Enum && "GetEnum() on a field that is not an Enum");
+   return loadEnum(access(const_cast<void*>(object)));
+}
+
+
+void FieldDescription::SetEnum(void* object, const int64_t value) const {
+   assert(type == FieldType::Enum && "SetEnum() on a field that is not an Enum");
+   storeEnum(access(object), value);
+}
+
+
+std::string_view FieldDescription::GetEnumName(const int64_t value) const {
+   for (const EnumValue& enumValue : settings.enumValues) {
+      if (enumValue.value == value) {
+         return enumValue.name;
+      }
+   }
+   return {};
+}
+
+
+std::optional<int64_t> FieldDescription::FindEnumValue(const std::string_view enumName) const {
+   for (const EnumValue& enumValue : settings.enumValues) {
+      if (enumValue.name == enumName) {
+         return enumValue.value;
+      }
+   }
+   return std::nullopt;
+}
+
+}

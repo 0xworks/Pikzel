@@ -5,6 +5,7 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/ImGui/ImGuiLayer.h"
@@ -110,6 +111,9 @@ private:
    ImGuiLayer m_ImGui;
    SceneRenderer m_SceneRenderer;
 
+   // The component types the editor can save, show and add. Declared before m_Context, which
+   // refers to it.
+   ComponentRegistry m_Components;
    Scene m_Scene;
    EditorContext m_Context;
    // The file the scene was opened from or last saved to. Empty for a scene never saved.

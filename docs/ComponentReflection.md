@@ -1,0 +1,75 @@
+# Component Reflection
+
+This document describes how the engine describes its component types to code that has to handle every component type without naming any of them, chiefly the scene serializer and the editor's properties panel. [Scene.md](Scene.md) describes the components themselves.
+
+## Pieces
+
+| Type / function | Header | Responsibility |
+|---|---|---|
+| `FieldDescription`, `MakeField` | `Core/Reflection.h` | Describe one data member of a struct: its name, its type and how to reach it. |
+| `ComponentRegistry`, `ComponentDescription` | `Scene/ComponentRegistry.h` | The registered component types, each with its fields and functions that reach it in a `Scene`. |
+| `RegisterSceneComponents` | `Scene/SceneComponents.h` | Registers the scene's own components (`Name`, `Transform`, `Light`, `MeshInstance`). |
+
+```cpp
+Pikzel::ComponentRegistry registry;
+Pikzel::RegisterSceneComponents(registry);
+registry.Register<Gadget>("Gadget")
+   .Field<&Gadget::IsArmed>("isArmed")
+   .Field<&Gadget::Fuse>("fuse", {.min = 0.0f, .unit = "s"});
+
+Pikzel::SaveScene(scene, registry, "Scenes/Level1.pkscene");
+```
+
+## The problem
+
+Most code that touches a component knows its type: the renderer reads `MeshInstance` and `WorldTransform`, and nothing more general is wanted. A few kinds of code have to handle *every* component type: saving and loading scenes, showing an entity's components in the editor, adding a component from a menu, and later undo, prefab overrides, scripting and animating arbitrary properties. Written against concrete types, each of those has a list of every component somewhere, which must change whenever a component is added, and which can never include the components of a game built on the engine.
+
+Reflection replaces those lists with data: each component type is described once, and the general code walks the descriptions.
+
+## Two layers
+
+**Fields** (`Core/Reflection.h`). A `FieldDescription` describes one data member: its name in saved data, a label for people, a `FieldType`, some optional `FieldSettings` (limits, units, a display hint, whether it is saved or editable) and a function that returns the field's address inside an object. Nothing about it is specific to components: the same descriptions could describe settings structs or asset metadata.
+
+**Components** (`Scene/ComponentRegistry.h`). A `ComponentDescription` adds what the scene needs: the component's name, whether it is a core component that every entity has, its fields, and functions that reach it through a `Scene` without naming its type (`has`, `tryGet`, `add`, `remove`). These are *type-erased*: `Register<T>` instantiates small lambdas for `T`, which become plain function pointers working on `void*`, so the code that calls them is not a template and does not know `T`.
+
+## Describing fields by hand
+
+C++23 cannot list a struct's members, so descriptions are written by hand, one line per field. Static reflection is coming in C++26 (and could generate these descriptions), but the compilers the engine targets do not support it yet. The alternatives were:
+
+- **A macro around each member**, generating the description as the struct is declared. It saves repeating the member name, but hides the struct's real declaration inside macros, which is worse for readers and for tools.
+- **EnTT's `entt::meta`.** It is capable, but its interface is EnTT's, so it would spread EnTT types beyond the scene, and it hides how reflection works, which this codebase is meant to show.
+- **Compile-time descriptions** (a tuple of member pointers visited with generic lambdas). These are fast and type-safe, but only templates can use them. Tools want to keep a description, find a field by name ("Light.intensity") and walk whatever component is selected, all of which need data at run time.
+
+So descriptions are a runtime table, built with a little compile-time help. `MakeField<&Light::Intensity>("intensity")` takes the member pointer as a template argument, works out the `FieldType` from the member's type, and instantiates the access function. A wrong type, or a member of a different struct, is a compile error rather than a bug found later. Each access through the table costs a switch and an indirect call, which is nothing next to parsing JSON or drawing a widget; code that needs a field quickly uses the member directly.
+
+A chain of member pointers describes a field of a nested struct: `Field<&MeshInstance::Source, &MeshSource::Model>("model")` follows both, so the file stores `model` directly under `MeshInstance`. The chain is followed with a fold expression over the `.*` operator.
+
+## A closed set of field types
+
+`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion` and `Enum`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
+
+Two cases need more than the C++ type:
+
+- **RTM vectors and quaternions.** With SIMD enabled, `rtm::vector4f` and `rtm::quatf` can both be `__m128`, so the type cannot tell a position from a rotation. Those members are described with `Vector3Field` or `QuaternionField`, which say what they hold, and `Field` refuses them.
+- **Enums.** An enum field lists its values' names (`FieldSettings::enumValues`), which are what scene files store and what the editor's combo box shows. The description reads and writes the enum as a 64-bit integer through two small functions, so enums of any underlying type are handled alike.
+
+`FieldHint` adds what the type alone does not say: that a `Float3` is a color, or a `Float` an angle in radians.
+
+## The registry is an object, not a global
+
+`ComponentRegistry` is an ordinary object that the program creates, fills and passes to whatever needs it: the editor owns one, and the serializer takes one as a parameter. A global registry, filled by static initialisers in each component's file, is a common alternative, and saves passing it around. But it is global mutable state, depends on static initialisation order, and silently loses registrations when the linker discards an object file that nothing else references (a real risk with static libraries). An explicit registry makes it plain what a program can save and edit, and lets a test build one with exactly the components it wants.
+
+Registration happens at startup. Afterwards the registry is only read, which is safe from any number of threads.
+
+## Who uses it
+
+**The serializer** writes each registered component an entity has, field by field, with one case per `FieldType`, and reads components back by looking up their names. Field order is registration order, so the format is unchanged from the hand-written code it replaced: existing scene files load and save byte for byte the same. `isSaved = false` leaves runtime state out, `isRequired` makes loading fail when a field is absent, and an `OptionalFloat` that is not set is left out of the file. See [SceneSerialization.md](SceneSerialization.md).
+
+**The properties panel** shows each registered component the selected entity has, with one widget per field chosen by its type and hint, and an Add Component menu listing the registered components the entity lacks. Generated sections are the default, not a rule: `Transform` (whose scale resets to 1, not 0) and `Light` (which shows only the fields that apply to its type of light, with units that follow the type) have hand-written sections, and `MeshInstance` adds a row showing whether its mesh is loaded. See [Editor.md](Editor.md).
+
+## Not yet
+
+- **Entity references.** A field holding an `Entity` (a constraint's target, say) must be saved as the target's `Id` and translated back on loading, after every entity exists. That needs an `Entity` field type and a fix-up pass in the loader.
+- **Undo by field.** An undo command can record a component name, a field name and the old and new values, and apply them through the descriptions.
+- **Scripting.** The C# layer can expose components' fields from the same descriptions.
+- **Default values for resetting.** Resetting a field to its default needs a default-constructed instance of the component to read it from.

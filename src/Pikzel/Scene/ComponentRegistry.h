@@ -1,0 +1,168 @@
+#pragma once
+
+#include "Pikzel/Core/Reflection.h"
+#include "Pikzel/Scene/Scene.h"
+
+#include <cassert>
+#include <concepts>
+#include <deque>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <typeindex>
+#include <vector>
+
+// The component types that tools know about, and descriptions of their fields.
+//
+// Code that works with one component type uses the type directly: scene.Get<Light>(entity).
+// Code that works with every component type, such as the scene serializer, or the editor's
+// properties panel and its Add Component menu, cannot list the types itself: it would have to
+// change every time a component type was added, and could never know about the components of
+// a game built on the engine. Instead it walks a ComponentRegistry, in which each component
+// type is registered once, with its name and a description of its fields.
+//
+// Each registered component gets a ComponentDescription: its name, its fields (see
+// Core/Reflection.h) and functions that reach it in a Scene without naming its type (has,
+// tryGet, add, remove). That is type erasure: the functions are instantiated from templates
+// when the type is registered, and afterwards are plain function pointers that work on void*.
+//
+// The registry is an ordinary object rather than a global, so a program decides what it
+// contains and passes it to whatever needs it. RegisterSceneComponents (SceneComponents.h)
+// adds the engine's own components; subsystems and games add theirs the same way:
+//
+//    registry.Register<Light>("Light")
+//       .Field<&Light::Intensity>("intensity", {.min = 0.0f})
+//       .Field<&Light::Range>("range", {.unit = "m"});
+//
+// Registration happens once, at startup. The registry is not synchronised: after
+// registration it is only read, which is safe from any number of threads.
+namespace Pikzel {
+
+struct ComponentDescription {
+   // The component's name in scene files, and for looking it up. PascalCase, like the type.
+   std::string_view name;
+   // The name for people: "MeshInstance" is shown as "Mesh Instance".
+   std::string label;
+   std::type_index type;
+   // Every entity has core components (see CoreComponent in Scene.h), so they cannot be added
+   // or removed, and add and remove are null.
+   bool isCore = false;
+   // In the order they were registered, which is the order they are saved in and shown in.
+   std::vector<FieldDescription> fields;
+
+   // Reach the component through a scene. tryGet returns null if the entity has no such
+   // component; add attaches a default-constructed one and returns it.
+   bool (*has)(const Scene& scene, Entity entity) = nullptr;
+   void* (*tryGet)(Scene& scene, Entity entity) = nullptr;
+   const void* (*tryGetConst)(const Scene& scene, Entity entity) = nullptr;
+   void* (*add)(Scene& scene, Entity entity) = nullptr;
+   void (*remove)(Scene& scene, Entity entity) = nullptr;
+
+   // The field with the given name, or null.
+   const FieldDescription* FindField(std::string_view fieldName) const;
+};
+
+// Adds field descriptions to a component as it is registered (see ComponentRegistry). Each
+// function checks, at compile time, that the member belongs to T.
+template<typename T>
+class ComponentBuilder {
+public:
+   explicit ComponentBuilder(ComponentDescription& description)
+   : m_Description(description) {}
+
+   template<auto... Members>
+   ComponentBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeField<Members...>(name, settings));
+   }
+
+   template<auto... Members>
+   ComponentBuilder& Vector3Field(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeVector3Field<Members...>(name, settings));
+   }
+
+   template<auto... Members>
+   ComponentBuilder& QuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeQuaternionField<Members...>(name, settings));
+   }
+
+private:
+   template<auto... Members>
+   static constexpr void CheckOwner() {
+      static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the component being registered");
+   }
+
+   ComponentBuilder& Add(FieldDescription field) {
+      assert(m_Description.FindField(field.name) == nullptr && "Two fields of a component have the same name");
+      m_Description.fields.push_back(std::move(field));
+      return *this;
+   }
+
+private:
+   ComponentDescription& m_Description;
+};
+
+class ComponentRegistry {
+public:
+   // Registers component type T under name, and returns a builder for describing its fields.
+   // Each type, and each name, can be registered once. The registry keeps a view of name, so
+   // it must outlive the registry: normally it is a string literal.
+   //
+   // Id, Hierarchy and WorldTransform are not registered: Scene manages the first two, and
+   // the last is derived. Tag components (with no data members) are not supported yet.
+   template<typename T>
+   ComponentBuilder<T> Register(const std::string_view name) {
+      static_assert(!SceneManagedComponent<T> && !std::same_as<T, WorldTransform>, "Id, Hierarchy and WorldTransform are managed by Scene");
+      static_assert(!std::is_empty_v<T>, "Tag components are not supported yet");
+      static_assert(std::default_initializable<T>, "Registered components must be default-constructible, so that tools can add them");
+      assert(Find(name) == nullptr && "A component with this name is already registered");
+      assert(Find<T>() == nullptr && "This component type is already registered");
+
+      ComponentDescription& description = m_Components.emplace_back(ComponentDescription{.name = name, .label = MakeDisplayLabel(name), .type = typeid(T)});
+      description.isCore = CoreComponent<T>;
+      description.has = [](const Scene& scene, const Entity entity) {
+         return scene.Has<T>(entity);
+      };
+      description.tryGet = [](Scene& scene, const Entity entity) -> void* {
+         return scene.TryGet<T>(entity);
+      };
+      description.tryGetConst = [](const Scene& scene, const Entity entity) -> const void* {
+         return scene.TryGet<T>(entity);
+      };
+      if constexpr (!CoreComponent<T>) {
+         description.add = [](Scene& scene, const Entity entity) -> void* {
+            return &scene.Add<T>(entity);
+         };
+         description.remove = [](Scene& scene, const Entity entity) {
+            scene.Remove<T>(entity);
+         };
+      }
+      return ComponentBuilder<T>(description);
+   }
+
+   // The component registered under name, or null.
+   const ComponentDescription* Find(std::string_view name) const;
+
+   // The description of component type T, or null if it is not registered.
+   template<typename T>
+   const ComponentDescription* Find() const {
+      return Find(std::type_index(typeid(T)));
+   }
+
+   const ComponentDescription* Find(std::type_index type) const;
+
+   // Every registered component, in the order registered. A deque, so that registering more
+   // components does not move the descriptions that pointers from Find refer to.
+   const std::deque<ComponentDescription>& GetComponents() const {
+      return m_Components;
+   }
+
+private:
+   // Searched linearly: there are tens of component types, not thousands, and lookups happen
+   // when loading and in tools, not every frame.
+   std::deque<ComponentDescription> m_Components;
+};
+
+}

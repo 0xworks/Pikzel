@@ -8,12 +8,16 @@ This document describes how scenes are saved to and loaded from files: the file 
 |---|---|---|
 | `SerializeScene`, `DeserializeScene` | `Scene/SceneSerializer.h` | Convert between a `Scene` and the text of a scene file. |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | The same, to and from files. |
+| `ComponentRegistry` | `Scene/ComponentRegistry.h` | Which components are saved, and their fields (see [ComponentReflection.md](ComponentReflection.md)). |
 | `MeshSource` | `Scene/Components/MeshInstance.h` | Where a mesh comes from: a model file and a mesh index. Saved with the scene. |
 | `Filesystem::WriteFile` | `Core/Filesystem.h` | Replaces a file without risking a half-written one. |
 
 ```cpp
-Pikzel::SaveScene(scene, "Scenes/Level1.pkscene");
-Pikzel::Scene loaded = Pikzel::LoadScene("Scenes/Level1.pkscene");
+Pikzel::ComponentRegistry registry;
+Pikzel::RegisterSceneComponents(registry);
+
+Pikzel::SaveScene(scene, registry, "Scenes/Level1.pkscene");
+Pikzel::Scene loaded = Pikzel::LoadScene("Scenes/Level1.pkscene", registry);
 ```
 
 ## An engine-defined format, not a registry dump
@@ -61,11 +65,11 @@ Scene files are JSON, with the extension `.pkscene`:
 
 **A flat list of entities.** Each entity names its parent by `Id`, rather than being nested inside its parent. Moving an entity to a new parent then changes one line, rather than re-indenting a whole subtree, so diffs show what actually changed. The same `Id` references work for any component that will refer to another entity (a constraint's target, say), which nesting would not help with.
 
-**Components by type name.** Everything an entity has, other than its identity and its place in the hierarchy, is a component, saved under its C++ type name with its fields in camelCase. That is the shape component metadata (reflection) will generate, so the format will not need to change when the hand-written code below is replaced.
+**Components by type name.** Everything an entity has, other than its identity and its place in the hierarchy, is a component, saved under its registered name (its C++ type name) with its fields under their described names, in camelCase. The names are given explicitly when a component is registered, rather than taken from the C++ members, so a member can be renamed without changing the file format.
 
 **Ids as strings.** `Id`s are written as 16 hexadecimal digits, not JSON numbers. JSON puts no limit on numbers, but many readers (JavaScript, and so most web tooling) hold every number as a `double`, which represents integers exactly only up to 2^53. A random 64-bit `Id` read by such a tool would quietly become a different `Id`.
 
-**Paths relative to the scene.** A mesh's model path is written relative to the scene file's directory, with forward slashes on every platform, so a project's scenes and models can be moved or checked out elsewhere together. A path that cannot be made relative (another drive, on Windows) is written as it is. Paths go through UTF-8 explicitly (`generic_u8string`), because `path::string()` uses the system's narrow encoding, which on Windows is often not UTF-8.
+**Paths relative to the scene.** Path fields, such as a mesh's model path, are written relative to the scene file's directory, with forward slashes on every platform, so a project's scenes and models can be moved or checked out elsewhere together. A path that cannot be made relative (another drive, on Windows) is written as it is. Paths go through UTF-8 explicitly (`generic_u8string`), because `path::string()` uses the system's narrow encoding, which on Windows is often not UTF-8.
 
 **Versioning.** `version` is incremented only for changes that older loaders would get wrong. Adding a component type or an optional field needs no new version, because loaders skip what they do not know (below). A loader rejects files newer than it understands, with a message saying so.
 
@@ -81,7 +85,7 @@ Scene files are JSON, with the extension `.pkscene`:
 | `Light` | `Light` component. `range` is left out when the light has none. |
 | `MeshInstance` | `MeshInstance` component: the `Source` (model and mesh index). The `MeshHandle` is not saved. |
 
-Components of any other type are not saved yet. Saving them needs either this file to know every subsystem's components, which would make the scene depend on all of them, or component metadata that each subsystem registers. The second is the plan; until then, the four component types above are written and read by hand, one pair of small functions each, which also shows plainly what reflection will need to generate.
+The serializer knows none of these types. It saves every component whose type is in the `ComponentRegistry` it is given, writing each field according to its `FieldType` (see [ComponentReflection.md](ComponentReflection.md)), so a subsystem or game makes its components saveable by registering them, without the serializer depending on it. Components of unregistered types are not saved. Fields are written in the order they were registered, and loading accepts them in any order. A field described with `isSaved = false`, runtime state such as the `MeshHandle`, is never written, and one described with `isRequired`, such as a `MeshInstance`'s `model`, makes loading fail if it is absent.
 
 ### Order, and identical saves
 
@@ -141,7 +145,7 @@ When the resource manager arrives, `MeshSource` becomes an asset identifier, and
 
 ## Not yet
 
-- **Component reflection**, so subsystems' own components are saved without the serializer knowing them, and entity references inside components are translated to and from `Id`s automatically.
+- **Entity references inside components**, translated to and from `Id`s automatically. That needs an `Entity` field type (see [ComponentReflection.md](ComponentReflection.md#not-yet)).
 - **Prefabs**, and the stable identities for nodes inside imported models that they need (see [Scene.md](Scene.md#instantiating-models)).
 - **Scene settings**, such as the environment and exposure, which belong to the renderer and the editor for now and are not saved.
 - **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games.

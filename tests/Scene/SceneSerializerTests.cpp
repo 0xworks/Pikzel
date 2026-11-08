@@ -1,6 +1,8 @@
+#include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -33,6 +35,17 @@ constexpr float s_Tolerance = 1e-6f;
 const std::filesystem::path s_ProjectDirectory = std::filesystem::absolute("SceneSerializerTestProject");
 const std::filesystem::path s_SceneDirectory = s_ProjectDirectory / "Scenes";
 const std::filesystem::path s_RobotModel = s_ProjectDirectory / "Models" / "Robot.gltf";
+
+
+// The engine's own components, which decide what scene files contain.
+const pk::ComponentRegistry& GetComponents() {
+   static const pk::ComponentRegistry registry = [] {
+      pk::ComponentRegistry components;
+      pk::RegisterSceneComponents(components);
+      return components;
+   }();
+   return registry;
+}
 
 
 std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity parent) {
@@ -105,7 +118,7 @@ std::string MakeSceneFile(const std::string& entities) {
 
 TEST_CASE("Saving and loading a scene preserves its entities and components", "[Scene][Serialization]") {
    const pk::Scene original = CreateTestScene();
-   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, s_SceneDirectory), s_SceneDirectory);
+   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
 
    REQUIRE(loaded.GetEntityCount() == original.GetEntityCount());
 
@@ -162,15 +175,15 @@ TEST_CASE("Saving and loading a scene preserves its entities and components", "[
 TEST_CASE("Saving an unchanged scene gives an identical file", "[Scene][Serialization]") {
    // The loaded scene's entities are created in a different order, and so sit in different
    // storage slots, from the original's. The file must not depend on that.
-   const std::string first = pk::SerializeScene(CreateTestScene(), s_SceneDirectory);
-   const std::string second = pk::SerializeScene(pk::DeserializeScene(first, s_SceneDirectory), s_SceneDirectory);
+   const std::string first = pk::SerializeScene(CreateTestScene(), GetComponents(), s_SceneDirectory);
+   const std::string second = pk::SerializeScene(pk::DeserializeScene(first, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
    CHECK(first == second);
 }
 
 
 TEST_CASE("Scene files store Ids as text and paths relative to the scene", "[Scene][Serialization]") {
    const pk::Scene scene = CreateTestScene();
-   const std::string text = pk::SerializeScene(scene, s_SceneDirectory);
+   const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);
 
    CHECK_THAT(text, ContainsSubstring(R"("format": "Pikzel Scene")"));
    CHECK_THAT(text, ContainsSubstring(std::format(R"("id": "{}")", scene.Get<pk::Id>(FindByName(scene, "Lamp")))));
@@ -190,7 +203,7 @@ TEST_CASE("Loading a scene file whose children come before their parents", "[Sce
       {"id": "3", "parent": "1", "components": {"Name": {"value": "Second child"}}},
       {"id": "1", "components": {"Name": {"value": "Parent"}, "Transform": {"translation": [1, 2, 3]}}}
    ])"),
-                                                s_SceneDirectory);
+                                                GetComponents(), s_SceneDirectory);
 
    const pk::Entity parent = scene.FindEntity({1});
    const std::vector<pk::Entity> children = GetChildren(scene, parent);
@@ -210,7 +223,7 @@ TEST_CASE("Loading skips unknown components and fields", "[Scene][Serialization]
    const pk::Scene scene = pk::DeserializeScene(MakeSceneFile(R"([
       {"id": "a", "flavour": "strange", "components": {"Name": {"value": "Thing", "colour": "blue"}, "Teleporter": {"target": "b"}}}
    ])"),
-                                                s_SceneDirectory);
+                                                GetComponents(), s_SceneDirectory);
 
    REQUIRE(scene.GetEntityCount() == 1);
    CHECK(GetName(scene, scene.FindEntity({0xa})) == "Thing");
@@ -219,7 +232,7 @@ TEST_CASE("Loading skips unknown components and fields", "[Scene][Serialization]
 
 TEST_CASE("Loading rejects invalid scene files", "[Scene][Serialization]") {
    const auto check = [](const std::string& text, const std::string& expectedMessage) {
-      CHECK_THROWS_WITH(pk::DeserializeScene(text, s_SceneDirectory), ContainsSubstring(expectedMessage));
+      CHECK_THROWS_WITH(pk::DeserializeScene(text, GetComponents(), s_SceneDirectory), ContainsSubstring(expectedMessage));
    };
 
    check("{ not json", "not valid JSON");
@@ -248,15 +261,15 @@ TEST_CASE("Saving a scene to a file and loading it back", "[Scene][Serialization
    const std::filesystem::path path = s_SceneDirectory / "Test.pkscene";
    std::filesystem::create_directories(s_SceneDirectory);
 
-   pk::SaveScene(CreateTestScene(), path);
-   const pk::Scene loaded = pk::LoadScene(path);
+   pk::SaveScene(CreateTestScene(), GetComponents(), path);
+   const pk::Scene loaded = pk::LoadScene(path, GetComponents());
    CHECK(loaded.GetEntityCount() == 5);
 
    // The relative path in the file is resolved against the scene file's directory.
    const pk::MeshInstance& instance = loaded.Get<pk::MeshInstance>(FindByName(loaded, "Body"));
    CHECK(instance.Source.Model == s_RobotModel);
 
-   CHECK_THROWS_WITH(pk::LoadScene(s_SceneDirectory / "Missing.pkscene"), ContainsSubstring("Missing.pkscene"));
+   CHECK_THROWS_WITH(pk::LoadScene(s_SceneDirectory / "Missing.pkscene", GetComponents()), ContainsSubstring("Missing.pkscene"));
 
    std::filesystem::remove_all(s_ProjectDirectory);
 }

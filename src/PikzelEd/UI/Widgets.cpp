@@ -174,6 +174,32 @@ EditResult Float(const char* label, float& value, const FloatSettings& settings)
 }
 
 
+EditResult OptionalFloat(const char* label, std::optional<float>& value, const float valueWhenSet, const FloatSettings& settings) {
+   const ScopedId id(label);
+   BeginRow(label);
+   bool isSet = value.has_value();
+   EditResult result = GetInstantResult(ImGui::Checkbox("##IsSet", &isSet));
+   if (result) {
+      value = isSet ? std::optional(valueWhenSet) : std::nullopt;
+   }
+   if (value) {
+      ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      const bool isChanged = ImGui::DragFloat("##Value", &*value, settings.speed, settings.min, settings.max, settings.format, GetSliderFlags(settings));
+      result |= GetItemResult(isChanged);
+   }
+   return result;
+}
+
+
+EditResult Uint32(const char* label, uint32_t& value) {
+   const ScopedId id(label);
+   BeginRow(label);
+   const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U32, &value, 0.1f);
+   return GetItemResult(isChanged);
+}
+
+
 EditResult Angle(const char* label, float& radians, const float minDegrees, const float maxDegrees) {
    const ScopedId id(label);
    BeginRow(label);

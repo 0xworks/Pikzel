@@ -8,6 +8,7 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
+#include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
@@ -97,7 +98,9 @@ std::string ToUtf8(const std::filesystem::path& path) {
 
 
 Editor::Editor(const EditorSettings& settings)
-: m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene}, m_FileDialogs(m_Window) {
+: m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene, .components = m_Components}, m_FileDialogs(m_Window) {
+   RegisterSceneComponents(m_Components);
+
    auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer);
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
@@ -177,14 +180,14 @@ void Editor::NewScene() {
 
 
 void Editor::OpenScene(const std::filesystem::path& path) {
-   SetScene(LoadScene(path), ToAbsolute(path));
+   SetScene(LoadScene(path, m_Components), ToAbsolute(path));
    PKZL_LOG_INFO("Opened scene '{}' ({} entities)", ToUtf8(m_ScenePath), m_Scene.GetEntityCount());
 }
 
 
 void Editor::SaveScene(const std::filesystem::path& path) {
    const std::filesystem::path absolutePath = ToAbsolute(path);
-   Pikzel::SaveScene(m_Scene, absolutePath);
+   Pikzel::SaveScene(m_Scene, m_Components, absolutePath);
    m_ScenePath = absolutePath;
    UpdateTitle();
    PKZL_LOG_INFO("Saved scene to '{}'", ToUtf8(m_ScenePath));
