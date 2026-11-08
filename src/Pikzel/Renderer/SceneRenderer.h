@@ -74,10 +74,23 @@ struct SceneView {
 // Surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the lights and
 // by image-based lighting from the environment. See docs/SceneRenderer.md and
 // docs/Lighting.md.
+// The render targets a SceneRenderer draws into, which its pipelines are made for.
+struct SceneRendererSettings {
+   Format colorFormat = Format::Unknown;
+   // Required: the renderer depth tests.
+   Format depthFormat = Format::D32Float;
+   // How many frames the CPU records ahead of the GPU (SwapChain::GetFramesInFlight). The
+   // renderer keeps per-frame data once per frame in flight.
+   uint32_t framesInFlight = 2;
+};
+
 class SceneRenderer {
 public:
-   // Pipelines are made for the swap chain's color and depth formats; the swap chain must
-   // have a depth buffer. SetEnvironment must be called before the first Render.
+   SceneRenderer(GraphicsDevice& device, const SceneRendererSettings& settings);
+
+   // Renders straight into the swap chain's back buffers: pipelines are made for its color
+   // and depth formats, so it must have a depth buffer. SetEnvironment must be called before
+   // the first Render.
    SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain);
    ~SceneRenderer();
 
@@ -104,6 +117,12 @@ public:
    // Records the frame's rendering into frame.commandList, into its back buffer and depth
    // buffer. WorldTransforms must be up to date (Scene::UpdateWorldTransforms).
    void Render(const Scene& scene, const SceneView& view, Frame& frame);
+
+   // As above, but into any color and depth target of the formats the renderer was made
+   // for, such as an off-screen texture that an editor shows in a viewport. inFlightIndex
+   // is the frame's Frame::inFlightIndex. The targets must already be in the
+   // ColorAttachment and DepthAttachment states, and are left in them.
+   void Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, uint32_t inFlightIndex);
 
 private:
    struct DrawItem;

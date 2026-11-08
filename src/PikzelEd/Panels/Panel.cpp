@@ -1,0 +1,52 @@
+#include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/UI/Scoped.h"
+
+#include <optional>
+#include <utility>
+
+namespace Pikzel {
+
+Panel::Panel(std::string name, const ImGuiWindowFlags windowFlags, const bool isPadded)
+: m_Name(std::move(name)), m_WindowFlags(windowFlags), m_IsPadded(isPadded) {}
+
+
+void Panel::Draw(EditorContext& context) {
+   if (!m_IsOpen) {
+      return;
+   }
+
+   // Window padding is read when the window begins, so it is pushed just around Begin, and
+   // does not leak into the contents.
+   //
+   // ImGui::End must be called whatever Begin returns; Begin returns false when the window is
+   // collapsed or hidden behind another tab, and then there is nothing to draw.
+   bool isVisible = false;
+   {
+      std::optional<ScopedStyle> padding;
+      if (!m_IsPadded) {
+         padding.emplace(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+      }
+      isVisible = ImGui::Begin(m_Name.c_str(), &m_IsOpen, m_WindowFlags);
+   }
+   if (isVisible) {
+      OnImGui(context);
+   }
+   ImGui::End();
+}
+
+
+const std::string& Panel::GetName() const {
+   return m_Name;
+}
+
+
+bool Panel::IsOpen() const {
+   return m_IsOpen;
+}
+
+
+void Panel::SetOpen(const bool isOpen) {
+   m_IsOpen = isOpen;
+}
+
+}

@@ -149,6 +149,13 @@ public:
 
    ~Texture();
 
+   // Replaces the texture's contents, every mip level, laid out as for the constructor
+   // above, and leaves it ready to be sampled. It waits for the GPU to finish the upload,
+   // and does not wait for earlier work: the caller must make sure no frame still in flight
+   // uses the texture (GraphicsDevice::WaitIdle does). Meant for rare updates, such as a
+   // UI font atlas gaining glyphs; not for streaming data every frame.
+   void Upload(std::span<const std::byte> data);
+
    Texture(const Texture&) = delete;
    Texture& operator=(const Texture&) = delete;
    Texture(Texture&& other) noexcept;

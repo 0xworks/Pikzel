@@ -1,2 +1,5 @@
 # Normalise line endings to LF in the repository; checkouts use the platform default.
 * text=auto
+
+# Fonts and other binary resources.
+*.ttf binary

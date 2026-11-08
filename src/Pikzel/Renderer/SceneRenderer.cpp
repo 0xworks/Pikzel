@@ -508,6 +508,10 @@ struct SceneRenderer::DrawItem {
 };
 
 
+SceneRenderer::SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain)
+: SceneRenderer(device, SceneRendererSettings{.colorFormat = swapChain.GetFormat(), .depthFormat = swapChain.GetDepthFormat(), .framesInFlight = swapChain.GetFramesInFlight()}) {}
+
+
 // The samplers: materials' textures repeat, with anisotropic filtering. The environment is
 // clamped, so that the BRDF lookup table's edges are not blended with the opposite edges.
 // The shadow maps are read with a comparison sampler: linear filtering makes each lookup
@@ -516,15 +520,15 @@ struct SceneRenderer::DrawItem {
 //
 // The spot and point lights' shadow maps are allocated for the most lights that can cast
 // shadows, so that the number doing so can change from frame to frame.
-SceneRenderer::SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain)
-: m_Device(device), m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}}), m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16}), m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge}), m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual}), m_SkyboxPipeline(CreateSkyboxPipeline(device, swapChain.GetFormat(), swapChain.GetDepthFormat())), m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false)), m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false)), m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true)), m_SkyboxSet(device, m_SkyboxPipeline, 0) {
+SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings& settings)
+: m_Device(device), m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}}), m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16}), m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge}), m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual}), m_SkyboxPipeline(CreateSkyboxPipeline(device, settings.colorFormat, settings.depthFormat)), m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false)), m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false)), m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true)), m_SkyboxSet(device, m_SkyboxPipeline, 0) {
    // One pipeline for each combination of blending and culling a draw can need. They share
    // a layout, so descriptor sets made for one work with all of them.
    const Shader vertexShader(device, "Model", "VertexMain");
    const Shader fragmentShader(device, "Model", "FragmentMain");
    for (const bool isBlended : {false, true}) {
       for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
-         m_Pipelines.push_back(CreatePipeline(device, swapChain.GetFormat(), swapChain.GetDepthFormat(), vertexShader, fragmentShader, isBlended, culling));
+         m_Pipelines.push_back(CreatePipeline(device, settings.colorFormat, settings.depthFormat, vertexShader, fragmentShader, isBlended, culling));
       }
    }
 
@@ -540,7 +544,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain)
    }
 
    // The environment's textures are bound by SetEnvironment.
-   for (uint32_t i = 0; i < swapChain.GetFramesInFlight(); ++i) {
+   for (uint32_t i = 0; i < settings.framesInFlight; ++i) {
       const Buffer& buffer = m_FrameConstantBuffers.emplace_back(device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
       DescriptorSet& set = m_FrameSets.emplace_back(device, m_Pipelines.front(), s_FrameSetIndex);
       set.SetConstantBuffer(FrameBindingConstants, buffer);
@@ -750,8 +754,14 @@ void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarg
 
 
 void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
-   assert(m_Environment && "SetEnvironment must be called before Render");
    assert(frame.depthBuffer && "SceneRenderer needs a swap chain with a depth buffer");
+   Render(scene, view, frame.commandList, frame.backBuffer, *frame.depthBuffer, frame.inFlightIndex);
+}
+
+
+void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const uint32_t inFlightIndex) {
+   assert(m_Environment && "SetEnvironment must be called before Render");
+   assert(inFlightIndex < m_FrameSets.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
 
    // What to draw, and the box around it. With nothing to draw, a unit box around the origin
    // stands in, so the shadow setup below still has something to work with.
@@ -779,7 +789,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
    ChooseShadowLight(frameConstants);
    const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
 
-   const float aspectRatio = static_cast<float>(frame.backBuffer.GetWidth()) / static_cast<float>(frame.backBuffer.GetHeight());
+   const float aspectRatio = static_cast<float>(colorTarget.GetWidth()) / static_cast<float>(colorTarget.GetHeight());
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
    frameConstants.viewProjection = ToFloat4x4(rtm::matrix_mul(view.viewMatrix, projection));
    rtm::vector_store3(view.position, frameConstants.cameraPosition.data());
@@ -794,7 +804,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
    // Each shadow pass's constants go in its own buffer: the cascades in the first
    // s_CascadeCount, then the local lights' passes.
    const auto getShadowPassSlot = [&](const uint32_t pass) {
-      return frame.inFlightIndex * s_MaxShadowPasses + pass;
+      return inFlightIndex * s_MaxShadowPasses + pass;
    };
    const auto writeShadowPass = [&](const uint32_t pass, const Float4x4& viewProjection) {
       const ShadowPassConstants constants = {.viewProjection = viewProjection};
@@ -808,9 +818,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
    for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
       writeShadowPass(s_CascadeCount + static_cast<uint32_t>(i), ToFloat4x4(localShadows.passes[i].viewProjection));
    }
-   m_FrameConstantBuffers[frame.inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
-
-   CommandList& commandList = frame.commandList;
+   m_FrameConstantBuffers[inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
 
    // The cascades: each cascade's map is rendered into its own layer of the shadow map, in a
    // depth-only pass of its own. The cascades follow the camera, so they must be rendered
@@ -857,9 +865,9 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
    }
 
    commandList.BeginRendering({
-      .colorTarget = &frame.backBuffer,
+      .colorTarget = &colorTarget,
       .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it
-      .depthTarget = &*frame.depthBuffer,
+      .depthTarget = &depthTarget,
       .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
    });
 
@@ -874,7 +882,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
       const Pipeline& pipeline = m_Pipelines[(material.isBlended ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
-         commandList.BindDescriptorSet(s_FrameSetIndex, m_FrameSets[frame.inFlightIndex]);
+         commandList.BindDescriptorSet(s_FrameSetIndex, m_FrameSets[inFlightIndex]);
          boundPipeline = &pipeline;
          boundModel.reset();
          boundMaterial.reset();

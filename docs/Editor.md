@@ -1,0 +1,134 @@
+# The Editor (PikzelEd)
+
+PikzelEd is the engine's editor. This document describes how it is put together: how Dear ImGui is hosted and drawn, how a consistent look and feel is kept across panels, and how the 3D viewport fits into a 2D layout.
+
+```
+PikzelEd [model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
+```
+
+## Pieces
+
+| Type | File | Responsibility |
+|---|---|---|
+| `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, renderers, scene and panels; runs the frame loop. |
+| `ImGuiLayer` | `PikzelEd/ImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
+| `ImGuiRenderer`, `ImGuiImage` | `PikzelEd/ImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
+| `Theme` | `PikzelEd/UI/Theme.h` | Colors, sizes and fonts, in one place. |
+| `_lp` | `PikzelEd/UI/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
+| `Widgets`, `PropertyTable`, `EditResult` | `PikzelEd/UI/Widgets.h` | The standard property editors every panel is built from. |
+| `ScopedId`, `ScopedStyle`, ... | `PikzelEd/UI/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
+| `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection). |
+| `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |
+| `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection. |
+| `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
+| `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
+| `EditorCamera` | `PikzelEd/EditorCamera.h` | An orbit camera, independent of ImGui. |
+
+## A client of the engine
+
+The editor is a separate executable that links the engine library, as a game would. The engine has no dependency on the editor or on ImGui: the runtime still builds and runs without either. The editor uses only the engine's public interfaces, with one exception: `Window::GetGlfwWindow()`, which ImGui's GLFW platform backend needs. That accessor is marked "platform internal", like the renderer's NRI accessors.
+
+Three small additions to the engine came with the editor, each useful beyond it:
+
+- `SceneRenderer` can render into any color and depth target, not just the swap chain's back buffer, and can be created for formats rather than for a swap chain (`SceneRendererSettings`).
+- `TextureState::ColorAttachment`, for textures that are rendered into and later sampled.
+- `Texture::Upload`, to replace a texture's contents (used for ImGui's font atlas).
+
+## Immediate mode, and why there is no retained layer
+
+Dear ImGui is an immediate-mode UI: there is no tree of widget objects. Each frame, code calls `ImGui::DragFloat("Intensity", &light.Intensity)`, and that call both draws the control and reports whether it changed. The UI is a function of the program's state, re-run every frame, so it can never be out of step with that state.
+
+A retained-mode layer on top of ImGui (widget objects that persist, are laid out, and synchronise with data) was considered and rejected. It would give the UI two sources of truth, its own widget tree and ImGui's internal state, and the synchronisation between them is a source of bugs that immediate mode exists to avoid. The things a retained layer is usually wanted for have more direct solutions:
+
+| Want | Answer here |
+|---|---|
+| A consistent look | One theme for all colors and sizes; standard widget functions. |
+| Generic property editing | Component metadata (reflection) driving the standard widgets, later. |
+| Undo and redo | Commands on the data, fed by `EditResult` (below), not by widgets. |
+| Saved layouts | ImGui docking, saved to `PikzelEd.ini` next to the executable. |
+
+If the editor ever needs what retained-mode toolkits are good at (complex data binding, animated transitions, styling cascades), the right move is a different UI library, not one built on top of ImGui.
+
+## Look and feel
+
+Consistency comes from conventions captured in code, not from abstraction:
+
+**Theme.** `Theme::ApplyStyle()` fills ImGui's global style, so ImGui's own widgets match. What the style has no slot for (axis colors, muted text, warnings) is named in `Theme`, and editor code uses those names, never literal colors. Colors are written in sRGB, as in any color picker.
+
+Sizes are written in logical pixels with the `_lp` literal, in the theme and in panels alike. See "Display scaling" below.
+
+**Fonts.** Interface text is Noto Sans, a proportional font designed for screen text. Its digits are all the same width, so a number being dragged in the properties panel does not shift sideways as its digits change. Console messages are Cascadia Mono, a monospaced font (`Theme::GetMonoFont()`, drawn with a `ScopedFont`). Both are under the SIL Open Font License and are kept in the repository, in `src/PikzelEd/Resources/Fonts` with their licences and where they came from. They are not downloaded at build time because neither project publishes a font on its own: Cascadia's release is a 150 MB archive of every weight and format. The build copies them to a `Fonts` folder next to the executable.
+
+**Widgets.** Panels build property editors from `Widgets::*` rather than raw ImGui calls. Each property is a row of a `PropertyTable`: a muted label on the left, the value filling the right. `Widgets::Vec3` draws X, Y and Z in the axis colors, and clicking an axis label resets it. `Widgets::Angle` stores radians and shows degrees. `Widgets::LinearColor` edits linear colors (such as a light's) in sRGB, so the swatch looks right. Raw ImGui is still fine for layout and one-off controls, such as the viewport's overlay.
+
+**EditResult.** Every widget returns an `EditResult`. It converts to `bool` for "did the value change", and also says when an edit started and finished. A drag changes the value every frame, but an undo system wants one step for the whole drag; `isStarted` and `isFinished` give it the boundaries.
+
+**Scoped guards.** `ScopedId`, `ScopedStyle`, `ScopedColor` and `ScopedDisabled` push in their constructor and pop in their destructor. A forgotten pop is one of the most common ImGui mistakes, and with these it cannot happen.
+
+## Display scaling
+
+High-DPI displays are usually run at a scale setting (150% on a 4K monitor, say) so that text and controls are a comfortable physical size. The window reports that setting as its content scale (`Window::GetContentScale`: 1.5 at 150%), and the editor follows it in these places:
+
+- **The window.** `WindowSettings::isScaledToMonitor` (on by default) multiplies the requested size by the content scale, so a 1440x810 window is 2160x1215 pixels at 150%. PikzelEd opens maximized, and uses that size when restored. GLFW also resizes the window when it moves to a monitor with a different scale.
+- **Sizes.** ImGui works in physical pixels, so every size the editor gives it is written in *logical* pixels (the size at 100%) with the `_lp` literal, which multiplies by the content scale: `ImGui::SetNextItemWidth(60_lp)` is 90 pixels at 150%. Results are rounded to whole pixels, so frame edges stay crisp. Sizes that come from ImGui (`GetFrameHeight()`, `GetContentRegionAvail()`, the style) are already physical and are used as they are.
+- **The style.** `Theme::ApplyStyle` builds the style from scratch with every size in `_lp`, including those left at ImGui's defaults, which are for 100%. `ImGuiLayer::BeginFrame` checks the content scale every frame and rebuilds the style when it changes. ImGui's `ImGuiStyle::ScaleAllSizes` is not used: it multiplies whatever the sizes currently are and truncates the results, which is harder to reason about than writing each size once, in the units it was designed in.
+- **Text.** Font sizes are the one exception to `_lp`: they are given at 100%, and ImGui scales them by `style.FontScaleDpi`. Glyphs are rasterised on demand at the final size, so text is sharp rather than enlarged, and nothing needs rebuilding when the scale changes. `_lp` reads its scale from `FontScaleDpi` too, so text and sizes always agree.
+- **Pixels.** On Windows, GLFW makes the process per-monitor DPI aware, and ImGui's coordinates are physical pixels. On macOS they are scaled units, and `DisplayFramebufferScale` converts them to pixels: the renderer uses it for clip rectangles, and the viewport for its texture size, so the scene is always rendered at one texel per pixel.
+- **The saved layout.** ImGui records window and dock node positions and sizes in physical pixels. `ImGuiLayer` reads and writes `PikzelEd.ini` itself (ImGui's `io.IniFilename` is null), dividing those values by the content scale when saving and multiplying when loading, so the file is in logical pixels and a layout saved at 150% comes back in the same proportions at 100%. Table column widths need nothing: ImGui saves the font size they were measured at and rescales them itself.
+
+When the scale changes while the editor runs, the style follows at once, but ImGui does not resize panels that already exist. The layout keeps its pixel sizes, and is saved using the scale it was loaded at, so it is restored in proportion on the next start.
+
+## Drawing ImGui with the engine's renderer
+
+ImGui draws nothing itself. Each frame it produces `ImDrawData`: vertex and index lists, and commands that each draw a range of triangles with a texture and a clip rectangle. A *renderer backend* turns that into GPU work.
+
+ImGui ships backends for each graphics API, and NRI has one too. `ImGuiRenderer` is written instead against the engine's own `Pipeline`, `Buffer`, `Texture`, `DescriptorSet` and `CommandList`. That keeps NRI out of the editor entirely, makes the editor one more client of the renderer's public interface, and is short enough to read in one sitting. It shows how a 2D UI maps onto a GPU:
+
+- One pipeline: alpha blending, no culling, no depth test, a vertex layout matching `ImDrawVert`.
+- Push constants map ImGui's pixel coordinates to clip space.
+- Vertex and index buffers are host-writable and exist once per frame in flight, growing when a frame needs more.
+- Each draw command sets a scissor rectangle and, if its texture differs from the last, binds that texture's descriptor set.
+
+**Textures.** Since version 1.92, ImGui rasterises font glyphs on demand, at whatever sizes are used, so the font atlas grows while the program runs. The backend handles ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`): create, update, destroy. Updates are rare, so they drain the GPU and upload the whole atlas again (`Texture::Upload`) rather than copying just the changed rectangles into a texture that frames in flight are reading. Destroyed textures' descriptor sets are kept for reuse, because sets are never returned to the device's pool.
+
+An `ImTextureID` is the address of the `DescriptorSet` that binds the texture. `ImGuiImage` wraps such a set for any engine texture, which is how the viewport's image is drawn.
+
+**sRGB.** The back buffer is sRGB, so the GPU encodes the shader's output as if it were linear. ImGui's colors are sRGB values, so the vertex shader decodes them to linear first. Blending then happens on linear values, unlike ImGui's own backends, so anti-aliased text looks slightly heavier. See `ImGui.slang`.
+
+## The viewport
+
+The scene is rendered off screen into a texture the size of the viewport panel, and the panel draws that texture as an ImGui image. Each frame has two steps, because ImGui decides layout while the UI is built, but GPU work is recorded only once a frame begins:
+
+1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, handles camera input, and places the image.
+2. In the frame, `ViewportPanel::Render` renders the scene into the texture.
+
+```
+BeginFrame (ImGui)  ->  build UI  ->  UpdateWorldTransforms  ->  SwapChain::BeginFrame
+   ->  ViewportPanel::Render: color texture ShaderResource -> ColorAttachment, render scene, -> ShaderResource
+   ->  ImGuiLayer::Render: draw the UI (sampling the viewport texture) into the back buffer
+   ->  SwapChain::EndFrame
+```
+
+One color texture serves every frame in flight. The barriers order this frame's rendering after the previous frame's sampling, as they do for shadow maps. Resizing the panel waits for the GPU to go idle before replacing the textures. That stalls the CPU while dragging a splitter, but avoids a queue of resources waiting to be destroyed, which the editor does not need yet.
+
+Camera input comes from an invisible button covering the panel. Once a drag starts there, the button stays active even if the cursor leaves the panel, so the camera keeps turning. `EditorCamera` takes plain deltas (`CameraInput`), not ImGui state, so it can be used and tested without the UI.
+
+## Panels and shared state
+
+A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene and the current selection: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
+
+The default layout (hierarchy above properties on the left, console along the bottom, viewport filling the rest) is built with ImGui's dock builder when there is no saved layout. The hierarchy, properties and viewport start with their tab bars hidden; the triangle in a panel's corner shows it again. View > Reset Layout gets it back, as does deleting `PikzelEd.ini`.
+
+**The console.** `ConsolePanel` shows what is logged to the app logger (`PKZL_LOG_INFO` and the rest), colored by level, with informational messages in terminal green. It adds an spdlog *sink*, a destination for log messages, to the app logger alongside the one that writes to standard output, and removes it when the panel is destroyed. The sink keeps the most recent 10,000 messages. Messages can be logged from any thread, so the sink guards them with the mutex spdlog's `base_sink` already locks while a message is added, and the panel takes the same lock while drawing. Only the visible messages are drawn (`ImGuiListClipper`), however many there are. The view follows new messages while scrolled to the bottom. The engine's own core logger is not shown: the panel is for the application's messages.
+
+**Iteration and structural changes.** The hierarchy collects root entities before drawing them, so nothing a click does can change the scene's storage during iteration (see [Scene.md](Scene.md)). The same rule will apply when panels can create and destroy entities: they will record commands, applied after the UI is built, rather than changing the scene from inside a loop over it.
+
+**Rotations.** The properties panel edits rotations as Euler angles (X, then Y, then Z, about the world axes), but the scene stores quaternions. Several sets of angles describe the same rotation, so converting edited angles to a quaternion and straight back can give a different set, and the fields would jump while being dragged. The properties panel keeps the angles it last showed, and only works them out afresh when the rotation was changed by something else.
+
+## Not yet
+
+- **Undo and redo**: commands applied to the scene, one per `EditResult` edit. The properties panel edits the scene directly for now.
+- **Component reflection**: metadata that drives a generic properties panel, scene serialization, and scripting.
+- **Scene files**: saving and opening scenes, instead of importing a model from the command line.
+- **Picking and gizmos**: selecting in the viewport, and moving things with ImGuizmo.
+- **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

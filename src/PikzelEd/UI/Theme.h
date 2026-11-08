@@ -1,0 +1,97 @@
+#pragma once
+
+#include <imgui.h>
+
+#include <cstdint>
+
+// The editor's look: colors, sizes and fonts, defined in one place.
+//
+// Every panel draws with Dear ImGui, which reads its colors and spacing from a global
+// ImGuiStyle. ApplyStyle() fills that style, so ImGui's own widgets already match.
+// What ImGuiStyle has no slot for (the colors of the X/Y/Z axes, warning text, and so on) is
+// named here instead. Editor code uses these names, never literal colors, so the whole editor
+// can be restyled from this file, and the same thing always looks the same wherever it
+// appears.
+//
+// Colors are sRGB, as written in any color picker. The ImGui renderer converts them to linear
+// for the sRGB back buffer (see ImGui.slang).
+//
+// Sizes are written in logical pixels, with the _lp literal (see LogicalPixels.h), so they
+// follow the display's scale setting.
+namespace Pikzel::Theme {
+
+constexpr ImVec4 FromRgb(const uint32_t rgb, const float alpha = 1.0f) {
+   return {
+      static_cast<float>((rgb >> 16) & 0xFF) / 255.0f,
+      static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+      static_cast<float>(rgb & 0xFF) / 255.0f,
+      alpha,
+   };
+}
+
+constexpr ImVec4 WithAlpha(ImVec4 color, const float alpha) {
+   color.w = alpha;
+   return color;
+}
+
+// The palette. Backgrounds go from darkest (behind everything) to lightest (controls).
+inline constexpr ImVec4 Background0 = FromRgb(0x18191C);
+inline constexpr ImVec4 Background1 = FromRgb(0x202124);
+inline constexpr ImVec4 Background2 = FromRgb(0x2A2B2F);
+inline constexpr ImVec4 Background3 = FromRgb(0x35363B);
+inline constexpr ImVec4 Background4 = FromRgb(0x414248);
+inline constexpr ImVec4 Border = FromRgb(0x0F1012);
+
+inline constexpr ImVec4 Text = FromRgb(0xDCDDE0);
+inline constexpr ImVec4 TextMuted = FromRgb(0x8B8D93);
+inline constexpr ImVec4 TextDisabled = FromRgb(0x5E6066);
+
+// The accent marks what is selected, active or focused.
+inline constexpr ImVec4 Accent = FromRgb(0x3C82DC);
+inline constexpr ImVec4 AccentHovered = FromRgb(0x5096EB);
+inline constexpr ImVec4 AccentActive = FromRgb(0x2D6EC3);
+
+// The usual axis colors: X red, Y green, Z blue. Used wherever a value is broken down by axis.
+// Like the accent, each has a brighter hovered and a darker active (pressed) variant.
+inline constexpr ImVec4 AxisX = FromRgb(0xC8413C);
+inline constexpr ImVec4 AxisXHovered = FromRgb(0xE05A55);
+inline constexpr ImVec4 AxisXActive = FromRgb(0xA83430);
+inline constexpr ImVec4 AxisY = FromRgb(0x5AA03C);
+inline constexpr ImVec4 AxisYHovered = FromRgb(0x72BA52);
+inline constexpr ImVec4 AxisYActive = FromRgb(0x488530);
+inline constexpr ImVec4 AxisZ = FromRgb(0x3C6EC8);
+inline constexpr ImVec4 AxisZHovered = FromRgb(0x5588E0);
+inline constexpr ImVec4 AxisZActive = FromRgb(0x305AA8);
+
+// Log messages in the console: informational ones in a terminal green, so the console reads
+// like a terminal. Warnings and errors use Warning and Error, and debug messages TextMuted.
+inline constexpr ImVec4 ConsoleText = FromRgb(0x5FD068);
+
+inline constexpr ImVec4 Warning = FromRgb(0xE6B43C);
+inline constexpr ImVec4 Error = FromRgb(0xE65046);
+
+// The base font size in pixels, at 100% display scale. Not written with _lp: ImGui scales
+// font sizes itself, by style.FontScaleDpi.
+inline constexpr float FontSize = 15.0f;
+
+// Headings, such as the selected entity's name at the top of the properties panel.
+inline constexpr float HeadingFontSize = 18.0f;
+
+// Adds the editor's fonts to ImGui's font atlas: Noto Sans, the default for all text, and
+// Cascadia Mono, a monospaced font for the console. Call once, before the first frame.
+void LoadFonts();
+
+// The monospaced font, for text that reads better with every character the same width, such
+// as log messages. Draw with it inside a ScopedFont. Valid after LoadFonts(), for as long as
+// the ImGui context exists.
+ImFont* GetMonoFont();
+
+// Sets ImGui's style (colors, sizes, font size) for a display whose content scale is
+// contentScale (see Window::GetContentScale). Call before the first frame, and again
+// between frames whenever the content scale changes.
+//
+// The style is rebuilt from scratch each time, with every size written in logical pixels, so
+// nothing depends on the scale it had before.
+void ApplyStyle(float contentScale);
+
+}

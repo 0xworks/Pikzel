@@ -102,6 +102,10 @@ enum class TextureState : uint8_t {
    ShaderResource,
    // Written (or read and written) by compute shaders, through a storage view.
    Storage,
+   // Used as the color target of a rendering pass. A texture rendered into and then
+   // sampled, such as an editor viewport's image, moves between this state and
+   // ShaderResource.
+   ColorAttachment,
    // Used as the depth target of a rendering pass: depth tested and written.
    //
    // A texture rendered into as a depth target and later sampled, such as a shadow map,
