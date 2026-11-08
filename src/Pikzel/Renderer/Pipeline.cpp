@@ -165,7 +165,10 @@ nri::PipelineLayout* CreatePipelineLayout(const GraphicsDevice& device, const st
 
 
 Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& settings)
-: m_Device(&device), m_DescriptorSetLayouts(settings.descriptorSets), m_VertexStride(settings.vertexStride), m_PushConstantsSize(settings.pushConstantsSize) {
+: m_Device(&device)
+, m_DescriptorSetLayouts(settings.descriptorSets)
+, m_VertexStride(settings.vertexStride)
+, m_PushConstantsSize(settings.pushConstantsSize) {
    ValidateSettings(device, settings);
 
    const auto& nri = device.GetNri();
@@ -249,7 +252,10 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
 
 
 Pipeline::Pipeline(GraphicsDevice& device, const ComputePipelineSettings& settings)
-: m_Device(&device), m_DescriptorSetLayouts(settings.descriptorSets), m_PushConstantsSize(settings.pushConstantsSize), m_IsCompute(true) {
+: m_Device(&device)
+, m_DescriptorSetLayouts(settings.descriptorSets)
+, m_PushConstantsSize(settings.pushConstantsSize)
+, m_IsCompute(true) {
    assert(settings.computeShader && "ComputePipelineSettings::computeShader must be set");
    ValidateLayout(device, settings.descriptorSets, settings.pushConstantsSize);
 
@@ -275,7 +281,13 @@ Pipeline::~Pipeline() {
 
 
 Pipeline::Pipeline(Pipeline&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_PipelineLayout(std::exchange(other.m_PipelineLayout, nullptr)), m_Pipeline(std::exchange(other.m_Pipeline, nullptr)), m_DescriptorSetLayouts(std::exchange(other.m_DescriptorSetLayouts, {})), m_VertexStride(std::exchange(other.m_VertexStride, 0)), m_PushConstantsSize(std::exchange(other.m_PushConstantsSize, 0)), m_IsCompute(std::exchange(other.m_IsCompute, false)) {}
+: m_Device(std::exchange(other.m_Device, nullptr))
+, m_PipelineLayout(std::exchange(other.m_PipelineLayout, nullptr))
+, m_Pipeline(std::exchange(other.m_Pipeline, nullptr))
+, m_DescriptorSetLayouts(std::exchange(other.m_DescriptorSetLayouts, {}))
+, m_VertexStride(std::exchange(other.m_VertexStride, 0))
+, m_PushConstantsSize(std::exchange(other.m_PushConstantsSize, 0))
+, m_IsCompute(std::exchange(other.m_IsCompute, false)) {}
 
 
 Pipeline& Pipeline::operator=(Pipeline&& other) noexcept {

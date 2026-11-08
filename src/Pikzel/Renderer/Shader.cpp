@@ -22,7 +22,8 @@ std::string_view GetBytecodeExtension(const GraphicsApi api) {
 
 
 Shader::Shader(const GraphicsDevice& device, const std::string_view name, const std::string_view entryPoint)
-: m_EntryPoint(entryPoint), m_Path(Filesystem::GetExecutableDirectory() / "Shaders" / std::format("{}.{}.{}", name, entryPoint, GetBytecodeExtension(device.GetApi()))) {
+: m_EntryPoint(entryPoint)
+, m_Path(Filesystem::GetExecutableDirectory() / "Shaders" / std::format("{}.{}.{}", name, entryPoint, GetBytecodeExtension(device.GetApi()))) {
    m_Bytecode = Filesystem::ReadBinaryFile(m_Path);
 }
 

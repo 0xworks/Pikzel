@@ -14,7 +14,9 @@ std::string GetEntityLabel(const Scene& scene, const Entity entity) {
 
 
 Panel::Panel(std::string name, const ImGuiWindowFlags windowFlags, const bool isPadded)
-: m_Name(std::move(name)), m_WindowFlags(windowFlags), m_IsPadded(isPadded) {}
+: m_Name(std::move(name))
+, m_WindowFlags(windowFlags)
+, m_IsPadded(isPadded) {}
 
 
 void Panel::Draw(EditorContext& context) {

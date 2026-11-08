@@ -142,7 +142,9 @@ Options ParseOptions(const std::span<char*> arguments) {
 class OrbitCamera {
 public:
    OrbitCamera(const rtm::vector4f& target, const float distance)
-   : m_Target(target), m_Distance(distance), m_MinDistance(distance * 1e-4f) {}
+   : m_Target(target)
+   , m_Distance(distance)
+   , m_MinDistance(distance * 1e-4f) {}
 
    void Update(pk::Window& window) {
       const pk::CursorPosition cursor = window.GetCursorPosition();

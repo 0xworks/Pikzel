@@ -43,7 +43,8 @@ uint32_t GetFullMipCount(const uint32_t width, const uint32_t height) {
 
 
 Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
-: m_Device(&device), m_Settings(settings) {
+: m_Device(&device)
+, m_Settings(settings) {
    if (settings.width == 0 || settings.height == 0) {
       throw std::invalid_argument("TextureSettings::width and height must be non-zero");
    }
@@ -190,7 +191,14 @@ Texture::~Texture() {
 
 
 Texture::Texture(Texture&& other) noexcept
-: m_Device(std::exchange(other.m_Device, nullptr)), m_Texture(std::exchange(other.m_Texture, nullptr)), m_ShaderResourceView(std::exchange(other.m_ShaderResourceView, nullptr)), m_AttachmentViews(std::exchange(other.m_AttachmentViews, {})), m_MipShaderResourceViews(std::exchange(other.m_MipShaderResourceViews, {})), m_StorageViews(std::exchange(other.m_StorageViews, {})), m_Memory(std::exchange(other.m_Memory, {})), m_Settings(std::exchange(other.m_Settings, {})) {}
+: m_Device(std::exchange(other.m_Device, nullptr))
+, m_Texture(std::exchange(other.m_Texture, nullptr))
+, m_ShaderResourceView(std::exchange(other.m_ShaderResourceView, nullptr))
+, m_AttachmentViews(std::exchange(other.m_AttachmentViews, {}))
+, m_MipShaderResourceViews(std::exchange(other.m_MipShaderResourceViews, {}))
+, m_StorageViews(std::exchange(other.m_StorageViews, {}))
+, m_Memory(std::exchange(other.m_Memory, {}))
+, m_Settings(std::exchange(other.m_Settings, {})) {}
 
 
 Texture& Texture::operator=(Texture&& other) noexcept {

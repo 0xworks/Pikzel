@@ -66,7 +66,15 @@ Texture CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, cons
 
 
 ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const uint32_t framesInFlight)
-: Panel("Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false), m_Device(device), m_SceneRenderer(sceneRenderer), m_ColorTexture(CreateColorTexture(device, s_InitialSize, s_InitialSize)), m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize)), m_EntityIdTexture(CreateEntityIdTexture(device, s_InitialSize, s_InitialSize)), m_Image(imGuiRenderer, m_ColorTexture), m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize), m_IsPickPending(framesInFlight, false) {
+: Panel("Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false)
+, m_Device(device)
+, m_SceneRenderer(sceneRenderer)
+, m_ColorTexture(CreateColorTexture(device, s_InitialSize, s_InitialSize))
+, m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize))
+, m_EntityIdTexture(CreateEntityIdTexture(device, s_InitialSize, s_InitialSize))
+, m_Image(imGuiRenderer, m_ColorTexture)
+, m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize)
+, m_IsPickPending(framesInFlight, false) {
    // One 4-byte id, in a row padded to the alignment copies need.
    const uint32_t alignment = device.GetTextureCopyRowAlignment();
    m_PickRowPitch = (static_cast<uint32_t>(sizeof(uint32_t)) + alignment - 1) / alignment * alignment;

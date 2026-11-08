@@ -108,7 +108,10 @@ Environment::Environment(GraphicsDevice& device, const std::array<float, 3>& sky
 
 
 Environment::Environment(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
-: m_EnvironmentCube(CreateCube(device, s_EnvironmentSize, GetFullMipCount(s_EnvironmentSize, s_EnvironmentSize))), m_SpecularCube(CreateCube(device, s_SpecularSize, s_SpecularMipCount)), m_IrradianceCube(CreateCube(device, s_IrradianceSize, 1)), m_BrdfLookupTable(device, {.width = s_BrdfLookupTableSize, .height = s_BrdfLookupTableSize, .format = s_Format, .usage = TextureUsage::ShaderResource | TextureUsage::Storage}) {
+: m_EnvironmentCube(CreateCube(device, s_EnvironmentSize, GetFullMipCount(s_EnvironmentSize, s_EnvironmentSize)))
+, m_SpecularCube(CreateCube(device, s_SpecularSize, s_SpecularMipCount))
+, m_IrradianceCube(CreateCube(device, s_IrradianceSize, 1))
+, m_BrdfLookupTable(device, {.width = s_BrdfLookupTableSize, .height = s_BrdfLookupTableSize, .format = s_Format, .usage = TextureUsage::ShaderResource | TextureUsage::Storage}) {
    // The panorama is only needed while the environment cube is made from it. 32-bit floats
    // keep the full range of the file. Linear filtering of them is supported by every
    // desktop GPU, though not guaranteed on mobile ones.

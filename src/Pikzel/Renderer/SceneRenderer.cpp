@@ -548,7 +548,16 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain)
 // The spot and point lights' shadow maps are allocated for the most lights that can cast
 // shadows, so that the number doing so can change from frame to frame.
 SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings& settings)
-: m_Device(device), m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}}), m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16}), m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge}), m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual}), m_SkyboxPipeline(CreateSkyboxPipeline(device, settings.colorFormat, settings.depthFormat)), m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false)), m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false)), m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true)), m_SkyboxSet(device, m_SkyboxPipeline, 0) {
+: m_Device(device)
+, m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}})
+, m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16})
+, m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
+, m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
+, m_SkyboxPipeline(CreateSkyboxPipeline(device, settings.colorFormat, settings.depthFormat))
+, m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
+, m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
+, m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
+, m_SkyboxSet(device, m_SkyboxPipeline, 0) {
    // One pipeline for each combination of blending and culling a draw can need. They share
    // a layout, so descriptor sets made for one work with all of them.
    const Shader vertexShader(device, "Model", "VertexMain");

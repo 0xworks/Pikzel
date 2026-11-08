@@ -26,7 +26,11 @@ const rtm::vector4f s_WorldUp = rtm::vector_set(0.0f, 1.0f, 0.0f);
 
 
 EditorCamera::EditorCamera(const rtm::vector4f& target, const float distance)
-: m_Target(target), m_Distance(distance), m_MinDistance(distance * s_MinDistanceFraction), m_FlySpeed(distance * s_FlySpeedFraction), m_DefaultFlySpeed(m_FlySpeed) {}
+: m_Target(target)
+, m_Distance(distance)
+, m_MinDistance(distance * s_MinDistanceFraction)
+, m_FlySpeed(distance * s_FlySpeedFraction)
+, m_DefaultFlySpeed(m_FlySpeed) {}
 
 
 void EditorCamera::Update(const CameraInput& input) {

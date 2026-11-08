@@ -105,7 +105,8 @@ bool IsGraphicsApiAvailable(const GraphicsApi api) {
 
 
 GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
-: m_Nri(std::make_unique<NriInterface>()), m_Api(settings.api) {
+: m_Nri(std::make_unique<NriInterface>())
+, m_Api(settings.api) {
    // NRI would also fail for a backend it was built without, but with a less helpful message.
    if (!IsGraphicsApiAvailable(settings.api)) {
       throw std::runtime_error(std::format("{} support was not compiled into the engine (configure with PKZL_ENABLE_D3D12=ON)", ToString(settings.api)));
