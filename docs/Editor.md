@@ -17,7 +17,8 @@ PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>]
 | `_lp` | `PikzelEd/UI/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
 | `Widgets`, `PropertyTable`, `EditResult` | `PikzelEd/UI/Widgets.h` | The standard property editors every panel is built from. |
 | `ScopedId`, `ScopedStyle`, ... | `PikzelEd/UI/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
-| `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection). |
+| `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history). |
+| `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |
 | `SelectionOutline` | `PikzelEd/SelectionOutline.h` | Draws an outline around the selection in the viewport. |
 | `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection. |
@@ -46,7 +47,7 @@ A retained-mode layer on top of ImGui (widget objects that persist, are laid out
 |---|---|
 | A consistent look | One theme for all colors and sizes; standard widget functions. |
 | Generic property editing | Component reflection driving the standard widgets (below). |
-| Undo and redo | Commands on the data, fed by `EditResult` (below), not by widgets. |
+| Undo and redo | Snapshots of the data before and after each edit (below), not widget state. |
 | Saved layouts | ImGui docking, saved to `PikzelEd.ini` next to the executable. |
 
 If the editor ever needs what retained-mode toolkits are good at (complex data binding, animated transitions, styling cascades), the right move is a different UI library, not one built on top of ImGui.
@@ -63,7 +64,7 @@ Sizes are written in logical pixels with the `_lp` literal, in the theme and in 
 
 **Widgets.** Panels build property editors from `Widgets::*` rather than raw ImGui calls. Each property is a row of a `PropertyTable`: a muted label on the left, the value filling the right. `Widgets::Vec3` draws X, Y and Z in the axis colors, and clicking an axis label resets it. `Widgets::Angle` stores radians and shows degrees. `Widgets::LinearColor` edits linear colors (such as a light's) in sRGB, so the swatch looks right. Raw ImGui is still fine for layout and one-off controls, such as the viewport's overlay.
 
-**EditResult.** Every widget returns an `EditResult`. It converts to `bool` for "did the value change", and also says when an edit started and finished. A drag changes the value every frame, but an undo system wants one step for the whole drag; `isStarted` and `isFinished` give it the boundaries.
+**EditResult.** Every widget returns an `EditResult`. It converts to `bool` for "did the value change", and also says when an edit started and finished. A drag changes the value every frame, and `isStarted` and `isFinished` mark where it begins and ends. (Undo finds the ends of an edit another way; see [Undo and redo](#undo-and-redo).)
 
 **Scoped guards.** `ScopedId`, `ScopedStyle`, `ScopedColor` and `ScopedDisabled` push in their constructor and pop in their destructor. A forgotten pop is one of the most common ImGui mistakes, and with these it cannot happen.
 
@@ -148,7 +149,7 @@ The third step matters because a matrix does not hold a `Transform` exactly. Spl
 
 **Sharing the mouse with the camera.** The viewport's camera listens to an invisible button covering the panel, and ImGuizmo only starts a drag when no ImGui item is hovered: it draws into the window but is not an ImGui item, so it cannot take part in ImGui's usual arbitration of the mouse. So while the mouse is over a handle the button is left out of that frame, and a click there reaches the gizmo alone. ImGuizmo reports hovering a frame late, so a handle takes over the mouse a frame after the cursor reaches it, which is too short to notice. While the camera is being dragged, the gizmo is drawn but ignores the mouse.
 
-Edits made with the gizmo change the scene directly, like those made in the properties panel, until there is undo.
+A drag of the gizmo changes the `Transform` every frame, and is recorded for undo as one step when it ends (see [Undo and redo](#undo-and-redo)).
 
 ## Picking
 
@@ -187,7 +188,7 @@ The width is 2 logical pixels, scaled by the display scale like the rest of the 
 
 ## Panels and shared state
 
-A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection and the component registry: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
+A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection, the component registry and the undo history: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
 
 **Revealing the selection.** The selection can change without the hierarchy's involvement, by picking in the viewport or importing a model. The hierarchy then opens the selected entity's ancestors and, if the entity is out of view, scrolls to centre it. It notices by comparing the selection with the one it saw last frame, rather than being told: panels share state, not messages, and a selection made while the hierarchy was closed is still revealed when it reopens. Selections made by clicking in the hierarchy are already in view, and are left alone so the tree does not move under the mouse.
 
@@ -200,6 +201,24 @@ The default layout (hierarchy above properties on the left, console along the bo
 **The properties panel** lists components from the `ComponentRegistry` in the `EditorContext`, so it shows every registered component, including ones the editor knows nothing about (see [ComponentReflection.md](ComponentReflection.md)). Each is drawn from its field descriptions by default, one widget per field chosen by its `FieldType` and hint, disabled when the field is not editable. Components whose editing needs more than their fields get a hand-written section instead: `Light` shows only the fields its type of light uses, with units that follow the type, and `Transform` resets scale to 1. Right-clicking a section's header removes the component (except core components, which every entity has), and Add Component lists the registered components the entity does not have.
 
 **Rotations.** The properties panel edits rotations as Euler angles (X, then Y, then Z, about the world axes), but the scene stores quaternions. Several sets of angles describe the same rotation, so converting edited angles to a quaternion and straight back can give a different set, and the fields would jump while being dragged. The properties panel keeps the angles it last showed, and only works them out afresh when the rotation was changed by something else. Generated sections edit every `Quaternion` field the same way.
+
+## Undo and redo
+
+Edit > Undo and Redo, or Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z), step back and forth through edits made in the properties panel, with the gizmo, and by importing models. The menu names the step ("Undo Move Lamp"), and undoing or redoing selects the entity it changed. The history holds the last 256 steps, and is cleared when another scene is created or opened.
+
+**Snapshots rather than commands.** The usual design is the command pattern: a class per kind of edit (set a field, add a component, import a model), each knowing how to apply and reverse itself. `UndoHistory` instead records, for each step, the state of every entity it changed before and after, as `EntitySnapshot`s (see [Scene.md](Scene.md#entity-snapshots)): copies of the entity's registered components, its `Id` and its parent's `Id`. Undo restores the "before" snapshots, redo the "after" ones; a missing "before" means the step created the entity, and a missing "after" that it destroyed it. The reasons:
+
+- **One mechanism for every edit.** Field edits, renames, added and removed components, gizmo drags and imports all become the same thing, and a new kind of edit (deleting or reparenting entities, say) needs no new command class and no hand-written inverse to get wrong.
+- **It fits immediate mode.** ImGui widgets and ImGuizmo write straight into the values they are given, so edits happen before any code could wrap them in a command. Capturing state around them needs no change to the widgets.
+- **It works for any registered component**, including a game's own, through the registry's `copy` and `assign` functions (see [ComponentReflection.md](ComponentReflection.md)).
+
+The cost is memory: a step holds whole copies of the entities it changed, rather than one field's old and new values. Components are small and hand edits touch one entity, so this is little; an import's step holds a copy of every entity in the model, but not its meshes, which stay uploaded.
+
+Steps name entities by `Id`, not `Entity` handle. Undoing an import destroys its entities and redoing recreates them, and the recreated entities may land in different storage slots, which would invalidate any handle a later step held. Their `Id`s are the same, so the steps after stay valid.
+
+**Recording in-place edits.** By the time a widget reports a change, the old value is gone. `EntityEditRecorder` therefore captures the selected entity's state before the panel draws, every frame, for as long as no edit is under way; for one entity that is a copy of a few components, which costs nothing measurable. When an edit finishes, the state captured before it and the state now become one step. An edit is under way while any widget is held (a drag, a text field being typed in), or, for the gizmo, while ImGuizmo reports a drag, so a drag lasting a hundred frames is one step. Single-click edits, such as checkboxes and menu items, finish in the frame they happen. This asks whether any item is active rather than using each widget's `isStarted` and `isFinished`, because clicking a field without changing it starts an edit that never reports finishing, and because the panel's own actions (Add Component, Remove Component) are not widgets with an `EditResult`.
+
+Undo and redo are ignored in the middle of an edit, which has not been recorded yet: undoing underneath it would restore an earlier state that the edit, once recorded, would then overwrite. While a text field has focus, Ctrl+Z goes to the field's own undo, since the editor's shortcuts use ImGui's global route, which only gets keys that no focused item claims.
 
 ## Scene files
 
@@ -217,8 +236,8 @@ The environment (sky or panorama) and the viewport's exposure belong to the rend
 
 ## Not yet
 
-- **Undo and redo**: commands applied to the scene, one per `EditResult` edit. The properties panel edits the scene directly for now.
-- **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. That needs edits to go through commands, like undo.
+- **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. Every edit now goes through the undo history, so the scene is unchanged exactly when the history is back at the step it was saved at.
+- **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.
 - **An asset browser** panel, for finding and dragging in models and scenes from the project, alongside the native dialogs.
 - **Picking lights and other entities without meshes**, which the id pass cannot see. Icons drawn in the viewport, and drawn into the id pass too, would give them something to click.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

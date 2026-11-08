@@ -115,18 +115,30 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
    Scene& scene = context.scene;
    const Entity entity = context.selection;
    if (entity.IsNull() || !scene.IsValid(entity)) {
+      // Finishes recording an edit to an entity that was just deselected.
+      m_EditRecorder.End(context, false, false, {});
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextUnformatted("Nothing selected");
       return;
    }
 
+   // Every edit below is made in place, and recorded for undo by m_EditRecorder, under the
+   // description of whatever changed first.
+   m_EditRecorder.Begin(scene, context.components, entity);
+   bool isChanged = false;
+   std::string editDescription = std::format("Edit {}", GetEntityLabel(scene, entity));
+
    // Identity first: who this entity is. The name is the panel's heading, rather than a
    // section of its own. Name is an optional component, so an entity without one gets one
    // when the user first types a name.
    if (Name* name = scene.TryGet<Name>(entity)) {
-      Widgets::EditableHeading("Name", name->Value, UnnamedEntityLabel);
+      isChanged |= static_cast<bool>(Widgets::EditableHeading("Name", name->Value, UnnamedEntityLabel));
    } else if (std::string newName; Widgets::EditableHeading("Name", newName, UnnamedEntityLabel)) {
       scene.Add<Name>(entity, Name{std::move(newName)});
+      isChanged = true;
+   }
+   if (isChanged) {
+      editDescription = "Rename Entity";
    }
    ImGui::Spacing();
 
@@ -153,15 +165,23 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
          ImGui::EndPopup();
       }
       if (isOpen) {
-         DrawComponent(description, component);
+         isChanged |= static_cast<bool>(DrawComponent(description, component));
       }
    }
    if (toRemove != nullptr) {
       toRemove->remove(scene, entity);
+      editDescription = std::format("Remove {}", toRemove->label);
+      isChanged = true;
    }
 
    ImGui::Spacing();
-   DrawAddComponent(context);
+   if (const ComponentDescription* added = DrawAddComponent(context)) {
+      editDescription = std::format("Add {}", added->label);
+      isChanged = true;
+   }
+
+   // A widget held down (a drag, a text field being typed in) is an edit still under way.
+   m_EditRecorder.End(context, isChanged, ImGui::IsAnyItemActive(), editDescription);
 }
 
 
@@ -401,14 +421,15 @@ EditResult PropertiesPanel::DrawLight(Light& light) {
 // A button that lists the registered components the entity does not have yet, and adds the
 // one chosen, with its default values. Core components are never listed, since every entity
 // has them, and nor is Name, which the heading adds.
-void PropertiesPanel::DrawAddComponent(const EditorContext& context) {
+const ComponentDescription* PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const float width = ImGui::GetContentRegionAvail().x;
    if (ImGui::Button("Add Component", {width, 0.0f})) {
       ImGui::OpenPopup("AddComponent");
    }
    if (!ImGui::BeginPopup("AddComponent")) {
-      return;
+      return nullptr;
    }
+   const ComponentDescription* added = nullptr;
    bool isAnyListed = false;
    for (const ComponentDescription& description : context.components.GetComponents()) {
       if (description.isCore || description.type == typeid(Name) || description.has(context.scene, context.selection)) {
@@ -417,6 +438,7 @@ void PropertiesPanel::DrawAddComponent(const EditorContext& context) {
       isAnyListed = true;
       if (ImGui::MenuItem(description.label.c_str())) {
          description.add(context.scene, context.selection);
+         added = &description;
       }
    }
    if (!isAnyListed) {
@@ -424,6 +446,7 @@ void PropertiesPanel::DrawAddComponent(const EditorContext& context) {
       ImGui::TextUnformatted("The entity has every component");
    }
    ImGui::EndPopup();
+   return added;
 }
 
 }

@@ -17,6 +17,7 @@ target_sources(
       Renderer/ShadowCascadesTests.cpp
       Renderer/ShaderTypesTests.cpp
       Scene/ComponentRegistryTests.cpp
+      Scene/EntitySnapshotTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
 )

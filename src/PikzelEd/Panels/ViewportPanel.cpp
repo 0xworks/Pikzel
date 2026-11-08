@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <span>
+#include <string>
 
 namespace Pikzel {
 
@@ -20,6 +22,21 @@ namespace {
 
 // The textures start small; the first frame resizes them to the panel.
 constexpr uint32_t s_InitialSize = 64;
+
+
+// The undo description of a gizmo drag: "Move Lamp", for example.
+std::string GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& scene, const Entity entity) {
+   const std::string label = GetEntityLabel(scene, entity);
+   switch (operation) {
+      case TransformGizmo::Operation::Translate:
+         return std::format("Move {}", label);
+      case TransformGizmo::Operation::Rotate:
+         return std::format("Rotate {}", label);
+      case TransformGizmo::Operation::Scale:
+         return std::format("Scale {}", label);
+   }
+   return std::format("Transform {}", label);
+}
 
 
 // Appends entity and all its descendants to entities.
@@ -201,9 +218,14 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    }
    m_OutlineWidth = 2.0f * GetUiScale() * framebufferScale.x;
    if (hasSelection) {
+      // A drag of the gizmo is recorded for undo as one step, when it ends.
       const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
+      m_GizmoEditRecorder.Begin(context.scene, context.components, context.selection);
       m_Gizmo.SetSnapping(ImGui::GetIO().KeyCtrl);
-      m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
+      const bool isMoved = m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
+      m_GizmoEditRecorder.End(context, isMoved, TransformGizmo::IsUsing(), GetGizmoEditDescription(m_Gizmo.GetOperation(), context.scene, context.selection));
+   } else {
+      m_GizmoEditRecorder.End(context, false, false, {});
    }
 
    // An invisible button covering the panel takes the mouse, so that a drag which starts in

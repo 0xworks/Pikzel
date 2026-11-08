@@ -55,15 +55,19 @@ public:
 
    // Draws the gizmo for entity into the current window, over the viewport rectangle at
    // position (top-left, in screen coordinates) and size, and applies any drag to the
-   // entity's Transform. view and projection are those the viewport renders with. When
-   // isEnabled is false the gizmo is drawn but ignores the mouse, as while the camera is
-   // being moved.
-   void Draw(Scene& scene, Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
+   // entity's Transform, returning whether it changed. view and projection are those the
+   // viewport renders with. When isEnabled is false the gizmo is drawn but ignores the mouse,
+   // as while the camera is being moved.
+   bool Draw(Scene& scene, Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
 
    // Whether the mouse was over a handle in the last frame, or a handle is being dragged.
    // Asked before Draw, to keep a click on the gizmo from also reaching the viewport behind
    // it.
    static bool IsOver();
+
+   // Whether a handle is being dragged. A drag changes the Transform over many frames, and
+   // ends in the frame this becomes false.
+   static bool IsUsing();
 
    Operation GetOperation() const;
    void SetOperation(Operation operation);

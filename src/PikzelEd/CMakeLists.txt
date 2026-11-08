@@ -20,6 +20,8 @@ target_sources(
       SelectionOutline.cpp
       TransformGizmo.h
       TransformGizmo.cpp
+      UndoHistory.h
+      UndoHistory.cpp
 
       ImGui/ImGuiLayer.h
       ImGui/ImGuiLayer.cpp

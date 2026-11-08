@@ -7,6 +7,7 @@
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
@@ -83,6 +84,13 @@ void TryFileAction(Action&& action) {
 }
 
 
+// Whether a widget is held, or the gizmo dragged: an edit that will be recorded for undo when
+// it ends. Undoing in the middle of one would restore an earlier state underneath it.
+bool IsEditUnderWay() {
+   return ImGui::IsAnyItemActive() || TransformGizmo::IsUsing();
+}
+
+
 std::filesystem::path ToAbsolute(const std::filesystem::path& path) {
    return std::filesystem::absolute(path).lexically_normal();
 }
@@ -99,7 +107,7 @@ std::string ToUtf8(const std::filesystem::path& path) {
 
 
 Editor::Editor(const EditorSettings& settings)
-: m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene, .components = m_Components}, m_FileDialogs(m_Window) {
+: m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true}), m_Device({.api = settings.api}), m_SwapChain(m_Device, m_Window), m_ImGui(m_Window, m_Device, m_SwapChain), m_SceneRenderer(m_Device, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()}), m_Context{.scene = m_Scene, .components = m_Components, .history = m_History}, m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
 
    auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SwapChain.GetFramesInFlight());
@@ -197,12 +205,22 @@ void Editor::SaveScene(const std::filesystem::path& path) {
 
 // The model becomes a new root entity, with its nodes below it. Its mesh sources are
 // absolute paths; saving makes them relative to the scene file.
+//
+// The import is one undo step, which creates every entity in the model: undoing it destroys
+// them, and redoing it recreates them, with the same Ids, from the snapshots taken here. The
+// meshes stay uploaded either way, so redoing needs no import.
 void Editor::ImportModel(const std::filesystem::path& path) {
    const std::filesystem::path modelPath = ToAbsolute(path);
    const ModelData model = ImportGltf(modelPath);
    const Entity root = InstantiateModel(m_Scene, model, modelPath, GetModelMeshes(modelPath, &model), modelPath.stem().string());
    m_Scene.UpdateWorldTransforms();
    m_Context.selection = root;
+
+   SceneEdit edit{.description = std::format("Import {}", ToUtf8(modelPath.filename()))};
+   for (EntitySnapshot& snapshot : CaptureSubtree(m_Scene, m_Components, root)) {
+      edit.changes.push_back({.after = std::move(snapshot)});
+   }
+   m_History.Record(std::move(edit));
    PKZL_LOG_INFO("Imported '{}'", ToUtf8(modelPath));
 }
 
@@ -214,6 +232,7 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
    m_Scene = std::move(scene);
    m_ScenePath = std::move(path);
    m_Context.selection = {};
+   m_History.Clear();
 
    ResolveMeshes();
    m_Scene.UpdateWorldTransforms();
@@ -261,6 +280,20 @@ const std::vector<MeshHandle>& Editor::GetModelMeshes(const std::filesystem::pat
 }
 
 
+void Editor::Undo() {
+   if (m_History.CanUndo() && !IsEditUnderWay()) {
+      m_Context.selection = m_History.Undo(m_Scene, m_Components);
+   }
+}
+
+
+void Editor::Redo() {
+   if (m_History.CanRedo() && !IsEditUnderWay()) {
+      m_Context.selection = m_History.Redo(m_Scene, m_Components);
+   }
+}
+
+
 void Editor::UpdateTitle() {
    const std::string name = m_ScenePath.empty() ? std::string("Untitled") : ToUtf8(m_ScenePath.filename());
    m_Window.SetTitle(std::format("{} - PikzelEd", name));
@@ -296,6 +329,11 @@ void Editor::DrawMenuBar() {
    // because nothing is iterating over the scene at this point: the panels that read it have
    // not been drawn yet this frame.
    bool isSaveRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
+   // Undo and redo repeat while their keys are held. A text field being typed in takes these
+   // keys for its own undo first: global routes only get what no focused item claims.
+   const ImGuiInputFlags repeatFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
+   bool isUndoRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, repeatFlags);
+   bool isRedoRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, repeatFlags) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, repeatFlags);
 
    if (ImGui::BeginMenu("File")) {
       if (ImGui::MenuItem("New")) {
@@ -331,6 +369,26 @@ void Editor::DrawMenuBar() {
             SaveScene(m_ScenePath);
          });
       }
+   }
+
+   // The menu items name the step they would undo or redo. The ### keeps each item's ID the
+   // same as its label changes.
+   if (ImGui::BeginMenu("Edit")) {
+      const std::string undoLabel = std::format("Undo {}###Undo", m_History.GetUndoDescription());
+      if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, m_History.CanUndo())) {
+         isUndoRequested = true;
+      }
+      const std::string redoLabel = std::format("Redo {}###Redo", m_History.GetRedoDescription());
+      if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_History.CanRedo())) {
+         isRedoRequested = true;
+      }
+      ImGui::EndMenu();
+   }
+
+   if (isUndoRequested) {
+      Undo();
+   } else if (isRedoRequested) {
+      Redo();
    }
 
    if (ImGui::BeginMenu("View")) {

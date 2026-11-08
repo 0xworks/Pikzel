@@ -1,0 +1,65 @@
+#pragma once
+
+#include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Entity.h"
+
+#include <any>
+#include <vector>
+
+// Copies of an entity's state that can be put back into a scene later.
+//
+// A snapshot holds an entity's Id, its parent's Id, and a copy of each of its components whose
+// type is in the ComponentRegistry. Restoring one makes the scene match it again: the entity is
+// recreated with the same Id if it no longer exists, moved back under its parent, and given
+// exactly the registered components the snapshot holds, with their values. Components of
+// unregistered types are left as they are, as are Id, Hierarchy and WorldTransform, which
+// Scene manages or derives.
+//
+// Entities are named by Id, not by Entity handle, because a handle does not survive its entity
+// being destroyed and recreated: the new entity may be given a different storage slot. The Id
+// is the same, so anything holding snapshots (the editor's undo history, for one) can refer to
+// an entity across any number of deletions and recreations.
+//
+// The copies are whole component values, held in std::any and made through the registry's
+// copy and assign functions, so this works for any registered component without knowing its
+// type. Copying whole components rather than individual fields keeps it simple, and components
+// are small; it does mean that a snapshot of a component that refers to other data (a
+// MeshInstance's mesh handle, say) refers to the same data when restored, which must still
+// exist then.
+namespace Pikzel {
+
+class ComponentRegistry;
+class Scene;
+struct ComponentDescription;
+
+struct ComponentSnapshot {
+   // Points into the registry the snapshot was captured with, which must outlive it.
+   const ComponentDescription* description = nullptr;
+   std::any value;
+};
+
+struct EntitySnapshot {
+   Id id;
+   // Zero for a root entity.
+   Id parent;
+   // In the order the components are registered.
+   std::vector<ComponentSnapshot> components;
+};
+
+// Captures entity, which must be valid.
+EntitySnapshot CaptureEntity(const Scene& scene, const ComponentRegistry& registry, Entity entity);
+
+// Captures entity and all of its descendants, parents before their children and children in
+// sibling order: the order they can be restored in, since a parent must exist before its
+// children can be recreated under it.
+std::vector<EntitySnapshot> CaptureSubtree(const Scene& scene, const ComponentRegistry& registry, Entity entity);
+
+// Makes the scene match snapshot, which must have been captured with the same registry, and
+// returns the entity. The snapshot's parent, if it has one, must exist in the scene.
+//
+// An entity that is recreated, or moved to another parent, becomes its parent's last child,
+// as the scene keeps no other record of sibling order. Restoring a whole subtree in the order
+// CaptureSubtree returns therefore recreates it with its children in their original order.
+Entity RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnapshot& snapshot);
+
+}

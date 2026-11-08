@@ -13,6 +13,7 @@ This document describes the scene layer: how entities and components are stored,
 | `MeshInstance`, `MeshSource`, `MeshHandle` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform: where it comes from, and the handle that names it once uploaded. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
 | `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelData`'s node hierarchy. |
+| `EntitySnapshot`, `CaptureEntity`, `RestoreEntity` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo. |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | Saves scenes to, and loads them from, scene files (see [SceneSerialization.md](SceneSerialization.md)). |
 
 ## Scene: the boundary around EnTT
@@ -132,6 +133,14 @@ World transforms are not updated when a `Transform` changes. Recomputing everyth
 `MeshInstance` holds a `MeshSource` (the model file and mesh index, which is what a saved scene records) and a `MeshHandle`, not a reference to GPU data. `meshes` says which handle each of the model's meshes became: `SceneRenderer::AddModel` uploads a model and returns them, one per mesh. The scene stores the handle as plain data and never looks inside it, so it stays independent of the renderer and works headlessly: passing an empty `meshes` gives every `MeshInstance` a null handle, for tools and tests with no GPU, and the renderer skips instances with null handles. A handle is an index into the renderer's mesh table for now; it gains a version, like `Entity`, when the resource manager arrives and meshes can be unloaded. See [SceneRenderer](SceneRenderer.md#mesh-handles).
 
 The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit stack, skipping nodes already visited to survive malformed files. Since the scene appends each child after its existing siblings, children are pushed in reverse so they come off the stack, and are created, in their original order. A test checks that the resulting world transforms match `ComputeWorldTransforms` for the same model.
+
+## Entity snapshots
+
+`CaptureEntity` copies an entity's state: its `Id`, its parent's `Id`, and every component it has whose type is registered (see [ComponentReflection.md](ComponentReflection.md)), each as a whole value. `RestoreEntity` makes the scene match a snapshot again: it recreates the entity with the same `Id` if it no longer exists, moves it back under its parent, and gives it exactly the registered components the snapshot holds, adding, replacing and removing as needed. `CaptureSubtree` captures an entity and its descendants with parents first and siblings in order, the order they can be restored in. The editor's undo history is built on these (see [Editor.md](Editor.md#undo-and-redo)).
+
+Snapshots refer to entities by `Id`, because a destroyed and recreated entity may get a different `Entity` handle. They live in the runtime rather than the editor because nothing in them is editor-specific: duplicating entities, copy and paste, and prefabs need the same thing, and the runtime can be tested headlessly.
+
+A snapshot does not record unregistered components, which restoring leaves alone, or sibling order, which the scene keeps only in its links. A recreated or reparented entity becomes its parent's last child, so restoring a whole subtree in `CaptureSubtree`'s order rebuilds it in its original order, but a single entity restored among existing siblings goes to the end.
 
 ## Not yet
 
