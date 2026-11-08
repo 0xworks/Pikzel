@@ -34,7 +34,7 @@ A program using it:
 ```cpp
 Pikzel::SceneRenderer renderer(device, swapChain);
 const std::vector<Pikzel::MeshHandle> meshes = renderer.AddModel(model);
-Pikzel::InstantiateModel(scene, model, meshes);
+Pikzel::InstantiateModel(scene, model, modelPath, meshes);
 renderer.SetEnvironment(Pikzel::Environment(device, panorama));
 
 // Each frame:
@@ -45,6 +45,8 @@ renderer.Render(scene, {.viewMatrix = view, .position = eye, .forward = forward,
 ## Mesh handles
 
 The scene must not depend on the renderer: it has to work headlessly, in tools and on servers with no GPU. So a `MeshInstance` cannot hold a pointer to a GPU buffer. It holds a `MeshHandle`, a 32-bit index that the scene stores and copies without knowing what it means. Only the renderer looks inside.
+
+A `MeshInstance` also holds a `MeshSource`, the model file and mesh index it came from, which is what saved scenes record (see [SceneSerialization.md](SceneSerialization.md#meshes-before-the-resource-manager)). A scene that has just been loaded has sources but null handles, until its owner uploads the models and fills them in. The renderer skips instances whose handle is null.
 
 The handle is an index into the renderer's mesh table, with no version. Meshes are never unloaded yet, so an index cannot outlive its mesh. When the resource manager arrives and meshes can be unloaded, the handle will gain a version, as `Entity` has, so that a stale handle is caught rather than silently drawing whatever mesh reused the slot. Adding the version now would be code with nothing to test it.
 

@@ -638,6 +638,9 @@ void SceneRenderer::SetEnvironment(Environment environment) {
 std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) const {
    std::optional<BoundingBox> bounds;
    scene.Each<const MeshInstance, const WorldTransform>([&](Entity, const MeshInstance& instance, const WorldTransform& world) {
+      if (instance.Mesh.IsNull()) {
+         return;
+      }
       assert(instance.Mesh.Index < m_Meshes.size() && "MeshInstance refers to a mesh this renderer does not have");
       if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(world.Matrix))))) {
          return;
@@ -656,6 +659,10 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
    std::optional<BoundingBox> bounds;
 
    scene.Each<const MeshInstance, const WorldTransform>([&](Entity, const MeshInstance& instance, const WorldTransform& worldTransform) {
+      // Not resolved to an uploaded mesh (see MeshInstance), so there is nothing to draw.
+      if (instance.Mesh.IsNull()) {
+         return;
+      }
       assert(instance.Mesh.Index < m_Meshes.size() && "MeshInstance refers to a mesh this renderer does not have");
       const rtm::matrix3x4f& world = worldTransform.Matrix;
 

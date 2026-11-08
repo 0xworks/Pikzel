@@ -1,15 +1,17 @@
 // PikzelEd: the Pikzel editor.
 //
-//    PikzelEd [model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
+//    PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
 //
-// Opens the model, if one is given, as a scene. In the viewport, left drag orbits, right or
+// Opens the scene file, or the model in a new scene, if one is given. In the viewport, left drag orbits, right or
 // middle drag pans, and the mouse wheel zooms.
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/Editor.h"
 
 #include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <span>
 #include <stdexcept>
@@ -20,7 +22,7 @@ namespace pk = Pikzel;
 
 namespace {
 
-constexpr std::string_view s_Usage = "Usage: PikzelEd [model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]";
 
 
 pk::EditorSettings ParseArguments(const std::span<char*> arguments) {
@@ -36,6 +38,8 @@ pk::EditorSettings ParseArguments(const std::span<char*> arguments) {
          settings.environmentPath = arguments[++i];
       } else if (argument.starts_with("--")) {
          throw std::runtime_error(std::format("Unknown option '{}'. {}", argument, s_Usage));
+      } else if (std::filesystem::path(argument).extension() == pk::SceneFileExtension) {
+         settings.scenePath = argument;
       } else {
          settings.modelPath = argument;
       }

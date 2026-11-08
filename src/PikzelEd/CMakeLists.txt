@@ -14,6 +14,8 @@ target_sources(
       Editor.cpp
       EditorCamera.h
       EditorCamera.cpp
+      FileDialogs.h
+      FileDialogs.cpp
 
       ImGui/ImGuiLayer.h
       ImGui/ImGuiLayer.cpp
@@ -54,7 +56,9 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # The engine keeps GLFW private. ImGui's GLFW platform backend, compiled into the imgui
 # target, links it there; the editor only passes it the window's handle
 # (Window::GetGlfwWindow()).
-target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui)
+#
+# nativefiledialog-extended shows the operating system's file dialogs (see FileDialogs.h).
+target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui nfd::nfd)
 
 pikzel_set_compile_options(PikzelEd)
 set_target_properties(PikzelEd PROPERTIES FOLDER "Editor")

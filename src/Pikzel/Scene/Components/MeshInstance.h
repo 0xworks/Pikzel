@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 
 namespace Pikzel {
@@ -27,8 +28,27 @@ struct MeshHandle {
    bool operator==(const MeshHandle&) const = default;
 };
 
+// Where a mesh comes from: mesh number Index of the model file at Model.
+//
+// This is what a saved scene records, because a MeshHandle only means something to the
+// renderer that issued it, in the run that issued it. It stands in for the asset identifiers
+// the resource manager will provide, and will be replaced by them.
+struct MeshSource {
+   std::filesystem::path Model;
+   uint32_t Index = 0;
+
+   bool operator==(const MeshSource&) const = default;
+};
+
 // A mesh drawn at the entity's world transform.
+//
+// Source is the persistent part, saved with the scene. Mesh is the runtime part: the
+// uploaded mesh that Source was resolved to. It is null until something resolves it (an
+// application that loads a scene uploads each Source's model and fills in the handles), and
+// the renderer skips instances whose Mesh is null. A headless program never resolves them at
+// all, yet still keeps the reference, so loading and saving a scene loses nothing.
 struct MeshInstance {
+   MeshSource Source;
    MeshHandle Mesh;
 };
 

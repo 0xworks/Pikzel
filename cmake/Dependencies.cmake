@@ -193,6 +193,29 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(entt)
 
+# nlohmann/json: JSON reading and writing, for scene files.
+#
+# Scenes are saved as JSON so that they are readable, can be edited by hand in a pinch, and
+# show meaningful diffs under version control. nlohmann/json is the most widely used C++
+# JSON library, and its value-based interface reads naturally. It is slower to compile and
+# to parse than alternatives such as simdjson (which fastgltf uses internally, but which only
+# reads), so it is kept out of engine headers: only the serializer's .cpp includes it.
+#
+# The release's json.tar.xz holds just the headers and CMake project (about 110 KB), rather
+# than the whole repository with its test data, so it is downloaded as an archive and checked
+# against a hash, like stb. Its CMake project defines the nlohmann_json::nlohmann_json
+# interface target.
+set(JSON_Install OFF)
+
+FetchContent_Declare(
+   json
+   URL "https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz"
+   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SYSTEM
+)
+FetchContent_MakeAvailable(json)
+
 # Dear ImGui: the editor's user interface. Only needed when the editor is built.
 #
 # The docking branch is used: its dockable, tear-off windows are what an editor's layout is
@@ -230,6 +253,31 @@ if(PKZL_BUILD_EDITOR)
    target_include_directories(imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends" "${imgui_SOURCE_DIR}/misc/cpp")
    target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
    target_link_libraries(imgui PRIVATE glfw)
+
+   # nativefiledialog-extended (NFDe): the operating system's open and save dialogs, for the
+   # editor's File menu.
+   #
+   # Each platform's dialog has its own API (IFileDialog through COM on Windows, NSSavePanel on
+   # macOS, GTK or the XDG desktop portal on Linux). NFDe wraps them behind one small C
+   # interface, and accepts a parent window so the dialog is modal to the editor. It is a
+   # maintained fork of the original nativefiledialog, under the zlib licence.
+   #
+   # On Linux it uses the XDG desktop portal (over D-Bus) rather than GTK. GTK would link a
+   # whole second UI toolkit into the editor, and its main loop can conflict with GLFW's; the
+   # portal asks the desktop environment to show its own dialog, which also matches the
+   # desktop the user has chosen. Building needs the D-Bus development package (libdbus-1-dev).
+   set(NFD_BUILD_TESTS OFF)
+   set(NFD_INSTALL OFF)
+   set(NFD_PORTAL ON)
+
+   FetchContent_Declare(
+      nfd
+      URL "https://github.com/btzy/nativefiledialog-extended/archive/refs/tags/v1.4.1.zip"
+      URL_HASH SHA256=ffd177323a36c313de0ef0187f956aa65f32f12639f86fb204b5c8558e0a22f6
+      DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+      SYSTEM
+   )
+   FetchContent_MakeAvailable(nfd)
 endif()
 
 # Catch2: unit testing. Only needed when the tests are built.
@@ -308,7 +356,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui nfd Catch2 Catch2WithMain)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

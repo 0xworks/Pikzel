@@ -62,10 +62,12 @@ The project is built around the following technologies.
 | NVIDIA NRI | Graphics API abstraction |
 | Slang | Shader language and compiler |
 | EnTT | Entity Component System |
+| nlohmann/json | Scene files |
 | RTM | Real-time mathematics |
 | Box3D | Physics simulation |
 | GLFW | Windowing and input |
 | Dear ImGui | Editor interface |
+| nativefiledialog-extended | Editor file dialogs |
 | Noto Sans, Cascadia Mono | Editor fonts |
 | .NET / C# | Managed scripting |
 | miniaudio | Audio backend |
@@ -176,7 +178,7 @@ cmake --preset windows-x64-debug
 cmake --build --preset windows-x64-debug
 ```
 
-Linux presets (`linux-debug`, `linux-release`) are also defined.
+Linux presets (`linux-debug`, `linux-release`) are also defined. Building the editor on Linux needs the D-Bus development package (`libdbus-1-dev` or your distribution's equivalent), which its file dialogs use to talk to the desktop.
 
 
 #### D3D12 (optional, Windows only)
@@ -217,7 +219,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md) and [`docs/SceneRenderer.md`](docs/SceneRenderer.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md) and [`docs/SceneRenderer.md`](docs/SceneRenderer.md)) |
 
 
 ## Project Status

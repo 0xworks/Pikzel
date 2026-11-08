@@ -3,14 +3,14 @@
 PikzelEd is the engine's editor. This document describes how it is put together: how Dear ImGui is hosted and drawn, how a consistent look and feel is kept across panels, and how the 3D viewport fits into a 2D layout.
 
 ```
-PikzelEd [model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
+PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
 ```
 
 ## Pieces
 
 | Type | File | Responsibility |
 |---|---|---|
-| `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, renderers, scene and panels; runs the frame loop. |
+| `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, renderers, scene and panels; runs the frame loop; opens and saves scenes. |
 | `ImGuiLayer` | `PikzelEd/ImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
 | `ImGuiRenderer`, `ImGuiImage` | `PikzelEd/ImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
 | `Theme` | `PikzelEd/UI/Theme.h` | Colors, sizes and fonts, in one place. |
@@ -23,6 +23,7 @@ PikzelEd [model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
 | `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | An orbit camera, independent of ImGui. |
+| `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open and save dialogs. |
 
 ## A client of the engine
 
@@ -125,10 +126,25 @@ The default layout (hierarchy above properties on the left, console along the bo
 
 **Rotations.** The properties panel edits rotations as Euler angles (X, then Y, then Z, about the world axes), but the scene stores quaternions. Several sets of angles describe the same rotation, so converting edited angles to a quaternion and straight back can give a different set, and the fields would jump while being dragged. The properties panel keeps the angles it last showed, and only works them out afresh when the rotation was changed by something else.
 
+## Scene files
+
+The File menu creates, opens and saves scenes (`.pkscene`, see [SceneSerialization.md](SceneSerialization.md)), and imports glTF models into the open scene. Ctrl+S saves. A scene file, or a model to open in a new scene, can also be given on the command line. The title bar shows the scene's file name.
+
+Files are chosen in the operating system's own open and save dialogs, through nativefiledialog-extended (NFDe). Each platform's dialog has a different API (COM's `IFileDialog` on Windows, `NSSavePanel` on macOS, the XDG desktop portal over D-Bus on Linux), and NFDe puts one small C interface over them. `FileDialogs` keeps that interface, and its UTF-8 strings, out of the rest of the editor: callers get a `std::optional<std::filesystem::path>`, empty if the user cancelled. The dialog is given the editor's window as its parent, taken from `Window::GetNativeHandle`, so it stays on top of the editor and the editor does not need GLFW to find it. On Linux NFDe is built against the desktop portal rather than GTK, so the editor does not link a second UI toolkit, and the dialog is the one the user's desktop provides.
+
+The dialogs are modal: they block, and the frame loop stops until they close. Two things follow. Menu items only record which dialog they want, and `RunFileAction` shows it after the menu bar is drawn, so a menu is not left half built while the dialog is open. And the editor's window gets no input while the dialog has it, so ImGui never hears about keys and buttons released over the dialog (the Ctrl of Ctrl+S, the button that clicked OK) and would think them still held; `RunFileAction` clears ImGui's input state when the dialog returns.
+
+Failures to open, save or import are reported in the console, and leave the current scene as it was.
+
+A saved scene records where its meshes come from, not the meshes, so after opening one the editor imports and uploads each model it refers to and fills in the instances' mesh handles (`Editor::ResolveMeshes`). Each model is uploaded once per run, however many instances or scenes use it, since the renderer never unloads meshes. A missing model is reported once and its instances are left without a mesh; the rest of the scene still opens. This is the resource manager's job once there is one.
+
+The environment (sky or panorama) and the viewport's exposure belong to the renderer and the editor, not the scene, so they are not saved.
+
 ## Not yet
 
 - **Undo and redo**: commands applied to the scene, one per `EditResult` edit. The properties panel edits the scene directly for now.
 - **Component reflection**: metadata that drives a generic properties panel, scene serialization, and scripting.
-- **Scene files**: saving and opening scenes, instead of importing a model from the command line.
+- **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. That needs edits to go through commands, like undo.
+- **An asset browser** panel, for finding and dragging in models and scenes from the project, alongside the native dialogs.
 - **Picking and gizmos**: selecting in the viewport, and moving things with ImGuizmo.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.
