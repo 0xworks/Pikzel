@@ -3,6 +3,7 @@
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/Scene.h"
 
+#include <any>
 #include <cassert>
 #include <concepts>
 #include <deque>
@@ -23,7 +24,7 @@
 //
 // Each registered component gets a ComponentDescription: its name, its fields (see
 // Core/Reflection.h) and functions that reach it in a Scene without naming its type (has,
-// tryGet, add, remove). That is type erasure: the functions are instantiated from templates
+// tryGet, add, remove, copy, assign). That is type erasure: the functions are instantiated from templates
 // when the type is registered, and afterwards are plain function pointers that work on void*.
 //
 // The registry is an ordinary object rather than a global, so a program decides what it
@@ -57,6 +58,13 @@ struct ComponentDescription {
    const void* (*tryGetConst)(const Scene& scene, Entity entity) = nullptr;
    void* (*add)(Scene& scene, Entity entity) = nullptr;
    void (*remove)(Scene& scene, Entity entity) = nullptr;
+
+   // Copy a component's whole value out of a scene, and put one back, for tools that save and
+   // restore an entity's state, such as editor undo (see EntitySnapshot.h). copy returns an
+   // empty std::any if the entity has no such component. assign adds the component if the
+   // entity does not have it, and replaces its value if it does; value must hold this type.
+   std::any (*copy)(const Scene& scene, Entity entity) = nullptr;
+   void (*assign)(Scene& scene, Entity entity, const std::any& value) = nullptr;
 
    // The field with the given name, or null.
    const FieldDescription* FindField(std::string_view fieldName) const;
@@ -117,6 +125,7 @@ public:
       static_assert(!SceneManagedComponent<T> && !std::same_as<T, WorldTransform>, "Id, Hierarchy and WorldTransform are managed by Scene");
       static_assert(!std::is_empty_v<T>, "Tag components are not supported yet");
       static_assert(std::default_initializable<T>, "Registered components must be default-constructible, so that tools can add them");
+      static_assert(std::copy_constructible<T> && std::is_copy_assignable_v<T>, "Registered components must be copyable, so that tools can save and restore them");
       assert(Find(name) == nullptr && "A component with this name is already registered");
       assert(Find<T>() == nullptr && "This component type is already registered");
 
@@ -139,6 +148,20 @@ public:
             scene.Remove<T>(entity);
          };
       }
+      description.copy = [](const Scene& scene, const Entity entity) -> std::any {
+         if (const T* component = scene.TryGet<T>(entity)) {
+            return *component;
+         }
+         return {};
+      };
+      description.assign = [](Scene& scene, const Entity entity, const std::any& value) {
+         const T& component = std::any_cast<const T&>(value);
+         if (T* existing = scene.TryGet<T>(entity)) {
+            *existing = component;
+         } else if constexpr (!CoreComponent<T>) {
+            scene.Add<T>(entity, component);
+         }
+      };
       return ComponentBuilder<T>(description);
    }
 

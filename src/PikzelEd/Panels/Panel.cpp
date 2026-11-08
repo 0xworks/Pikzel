@@ -1,10 +1,17 @@
 #include "PikzelEd/Panels/Panel.h"
+#include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/UI/Scoped.h"
 
 #include <optional>
 #include <utility>
 
 namespace Pikzel {
+
+std::string GetEntityLabel(const Scene& scene, const Entity entity) {
+   const Name* name = scene.TryGet<Name>(entity);
+   return name != nullptr && !name->Value.empty() ? name->Value : std::string(UnnamedEntityLabel);
+}
+
 
 Panel::Panel(std::string name, const ImGuiWindowFlags windowFlags, const bool isPadded)
 : m_Name(std::move(name)), m_WindowFlags(windowFlags), m_IsPadded(isPadded) {}

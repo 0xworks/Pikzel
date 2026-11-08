@@ -151,11 +151,11 @@ void TransformGizmo::BeginFrame() {
 }
 
 
-void TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
+bool TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
    const Entity parent = scene.GetParent(entity);
    const rtm::matrix3x4f parentWorld = parent.IsNull() ? rtm::matrix_identity() : scene.ComputeWorldMatrix(parent);
    if (rtm::scalar_abs(rtm::scalar_cast(rtm::matrix_determinant(parentWorld))) < s_MinParentDeterminant) {
-      return;
+      return false;
    }
 
    const FloatMatrix viewFloats = ToFloats(view);
@@ -184,17 +184,23 @@ void TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x
    ImGuizmo::Enable(isEnabled);
    const bool isChanged = ImGuizmo::Manipulate(viewFloats.data(), projectionFloats.data(), ToImGuizmo(m_Operation), mode, world.data(), nullptr, m_IsSnapping ? snap.data() : nullptr);
    if (!isChanged) {
-      return;
+      return false;
    }
 
    // Back into the parent's space: world = local * parentWorld, so local = world * parentWorld^-1.
    const rtm::matrix3x4f local = rtm::matrix_mul(ToAffineMatrix(world), rtm::matrix_inverse(parentWorld));
    ApplyToTransform(m_Operation, local, scene.Get<Transform>(entity));
+   return true;
 }
 
 
 bool TransformGizmo::IsOver() {
    return ImGuizmo::IsOver();
+}
+
+
+bool TransformGizmo::IsUsing() {
+   return ImGuizmo::IsUsing();
 }
 
 

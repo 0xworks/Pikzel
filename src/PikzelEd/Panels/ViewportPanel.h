@@ -9,6 +9,7 @@
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SelectionOutline.h"
 #include "PikzelEd/TransformGizmo.h"
+#include "PikzelEd/UndoHistory.h"
 
 #include <cstdint>
 #include <optional>
@@ -113,6 +114,7 @@ private:
    // of the last frame. While it is, the gizmo ignores the mouse.
    bool m_IsCameraMoving = false;
    TransformGizmo m_Gizmo;
+   EntityEditRecorder m_GizmoEditRecorder;
 
    // A pixel of the viewport's textures that was clicked, to be picked from in the next
    // Render.

@@ -81,6 +81,8 @@ target_sources(
       Scene/Components/Transform.cpp
       Scene/Entity.h
       Scene/Entity.cpp
+      Scene/EntitySnapshot.h
+      Scene/EntitySnapshot.cpp
       Scene/ModelInstantiation.h
       Scene/ModelInstantiation.cpp
       Scene/Scene.h

@@ -10,9 +10,11 @@ namespace Pikzel {
 
 class ComponentRegistry;
 class Scene;
+class UndoHistory;
 
-// What the editor's panels share: the scene being edited, the current selection, and the
-// registry describing the component types that can be shown and edited.
+// What the editor's panels share: the scene being edited, the current selection, the
+// registry describing the component types that can be shown and edited, and the undo history
+// that edits are recorded in.
 //
 // Panels never talk to each other directly. The hierarchy sets the selection and the
 // properties panel shows it, without either knowing the other exists, so a panel can be added,
@@ -20,6 +22,7 @@ class Scene;
 struct EditorContext {
    Scene& scene;
    const ComponentRegistry& components;
+   UndoHistory& history;
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;
@@ -27,6 +30,9 @@ struct EditorContext {
 
 // What the panels show in place of the name of an entity with no name.
 inline constexpr const char* UnnamedEntityLabel = "<unnamed entity>";
+
+// The entity's name, or UnnamedEntityLabel, for showing in the UI.
+std::string GetEntityLabel(const Scene& scene, Entity entity);
 
 // A dockable editor window.
 //

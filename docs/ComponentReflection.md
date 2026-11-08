@@ -7,7 +7,7 @@ This document describes how the engine describes its component types to code tha
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `FieldDescription`, `MakeField` | `Core/Reflection.h` | Describe one data member of a struct: its name, its type and how to reach it. |
-| `ComponentRegistry`, `ComponentDescription` | `Scene/ComponentRegistry.h` | The registered component types, each with its fields and functions that reach it in a `Scene`. |
+| `ComponentRegistry`, `ComponentDescription` | `Scene/ComponentRegistry.h` | The registered component types, each with its fields and functions that reach it in a `Scene`, and copy and assign its whole value. |
 | `RegisterSceneComponents` | `Scene/SceneComponents.h` | Registers the scene's own components (`Name`, `Transform`, `Light`, `MeshInstance`). |
 
 ```cpp
@@ -67,9 +67,10 @@ Registration happens at startup. Afterwards the registry is only read, which is 
 
 **The properties panel** shows each registered component the selected entity has, with one widget per field chosen by its type and hint, and an Add Component menu listing the registered components the entity lacks. Generated sections are the default, not a rule: `Transform` (whose scale resets to 1, not 0) and `Light` (which shows only the fields that apply to its type of light, with units that follow the type) have hand-written sections, and `MeshInstance` adds a row showing whether its mesh is loaded. See [Editor.md](Editor.md).
 
+**Entity snapshots** copy each registered component an entity has, as a whole value in a `std::any`, through the description's `copy` function, and put it back with `assign`, which adds the component if the entity lacks it. The editor's undo history is built on them, and they work for any registered component without knowing its type. Registered components must therefore be copyable, which `Register` checks. See [Scene.md](Scene.md#entity-snapshots) and [Editor.md](Editor.md#undo-and-redo).
+
 ## Not yet
 
 - **Entity references.** A field holding an `Entity` (a constraint's target, say) must be saved as the target's `Id` and translated back on loading, after every entity exists. That needs an `Entity` field type and a fix-up pass in the loader.
-- **Undo by field.** An undo command can record a component name, a field name and the old and new values, and apply them through the descriptions.
 - **Scripting.** The C# layer can expose components' fields from the same descriptions.
 - **Default values for resetting.** Resetting a field to its default needs a default-constructed instance of the component to read it from.

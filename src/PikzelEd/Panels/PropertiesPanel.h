@@ -2,6 +2,7 @@
 
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UI/Widgets.h"
+#include "PikzelEd/UndoHistory.h"
 
 #include <rtm/quatf.h>
 
@@ -27,8 +28,8 @@ struct Transform;
 // only the fields that apply to its type of light, for example. Generated sections cover the
 // common case, so hand-written ones are kept for components where they add something.
 //
-// Edits are written straight into the scene for now. When the editor has undo, they will go
-// through commands instead, using the EditResult the widgets return.
+// Edits are written straight into the scene by the widgets, and recorded for undo as they
+// finish (see EntityEditRecorder in UndoHistory.h).
 class PropertiesPanel final : public Panel {
 public:
    PropertiesPanel();
@@ -42,7 +43,8 @@ private:
    EditResult DrawField(const FieldDescription& field, void* component);
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
-   void DrawAddComponent(const EditorContext& context);
+   // Returns the component added, if one was.
+   const ComponentDescription* DrawAddComponent(const EditorContext& context);
 
    // Edits a rotation as Euler angles. See the definition for why the angles are kept.
    EditResult EditRotation(const char* label, rtm::quatf& rotation);
@@ -53,6 +55,8 @@ private:
    const rtm::quatf* m_EulerSource = nullptr;
    std::array<float, 4> m_EulerRotation = {0.0f, 0.0f, 0.0f, 1.0f};
    std::array<float, 3> m_EulerDegrees = {};
+
+   EntityEditRecorder m_EditRecorder;
 };
 
 }

@@ -10,6 +10,7 @@
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/ImGui/ImGuiLayer.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/UndoHistory.h"
 
 #include <imgui.h>
 
@@ -46,7 +47,8 @@ struct EditorSettings {
 // refers to (ResolveMeshes). That is the resource manager's job once there is one.
 //
 // Each frame it
-//  1. builds the UI: the menu bar, the dock space that fills the window, and every panel;
+//  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
+//     which edit the scene and record their edits in the undo history (see UndoHistory.h);
 //  2. updates the scene's world transforms, to include any edits just made;
 //  3. begins a frame, renders the scene into the viewport's image, then draws the UI, viewport
 //     image and all, into the window.
@@ -86,8 +88,8 @@ private:
    void SaveScene(const std::filesystem::path& path);
    void ImportModel(const std::filesystem::path& path);
 
-   // Makes scene the one being edited: clears the selection, uploads its meshes and frames it
-   // in the viewport.
+   // Makes scene the one being edited: clears the selection and the undo history, uploads its
+   // meshes and frames it in the viewport.
    void SetScene(Scene scene, std::filesystem::path path);
 
    // Gives every MeshInstance without a mesh handle the handle for its Source, importing and
@@ -98,6 +100,11 @@ private:
    // The uploaded meshes of the model at path (absolute and normalised), uploading it first if
    // it has not been. model, if given, is the model already imported from path.
    const std::vector<MeshHandle>& GetModelMeshes(const std::filesystem::path& path, const ModelData* model = nullptr);
+
+   // Undo or redo the latest step, and select the entity it changed. Ignored in the middle of
+   // an edit, such as a drag, that has not been recorded yet.
+   void Undo();
+   void Redo();
 
    void UpdateTitle();
    void DrawUi();
@@ -111,10 +118,12 @@ private:
    ImGuiLayer m_ImGui;
    SceneRenderer m_SceneRenderer;
 
-   // The component types the editor can save, show and add. Declared before m_Context, which
-   // refers to it.
+   // The component types the editor can save, show and add. Declared, like m_Scene and
+   // m_History, before m_Context, which refers to them.
    ComponentRegistry m_Components;
    Scene m_Scene;
+   // Cleared whenever m_Scene is replaced (see SetScene).
+   UndoHistory m_History;
    EditorContext m_Context;
    // The file the scene was opened from or last saved to. Empty for a scene never saved.
    std::filesystem::path m_ScenePath;
