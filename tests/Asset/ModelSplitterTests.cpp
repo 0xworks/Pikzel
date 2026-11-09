@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/ModelSplitter.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <rtm/matrix3x4f.h>
@@ -264,4 +265,73 @@ TEST_CASE("Animations that move no joint make no clip", "[asset][split][animatio
    const pk::ImportedModel imported = pk::SplitModel(std::move(model), s_SourceId, "Leg", {});
    CHECK(imported.clips.empty());
    CHECK(imported.model.asset.skeletons[0].clips.empty());
+}
+
+
+namespace {
+
+// The leg of MakeSkinnedModel, its hip walking two metres along z over a second while bobbing
+// up and down.
+pk::ModelData MakeWalkingModel() {
+   pk::ModelData model = MakeSkinnedModel({1, 2});
+   pk::AnimationData walk{.name = "Walk"};
+   walk.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 0.5f, 1.0f}, .values = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.9f, 1.0f), rtm::vector_set(0.0f, 1.0f, 2.0f)}});
+   model.animations.push_back(std::move(walk));
+   return model;
+}
+
+}
+
+
+TEST_CASE("Root motion is taken out of the joint the settings name", "[asset][split][animation]") {
+   pk::ModelImportSettings settings{.clipSampleRate = 2.0f};
+   settings.rootMotion.joint = "Hip";
+   const pk::ImportedModel imported = pk::SplitModel(MakeWalkingModel(), s_SourceId, "Leg", settings);
+
+   REQUIRE(imported.clips.size() == 1);
+   const pk::Clip& clip = imported.clips[0].asset.clip;
+   REQUIRE(clip.GetRootMotion().size() == 3);
+   CHECK(rtm::vector_get_z(clip.GetRootMotion()[2].translation) == Catch::Approx(2.0f));
+   CHECK(rtm::vector_get_y(clip.GetRootMotion()[2].translation) == Catch::Approx(0.0f));
+
+   // The hip keeps its bob, but stays where it started along z.
+   const pk::ClipJoint& hip = clip.GetJoints()[0];
+   REQUIRE(hip.translation.count == 3);
+   const rtm::vector4f middle = clip.GetTranslations()[hip.translation.first + 1];
+   CHECK(rtm::vector_get_y(middle) == Catch::Approx(0.9f));
+   CHECK(rtm::vector_get_z(middle) == Catch::Approx(0.0f).margin(1e-6));
+}
+
+
+TEST_CASE("A clip's own settings override the model's root motion, and give it events", "[asset][split][animation]") {
+   pk::ModelImportSettings settings{.clipSampleRate = 2.0f};
+   settings.rootMotion.joint = "Hip";
+   settings.clips["Walk"] = {
+      .rootMotion = pk::RootMotionSettings{.joint = "Hip", .isDiscarded = true},
+      .events = {{.name = "Late", .time = 3.0f}, {.name = "Step", .time = 0.5f}},
+   };
+   const pk::ImportedModel imported = pk::SplitModel(MakeWalkingModel(), s_SourceId, "Leg", settings);
+
+   // Discarded: the clip plays in place, with no root track.
+   const pk::Clip& clip = imported.clips[0].asset.clip;
+   CHECK_FALSE(clip.HasRootMotion());
+   const pk::ClipJoint& hip = clip.GetJoints()[0];
+   CHECK(rtm::vector_get_z(clip.GetTranslations()[hip.translation.first + 2]) == Catch::Approx(0.0f).margin(1e-6));
+
+   // Events are sorted, and one after the clip's end is moved to it.
+   REQUIRE(clip.GetEvents().size() == 2);
+   CHECK(clip.GetEvents()[0] == pk::ClipEvent{.name = "Step", .time = 0.5f});
+   CHECK(clip.GetEvents()[1] == pk::ClipEvent{.name = "Late", .time = 1.0f});
+}
+
+
+TEST_CASE("A root motion joint the skeleton does not have leaves the clip as authored", "[asset][split][animation]") {
+   pk::ModelImportSettings settings{.clipSampleRate = 2.0f};
+   settings.rootMotion.joint = "Pelvis";
+   const pk::ImportedModel imported = pk::SplitModel(MakeWalkingModel(), s_SourceId, "Leg", settings);
+
+   const pk::Clip& clip = imported.clips[0].asset.clip;
+   CHECK_FALSE(clip.HasRootMotion());
+   const pk::ClipJoint& hip = clip.GetJoints()[0];
+   CHECK(rtm::vector_get_z(clip.GetTranslations()[hip.translation.first + 2]) == Catch::Approx(2.0f));
 }

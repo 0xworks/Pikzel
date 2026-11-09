@@ -9,8 +9,13 @@
 
 #include <imgui.h>
 
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <string>
 
@@ -28,6 +33,30 @@ Entity FindAnimatorEntity(const Scene& scene, Entity entity) {
       entity = scene.GetParent(entity);
    }
    return {};
+}
+
+
+// Marks each of the clip's events on the time slider just drawn, at its time, with its name
+// shown when the mouse is over it.
+void DrawEventMarkers(const Clip& clip) {
+   const float duration = clip.GetDuration();
+   if (clip.GetEvents().empty() || !(duration > 0.0f)) {
+      return;
+   }
+   const ImVec2 min = ImGui::GetItemRectMin();
+   const ImVec2 max = ImGui::GetItemRectMax();
+   // The slider's grab keeps its centre this far inside each end.
+   const float inset = ImGui::GetStyle().GrabMinSize * 0.5f + ImGui::GetStyle().FramePadding.y;
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   const ImU32 color = ImGui::GetColorU32(Theme::Warning);
+   const ImVec2 mouse = ImGui::GetMousePos();
+   for (const ClipEvent& event : clip.GetEvents()) {
+      const float x = min.x + inset + (max.x - min.x - 2.0f * inset) * event.time / duration;
+      drawList.AddLine({x, min.y}, {x, max.y}, color, 2.0f);
+      if (std::abs(mouse.x - x) <= 3.0f && mouse.y >= min.y && mouse.y <= max.y) {
+         ImGui::SetTooltip("%s at %.2f s", event.name.c_str(), event.time);
+      }
+   }
 }
 
 
@@ -137,6 +166,26 @@ void TimelinePanel::OnImGui(EditorContext& context) {
    if (ImGui::SliderFloat("##Time", &seconds, 0.0f, duration, "%.2f s")) {
       animator.PlaybackRate = 0.0f;
       animator.Time = duration > 0.0f ? seconds / duration : 0.0f;
+   }
+   DrawEventMarkers(clip);
+
+   if (m_LastEventEntity != entity) {
+      m_LastEventEntity = entity;
+      m_LastEvent.clear();
+   }
+   if (!animator.Events.empty()) {
+      m_LastEvent = animator.Events.back().name;
+   }
+   const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+   if (!clip.GetEvents().empty()) {
+      ImGui::Text("%zu event(s). Last passed: %s", clip.GetEvents().size(), m_LastEvent.empty() ? "none yet" : m_LastEvent.c_str());
+   }
+   if (clip.HasRootMotion()) {
+      // The root track's last frame is how far one play of the clip moves the character.
+      const rtm::vqvf& end = clip.GetRootMotion().back();
+      const float distance = rtm::vector_length3(end.translation);
+      const float degrees = 2.0f * std::acos(std::min(std::abs(rtm::quat_get_w(end.rotation)), 1.0f)) * 180.0f / std::numbers::pi_v<float>;
+      ImGui::Text("Root motion: %.2f m and %.0f degrees per play, kept in place while editing", distance, degrees);
    }
 }
 

@@ -3,6 +3,7 @@
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <array>
@@ -243,39 +244,105 @@ std::vector<std::optional<MeshSkin>> BindSkins(const ModelData& model, const Ske
 using JointChannels = std::array<const AnimationChannelData*, 3>;
 
 
-// Resamples the channels driving a skeleton's joints into a clip of frameCount frames over
-// duration seconds from start. A skeleton whose root is a root node of the model is scaled
-// with the model (see SplitModel), so its root joint's translation and scale are scaled by
-// rootScale to match.
-Clip ResampleClip(const std::span<const JointChannels> joints, const float start, const float duration, const uint32_t frameCount, const float rootScale) {
-   std::vector<ClipJoint> clipJoints(joints.size());
-   std::vector<rtm::quatf> rotations;
-   std::vector<rtm::vector4f> translations;
-   std::vector<rtm::vector4f> scales;
+// A joint's frames, resampled from the channels driving it: for each AnimationPath, a value
+// per frame, or none where no channel drives that part of the joint. Rotations are kept as
+// vectors (x, y, z, w) like the rest, until they are packed into a clip.
+using JointFrames = std::array<std::vector<rtm::vector4f>, 3>;
 
-   std::vector<rtm::vector4f> frames(frameCount);
+
+// Resamples the channels driving a skeleton's joints at frameCount frames over duration
+// seconds from start. A skeleton whose root is a root node of the model is scaled with the
+// model (see SplitModel), so its root joint's translation and scale are scaled by rootScale
+// to match.
+std::vector<JointFrames> ResampleJoints(const std::span<const JointChannels> joints, const float start, const float duration, const uint32_t frameCount, const float rootScale) {
+   std::vector<JointFrames> result(joints.size());
    for (std::size_t joint = 0; joint < joints.size(); ++joint) {
       for (const AnimationPath path : {AnimationPath::Translation, AnimationPath::Rotation, AnimationPath::Scale}) {
          const AnimationChannelData* channel = joints[joint][static_cast<std::size_t>(path)];
          if (channel == nullptr) {
             continue;
          }
+         std::vector<rtm::vector4f>& frames = result[joint][static_cast<std::size_t>(path)];
+         frames.resize(frameCount);
          for (uint32_t frame = 0; frame < frameCount; ++frame) {
             const float time = frameCount == 1 ? start : start + duration * static_cast<float>(frame) / static_cast<float>(frameCount - 1);
             frames[frame] = SampleAnimationChannel(*channel, time);
+         }
+         if (path != AnimationPath::Rotation && joint == 0 && rootScale != 1.0f) {
+            for (rtm::vector4f& frame : frames) {
+               frame = rtm::vector_mul(frame, rootScale);
+            }
+         }
+      }
+   }
+   return result;
+}
+
+
+// Takes root motion out of one joint of a skeleton's frames (see ExtractRootMotion), and
+// returns the root track. The joint's movement is measured in model space, so its ancestors'
+// frames are needed too; parts of a joint no channel drives are at rest. The joint's rotation
+// and translation are rewritten for every frame, and its scale left alone.
+std::vector<rtm::vqvf> ExtractClipRootMotion(std::vector<JointFrames>& frames, const Skeleton& skeleton, const uint16_t joint, const RootMotionMask& mask, const uint32_t frameCount) {
+   const auto getLocal = [&](const uint16_t index, const uint32_t frame) {
+      const rtm::vqvf& rest = skeleton.GetRestPose()[index];
+      const auto& rotations = frames[index][static_cast<std::size_t>(AnimationPath::Rotation)];
+      const auto& translations = frames[index][static_cast<std::size_t>(AnimationPath::Translation)];
+      const auto& scales = frames[index][static_cast<std::size_t>(AnimationPath::Scale)];
+      return rtm::vqv_set(
+         rotations.empty() ? rest.rotation : rtm::quat_normalize(rtm::vector_to_quat(rotations[frame])),
+         translations.empty() ? rest.translation : translations[frame],
+         scales.empty() ? rest.scale : scales[frame]
+      );
+   };
+
+   std::vector<rtm::vqvf> jointFrames(frameCount);
+   std::vector<rtm::vqvf> parentFrames(frameCount, rtm::vqv_identity());
+   const std::span<const uint16_t> parents = skeleton.GetParents();
+   for (uint32_t frame = 0; frame < frameCount; ++frame) {
+      jointFrames[frame] = getLocal(joint, frame);
+      // Up the hierarchy, each ancestor applied after the ones below it.
+      for (uint16_t ancestor = parents[joint]; ancestor != NoParent; ancestor = parents[ancestor]) {
+         parentFrames[frame] = rtm::vqv_mul(parentFrames[frame], getLocal(ancestor, frame));
+      }
+   }
+
+   std::vector<rtm::vqvf> track = ExtractRootMotion(jointFrames, parentFrames, mask);
+
+   std::vector<rtm::vector4f>& rotations = frames[joint][static_cast<std::size_t>(AnimationPath::Rotation)];
+   std::vector<rtm::vector4f>& translations = frames[joint][static_cast<std::size_t>(AnimationPath::Translation)];
+   rotations.resize(frameCount);
+   translations.resize(frameCount);
+   for (uint32_t frame = 0; frame < frameCount; ++frame) {
+      rotations[frame] = rtm::quat_to_vector(jointFrames[frame].rotation);
+      translations[frame] = jointFrames[frame].translation;
+   }
+   return track;
+}
+
+
+// Packs resampled frames into a clip: a track that never changes is kept as a single value,
+// and one no channel drives as none.
+Clip PackClip(std::vector<JointFrames> joints, const float duration, const uint32_t frameCount, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events) {
+   std::vector<ClipJoint> clipJoints(joints.size());
+   std::vector<rtm::quatf> rotations;
+   std::vector<rtm::vector4f> translations;
+   std::vector<rtm::vector4f> scales;
+
+   for (std::size_t joint = 0; joint < joints.size(); ++joint) {
+      for (const AnimationPath path : {AnimationPath::Translation, AnimationPath::Rotation, AnimationPath::Scale}) {
+         std::vector<rtm::vector4f>& frames = joints[joint][static_cast<std::size_t>(path)];
+         if (frames.empty()) {
+            continue;
          }
          if (path == AnimationPath::Rotation) {
             // q and -q are the same rotation. Keeping each frame on the same side as the one
             // before means that interpolating between frames, and checking whether they are
             // all the same, both see the rotation rather than its sign.
-            for (uint32_t frame = 1; frame < frameCount; ++frame) {
+            for (std::size_t frame = 1; frame < frames.size(); ++frame) {
                if (rtm::vector_dot(frames[frame], frames[frame - 1]) < 0.0f) {
                   frames[frame] = rtm::vector_neg(frames[frame]);
                }
-            }
-         } else if (joint == 0 && rootScale != 1.0f) {
-            for (rtm::vector4f& frame : frames) {
-               frame = rtm::vector_mul(frame, rootScale);
             }
          }
 
@@ -302,7 +369,25 @@ Clip ResampleClip(const std::span<const JointChannels> joints, const float start
          }
       }
    }
-   return Clip(duration, frameCount, std::move(clipJoints), std::move(rotations), std::move(translations), std::move(scales));
+   return Clip(duration, frameCount, std::move(clipJoints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events));
+}
+
+
+// The clip's events from its settings, with any outside the clip moved to its nearest end.
+std::vector<ClipEvent> MakeClipEvents(const ClipImportSettings* settings, const std::string& clipName, const float duration) {
+   std::vector<ClipEvent> events;
+   if (settings == nullptr) {
+      return events;
+   }
+   for (ClipEvent event : settings->events) {
+      if (!(event.time >= 0.0f && event.time <= duration)) {
+         const float time = event.time > duration ? duration : 0.0f;
+         PKZL_CORE_LOG_WARN("Event '{}' of clip '{}' is at {} seconds, outside the clip's {}. It is moved to {}.", event.name, clipName, event.time, duration, time);
+         event.time = time;
+      }
+      events.push_back(std::move(event));
+   }
+   return events;
 }
 
 
@@ -311,6 +396,7 @@ Clip ResampleClip(const std::span<const JointChannels> joints, const float start
 void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId sourceId, const ModelImportSettings& settings, KeyMaker& keys, ImportedModel& result) {
    ModelAsset& modelAsset = result.model.asset;
    const float sampleRate = std::clamp(settings.clipSampleRate, 1.0f, 1000.0f);
+   std::set<std::string, std::less<>> clipNames;
    for (std::size_t i = 0; i < model.animations.size(); ++i) {
       const AnimationData& animation = model.animations[i];
       const std::string name = animation.name.empty() ? std::format("Animation {}", i) : animation.name;
@@ -355,13 +441,43 @@ void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId s
       for (const auto& [skeleton, channels] : skeletonChannels) {
          const uint32_t rootNode = plan.jointNodes[skeleton].front();
          const float rootScale = std::ranges::contains(modelAsset.rootNodes, rootNode) ? settings.scale : 1.0f;
+         const SkeletonAsset& skeletonAsset = result.skeletons[skeleton].asset;
+         const std::string clipName = skeletonChannels.size() > 1 ? std::format("{} ({})", name, skeletonAsset.name) : name;
+         clipNames.insert(clipName);
+
+         // The clip's own settings, if it has any, and the root motion settings that apply to it.
+         const auto clipSettingsEntry = settings.clips.find(clipName);
+         const ClipImportSettings* clipSettings = clipSettingsEntry != settings.clips.end() ? &clipSettingsEntry->second : nullptr;
+         const RootMotionSettings& rootMotion = clipSettings != nullptr && clipSettings->rootMotion ? *clipSettings->rootMotion : settings.rootMotion;
+
+         std::vector<JointFrames> frames = ResampleJoints(channels, start, duration, frameCount, rootScale);
+
+         std::vector<rtm::vqvf> rootTrack;
+         if (!rootMotion.joint.empty()) {
+            if (const std::optional<uint16_t> joint = skeletonAsset.skeleton.FindJoint(rootMotion.joint)) {
+               rootTrack = ExtractClipRootMotion(frames, skeletonAsset.skeleton, *joint, rootMotion.mask, frameCount);
+               if (rootMotion.isDiscarded) {
+                  rootTrack.clear();
+               }
+            } else {
+               PKZL_CORE_LOG_WARN("Clip '{}' has no joint named '{}' to take root motion from. It plays as authored.", clipName, rootMotion.joint);
+            }
+         }
+
          ClipAsset clip{
-            .name = skeletonChannels.size() > 1 ? std::format("{} ({})", name, result.skeletons[skeleton].asset.name) : name,
+            .name = clipName,
             .skeleton = result.skeletons[skeleton].id,
-            .clip = ResampleClip(channels, start, duration, frameCount, rootScale),
+            .clip = PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration)),
          };
          const ImportedAsset<ClipAsset>& imported = result.clips.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Clip", animation.name, i), std::move(clip)));
          modelAsset.skeletons[skeleton].clips.push_back(imported.id);
+      }
+   }
+
+   // Settings for a clip the model does not have are probably for one that was renamed.
+   for (const auto& [name, clipSettings] : settings.clips) {
+      if (!clipNames.contains(name)) {
+         PKZL_CORE_LOG_WARN("There are import settings for clip '{}', but the model has no clip of that name", name);
       }
    }
 }

@@ -7,7 +7,9 @@
 
 #include <filesystem>
 #include <functional>
+#include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace Pikzel {
@@ -52,6 +54,12 @@ public:
    // A folder in the tree. Defined with the panel's implementation.
    struct Folder;
 
+   // A joint offered as the root motion joint, and how deep it is in its skeleton.
+   struct JointChoice {
+      std::string name;
+      uint32_t depth = 0;
+   };
+
    AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph);
 
    // Looks for graph files in the Assets folder again. The panel does so when it is created and
@@ -67,6 +75,9 @@ private:
    void DrawSource(const AssetSource& source);
    void DrawGraphFile(const std::filesystem::path& path);
    void DrawDetails();
+   void DrawClipSettings(const AssetSource& source);
+   // Reads the joints of the source's skeletons into m_Joints, unless they are already there.
+   void LoadJoints(const AssetSource& source);
 
    AssetDatabase& m_Database;
    CompileCallback m_OnCompiled;
@@ -80,6 +91,10 @@ private:
    // taken from. They are only written to the source when applied.
    ModelImportSettings m_EditedSettings;
    AssetId m_EditedSettingsSource;
+   // The joints of the selected source's skeletons, read from their compiled files, and which
+   // source they are of. Read again when the selection changes or something is compiled.
+   std::vector<JointChoice> m_Joints;
+   AssetId m_JointsSource;
 
    // What was asked for while drawing, done once the panel has been drawn (see OnImGui).
    bool m_IsRefreshRequested = false;

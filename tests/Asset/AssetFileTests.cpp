@@ -37,7 +37,8 @@ pk::MeshAsset MakeMesh() {
 
 
 // Two joints over three frames: the first's rotation animated, the second's translation
-// constant and its scale animated.
+// constant and its scale animated. A root track moving along z, and two events, given out of
+// order.
 pk::ClipAsset MakeClipAsset() {
    std::vector<pk::ClipJoint> joints(2);
    joints[0].rotation = {.first = 0, .count = 3};
@@ -52,7 +53,13 @@ pk::ClipAsset MakeClipAsset() {
          std::move(joints),
          {rtm::quat_identity(), rtm::quat_set(0.0f, 0.0f, 0.6f, 0.8f), rtm::quat_set(0.0f, 0.0f, 0.8f, 0.6f)},
          {rtm::vector_set(1.0f, 2.0f, 3.0f)},
-         {rtm::vector_set(1.0f), rtm::vector_set(2.0f), rtm::vector_set(3.0f)}
+         {rtm::vector_set(1.0f), rtm::vector_set(2.0f), rtm::vector_set(3.0f)},
+         {
+            rtm::vqv_identity(),
+            rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_set(1.0f)),
+            rtm::vqv_set(rtm::quat_set(0.0f, 0.6f, 0.0f, 0.8f), rtm::vector_set(0.0f, 0.0f, 2.0f), rtm::vector_set(1.0f)),
+         },
+         {{.name = "FootDown", .time = 0.25f}, {.name = "Start", .time = 0.0f}}
       ),
    };
 }
@@ -301,6 +308,13 @@ TEST_CASE("Compiled clips round-trip", "[asset][file][animation]") {
    CHECK(rtm::vector_get_z(loaded.clip.GetTranslations()[0]) == 3.0f);
    REQUIRE(loaded.clip.GetScales().size() == 3);
    CHECK(rtm::vector_get_y(loaded.clip.GetScales()[1]) == 2.0f);
+
+   REQUIRE(loaded.clip.GetRootMotion().size() == 3);
+   CHECK(rtm::vector_get_z(loaded.clip.GetRootMotion()[2].translation) == 2.0f);
+   CHECK(rtm::quat_get_y(loaded.clip.GetRootMotion()[2].rotation) == 0.6f);
+   CHECK(rtm::vector_get_x(loaded.clip.GetRootMotion()[2].scale) == 1.0f);
+   // Sorted by time.
+   CHECK(std::vector(loaded.clip.GetEvents().begin(), loaded.clip.GetEvents().end()) == std::vector<pk::ClipEvent>{{.name = "Start", .time = 0.0f}, {.name = "FootDown", .time = 0.25f}});
 }
 
 
@@ -309,9 +323,11 @@ TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file]
    // of scale starting at the second of three values.
    const std::vector<std::byte> good = pk::SerializeAsset(s_Id, MakeClipAsset());
    std::vector<std::byte> bad = good;
-   // The second joint's scale track is the last 8 bytes of the joints, which follow the name,
-   // skeleton id, duration, frame count and joint count.
-   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - 2 * 24;
+   // The second joint's scale track is the last 8 bytes of the joints. After them come the
+   // rotations, translations and scales, the root track (7 floats a frame) and the events
+   // (each a name's length and characters, and a time).
+   const std::size_t events = 4 + (4 + 5 + 4) + (4 + 8 + 4);
+   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - (4 + 3 * 28) - events - 2 * 24;
    const std::size_t secondScaleFirst = joints + 24 + 16;
    CHECK(std::to_integer<int>(bad[secondScaleFirst]) == 0);
    bad[secondScaleFirst] = std::byte{1};

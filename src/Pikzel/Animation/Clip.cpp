@@ -2,6 +2,7 @@
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <cmath>
@@ -61,13 +62,15 @@ void SampleTrack(const ClipTrack& track, const std::span<const T> values, const 
 }
 
 
-Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales)
+Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events)
 : m_Duration(duration)
 , m_FrameCount(frameCount)
 , m_Joints(std::move(joints))
 , m_Rotations(std::move(rotations))
 , m_Translations(std::move(translations))
-, m_Scales(std::move(scales)) {
+, m_Scales(std::move(scales))
+, m_RootMotion(std::move(rootMotion))
+, m_Events(std::move(events)) {
    if (m_FrameCount == 0) {
       throw std::invalid_argument("A clip must have at least one frame");
    }
@@ -82,6 +85,16 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
       CheckTrack(m_Joints[i].translation, m_FrameCount, m_Translations.size(), i, "translation");
       CheckTrack(m_Joints[i].scale, m_FrameCount, m_Scales.size(), i, "scale");
    }
+   if (!m_RootMotion.empty() && m_RootMotion.size() != m_FrameCount) {
+      throw std::invalid_argument(std::format("A clip of {} frames has a root track of {}; it needs one per frame, or none", m_FrameCount, m_RootMotion.size()));
+   }
+   for (const ClipEvent& event : m_Events) {
+      if (!(event.time >= 0.0f && event.time <= m_Duration)) {
+         throw std::invalid_argument(std::format("Event '{}' is at {} seconds, outside a clip of {}", event.name, event.time, m_Duration));
+      }
+   }
+   // Stable, so that events at the same time keep the order they were authored in.
+   std::ranges::stable_sort(m_Events, {}, &ClipEvent::time);
 }
 
 
@@ -120,6 +133,21 @@ std::span<const rtm::vector4f> Clip::GetScales() const {
 }
 
 
+std::span<const rtm::vqvf> Clip::GetRootMotion() const {
+   return m_RootMotion;
+}
+
+
+bool Clip::HasRootMotion() const {
+   return !m_RootMotion.empty();
+}
+
+
+std::span<const ClipEvent> Clip::GetEvents() const {
+   return m_Events;
+}
+
+
 void SampleClip(const Clip& clip, const Skeleton& skeleton, const float time, const std::span<rtm::vqvf> pose) {
    if (clip.GetJointCount() != skeleton.GetJointCount() || pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Sampling a clip of {} joints for a skeleton of {} into a pose of {}; they must all be the same", clip.GetJointCount(), skeleton.GetJointCount(), pose.size()));
@@ -142,6 +170,18 @@ void SampleClip(const Clip& clip, const Skeleton& skeleton, const float time, co
       SampleTrack(joints[i].translation, clip.GetTranslations(), position, pose[i].translation, lerpVector);
       SampleTrack(joints[i].scale, clip.GetScales(), position, pose[i].scale, lerpVector);
    }
+}
+
+
+rtm::vqvf SampleRootMotion(const Clip& clip, const float time) {
+   const std::span<const rtm::vqvf> track = clip.GetRootMotion();
+   if (track.empty()) {
+      return rtm::vqv_identity();
+   }
+   const FramePosition position = FindFrames(clip, time);
+   const rtm::vqvf& before = track[position.before];
+   const rtm::vqvf& after = track[position.after];
+   return rtm::vqv_set(rtm::quat_lerp(before.rotation, after.rotation, position.alpha), rtm::vector_lerp(before.translation, after.translation, position.alpha), rtm::vector_set(1.0f));
 }
 
 }

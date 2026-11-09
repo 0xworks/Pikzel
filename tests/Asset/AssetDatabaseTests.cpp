@@ -219,6 +219,45 @@ TEST_CASE("Import settings are saved in the .meta file and used when compiling",
 }
 
 
+TEST_CASE("Root motion and clip settings are saved in the .meta file, readably", "[asset][database][animation]") {
+   const TestProject project("DatabaseClipSettings");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const pk::AssetId id = database.GetSources()[0].id;
+
+   // A model without them has neither in its .meta.
+   CHECK(ReadText(project.GetModels() / "Triangle.gltf.meta").find("rootMotion") == std::string::npos);
+
+   pk::ModelImportSettings settings;
+   settings.rootMotion = {.joint = "root", .mask = {.translationAxes = {true, true, false}, .rotation = pk::RootMotionRotation::Full}};
+   settings.clips["Walk"].events = {{.name = "FootDown", .time = 0.25f}};
+   settings.clips["Idle"].rootMotion = pk::RootMotionSettings{.isDiscarded = true};
+   database.SetImportSettings(id, settings);
+
+   const std::string meta = ReadText(project.GetModels() / "Triangle.gltf.meta");
+   CHECK(meta.find(R"("translation": "xy")") != std::string::npos);
+   CHECK(meta.find(R"("rotation": "full")") != std::string::npos);
+
+   pk::AssetDatabase reopened(project.directory.GetPath());
+   reopened.Refresh();
+   CHECK(reopened.GetSources()[0].settings == settings);
+
+   // Words it does not know are errors, rather than silently becoming defaults.
+   const auto withRotation = [&](const std::string_view rotation) {
+      return std::format(R"({{"format": "Pikzel Meta", "version": 1, "id": "{}", "importer": "gltf", "settings": {{"rootMotion": {{"joint": "root", "rotation": "{}"}}}}}})", id, rotation);
+   };
+   WriteText(project.GetModels() / "Triangle.gltf.meta", withRotation("sideways"));
+   pk::AssetDatabase invalid(project.directory.GetPath());
+   invalid.Refresh();
+   CHECK(invalid.GetSources().empty());
+   WriteText(project.GetModels() / "Triangle.gltf.meta", withRotation("none"));
+   pk::AssetDatabase valid(project.directory.GetPath());
+   valid.Refresh();
+   REQUIRE(valid.GetSources().size() == 1);
+   CHECK(valid.GetSources()[0].settings.rootMotion.mask.rotation == pk::RootMotionRotation::None);
+}
+
+
 TEST_CASE("Moving a source with its .meta keeps its id; removing it removes its assets", "[asset][database]") {
    const TestProject project("DatabaseMove");
    pk::AssetDatabase database(project.directory.GetPath());

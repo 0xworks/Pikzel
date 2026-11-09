@@ -24,7 +24,8 @@ namespace {
 // Increment whenever the layout of any asset type changes.
 //  2: skeletons; skins on meshes; skeletons on models.
 //  3: clips; clips on models' skeletons.
-constexpr uint32_t s_AssetFileVersion = 3;
+//  4: clips' root tracks and events.
+constexpr uint32_t s_AssetFileVersion = 4;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -525,7 +526,9 @@ void ReadData(BinaryReader& reader, SkeletonAsset& asset) {
 
 
 // A clip's frames, as floats: four per rotation (x, y, z, w), three per translation and scale.
-// Its tracks' ranges are checked by the clip itself when it is read.
+// Then its root track, seven floats a frame (rotation, then translation: its scale is always
+// 1), and its events, each a name and a time. Its tracks' ranges, and its events' times, are
+// checked by the clip itself when it is read.
 void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
    const Clip& clip = asset.clip;
    writer.WriteString(asset.name);
@@ -548,6 +551,21 @@ void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
          values.push_back({rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)});
       }
       writer.WriteVector(values);
+   }
+
+   std::vector<std::array<float, 7>> rootMotion;
+   rootMotion.reserve(clip.GetRootMotion().size());
+   for (const rtm::vqvf& root : clip.GetRootMotion()) {
+      const rtm::quatf r = root.rotation;
+      const rtm::vector4f t = root.translation;
+      rootMotion.push_back({rtm::quat_get_x(r), rtm::quat_get_y(r), rtm::quat_get_z(r), rtm::quat_get_w(r), rtm::vector_get_x(t), rtm::vector_get_y(t), rtm::vector_get_z(t)});
+   }
+   writer.WriteVector(rootMotion);
+
+   writer.WriteCount(clip.GetEvents().size());
+   for (const ClipEvent& event : clip.GetEvents()) {
+      writer.WriteString(event.name);
+      writer.Write(event.time);
    }
 }
 
@@ -573,9 +591,21 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
    std::vector<rtm::vector4f> translations = readVectors();
    std::vector<rtm::vector4f> scales = readVectors();
 
-   // The clip checks its own tracks.
+   std::vector<rtm::vqvf> rootMotion;
+   for (const std::array<float, 7>& r : reader.ReadVector<std::array<float, 7>>()) {
+      rootMotion.push_back(rtm::vqv_set(rtm::quat_set(r[0], r[1], r[2], r[3]), rtm::vector_set(r[4], r[5], r[6], 0.0f), rtm::vector_set(1.0f)));
+   }
+
+   // An event is at least its name's length and its time.
+   std::vector<ClipEvent> events(reader.ReadCount(sizeof(uint32_t) + sizeof(float)));
+   for (ClipEvent& event : events) {
+      event.name = reader.ReadString();
+      event.time = reader.Read<float>();
+   }
+
+   // The clip checks its own tracks and events.
    try {
-      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales));
+      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

@@ -1,5 +1,6 @@
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Graph/GraphSerializer.h"
@@ -7,9 +8,18 @@
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <imgui.h>
+#include <imgui_stdlib.h>
+
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstring>
+#include <exception>
 #include <format>
+#include <optional>
+#include <ranges>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -112,6 +122,103 @@ const AssetInfo* FindDraggableAsset(const AssetSource& source) {
    return nullptr;
 }
 
+
+// The joint whose movement becomes root motion, chosen from the model's joints, indented to
+// show the hierarchy. A joint named in the settings but not in the list (the model has not
+// compiled, or no longer has it) is still shown, so that it is not lost by opening the combo.
+void DrawRootJointRow(std::string& joint, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+   Widgets::Row("Joint");
+   const bool isKnown = joint.empty() || std::ranges::contains(joints, joint, &AssetBrowserPanel::JointChoice::name);
+   std::string preview = joint.empty() ? "(none)" : joint;
+   if (!isKnown) {
+      preview += " (not found)";
+   }
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   if (ImGui::BeginCombo("##Joint", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+      if (ImGui::Selectable("(none)", joint.empty())) {
+         joint.clear();
+      }
+      for (const AssetBrowserPanel::JointChoice& choice : joints) {
+         const ScopedId id(choice.name.c_str());
+         const std::string label = std::format("{:{}}{}", "", choice.depth * 2, choice.name);
+         const bool isSelected = choice.name == joint;
+         if (ImGui::Selectable(label.c_str(), isSelected)) {
+            joint = choice.name;
+         }
+         if (isSelected) {
+            ImGui::SetItemDefaultFocus();
+         }
+      }
+      ImGui::EndCombo();
+   }
+   ImGui::SetItemTooltip("The joint whose movement moves the character: usually the topmost joint (often called root), or the hips if there is nothing above them. None for no root motion.");
+}
+
+
+// Rows for root motion settings, in a PropertyTable.
+void DrawRootMotionRows(RootMotionSettings& settings, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+   DrawRootJointRow(settings.joint, joints);
+
+   Widgets::Row("Translation");
+   {
+      const ScopedId id("Translation");
+      std::array<bool, 3>& axes = settings.mask.translationAxes;
+      ImGui::Checkbox("X", &axes[0]);
+      ImGui::SameLine();
+      ImGui::Checkbox("Y", &axes[1]);
+      ImGui::SameLine();
+      ImGui::Checkbox("Z", &axes[2]);
+   }
+   ImGui::SetItemTooltip("Which axes of the joint's movement, in model space, move the character. Usually X and Z, leaving the vertical in the pose.");
+
+   static constexpr std::array<const char*, 3> rotations = {"None", "Yaw", "Full"};
+   int rotation = static_cast<int>(settings.mask.rotation);
+   if (Widgets::Combo("Rotation", rotation, rotations)) {
+      settings.mask.rotation = static_cast<RootMotionRotation>(rotation);
+   }
+   ImGui::SetItemTooltip("How much of the joint's turning turns the character: none, its turning about the up axis, or all of it.");
+
+   Widgets::Checkbox("Discard", settings.isDiscarded);
+   ImGui::SetItemTooltip("Take the movement out and throw it away, so that the clip plays in place.");
+}
+
+
+// One clip's settings: its own root motion, if it overrides the model's, and its events.
+void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+   if (const PropertyTable table("Clip"); table) {
+      bool hasOwnRootMotion = settings.rootMotion.has_value();
+      if (Widgets::Checkbox("Own Root Motion", hasOwnRootMotion)) {
+         settings.rootMotion = hasOwnRootMotion ? std::optional(modelRootMotion) : std::nullopt;
+      }
+      ImGui::SetItemTooltip("Root motion settings of its own, rather than the model's.");
+      if (settings.rootMotion) {
+         DrawRootMotionRows(*settings.rootMotion, joints);
+      }
+   }
+
+   // Events: a name and a time each.
+   std::optional<std::size_t> removed;
+   for (std::size_t i = 0; i < settings.events.size(); ++i) {
+      const ScopedId id(static_cast<int>(i));
+      ClipEvent& event = settings.events[i];
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+      ImGui::InputTextWithHint("##Name", "Event name", &event.name);
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+      ImGui::DragFloat("##Time", &event.time, 0.01f, 0.0f, 1000.0f, "%.2f s");
+      ImGui::SameLine();
+      if (ImGui::Button("X", {ImGui::GetFrameHeight(), 0.0f})) {
+         removed = i;
+      }
+      ImGui::SetItemTooltip("Remove the event");
+   }
+   if (removed) {
+      settings.events.erase(settings.events.begin() + static_cast<std::ptrdiff_t>(*removed));
+   }
+   if (ImGui::Button("Add Event")) {
+      settings.events.push_back({.name = std::format("Event {}", settings.events.size() + 1)});
+   }
+}
 }
 
 
@@ -217,6 +324,7 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       RefreshGraphFiles();
       m_Database.Refresh();
       m_OnCompiled(m_Database.CompileStale());
+      m_JointsSource = {};
    }
    if (std::exchange(m_IsApplyRequested, false)) {
       m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
@@ -224,6 +332,8 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
    }
    if (const std::optional<AssetId> source = std::exchange(m_ReimportRequest, std::nullopt)) {
       m_OnCompiled(m_Database.Compile(*source));
+      // The skeletons may have changed.
+      m_JointsSource = {};
    }
 }
 
@@ -331,6 +441,79 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
 }
 
 
+void AssetBrowserPanel::LoadJoints(const AssetSource& source) {
+   if (m_JointsSource == source.id) {
+      return;
+   }
+   m_JointsSource = source.id;
+   m_Joints.clear();
+   // A model with several skeletons lists the joints of each, a name shared between them once.
+   for (const AssetInfo& asset : source.assets) {
+      if (asset.type != AssetType::Skeleton) {
+         continue;
+      }
+      try {
+         const SkeletonAsset skeletonAsset = ReadAssetFile<SkeletonAsset>(m_Database.GetCompiledDirectory(), asset.id);
+         const Skeleton& skeleton = skeletonAsset.skeleton;
+         const std::span<const uint16_t> parents = skeleton.GetParents();
+         std::vector<uint32_t> depths(skeleton.GetJointCount(), 0);
+         for (uint32_t joint = 0; joint < skeleton.GetJointCount(); ++joint) {
+            // Parents come before their children, so a parent's depth is already known.
+            depths[joint] = parents[joint] == NoParent ? 0 : depths[parents[joint]] + 1;
+            const std::string& name = skeleton.GetJointNames()[joint];
+            if (!std::ranges::contains(m_Joints, name, &JointChoice::name)) {
+               m_Joints.push_back({.name = name, .depth = depths[joint]});
+            }
+         }
+      } catch (const std::exception& e) {
+         PKZL_LOG_WARN("Cannot list the joints of '{}': {}", asset.name, e.what());
+      }
+   }
+}
+
+
+// Root motion for the whole model, and settings for each of its clips. Clips are listed from
+// the last compile, so a model must have compiled once before its clips can be set up.
+void AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
+   const auto isClip = [](const AssetInfo& asset) {
+      return asset.type == AssetType::Clip;
+   };
+   if (std::ranges::none_of(source.assets, isClip) && m_EditedSettings.clips.empty()) {
+      return;
+   }
+   LoadJoints(source);
+
+   if (ImGui::TreeNodeEx("Root Motion", ImGuiTreeNodeFlags_DefaultOpen)) {
+      if (const PropertyTable table("RootMotion"); table) {
+         DrawRootMotionRows(m_EditedSettings.rootMotion, m_Joints);
+      }
+      ImGui::TreePop();
+   }
+
+   if (ImGui::TreeNode("Clips")) {
+      for (const AssetInfo& asset : source.assets | std::views::filter(isClip)) {
+         // A clip's settings are kept only while there is something in them, so that the
+         // .meta lists only the clips that have been set up.
+         const auto existing = m_EditedSettings.clips.find(asset.name);
+         ClipImportSettings settings = existing != m_EditedSettings.clips.end() ? existing->second : ClipImportSettings{};
+         const bool isSet = settings != ClipImportSettings{};
+         // A clip with settings of its own is marked; the ### keeps its id the same either way.
+         const std::string label = std::format("{}{}###{}", asset.name, isSet ? " *" : "", asset.name);
+         if (ImGui::TreeNode(label.c_str())) {
+            DrawClipSettingsRows(settings, m_EditedSettings.rootMotion, m_Joints);
+            ImGui::TreePop();
+         }
+         if (settings != ClipImportSettings{}) {
+            m_EditedSettings.clips[asset.name] = std::move(settings);
+         } else if (existing != m_EditedSettings.clips.end()) {
+            m_EditedSettings.clips.erase(existing);
+         }
+      }
+      ImGui::TreePop();
+   }
+}
+
+
 void AssetBrowserPanel::DrawDetails() {
    const AssetSource* source = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
    if (source == nullptr) {
@@ -378,21 +561,30 @@ void AssetBrowserPanel::DrawDetails() {
       Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
       ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
    }
+   DrawClipSettings(*source);
 
-   const bool isEdited = m_EditedSettings != source->settings;
-   {
-      const ScopedDisabled disabled(!isEdited);
-      if (ImGui::Button("Apply")) {
+   // Changed settings are applied (saved to the .meta file, then reimported with) or reverted.
+   // Unchanged, the source can be reimported with the settings it has. Only one or the other
+   // is offered, so that there is no reimporting that quietly ignores changes not yet applied.
+   ImGui::Spacing();
+   if (m_EditedSettings != source->settings) {
+      if (ImGui::Button("Apply & Reimport")) {
          m_IsApplyRequested = true;
       }
+      ImGui::SetItemTooltip("Save these settings to the source's .meta file, and reimport it with them.");
       ImGui::SameLine();
       if (ImGui::Button("Revert")) {
          m_EditedSettings = source->settings;
       }
-   }
-   ImGui::SameLine();
-   if (ImGui::Button("Reimport")) {
-      m_ReimportRequest = source->id;
+      ImGui::SetItemTooltip("Go back to the saved settings.");
+      ImGui::SameLine();
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextUnformatted("Not applied");
+   } else {
+      if (ImGui::Button("Reimport")) {
+         m_ReimportRequest = source->id;
+      }
+      ImGui::SetItemTooltip("Import the source again with its saved settings.");
    }
 }
 
