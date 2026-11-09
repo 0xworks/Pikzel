@@ -1,7 +1,5 @@
 # Node Graphs
 
-This document describes the node graph framework as built so far. The design it follows, and the phases still to come, are in [NodeGraphBrief.md](NodeGraphBrief.md).
-
 Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, validation, the questions every compiler asks of a graph, saving and loading, and the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
 
 ## Pieces
