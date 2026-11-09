@@ -15,7 +15,8 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 | `ComputeExposure` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
 | `Environment` | `Scene/Components/Environment.h` | The scene's surroundings: a panorama asset or a simple sky, its intensity, and whether it is seen. |
 | `EnvironmentMaps` | `Renderer/EnvironmentMaps.h` | An environment prepared for image-based lighting. |
-| `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
+| `GpuSkin` | `Renderer/GpuAssets.h` | **Internal.** What the skinning pass needs of a skinned mesh. |
+| `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang`, `Skinning.slang`, `Lines.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
 
 ## Data flow
 
@@ -121,11 +122,26 @@ When the maps to use change, the renderer waits for the GPU to go idle before po
 
 ModelViewer adds the environment entity after loading the model's assets, because the simple sky's intensity is chosen from the scene's lights and bounds, which need the meshes uploaded first. A panorama given with `--environment` is added to the asset manager directly (`AssetManager::Add`), as the model's parts are.
 
+## Skinned meshes
+
+A mesh asset with a skin is drawn posed by the nearest `Animator` at or above its entity that holds a pose of its skeleton (see [Animation.md](Animation.md)). Each `Render` first skins every such mesh instance in a compute pass (`Skinning.slang`), then draws it like any other mesh, from the skinned vertices:
+
+- On the CPU, each instance's joint matrices (inverse bind × the joint's transform in the pose) are written one after another into the frame's joint buffer.
+- One dispatch per instance reads the mesh's vertices and its joints and weights, blends each vertex's joint matrices, and writes the result into the frame's skinned vertex buffer, each instance into a range of its own. A buffer barrier then makes the writes visible to the draws.
+- Every pass (shadows, main, entity ids) draws the instance from that buffer, with its range's start added to each submesh's base vertex. The vertices are in the Animator entity's space, so they are drawn with that entity's world transform; the mesh entity's own transform plays no part.
+- The bounds come from the pose too: at upload, each joint gets the box around the vertices it moves, in its own space, and each frame those boxes are moved with their joints. That is exact enough for culling and shadow fitting without touching the vertices on the CPU.
+
+The joint and skinned vertex buffers are kept once per frame in flight, made when first needed and replaced by bigger ones when the scene outgrows them. Since everything the skinning pass binds changes with each instance, it is bound directly to the pipeline as **root descriptors** (push descriptors on Vulkan) and push constants rather than descriptor sets, which cannot be freed one at a time (see `RootDescriptor` in `Pipeline.h`). The mesh's own vertex buffer doubles as a structured buffer for the pass to read.
+
+Skinning in a compute pass rather than in the vertex shader skins each vertex once per frame rather than once per pass, gives every pass ordinary vertices, and leaves skinned positions where ray tracing and motion vectors will want them (see the brief, `docs/AnimationBrief.md`).
+
+`SceneView::isSkeletonViewEnabled` draws every posed skeleton over the scene: each bone as a line to its parent, and each joint's axes (x red, y green, z blue) scaled by its length, through a lines pipeline with depth testing off (`Lines.slang`).
+
 ## Not yet
 
-- **Skinned meshes.** The next step for animation: a skinned `MeshInstance` variant, joint matrices per entity, and a skinning vertex shader or compute pass.
 - **More lights.** The fixed array of 16 lights and the per-pixel loop over all of them suit small scenes. Many lights need a structured buffer and tiled or clustered culling.
 - **Instancing and GPU-driven rendering.** Each submesh is one draw call. Instanced draws for repeated meshes, and later GPU culling and indirect draws, come when draw counts call for them.
 - **Shadow caching** for static lights and geometry, as described above.
 - **Unloading unused assets.** GPU copies stay until `ReleaseAssets` or `InvalidateAssets`. Evicting what no scene has drawn for a while comes with large, streamed worlds.
 - **Asynchronous upload** through a staging ring and the transfer queue, as described above.
+- **Skinning on the GPU end to end.** Joint matrices are made on the CPU and uploaded each frame. With many characters, the model-space poses could go up instead and the matrices be made by a compute pass; and skinned instances could be drawn with one dispatch rather than one each.

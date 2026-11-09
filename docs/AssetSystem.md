@@ -7,8 +7,8 @@ This document describes how a project's source files become assets that the engi
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `AssetId`, `GenerateAssetId`, `DeriveAssetId` | `Asset/AssetId.h` | A 128-bit asset identity, random or derived from another. |
-| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
-| `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material and texture asset per part. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture and skeleton asset per part. |
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
 | `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
 | `AssetDatabase` | `Asset/AssetDatabase.h` | The source side: scans a project, keeps `.meta` files, decides what is out of date and compiles it. Editor and tools only. |
@@ -72,13 +72,14 @@ The cost is that the `.meta` must move with its source. One left behind is repor
 
 ### Sub-asset ids are derived
 
-One glTF file becomes many assets: one **model** (its node hierarchy), and a **mesh**, **material** and **texture** asset for each of its meshes, materials and images (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
+One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, and a **skeleton** for each connected set of joints (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
 
 ```
 DeriveAssetId(sourceId, "Mesh/Body")
 DeriveAssetId(sourceId, "Material/Visor")
 DeriveAssetId(sourceId, "Texture/#3")      // an unnamed part uses its index
 DeriveAssetId(sourceId, "Mesh/Wheel#1")    // the second part named "Wheel"
+DeriveAssetId(sourceId, "Skeleton/Hips")   // named after its root joint
 ```
 
 `DeriveAssetId` hashes the parent id and the key (two FNV-1a hashes seeded differently, each mixed with SplitMix64's finaliser to spread the bits), so the same source and key always give the same id, and different keys give unrelated ones.
@@ -168,6 +169,16 @@ A glTF file could have been compiled into one asset holding everything. Splittin
 
 The cost is more, smaller files, and that a mesh's geometry has its own vertex and index buffer, rather than all of a model's meshes sharing one, so drawing a model binds one buffer pair per mesh rather than per model. That is a few extra binds per model, which the renderer's draw sorting keeps to a minimum.
 
+### Skeletons
+
+glTF has no skeletons, only skins: a skin lists the nodes a mesh is bound to, and those nodes are ordinary nodes in the hierarchy. The engine wants a skeleton as a thing of its own (see [Animation.md](Animation.md#skeletons)), so the splitter makes them:
+
+1. Each skin's joints are marked, along with every node between them and their lowest common ancestor, so that the joints are connected. A skin's joints need not be, in glTF.
+2. Nodes that lie between two marked nodes are marked too, which joins skins that share a hierarchy (two meshes skinned to overlapping parts of one character) into one skeleton.
+3. Each marked node whose parent is unmarked roots a skeleton, whose joints are listed depth first, so every parent comes before its children.
+
+The skeleton's rest pose is its nodes' local transforms, after the import scale (so a skeleton whose root is a root node is scaled with it). The model asset records each skeleton's id and which nodes are its joints (`ModelSkeleton`), and each node that places a skinned mesh, which skeleton (`ModelNode::skeleton`). Each skinned mesh's skin (`MeshSkin`) names its skeleton, maps the skin's joint indices to the skeleton's, and keeps the inverse bind matrices and the per-vertex joints and weights. A mesh is bound with the skin of the first node that places it; glTF lets two nodes place one mesh with different skins, which is rare and is reported.
+
 ## Using assets
 
 ### In scenes
@@ -206,7 +217,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 
 - `AssetIdTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
 - `AssetFileTests.cpp`: every asset type survives writing and reading, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
-- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings.
+- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, and skins becoming skeletons, parents first, joined across nodes that are not joints.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
 - `AssetDatabaseTests.cpp`: `.meta` creation, staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, and cleanup after a source is deleted.
 
@@ -214,7 +225,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 
 - **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
 - **Standalone textures**, as sources of their own, which materials in different models could share.
-- **More asset types**: skeletons and animation clips, audio, scenes as assets.
+- **More asset types**: animation clips, audio, scenes as assets.
 - **Moving and renaming in the asset browser**, which would move each `.meta` with its source.
 - **Parallel compiling**, and compiling in the background while the editor stays responsive.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.

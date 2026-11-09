@@ -2,6 +2,9 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Sampler.h"
 
+#include <rtm/matrix3x4f.h>
+#include <rtm/vector4f.h>
+
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -65,10 +68,43 @@ GpuMesh UploadMesh(GraphicsDevice& device, const MeshAsset& mesh) {
    const auto vertexData = mesh.vertices.empty() ? std::as_bytes(std::span(&placeholderVertex, 1)) : std::as_bytes(std::span(mesh.vertices));
    const auto indexData = mesh.indices.empty() ? std::as_bytes(std::span(&placeholderIndex, 1)) : std::as_bytes(std::span(mesh.indices));
 
+   // The skinning pass reads a skinned mesh's vertices as a structured buffer.
+   const bool isSkinned = mesh.skin.has_value() && !mesh.vertices.empty();
+   const BufferUsage vertexUsage = isSkinned ? BufferUsage::Vertex | BufferUsage::ShaderResource : BufferUsage::Vertex;
    GpuMesh result{
-      .vertexBuffer = Buffer(device, BufferUsage::Vertex, vertexData),
+      .vertexBuffer = Buffer(device, vertexUsage, vertexData, isSkinned ? sizeof(MeshVertex) : 0),
       .indexBuffer = Buffer(device, BufferUsage::Index, indexData),
    };
+   if (isSkinned) {
+      const MeshSkin& skin = *mesh.skin;
+      GpuSkin& gpuSkin = result.skin.emplace(GpuSkin{
+         .skeleton = skin.skeleton,
+         .vertexBuffer = Buffer(device, BufferUsage::ShaderResource, std::as_bytes(std::span(skin.vertices)), sizeof(SkinVertex)),
+         .vertexCount = static_cast<uint32_t>(skin.vertices.size()),
+         .joints = skin.joints,
+         .inverseBindMatrices = skin.inverseBindMatrices,
+      });
+
+      gpuSkin.jointBounds.resize(skin.joints.size());
+      for (std::size_t i = 0; i < skin.vertices.size(); ++i) {
+         const rtm::vector4f position = rtm::vector_load3(mesh.vertices[i].position.data());
+         const SkinVertex& skinVertex = skin.vertices[i];
+         for (std::size_t j = 0; j < skinVertex.joints.size(); ++j) {
+            if (skinVertex.weights[j] <= 0.0f) {
+               continue;
+            }
+            const uint16_t joint = skinVertex.joints[j];
+            const rtm::vector4f jointPosition = rtm::matrix_mul_point3(position, skin.inverseBindMatrices[joint]);
+            std::optional<BoundingBox>& bounds = gpuSkin.jointBounds[joint];
+            if (bounds) {
+               bounds->min = rtm::vector_min(bounds->min, jointPosition);
+               bounds->max = rtm::vector_max(bounds->max, jointPosition);
+            } else {
+               bounds = BoundingBox{jointPosition, jointPosition};
+            }
+         }
+      }
+   }
    result.submeshes.reserve(mesh.submeshes.size());
    for (const MeshSubmesh& submesh : mesh.submeshes) {
       result.submeshes.push_back({

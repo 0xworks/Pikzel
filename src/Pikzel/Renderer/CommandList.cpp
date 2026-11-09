@@ -36,6 +36,21 @@ nri::AccessLayoutStage ToNri(const TextureState state) {
    }
 }
 
+
+nri::AccessStage ToNri(const BufferState state) {
+   switch (state) {
+      case BufferState::VertexBuffer:
+         return {nri::AccessBits::VERTEX_BUFFER, nri::StageBits::VERTEX_SHADER};
+      case BufferState::ShaderResource:
+         return {nri::AccessBits::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER};
+      case BufferState::Storage:
+         return {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::StageBits::COMPUTE_SHADER};
+      case BufferState::Undefined:
+      default:
+         return {nri::AccessBits::NONE, nri::StageBits::NONE};
+   }
+}
+
 }
 
 
@@ -184,6 +199,35 @@ void CommandList::PushConstants(const std::span<const std::byte> data) {
 }
 
 
+void CommandList::SetRootDescriptor(const uint32_t index, const Buffer& buffer) {
+   assert(m_BoundPipeline && "BindPipeline() must be called before SetRootDescriptor()");
+   const auto& rootDescriptors = m_BoundPipeline->GetRootDescriptors();
+   assert(index < rootDescriptors.size() && "The bound pipeline has no root descriptor at this index");
+
+   nri::Descriptor* descriptor = nullptr;
+   switch (rootDescriptors[index].type) {
+      case DescriptorType::StructuredBuffer:
+         descriptor = &buffer.GetNriShaderResourceView();
+         break;
+      case DescriptorType::StorageStructuredBuffer:
+         descriptor = &buffer.GetNriStorageView();
+         break;
+      case DescriptorType::ConstantBuffer:
+      default:
+         descriptor = &buffer.GetNriConstantBufferView();
+         break;
+   }
+
+   const nri::SetRootDescriptorDesc desc = {
+      .rootDescriptorIndex = index,
+      .descriptor = descriptor,
+      .offset = 0,
+      .bindPoint = GetBindPoint(*m_BoundPipeline),
+   };
+   m_Nri->CmdSetRootDescriptor(*m_CommandBuffer, desc);
+}
+
+
 void CommandList::Draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex, const uint32_t firstInstance) {
    assert(m_BoundPipeline && "BindPipeline() must be called before Draw()");
    m_Nri->CmdDraw(*m_CommandBuffer, {vertexCount, instanceCount, firstVertex, firstInstance});
@@ -216,6 +260,19 @@ void CommandList::TransitionTexture(const Texture& texture, const TextureState b
    nri::BarrierDesc desc = {};
    desc.textures = &barrier;
    desc.textureNum = 1;
+   m_Nri->CmdBarrier(*m_CommandBuffer, desc);
+}
+
+
+void CommandList::TransitionBuffer(const Buffer& buffer, const BufferState before, const BufferState after) {
+   nri::BufferBarrierDesc barrier = {};
+   barrier.buffer = &buffer.GetNriBuffer();
+   barrier.before = ToNri(before);
+   barrier.after = ToNri(after);
+
+   nri::BarrierDesc desc = {};
+   desc.buffers = &barrier;
+   desc.bufferNum = 1;
    m_Nri->CmdBarrier(*m_CommandBuffer, desc);
 }
 

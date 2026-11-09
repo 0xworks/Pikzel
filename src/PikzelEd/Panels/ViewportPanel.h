@@ -144,6 +144,7 @@ private:
    float m_NearDistance = 0.01f;
    float m_Ev100 = 15.0f;
    bool m_IsCascadeViewEnabled = false;
+   bool m_IsSkeletonViewEnabled = false;
    bool m_IsGridVisible = true;
 };
 

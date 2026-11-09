@@ -8,6 +8,7 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/FileDialogs.h"
@@ -136,6 +137,8 @@ private:
    ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
+   // Poses the scene's Animators each frame, before the renderer skins their meshes.
+   AnimationSystem m_AnimationSystem;
 
    // The component types the editor can save, show and add. Declared, like m_Scene and
    // m_History, before m_Context, which refers to them.

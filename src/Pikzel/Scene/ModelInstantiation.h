@@ -18,6 +18,14 @@ class Scene;
 // node and in the same order among its siblings. A node with a mesh gets a MeshInstance
 // referring to the mesh's asset; a node with a light gets a Light copied from it.
 //
+// Skeletons are the exception (see docs/Animation.md). A joint becomes no entity: it is part
+// of its skeleton, posed by an Animator on the entity of the node the skeleton hangs from.
+// Anything below a joint that is not a joint, and a mesh or light on a joint itself, is
+// placed under that entity where the joints' rest pose puts it, and does not follow the
+// joints as they move (sockets will do that). A skinned mesh's entity is moved below its
+// skeleton's Animator if it is not already, since that is where the renderer looks for it;
+// its own transform plays no part in where it is drawn.
+//
 // Only the model's hierarchy is needed: its meshes need not be loaded, and are loaded by
 // whoever draws the scene. The scene does not keep a reference to model.
 //

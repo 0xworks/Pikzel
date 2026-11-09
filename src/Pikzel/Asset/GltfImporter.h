@@ -20,10 +20,13 @@ namespace Pikzel {
 //  - the images materials use, decoded from PNG or JPEG, each with a full mip chain built
 //    in the right color space: sRGB for base color and emissive images, linear for the
 //    rest. Images are decoded in parallel, as decoding dominates import time;
-//  - punctual lights (KHR_lights_punctual): directional, point and spot.
+//  - punctual lights (KHR_lights_punctual): directional, point and spot;
+//  - skins: each skinned mesh's joints and weights (up to four per vertex), and each skin's
+//    joints and inverse bind matrices. Which nodes become a skeleton is decided later, by
+//    SplitModel.
 //
-// Anything else in the file (animations, skins, morph targets, cameras, vertex
-// colors, texture transforms, sampler settings, point and line primitives) is skipped,
+// Anything else in the file (animations, morph targets, cameras, vertex colors, texture
+// transforms, sampler settings, point and line primitives) is skipped,
 // and listed in a single warning so that it is clear why a model may look different from
 // other viewers.
 //

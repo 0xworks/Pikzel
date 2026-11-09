@@ -53,7 +53,7 @@
 // importer, so that a .meta copied to a different kind of file is noticed rather than
 // misread:
 //
-//    gltf   .gltf, .glb   a ModelAsset, with the meshes, materials and textures it uses
+//    gltf   .gltf, .glb   a ModelAsset, with the meshes, materials, textures and skeletons it uses
 //    hdr    .hdr          an EnvironmentAsset: the panorama, scaled down if it is very wide
 //
 // Only glTF sources have import settings so far; an HDR source's .meta holds only its id.

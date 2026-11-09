@@ -25,6 +25,9 @@ nri::BufferUsageBits ToNri(const BufferUsage usage) {
    if (HasFlag(usage, BufferUsage::ShaderResource)) {
       bits |= nri::BufferUsageBits::SHADER_RESOURCE;
    }
+   if (HasFlag(usage, BufferUsage::Storage)) {
+      bits |= nri::BufferUsageBits::SHADER_RESOURCE_STORAGE;
+   }
    return bits;
 }
 
@@ -45,6 +48,9 @@ nri::AccessBits GetAccessForUsage(const BufferUsage usage) {
    if (HasFlag(usage, BufferUsage::ShaderResource)) {
       access |= nri::AccessBits::SHADER_RESOURCE;
    }
+   if (HasFlag(usage, BufferUsage::Storage)) {
+      access |= nri::AccessBits::SHADER_RESOURCE_STORAGE;
+   }
    return access;
 }
 
@@ -62,9 +68,9 @@ Buffer::Buffer(GraphicsDevice& device, const BufferSettings& settings)
 }
 
 
-Buffer::Buffer(GraphicsDevice& device, const BufferUsage usage, const std::span<const std::byte> data)
+Buffer::Buffer(GraphicsDevice& device, const BufferUsage usage, const std::span<const std::byte> data, const uint32_t structureStride)
 : m_Device(&device) {
-   Create({.size = data.size(), .usage = usage, .isHostWritable = false});
+   Create({.size = data.size(), .usage = usage, .structureStride = structureStride, .isHostWritable = false});
 
    try {
       nri::BufferUploadDesc uploadDesc = {};
@@ -88,6 +94,8 @@ Buffer::Buffer(Buffer&& other) noexcept
 : m_Device(std::exchange(other.m_Device, nullptr))
 , m_Buffer(std::exchange(other.m_Buffer, nullptr))
 , m_ConstantBufferView(std::exchange(other.m_ConstantBufferView, nullptr))
+, m_ShaderResourceView(std::exchange(other.m_ShaderResourceView, nullptr))
+, m_StorageView(std::exchange(other.m_StorageView, nullptr))
 , m_Memory(std::exchange(other.m_Memory, {}))
 , m_Size(std::exchange(other.m_Size, 0))
 , m_Usage(std::exchange(other.m_Usage, BufferUsage::None))
@@ -101,6 +109,8 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
       m_Device = std::exchange(other.m_Device, nullptr);
       m_Buffer = std::exchange(other.m_Buffer, nullptr);
       m_ConstantBufferView = std::exchange(other.m_ConstantBufferView, nullptr);
+      m_ShaderResourceView = std::exchange(other.m_ShaderResourceView, nullptr);
+      m_StorageView = std::exchange(other.m_StorageView, nullptr);
       m_Memory = std::exchange(other.m_Memory, {});
       m_Size = std::exchange(other.m_Size, 0);
       m_Usage = std::exchange(other.m_Usage, BufferUsage::None);
@@ -174,9 +184,22 @@ nri::Descriptor& Buffer::GetNriConstantBufferView() const {
 }
 
 
+nri::Descriptor& Buffer::GetNriShaderResourceView() const {
+   assert(m_ShaderResourceView && "Only buffers created with BufferUsage::ShaderResource have a shader resource view");
+   return *m_ShaderResourceView;
+}
+
+
+nri::Descriptor& Buffer::GetNriStorageView() const {
+   assert(m_StorageView && "Only buffers created with BufferUsage::Storage have a storage view");
+   return *m_StorageView;
+}
+
+
 void Buffer::Create(const BufferSettings& settings) {
    assert(settings.size > 0 && "A buffer cannot be empty");
    assert(!(settings.isHostWritable && settings.isHostReadable) && "A buffer is host-writable or host-readable, not both");
+   assert((settings.structureStride > 0 || !(HasFlag(settings.usage, BufferUsage::ShaderResource) || HasFlag(settings.usage, BufferUsage::Storage))) && "A ShaderResource or Storage buffer needs a structureStride");
 
    m_Size = settings.size;
    m_Usage = settings.usage;
@@ -189,6 +212,7 @@ void Buffer::Create(const BufferSettings& settings) {
 
    nri::BufferDesc desc = {};
    desc.size = isConstantBuffer ? AlignUp(settings.size, deviceDesc.memoryAlignment.constantBufferOffset) : settings.size;
+   desc.structureStride = settings.structureStride;
    desc.usage = ToNri(settings.usage);
    CheckNri(nri.CreateBuffer(m_Device->GetDevice(), desc, m_Buffer), "CreateBuffer");
 
@@ -212,6 +236,26 @@ void Buffer::Create(const BufferSettings& settings) {
          };
          CheckNri(nri.CreateBufferView(viewDesc, m_ConstantBufferView), "CreateBufferView");
       }
+      if (HasFlag(settings.usage, BufferUsage::ShaderResource)) {
+         const nri::BufferViewDesc viewDesc = {
+            .buffer = m_Buffer,
+            .type = nri::BufferView::STRUCTURED_BUFFER,
+            .offset = 0,
+            .size = nri::WHOLE_SIZE,
+            .structureStride = settings.structureStride,
+         };
+         CheckNri(nri.CreateBufferView(viewDesc, m_ShaderResourceView), "CreateBufferView");
+      }
+      if (HasFlag(settings.usage, BufferUsage::Storage)) {
+         const nri::BufferViewDesc viewDesc = {
+            .buffer = m_Buffer,
+            .type = nri::BufferView::STORAGE_STRUCTURED_BUFFER,
+            .offset = 0,
+            .size = nri::WHOLE_SIZE,
+            .structureStride = settings.structureStride,
+         };
+         CheckNri(nri.CreateBufferView(viewDesc, m_StorageView), "CreateBufferView");
+      }
    } catch (...) {
       Release();
       throw;
@@ -226,11 +270,15 @@ void Buffer::Release() {
    }
    const auto& nri = m_Device->GetNri();
    nri.DestroyDescriptor(m_ConstantBufferView);
+   nri.DestroyDescriptor(m_ShaderResourceView);
+   nri.DestroyDescriptor(m_StorageView);
    nri.DestroyBuffer(m_Buffer);
    for (nri::Memory* memory : m_Memory) {
       nri.FreeMemory(memory);
    }
    m_ConstantBufferView = nullptr;
+   m_ShaderResourceView = nullptr;
+   m_StorageView = nullptr;
    m_Buffer = nullptr;
    m_Memory.clear();
    m_Device = nullptr;

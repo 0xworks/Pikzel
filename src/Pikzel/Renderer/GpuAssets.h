@@ -7,6 +7,8 @@
 #include "Pikzel/Renderer/Pipeline.h"
 #include "Pikzel/Renderer/Texture.h"
 
+#include <rtm/types.h>
+
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -18,7 +20,8 @@
 //  - A MaterialAsset becomes a GpuMaterial: a small constant buffer of its factors and a
 //    descriptor set binding its textures, created once.
 //  - A MeshAsset becomes a GpuMesh: a vertex and an index buffer, and its submeshes as
-//    ranges of them, each naming its material by asset id.
+//    ranges of them, each naming its material by asset id. A skinned mesh also gets a
+//    GpuSkin, which the renderer's skinning pass reads.
 //
 // A mesh names its materials, and a material its textures, by id rather than by pointer:
 // each is loaded, and may be reloaded, on its own, and the renderer looks the current one
@@ -50,10 +53,33 @@ struct GpuSubmesh {
    BoundingBox bounds;
 };
 
+// What the skinning pass needs of a skinned mesh (see MeshSkin).
+//
+// The joint data stays on the CPU: each instance's joint matrices are made there, from its
+// Animator's pose, and written to the frame's joint buffer. Only the per-vertex data, which
+// never changes, lives on the GPU.
+struct GpuSkin {
+   AssetId skeleton;
+   // Each vertex's joints and weights (SkinVertex), parallel to the mesh's vertex buffer.
+   Buffer vertexBuffer;
+   uint32_t vertexCount = 0;
+   // The skeleton joint for each of the mesh's joint indices, and its inverse bind matrix.
+   std::vector<uint16_t> joints;
+   std::vector<rtm::matrix3x4f> inverseBindMatrices;
+   // For each of the mesh's joints, the box around the vertices it moves, in the joint's own
+   // space (each vertex taken there by the joint's inverse bind matrix), or nothing if it
+   // moves none. Wherever the joints go, the skinned mesh lies within these boxes moved with
+   // them, which gives the mesh's bounds without looking at its vertices.
+   std::vector<std::optional<BoundingBox>> jointBounds;
+};
+
 struct GpuMesh {
+   // A skinned mesh's vertex buffer is also a structured buffer of MeshVertex, which the
+   // skinning pass reads.
    Buffer vertexBuffer;
    Buffer indexBuffer;
    std::vector<GpuSubmesh> submeshes;
+   std::optional<GpuSkin> skin;
 };
 
 // The textures a material's descriptor set binds, one per slot of MaterialBinding. Slots

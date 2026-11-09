@@ -166,6 +166,8 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       poolDesc.textureMaxNum = 4096;
       poolDesc.samplerMaxNum = 256;
       poolDesc.storageTextureMaxNum = 256;
+      poolDesc.structuredBufferMaxNum = 256;
+      poolDesc.storageStructuredBufferMaxNum = 256;
       CheckNri(m_Nri->CreateDescriptorPool(*m_Device, poolDesc, m_DescriptorPool), "CreateDescriptorPool");
    } catch (...) {
       nri::nriDestroyDevice(m_Device);

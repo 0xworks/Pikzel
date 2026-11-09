@@ -1,4 +1,5 @@
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
@@ -542,4 +543,71 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    CheckMatricesEqual(scene.Get<pk::WorldTransform>(body).Matrix, expected[1]);
    CheckMatricesEqual(scene.Get<pk::WorldTransform>(lamp).Matrix, expected[2]);
    CheckTranslation(scene.Get<pk::WorldTransform>(body).Matrix, 1.0f, 5.0f, 0.0f);
+}
+
+
+TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
+   // Node 0 (a root) holds the leg's joints, hip (1) and knee (2), and a prop (3) hangs from
+   // the knee. Node 4, a second root, places the skinned body beside the skeleton, as glTF
+   // files often do.
+   pk::ModelData model;
+   for (int i = 0; i < 6; ++i) {
+      model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
+      model.skinVertices.push_back({.joints = {0, 0, 0, 0}, .weights = {i < 3 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}});
+   }
+   model.indices = {0, 1, 2, 0, 1, 2};
+   model.meshes.push_back({.name = "Body", .submeshes = {{.firstIndex = 0, .indexCount = 3, .baseVertex = 0, .vertexCount = 3}}, .isSkinned = true});
+   model.meshes.push_back({.name = "Prop", .submeshes = {{.firstIndex = 3, .indexCount = 3, .baseVertex = 3, .vertexCount = 3}}});
+   model.skins.push_back({.name = "Skin", .joints = {1, 2}, .inverseBindMatrices = {rtm::matrix_identity(), rtm::matrix_identity()}});
+   model.nodes.resize(5);
+   for (pk::NodeData& node : model.nodes) {
+      node.localTransform = {rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)};
+   }
+   model.nodes[0].name = "Root";
+   model.nodes[0].children = {1};
+   model.nodes[1].name = "Hip";
+   model.nodes[1].localTransform.translation = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   model.nodes[1].parent = 0;
+   model.nodes[1].children = {2};
+   model.nodes[2].name = "Knee";
+   model.nodes[2].localTransform.translation = rtm::vector_set(0.0f, -0.5f, 0.0f);
+   model.nodes[2].parent = 1;
+   model.nodes[2].children = {3};
+   model.nodes[3].name = "Prop";
+   model.nodes[3].localTransform.translation = rtm::vector_set(0.1f, 0.0f, 0.0f);
+   model.nodes[3].mesh = 1;
+   model.nodes[3].parent = 2;
+   model.nodes[4].name = "Body";
+   model.nodes[4].mesh = 0;
+   model.nodes[4].skin = 0;
+   model.rootNodes = {0, 4};
+   const pk::ImportedModel imported = pk::SplitModel(model, {.High = 1, .Low = 1}, "Leg", {});
+   REQUIRE(imported.skeletons.size() == 1);
+
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   scene.UpdateWorldTransforms();
+
+   // The joints become no entities.
+   CHECK(scene.GetEntityCount() == 4); // the model root, Root, Prop and Body
+   const std::vector<pk::Entity> roots = GetChildren(scene, modelRoot);
+   REQUIRE(roots.size() == 1);
+   const pk::Entity root = roots[0];
+   CHECK(scene.Get<pk::Name>(root).Value == "Root");
+
+   // The skeleton hangs from Root, which therefore poses it.
+   REQUIRE(scene.Has<pk::Animator>(root));
+   CHECK(scene.Get<pk::Animator>(root).Skeleton == imported.skeletons[0].id);
+
+   // The prop is placed where the joints' rest pose puts it, under the Animator's entity; the
+   // skinned body is moved under it, so that the Animator is above it.
+   const std::vector<pk::Entity> children = GetChildren(scene, root);
+   REQUIRE(children.size() == 2);
+   const pk::Entity prop = children[0];
+   const pk::Entity body = children[1];
+   CHECK(scene.Get<pk::Name>(prop).Value == "Prop");
+   CHECK(scene.Get<pk::Name>(body).Value == "Body");
+   CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 0.1f, 0.5f, 0.0f);
+   CHECK(scene.Has<pk::MeshInstance>(prop));
+   CHECK(scene.Has<pk::MeshInstance>(body));
 }

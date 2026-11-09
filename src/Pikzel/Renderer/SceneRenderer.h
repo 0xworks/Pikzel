@@ -13,6 +13,7 @@
 #include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/Entity.h"
 
+#include <rtm/matrix3x4f.h>
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
@@ -53,6 +54,9 @@ struct SceneView {
    float ev100 = 15.0f;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
+   // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes
+   // (x red, y green, z blue) scaled by its length.
+   bool isSkeletonViewEnabled = false;
 };
 
 // Draws a Scene: every entity with a MeshInstance, lit by every entity with a Light and by
@@ -75,13 +79,17 @@ struct SceneView {
 //
 // Each frame it renders:
 //
+//  0. skinned meshes, posed by their Animators, into the frame's skinned vertex buffer, in a
+//     compute pass that every pass below then reads vertices from (see "Skinning" in
+//     docs/Animation.md);
 //  1. cascaded shadow maps for the brightest directional light, fitted to the camera's view
 //     of the scene's bounds (see ShadowCascades.h);
 //  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
 //     (a cube of six maps each);
 //  3. opaque and alpha-tested surfaces, sorted to minimise state changes;
 //  4. the environment, as a skybox behind them (unless the Environment hides it);
-//  5. blended surfaces, back to front.
+//  5. blended surfaces, back to front;
+//  6. skeletons, if the view asks for them.
 //
 // Surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the lights and
 // by image-based lighting from the environment. See docs/SceneRenderer.md and
@@ -134,7 +142,9 @@ public:
    std::optional<BoundingBox> ComputeBounds(const Scene& scene) const;
 
    // Records the frame's rendering into frame.commandList, into its back buffer and depth
-   // buffer. WorldTransforms must be up to date (Scene::UpdateWorldTransforms).
+   // buffer. WorldTransforms must be up to date (Scene::UpdateWorldTransforms), and so must
+   // Animators' poses (AnimationSystem::Update). Call it at most once per frame: the frame's
+   // skinned vertices are made here, into buffers that the frame's draws read later.
    void Render(const Scene& scene, const SceneView& view, Frame& frame);
 
    // As above, but into any color and depth target of the formats the renderer was made
@@ -155,7 +165,9 @@ public:
    // pass would be wasted. idTarget must have EntityIdFormat, and depthTarget the renderer's
    // depth format; both must be in the ColorAttachment and DepthAttachment states, and are
    // cleared. The view should be the one the visible image was rendered with, so that the
-   // pixels line up.
+   // pixels line up. Skinned meshes are drawn as this frame's Render posed them, so call it
+   // after Render, for the same inFlightIndex; without a Render in the frame they are drawn
+   // as an earlier frame left them, or not at all.
    void RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, uint32_t inFlightIndex);
 
    // Like RenderEntityIds, over the whole target, but draws only the meshes of the given
@@ -166,6 +178,17 @@ public:
 
 private:
    struct DrawItem;
+
+   // A skinned mesh instance, as this frame's skinning pass left it.
+   struct SkinnedDraw {
+      // Where its vertices start in the frame's skinned vertex buffer.
+      uint32_t firstVertex = 0;
+      // Its vertices are in the space of its Animator's entity; this places that in the
+      // world.
+      rtm::matrix3x4f world = rtm::matrix_identity();
+      // The box around its vertices, in the same space.
+      BoundingBox bounds;
+   };
 
    // The GPU side of one asset: while it loads, the handle to it; once uploaded, the
    // resource. A failed asset is remembered, so it is not requested again every frame.
@@ -209,9 +232,18 @@ private:
    // lists the entity ids (handles plus one) to draw; empty means draw everything.
    void DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, std::span<const uint32_t> ids, uint32_t inFlightIndex);
 
+   // Skins every skinned mesh instance whose Animator has a pose, into the frame's skinned
+   // vertex buffer, and records where each went in m_SkinnedDraws.
+   void SkinMeshes(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
+
    // Collects one DrawItem per submesh of every MeshInstance into m_OpaqueItems and
-   // m_BlendedItems, sorted for drawing, and returns the box around them all.
-   std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye);
+   // m_BlendedItems, sorted for drawing, and returns the box around them all. Skinned meshes
+   // are drawn as SkinMeshes left them for the frame.
+   std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye, uint32_t inFlightIndex);
+
+   // Draws every posed skeleton as lines (see SceneView::isSkeletonViewEnabled), inside the
+   // main pass.
+   void DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& viewProjection, CommandList& commandList, uint32_t inFlightIndex);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
    template<typename IsVisible>
@@ -233,6 +265,9 @@ private:
    // The entity id pipelines, by culling.
    std::vector<Pipeline> m_EntityIdPipelines;
    Pipeline m_SkyboxPipeline;
+   Pipeline m_SkinningPipeline;
+   // For the skeleton view.
+   Pipeline m_LinesPipeline;
 
    // The GPU side of assets, by id, and the ids still loading. The maps are node-based, so
    // a resource stays at the same address until it is erased, which only InvalidateAssets
@@ -246,6 +281,8 @@ private:
    std::vector<AssetId> m_LoadingMeshes;
    // glTF's default material, for submeshes with none.
    std::optional<GpuMaterial> m_DefaultMaterial;
+   // The skeletons the skeleton view has drawn, for their joints' parents and lengths.
+   std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
 
    // The simple sky, for an Environment with no panorama (or one still loading), in the
    // colors it was made with. It is made again when they change.
@@ -272,6 +309,16 @@ private:
    // its frame set.
    std::vector<Buffer> m_EntityIdPassBuffers;
    std::vector<DescriptorSet> m_EntityIdPassSets;
+   // Per frame in flight: the joint matrices of every skinned mesh instance, the skinned
+   // vertices made from them, and where each instance's went. The buffers are made when
+   // first needed, and replaced by bigger ones when the scene outgrows them. Whether the
+   // skinned vertex buffer has been used, so the next frame knows what it must wait for.
+   std::vector<std::optional<Buffer>> m_JointMatrixBuffers;
+   std::vector<std::optional<Buffer>> m_SkinnedVertexBuffers;
+   std::vector<bool> m_IsSkinnedVertexBufferUsed;
+   std::vector<std::unordered_map<uint32_t, SkinnedDraw>> m_SkinnedDraws;
+   // Per frame in flight: the skeleton view's lines.
+   std::vector<std::optional<Buffer>> m_LineVertexBuffers;
 
    // This frame's draws, kept between frames only to reuse their memory.
    std::vector<DrawItem> m_OpaqueItems;
@@ -280,6 +327,7 @@ private:
    bool m_HasWarnedAboutLightCount = false;
    bool m_HasWarnedAboutEnvironmentCount = false;
    bool m_HasWarnedAboutSpotCone = false;
+   bool m_HasWarnedAboutSkinJoints = false;
 };
 
 }

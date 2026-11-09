@@ -38,14 +38,25 @@ struct ImportedModel {
    std::vector<ImportedAsset<MeshAsset>> meshes;
    std::vector<ImportedAsset<MaterialAsset>> materials;
    std::vector<ImportedAsset<TextureAsset>> textures;
+   std::vector<ImportedAsset<SkeletonAsset>> skeletons;
 };
 
 // Splits an imported model into stand-alone assets: a ModelAsset, whose id is sourceId,
 // for its node hierarchy, and a MeshAsset, MaterialAsset and TextureAsset for each of its
 // meshes, materials and images, with references by index replaced by references by id.
 //
+// The nodes its skins use become SkeletonAssets. A skeleton is made of a skin's joints and
+// the nodes between them and their nearest common ancestor; skins whose joints are connected
+// that way (a body's skin, and a head's that uses some of the same joints) share one
+// skeleton. Joints are ordered parents first, depth first from the skeleton's root. Each
+// skinned mesh gets a MeshSkin binding it to its skeleton, made from the skin of the first
+// node that places it; a mesh placed with two different skins is bound with the first, and
+// reported. Throws std::runtime_error if a skin's joints have no common ancestor, which
+// glTF forbids.
+//
 // Sub-asset ids are derived from sourceId and a key made of the kind and name of each
-// part, "Mesh/Body", "Material/Visor", "Texture/BaseColor". Parts with no name use their
+// part, "Mesh/Body", "Material/Visor", "Texture/BaseColor", "Skeleton/Hips" (a skeleton is
+// named after its root joint). Parts with no name use their
 // index, "Mesh/#3", and a name used more than once gets the number of its earlier uses
 // added, "Mesh/Body#1". So reimporting the source, even after it has been re-exported with
 // its parts in a different order, gives each part the id it had before, and everything

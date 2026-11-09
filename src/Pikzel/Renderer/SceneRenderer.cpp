@@ -10,6 +10,8 @@
 #include "Pikzel/Renderer/ShaderTypes.h"
 #include "Pikzel/Renderer/ShadowCascades.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
@@ -18,7 +20,9 @@
 
 #include <rtm/matrix3x3f.h>
 #include <rtm/matrix3x4f.h>
+#include <rtm/quatf.h>
 #include <rtm/scalarf.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <array>
@@ -159,6 +163,74 @@ struct SkyboxConstants {
 
 static_assert(offsetof(SkyboxConstants, scale) == 64);
 static_assert(sizeof(SkyboxConstants) == 68);
+
+// Mirrors JointMatrix in Skinning.slang: an affine transform (3x4, row-major, 48 bytes),
+// stored as the transpose of RTM's row-vector matrix, so that each row gives one component
+// of the transformed point.
+struct JointMatrix {
+   std::array<float, 4> x;
+   std::array<float, 4> y;
+   std::array<float, 4> z;
+};
+
+static_assert(offsetof(JointMatrix, x) == 0);
+static_assert(offsetof(JointMatrix, y) == 16);
+static_assert(offsetof(JointMatrix, z) == 32);
+static_assert(sizeof(JointMatrix) == 48);
+
+// Mirrors SkinningConstants in Skinning.slang: the skinning pass's push constants.
+struct SkinningConstants {
+   uint32_t vertexCount = 0;
+   uint32_t firstJoint = 0;
+   uint32_t firstSkinnedVertex = 0;
+   uint32_t padding = 0;
+};
+
+static_assert(sizeof(SkinningConstants) == 16);
+
+// Skinning.slang reads MeshVertex as twelve floats, and SkinVertex as two uints of joint
+// pairs and four floats.
+static_assert(sizeof(MeshVertex) == 48);
+static_assert(offsetof(MeshVertex, normal) == 12);
+static_assert(offsetof(MeshVertex, uv) == 24);
+static_assert(offsetof(MeshVertex, tangent) == 32);
+static_assert(sizeof(SkinVertex) == 24);
+static_assert(offsetof(SkinVertex, weights) == 8);
+
+// Positions of the skinning pipeline's root descriptors.
+enum SkinningBinding : uint32_t {
+   SkinningBindingVertices,
+   SkinningBindingSkinVertices,
+   SkinningBindingJointMatrices,
+   SkinningBindingSkinnedVertices,
+};
+
+// Must match [numthreads] in Skinning.slang.
+constexpr uint32_t s_SkinningGroupSize = 64;
+
+// Mirrors VertexInput in Lines.slang.
+struct LineVertex {
+   std::array<float, 3> position;
+   std::array<float, 4> color;
+};
+
+static_assert(sizeof(LineVertex) == 28);
+
+// Mirrors LinesConstants in Lines.slang.
+struct LinesConstants {
+   Float4x4 viewProjection;
+};
+
+// The skeleton view's colors, linear: bones, then each joint's x, y and z axes.
+constexpr std::array<float, 4> s_BoneColor = {1.0f, 0.6f, 0.05f, 1.0f};
+constexpr std::array<std::array<float, 4>, 3> s_AxisColors = {{
+   {1.0f, 0.05f, 0.05f, 1.0f},
+   {0.05f, 1.0f, 0.05f, 1.0f},
+   {0.1f, 0.2f, 1.0f, 1.0f},
+}};
+
+// How long the skeleton view draws each joint's axes, as a fraction of its length.
+constexpr float s_JointAxisScale = 0.25f;
 
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
 // pipelines use the same positions.
@@ -317,6 +389,55 @@ Pipeline CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, 
 }
 
 
+// The skinning pass (see Skinning.slang). Everything it reads and writes changes with each
+// mesh, so it is all bound directly to the pipeline rather than through descriptor sets, in
+// the order of SkinningBinding.
+Pipeline CreateSkinningPipeline(GraphicsDevice& device) {
+   const Shader computeShader(device, "Skinning", "ComputeMain");
+   return Pipeline(
+      device,
+      ComputePipelineSettings{
+         .computeShader = &computeShader,
+         .pushConstantsSize = sizeof(SkinningConstants),
+         .rootDescriptors = {
+            {.type = DescriptorType::StructuredBuffer, .baseRegister = 0},
+            {.type = DescriptorType::StructuredBuffer, .baseRegister = 1},
+            {.type = DescriptorType::StructuredBuffer, .baseRegister = 2},
+            {.type = DescriptorType::StorageStructuredBuffer, .baseRegister = 0},
+         },
+      }
+   );
+}
+
+
+// Coloured lines, drawn over everything (see Lines.slang). The pass's depth target is still
+// attached, so the pipeline names its format, but neither tests nor writes it.
+Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
+   const Shader vertexShader(device, "Lines", "VertexMain");
+   const Shader fragmentShader(device, "Lines", "FragmentMain");
+   return Pipeline(
+      device,
+      GraphicsPipelineSettings{
+         .vertexShader = &vertexShader,
+         .fragmentShader = &fragmentShader,
+         .vertexAttributes = {
+            {.location = 0, .semanticName = "POSITION", .format = Format::RGB32Float, .offset = offsetof(LineVertex, position)},
+            {.location = 1, .semanticName = "COLOR", .format = Format::RGBA32Float, .offset = offsetof(LineVertex, color)},
+         },
+         .vertexStride = sizeof(LineVertex),
+         .pushConstantsSize = sizeof(LinesConstants),
+         .topology = PrimitiveTopology::LineList,
+         .cullMode = CullMode::None,
+         .blendMode = BlendMode::Alpha,
+         .colorFormat = colorFormat,
+         .depthFormat = depthFormat,
+         .depthCompareOp = CompareOp::Always,
+         .isDepthWriteEnabled = false,
+      }
+   );
+}
+
+
 Texture CreateShadowMapTexture(GraphicsDevice& device, const uint32_t size, const uint32_t layerCount, const bool isCube) {
    return Texture(device, {.width = size, .height = size, .format = Format::D32Float, .usage = TextureUsage::DepthAttachment | TextureUsage::ShaderResource, .layerCount = layerCount, .isArray = true, .isCube = isCube});
 }
@@ -371,6 +492,75 @@ rtm::matrix3x3f ComputeWorldToEnvironment(const rtm::matrix3x4f& world) {
 // it.
 bool IsFlattening(const float determinant) {
    return std::abs(determinant) < std::numeric_limits<float>::min();
+}
+
+
+JointMatrix ToJointMatrix(const rtm::matrix3x4f& matrix) {
+   // The matrix's rows are its axes and translation; JointMatrix's rows are its columns.
+   std::array<std::array<float, 4>, 4> rows = {};
+   rtm::vector_store(matrix.x_axis, rows[0].data());
+   rtm::vector_store(matrix.y_axis, rows[1].data());
+   rtm::vector_store(matrix.z_axis, rows[2].data());
+   rtm::vector_store(matrix.w_axis, rows[3].data());
+   return {
+      .x = {rows[0][0], rows[1][0], rows[2][0], rows[3][0]},
+      .y = {rows[0][1], rows[1][1], rows[2][1], rows[3][1]},
+      .z = {rows[0][2], rows[1][2], rows[2][2], rows[3][2]},
+   };
+}
+
+
+// The Animator that poses a skinned mesh on entity bound to skeleton: the nearest one at or
+// above the entity that holds a pose of that skeleton. Null if there is none, or it has no
+// pose yet.
+std::pair<Entity, const Animator*> FindAnimator(const Scene& scene, const Entity entity, const AssetId skeleton) {
+   for (Entity current = entity; !current.IsNull(); current = scene.GetParent(current)) {
+      const Animator* animator = scene.TryGet<Animator>(current);
+      if (animator != nullptr && animator->PoseSkeleton == skeleton && !animator->ModelPose.empty()) {
+         return {current, animator};
+      }
+   }
+   return {Entity(), nullptr};
+}
+
+
+// Whether pose has every joint skin refers to. A skin's skeleton is the skeleton its pose
+// was made for, so it always should; this guards against assets that disagree.
+bool CanPose(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
+   return std::ranges::all_of(skin.joints, [&](const uint16_t joint) {
+      return joint < pose.size();
+   });
+}
+
+
+// The box around a skinned mesh posed by pose, in the pose's space: each joint's box (see
+// GpuSkin::jointBounds) moved with its joint.
+std::optional<BoundingBox> ComputeSkinnedBounds(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
+   std::optional<BoundingBox> bounds;
+   for (std::size_t i = 0; i < skin.joints.size(); ++i) {
+      if (skin.jointBounds[i]) {
+         GrowBounds(bounds, TransformBounds(*skin.jointBounds[i], rtm::matrix_from_vqv(pose[skin.joints[i]])));
+      }
+   }
+   return bounds;
+}
+
+
+// Makes buffer at least size bytes, replacing it if it is smaller with one half as big again,
+// so that a scene growing a little at a time does not replace it every frame. Returns
+// whether it was replaced.
+//
+// Each frame in flight has buffers of its own, which only it uses, and the GPU has finished
+// with a frame's buffers by the time the CPU records that frame again (see SwapChain), so
+// the old buffer can go straight away.
+bool ReserveBuffer(GraphicsDevice& device, std::optional<Buffer>& buffer, const uint64_t size, BufferSettings settings) {
+   if (buffer && buffer->GetSize() >= size) {
+      return false;
+   }
+   settings.size = size + size / 2;
+   buffer.reset();
+   buffer.emplace(device, settings);
+   return true;
 }
 
 
@@ -541,6 +731,10 @@ struct SceneRenderer::DrawItem {
    DrawConstants constants;
    // Valid for the frame the item was gathered in.
    const GpuMesh* mesh = nullptr;
+   // The mesh's own vertices, or for a skinned mesh, the frame's skinned vertices, of which
+   // the mesh's start at firstVertex.
+   const Buffer* vertexBuffer = nullptr;
+   uint32_t firstVertex = 0;
    const GpuSubmesh* submesh = nullptr;
    const GpuMaterial* material = nullptr;
    // Drawn with front and back faces swapped, because its transform is a mirror image.
@@ -581,6 +775,8 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
 , m_SkyboxPipeline(CreateSkyboxPipeline(device, settings.colorFormat, settings.depthFormat))
+, m_SkinningPipeline(CreateSkinningPipeline(device))
+, m_LinesPipeline(CreateLinesPipeline(device, settings.colorFormat, settings.depthFormat))
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
 , m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
@@ -629,6 +825,11 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
       }
    }
    m_SkyboxSet.SetSampler(1, m_EnvironmentSampler);
+   m_JointMatrixBuffers.resize(settings.framesInFlight);
+   m_SkinnedVertexBuffers.resize(settings.framesInFlight);
+   m_IsSkinnedVertexBufferUsed.resize(settings.framesInFlight, false);
+   m_SkinnedDraws.resize(settings.framesInFlight);
+   m_LineVertexBuffers.resize(settings.framesInFlight);
 
    m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
 
@@ -845,6 +1046,7 @@ void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
       }
    };
    for (const AssetId id : ids) {
+      m_Skeletons.erase(id);
       forget(m_Meshes, m_LoadingMeshes, id);
       forget(m_Materials, m_LoadingMaterials, id);
       forget(m_Textures, m_LoadingTextures, id);
@@ -872,6 +1074,7 @@ void SceneRenderer::ReleaseAssets() {
    m_Materials.clear();
    m_Textures.clear();
    m_Environments.clear();
+   m_Skeletons.clear();
    if (m_BoundEnvironment != nullptr && (!m_Sky || m_BoundEnvironment != &*m_Sky)) {
       m_BoundEnvironment = nullptr;
    }
@@ -972,15 +1175,33 @@ void SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
 
 std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) const {
    std::optional<BoundingBox> bounds;
-   scene.Each<const MeshInstance, const WorldTransform>([&](Entity, const MeshInstance& instance, const WorldTransform& world) {
+   scene.Each<const MeshInstance, const WorldTransform>([&](const Entity entity, const MeshInstance& instance, const WorldTransform& world) {
       const auto slot = m_Meshes.find(instance.Mesh);
       if (slot == m_Meshes.end() || !slot->second.resource) {
          return;
       }
+      const GpuMesh& mesh = *slot->second.resource;
+
+      // A skinned mesh is where its Animator's pose puts it.
+      if (mesh.skin) {
+         const auto [animatorEntity, animator] = FindAnimator(scene, entity, mesh.skin->skeleton);
+         if (animator == nullptr || !CanPose(*mesh.skin, animator->ModelPose)) {
+            return;
+         }
+         const rtm::matrix3x4f& animatorWorld = scene.Get<WorldTransform>(animatorEntity).Matrix;
+         if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(animatorWorld))))) {
+            return;
+         }
+         if (const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(*mesh.skin, animator->ModelPose)) {
+            GrowBounds(bounds, TransformBounds(*skinnedBounds, animatorWorld));
+         }
+         return;
+      }
+
       if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(world.Matrix))))) {
          return;
       }
-      for (const GpuSubmesh& submesh : slot->second.resource->submeshes) {
+      for (const GpuSubmesh& submesh : mesh.submeshes) {
          GrowBounds(bounds, TransformBounds(submesh.bounds, world.Matrix));
       }
    });
@@ -988,10 +1209,97 @@ std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) cons
 }
 
 
-std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
+void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+   std::unordered_map<uint32_t, SkinnedDraw>& skinnedDraws = m_SkinnedDraws[inFlightIndex];
+   skinnedDraws.clear();
+
+   // Each instance's joint matrices (inverse bind x the joint's transform in the pose, which
+   // together take the mesh's space to the Animator entity's) go one after another into one
+   // buffer, and its skinned vertices likewise into another, so that every instance is
+   // skinned with one set of bindings.
+   struct SkinningDispatch {
+      const GpuMesh* mesh = nullptr;
+      SkinningConstants constants;
+   };
+   std::vector<SkinningDispatch> dispatches;
+   std::vector<JointMatrix> jointMatrices;
+   uint32_t skinnedVertexCount = 0;
+   scene.Each<const MeshInstance>([&](const Entity entity, const MeshInstance& instance) {
+      if (instance.Mesh.IsNull()) {
+         return;
+      }
+      const GpuMesh* mesh = FindDrawableMesh(instance.Mesh);
+      if (mesh == nullptr || !mesh->skin) {
+         return;
+      }
+      const GpuSkin& skin = *mesh->skin;
+      const auto [animatorEntity, animator] = FindAnimator(scene, entity, skin.skeleton);
+      if (animator == nullptr) {
+         return;
+      }
+      const std::span<const rtm::vqvf> pose = animator->ModelPose;
+      if (!CanPose(skin, pose)) {
+         if (!m_HasWarnedAboutSkinJoints) {
+            PKZL_LOG_WARN("A skinned mesh refers to joints its skeleton does not have, so it is not drawn");
+            m_HasWarnedAboutSkinJoints = true;
+         }
+         return;
+      }
+      const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(skin, pose);
+      if (!skinnedBounds) {
+         return;
+      }
+
+      const uint32_t firstJoint = static_cast<uint32_t>(jointMatrices.size());
+      for (std::size_t i = 0; i < skin.joints.size(); ++i) {
+         jointMatrices.push_back(ToJointMatrix(rtm::matrix_mul(skin.inverseBindMatrices[i], rtm::matrix_from_vqv(pose[skin.joints[i]]))));
+      }
+      skinnedDraws[entity.GetHandle()] = {
+         .firstVertex = skinnedVertexCount,
+         .world = scene.Get<WorldTransform>(animatorEntity).Matrix,
+         .bounds = *skinnedBounds,
+      };
+      dispatches.push_back({.mesh = mesh, .constants = {.vertexCount = skin.vertexCount, .firstJoint = firstJoint, .firstSkinnedVertex = skinnedVertexCount}});
+      skinnedVertexCount += skin.vertexCount;
+   });
+   if (dispatches.empty()) {
+      return;
+   }
+
+   std::optional<Buffer>& jointBuffer = m_JointMatrixBuffers[inFlightIndex];
+   ReserveBuffer(m_Device, jointBuffer, jointMatrices.size() * sizeof(JointMatrix), {.usage = BufferUsage::ShaderResource, .structureStride = sizeof(JointMatrix), .isHostWritable = true});
+   jointBuffer->Write(std::as_bytes(std::span(jointMatrices)));
+
+   // The skinned vertex buffer was last read as vertices by this frame slot's previous
+   // frame, which the GPU has finished, but a barrier is still needed to order the writes
+   // after those reads. A new buffer has nothing to wait for.
+   std::optional<Buffer>& skinnedBuffer = m_SkinnedVertexBuffers[inFlightIndex];
+   if (ReserveBuffer(m_Device, skinnedBuffer, static_cast<uint64_t>(skinnedVertexCount) * sizeof(MeshVertex), {.usage = BufferUsage::Vertex | BufferUsage::Storage, .structureStride = sizeof(MeshVertex)})) {
+      m_IsSkinnedVertexBufferUsed[inFlightIndex] = false;
+   }
+   commandList.TransitionBuffer(*skinnedBuffer, m_IsSkinnedVertexBufferUsed[inFlightIndex] ? BufferState::VertexBuffer : BufferState::Undefined, BufferState::Storage);
+
+   commandList.BindPipeline(m_SkinningPipeline);
+   commandList.SetRootDescriptor(SkinningBindingJointMatrices, *jointBuffer);
+   commandList.SetRootDescriptor(SkinningBindingSkinnedVertices, *skinnedBuffer);
+   // Each dispatch writes a range of its own, so they need no barriers between them.
+   for (const SkinningDispatch& dispatch : dispatches) {
+      commandList.SetRootDescriptor(SkinningBindingVertices, dispatch.mesh->vertexBuffer);
+      commandList.SetRootDescriptor(SkinningBindingSkinVertices, dispatch.mesh->skin->vertexBuffer);
+      commandList.PushConstants(dispatch.constants);
+      commandList.Dispatch((dispatch.constants.vertexCount + s_SkinningGroupSize - 1) / s_SkinningGroupSize);
+   }
+
+   commandList.TransitionBuffer(*skinnedBuffer, BufferState::Storage, BufferState::VertexBuffer);
+   m_IsSkinnedVertexBufferUsed[inFlightIndex] = true;
+}
+
+
+std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye, const uint32_t inFlightIndex) {
    m_OpaqueItems.clear();
    m_BlendedItems.clear();
    std::optional<BoundingBox> bounds;
+   const std::unordered_map<uint32_t, SkinnedDraw>& skinnedDraws = m_SkinnedDraws[inFlightIndex];
 
    scene.Each<const MeshInstance, const WorldTransform>([&](const Entity entity, const MeshInstance& instance, const WorldTransform& worldTransform) {
       // No mesh, or one that is still loading.
@@ -1002,7 +1310,19 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
       if (mesh == nullptr) {
          return;
       }
-      const rtm::matrix3x4f& world = worldTransform.Matrix;
+
+      // A skinned mesh is drawn from the frame's skinned vertices, which are in its
+      // Animator entity's space, if it was skinned this frame. Its own transform plays no
+      // part: its joints place every vertex.
+      const SkinnedDraw* skinned = nullptr;
+      if (mesh->skin) {
+         const auto found = skinnedDraws.find(entity.GetHandle());
+         if (found == skinnedDraws.end()) {
+            return;
+         }
+         skinned = &found->second;
+      }
+      const rtm::matrix3x4f& world = skinned != nullptr ? skinned->world : worldTransform.Matrix;
 
       // A mirror image reverses the winding of every triangle, so front faces appear
       // clockwise on screen and the culling must be swapped.
@@ -1024,14 +1344,17 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
          .entityId = entity.GetHandle() + 1,
       };
 
+      // A skinned mesh's submeshes all take its bounds, which are known only as a whole.
       for (const GpuSubmesh& submesh : mesh->submeshes) {
-         const BoundingBox submeshBounds = TransformBounds(submesh.bounds, world);
+         const BoundingBox submeshBounds = TransformBounds(skinned != nullptr ? skinned->bounds : submesh.bounds, world);
          GrowBounds(bounds, submeshBounds);
          const GpuMaterial& material = GetSubmeshMaterial(submesh);
          std::vector<DrawItem>& items = material.isBlended ? m_BlendedItems : m_OpaqueItems;
          DrawItem& item = items.emplace_back(DrawItem{
             .constants = constants,
             .mesh = mesh,
+            .vertexBuffer = skinned != nullptr ? &*m_SkinnedVertexBuffers[inFlightIndex] : &mesh->vertexBuffer,
+            .firstVertex = skinned != nullptr ? skinned->firstVertex : 0,
             .submesh = &submesh,
             .material = &material,
             .isMirrored = isMirrored,
@@ -1085,7 +1408,7 @@ void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarg
          boundMaterial = nullptr;
       }
       if (boundMesh != item.mesh) {
-         commandList.BindVertexBuffer(item.mesh->vertexBuffer);
+         commandList.BindVertexBuffer(*item.vertexBuffer);
          commandList.BindIndexBuffer(item.mesh->indexBuffer, IndexType::UInt32);
          boundMesh = item.mesh;
       }
@@ -1095,7 +1418,7 @@ void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarg
          boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
-      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
    }
    commandList.EndRendering();
 }
@@ -1134,9 +1457,12 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    const EnvironmentMaps& environmentMaps = PrepareEnvironment(*environment);
    BindEnvironment(environmentMaps);
 
+   // Skinned meshes first, since every pass below reads their vertices.
+   SkinMeshes(scene, commandList, inFlightIndex);
+
    // What to draw, and the box around it. With nothing to draw, a unit box around the origin
    // stands in, so the shadow setup below still has something to work with.
-   const BoundingBox bounds = GatherDraws(scene, view.position).value_or(BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
+   const BoundingBox bounds = GatherDraws(scene, view.position, inFlightIndex).value_or(BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
    const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min))), 1e-3f);
 
    // The lights. The order the scene gives them in is unspecified, which only matters when
@@ -1261,7 +1587,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
          boundMaterial = nullptr;
       }
       if (boundMesh != item.mesh) {
-         commandList.BindVertexBuffer(item.mesh->vertexBuffer);
+         commandList.BindVertexBuffer(*item.vertexBuffer);
          commandList.BindIndexBuffer(item.mesh->indexBuffer, IndexType::UInt32);
          boundMesh = item.mesh;
       }
@@ -1270,7 +1596,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
          boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
-      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
    };
 
    for (const DrawItem& item : m_OpaqueItems) {
@@ -1302,7 +1628,67 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       draw(item);
    }
 
+   if (view.isSkeletonViewEnabled) {
+      DrawSkeletons(scene, rtm::matrix_mul(view.viewMatrix, projection), commandList, inFlightIndex);
+   }
+
    commandList.EndRendering();
+}
+
+
+void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& viewProjection, CommandList& commandList, const uint32_t inFlightIndex) {
+   // Every bone (a line from each joint to its parent) and each joint's axes, in world space.
+   std::vector<LineVertex> vertices;
+   const auto addLine = [&](const rtm::vector4f& from, const rtm::vector4f& to, const std::array<float, 4>& color) {
+      LineVertex& start = vertices.emplace_back(LineVertex{.color = color});
+      rtm::vector_store3(from, start.position.data());
+      LineVertex& end = vertices.emplace_back(LineVertex{.color = color});
+      rtm::vector_store3(to, end.position.data());
+   };
+   scene.Each<const Animator, const WorldTransform>([&](Entity, const Animator& animator, const WorldTransform& world) {
+      if (animator.ModelPose.empty()) {
+         return;
+      }
+      const auto [slot, isNew] = m_Skeletons.try_emplace(animator.PoseSkeleton);
+      if (isNew) {
+         slot->second = m_Assets.Load<SkeletonAsset>(animator.PoseSkeleton);
+      }
+      const SkeletonAsset* asset = slot->second.Get();
+      if (asset == nullptr || asset->skeleton.GetJointCount() != animator.ModelPose.size()) {
+         return;
+      }
+
+      const Skeleton& skeleton = asset->skeleton;
+      const std::span<const uint16_t> parents = skeleton.GetParents();
+      const std::span<const float> lengths = skeleton.GetJointLengths();
+      const std::span<const rtm::vqvf> pose = animator.ModelPose;
+      const std::array axes = {rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, 1.0f)};
+      for (std::size_t joint = 0; joint < pose.size(); ++joint) {
+         const rtm::vector4f position = rtm::matrix_mul_point3(pose[joint].translation, world.Matrix);
+         if (parents[joint] != NoParent) {
+            addLine(rtm::matrix_mul_point3(pose[parents[joint]].translation, world.Matrix), position, s_BoneColor);
+         }
+         // The axes are measured in the skeleton's model space, as the joint lengths are, so
+         // that a joint's own scale does not shrink them out of sight.
+         const float axisLength = s_JointAxisScale * lengths[joint];
+         for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+            const rtm::vector4f direction = rtm::quat_mul_vector3(axes[axis], pose[joint].rotation);
+            const rtm::vector4f end = rtm::vector_add(rtm::vector_mul(direction, axisLength), pose[joint].translation);
+            addLine(position, rtm::matrix_mul_point3(end, world.Matrix), s_AxisColors[axis]);
+         }
+      }
+   });
+   if (vertices.empty()) {
+      return;
+   }
+
+   std::optional<Buffer>& buffer = m_LineVertexBuffers[inFlightIndex];
+   ReserveBuffer(m_Device, buffer, vertices.size() * sizeof(LineVertex), {.usage = BufferUsage::Vertex, .isHostWritable = true});
+   buffer->Write(std::as_bytes(std::span(vertices)));
+   commandList.BindPipeline(m_LinesPipeline);
+   commandList.PushConstants(LinesConstants{.viewProjection = ToFloat4x4(viewProjection)});
+   commandList.BindVertexBuffer(*buffer);
+   commandList.Draw(static_cast<uint32_t>(vertices.size()));
 }
 
 
@@ -1329,7 +1715,7 @@ void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, Com
    // The draws are gathered afresh rather than reusing those of the last Render, so that this
    // works on its own. Gathering walks the scene's meshes once, which is cheap next to drawing
    // them.
-   GatherDraws(scene, view.position);
+   GatherDraws(scene, view.position, inFlightIndex);
 
    const float aspectRatio = static_cast<float>(idTarget.GetWidth()) / static_cast<float>(idTarget.GetHeight());
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
@@ -1366,7 +1752,7 @@ void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, Com
          boundMaterial = nullptr;
       }
       if (boundMesh != item.mesh) {
-         commandList.BindVertexBuffer(item.mesh->vertexBuffer);
+         commandList.BindVertexBuffer(*item.vertexBuffer);
          commandList.BindIndexBuffer(item.mesh->indexBuffer, IndexType::UInt32);
          boundMesh = item.mesh;
       }
@@ -1375,7 +1761,7 @@ void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, Com
          boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
-      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
+      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
    };
    for (const DrawItem& item : m_OpaqueItems) {
       draw(item);

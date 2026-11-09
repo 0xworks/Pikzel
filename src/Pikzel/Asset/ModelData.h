@@ -22,8 +22,8 @@
 // programs import source files directly when they start; an asset compiler would instead
 // import once, offline, and save the result in a form that loads without parsing.
 //
-// Indices into the arrays (ModelData::meshes, ::materials, ::images, ::lights, ::nodes) are
-// how the parts refer to each other.
+// Indices into the arrays (ModelData::meshes, ::materials, ::images, ::lights, ::skins,
+// ::nodes) are how the parts refer to each other.
 namespace Pikzel {
 
 // One vertex, laid out to be copied straight into a vertex buffer.
@@ -37,9 +37,9 @@ namespace Pikzel {
 // follows the direction v decreases (up the image). w is -1 where the texture is mirrored.
 // Submeshes whose material has no normal map may have zero tangents, as nothing reads them.
 //
-// Only what the renderer uses is kept. Further texture coordinate sets, vertex colors, and
-// joint indices and weights (for skinning) will be added as the renderer and animation
-// system come to need them.
+// Only what the renderer uses is kept. Further texture coordinate sets and vertex colors
+// will be added as the renderer comes to need them. Skinning data is kept apart, in
+// SkinVertex.
 struct MeshVertex {
    std::array<float, 3> position = {};
    std::array<float, 3> normal = {};
@@ -48,6 +48,24 @@ struct MeshVertex {
 };
 
 static_assert(sizeof(MeshVertex) == 48);
+
+// How a skinned mesh's vertex follows the skeleton: up to four joints, each with a weight.
+// The vertex moves with the weighted sum of its joints' movements, so a vertex near an elbow,
+// half on the upper arm and half on the forearm, bends smoothly between them.
+//
+// Joints are indices into the mesh's skin (SkinData::joints), not into the skeleton, as
+// glTF stores them. Weights sum to 1; unused slots have weight 0 (and joint 0).
+//
+// Kept in an array of its own beside a mesh's MeshVertex array, rather than as part of
+// MeshVertex: most meshes are not skinned, and should not carry 24 unused bytes per vertex.
+// It is never drawn from directly: a compute pass reads both arrays and writes ordinary
+// MeshVertex vertices in the current pose (see docs/Animation.md).
+struct SkinVertex {
+   std::array<uint16_t, 4> joints = {};
+   std::array<float, 4> weights = {};
+};
+
+static_assert(sizeof(SkinVertex) == 24);
 
 struct BoundingBox {
    rtm::vector4f min;
@@ -80,6 +98,9 @@ struct MeshData {
    std::string name;
    std::vector<SubmeshData> submeshes;
    BoundingBox bounds;
+   // Whether the mesh's vertices have skinning data (ModelData::skinVertices). A node that
+   // places it says which skin binds it to the hierarchy (NodeData::skin).
+   bool isSkinned = false;
 };
 
 // How a material's alpha (base color alpha) is used.
@@ -173,18 +194,44 @@ struct NodeData {
    std::optional<uint32_t> mesh;
    // Index into ModelData::lights.
    std::optional<uint32_t> light;
+   // Index into ModelData::skins: the joints that the node's mesh is bound to. Only
+   // meaningful with a mesh that has skinning data.
+   std::optional<uint32_t> skin;
    std::optional<uint32_t> parent;
    std::vector<uint32_t> children;
+};
+
+// How a skinned mesh is bound to the node hierarchy: a glTF skin.
+//
+// joints lists the nodes the mesh's vertices follow; a SkinVertex's joint indices index into
+// it. Each joint's inverse bind matrix takes a point from the mesh's space, as it was when it
+// was bound to the skeleton, into the joint's own space at that moment. A skinned vertex is
+// then placed by each of its joints as
+//
+//    v * inverseBindMatrices[j] * (joint j's current model transform)
+//
+// (row vectors), and the results blended by weight: in the bind pose this puts every vertex
+// back where it was; as joint j moves, the vertices bound to it move with it.
+struct SkinData {
+   std::string name;
+   // Node indices.
+   std::vector<uint32_t> joints;
+   // One per joint. The identity when the file gives none.
+   std::vector<rtm::matrix3x4f> inverseBindMatrices;
 };
 
 struct ModelData {
    std::vector<MeshVertex> vertices;
    std::vector<uint32_t> indices;
+   // Empty if no mesh is skinned. Otherwise one per vertex, parallel to vertices, with
+   // all-zero weights for the vertices of meshes that are not skinned.
+   std::vector<SkinVertex> skinVertices;
 
    std::vector<MeshData> meshes;
    std::vector<MaterialData> materials;
    std::vector<ImageData> images;
    std::vector<LightData> lights;
+   std::vector<SkinData> skins;
 
    std::vector<NodeData> nodes;
    // The nodes of the model's scene that have no parent: where traversal starts.

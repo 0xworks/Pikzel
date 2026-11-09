@@ -117,6 +117,20 @@ enum class TextureState : uint8_t {
    CopySource,
 };
 
+// How a buffer is being used, for CommandList::TransitionBuffer. Buffers have no layouts, so
+// a buffer barrier only makes earlier work finish and its writes visible to the next use
+// (see TextureState).
+enum class BufferState : uint8_t {
+   // Nothing earlier in the command buffer needs to finish first.
+   Undefined,
+   // Read as vertices by draws.
+   VertexBuffer,
+   // Read by shaders as a structured buffer.
+   ShaderResource,
+   // Written (or read and written) by compute shaders.
+   Storage,
+};
+
 // Records GPU commands into a command buffer.
 //
 // Recording only stores commands: nothing executes until the command buffer is submitted,
@@ -160,6 +174,13 @@ public:
    // each draw sees the values pushed most recently before it.
    void PushConstants(std::span<const std::byte> data);
 
+   // Binds buffer to root descriptor index of the bound pipeline (an index into its
+   // rootDescriptors), through the view its type needs: a ConstantBuffer root descriptor
+   // takes a buffer created with BufferUsage::Constant, a StructuredBuffer one ShaderResource,
+   // and a StorageStructuredBuffer one Storage. Like push constants, it lasts until the
+   // pipeline changes.
+   void SetRootDescriptor(uint32_t index, const Buffer& buffer);
+
    template<typename T>
    void PushConstants(const T& data) {
       static_assert(std::is_trivially_copyable_v<T>, "Push constants are copied as raw bytes");
@@ -182,6 +203,10 @@ public:
    // (all layers, so all faces of a cube) from one state to another. mipCount 0 means every
    // level from firstMip on. See TextureState.
    void TransitionTexture(const Texture& texture, TextureState before, TextureState after, uint32_t firstMip = 0, uint32_t mipCount = 0);
+
+   // Inserts a barrier between two uses of a buffer, such as a compute shader writing
+   // vertices and the draws that read them. See BufferState.
+   void TransitionBuffer(const Buffer& buffer, BufferState before, BufferState after);
 
    // Copies a rectangle of a texture's first mip level and layer into a host-readable buffer,
    // for the CPU to read once the GPU has finished (see Buffer::Read). The texture must be in

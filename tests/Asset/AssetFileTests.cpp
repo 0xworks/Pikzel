@@ -3,11 +3,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <vector>
 
@@ -177,4 +179,82 @@ TEST_CASE("Compiled asset files are written to and read from their id's path", "
    CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(directory.GetPath(), s_Id)));
    CHECK(pk::ReadAssetFile<pk::MeshAsset>(directory.GetPath(), s_Id).name == "Quad");
    CHECK_THROWS_AS(pk::ReadAssetFile<pk::MeshAsset>(directory.GetPath(), s_OtherId), std::runtime_error);
+}
+
+
+TEST_CASE("Compiled skinned meshes round-trip with their skin", "[asset][file][animation]") {
+   pk::MeshAsset mesh = MakeMesh();
+   pk::MeshSkin skin{.skeleton = s_OtherId, .joints = {3, 1}};
+   skin.inverseBindMatrices.push_back(rtm::matrix_identity());
+   skin.inverseBindMatrices.push_back(rtm::matrix_set(rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_set(4.0f, 5.0f, 6.0f)));
+   for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+      skin.vertices.push_back({.joints = {0, 1, 0, 0}, .weights = {0.75f, 0.25f, 0.0f, 0.0f}});
+   }
+   mesh.skin = skin;
+
+   const pk::MeshAsset loaded = pk::DeserializeAsset<pk::MeshAsset>(pk::SerializeAsset(s_Id, mesh), s_Id);
+   REQUIRE(loaded.skin);
+   CHECK(loaded.skin->skeleton == s_OtherId);
+   CHECK(loaded.skin->joints == std::vector<uint16_t>{3, 1});
+   REQUIRE(loaded.skin->inverseBindMatrices.size() == 2);
+   CHECK(rtm::vector_get_z(loaded.skin->inverseBindMatrices[1].w_axis) == 6.0f);
+   REQUIRE(loaded.skin->vertices.size() == 4);
+   CHECK(loaded.skin->vertices[2].joints == skin.vertices[2].joints);
+   CHECK(loaded.skin->vertices[2].weights == skin.vertices[2].weights);
+
+   // A mesh without a skin stays without one.
+   CHECK_FALSE(pk::DeserializeAsset<pk::MeshAsset>(pk::SerializeAsset(s_Id, MakeMesh()), s_Id).skin);
+}
+
+
+TEST_CASE("Compiled skins that disagree with their mesh are rejected", "[asset][file][animation]") {
+   pk::MeshAsset mesh = MakeMesh();
+   mesh.skin = pk::MeshSkin{.skeleton = s_OtherId, .joints = {0}, .inverseBindMatrices = {rtm::matrix_identity()}};
+   mesh.skin->vertices.resize(mesh.vertices.size());
+
+   SECTION("A vertex bound to a joint the skin does not have") {
+      mesh.skin->vertices[1].joints[0] = 1;
+   }
+   SECTION("Skin data for too few vertices") {
+      mesh.skin->vertices.pop_back();
+   }
+   CHECK_THROWS_AS(pk::DeserializeAsset<pk::MeshAsset>(pk::SerializeAsset(s_Id, mesh), s_Id), std::runtime_error);
+}
+
+
+TEST_CASE("Compiled skeletons round-trip", "[asset][file][animation]") {
+   const pk::SkeletonAsset skeleton{
+      .name = "Hip",
+      .skeleton = pk::Skeleton(
+         {"Hip", "Knee"},
+         {pk::NoParent, 0},
+         {rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(1.0f)), rtm::vqv_set(rtm::quat_set(0.0f, 0.0f, 0.6f, 0.8f), rtm::vector_set(0.0f, -0.5f, 0.0f), rtm::vector_set(2.0f))}
+      ),
+   };
+
+   const pk::SkeletonAsset loaded = pk::DeserializeAsset<pk::SkeletonAsset>(pk::SerializeAsset(s_Id, skeleton), s_Id);
+   CHECK(loaded.name == "Hip");
+   REQUIRE(loaded.skeleton.GetJointCount() == 2);
+   CHECK(loaded.skeleton.GetJointNames()[1] == "Knee");
+   CHECK(loaded.skeleton.GetParents()[1] == 0);
+   CHECK(rtm::quat_get_z(loaded.skeleton.GetRestPose()[1].rotation) == 0.6f);
+   CHECK(rtm::vector_get_x(loaded.skeleton.GetRestPose()[1].scale) == 2.0f);
+   // Derived data is rebuilt on load.
+   CHECK(loaded.skeleton.GetJointLengths()[0] == 0.5f);
+}
+
+
+TEST_CASE("Compiled models round-trip with their skeletons", "[asset][file][animation]") {
+   pk::ModelAsset model{.name = "Leg", .rootNodes = {0, 1}};
+   const rtm::vqvf identity = rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f));
+   model.nodes.push_back({.name = "Body", .localTransform = identity, .mesh = s_OtherId, .skeleton = 0u});
+   model.nodes.push_back({.name = "Hip", .localTransform = identity});
+   model.skeletons.push_back({.skeleton = s_OtherId, .jointNodes = {1}});
+
+   const pk::ModelAsset loaded = pk::DeserializeAsset<pk::ModelAsset>(pk::SerializeAsset(s_Id, model), s_Id);
+   CHECK(loaded.nodes[0].skeleton == 0u);
+   CHECK_FALSE(loaded.nodes[1].skeleton);
+   REQUIRE(loaded.skeletons.size() == 1);
+   CHECK(loaded.skeletons[0].skeleton == s_OtherId);
+   CHECK(loaded.skeletons[0].jointNodes == std::vector<uint32_t>{1});
 }

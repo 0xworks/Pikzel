@@ -31,6 +31,7 @@ template struct Slot<MaterialAsset>;
 template struct Slot<MeshAsset>;
 template struct Slot<ModelAsset>;
 template struct Slot<EnvironmentAsset>;
+template struct Slot<SkeletonAsset>;
 
 }
 

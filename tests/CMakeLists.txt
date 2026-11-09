@@ -10,6 +10,7 @@ target_sources(
    PRIVATE
       LogListener.cpp
       TemporaryDirectory.h
+      Animation/SkeletonTests.cpp
       Asset/AssetDatabaseTests.cpp
       Asset/AssetFileTests.cpp
       Asset/AssetIdTests.cpp

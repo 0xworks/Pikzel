@@ -37,7 +37,8 @@ Each primitive is normalised on the way in:
 - **Indices.** Non-indexed primitives get indices generated (by fastgltf). Indices are always 32-bit, so one index buffer type serves every model. Each index is checked against the vertex count.
 - **Topology.** Triangle strips and fans are converted to triangle lists. Every other strip triangle has its first two vertices swapped, so all triangles keep the same winding. Point and line primitives are skipped.
 - **Normals.** glTF requires flat shading when a primitive has no normals. Flat normals cannot be shared between triangles, so the primitive is "unwelded": each triangle gets three vertices of its own, all carrying the face normal.
-- **Attributes.** Position, normal, the first texture coordinate set and the tangent are kept (`MeshVertex`, 48 bytes). More texture coordinate sets, vertex colors and skinning data will be added when the renderer and animation system need them.
+- **Attributes.** Position, normal, the first texture coordinate set and the tangent are kept (`MeshVertex`, 48 bytes). More texture coordinate sets and vertex colors will be added when the renderer needs them.
+- **Joints and weights.** A skinned primitive's first set of joints and weights (`JOINTS_0`, `WEIGHTS_0`) go into `ModelData::skinVertices` as `SkinVertex` (four 16-bit joint indices and four weights, 24 bytes), parallel to `vertices`, rather than into `MeshVertex`: most meshes are not skinned, and the renderer reads skin data only in its skinning pass. Weights are clamped to be non-negative and normalised to sum to 1, and a joint with no weight is set to 0, so it refers to nothing in particular. A primitive of a skinned mesh without joints is bound wholly to joint 0, and reported. A second set (`JOINTS_1`) is reported and ignored, so a vertex has at most four joints. Vertices of unskinned meshes have zero weights, so the array stays parallel.
 - **Tangents.** Tangents in the file are used as they are. A primitive whose material has a normal map but whose file gives no tangents gets them generated with [MikkTSpace](http://www.mikktspace.com/), as glTF requires, because that is the frame normal-map baking tools assume. MikkTSpace works per triangle corner, so the triangles are split into separate corners, given tangents, and identical corners are merged back into shared vertices. Primitives without normal maps are left with zero tangents, which nothing reads, because generation is slow on large meshes. See [Normal mapping](Lighting.md#normal-mapping).
 - **Bounds.** Computed from the vertices, rather than trusted from the accessor's optional `min`/`max`.
 
@@ -53,6 +54,10 @@ Nodes keep their hierarchy (parent and children) and their local transform as RT
 
 The default scene (or the first scene, if none is marked default) decides which nodes are roots. `ComputeWorldTransforms()` walks down from the roots, combining each node's local transform with its parent's world transform. It uses an explicit stack rather than recursion, so a deep hierarchy cannot overflow the call stack.
 
+### Skins
+
+Each glTF skin becomes a `SkinData`: the nodes that are its joints, and an inverse bind matrix for each (identity if the file gives none), converted from glTF's column-major matrices to the engine's row vectors. A node that places a mesh with a skin refers to it through `NodeData::skin`. The importer checks that every vertex's joint indices are within the skin of each node that uses it, so that nothing downstream reads past the end of a joint array. Turning skins into skeletons is the splitter's job (see [AssetSystem.md](AssetSystem.md#skeletons)); the importer keeps glTF's form.
+
 ### Lights
 
 Punctual lights from `KHR_lights_punctual` (directional, point and spot) become `LightData`, and the nodes that carry them refer to them through `NodeData::light`. Intensities stay in glTF's photometric units (lux for directional lights, candela for the others). Cone angles are clamped to the valid range, and a range of zero or less is treated as unlimited. See [Lighting](Lighting.md#lights).
@@ -62,7 +67,7 @@ Punctual lights from `KHR_lights_punctual` (directional, point and spot) become 
 Unsupported glTF content is either an error or skipped with a warning, never silently dropped:
 
 - A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are skipped, as the glTF specification allows, but are listed in the warning below: they often change how a model looks (`KHR_materials_transmission` makes surfaces see-through, for example, and without it they are drawn opaque).
-- Content the importer understands but does not import yet (animations, skins, morph targets, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
+- Content the importer understands but does not import yet (animations, morph targets, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
 
 ## Images
 
