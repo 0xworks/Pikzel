@@ -16,6 +16,8 @@ std::string_view GetAssetTypeName(const AssetType type) {
          return "environment";
       case AssetType::Skeleton:
          return "skeleton";
+      case AssetType::Clip:
+         return "clip";
    }
    return "unknown asset type";
 }

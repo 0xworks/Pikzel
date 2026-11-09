@@ -13,6 +13,7 @@
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
+#include "PikzelEd/Panels/TimelinePanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "TestNodes.h"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <exception>
 #include <format>
 #include <optional>
@@ -49,6 +51,9 @@ constexpr std::array s_NewGraphKinds = {
 // Direct midday sunlight is around 100,000 lux. The Environment component's defaults are a
 // clear sky to go with it.
 constexpr float s_SunIlluminance = 100'000.0f;
+
+// The most a frame advances animation by, in seconds.
+constexpr float s_MaxAnimationStep = 0.1f;
 
 
 // Adds a sun: a directional light from high in the sky and to one side, slightly warm. It
@@ -152,6 +157,7 @@ Editor::Editor(const EditorSettings& settings)
    m_AssetBrowser = assetBrowser.get();
    m_Panels.push_back(std::move(assetBrowser));
    m_Panels.push_back(std::move(graphPanel));
+   m_Panels.push_back(std::make_unique<TimelinePanel>(m_AnimationSystem));
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it.
@@ -207,7 +213,13 @@ EditorExit Editor::Run() {
       m_ImGui.BeginFrame();
       DrawUi();
 
-      m_AnimationSystem.Update(m_Scene);
+      // Clips play in the editor as they will in the game, so that characters can be seen
+      // moving while the scene is put together. A long frame (the window was minimized, or
+      // assets compiled) is not allowed to jump them far ahead.
+      const auto now = std::chrono::steady_clock::now();
+      const float deltaTime = std::min(std::chrono::duration<float>(now - m_LastFrameTime).count(), s_MaxAnimationStep);
+      m_LastFrameTime = now;
+      m_AnimationSystem.Update(m_Scene, deltaTime);
       m_Scene.UpdateWorldTransforms();
 
       auto frame = m_SwapChain.BeginFrame();
@@ -299,7 +311,7 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
    m_AnimationSystem.ReleaseAssets();
    m_SceneRenderer.ReleaseAssets();
    m_AnimationSystem.LoadAssets(m_Scene);
-   m_AnimationSystem.Update(m_Scene);
+   m_AnimationSystem.Update(m_Scene, 0.0f);
    m_SceneRenderer.LoadAssets(m_Scene);
    m_Scene.UpdateWorldTransforms();
    if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_Scene)) {
@@ -357,6 +369,20 @@ void Editor::UpdateTitle() {
 }
 
 
+// A panel added to the editor after the user's layout was saved has no place in it, and ImGui
+// would show it as a small floating window. It joins the console's tabs instead, as it would
+// in the default layout, and from then on the layout remembers it like any other.
+void Editor::DockNewPanel(const Panel& panel) {
+   const std::string& name = panel.GetName();
+   if (ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
+      return;
+   }
+   if (const ImGuiWindow* console = ImGui::FindWindowByName("Console"); console != nullptr && console->DockId != 0) {
+      ImGui::SetNextWindowDockID(console->DockId);
+   }
+}
+
+
 void Editor::DrawUi() {
    // ImGuizmo keeps per-frame state of its own, reset here before any panel draws a gizmo.
    TransformGizmo::BeginFrame();
@@ -368,6 +394,7 @@ void Editor::DrawUi() {
    DrawDockSpace();
 
    for (const std::unique_ptr<Panel>& panel : m_Panels) {
+      DockNewPanel(*panel);
       panel->Draw(m_Context);
    }
    // Windows appearing for the first time take the focus, so the last panel drawn would
@@ -570,8 +597,8 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderAddNode(dockSpaceId, ImGuiDockNodeFlags_DockSpace);
       ImGui::DockBuilderSetNodeSize(dockSpaceId, viewport->WorkSize);
 
-      // Hierarchy above properties on the left, the console along the bottom of the rest, and
-      // the viewport filling what remains.
+      // Hierarchy above properties on the left, the asset browser, console and timeline along
+      // the bottom of the rest, and the viewport filling what remains.
       ImGuiID center = dockSpaceId;
       ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
       const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.5f, nullptr, &left);
@@ -580,6 +607,7 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("Properties", leftBottom);
       ImGui::DockBuilderDockWindow("Assets", bottom);
       ImGui::DockBuilderDockWindow("Console", bottom);
+      ImGui::DockBuilderDockWindow("Timeline", bottom);
       // The graph panel shares the centre with the viewport, as a tab behind it.
       ImGui::DockBuilderDockWindow("Graph", center);
       ImGui::DockBuilderDockWindow("Viewport", center);

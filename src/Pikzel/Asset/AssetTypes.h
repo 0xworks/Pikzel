@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/Image.h"
@@ -21,8 +22,8 @@
 // ModelData is one self-contained file's worth of data, whose parts refer to each other by
 // index into its arrays, while each asset here stands alone and refers to other assets by
 // AssetId. One glTF file becomes a ModelAsset (the node hierarchy), plus a MeshAsset per
-// mesh, a MaterialAsset per material, a TextureAsset per image and a SkeletonAsset per
-// skeleton (see ModelSplitter.h).
+// mesh, a MaterialAsset per material, a TextureAsset per image, a SkeletonAsset per
+// skeleton and a ClipAsset per animation of each skeleton (see ModelSplitter.h).
 // Splitting them lets assets be loaded, shared, replaced and unloaded independently: two
 // materials using the same texture share one copy of it, and a material can later be
 // edited or swapped without touching the meshes that use it.
@@ -35,6 +36,7 @@ enum class AssetType : uint8_t {
    Model,
    Environment,
    Skeleton,
+   Clip,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -135,6 +137,8 @@ struct ModelSkeleton {
    // skeleton's root. These nodes are joints, not entities, when the model is placed in a
    // scene (see InstantiateModel).
    std::vector<uint32_t> jointNodes;
+   // The clips the model's animations made for the skeleton, in the order of the animations.
+   std::vector<AssetId> clips;
 };
 
 // A model's node hierarchy, referring to the meshes it places. This is what is added to a
@@ -152,6 +156,14 @@ struct ModelAsset {
 struct SkeletonAsset {
    std::string name;
    Skeleton skeleton;
+};
+
+// An animation clip (see Animation/Clip.h) as an asset of its own. It is made when a model is
+// imported, from one of its animations, for one skeleton, whose joint order it is stored in.
+struct ClipAsset {
+   std::string name;
+   AssetId skeleton;
+   Clip clip;
 };
 
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
@@ -197,6 +209,11 @@ struct AssetTraits<EnvironmentAsset> {
 template<>
 struct AssetTraits<SkeletonAsset> {
    static constexpr AssetType Type = AssetType::Skeleton;
+};
+
+template<>
+struct AssetTraits<ClipAsset> {
+   static constexpr AssetType Type = AssetType::Clip;
 };
 
 }

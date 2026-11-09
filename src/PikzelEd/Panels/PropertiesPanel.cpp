@@ -2,6 +2,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Scene.h"
@@ -133,6 +134,9 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    }
    if (description.type == typeid(Environment)) {
       return DrawEnvironment(*static_cast<Environment*>(component), context);
+   }
+   if (description.type == typeid(Animator)) {
+      return DrawAnimator(*static_cast<Animator*>(component), context);
    }
 
    return DrawFields(description, component, context.assetDatabase);
@@ -287,6 +291,75 @@ EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const Edit
    result |= Widgets::Float("Intensity", environment.Intensity, {.speed = std::max(environment.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2"});
    ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
    result |= Widgets::Checkbox("Show Background", environment.IsBackgroundVisible);
+   return result;
+}
+
+
+// The clip is chosen from those made for the Animator's skeleton: the clips imported from the
+// same model, until retargeting lets one skeleton's clips play on another. A clip dropped from
+// the asset browser is taken whatever it was made for, and the animation system reports it if
+// it does not fit. The skeleton is shown but not chosen; it comes from the model.
+EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) {
+   EditResult result;
+   const PropertyTable table("Animator");
+   if (!table) {
+      return result;
+   }
+
+   const AssetDatabase& assets = context.assetDatabase;
+   const auto describe = [&](const AssetId id, const char* none) {
+      if (id.IsNull()) {
+         return std::string(none);
+      }
+      const AssetInfo* asset = assets.FindAsset(id);
+      return asset ? asset->name : std::format("Missing {}", id);
+   };
+   const AssetInfo* skeleton = assets.FindAsset(animator.Skeleton);
+   Widgets::Text("Skeleton", describe(animator.Skeleton, "None"));
+
+   {
+      const ScopedId id("Clip");
+      Widgets::Row("Clip");
+      bool isChanged = false;
+      if (ImGui::BeginCombo("##Value", describe(animator.Clip, "None (rest pose)").c_str())) {
+         if (ImGui::Selectable("None (rest pose)", animator.Clip.IsNull())) {
+            animator.Clip = {};
+            isChanged = true;
+         }
+         if (skeleton != nullptr) {
+            for (const AssetSource& source : assets.GetSources()) {
+               if (source.id != skeleton->sourceId) {
+                  continue;
+               }
+               for (const AssetInfo& asset : source.assets) {
+                  if (asset.type != AssetType::Clip) {
+                     continue;
+                  }
+                  const ScopedId assetId(&asset);
+                  if (ImGui::Selectable(asset.name.c_str(), asset.id == animator.Clip)) {
+                     animator.Clip = asset.id;
+                     isChanged = true;
+                  }
+               }
+            }
+         }
+         ImGui::EndCombo();
+      }
+      if (ImGui::BeginDragDropTarget()) {
+         if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Clip)) {
+            animator.Clip = *dropped;
+            isChanged = true;
+         }
+         ImGui::EndDragDropTarget();
+      }
+      ImGui::SetItemTooltip("A clip made for the skeleton, or none for its rest pose. The timeline panel plays, pauses and scrubs it.");
+      // Choosing is a single click, so it is a whole edit at once.
+      result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+   }
+
+   result |= Widgets::Float("Speed", animator.Speed, {.speed = 0.01f, .min = -10.0f, .max = 10.0f, .format = "%.2fx"});
+   ImGui::SetItemTooltip("1 plays the clip as authored; a negative speed plays it backwards.");
+   result |= Widgets::Checkbox("Loop", animator.IsLooping);
    return result;
 }
 

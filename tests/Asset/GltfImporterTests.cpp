@@ -415,8 +415,11 @@ namespace {
 // index (1) that has no weight; vertex 1 half to each; vertex 2 to both with weights of 2
 // and 2, which the importer normalises.
 //
+// Its animation, "Bend", turns the knee from no turn to a half turn about z between 0 and 1
+// seconds, as a step.
+//
 // Binary buffer layout (bytes): 0 positions, 36 joints (unsigned bytes), 48 weights, 96
-// inverse bind matrices.
+// inverse bind matrices, 224 key times, 232 key rotations.
 constexpr std::string_view s_SkinnedGltf = R"({
    "asset": {"version": "2.0"},
    "scene": 0,
@@ -428,20 +431,29 @@ constexpr std::string_view s_SkinnedGltf = R"({
       {"name": "Leg", "mesh": 0, "skin": 0}
    ],
    "skins": [{"name": "LegSkin", "joints": [1, 2], "inverseBindMatrices": 3}],
+   "animations": [{
+      "name": "Bend",
+      "channels": [{"sampler": 0, "target": {"node": 2, "path": "rotation"}}],
+      "samplers": [{"input": 4, "output": 5, "interpolation": "STEP"}]
+   }],
    "meshes": [{"name": "Leg", "primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2}}]}],
    "accessors": [
       {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
       {"bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4"},
       {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
-      {"bufferView": 3, "componentType": 5126, "count": 2, "type": "MAT4"}
+      {"bufferView": 3, "componentType": 5126, "count": 2, "type": "MAT4"},
+      {"bufferView": 4, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]},
+      {"bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC4"}
    ],
    "bufferViews": [
       {"buffer": 0, "byteOffset": 0, "byteLength": 36},
       {"buffer": 0, "byteOffset": 36, "byteLength": 12},
       {"buffer": 0, "byteOffset": 48, "byteLength": 48},
-      {"buffer": 0, "byteOffset": 96, "byteLength": 128}
+      {"buffer": 0, "byteOffset": 96, "byteLength": 128},
+      {"buffer": 0, "byteOffset": 224, "byteLength": 8},
+      {"buffer": 0, "byteOffset": 232, "byteLength": 32}
    ],
-   "buffers": [{"uri": "Skinned.bin", "byteLength": 224}]
+   "buffers": [{"uri": "Skinned.bin", "byteLength": 264}]
 })";
 
 
@@ -454,6 +466,8 @@ std::vector<std::byte> BuildSkinnedBuffer(const uint8_t lastJoint) {
       1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1,
       1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5f, 0, 1,
    };
+   const std::array<float, 2> keyTimes = {0, 1};
+   const std::array<float, 8> keyRotations = {0, 0, 0, 1, 0, 0, 1, 0};
 
    std::vector<std::byte> buffer;
    const auto append = [&](const auto& values) {
@@ -464,6 +478,8 @@ std::vector<std::byte> BuildSkinnedBuffer(const uint8_t lastJoint) {
    append(joints);
    append(weights);
    append(inverseBindMatrices);
+   append(keyTimes);
+   append(keyRotations);
    return buffer;
 }
 
@@ -517,6 +533,28 @@ TEST_CASE("glTF skins are imported with each vertex's joints and weights", "[ass
       ++checked;
    }
    CHECK(checked >= 3);
+}
+
+
+TEST_CASE("glTF animations are imported with their keys as the file stores them", "[asset][gltf][animation]") {
+   const TemporaryDirectory directory("GltfAnimation");
+   WriteFile(directory.GetPath() / "Skinned.gltf", s_SkinnedGltf);
+   WriteFile(directory.GetPath() / "Skinned.bin", BuildSkinnedBuffer(1));
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Skinned.gltf");
+
+   REQUIRE(model.animations.size() == 1);
+   const pk::AnimationData& animation = model.animations[0];
+   CHECK(animation.name == "Bend");
+   REQUIRE(animation.channels.size() == 1);
+   const pk::AnimationChannelData& channel = animation.channels[0];
+   CHECK(channel.node == 2);
+   CHECK(channel.path == pk::AnimationPath::Rotation);
+   CHECK(channel.interpolation == pk::AnimationInterpolation::Step);
+   CHECK(channel.times == std::vector<float>{0.0f, 1.0f});
+   REQUIRE(channel.values.size() == 2);
+   CHECK(rtm::vector_get_z(channel.values[1]) == 1.0f);
+   CHECK(rtm::vector_get_w(channel.values[1]) == 0.0f);
 }
 
 

@@ -7,8 +7,8 @@ This document describes how a project's source files become assets that the engi
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `AssetId`, `GenerateAssetId`, `DeriveAssetId` | `Asset/AssetId.h` | A 128-bit asset identity, random or derived from another. |
-| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
-| `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture and skeleton asset per part. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture, skeleton and clip asset per part. |
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
 | `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
 | `AssetDatabase` | `Asset/AssetDatabase.h` | The source side: scans a project, keeps `.meta` files, decides what is out of date and compiles it. Editor and tools only. |
@@ -57,7 +57,8 @@ Each source file has a `.meta` file beside it, named after it (`Robot.glb.meta`)
    "importer": "gltf",
    "settings": {
       "scale": 1.0,
-      "importLights": true
+      "importLights": true,
+      "clipSampleRate": 30.0
    }
 }
 ```
@@ -72,7 +73,7 @@ The cost is that the `.meta` must move with its source. One left behind is repor
 
 ### Sub-asset ids are derived
 
-One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, and a **skeleton** for each connected set of joints (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
+One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, a **skeleton** for each connected set of joints, and a **clip** for each animation of each skeleton (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
 
 ```
 DeriveAssetId(sourceId, "Mesh/Body")
@@ -80,6 +81,7 @@ DeriveAssetId(sourceId, "Material/Visor")
 DeriveAssetId(sourceId, "Texture/#3")      // an unnamed part uses its index
 DeriveAssetId(sourceId, "Mesh/Wheel#1")    // the second part named "Wheel"
 DeriveAssetId(sourceId, "Skeleton/Hips")   // named after its root joint
+DeriveAssetId(sourceId, "Clip/Walk")       // named after its animation
 ```
 
 `DeriveAssetId` hashes the parent id and the key (two FNV-1a hashes seeded differently, each mixed with SplitMix64's finaliser to spread the bits), so the same source and key always give the same id, and different keys give unrelated ones.
@@ -179,6 +181,14 @@ glTF has no skeletons, only skins: a skin lists the nodes a mesh is bound to, an
 
 The skeleton's rest pose is its nodes' local transforms, after the import scale (so a skeleton whose root is a root node is scaled with it). The model asset records each skeleton's id and which nodes are its joints (`ModelSkeleton`), and each node that places a skinned mesh, which skeleton (`ModelNode::skeleton`). Each skinned mesh's skin (`MeshSkin`) names its skeleton, maps the skin's joint indices to the skeleton's, and keeps the inverse bind matrices and the per-vertex joints and weights. A mesh is bound with the skin of the first node that places it; glTF lets two nodes place one mesh with different skins, which is rare and is reported.
 
+### Clips
+
+Each animation becomes a `ClipAsset` for each skeleton it moves, stored in that skeleton's joint order (see [Animation.md](Animation.md#clips)). The splitter sorts the animation's channels by the skeleton and joint their node is, and resamples each at a fixed rate, the `clipSampleRate` import setting (30 frames a second by default), from the animation's first key to its last. The rate is adjusted slightly so that a whole number of frames spans the animation exactly, putting its first and last frames on its first and last keys, which a looping clip needs to join up without a jump. Every clip of one animation covers the whole animation's time span, so clips of skeletons meant to move together stay together.
+
+Resampling makes glTF's three kinds of interpolation, and channels keyed at different times, into one form that every clip is sampled the same way from. The cost is detail between frames: keys closer together than a frame are smoothed over, and a step becomes a ramp a frame long. A higher sample rate keeps more, for a bigger clip. Each resampled rotation is kept on the same side of the hypersphere as the one before (q and -q are the same rotation), and a track whose frames are all the same is kept as one value.
+
+A skeleton whose root is a root node of the model is scaled with the model, so its root joint's animated translation and scale are scaled too; its other joints are relative to the root, and are not. Channels moving nodes that are not joints are skipped and reported: animating ordinary entities (a door, a prop) is not supported yet. `ModelSkeleton::clips` lists each skeleton's clips, in the order of the animations, and `InstantiateModel` gives each skeleton's Animator the first.
+
 ## Using assets
 
 ### In scenes
@@ -217,7 +227,8 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 
 - `AssetIdTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
 - `AssetFileTests.cpp`: every asset type survives writing and reading, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
-- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, and skins becoming skeletons, parents first, joined across nodes that are not joints.
+- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, and channels on other nodes skipped.
+- `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
 - `AssetDatabaseTests.cpp`: `.meta` creation, staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, and cleanup after a source is deleted.
 
@@ -225,7 +236,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 
 - **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
 - **Standalone textures**, as sources of their own, which materials in different models could share.
-- **More asset types**: animation clips, audio, scenes as assets.
+- **More asset types**: audio, scenes as assets.
 - **Moving and renaming in the asset browser**, which would move each `.meta` with its source.
 - **Parallel compiling**, and compiling in the background while the editor stays responsive.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.

@@ -1,11 +1,29 @@
 #include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <exception>
+#include <span>
 
 namespace Pikzel {
+
+namespace {
+
+template<typename T>
+void Wait(AssetHandle<T>& handle) {
+   try {
+      handle.Wait();
+   } catch (const std::exception&) {
+      // Logged by the asset manager. The Animator is left without it.
+   }
+}
+
+}
+
 
 AnimationSystem::AnimationSystem(AssetManager& assets)
 : m_Assets(assets) {}
@@ -20,14 +38,22 @@ AssetHandle<SkeletonAsset>& AnimationSystem::RequestSkeleton(const AssetId id) {
 }
 
 
+AssetHandle<ClipAsset>& AnimationSystem::RequestClip(const AssetId id) {
+   const auto [slot, isNew] = m_Clips.try_emplace(id);
+   if (isNew) {
+      slot->second = m_Assets.Load<ClipAsset>(id);
+   }
+   return slot->second;
+}
+
+
 void AnimationSystem::LoadAssets(const Scene& scene) {
    scene.Each<const Animator>([&](Entity, const Animator& animator) {
       if (!animator.Skeleton.IsNull()) {
-         try {
-            RequestSkeleton(animator.Skeleton).Wait();
-         } catch (const std::exception&) {
-            // Logged by the asset manager. The Animator is left without a pose.
-         }
+         Wait(RequestSkeleton(animator.Skeleton));
+      }
+      if (!animator.Clip.IsNull()) {
+         Wait(RequestClip(animator.Clip));
       }
    });
 }
@@ -36,30 +62,59 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
 void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
    for (const AssetId id : ids) {
       m_Skeletons.erase(id);
+      m_Clips.erase(id);
+      m_MismatchedClips.erase(id);
    }
 }
 
 
 void AnimationSystem::ReleaseAssets() {
    m_Skeletons.clear();
+   m_Clips.clear();
+   m_MismatchedClips.clear();
 }
 
 
-void AnimationSystem::Update(Scene& scene) {
+const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
+   return id.IsNull() ? nullptr : RequestClip(id).Get();
+}
+
+
+void AnimationSystem::Update(Scene& scene, const float deltaTime) {
    scene.Each<Animator>([&](Entity, Animator& animator) {
-      const SkeletonAsset* asset = animator.Skeleton.IsNull() ? nullptr : RequestSkeleton(animator.Skeleton).Get();
-      if (asset == nullptr) {
+      const SkeletonAsset* skeletonAsset = animator.Skeleton.IsNull() ? nullptr : RequestSkeleton(animator.Skeleton).Get();
+      if (skeletonAsset == nullptr) {
          // No skeleton, or one still loading or that failed to: no pose.
          animator.ModelPose.clear();
          animator.PoseSkeleton = {};
          return;
       }
+      const Skeleton& skeleton = skeletonAsset->skeleton;
 
-      // The rest pose, taken to model space as any pose will be once clips play. The vector
-      // keeps its memory from one update to the next, so this allocates only the first time.
-      const Skeleton& skeleton = asset->skeleton;
-      animator.ModelPose.resize(skeleton.GetJointCount());
-      LocalToModel(skeleton, skeleton.GetRestPose(), animator.ModelPose);
+      // A clip made for another skeleton would move the wrong joints, or read past the end of
+      // the pose. Until retargeting exists, it is not played.
+      const ClipAsset* clipAsset = FindClip(animator.Clip);
+      if (clipAsset != nullptr && (clipAsset->skeleton != animator.Skeleton || clipAsset->clip.GetJointCount() != skeleton.GetJointCount())) {
+         if (m_MismatchedClips.insert(animator.Clip).second) {
+            PKZL_CORE_LOG_WARN("Clip '{}' was made for another skeleton than '{}', and cannot be played on it", clipAsset->name, skeletonAsset->name);
+         }
+         clipAsset = nullptr;
+      }
+
+      // The vectors keep their memory from one update to the next, so this allocates only the
+      // first time, or for a bigger skeleton.
+      const uint32_t jointCount = skeleton.GetJointCount();
+      animator.ModelPose.resize(jointCount);
+      if (clipAsset == nullptr) {
+         LocalToModel(skeleton, skeleton.GetRestPose(), animator.ModelPose);
+      } else {
+         const Clip& clip = clipAsset->clip;
+         AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, animator.Speed * animator.PlaybackRate, animator.IsLooping);
+         m_LocalPose.resize(jointCount);
+         const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
+         SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
+         LocalToModel(skeleton, localPose, animator.ModelPose);
+      }
       animator.PoseSkeleton = animator.Skeleton;
    });
 }

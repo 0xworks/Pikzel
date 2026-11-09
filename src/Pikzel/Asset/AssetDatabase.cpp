@@ -37,7 +37,7 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 2; // 2: skins and skeletons
+constexpr uint32_t s_GltfImporterVersion = 3; // 2: skins and skeletons; 3: animation clips
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 
@@ -138,6 +138,7 @@ std::string WriteMeta(const MetaFile& meta) {
       json["settings"] = {
          {"scale", meta.settings.scale},
          {"importLights", meta.settings.isLightImportEnabled},
+         {"clipSampleRate", meta.settings.clipSampleRate},
       };
    }
    return json.dump(3) + "\n";
@@ -171,9 +172,13 @@ MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImpor
    if (const auto settings = json.find("settings"); settings != json.end() && settings->is_object()) {
       meta.settings.scale = GetOr<float>(*settings, "scale", meta.settings.scale);
       meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
+      meta.settings.clipSampleRate = GetOr<float>(*settings, "clipSampleRate", meta.settings.clipSampleRate);
    }
    if (!(meta.settings.scale > 0.0f)) {
       throw std::runtime_error(std::format("'scale' must be greater than zero, not {}", meta.settings.scale));
+   }
+   if (!(meta.settings.clipSampleRate >= 1.0f && meta.settings.clipSampleRate <= 1000.0f)) {
+      throw std::runtime_error(std::format("'clipSampleRate' must be from 1 to 1000 frames a second, not {}", meta.settings.clipSampleRate));
    }
    return meta;
 }
@@ -243,7 +248,7 @@ std::string WriteRecord(const ImportRecord& record) {
 
 
 std::optional<AssetType> ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -541,6 +546,10 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
          for (const auto& skeleton : imported.skeletons) {
             WriteAssetFile(m_CompiledDirectory, skeleton.id, skeleton.asset);
             record.assets.push_back(Describe(skeleton, source.id));
+         }
+         for (const auto& clip : imported.clips) {
+            WriteAssetFile(m_CompiledDirectory, clip.id, clip.asset);
+            record.assets.push_back(Describe(clip, source.id));
          }
       } else {
          // A panorama is a single asset, whose id is the source's own.

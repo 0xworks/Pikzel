@@ -1,0 +1,101 @@
+#pragma once
+
+#include "Pikzel/Animation/Skeleton.h"
+
+#include <rtm/types.h>
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+// Animation clips: how a skeleton's joints move over time, and sampling them into a pose.
+//
+// A clip is stored as frames at a fixed rate, one transform per animated joint per frame,
+// in its skeleton's joint order, so that sampling writes straight into a pose with no
+// lookup by name. The importer resamples glTF's keyframes, which can have any timing and
+// three kinds of interpolation, into this one uniform form (see SplitModel). Sampling is
+// then the same for every clip: find the two frames around the time and interpolate between
+// them.
+//
+// Each joint has three tracks, rotation, translation and scale, and each track holds one of:
+//  - no values: the clip does not animate that part of the joint, which keeps its rest pose;
+//  - one value: the part is animated but does not change, so one value stands for every
+//    frame;
+//  - a value per frame.
+// Most joints of most clips animate rotation only, so collapsing the other tracks keeps clips
+// a fraction of the size they would be with a full transform per joint per frame.
+//
+// This is the uncompressed reference form: simple, and exact at its frames. The Animation
+// Compression Library is the planned next step once there are enough clips for size to
+// matter, behind the same SampleClip (see docs/AnimationBrief.md).
+namespace Pikzel {
+
+// A range of one of a clip's value arrays: count is 0 (not animated), 1 (constant) or the
+// clip's frame count.
+struct ClipTrack {
+   uint32_t first = 0;
+   uint32_t count = 0;
+
+   bool operator==(const ClipTrack&) const = default;
+};
+
+// A joint's tracks.
+struct ClipJoint {
+   ClipTrack rotation;
+   ClipTrack translation;
+   ClipTrack scale;
+
+   bool operator==(const ClipJoint&) const = default;
+};
+
+class Clip {
+public:
+   // An empty clip, of no joints.
+   Clip() = default;
+
+   // A clip of joints.size() joints, whose frameCount frames are spread evenly over duration
+   // seconds: frame i is at i * duration / (frameCount - 1), so the first frame is at 0 and
+   // the last at duration. A clip of one frame has a duration of 0, and holds a single pose.
+   // Each joint's tracks are ranges of the value arrays (rotations, translations, scales);
+   // translations' and scales' w is ignored.
+   //
+   // Throws std::invalid_argument if there are no frames, the duration is negative, not
+   // finite or does not match the frame count (zero for one frame, more for several), a
+   // track's count is not 0, 1 or frameCount, or a track's range is outside its array.
+   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales);
+
+   float GetDuration() const;
+   uint32_t GetFrameCount() const;
+   uint32_t GetJointCount() const;
+
+   std::span<const ClipJoint> GetJoints() const;
+   std::span<const rtm::quatf> GetRotations() const;
+   std::span<const rtm::vector4f> GetTranslations() const;
+   std::span<const rtm::vector4f> GetScales() const;
+
+private:
+   float m_Duration = 0.0f;
+   uint32_t m_FrameCount = 1;
+   std::vector<ClipJoint> m_Joints;
+   std::vector<rtm::quatf> m_Rotations;
+   std::vector<rtm::vector4f> m_Translations;
+   std::vector<rtm::vector4f> m_Scales;
+};
+
+// Writes the clip's pose at time seconds into pose, one joint-local transform per joint of
+// skeleton, the skeleton the clip was made for.
+//
+// The pose starts as the skeleton's rest pose, and the clip's tracks are written over it: a
+// part of a joint the clip does not animate keeps its rest value. Resetting is done here, in
+// the one place every clip is sampled, so that no caller can forget it and be left with
+// values from whatever the pose held before.
+//
+// Between frames, translation and scale are interpolated linearly and rotation by normalized
+// linear interpolation along the shorter way round. Times outside the clip are clamped to
+// it: looping is the player's job (see Playback.h).
+//
+// Throws std::invalid_argument if the clip, skeleton and pose do not all have the same
+// number of joints.
+void SampleClip(const Clip& clip, const Skeleton& skeleton, float time, std::span<rtm::vqvf> pose);
+
+}

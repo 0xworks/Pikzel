@@ -96,9 +96,10 @@ void DragAsset(const AssetId id, const std::string& label) {
 }
 
 
-// Whether an asset of this type can be dragged anywhere.
+// Whether an asset of this type can be dragged anywhere: a model into the scene, an
+// environment or clip onto the component that uses it.
 bool IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip;
 }
 
 
@@ -374,6 +375,8 @@ void AssetBrowserPanel::DrawDetails() {
    if (const PropertyTable table("ImportSettings"); table) {
       Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.01f, .min = 0.0001f, .max = 10000.0f});
       Widgets::Checkbox("Import Lights", m_EditedSettings.isLightImportEnabled);
+      Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
+      ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
    }
 
    const bool isEdited = m_EditedSettings != source->settings;
