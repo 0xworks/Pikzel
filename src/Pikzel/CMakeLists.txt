@@ -45,8 +45,14 @@ target_sources(
       Core/Reflection.h
       Core/Reflection.cpp
 
+      Graph/Diagnostic.h
+      Graph/Diagnostic.cpp
       Graph/Graph.h
       Graph/Graph.cpp
+      Graph/GraphAlgorithms.h
+      Graph/GraphAlgorithms.cpp
+      Graph/GraphValidation.h
+      Graph/GraphValidation.cpp
       Graph/NodeRegistry.h
       Graph/NodeRegistry.cpp
 

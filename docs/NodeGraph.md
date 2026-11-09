@@ -2,7 +2,7 @@
 
 This document describes the node graph framework as built so far. The design it follows, and the phases still to come, are in [NodeGraphBrief.md](NodeGraphBrief.md).
 
-Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, and (in later phases) validation, saving and loading, and the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
+Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, validation, the questions every compiler asks of a graph, and (in later phases) saving and loading, and the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
 
 ## Pieces
 
@@ -15,6 +15,10 @@ Several engine features are naturally authored as graphs of connected nodes: ani
 | `PinTypeDescription`, `GraphKindDescription` | `Graph/NodeRegistry.h` | The types of value that flow along links; the kinds of graph and their rules. |
 | `CreateNode`, `CreateLink`, `CreateParameter` | `Graph/NodeRegistry.h` | Add a node, link or parameter with everything the registry says it needs. |
 | `GetNodePins` | `Graph/NodeRegistry.h` | A node's pins as it appears in a graph, including the interface nodes' pins. |
+| `Diagnostic`, `FormatDiagnostic` | `Graph/Diagnostic.h` | A problem found in a graph, as data, from validation or a compiler. |
+| `ValidateGraph` | `Graph/GraphValidation.h` | Checks a graph, and every graph nested in it, against the registry. |
+| `SortTopologically`, `FindCycle`, `ResolveInput`, `ResolvePinType`, `ForEachGraph` | `Graph/GraphAlgorithms.h` | What compilers ask of a graph: evaluation order, cycles, where inputs get their values, pin types, nested graphs. |
+| `CompileMathGraph`, `MathGraphInstance` | `examples/NodeGraph/MathCompiler.h` | The math nodes' compiler and runtime, the reference for dataflow compilers. |
 
 `Pikzel/Graph` depends only on `Core` (reflection) and the standard library. It knows nothing of the scene, the renderer, ImGui or any domain, so graphs can be built, loaded and compiled headlessly, in the asset compiler as well as the runtime.
 
@@ -57,6 +61,8 @@ registry.RegisterNode<AddNode>("math.add", {.category = "Math", .graphKinds = {"
 
 An input can be **bound to a field** (`a` and `b` above). While the input is not linked, the field holds its value, edited on the node; once it is linked, the value comes from upstream. Its pin type is its field's `FieldType`'s. Inputs that are not bound (`Input("value", "Float")`) can only be linked, and may be marked `isRequired`. Fields that are not bound to inputs (`Field<&ConstantNode::Value>("value")`) are plain properties.
 
+A field's description needs the address of the struct it belongs to, but a `std::any` gives that only to code that names the type. So `RegisterNode<T>` also records an `access` function, instantiated for `T`, and `NodeDescription::GetProperties(node.properties)` returns the struct's address for the fields' `Get` functions. Graph kinds do the same for link properties (`GetLinkProperties`).
+
 Because properties are ordinary described fields (`Core/Reflection.h`), everything that already works with fields works with them: serialization through `Core/FieldSerialization.h`, editing through `DrawField` in `PikzelImGui/FieldWidgets.h`, and `FieldSettings` limits, units and hints.
 
 A `NodeDescription` has no evaluate function. How a node runs belongs to its domain's compiler: an animation graph wants inputs resolved to indices and typed data, a sound graph must not allocate on the audio thread, and a shader graph produces source code rather than values. A single evaluation interface would fit none of them well.
@@ -90,7 +96,7 @@ registry.RegisterNode<LoopNode>("test.loop")
 
 Inside the child graph, the interface appears as the pins of two built-in nodes. The values passed in are **outputs** of the `graph.input` node, since inside the graph they are sources, and the values passed back are **inputs** of the `graph.output` node. The slot stores its interface pins with those directions, so `GetNodePins` can return the slot's pins for the interface nodes, and a node's description's pins for everything else, without building anything. `CreateNode` gives each new child graph the interface nodes its slot needs.
 
-The framework defines the interface and (in phase 3) checks it. What crossing it means (run once, run once per iteration, run while a state is active) is the domain compiler's decision. Interfaces chosen per node by the author, such as a user-defined subgraph with its own inputs, need dynamic pins, and will come later.
+The framework defines the interface and validation checks it. What crossing it means (run once, run once per iteration, run while a state is active) is the domain compiler's decision. Interfaces chosen per node by the author, such as a user-defined subgraph with its own inputs, need dynamic pins, and will come later.
 
 ## Parameters
 
@@ -102,6 +108,55 @@ A `graph.parameter` node reads a parameter by name, in the root graph or any gra
 
 `NodeRegistry` is an ordinary object that the program creates and fills, as `ComponentRegistry` is: no global, no registration by static initialisers. Each domain provides a function that registers its pin types, graph kinds and nodes (`MathGraph::RegisterMathNodes`). After registration the registry is only read, which is safe from any number of threads. Descriptions are kept in `std::deque`s so that registering more never moves the ones already handed out, and lookups are linear, since they happen when loading, validating and compiling, not every frame.
 
+## Validation
+
+`ValidateGraph(graph, registry)` checks a graph, and every graph nested in it, against the registry, and returns a list of `Diagnostic`s. It reports:
+
+- node types and graph kinds that are not registered, and nodes not allowed in their graph's kind
+- parameters whose type is not registered, and parameter nodes that read no parameter, or one that is not declared
+- links to pins that do not exist, links that run from an input or to an output, and links between pins of different types
+- more than one link into an input that accepts one, and required inputs that are not linked
+- cycles, in graph kinds that do not allow them, on every node of the cycle
+- child graphs that do not match their node's slots: missing, unexpected or of the wrong kind; interface nodes in a root graph, more than one of either, one the slot has no use for, or no output node when the slot takes values back
+
+A diagnostic names its node by the **path** of node ids from the root graph down (`{4, 2}` is node 2 of the graph owned by node 4), since ids are only unique within one graph, and optionally a pin. Diagnostics are data, not log messages or exceptions: the editor will mark the nodes they concern, command-line tools print them with `FormatDiagnostic`, and all of a graph's problems are reported at once rather than one per attempt. Compilers report their own problems in the same form.
+
+Validation is separate from the model's methods for the reason given above: a graph is often invalid while it is being edited, and the editor needs to show what is wrong, not prevent the author from getting there.
+
+## Compiling
+
+Each domain compiles graphs into its own runtime form. `Graph/GraphAlgorithms.h` provides what they all need, as plain functions rather than a framework:
+
+- **`SortTopologically`** orders nodes so that each comes after the nodes linked into it, using Kahn's algorithm: repeatedly take a node whose incoming links all come from nodes already taken. Nodes that do not depend on each other keep their order in the graph, so compiling the same graph always gives the same result.
+- **`FindCycle`** returns the nodes of one cycle, in link order, by depth-first search: a link back to a node on the current search path closes a cycle. The path is kept on an explicit stack, so a long chain of nodes cannot overflow the call stack.
+- **`ResolveInput`** says where an input gets its value: a link, the field it is bound to, or nowhere.
+- **`ResolvePinType`** gives a pin's type, following a parameter node to its parameter's declaration.
+- **`ForEachGraph`** visits a graph and every graph nested in it, with the path to each and the slot it fills.
+
+### The math compiler: a pattern for dataflow compilers
+
+`examples/NodeGraph/MathCompiler.cpp` compiles math graphs. It is small, but it follows the pattern that dataflow compilers (procedural content, possibly animation) are expected to follow, so that evaluation does no name lookups, handles no type-erased values and makes no virtual call per input.
+
+Each runtime operation is a struct with typed `Inputs` and `Outputs` and a static `Execute` function from one to the other. It knows nothing about graphs:
+
+```cpp
+struct MultiplyOperation {
+   struct Inputs { float A = 0.0f; float B = 0.0f; };
+   struct Outputs { float Result = 0.0f; };
+   static constexpr std::array InputMembers = {&Inputs::A, &Inputs::B};
+   static constexpr std::array OutputMembers = {&Outputs::Result};
+   static Outputs Execute(const Inputs& inputs) { return {.Result = inputs.A * inputs.B}; }
+};
+```
+
+The compiler walks the graph once, in topological order, and gives every value a **slot** in one array of floats. It binds each input of each node to a slot: the output slot of the node linked into it, or a new constant slot holding the value of the field the input is bound to. Constant and parameter nodes become no runtime node at all; they only name a slot. Each remaining node is recorded as its slots plus a pointer to `ExecuteNode<MultiplyOperation>`, a function template instantiated once per operation, which copies the input slots into an `Inputs`, calls `Execute`, and copies the `Outputs` back. That instantiated pointer is the one place the operation's type is erased, as `ComponentRegistry` erases component types. Evaluation is then a loop over the compiled nodes, calling their pointers.
+
+**Value storage.** Math has one value type, so one array. A domain with several value types starts with one array per type, which keeps every access typed. Packing every value into one byte buffer at computed offsets is faster, but needs casts from raw bytes, and is worth it only if profiling says so. Large values (poses, point sets) would be held by reference or handle rather than copied into `Inputs`, and memory needed only during one evaluation would come from a per-evaluator `std::pmr::monotonic_buffer_resource`; math needs neither.
+
+**Value edits without recompiling.** The slots are laid out as `[constants | parameters | node outputs]`. Constants (inline input values, constant nodes) live in the compiled graph and are copied into the slots at the start of each evaluation, so `CompiledMathGraph::SetConstant(node, field, value)` changes the next result at once. The editor will use this when a value is dragged, recompiling only when the structure changes (a link, or a node added or removed). Compiling records which node and field each constant came from, so that the editor can find it.
+
+**State belongs to the instance.** A `MathGraphInstance` holds the slots and its own parameter values. Evaluating does not change the compiled graph, so one compiled graph serves any number of instances, on any number of threads, each with its own parameters. Domains whose nodes keep state between evaluations (playback times, the active state of a state machine) keep it in the instance in the same way, laid out by their compiler, rather than in the nodes.
+
 ## The math nodes
 
-`examples/NodeGraph/MathNodes.h` registers a tiny domain: a `math` graph kind with constant, add, multiply and output nodes. It lives with the `NodeGraph` example rather than in the engine, which ships no domain nodes, and the unit tests compile the same files. The tests also define a nested test domain (`tests/Graph/GraphTestNodes.h`) shaped like an animation graph: a state machine whose transitions carry properties and whose states each own a blend graph, two levels deep.
+`examples/NodeGraph/MathNodes.h` registers a tiny domain: a `math` graph kind with constant, add, multiply and output nodes, and `MathCompiler.h` compiles and evaluates it. They live with the `NodeGraph` example rather than in the engine, which ships no domain nodes, and the unit tests compile the same files. The tests also define a nested test domain (`tests/Graph/GraphTestNodes.h`) shaped like an animation graph: a state machine whose transitions carry properties and whose states each own a blend graph, two levels deep.
