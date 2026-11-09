@@ -83,7 +83,10 @@ Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity pare
          if (scene.Has<Animator>(parentEntity)) {
             parentEntity = scene.CreateEntity(std::format("{} Skeleton", node.name), parentEntity);
          }
-         scene.Add<Animator>(parentEntity, Animator{.Skeleton = model.skeletons[*skeleton].skeleton});
+         // The skeleton plays its first clip, if it has any, so that an animated model moves as
+         // soon as it is placed.
+         const ModelSkeleton& modelSkeleton = model.skeletons[*skeleton];
+         scene.Add<Animator>(parentEntity, Animator{.Skeleton = modelSkeleton.skeleton, .Clip = modelSkeleton.clips.empty() ? AssetId{} : modelSkeleton.clips.front()});
          animatorEntities[*skeleton] = parentEntity;
       }
 

@@ -18,6 +18,7 @@
 
 #include <imgui.h>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -123,6 +124,7 @@ private:
 
    void UpdateTitle();
    void DrawUi();
+   void DockNewPanel(const Panel& panel);
    void DrawMenuBar();
    void RunFileAction();
    void DrawDockSpace();
@@ -163,6 +165,8 @@ private:
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
 
+   // When the last frame's animation was updated, to advance clips by the time since.
+   std::chrono::steady_clock::time_point m_LastFrameTime = std::chrono::steady_clock::now();
    // Whether the window had the focus last frame, to notice when it regains it.
    bool m_WasFocused = true;
    bool m_IsDemoWindowOpen = false;

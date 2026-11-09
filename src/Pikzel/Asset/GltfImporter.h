@@ -23,9 +23,11 @@ namespace Pikzel {
 //  - punctual lights (KHR_lights_punctual): directional, point and spot;
 //  - skins: each skinned mesh's joints and weights (up to four per vertex), and each skin's
 //    joints and inverse bind matrices. Which nodes become a skeleton is decided later, by
-//    SplitModel.
+//    SplitModel;
+//  - animations: each channel's keys, as the file stores them, for SplitModel to turn into
+//    clips. Morph target weight channels are skipped.
 //
-// Anything else in the file (animations, morph targets, cameras, vertex colors, texture
+// Anything else in the file (morph targets, cameras, vertex colors, texture
 // transforms, sampler settings, point and line primitives) is skipped,
 // and listed in a single warning so that it is clear why a model may look different from
 // other viewers.

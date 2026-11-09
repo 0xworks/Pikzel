@@ -7,7 +7,10 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <cmath>
 #include <cstdint>
+#include <numbers>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -183,4 +186,82 @@ TEST_CASE("Nodes between a skin's joints become joints too", "[asset][split][ani
    CHECK(skeleton.FindJoint("Knee") == uint16_t{1});
    CHECK(imported.model.asset.skeletons[0].jointNodes == std::vector<uint32_t>{1, 2, 3});
    CHECK(imported.meshes[0].asset.skin->joints == std::vector<uint16_t>{0, 2});
+}
+
+
+TEST_CASE("Animations become clips of their skeleton, resampled at the sample rate", "[asset][split][animation]") {
+   pk::ModelData model = MakeSkinnedModel({1, 2});
+   // The hip turns a quarter turn over a second; the knee is held still by a channel of two
+   // equal keys; the prop, which is not a joint, moves too.
+   const auto key = [](const float x, const float y, const float z, const float w = 0.0f) {
+      return rtm::vector_set(x, y, z, w);
+   };
+   // A quarter turn about z is (0, 0, sin 45, cos 45).
+   const float quarterTurn = std::sqrt(0.5f);
+   pk::AnimationData walk{.name = "Walk"};
+   walk.channels.push_back({.node = 1, .path = pk::AnimationPath::Rotation, .times = {0.0f, 1.0f}, .values = {key(0.0f, 0.0f, 0.0f, 1.0f), key(0.0f, 0.0f, quarterTurn, quarterTurn)}});
+   walk.channels.push_back({.node = 2, .path = pk::AnimationPath::Translation, .times = {0.0f, 1.0f}, .values = {key(0.0f, -0.5f, 0.0f), key(0.0f, -0.5f, 0.0f)}});
+   walk.channels.push_back({.node = 5, .path = pk::AnimationPath::Translation, .times = {0.0f, 1.0f}, .values = {key(0.0f, 0.0f, 0.0f), key(1.0f, 0.0f, 0.0f)}});
+   model.animations.push_back(std::move(walk));
+
+   const pk::ImportedModel imported = pk::SplitModel(std::move(model), s_SourceId, "Leg", {.clipSampleRate = 10.0f});
+
+   REQUIRE(imported.clips.size() == 1);
+   const auto& clipAsset = imported.clips[0];
+   CHECK(clipAsset.key == "Clip/Walk");
+   CHECK(clipAsset.asset.name == "Walk");
+   CHECK(clipAsset.asset.skeleton == imported.skeletons[0].id);
+   CHECK(imported.model.asset.skeletons[0].clips == std::vector<pk::AssetId>{clipAsset.id});
+
+   // A second at 10 frames a second is 11 frames, from the first key to the last.
+   const pk::Clip& clip = clipAsset.asset.clip;
+   CHECK(clip.GetDuration() == 1.0f);
+   CHECK(clip.GetFrameCount() == 11);
+   REQUIRE(clip.GetJointCount() == 2);
+   const pk::ClipJoint& hip = clip.GetJoints()[0];
+   const pk::ClipJoint& knee = clip.GetJoints()[1];
+   CHECK(hip.rotation.count == 11);
+   CHECK(hip.translation.count == 0);
+   CHECK(hip.scale.count == 0);
+   // The knee's channel never changes, so it is kept as one value.
+   CHECK(knee.translation.count == 1);
+   CHECK(knee.rotation.count == 0);
+
+   // Frame 5 is halfway: an eighth of a turn about z.
+   const rtm::quatf middle = clip.GetRotations()[hip.rotation.first + 5];
+   CHECK(std::abs(rtm::quat_get_z(middle) - std::sin(std::numbers::pi_v<float> / 8.0f)) < 1e-5f);
+}
+
+
+TEST_CASE("A clip of a skeleton rooted at a root node is scaled with the model", "[asset][split][animation]") {
+   // The skin's joints reach up to the model's root node, so the skeleton starts there.
+   pk::ModelData model = MakeSkinnedModel({0, 2});
+   pk::AnimationData slide{.name = "Slide"};
+   slide.channels.push_back({.node = 0, .path = pk::AnimationPath::Translation, .times = {0.0f, 2.0f}, .values = {rtm::vector_set(0.0f, 0.0f, 0.0f), rtm::vector_set(4.0f, 0.0f, 0.0f)}});
+   slide.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 2.0f}, .values = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 2.0f, 0.0f)}});
+   model.animations.push_back(std::move(slide));
+
+   const pk::ImportedModel imported = pk::SplitModel(std::move(model), s_SourceId, "Leg", {.scale = 0.5f});
+
+   REQUIRE(imported.clips.size() == 1);
+   const pk::Clip& clip = imported.clips[0].asset.clip;
+   // 2 seconds at the default 30 frames a second.
+   CHECK(clip.GetFrameCount() == 61);
+   const pk::ClipJoint& root = clip.GetJoints()[0];
+   const pk::ClipJoint& hip = clip.GetJoints()[1];
+   // Only the root joint is scaled: the rest are relative to it.
+   CHECK(rtm::vector_get_x(clip.GetTranslations()[root.translation.first + 60]) == 2.0f);
+   CHECK(rtm::vector_get_y(clip.GetTranslations()[hip.translation.first + 60]) == 2.0f);
+}
+
+
+TEST_CASE("Animations that move no joint make no clip", "[asset][split][animation]") {
+   pk::ModelData model = MakeSkinnedModel({1, 2});
+   pk::AnimationData spin{.name = "Spin"};
+   spin.channels.push_back({.node = 5, .path = pk::AnimationPath::Scale, .times = {0.0f}, .values = {rtm::vector_set(2.0f)}});
+   model.animations.push_back(std::move(spin));
+
+   const pk::ImportedModel imported = pk::SplitModel(std::move(model), s_SourceId, "Leg", {});
+   CHECK(imported.clips.empty());
+   CHECK(imported.model.asset.skeletons[0].clips.empty());
 }

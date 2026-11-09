@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <execution>
 #include <format>
@@ -742,6 +743,89 @@ SkinData ImportSkin(const fastgltf::Asset& asset, const fastgltf::Skin& gltfSkin
 }
 
 
+// Reads an animation's channels as they are, keys and all (see AnimationChannelData).
+// Channels the engine cannot play are skipped and reported: morph target weights, and
+// channels with no target node (which an extension such as KHR_animation_pointer would
+// give a target of its own).
+AnimationData ImportAnimation(ImportContext& context, const fastgltf::Animation& gltfAnimation) {
+   const fastgltf::Asset& asset = context.asset;
+   AnimationData animation;
+   animation.name = gltfAnimation.name;
+   for (const fastgltf::AnimationChannel& gltfChannel : gltfAnimation.channels) {
+      if (gltfChannel.path == fastgltf::AnimationPath::Weights) {
+         context.ignoredFeatures.insert("morph target weight animation");
+         continue;
+      }
+      if (!gltfChannel.nodeIndex) {
+         context.ignoredFeatures.insert("animation channels without a target node");
+         continue;
+      }
+      if (*gltfChannel.nodeIndex >= asset.nodes.size() || gltfChannel.samplerIndex >= gltfAnimation.samplers.size()) {
+         throw std::runtime_error(std::format("Animation '{}' has a channel for node {} with sampler {}, but there are only {} nodes and {} samplers", animation.name, *gltfChannel.nodeIndex, gltfChannel.samplerIndex, asset.nodes.size(), gltfAnimation.samplers.size()));
+      }
+      const fastgltf::AnimationSampler& sampler = gltfAnimation.samplers[gltfChannel.samplerIndex];
+
+      AnimationChannelData channel;
+      channel.node = ToUint32(*gltfChannel.nodeIndex, "nodes");
+      switch (gltfChannel.path) {
+         case fastgltf::AnimationPath::Translation:
+            channel.path = AnimationPath::Translation;
+            break;
+         case fastgltf::AnimationPath::Rotation:
+            channel.path = AnimationPath::Rotation;
+            break;
+         default:
+            channel.path = AnimationPath::Scale;
+            break;
+      }
+      switch (sampler.interpolation) {
+         case fastgltf::AnimationInterpolation::Linear:
+            channel.interpolation = AnimationInterpolation::Linear;
+            break;
+         case fastgltf::AnimationInterpolation::Step:
+            channel.interpolation = AnimationInterpolation::Step;
+            break;
+         case fastgltf::AnimationInterpolation::CubicSpline:
+            channel.interpolation = AnimationInterpolation::CubicSpline;
+            break;
+      }
+
+      const fastgltf::Accessor& input = asset.accessors[sampler.inputAccessor];
+      const fastgltf::Accessor& output = asset.accessors[sampler.outputAccessor];
+      channel.times.reserve(input.count);
+      fastgltf::iterateAccessor<float>(asset, input, [&](const float time) {
+         channel.times.push_back(time);
+      });
+      // Rotations may be stored as normalized integers (KHR_mesh_quantization); the accessor
+      // functions convert them to floats.
+      channel.values.reserve(output.count);
+      if (channel.path == AnimationPath::Rotation) {
+         fastgltf::iterateAccessor<fastgltf::math::fvec4>(asset, output, [&](const fastgltf::math::fvec4& value) {
+            channel.values.push_back(rtm::vector_set(value.x(), value.y(), value.z(), value.w()));
+         });
+      } else {
+         fastgltf::iterateAccessor<fastgltf::math::fvec3>(asset, output, [&](const fastgltf::math::fvec3& value) {
+            channel.values.push_back(rtm::vector_set(value.x(), value.y(), value.z(), 0.0f));
+         });
+      }
+
+      // Checked here, so that sampling a channel never reads past its values.
+      const std::size_t valuesPerKey = channel.interpolation == AnimationInterpolation::CubicSpline ? 3 : 1;
+      if (channel.times.empty() || channel.values.size() != channel.times.size() * valuesPerKey) {
+         throw std::runtime_error(std::format("Animation '{}' has a channel with {} key times and {} values", animation.name, channel.times.size(), channel.values.size()));
+      }
+      const bool areTimesFinite = std::ranges::all_of(channel.times, [](const float time) {
+         return std::isfinite(time);
+      });
+      if (!areTimesFinite || !std::ranges::is_sorted(channel.times)) {
+         throw std::runtime_error(std::format("Animation '{}' has a channel whose key times are not finite and increasing", animation.name));
+      }
+      animation.channels.push_back(std::move(channel));
+   }
+   return animation;
+}
+
+
 // Every joint index in a skinned mesh's vertices must name a joint of each skin the mesh is
 // bound with, or skinning would read past the end of the skin.
 void CheckSkinBindings(const ModelData& model) {
@@ -830,8 +914,9 @@ ModelData ImportGltf(const std::filesystem::path& path) {
    ImportNodes(context);
    CheckSkinBindings(model);
 
-   if (!asset.animations.empty()) {
-      context.ignoredFeatures.insert("animations");
+   model.animations.reserve(asset.animations.size());
+   for (const fastgltf::Animation& animation : asset.animations) {
+      model.animations.push_back(ImportAnimation(context, animation));
    }
    ReportUnsupportedExtensions(context);
 
@@ -850,7 +935,7 @@ ModelData ImportGltf(const std::filesystem::path& path) {
       submeshCount += mesh.submeshes.size();
    }
    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime).count();
-   PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images, {} skins", path.filename().string(), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size(), model.skins.size());
+   PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images, {} skins, {} animations", path.filename().string(), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size(), model.skins.size(), model.animations.size());
 
    return model;
 }

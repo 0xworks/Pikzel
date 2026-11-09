@@ -1,13 +1,19 @@
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/Log.h"
 
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -232,6 +238,134 @@ std::vector<std::optional<MeshSkin>> BindSkins(const ModelData& model, const Ske
    return skins;
 }
 
+// The channels driving one joint, indexed by AnimationPath; null where nothing drives that
+// part of the joint.
+using JointChannels = std::array<const AnimationChannelData*, 3>;
+
+
+// Resamples the channels driving a skeleton's joints into a clip of frameCount frames over
+// duration seconds from start. A skeleton whose root is a root node of the model is scaled
+// with the model (see SplitModel), so its root joint's translation and scale are scaled by
+// rootScale to match.
+Clip ResampleClip(const std::span<const JointChannels> joints, const float start, const float duration, const uint32_t frameCount, const float rootScale) {
+   std::vector<ClipJoint> clipJoints(joints.size());
+   std::vector<rtm::quatf> rotations;
+   std::vector<rtm::vector4f> translations;
+   std::vector<rtm::vector4f> scales;
+
+   std::vector<rtm::vector4f> frames(frameCount);
+   for (std::size_t joint = 0; joint < joints.size(); ++joint) {
+      for (const AnimationPath path : {AnimationPath::Translation, AnimationPath::Rotation, AnimationPath::Scale}) {
+         const AnimationChannelData* channel = joints[joint][static_cast<std::size_t>(path)];
+         if (channel == nullptr) {
+            continue;
+         }
+         for (uint32_t frame = 0; frame < frameCount; ++frame) {
+            const float time = frameCount == 1 ? start : start + duration * static_cast<float>(frame) / static_cast<float>(frameCount - 1);
+            frames[frame] = SampleAnimationChannel(*channel, time);
+         }
+         if (path == AnimationPath::Rotation) {
+            // q and -q are the same rotation. Keeping each frame on the same side as the one
+            // before means that interpolating between frames, and checking whether they are
+            // all the same, both see the rotation rather than its sign.
+            for (uint32_t frame = 1; frame < frameCount; ++frame) {
+               if (rtm::vector_dot(frames[frame], frames[frame - 1]) < 0.0f) {
+                  frames[frame] = rtm::vector_neg(frames[frame]);
+               }
+            }
+         } else if (joint == 0 && rootScale != 1.0f) {
+            for (rtm::vector4f& frame : frames) {
+               frame = rtm::vector_mul(frame, rootScale);
+            }
+         }
+
+         // A track that never changes is kept as a single value.
+         const bool isConstant = std::ranges::all_of(frames, [&](const rtm::vector4f frame) {
+            return rtm::vector_all_near_equal(frame, frames.front(), 1e-6f);
+         });
+         const uint32_t count = isConstant ? 1 : frameCount;
+         switch (path) {
+            case AnimationPath::Translation:
+               clipJoints[joint].translation = {.first = static_cast<uint32_t>(translations.size()), .count = count};
+               translations.insert(translations.end(), frames.begin(), frames.begin() + count);
+               break;
+            case AnimationPath::Rotation:
+               clipJoints[joint].rotation = {.first = static_cast<uint32_t>(rotations.size()), .count = count};
+               for (uint32_t frame = 0; frame < count; ++frame) {
+                  rotations.push_back(rtm::vector_to_quat(frames[frame]));
+               }
+               break;
+            case AnimationPath::Scale:
+               clipJoints[joint].scale = {.first = static_cast<uint32_t>(scales.size()), .count = count};
+               scales.insert(scales.end(), frames.begin(), frames.begin() + count);
+               break;
+         }
+      }
+   }
+   return Clip(duration, frameCount, std::move(clipJoints), std::move(rotations), std::move(translations), std::move(scales));
+}
+
+
+// Turns the model's animations into clips (see SplitModel), adding each to its skeleton's
+// list in the model asset.
+void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId sourceId, const ModelImportSettings& settings, KeyMaker& keys, ImportedModel& result) {
+   ModelAsset& modelAsset = result.model.asset;
+   const float sampleRate = std::clamp(settings.clipSampleRate, 1.0f, 1000.0f);
+   for (std::size_t i = 0; i < model.animations.size(); ++i) {
+      const AnimationData& animation = model.animations[i];
+      const std::string name = animation.name.empty() ? std::format("Animation {}", i) : animation.name;
+
+      // Sort the channels by the skeleton and joint they drive. The time span is the whole
+      // animation's, including channels that are skipped.
+      std::map<uint32_t, std::vector<JointChannels>> skeletonChannels;
+      std::set<uint32_t> otherNodes;
+      float start = std::numeric_limits<float>::max();
+      float end = std::numeric_limits<float>::lowest();
+      for (const AnimationChannelData& channel : animation.channels) {
+         if (channel.node >= model.nodes.size() || channel.times.empty()) {
+            throw std::runtime_error(std::format("Animation '{}' has a channel for node {} with {} keys", name, channel.node, channel.times.size()));
+         }
+         start = std::min(start, channel.times.front());
+         end = std::max(end, channel.times.back());
+         const std::optional<std::pair<uint32_t, uint16_t>>& joint = plan.joints[channel.node];
+         if (!joint) {
+            otherNodes.insert(channel.node);
+            continue;
+         }
+         std::vector<JointChannels>& channels = skeletonChannels[joint->first];
+         channels.resize(plan.jointNodes[joint->first].size());
+         channels[joint->second][static_cast<std::size_t>(channel.path)] = &channel;
+      }
+      if (!otherNodes.empty()) {
+         PKZL_CORE_LOG_WARN("Animation '{}' moves {} node(s) that are not joints of a skeleton, which were skipped: only skeletons are animated for now", name, otherNodes.size());
+      }
+      if (skeletonChannels.empty()) {
+         continue;
+      }
+
+      // Frames spread evenly from the first key to the last, as close to the sample rate as
+      // a whole number of frames allows.
+      const float duration = end - start;
+      const double intervals = std::round(static_cast<double>(duration) * sampleRate);
+      if (intervals > 1e6) {
+         throw std::runtime_error(std::format("Animation '{}' lasts {} seconds, too long to sample at {} frames a second", name, duration, sampleRate));
+      }
+      const uint32_t frameCount = duration > 0.0f ? static_cast<uint32_t>(std::max(intervals, 1.0)) + 1 : 1;
+
+      for (const auto& [skeleton, channels] : skeletonChannels) {
+         const uint32_t rootNode = plan.jointNodes[skeleton].front();
+         const float rootScale = std::ranges::contains(modelAsset.rootNodes, rootNode) ? settings.scale : 1.0f;
+         ClipAsset clip{
+            .name = skeletonChannels.size() > 1 ? std::format("{} ({})", name, result.skeletons[skeleton].asset.name) : name,
+            .skeleton = result.skeletons[skeleton].id,
+            .clip = ResampleClip(channels, start, duration, frameCount, rootScale),
+         };
+         const ImportedAsset<ClipAsset>& imported = result.clips.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Clip", animation.name, i), std::move(clip)));
+         modelAsset.skeletons[skeleton].clips.push_back(imported.id);
+      }
+   }
+}
+
 }
 
 
@@ -348,6 +482,8 @@ ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string na
       result.skeletons.push_back({.id = skeletonIds[i], .key = std::move(skeletonKeys[i]), .asset = std::move(skeleton)});
       modelAsset.skeletons.push_back({.skeleton = skeletonIds[i], .jointNodes = jointNodes});
    }
+
+   MakeClips(model, skeletonPlan, sourceId, settings, keys, result);
 
    return result;
 }

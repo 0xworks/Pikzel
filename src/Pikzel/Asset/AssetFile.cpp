@@ -11,8 +11,11 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -20,14 +23,15 @@ namespace {
 
 // Increment whenever the layout of any asset type changes.
 //  2: skeletons; skins on meshes; skeletons on models.
-constexpr uint32_t s_AssetFileVersion = 2;
+//  3: clips; clips on models' skeletons.
+constexpr uint32_t s_AssetFileVersion = 3;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
 // The fewest bytes a node or submesh can occupy, for checking counts before allocating.
 constexpr std::size_t s_MinNodeSize = 4;
 constexpr std::size_t s_MinSubmeshSize = 16;
-constexpr std::size_t s_MinModelSkeletonSize = 20;
+constexpr std::size_t s_MinModelSkeletonSize = 24;
 constexpr std::size_t s_MinJointSize = 4;
 constexpr std::size_t s_MatrixSize = 48;
 
@@ -209,7 +213,7 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Skeleton, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::Clip, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -414,6 +418,7 @@ void WriteData(BinaryWriter& writer, const ModelAsset& model) {
    for (const ModelSkeleton& skeleton : model.skeletons) {
       WriteId(writer, skeleton.skeleton);
       writer.WriteVector(skeleton.jointNodes);
+      writer.WriteVector(skeleton.clips);
    }
 }
 
@@ -440,6 +445,7 @@ void ReadData(BinaryReader& reader, ModelAsset& model) {
       for (const uint32_t node : skeleton.jointNodes) {
          CheckIndex(node, model.nodes.size(), "joint node");
       }
+      skeleton.clips = reader.ReadVector<AssetId>();
    }
 
    for (const ModelNode& node : model.nodes) {
@@ -518,6 +524,64 @@ void ReadData(BinaryReader& reader, SkeletonAsset& asset) {
 }
 
 
+// A clip's frames, as floats: four per rotation (x, y, z, w), three per translation and scale.
+// Its tracks' ranges are checked by the clip itself when it is read.
+void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
+   const Clip& clip = asset.clip;
+   writer.WriteString(asset.name);
+   WriteId(writer, asset.skeleton);
+   writer.Write(clip.GetDuration());
+   writer.Write(clip.GetFrameCount());
+   static_assert(sizeof(ClipJoint) == 6 * sizeof(uint32_t));
+   writer.WriteVector(std::vector<ClipJoint>(clip.GetJoints().begin(), clip.GetJoints().end()));
+
+   std::vector<std::array<float, 4>> rotations;
+   rotations.reserve(clip.GetRotations().size());
+   for (const rtm::quatf rotation : clip.GetRotations()) {
+      rotations.push_back({rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)});
+   }
+   writer.WriteVector(rotations);
+   for (const std::span<const rtm::vector4f> vectors : {clip.GetTranslations(), clip.GetScales()}) {
+      std::vector<std::array<float, 3>> values;
+      values.reserve(vectors.size());
+      for (const rtm::vector4f vector : vectors) {
+         values.push_back({rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)});
+      }
+      writer.WriteVector(values);
+   }
+}
+
+
+void ReadData(BinaryReader& reader, ClipAsset& asset) {
+   asset.name = reader.ReadString();
+   asset.skeleton = ReadId(reader);
+   const auto duration = reader.Read<float>();
+   const auto frameCount = reader.Read<uint32_t>();
+   std::vector<ClipJoint> joints = reader.ReadVector<ClipJoint>();
+
+   std::vector<rtm::quatf> rotations;
+   for (const std::array<float, 4>& r : reader.ReadVector<std::array<float, 4>>()) {
+      rotations.push_back(rtm::quat_set(r[0], r[1], r[2], r[3]));
+   }
+   const auto readVectors = [&] {
+      std::vector<rtm::vector4f> vectors;
+      for (const std::array<float, 3>& v : reader.ReadVector<std::array<float, 3>>()) {
+         vectors.push_back(rtm::vector_set(v[0], v[1], v[2], 0.0f));
+      }
+      return vectors;
+   };
+   std::vector<rtm::vector4f> translations = readVectors();
+   std::vector<rtm::vector4f> scales = readVectors();
+
+   // The clip checks its own tracks.
+   try {
+      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales));
+   } catch (const std::invalid_argument& e) {
+      throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
+   }
+}
+
+
 template<typename T>
 std::vector<std::byte> Serialize(const AssetId id, const T& asset) {
    BinaryWriter writer;
@@ -561,6 +625,11 @@ std::vector<std::byte> SerializeAsset(const AssetId id, const ModelAsset& asset)
 
 
 std::vector<std::byte> SerializeAsset(const AssetId id, const EnvironmentAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
+std::vector<std::byte> SerializeAsset(const AssetId id, const ClipAsset& asset) {
    return Serialize(id, asset);
 }
 
@@ -609,6 +678,7 @@ template MeshAsset DeserializeAsset<MeshAsset>(std::span<const std::byte>, Asset
 template ModelAsset DeserializeAsset<ModelAsset>(std::span<const std::byte>, AssetId);
 template EnvironmentAsset DeserializeAsset<EnvironmentAsset>(std::span<const std::byte>, AssetId);
 template SkeletonAsset DeserializeAsset<SkeletonAsset>(std::span<const std::byte>, AssetId);
+template ClipAsset DeserializeAsset<ClipAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -616,6 +686,7 @@ template void WriteAssetFile<MeshAsset>(const std::filesystem::path&, AssetId, c
 template void WriteAssetFile<ModelAsset>(const std::filesystem::path&, AssetId, const ModelAsset&);
 template void WriteAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId, const EnvironmentAsset&);
 template void WriteAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId, const SkeletonAsset&);
+template void WriteAssetFile<ClipAsset>(const std::filesystem::path&, AssetId, const ClipAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -623,5 +694,6 @@ template MeshAsset ReadAssetFile<MeshAsset>(const std::filesystem::path&, AssetI
 template ModelAsset ReadAssetFile<ModelAsset>(const std::filesystem::path&, AssetId);
 template EnvironmentAsset ReadAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId);
 template SkeletonAsset ReadAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId);
+template ClipAsset ReadAssetFile<ClipAsset>(const std::filesystem::path&, AssetId);
 
 }

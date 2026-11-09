@@ -58,6 +58,12 @@ The default scene (or the first scene, if none is marked default) decides which 
 
 Each glTF skin becomes a `SkinData`: the nodes that are its joints, and an inverse bind matrix for each (identity if the file gives none), converted from glTF's column-major matrices to the engine's row vectors. A node that places a mesh with a skin refers to it through `NodeData::skin`. The importer checks that every vertex's joint indices are within the skin of each node that uses it, so that nothing downstream reads past the end of a joint array. Turning skins into skeletons is the splitter's job (see [AssetSystem.md](AssetSystem.md#skeletons)); the importer keeps glTF's form.
 
+### Animations
+
+Each glTF animation becomes an `AnimationData`: its name, and its channels as the file stores them (`AnimationChannelData`). A channel drives one part of one node's transform (translation, rotation or scale) with keys at times of its own, interpolated linearly (rotations spherically), as steps, or along a cubic spline whose keys each carry an in-tangent and out-tangent. The importer checks that a channel has a value for every key (three for a cubic spline) and that its times increase, so nothing downstream reads past the end of one. `SampleAnimationChannel` gives a channel's value at any time, as glTF defines it. Morph target weight channels are skipped and reported.
+
+The importer keeps glTF's form rather than making clips: which channels belong to which skeleton, and the joint order a clip is stored in, are only known once the splitter has made the skeletons. It resamples them into clips (see [AssetSystem.md](AssetSystem.md#clips)).
+
 ### Lights
 
 Punctual lights from `KHR_lights_punctual` (directional, point and spot) become `LightData`, and the nodes that carry them refer to them through `NodeData::light`. Intensities stay in glTF's photometric units (lux for directional lights, candela for the others). Cone angles are clamped to the valid range, and a range of zero or less is treated as unlimited. See [Lighting](Lighting.md#lights).
@@ -67,7 +73,7 @@ Punctual lights from `KHR_lights_punctual` (directional, point and spot) become 
 Unsupported glTF content is either an error or skipped with a warning, never silently dropped:
 
 - A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are skipped, as the glTF specification allows, but are listed in the warning below: they often change how a model looks (`KHR_materials_transmission` makes surfaces see-through, for example, and without it they are drawn opaque).
-- Content the importer understands but does not import yet (animations, morph targets, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
+- Content the importer understands but does not import yet (morph targets and their weight animations, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
 
 ## Images
 

@@ -1,4 +1,6 @@
+#include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
@@ -17,6 +19,7 @@
 #include <numbers>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -546,10 +549,12 @@ TEST_CASE("Instantiating a model", "[Scene]") {
 }
 
 
-TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
-   // Node 0 (a root) holds the leg's joints, hip (1) and knee (2), and a prop (3) hangs from
-   // the knee. Node 4, a second root, places the skinned body beside the skeleton, as glTF
-   // files often do.
+namespace {
+
+// Node 0 (a root) holds the leg's joints, hip (1) and knee (2), and a prop (3) hangs from
+// the knee. Node 4, a second root, places the skinned body beside the skeleton, as glTF files
+// often do. Its one animation, "Lift", raises the hip from y = 1 to y = 3 over 2 seconds.
+pk::ImportedModel ImportSkinnedLeg() {
    pk::ModelData model;
    for (int i = 0; i < 6; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
@@ -581,8 +586,19 @@ TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
    model.nodes[4].mesh = 0;
    model.nodes[4].skin = 0;
    model.rootNodes = {0, 4};
-   const pk::ImportedModel imported = pk::SplitModel(model, {.High = 1, .Low = 1}, "Leg", {});
+   pk::AnimationData lift{.name = "Lift"};
+   lift.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 2.0f}, .values = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 3.0f, 0.0f)}});
+   model.animations.push_back(std::move(lift));
+   return pk::SplitModel(model, {.High = 1, .Low = 1}, "Leg", {});
+}
+
+}
+
+
+TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
+   const pk::ImportedModel imported = ImportSkinnedLeg();
    REQUIRE(imported.skeletons.size() == 1);
+   REQUIRE(imported.clips.size() == 1);
 
    pk::Scene scene;
    const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
@@ -598,6 +614,8 @@ TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
    // The skeleton hangs from Root, which therefore poses it.
    REQUIRE(scene.Has<pk::Animator>(root));
    CHECK(scene.Get<pk::Animator>(root).Skeleton == imported.skeletons[0].id);
+   // It plays the skeleton's first clip.
+   CHECK(scene.Get<pk::Animator>(root).Clip == imported.clips[0].id);
 
    // The prop is placed where the joints' rest pose puts it, under the Animator's entity; the
    // skinned body is moved under it, so that the Animator is above it.
@@ -610,4 +628,45 @@ TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
    CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 0.1f, 0.5f, 0.0f);
    CHECK(scene.Has<pk::MeshInstance>(prop));
    CHECK(scene.Has<pk::MeshInstance>(body));
+}
+
+
+TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]") {
+   pk::ImportedModel imported = ImportSkinnedLeg();
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(imported.clips[0].id, std::move(imported.clips[0].asset));
+   pk::Scene scene;
+   pk::InstantiateModel(scene, imported.model.asset);
+   pk::Entity root;
+   scene.Each<pk::Animator>([&](const pk::Entity entity, pk::Animator&) {
+      root = entity;
+   });
+   REQUIRE_FALSE(root.IsNull());
+   pk::Animator& animator = scene.Get<pk::Animator>(root);
+
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+
+   // Half a second of a two-second clip is a quarter of the way: the hip is at y = 1.5, and
+   // the knee 0.5 below it.
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(animator.Time, WithinAbs(0.25f, 1e-5f));
+   REQUIRE(animator.ModelPose.size() == 2);
+   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.5f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[1].translation), WithinAbs(1.0f, 1e-5f));
+
+   // Paused, time stands still; backwards, it wraps round to the end.
+   animator.PlaybackRate = 0.0f;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(animator.Time, WithinAbs(0.25f, 1e-5f));
+   animator.PlaybackRate = -1.0f;
+   animation.Update(scene, 1.0f);
+   CHECK_THAT(animator.Time, WithinAbs(0.75f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(2.5f, 1e-5f));
+
+   // Without a clip, the skeleton holds its rest pose.
+   animator.Clip = {};
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
 }

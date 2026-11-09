@@ -220,6 +220,43 @@ struct SkinData {
    std::vector<rtm::matrix3x4f> inverseBindMatrices;
 };
 
+// Which part of a node's transform an animation channel drives.
+enum class AnimationPath : uint8_t {
+   Translation,
+   Rotation,
+   Scale,
+};
+
+// How an animation channel's value is found between its keyframes, as glTF defines:
+enum class AnimationInterpolation : uint8_t {
+   // A straight line from one key to the next (for rotations, the shorter arc between them).
+   Linear,
+   // Each key's value holds until the next key.
+   Step,
+   // A cubic Hermite spline, with an in-tangent and out-tangent at each key.
+   CubicSpline,
+};
+
+// One part of one node's transform, keyed over time: a glTF animation channel and its
+// sampler, kept in glTF's form. Turning channels into clips, resampled at a fixed rate in a
+// skeleton's joint order, is the splitter's job (see SplitModel).
+struct AnimationChannelData {
+   uint32_t node = 0;
+   AnimationPath path = AnimationPath::Translation;
+   AnimationInterpolation interpolation = AnimationInterpolation::Linear;
+   // Key times, in seconds, in increasing order.
+   std::vector<float> times;
+   // A value per key: a translation or scale (w unused), or a rotation as a quaternion (x, y,
+   // z, w). A cubic spline has three per key, in-tangent, value and out-tangent, in that order.
+   std::vector<rtm::vector4f> values;
+};
+
+// A glTF animation: channels meant to play together, such as a character's walk.
+struct AnimationData {
+   std::string name;
+   std::vector<AnimationChannelData> channels;
+};
+
 struct ModelData {
    std::vector<MeshVertex> vertices;
    std::vector<uint32_t> indices;
@@ -232,6 +269,7 @@ struct ModelData {
    std::vector<ImageData> images;
    std::vector<LightData> lights;
    std::vector<SkinData> skins;
+   std::vector<AnimationData> animations;
 
    std::vector<NodeData> nodes;
    // The nodes of the model's scene that have no parent: where traversal starts.
@@ -249,5 +287,12 @@ struct ModelData {
 // without the shear. Such models are rare, and the engine's hierarchy never shears (see
 // CombineTransforms for why).
 std::vector<rtm::matrix3x4f> ComputeWorldTransforms(const ModelData& model);
+
+// The value of an animation channel at time seconds, interpolated between its keys as glTF
+// defines: linear (spherical for rotations), step, or cubic spline. Times before the first
+// key or after the last take that key's value. Rotations are returned normalized, as a
+// quaternion's x, y, z and w. The channel must have at least one key, and as many values as
+// its keys need.
+rtm::vector4f SampleAnimationChannel(const AnimationChannelData& channel, float time);
 
 }

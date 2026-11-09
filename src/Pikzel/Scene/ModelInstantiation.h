@@ -19,7 +19,8 @@ class Scene;
 // referring to the mesh's asset; a node with a light gets a Light copied from it.
 //
 // Skeletons are the exception (see docs/Animation.md). A joint becomes no entity: it is part
-// of its skeleton, posed by an Animator on the entity of the node the skeleton hangs from.
+// of its skeleton, posed by an Animator on the entity of the node the skeleton hangs from,
+// which plays the skeleton's first clip, if it has one.
 // Anything below a joint that is not a joint, and a mesh or light on a joint itself, is
 // placed under that entity where the joints' rest pose puts it, and does not follow the
 // joints as they move (sockets will do that). A skinned mesh's entity is moved below its

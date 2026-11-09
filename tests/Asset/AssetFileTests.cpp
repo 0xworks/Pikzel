@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -32,6 +33,28 @@ pk::MeshAsset MakeMesh() {
    mesh.submeshes.push_back({.firstIndex = 3, .indexCount = 3, .baseVertex = 0, .vertexCount = 4});
    mesh.bounds = {rtm::vector_set(-1.0f, -2.0f, -3.0f), rtm::vector_set(1.0f, 2.0f, 3.0f)};
    return mesh;
+}
+
+
+// Two joints over three frames: the first's rotation animated, the second's translation
+// constant and its scale animated.
+pk::ClipAsset MakeClipAsset() {
+   std::vector<pk::ClipJoint> joints(2);
+   joints[0].rotation = {.first = 0, .count = 3};
+   joints[1].translation = {.first = 0, .count = 1};
+   joints[1].scale = {.first = 0, .count = 3};
+   return {
+      .name = "Walk",
+      .skeleton = s_OtherId,
+      .clip = pk::Clip(
+         0.5f,
+         3,
+         std::move(joints),
+         {rtm::quat_identity(), rtm::quat_set(0.0f, 0.0f, 0.6f, 0.8f), rtm::quat_set(0.0f, 0.0f, 0.8f, 0.6f)},
+         {rtm::vector_set(1.0f, 2.0f, 3.0f)},
+         {rtm::vector_set(1.0f), rtm::vector_set(2.0f), rtm::vector_set(3.0f)}
+      ),
+   };
 }
 
 }
@@ -249,7 +272,7 @@ TEST_CASE("Compiled models round-trip with their skeletons", "[asset][file][anim
    const rtm::vqvf identity = rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f));
    model.nodes.push_back({.name = "Body", .localTransform = identity, .mesh = s_OtherId, .skeleton = 0u});
    model.nodes.push_back({.name = "Hip", .localTransform = identity});
-   model.skeletons.push_back({.skeleton = s_OtherId, .jointNodes = {1}});
+   model.skeletons.push_back({.skeleton = s_OtherId, .jointNodes = {1}, .clips = {s_Id, s_OtherId}});
 
    const pk::ModelAsset loaded = pk::DeserializeAsset<pk::ModelAsset>(pk::SerializeAsset(s_Id, model), s_Id);
    CHECK(loaded.nodes[0].skeleton == 0u);
@@ -257,4 +280,41 @@ TEST_CASE("Compiled models round-trip with their skeletons", "[asset][file][anim
    REQUIRE(loaded.skeletons.size() == 1);
    CHECK(loaded.skeletons[0].skeleton == s_OtherId);
    CHECK(loaded.skeletons[0].jointNodes == std::vector<uint32_t>{1});
+   CHECK(loaded.skeletons[0].clips == std::vector<pk::AssetId>{s_Id, s_OtherId});
+}
+
+
+TEST_CASE("Compiled clips round-trip", "[asset][file][animation]") {
+   const pk::ClipAsset clip = MakeClipAsset();
+   const pk::ClipAsset loaded = pk::DeserializeAsset<pk::ClipAsset>(pk::SerializeAsset(s_Id, clip), s_Id);
+   CHECK(loaded.name == "Walk");
+   CHECK(loaded.skeleton == s_OtherId);
+   CHECK(loaded.clip.GetDuration() == 0.5f);
+   CHECK(loaded.clip.GetFrameCount() == 3);
+   REQUIRE(loaded.clip.GetJointCount() == 2);
+   CHECK(loaded.clip.GetJoints()[0] == clip.clip.GetJoints()[0]);
+   CHECK(loaded.clip.GetJoints()[1] == clip.clip.GetJoints()[1]);
+   REQUIRE(loaded.clip.GetRotations().size() == 3);
+   CHECK(rtm::quat_get_z(loaded.clip.GetRotations()[2]) == 0.8f);
+   CHECK(rtm::quat_get_w(loaded.clip.GetRotations()[2]) == 0.6f);
+   REQUIRE(loaded.clip.GetTranslations().size() == 1);
+   CHECK(rtm::vector_get_z(loaded.clip.GetTranslations()[0]) == 3.0f);
+   REQUIRE(loaded.clip.GetScales().size() == 3);
+   CHECK(rtm::vector_get_y(loaded.clip.GetScales()[1]) == 2.0f);
+}
+
+
+TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file][animation]") {
+   // The clip checks its tracks when it is made, so the bad one is made by hand: three frames
+   // of scale starting at the second of three values.
+   const std::vector<std::byte> good = pk::SerializeAsset(s_Id, MakeClipAsset());
+   std::vector<std::byte> bad = good;
+   // The second joint's scale track is the last 8 bytes of the joints, which follow the name,
+   // skeleton id, duration, frame count and joint count.
+   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - 2 * 24;
+   const std::size_t secondScaleFirst = joints + 24 + 16;
+   CHECK(std::to_integer<int>(bad[secondScaleFirst]) == 0);
+   bad[secondScaleFirst] = std::byte{1};
+   CHECK_NOTHROW(pk::DeserializeAsset<pk::ClipAsset>(good, s_Id));
+   CHECK_THROWS_AS(pk::DeserializeAsset<pk::ClipAsset>(bad, s_Id), std::runtime_error);
 }

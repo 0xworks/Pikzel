@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--show-skeleton] [--d3d12]
+//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--show-cascades] [--show-skeleton] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -9,7 +9,7 @@
 //  - the model is imported on the CPU into the engine's own representation (ModelData,
 //    see Asset/GltfImporter.h), which knows nothing about the GPU;
 //  - it is split into assets (SplitModel, see Asset/ModelSplitter.h): a model asset for
-//    its node hierarchy, and mesh, material, texture and skeleton assets, which refer to
+//    its node hierarchy, and mesh, material, texture, skeleton and clip assets, which refer to
 //    each other by asset id. These go straight to an AssetManager (AssetManager::Add). A game would
 //    instead load assets compiled ahead of time by the asset compiler, and the editor
 //    compiles a project's sources itself (see Asset/AssetDatabase.h); this example skips
@@ -18,8 +18,8 @@
 //    an entity with a Transform, the nodes with meshes holding a MeshInstance that names
 //    the mesh by asset id, and the nodes with lights a Light. A skeleton's joints become
 //    no entities: the skeleton is posed by an Animator, on the entity it hangs from;
-//  - each frame, the animation system (Scene/AnimationSystem.h) poses every Animator, for
-//    now in its skeleton's rest pose, and the renderer skins the meshes bound to it;
+//  - each frame, the animation system (Scene/AnimationSystem.h) plays each Animator's clip
+//    and poses its skeleton, and the renderer skins the meshes bound to it;
 //  - the scene renderer finds each mesh in the asset manager, and uploads it with its
 //    materials and textures (SceneRenderer::LoadAssets does it at once, before the first
 //    frame);
@@ -31,6 +31,9 @@
 //    has no lights of its own. The environment is an entity with an Environment component,
 //    whose panorama, given with --environment, is added to the asset manager like the
 //    model's assets, or else a simple sky.
+//
+// An animated model plays its first animation, looping. --clip chooses another by name (the
+// log lists them), and --speed plays it faster, slower or (negative) backwards.
 //
 // --show-cascades tints each shadow cascade a different colour. See docs/SceneRenderer.md
 // and docs/Lighting.md. --show-skeleton draws every skeleton's bones and joint axes over the
@@ -57,6 +60,7 @@
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
@@ -68,6 +72,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -99,7 +104,7 @@ constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--show-skeleton] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--show-cascades] [--show-skeleton] [--d3d12]";
 
 
 struct Options {
@@ -113,7 +118,20 @@ struct Options {
    bool isCascadeViewEnabled = false;
    // Draw skeletons over the model.
    bool isSkeletonViewEnabled = false;
+   // The animation to play. Empty for the first.
+   std::string clipName;
+   float speed = 1.0f;
 };
+
+
+float ParseFloat(const std::string_view value) {
+   float result = 0.0f;
+   const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
+   if (error != std::errc() || end != value.data() + value.size()) {
+      throw std::runtime_error(std::format("'{}' is not a number. {}", value, s_Usage));
+   }
+   return result;
+}
 
 
 Options ParseOptions(const std::span<char*> arguments) {
@@ -135,13 +153,17 @@ Options ParseOptions(const std::span<char*> arguments) {
          if (i + 1 >= arguments.size()) {
             throw std::runtime_error(std::format("--ev100 needs a value. {}", s_Usage));
          }
-         const std::string_view value = arguments[++i];
-         float ev100 = 0.0f;
-         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), ev100);
-         if (error != std::errc() || end != value.data() + value.size()) {
-            throw std::runtime_error(std::format("'{}' is not a number. {}", value, s_Usage));
+         options.ev100 = ParseFloat(arguments[++i]);
+      } else if (argument == "--clip") {
+         if (i + 1 >= arguments.size()) {
+            throw std::runtime_error(std::format("--clip needs a name. {}", s_Usage));
          }
-         options.ev100 = ev100;
+         options.clipName = arguments[++i];
+      } else if (argument == "--speed") {
+         if (i + 1 >= arguments.size()) {
+            throw std::runtime_error(std::format("--speed needs a value. {}", s_Usage));
+         }
+         options.speed = ParseFloat(arguments[++i]);
       } else if (argument.starts_with("--")) {
          throw std::runtime_error(std::format("Unknown option '{}'. {}", argument, s_Usage));
       } else {
@@ -306,6 +328,37 @@ std::size_t CountLights(const pk::Scene& scene) {
 }
 
 
+// Gives each Animator the clip and speed asked for, and lists the clips in the log, so that
+// their names are there to choose from. InstantiateModel has given each Animator its
+// skeleton's first clip.
+void ChooseClips(pk::Scene& scene, const pk::ModelAsset& model, const std::vector<std::pair<pk::AssetId, std::string>>& clips, const Options& options) {
+   const auto getName = [&](const pk::AssetId id) {
+      const auto it = std::ranges::find(clips, id, &std::pair<pk::AssetId, std::string>::first);
+      return it != clips.end() ? it->second : std::string();
+   };
+   bool isClipFound = options.clipName.empty();
+   scene.Each<pk::Animator>([&](pk::Entity, pk::Animator& animator) {
+      const auto skeleton = std::ranges::find(model.skeletons, animator.Skeleton, &pk::ModelSkeleton::skeleton);
+      if (skeleton == model.skeletons.end() || skeleton->clips.empty()) {
+         return;
+      }
+      std::string names;
+      for (const pk::AssetId clip : skeleton->clips) {
+         names += std::format("{}'{}'", names.empty() ? "" : ", ", getName(clip));
+         if (!options.clipName.empty() && getName(clip) == options.clipName) {
+            animator.Clip = clip;
+            isClipFound = true;
+         }
+      }
+      animator.Speed = options.speed;
+      PKZL_LOG_INFO("Playing '{}'. The model's clips: {}", getName(animator.Clip), names);
+   });
+   if (!isClipFound) {
+      throw std::runtime_error(std::format("The model has no clip named '{}'", options.clipName));
+   }
+}
+
+
 void Run(const Options& options) {
    pk::ModelData model = pk::ImportGltf(options.modelPath);
    if (model.vertices.empty()) {
@@ -328,6 +381,12 @@ void Run(const Options& options) {
    for (auto& skeleton : imported.skeletons) {
       assets.Add(skeleton.id, std::move(skeleton.asset));
    }
+   // The clips' names are kept for choosing one with --clip.
+   std::vector<std::pair<pk::AssetId, std::string>> clips;
+   for (auto& clip : imported.clips) {
+      clips.emplace_back(clip.id, clip.asset.name);
+      assets.Add(clip.id, std::move(clip.asset));
+   }
 
    pk::Window window({.title = std::format("Model Viewer - {}", options.modelPath.filename().string())});
    pk::GraphicsDevice device({.api = options.api});
@@ -341,9 +400,10 @@ void Run(const Options& options) {
    // skeletons are posed, so the animation system poses them first.
    pk::Scene scene;
    pk::InstantiateModel(scene, imported.model.asset);
+   ChooseClips(scene, imported.model.asset, clips, options);
    scene.UpdateWorldTransforms();
    animation.LoadAssets(scene);
-   animation.Update(scene);
+   animation.Update(scene, 0.0f);
    renderer.LoadAssets(scene);
 
    const pk::BoundingBox bounds = renderer.ComputeBounds(scene).value_or(pk::BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
@@ -396,6 +456,7 @@ void Run(const Options& options) {
    // alike usable.
    const float nearDistance = radius * 1e-3f;
 
+   auto lastFrameTime = std::chrono::steady_clock::now();
    while (!window.ShouldClose()) {
       pk::Window::PollEvents();
 
@@ -411,10 +472,13 @@ void Run(const Options& options) {
          continue;
       }
 
-      // Nothing in this scene moves yet, but a game would change Transforms and play
-      // animations here, so poses and world transforms are recomputed every frame, as they
-      // would then need to be.
-      animation.Update(scene);
+      // Clips play in real time. A long frame (the window was dragged, say) is not allowed to
+      // jump them far ahead. A game would also change Transforms here, so world transforms
+      // are recomputed every frame, as they would then need to be.
+      const auto now = std::chrono::steady_clock::now();
+      const float deltaTime = std::min(std::chrono::duration<float>(now - lastFrameTime).count(), 0.1f);
+      lastFrameTime = now;
+      animation.Update(scene, deltaTime);
       scene.UpdateWorldTransforms();
 
       renderer.Render(

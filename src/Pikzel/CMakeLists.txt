@@ -12,6 +12,10 @@ add_library(Pikzel::Pikzel ALIAS Pikzel)
 target_sources(
    Pikzel
    PRIVATE
+      Animation/Clip.h
+      Animation/Clip.cpp
+      Animation/Playback.h
+      Animation/Playback.cpp
       Animation/Skeleton.h
       Animation/Skeleton.cpp
 

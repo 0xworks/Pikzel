@@ -48,10 +48,14 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
    registry.Register<MeshInstance>("MeshInstance")
       .Field<&MeshInstance::Mesh>("mesh", {.isEditable = false, .isRequired = true});
 
-   // Set when a model is instantiated, from the skeleton its skinned meshes are bound to (see
-   // Animator).
+   // The skeleton is set when a model is instantiated, from the skeleton its skinned meshes are
+   // bound to (see Animator), and the clip to the model's first for it. The editor has a
+   // section of its own for choosing a clip made for the skeleton.
    registry.Register<Animator>("Animator")
-      .Field<&Animator::Skeleton>("skeleton", {.isEditable = false, .isRequired = true});
+      .Field<&Animator::Skeleton>("skeleton", {.isEditable = false, .isRequired = true})
+      .Field<&Animator::Clip>("clip")
+      .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
+      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.

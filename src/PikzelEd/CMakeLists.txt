@@ -41,6 +41,8 @@ target_sources(
       Panels/HierarchyPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
+      Panels/TimelinePanel.h
+      Panels/TimelinePanel.cpp
       Panels/Panel.h
       Panels/Panel.cpp
       Panels/ViewportPanel.h

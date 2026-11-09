@@ -10,6 +10,7 @@ namespace Pikzel {
 class AssetDatabase;
 class Scene;
 struct ComponentDescription;
+struct Animator;
 struct Environment;
 struct Light;
 struct Transform;
@@ -43,6 +44,7 @@ private:
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
    EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
+   EditResult DrawAnimator(Animator& animator, const EditorContext& context);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 
