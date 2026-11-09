@@ -154,6 +154,7 @@ SceneView ViewportPanel::GetSceneView() const {
       .nearDistance = m_NearDistance,
       .ev100 = m_Ev100,
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
+      .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
    };
 }
 
@@ -423,6 +424,10 @@ void ViewportPanel::DrawOverlay() {
       ImGui::SameLine();
       ImGui::Checkbox("Cascades", &m_IsCascadeViewEnabled);
       ImGui::SetItemTooltip("Tint each shadow cascade a different color.");
+
+      ImGui::SameLine();
+      ImGui::Checkbox("Skeletons", &m_IsSkeletonViewEnabled);
+      ImGui::SetItemTooltip("Draw every skeleton's bones, and each joint's axes (x red, y green, z blue).");
 
       ImGui::SameLine();
       const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);

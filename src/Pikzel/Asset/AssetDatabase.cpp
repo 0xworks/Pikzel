@@ -37,7 +37,7 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 1;
+constexpr uint32_t s_GltfImporterVersion = 2; // 2: skins and skeletons
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 
@@ -243,7 +243,7 @@ std::string WriteRecord(const ImportRecord& record) {
 
 
 std::optional<AssetType> ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -537,6 +537,10 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
          for (const auto& texture : imported.textures) {
             WriteAssetFile(m_CompiledDirectory, texture.id, texture.asset);
             record.assets.push_back(Describe(texture, source.id));
+         }
+         for (const auto& skeleton : imported.skeletons) {
+            WriteAssetFile(m_CompiledDirectory, skeleton.id, skeleton.asset);
+            record.assets.push_back(Describe(skeleton, source.id));
          }
       } else {
          // A panorama is a single asset, whose id is the source's own.

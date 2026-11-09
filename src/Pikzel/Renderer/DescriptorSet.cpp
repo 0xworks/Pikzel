@@ -47,6 +47,16 @@ void DescriptorSet::SetSampler(const uint32_t rangeIndex, const Sampler& sampler
 }
 
 
+void DescriptorSet::SetStructuredBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
+   Update(rangeIndex, DescriptorType::StructuredBuffer, buffer.GetNriShaderResourceView(), arrayIndex);
+}
+
+
+void DescriptorSet::SetStorageStructuredBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
+   Update(rangeIndex, DescriptorType::StorageStructuredBuffer, buffer.GetNriStorageView(), arrayIndex);
+}
+
+
 void DescriptorSet::SetTextureMipLevel(const uint32_t rangeIndex, const Texture& texture, const uint32_t mipLevel, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::Texture, texture.GetNriShaderResourceView(mipLevel), arrayIndex);
 }

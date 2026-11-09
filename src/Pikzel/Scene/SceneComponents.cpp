@@ -1,5 +1,6 @@
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Light.h"
@@ -46,6 +47,11 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
    // Not editable yet: choosing a different mesh needs an asset picker in the editor.
    registry.Register<MeshInstance>("MeshInstance")
       .Field<&MeshInstance::Mesh>("mesh", {.isEditable = false, .isRequired = true});
+
+   // Set when a model is instantiated, from the skeleton its skinned meshes are bound to (see
+   // Animator).
+   registry.Register<Animator>("Animator")
+      .Field<&Animator::Skeleton>("skeleton", {.isEditable = false, .isRequired = true});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.

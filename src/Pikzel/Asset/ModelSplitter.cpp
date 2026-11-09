@@ -1,10 +1,14 @@
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Core/Log.h"
 
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -70,6 +74,164 @@ MeshAsset ExtractMesh(const ModelData& model, const MeshData& mesh, const std::v
    return result;
 }
 
+
+// The skinning data of a mesh's vertices, in the same order ExtractMesh puts the vertices.
+std::vector<SkinVertex> ExtractSkinVertices(const ModelData& model, const MeshData& mesh) {
+   std::vector<SkinVertex> result;
+   for (const SubmeshData& submesh : mesh.submeshes) {
+      const auto first = model.skinVertices.begin() + submesh.baseVertex;
+      result.insert(result.end(), first, first + submesh.vertexCount);
+   }
+   return result;
+}
+
+
+// The skeletons a model's skins need, as the nodes each is made from, in joint order.
+struct SkeletonPlan {
+   std::vector<std::vector<uint32_t>> jointNodes;
+   // For each node that is a joint: which skeleton, and which joint of it.
+   std::vector<std::optional<std::pair<uint32_t, uint16_t>>> joints;
+};
+
+
+// The nodes from node up to the root, starting with node itself. glTF forbids cycles; the
+// length limit stops a malformed file from looping forever.
+std::vector<uint32_t> GetAncestry(const ModelData& model, uint32_t node) {
+   std::vector<uint32_t> path = {node};
+   while (model.nodes[node].parent && path.size() <= model.nodes.size()) {
+      node = *model.nodes[node].parent;
+      path.push_back(node);
+   }
+   return path;
+}
+
+
+// Works out which nodes become skeletons (see SplitModel).
+//
+// A skin needs its joints and the nodes connecting them, up to their lowest common ancestor:
+// the skeleton's root. Any node on the path from a joint up to that root is a joint too,
+// even if no vertex is bound to it, since the joints below it move with it. Marking those
+// nodes for every skin, and then joining marked nodes that are separated only by unmarked
+// ones (a head's skin rooted at the neck, under a body's skin that stops at the chest), gives
+// a set of nodes whose connected pieces are the skeletons.
+SkeletonPlan PlanSkeletons(const ModelData& model) {
+   std::vector<bool> isJoint(model.nodes.size(), false);
+   for (const SkinData& skin : model.skins) {
+      if (skin.joints.empty()) {
+         continue;
+      }
+      // The lowest common ancestor is the deepest node of the first joint's ancestry (read
+      // from the root down) that is in every other joint's ancestry too.
+      std::vector<uint32_t> common = GetAncestry(model, skin.joints.front());
+      std::ranges::reverse(common);
+      for (const uint32_t joint : skin.joints) {
+         std::vector<uint32_t> ancestry = GetAncestry(model, joint);
+         std::ranges::reverse(ancestry);
+         std::size_t shared = 0;
+         while (shared < common.size() && shared < ancestry.size() && common[shared] == ancestry[shared]) {
+            ++shared;
+         }
+         common.resize(shared);
+      }
+      if (common.empty()) {
+         throw std::runtime_error(std::format("Skin '{}' has joints with no common ancestor", skin.name));
+      }
+      const uint32_t root = common.back();
+      for (const uint32_t joint : skin.joints) {
+         for (const uint32_t node : GetAncestry(model, joint)) {
+            isJoint[node] = true;
+            if (node == root) {
+               break;
+            }
+         }
+      }
+   }
+
+   // Joins joints separated only by nodes that are not joints, by making those joints too.
+   for (uint32_t node = 0; node < model.nodes.size(); ++node) {
+      if (!isJoint[node]) {
+         continue;
+      }
+      const std::vector<uint32_t> ancestry = GetAncestry(model, node);
+      const auto jointAbove = std::find_if(ancestry.begin() + 1, ancestry.end(), [&](const uint32_t ancestor) {
+         return isJoint[ancestor];
+      });
+      if (jointAbove != ancestry.end()) {
+         for (auto it = ancestry.begin() + 1; it != jointAbove; ++it) {
+            isJoint[*it] = true;
+         }
+      }
+   }
+
+   // Each joint whose parent is not a joint roots a skeleton. Its joints are listed depth
+   // first, so that every parent comes before its children.
+   SkeletonPlan plan;
+   plan.joints.resize(model.nodes.size());
+   for (uint32_t root = 0; root < model.nodes.size(); ++root) {
+      if (!isJoint[root] || (model.nodes[root].parent && isJoint[*model.nodes[root].parent])) {
+         continue;
+      }
+      const auto skeleton = static_cast<uint32_t>(plan.jointNodes.size());
+      std::vector<uint32_t>& jointNodes = plan.jointNodes.emplace_back();
+      std::vector<uint32_t> stack = {root};
+      while (!stack.empty()) {
+         const uint32_t node = stack.back();
+         stack.pop_back();
+         if (plan.joints[node]) {
+            continue;
+         }
+         if (jointNodes.size() >= MaxJointCount) {
+            throw std::runtime_error(std::format("A skeleton has more than {} joints", MaxJointCount));
+         }
+         plan.joints[node] = std::pair(skeleton, static_cast<uint16_t>(jointNodes.size()));
+         jointNodes.push_back(node);
+         for (const uint32_t child : model.nodes[node].children | std::views::reverse) {
+            if (isJoint[child]) {
+               stack.push_back(child);
+            }
+         }
+      }
+   }
+   return plan;
+}
+
+
+// Binds each skinned mesh to its skeleton, with the skin of the first node that places it.
+// Meshes that no node places with a skin are left unbound, and drawn as they are.
+std::vector<std::optional<MeshSkin>> BindSkins(const ModelData& model, const SkeletonPlan& plan, const std::vector<AssetId>& skeletonIds) {
+   std::vector<std::optional<MeshSkin>> skins(model.meshes.size());
+   std::vector<std::optional<uint32_t>> boundWith(model.meshes.size());
+   for (const NodeData& node : model.nodes) {
+      if (!node.mesh || !node.skin || !model.meshes[*node.mesh].isSkinned) {
+         continue;
+      }
+      const uint32_t mesh = *node.mesh;
+      if (boundWith[mesh]) {
+         if (*boundWith[mesh] != *node.skin) {
+            PKZL_CORE_LOG_WARN("Mesh '{}' is placed with two different skins. It is bound with the first.", model.meshes[mesh].name);
+         }
+         continue;
+      }
+      const SkinData& skin = model.skins[*node.skin];
+      if (skin.joints.empty()) {
+         continue;
+      }
+      boundWith[mesh] = *node.skin;
+
+      // Every joint of a skin is in the same skeleton: PlanSkeletons made it to contain them
+      // all.
+      MeshSkin meshSkin;
+      meshSkin.skeleton = skeletonIds[plan.joints[skin.joints.front()]->first];
+      for (const uint32_t joint : skin.joints) {
+         meshSkin.joints.push_back(plan.joints[joint]->second);
+      }
+      meshSkin.inverseBindMatrices = skin.inverseBindMatrices;
+      meshSkin.vertices = ExtractSkinVertices(model, model.meshes[mesh]);
+      skins[mesh] = std::move(meshSkin);
+   }
+   return skins;
+}
+
 }
 
 
@@ -110,10 +272,24 @@ ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string na
       materialIds.push_back(imported.id);
    }
 
+   // Skeletons' ids are needed by the meshes bound to them; the skeletons themselves are made
+   // once the hierarchy has been scaled, below.
+   const SkeletonPlan skeletonPlan = PlanSkeletons(model);
+   std::vector<AssetId> skeletonIds;
+   std::vector<std::string> skeletonKeys;
+   for (std::size_t i = 0; i < skeletonPlan.jointNodes.size(); ++i) {
+      std::string key = keys.MakeKey("Skeleton", model.nodes[skeletonPlan.jointNodes[i].front()].name, i);
+      skeletonIds.push_back(DeriveAssetId(sourceId, key));
+      skeletonKeys.push_back(std::move(key));
+   }
+   std::vector<std::optional<MeshSkin>> meshSkins = BindSkins(model, skeletonPlan, skeletonIds);
+
    std::vector<AssetId> meshIds;
    for (std::size_t i = 0; i < model.meshes.size(); ++i) {
       const MeshData& mesh = model.meshes[i];
-      ImportedAsset<MeshAsset>& imported = result.meshes.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Mesh", mesh.name, i), ExtractMesh(model, mesh, materialIds)));
+      MeshAsset meshAsset = ExtractMesh(model, mesh, materialIds);
+      meshAsset.skin = std::move(meshSkins[i]);
+      ImportedAsset<MeshAsset>& imported = result.meshes.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Mesh", mesh.name, i), std::move(meshAsset)));
       meshIds.push_back(imported.id);
    }
 
@@ -133,6 +309,12 @@ ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string na
       if (node.light && settings.isLightImportEnabled) {
          modelNode.light = model.lights[*node.light];
       }
+      // A node placing a skinned mesh draws it posed by the skeleton the mesh is bound to.
+      if (node.mesh) {
+         if (const std::optional<MeshSkin>& skin = result.meshes[*node.mesh].asset.skin) {
+            modelNode.skeleton = static_cast<uint32_t>(std::ranges::find(skeletonIds, skin->skeleton) - skeletonIds.begin());
+         }
+      }
    }
 
    // Scaling the whole model is scaling its root nodes: everything else is relative to
@@ -145,6 +327,26 @@ ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string na
          transform.translation = rtm::vector_mul(transform.translation, scale);
          transform.scale = rtm::vector_mul(transform.scale, scale);
       }
+   }
+
+   // Each skeleton's rest pose is its nodes' transforms, as scaled. A skeleton whose root is
+   // a root node is scaled with it. Inverse bind matrices are left as they are: scaling the
+   // joints scales everything bound to them.
+   for (std::size_t i = 0; i < skeletonPlan.jointNodes.size(); ++i) {
+      const std::vector<uint32_t>& jointNodes = skeletonPlan.jointNodes[i];
+      std::vector<std::string> names;
+      std::vector<uint16_t> parents;
+      std::vector<rtm::vqvf> restPose;
+      for (const uint32_t node : jointNodes) {
+         const ModelNode& modelNode = modelAsset.nodes[node];
+         names.push_back(modelNode.name.empty() ? std::format("Joint {}", node) : modelNode.name);
+         parents.push_back(node == jointNodes.front() ? NoParent : skeletonPlan.joints[*modelNode.parent]->second);
+         restPose.push_back(modelNode.localTransform);
+      }
+      std::string skeletonName = names.front();
+      SkeletonAsset skeleton{.name = std::move(skeletonName), .skeleton = Skeleton(std::move(names), std::move(parents), std::move(restPose))};
+      result.skeletons.push_back({.id = skeletonIds[i], .key = std::move(skeletonKeys[i]), .asset = std::move(skeleton)});
+      modelAsset.skeletons.push_back({.skeleton = skeletonIds[i], .jointNodes = jointNodes});
    }
 
    return result;

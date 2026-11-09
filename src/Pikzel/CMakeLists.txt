@@ -12,6 +12,9 @@ add_library(Pikzel::Pikzel ALIAS Pikzel)
 target_sources(
    Pikzel
    PRIVATE
+      Animation/Skeleton.h
+      Animation/Skeleton.cpp
+
       Asset/AssetDatabase.h
       Asset/AssetDatabase.cpp
       Asset/AssetFile.h
@@ -107,8 +110,11 @@ target_sources(
       Renderer/Texture.h
       Renderer/Texture.cpp
 
+      Scene/AnimationSystem.h
+      Scene/AnimationSystem.cpp
       Scene/ComponentRegistry.h
       Scene/ComponentRegistry.cpp
+      Scene/Components/Animator.h
       Scene/Components/Environment.h
       Scene/Components/Identity.h
       Scene/Components/Light.h
@@ -133,6 +139,8 @@ target_sources(
 # Shaders folder, next to every executable, so any program linking the engine finds them.
 pikzel_add_shader(Pikzel Renderer/Shaders/Model.slang ENTRY_POINTS VertexMain FragmentMain ShadowVertexMain ShadowFragmentMain PickFragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Skybox.slang ENTRY_POINTS VertexMain FragmentMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/Skinning.slang ENTRY_POINTS ComputeMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/Lines.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
 
 # Imported by the shaders above (slangc finds it next to the importing file, and its

@@ -405,6 +405,129 @@ TEST_CASE("Extensions a file uses but the importer does not support are reported
 }
 
 
+namespace {
+
+// A leg with a skin: node 0 ("Armature") holds joint node 1 ("Hip", at y = 1), whose child
+// node 2 ("Knee") is 0.5 below it, and node 3 ("Leg"), which places mesh 0 with skin 0. The
+// skin's joints are the hip and knee, with inverse bind matrices that undo their places.
+//
+// The triangle's vertices: vertex 0 bound only to the hip, with an unused second joint
+// index (1) that has no weight; vertex 1 half to each; vertex 2 to both with weights of 2
+// and 2, which the importer normalises.
+//
+// Binary buffer layout (bytes): 0 positions, 36 joints (unsigned bytes), 48 weights, 96
+// inverse bind matrices.
+constexpr std::string_view s_SkinnedGltf = R"({
+   "asset": {"version": "2.0"},
+   "scene": 0,
+   "scenes": [{"nodes": [0]}],
+   "nodes": [
+      {"name": "Armature", "children": [1, 3]},
+      {"name": "Hip", "translation": [0, 1, 0], "children": [2]},
+      {"name": "Knee", "translation": [0, -0.5, 0]},
+      {"name": "Leg", "mesh": 0, "skin": 0}
+   ],
+   "skins": [{"name": "LegSkin", "joints": [1, 2], "inverseBindMatrices": 3}],
+   "meshes": [{"name": "Leg", "primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2}}]}],
+   "accessors": [
+      {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+      {"bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4"},
+      {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+      {"bufferView": 3, "componentType": 5126, "count": 2, "type": "MAT4"}
+   ],
+   "bufferViews": [
+      {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+      {"buffer": 0, "byteOffset": 36, "byteLength": 12},
+      {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+      {"buffer": 0, "byteOffset": 96, "byteLength": 128}
+   ],
+   "buffers": [{"uri": "Skinned.bin", "byteLength": 224}]
+})";
+
+
+std::vector<std::byte> BuildSkinnedBuffer(const uint8_t lastJoint) {
+   const std::array<float, 9> positions = {0, 1, 0, 1, 0.5f, 0, 0, 0, 0};
+   const std::array<uint8_t, 12> joints = {0, 1, 0, 0, 0, 1, 0, 0, lastJoint, 0, 0, 0};
+   const std::array<float, 12> weights = {1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 2, 2, 0, 0};
+   // Column-major, as glTF stores matrices: the translation is in elements 12 to 14.
+   const std::array<float, 32> inverseBindMatrices = {
+      1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1,
+      1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5f, 0, 1,
+   };
+
+   std::vector<std::byte> buffer;
+   const auto append = [&](const auto& values) {
+      const auto bytes = std::as_bytes(std::span(values));
+      buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+   };
+   append(positions);
+   append(joints);
+   append(weights);
+   append(inverseBindMatrices);
+   return buffer;
+}
+
+}
+
+
+TEST_CASE("glTF skins are imported with each vertex's joints and weights", "[asset][gltf][animation]") {
+   const TemporaryDirectory directory("GltfSkin");
+   WriteFile(directory.GetPath() / "Skinned.gltf", s_SkinnedGltf);
+   WriteFile(directory.GetPath() / "Skinned.bin", BuildSkinnedBuffer(1));
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Skinned.gltf");
+
+   REQUIRE(model.skins.size() == 1);
+   const pk::SkinData& skin = model.skins[0];
+   CHECK(skin.name == "LegSkin");
+   CHECK(skin.joints == std::vector<uint32_t>{1, 2});
+   REQUIRE(skin.inverseBindMatrices.size() == 2);
+   // glTF's column-major matrices become the engine's row-vector ones: the translation is the
+   // last row.
+   CheckVector3(skin.inverseBindMatrices[0].w_axis, 0.0f, -1.0f, 0.0f);
+   CheckVector3(skin.inverseBindMatrices[1].w_axis, 0.0f, -0.5f, 0.0f);
+   CheckVector3(skin.inverseBindMatrices[1].x_axis, 1.0f, 0.0f, 0.0f);
+
+   REQUIRE(model.nodes.size() == 4);
+   CHECK(model.nodes[3].skin == 0u);
+   CHECK_FALSE(model.nodes[1].skin);
+   REQUIRE(model.meshes.size() == 1);
+   CHECK(model.meshes[0].isSkinned);
+
+   // The skin data runs parallel to the vertices, which may have been reordered or
+   // duplicated, so each vertex is checked by its position.
+   REQUIRE(model.skinVertices.size() == model.vertices.size());
+   std::size_t checked = 0;
+   for (std::size_t i = 0; i < model.vertices.size(); ++i) {
+      const std::array<float, 3>& position = model.vertices[i].position;
+      const pk::SkinVertex& skinVertex = model.skinVertices[i];
+      if (position[1] == 1.0f) {
+         // A joint without weight is cleared to 0, so it refers to nothing in particular.
+         CHECK(skinVertex.joints == std::array<uint16_t, 4>{0, 0, 0, 0});
+         CHECK(skinVertex.weights == std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f});
+      } else if (position[1] == 0.5f) {
+         CHECK(skinVertex.joints == std::array<uint16_t, 4>{0, 1, 0, 0});
+         CHECK_THAT(skinVertex.weights[0], WithinAbs(0.5f, s_Tolerance));
+         CHECK_THAT(skinVertex.weights[1], WithinAbs(0.5f, s_Tolerance));
+      } else {
+         CHECK(skinVertex.joints == std::array<uint16_t, 4>{1, 0, 0, 0});
+         CHECK_THAT(skinVertex.weights[0], WithinAbs(0.5f, s_Tolerance));
+         CHECK_THAT(skinVertex.weights[1], WithinAbs(0.5f, s_Tolerance));
+      }
+      ++checked;
+   }
+   CHECK(checked >= 3);
+}
+
+
+TEST_CASE("A glTF skinned vertex bound to a joint its skin does not have is rejected", "[asset][gltf][animation]") {
+   const TemporaryDirectory directory("GltfSkinBadJoint");
+   WriteFile(directory.GetPath() / "Skinned.gltf", s_SkinnedGltf);
+   WriteFile(directory.GetPath() / "Skinned.bin", BuildSkinnedBuffer(2));
+   CHECK_THROWS_AS(pk::ImportGltf(directory.GetPath() / "Skinned.gltf"), std::runtime_error);
+}
+
+
 TEST_CASE("glTF files that cannot be imported throw", "[asset][gltf]") {
    const TemporaryDirectory directory("GltfErrors");
 

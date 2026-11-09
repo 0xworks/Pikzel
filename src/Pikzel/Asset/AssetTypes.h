@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
@@ -20,7 +21,8 @@
 // ModelData is one self-contained file's worth of data, whose parts refer to each other by
 // index into its arrays, while each asset here stands alone and refers to other assets by
 // AssetId. One glTF file becomes a ModelAsset (the node hierarchy), plus a MeshAsset per
-// mesh, a MaterialAsset per material and a TextureAsset per image (see ModelSplitter.h).
+// mesh, a MaterialAsset per material, a TextureAsset per image and a SkeletonAsset per
+// skeleton (see ModelSplitter.h).
 // Splitting them lets assets be loaded, shared, replaced and unloaded independently: two
 // materials using the same texture share one copy of it, and a material can later be
 // edited or swapped without touching the meshes that use it.
@@ -32,6 +34,7 @@ enum class AssetType : uint8_t {
    Mesh,
    Model,
    Environment,
+   Skeleton,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -77,6 +80,20 @@ struct MeshSubmesh {
    BoundingBox bounds;
 };
 
+// How a skinned mesh is bound to its skeleton. See SkinData, which this is made from.
+//
+// A skin belongs to its mesh, and refers to the skeleton it was bound to. Several meshes (a
+// body, a head, clothing) can be bound to one skeleton, and so share one pose.
+struct MeshSkin {
+   AssetId skeleton;
+   // The skeleton joint that each of the mesh's joint indices (SkinVertex::joints) means.
+   std::vector<uint16_t> joints;
+   // One per entry of joints: from the mesh's space to the joint's, in the bind pose.
+   std::vector<rtm::matrix3x4f> inverseBindMatrices;
+   // One per vertex of the mesh, parallel to MeshAsset::vertices.
+   std::vector<SkinVertex> vertices;
+};
+
 // One mesh's geometry: its own vertices and indices, with submeshes as ranges of them.
 //
 // In ModelData all of a model's meshes share one vertex array and one index array, so
@@ -90,7 +107,11 @@ struct MeshAsset {
    std::vector<MeshVertex> vertices;
    std::vector<uint32_t> indices;
    std::vector<MeshSubmesh> submeshes;
+   // In the bind pose, for a skinned mesh: once posed, its bounds follow its joints (see
+   // SceneRenderer).
    BoundingBox bounds;
+   // Empty for a mesh that is not skinned.
+   std::optional<MeshSkin> skin;
 };
 
 // One node of a model's hierarchy. See NodeData.
@@ -100,8 +121,20 @@ struct ModelNode {
    std::optional<AssetId> mesh;
    // A light is a few numbers, so it is kept in the node rather than as an asset of its own.
    std::optional<LightData> light;
+   // For a node placing a skinned mesh: the skeleton it is bound to, an index into
+   // ModelAsset::skeletons.
+   std::optional<uint32_t> skeleton;
    std::optional<uint32_t> parent;
    std::vector<uint32_t> children;
+};
+
+// A skeleton made from some of a model's nodes.
+struct ModelSkeleton {
+   AssetId skeleton;
+   // The node each joint of the skeleton was made from, in joint order: jointNodes[0] is the
+   // skeleton's root. These nodes are joints, not entities, when the model is placed in a
+   // scene (see InstantiateModel).
+   std::vector<uint32_t> jointNodes;
 };
 
 // A model's node hierarchy, referring to the meshes it places. This is what is added to a
@@ -111,6 +144,14 @@ struct ModelAsset {
    std::vector<ModelNode> nodes;
    // The nodes with no parent: where traversal starts.
    std::vector<uint32_t> rootNodes;
+   std::vector<ModelSkeleton> skeletons;
+};
+
+// A skeleton (see Animation/Skeleton.h) as an asset of its own. It is made when a model is
+// imported, from the nodes its skins use, and is never imported or managed by hand.
+struct SkeletonAsset {
+   std::string name;
+   Skeleton skeleton;
 };
 
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
@@ -151,6 +192,11 @@ struct AssetTraits<ModelAsset> {
 template<>
 struct AssetTraits<EnvironmentAsset> {
    static constexpr AssetType Type = AssetType::Environment;
+};
+
+template<>
+struct AssetTraits<SkeletonAsset> {
+   static constexpr AssetType Type = AssetType::Skeleton;
 };
 
 }

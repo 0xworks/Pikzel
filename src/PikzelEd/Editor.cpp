@@ -119,6 +119,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
+, m_AnimationSystem(m_AssetManager)
 , m_Context{.scene = m_Scene, .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
@@ -206,6 +207,7 @@ EditorExit Editor::Run() {
       m_ImGui.BeginFrame();
       DrawUi();
 
+      m_AnimationSystem.Update(m_Scene);
       m_Scene.UpdateWorldTransforms();
 
       auto frame = m_SwapChain.BeginFrame();
@@ -294,7 +296,10 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
    // Assets the old scene used and the new one does not are released, rather than kept
    // loaded for the rest of the session. Loading waits for everything the scene uses, so it
    // can be framed by the bounds of its meshes.
+   m_AnimationSystem.ReleaseAssets();
    m_SceneRenderer.ReleaseAssets();
+   m_AnimationSystem.LoadAssets(m_Scene);
+   m_AnimationSystem.Update(m_Scene);
    m_SceneRenderer.LoadAssets(m_Scene);
    m_Scene.UpdateWorldTransforms();
    if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_Scene)) {
@@ -328,6 +333,7 @@ void Editor::ReloadCompiledAssets(const CompileResult& result) {
       m_AssetManager.Invalidate(id);
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
+   m_AnimationSystem.InvalidateAssets(result.changedAssets);
 }
 
 

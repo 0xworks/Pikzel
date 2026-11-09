@@ -17,6 +17,8 @@ struct DescriptorPoolSettings {
    uint32_t textureCount = 0;
    uint32_t samplerCount = 0;
    uint32_t storageTextureCount = 0;
+   uint32_t structuredBufferCount = 0;
+   uint32_t storageStructuredBufferCount = 0;
 };
 
 // A pool of descriptor sets for short-lived, one-off GPU work, released all at once.

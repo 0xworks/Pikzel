@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--d3d12]
+//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--show-skeleton] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -9,14 +9,17 @@
 //  - the model is imported on the CPU into the engine's own representation (ModelData,
 //    see Asset/GltfImporter.h), which knows nothing about the GPU;
 //  - it is split into assets (SplitModel, see Asset/ModelSplitter.h): a model asset for
-//    its node hierarchy, and mesh, material and texture assets, which refer to each other
-//    by asset id. These go straight to an AssetManager (AssetManager::Add). A game would
+//    its node hierarchy, and mesh, material, texture and skeleton assets, which refer to
+//    each other by asset id. These go straight to an AssetManager (AssetManager::Add). A game would
 //    instead load assets compiled ahead of time by the asset compiler, and the editor
 //    compiles a project's sources itself (see Asset/AssetDatabase.h); this example skips
 //    that step, so it can show any glTF file without a project;
 //  - the model's node hierarchy becomes entities in a Scene (InstantiateModel): each node
 //    an entity with a Transform, the nodes with meshes holding a MeshInstance that names
-//    the mesh by asset id, and the nodes with lights a Light;
+//    the mesh by asset id, and the nodes with lights a Light. A skeleton's joints become
+//    no entities: the skeleton is posed by an Animator, on the entity it hangs from;
+//  - each frame, the animation system (Scene/AnimationSystem.h) poses every Animator, for
+//    now in its skeleton's rest pose, and the renderer skins the meshes bound to it;
 //  - the scene renderer finds each mesh in the asset manager, and uploads it with its
 //    materials and textures (SceneRenderer::LoadAssets does it at once, before the first
 //    frame);
@@ -30,7 +33,8 @@
 //    model's assets, or else a simple sky.
 //
 // --show-cascades tints each shadow cascade a different colour. See docs/SceneRenderer.md
-// and docs/Lighting.md.
+// and docs/Lighting.md. --show-skeleton draws every skeleton's bones and joint axes over the
+// model (see docs/Animation.md).
 //
 // Sample models are not included in the repository. The Khronos glTF sample assets
 // (https://github.com/KhronosGroup/glTF-Sample-Assets) are a good source; DamagedHelmet
@@ -52,6 +56,7 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
@@ -94,7 +99,7 @@ constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--show-skeleton] [--d3d12]";
 
 
 struct Options {
@@ -106,6 +111,8 @@ struct Options {
    std::filesystem::path environmentPath;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
+   // Draw skeletons over the model.
+   bool isSkeletonViewEnabled = false;
 };
 
 
@@ -117,6 +124,8 @@ Options ParseOptions(const std::span<char*> arguments) {
          options.api = pk::GraphicsApi::D3D12;
       } else if (argument == "--show-cascades") {
          options.isCascadeViewEnabled = true;
+      } else if (argument == "--show-skeleton") {
+         options.isSkeletonViewEnabled = true;
       } else if (argument == "--environment") {
          if (i + 1 >= arguments.size()) {
             throw std::runtime_error(std::format("--environment needs a file. {}", s_Usage));
@@ -316,18 +325,25 @@ void Run(const Options& options) {
    for (auto& mesh : imported.meshes) {
       assets.Add(mesh.id, std::move(mesh.asset));
    }
+   for (auto& skeleton : imported.skeletons) {
+      assets.Add(skeleton.id, std::move(skeleton.asset));
+   }
 
    pk::Window window({.title = std::format("Model Viewer - {}", options.modelPath.filename().string())});
    pk::GraphicsDevice device({.api = options.api});
    pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
    pk::SceneRenderer renderer(device, assets, swapChain);
+   pk::AnimationSystem animation(assets);
 
    // The model's nodes become entities, whose MeshInstances name the mesh assets. The
    // renderer uploads those meshes, and their materials and textures, before the first
-   // frame, so that the camera can be fitted to them.
+   // frame, so that the camera can be fitted to them. Skinned meshes are fitted as their
+   // skeletons are posed, so the animation system poses them first.
    pk::Scene scene;
    pk::InstantiateModel(scene, imported.model.asset);
    scene.UpdateWorldTransforms();
+   animation.LoadAssets(scene);
+   animation.Update(scene);
    renderer.LoadAssets(scene);
 
    const pk::BoundingBox bounds = renderer.ComputeBounds(scene).value_or(pk::BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
@@ -395,8 +411,10 @@ void Run(const Options& options) {
          continue;
       }
 
-      // Nothing in this scene moves, but a game would change Transforms here, so world
-      // transforms are recomputed every frame, as they would then need to be.
+      // Nothing in this scene moves yet, but a game would change Transforms and play
+      // animations here, so poses and world transforms are recomputed every frame, as they
+      // would then need to be.
+      animation.Update(scene);
       scene.UpdateWorldTransforms();
 
       renderer.Render(
@@ -409,6 +427,7 @@ void Run(const Options& options) {
             .nearDistance = nearDistance,
             .ev100 = ev100,
             .isCascadeViewEnabled = options.isCascadeViewEnabled,
+            .isSkeletonViewEnabled = options.isSkeletonViewEnabled,
          },
          *frame
       );

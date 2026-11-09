@@ -7,9 +7,10 @@
 
 #include <mikktspace.h>
 
-#include <rtm/vqvf.h>
+#include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <chrono>
@@ -110,10 +111,18 @@ std::vector<uint32_t> ToTriangleList(const std::vector<uint32_t>& indices, const
 
 // Gives each triangle its own three vertices, all with the triangle's face normal. Shared
 // vertices cannot be used, because a vertex where triangles meet needs a different normal
-// for each of them.
-void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices) {
+// for each of them. Skinning data, if there is any, is copied along with each vertex.
+void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
    std::vector<MeshVertex> flatVertices;
    flatVertices.reserve(indices.size());
+   if (!skinVertices.empty()) {
+      std::vector<SkinVertex> flatSkinVertices;
+      flatSkinVertices.reserve(indices.size() - indices.size() % 3);
+      for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+         flatSkinVertices.insert(flatSkinVertices.end(), {skinVertices[indices[i]], skinVertices[indices[i + 1]], skinVertices[indices[i + 2]]});
+      }
+      skinVertices = std::move(flatSkinVertices);
+   }
    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
       MeshVertex corners[3] = {vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]]};
       const auto p0 = rtm::vector_load3(corners[0].position.data());
@@ -151,37 +160,46 @@ void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<uint32_t
 // Texture coordinates are given to MikkTSpace with v flipped (1 - v). glTF puts (0, 0) at
 // the top-left of an image, while tangent-space normal maps (and the bakers that make them)
 // expect the bitangent to point up the image, the OpenGL convention.
-void GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices) {
-   std::vector<MeshVertex> corners;
+//
+// Skinning data, if there is any, travels with each corner, and corners are only merged if
+// it matches too.
+void GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
+   // A corner is a vertex and its skinning data (all zero for an unskinned mesh), kept
+   // together so that merging compares both.
+   struct Corner {
+      MeshVertex vertex;
+      SkinVertex skin;
+   };
+   std::vector<Corner> corners;
    corners.reserve(indices.size());
    for (const uint32_t index : indices) {
-      corners.push_back(vertices[index]);
+      corners.push_back({vertices[index], skinVertices.empty() ? SkinVertex{} : skinVertices[index]});
    }
 
    // MikkTSpace is a C library: it asks for mesh data through function pointers, passing
    // back the user data pointer. Captureless lambdas convert to plain function pointers.
    SMikkTSpaceInterface callbacks = {};
    callbacks.m_getNumFaces = [](const SMikkTSpaceContext* context) {
-      return static_cast<int>(static_cast<std::vector<MeshVertex>*>(context->m_pUserData)->size() / 3);
+      return static_cast<int>(static_cast<std::vector<Corner>*>(context->m_pUserData)->size() / 3);
    };
    callbacks.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) {
       return 3;
    };
    callbacks.m_getPosition = [](const SMikkTSpaceContext* context, float position[], const int face, const int corner) {
-      const MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      const MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
       std::ranges::copy(vertex.position, position);
    };
    callbacks.m_getNormal = [](const SMikkTSpaceContext* context, float normal[], const int face, const int corner) {
-      const MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      const MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
       std::ranges::copy(vertex.normal, normal);
    };
    callbacks.m_getTexCoord = [](const SMikkTSpaceContext* context, float uv[], const int face, const int corner) {
-      const MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      const MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
       uv[0] = vertex.uv[0];
       uv[1] = 1.0f - vertex.uv[1];
    };
    callbacks.m_setTSpaceBasic = [](const SMikkTSpaceContext* context, const float tangent[], const float sign, const int face, const int corner) {
-      MeshVertex& vertex = (*static_cast<std::vector<MeshVertex>*>(context->m_pUserData))[face * 3 + corner];
+      MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
       vertex.tangent = {tangent[0], tangent[1], tangent[2], sign};
    };
 
@@ -192,28 +210,86 @@ void GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& 
       throw std::runtime_error("Tangent generation failed");
    }
 
-   // Merge identical corners. Every member of MeshVertex is a float, with no padding, so
-   // comparing bytes compares values. (0.0 and -0.0 differ as bytes, which only means two
-   // such corners stay separate: harmless.) The keys view into corners, which no longer
-   // changes size.
-   static_assert(sizeof(MeshVertex) == 12 * sizeof(float), "MeshVertex must be all floats, with no padding");
-   const auto bytes = [](const MeshVertex& vertex) {
-      return std::string_view(reinterpret_cast<const char*>(&vertex), sizeof(MeshVertex));
+   // Merge identical corners. MeshVertex is all floats and SkinVertex four 16-bit joints and
+   // four floats, so a Corner has no padding and comparing bytes compares values. (0.0 and
+   // -0.0 differ as bytes, which only means two such corners stay separate: harmless.) The
+   // keys view into corners, which no longer changes size.
+   static_assert(sizeof(Corner) == sizeof(MeshVertex) + sizeof(SkinVertex), "Corner must have no padding");
+   const auto bytes = [](const Corner& corner) {
+      return std::string_view(reinterpret_cast<const char*>(&corner), sizeof(Corner));
    };
+   const bool isSkinned = !skinVertices.empty();
    std::unordered_map<std::string_view, uint32_t> merged;
    merged.reserve(corners.size());
    vertices.clear();
+   skinVertices.clear();
    for (std::size_t i = 0; i < corners.size(); ++i) {
       const auto [it, isNew] = merged.try_emplace(bytes(corners[i]), static_cast<uint32_t>(vertices.size()));
       if (isNew) {
-         vertices.push_back(corners[i]);
+         vertices.push_back(corners[i].vertex);
+         if (isSkinned) {
+            skinVertices.push_back(corners[i].skin);
+         }
       }
       indices[i] = it->second;
    }
 }
 
 
+// Reads a primitive's joints and weights (JOINTS_0 and WEIGHTS_0) into skinVertices, one per
+// vertex. Weights are scaled to sum to 1, as glTF requires but exporters do not always
+// manage, and a joint with no weight is set to 0, so that every joint index means something.
+// A vertex with no weight at all is bound wholly to the skin's first joint.
+void ImportSkinVertices(ImportContext& context, const fastgltf::Primitive& primitive, const std::string& meshName, std::vector<SkinVertex>& skinVertices) {
+   const fastgltf::Asset& asset = context.asset;
+   const fastgltf::Accessor* joints = FindAccessor(asset, primitive, "JOINTS_0");
+   const fastgltf::Accessor* weights = FindAccessor(asset, primitive, "WEIGHTS_0");
+   if (!joints || !weights) {
+      // Part of a skinned mesh, but not bound to any joint itself: it follows the first.
+      context.ignoredFeatures.insert("skinned mesh primitives without joints and weights (bound to the first joint)");
+      for (SkinVertex& vertex : skinVertices) {
+         vertex = {.weights = {1.0f, 0.0f, 0.0f, 0.0f}};
+      }
+      return;
+   }
+   if (joints->count != skinVertices.size() || weights->count != skinVertices.size()) {
+      throw std::runtime_error(std::format("Mesh '{}' has {} JOINTS_0 and {} WEIGHTS_0 values for {} positions", meshName, joints->count, weights->count, skinVertices.size()));
+   }
+   if (FindAccessor(asset, primitive, "JOINTS_1")) {
+      context.ignoredFeatures.insert("more than four joints per vertex (JOINTS_1)");
+   }
+
+   // Joints are stored as 8 or 16-bit integers, weights as floats or normalised integers;
+   // fastgltf converts them to the types asked for.
+   fastgltf::iterateAccessorWithIndex<fastgltf::math::u16vec4>(asset, *joints, [&](const fastgltf::math::u16vec4& j, const std::size_t i) {
+      skinVertices[i].joints = {j.x(), j.y(), j.z(), j.w()};
+   });
+   fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(asset, *weights, [&](const fastgltf::math::fvec4& w, const std::size_t i) {
+      skinVertices[i].weights = {w.x(), w.y(), w.z(), w.w()};
+   });
+
+   for (SkinVertex& vertex : skinVertices) {
+      float sum = 0.0f;
+      for (std::size_t k = 0; k < 4; ++k) {
+         vertex.weights[k] = std::max(vertex.weights[k], 0.0f);
+         if (vertex.weights[k] == 0.0f) {
+            vertex.joints[k] = 0;
+         }
+         sum += vertex.weights[k];
+      }
+      if (sum > 0.0f) {
+         for (float& weight : vertex.weights) {
+            weight /= sum;
+         }
+      } else {
+         vertex = {.weights = {1.0f, 0.0f, 0.0f, 0.0f}};
+      }
+   }
+}
+
+
 void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitive, MeshData& mesh) {
+   ModelData& model = context.model;
    const fastgltf::Asset& asset = context.asset;
 
    if (primitive.type == fastgltf::PrimitiveType::Points || primitive.type == fastgltf::PrimitiveType::Lines || primitive.type == fastgltf::PrimitiveType::LineLoop || primitive.type == fastgltf::PrimitiveType::LineStrip) {
@@ -267,11 +343,16 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
       });
    }
 
+   // Every primitive of a skinned mesh gets skinning data, so that the mesh's vertices are
+   // all skinned the same way.
+   std::vector<SkinVertex> skinVertices;
+   if (mesh.isSkinned) {
+      skinVertices.resize(vertices.size());
+      ImportSkinVertices(context, primitive, mesh.name, skinVertices);
+   }
+
    if (FindAccessor(asset, primitive, "COLOR_0")) {
       context.ignoredFeatures.insert("vertex colors");
-   }
-   if (FindAccessor(asset, primitive, "JOINTS_0")) {
-      context.ignoredFeatures.insert("skinning");
    }
    if (!primitive.targets.empty()) {
       context.ignoredFeatures.insert("morph targets");
@@ -294,7 +375,7 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
    indices.resize(indices.size() - indices.size() % 3);
 
    if (!normals) {
-      GenerateFlatNormals(vertices, indices);
+      GenerateFlatNormals(vertices, skinVertices, indices);
    }
 
    // Tangents are only needed by normal maps, and generating them is slow on large meshes,
@@ -303,7 +384,7 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
    const bool hasNormalMap = primitive.materialIndex && *primitive.materialIndex < context.model.materials.size() && context.model.materials[*primitive.materialIndex].normalImage;
    if (hasNormalMap && !tangents) {
       if (uvs) {
-         GenerateTangents(vertices, indices);
+         GenerateTangents(vertices, skinVertices, indices);
       } else {
          context.ignoredFeatures.insert("normal maps on primitives without texture coordinates");
       }
@@ -329,8 +410,18 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
    }
    submesh.bounds = {boundsMin, boundsMax};
 
-   context.model.vertices.insert(context.model.vertices.end(), vertices.begin(), vertices.end());
-   context.model.indices.insert(context.model.indices.end(), indices.begin(), indices.end());
+   // ModelData::skinVertices is either empty or parallel to vertices: it is started when the
+   // first skinned mesh arrives, with unskinned (zero-weight) entries for the vertices before
+   // it, and from then on every primitive adds to both.
+   if (!skinVertices.empty() || !model.skinVertices.empty()) {
+      model.skinVertices.resize(model.vertices.size());
+      if (skinVertices.empty()) {
+         skinVertices.resize(vertices.size());
+      }
+      model.skinVertices.insert(model.skinVertices.end(), skinVertices.begin(), skinVertices.end());
+   }
+   model.vertices.insert(model.vertices.end(), vertices.begin(), vertices.end());
+   model.indices.insert(model.indices.end(), indices.begin(), indices.end());
    mesh.submeshes.push_back(submesh);
 }
 
@@ -338,6 +429,9 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
 MeshData ImportMesh(ImportContext& context, const fastgltf::Mesh& gltfMesh) {
    MeshData mesh;
    mesh.name = gltfMesh.name;
+   mesh.isSkinned = std::ranges::any_of(gltfMesh.primitives, [&](const fastgltf::Primitive& primitive) {
+      return FindAccessor(context.asset, primitive, "JOINTS_0") != nullptr;
+   });
    for (const fastgltf::Primitive& primitive : gltfMesh.primitives) {
       ImportPrimitive(context, primitive, mesh);
    }
@@ -574,6 +668,12 @@ void ImportNodes(ImportContext& context) {
          node.children.push_back(ToUint32(child, "nodes"));
          model.nodes[child].parent = static_cast<uint32_t>(i);
       }
+      if (gltfNode.skinIndex) {
+         if (*gltfNode.skinIndex >= model.skins.size()) {
+            throw std::runtime_error(std::format("Node '{}' has skin {}, but there are only {} skins", node.name, *gltfNode.skinIndex, model.skins.size()));
+         }
+         node.skin = ToUint32(*gltfNode.skinIndex, "skins");
+      }
       if (gltfNode.cameraIndex) {
          context.ignoredFeatures.insert("cameras");
       }
@@ -597,6 +697,67 @@ void ImportNodes(ImportContext& context) {
       for (std::size_t i = 0; i < model.nodes.size(); ++i) {
          if (!model.nodes[i].parent) {
             model.rootNodes.push_back(static_cast<uint32_t>(i));
+         }
+      }
+   }
+}
+
+
+// glTF matrices are column-major, for column vectors (p' = M p); the engine uses row vectors
+// (p' = p M), whose matrix is the transpose. So each column of the glTF matrix is a row of
+// the engine's: the first three columns are the x, y and z axes, and the fourth the
+// translation. The bottom row of an affine glTF matrix is (0, 0, 0, 1), and is dropped.
+rtm::matrix3x4f ToRowVectorMatrix(const fastgltf::math::fmat4x4& matrix) {
+   const auto row = [&](const std::size_t column) {
+      const fastgltf::math::fvec4& c = matrix.col(column);
+      return rtm::vector_set(c.x(), c.y(), c.z(), 0.0f);
+   };
+   return rtm::matrix3x4f{row(0), row(1), row(2), rtm::vector_set_w(row(3), 1.0f)};
+}
+
+
+SkinData ImportSkin(const fastgltf::Asset& asset, const fastgltf::Skin& gltfSkin) {
+   SkinData skin;
+   skin.name = gltfSkin.name;
+   for (const std::size_t joint : gltfSkin.joints) {
+      if (joint >= asset.nodes.size()) {
+         throw std::runtime_error(std::format("Skin '{}' has joint {}, but there are only {} nodes", skin.name, joint, asset.nodes.size()));
+      }
+      skin.joints.push_back(ToUint32(joint, "nodes"));
+   }
+
+   skin.inverseBindMatrices.assign(skin.joints.size(), rtm::matrix_identity());
+   if (gltfSkin.inverseBindMatrices) {
+      const fastgltf::Accessor& accessor = asset.accessors[*gltfSkin.inverseBindMatrices];
+      if (accessor.count < skin.joints.size()) {
+         throw std::runtime_error(std::format("Skin '{}' has {} joints but {} inverse bind matrices", skin.name, skin.joints.size(), accessor.count));
+      }
+      fastgltf::iterateAccessorWithIndex<fastgltf::math::fmat4x4>(asset, accessor, [&](const fastgltf::math::fmat4x4& matrix, const std::size_t i) {
+         if (i < skin.inverseBindMatrices.size()) {
+            skin.inverseBindMatrices[i] = ToRowVectorMatrix(matrix);
+         }
+      });
+   }
+   return skin;
+}
+
+
+// Every joint index in a skinned mesh's vertices must name a joint of each skin the mesh is
+// bound with, or skinning would read past the end of the skin.
+void CheckSkinBindings(const ModelData& model) {
+   for (const NodeData& node : model.nodes) {
+      if (!node.mesh || !node.skin || !model.meshes[*node.mesh].isSkinned) {
+         continue;
+      }
+      const MeshData& mesh = model.meshes[*node.mesh];
+      const std::size_t jointCount = model.skins[*node.skin].joints.size();
+      for (const SubmeshData& submesh : mesh.submeshes) {
+         for (uint32_t i = submesh.baseVertex; i < submesh.baseVertex + submesh.vertexCount; ++i) {
+            for (const uint16_t joint : model.skinVertices[i].joints) {
+               if (joint >= jointCount) {
+                  throw std::runtime_error(std::format("Mesh '{}' is bound to joint {}, but node '{}' binds it with a skin of {} joints", mesh.name, joint, node.name, jointCount));
+               }
+            }
          }
       }
    }
@@ -656,13 +817,18 @@ ModelData ImportGltf(const std::filesystem::path& path) {
       model.meshes.push_back(ImportMesh(context, mesh));
    }
 
-   // Lights before nodes, which refer to them.
+   // Lights and skins before nodes, which refer to them.
    model.lights.reserve(asset.lights.size());
    for (const fastgltf::Light& light : asset.lights) {
       model.lights.push_back(ImportLight(light));
    }
+   model.skins.reserve(asset.skins.size());
+   for (const fastgltf::Skin& skin : asset.skins) {
+      model.skins.push_back(ImportSkin(asset, skin));
+   }
 
    ImportNodes(context);
+   CheckSkinBindings(model);
 
    if (!asset.animations.empty()) {
       context.ignoredFeatures.insert("animations");
@@ -684,7 +850,7 @@ ModelData ImportGltf(const std::filesystem::path& path) {
       submeshCount += mesh.submeshes.size();
    }
    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime).count();
-   PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images", path.filename().string(), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size());
+   PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images, {} skins", path.filename().string(), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size(), model.skins.size());
 
    return model;
 }

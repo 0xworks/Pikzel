@@ -2,6 +2,7 @@
 #include "Pikzel/Core/BinaryStream.h"
 #include "Pikzel/Core/Filesystem.h"
 
+#include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
@@ -18,13 +19,17 @@ namespace Pikzel {
 namespace {
 
 // Increment whenever the layout of any asset type changes.
-constexpr uint32_t s_AssetFileVersion = 1;
+//  2: skeletons; skins on meshes; skeletons on models.
+constexpr uint32_t s_AssetFileVersion = 2;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
 // The fewest bytes a node or submesh can occupy, for checking counts before allocating.
 constexpr std::size_t s_MinNodeSize = 4;
 constexpr std::size_t s_MinSubmeshSize = 16;
+constexpr std::size_t s_MinModelSkeletonSize = 20;
+constexpr std::size_t s_MinJointSize = 4;
+constexpr std::size_t s_MatrixSize = 48;
 
 
 // --- Writing ---
@@ -77,6 +82,15 @@ void WriteTransform(BinaryWriter& writer, const rtm::vqvf& transform) {
    writer.Write(std::array<float, 4>{rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)});
    WriteVector3(writer, transform.translation);
    WriteVector3(writer, transform.scale);
+}
+
+
+// An affine matrix as its four rows of three: the x, y and z axes, then the translation.
+void WriteMatrix(BinaryWriter& writer, const rtm::matrix3x4f& matrix) {
+   WriteVector3(writer, matrix.x_axis);
+   WriteVector3(writer, matrix.y_axis);
+   WriteVector3(writer, matrix.z_axis);
+   WriteVector3(writer, matrix.w_axis);
 }
 
 
@@ -160,6 +174,15 @@ rtm::vqvf ReadTransform(BinaryReader& reader) {
 }
 
 
+rtm::matrix3x4f ReadMatrix(BinaryReader& reader) {
+   const rtm::vector4f x = ReadVector3(reader);
+   const rtm::vector4f y = ReadVector3(reader);
+   const rtm::vector4f z = ReadVector3(reader);
+   const rtm::vector4f w = rtm::vector_set_w(ReadVector3(reader), 1.0f);
+   return rtm::matrix3x4f{x, y, z, w};
+}
+
+
 LightData ReadLight(BinaryReader& reader) {
    LightData light;
    light.name = reader.ReadString();
@@ -186,7 +209,7 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Environment, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::Skeleton, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -280,6 +303,46 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
 }
 
 
+void WriteSkin(BinaryWriter& writer, const MeshSkin& skin) {
+   WriteId(writer, skin.skeleton);
+   writer.WriteVector(skin.joints);
+   writer.WriteCount(skin.inverseBindMatrices.size());
+   for (const rtm::matrix3x4f& matrix : skin.inverseBindMatrices) {
+      WriteMatrix(writer, matrix);
+   }
+   // SkinVertex has no padding (four 16-bit joints, then four floats), so it is written as
+   // it is.
+   static_assert(sizeof(SkinVertex) == 4 * sizeof(uint16_t) + 4 * sizeof(float));
+   writer.WriteVector(skin.vertices);
+}
+
+
+// Skinning reads these joints and vertices on the GPU, so they are checked here, once, like a
+// submesh's ranges.
+MeshSkin ReadSkin(BinaryReader& reader, const std::size_t vertexCount) {
+   MeshSkin skin;
+   skin.skeleton = ReadId(reader);
+   skin.joints = reader.ReadVector<uint16_t>();
+   skin.inverseBindMatrices.resize(reader.ReadCount(s_MatrixSize));
+   for (rtm::matrix3x4f& matrix : skin.inverseBindMatrices) {
+      matrix = ReadMatrix(reader);
+   }
+   skin.vertices = reader.ReadVector<SkinVertex>();
+   if (skin.inverseBindMatrices.size() != skin.joints.size()) {
+      throw std::runtime_error(std::format("Corrupt data: a skin with {} joints and {} inverse bind matrices", skin.joints.size(), skin.inverseBindMatrices.size()));
+   }
+   if (skin.vertices.size() != vertexCount) {
+      throw std::runtime_error(std::format("Corrupt data: {} skinned vertices for a mesh of {}", skin.vertices.size(), vertexCount));
+   }
+   for (const SkinVertex& vertex : skin.vertices) {
+      for (const uint16_t joint : vertex.joints) {
+         CheckIndex(joint, skin.joints.size(), "skin joint");
+      }
+   }
+   return skin;
+}
+
+
 void WriteData(BinaryWriter& writer, const MeshAsset& mesh) {
    writer.WriteString(mesh.name);
    // MeshVertex has no padding (it is all floats), so vertices are written as they are.
@@ -295,6 +358,10 @@ void WriteData(BinaryWriter& writer, const MeshAsset& mesh) {
       WriteBounds(writer, submesh.bounds);
    }
    WriteBounds(writer, mesh.bounds);
+   writer.Write(static_cast<uint8_t>(mesh.skin.has_value()));
+   if (mesh.skin) {
+      WriteSkin(writer, *mesh.skin);
+   }
 }
 
 
@@ -321,6 +388,9 @@ void ReadData(BinaryReader& reader, MeshAsset& mesh) {
       }
    }
    mesh.bounds = ReadBounds(reader);
+   if (ReadFlag(reader)) {
+      mesh.skin = ReadSkin(reader, mesh.vertices.size());
+   }
 }
 
 
@@ -335,10 +405,16 @@ void WriteData(BinaryWriter& writer, const ModelAsset& model) {
       if (node.light) {
          WriteLight(writer, *node.light);
       }
+      WriteOptionalIndex(writer, node.skeleton);
       WriteOptionalIndex(writer, node.parent);
       writer.WriteVector(node.children);
    }
    writer.WriteVector(model.rootNodes);
+   writer.WriteCount(model.skeletons.size());
+   for (const ModelSkeleton& skeleton : model.skeletons) {
+      WriteId(writer, skeleton.skeleton);
+      writer.WriteVector(skeleton.jointNodes);
+   }
 }
 
 
@@ -352,12 +428,24 @@ void ReadData(BinaryReader& reader, ModelAsset& model) {
       if (ReadFlag(reader)) {
          node.light = ReadLight(reader);
       }
+      node.skeleton = ReadOptionalIndex(reader);
       node.parent = ReadOptionalIndex(reader);
       node.children = reader.ReadVector<uint32_t>();
    }
    model.rootNodes = reader.ReadVector<uint32_t>();
+   model.skeletons.resize(reader.ReadCount(s_MinModelSkeletonSize));
+   for (ModelSkeleton& skeleton : model.skeletons) {
+      skeleton.skeleton = ReadId(reader);
+      skeleton.jointNodes = reader.ReadVector<uint32_t>();
+      for (const uint32_t node : skeleton.jointNodes) {
+         CheckIndex(node, model.nodes.size(), "joint node");
+      }
+   }
 
    for (const ModelNode& node : model.nodes) {
+      if (node.skeleton) {
+         CheckIndex(*node.skeleton, model.skeletons.size(), "skeleton");
+      }
       if (node.parent) {
          CheckIndex(*node.parent, model.nodes.size(), "parent node");
       }
@@ -391,6 +479,41 @@ void ReadData(BinaryReader& reader, EnvironmentAsset& environment) {
    panorama.texels = reader.ReadVector<float>();
    if (panorama.width == 0 || panorama.height == 0 || panorama.texels.size() != std::size_t{panorama.width} * panorama.height * 4) {
       throw std::runtime_error(std::format("Corrupt data: {} texel values for a {}x{} panorama", panorama.texels.size(), panorama.width, panorama.height));
+   }
+}
+
+
+// Only what the skeleton was made from is written. Its derived data (model-space rest
+// transforms, joint lengths) is computed again when it is read, which is cheap and keeps the
+// file from holding two versions of the same thing that could disagree.
+void WriteData(BinaryWriter& writer, const SkeletonAsset& asset) {
+   const Skeleton& skeleton = asset.skeleton;
+   writer.WriteString(asset.name);
+   writer.WriteCount(skeleton.GetJointCount());
+   for (uint32_t i = 0; i < skeleton.GetJointCount(); ++i) {
+      writer.WriteString(skeleton.GetJointNames()[i]);
+      writer.Write(skeleton.GetParents()[i]);
+      WriteTransform(writer, skeleton.GetRestPose()[i]);
+   }
+}
+
+
+void ReadData(BinaryReader& reader, SkeletonAsset& asset) {
+   asset.name = reader.ReadString();
+   const std::size_t jointCount = reader.ReadCount(s_MinJointSize);
+   std::vector<std::string> names(jointCount);
+   std::vector<uint16_t> parents(jointCount);
+   std::vector<rtm::vqvf> restPose(jointCount);
+   for (std::size_t i = 0; i < jointCount; ++i) {
+      names[i] = reader.ReadString();
+      parents[i] = reader.Read<uint16_t>();
+      restPose[i] = ReadTransform(reader);
+   }
+   // The skeleton checks its own joint order.
+   try {
+      asset.skeleton = Skeleton(std::move(names), std::move(parents), std::move(restPose));
+   } catch (const std::invalid_argument& e) {
+      throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }
 }
 
@@ -442,6 +565,11 @@ std::vector<std::byte> SerializeAsset(const AssetId id, const EnvironmentAsset& 
 }
 
 
+std::vector<std::byte> SerializeAsset(const AssetId id, const SkeletonAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
    BinaryReader reader(data);
@@ -480,17 +608,20 @@ template MaterialAsset DeserializeAsset<MaterialAsset>(std::span<const std::byte
 template MeshAsset DeserializeAsset<MeshAsset>(std::span<const std::byte>, AssetId);
 template ModelAsset DeserializeAsset<ModelAsset>(std::span<const std::byte>, AssetId);
 template EnvironmentAsset DeserializeAsset<EnvironmentAsset>(std::span<const std::byte>, AssetId);
+template SkeletonAsset DeserializeAsset<SkeletonAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
 template void WriteAssetFile<MeshAsset>(const std::filesystem::path&, AssetId, const MeshAsset&);
 template void WriteAssetFile<ModelAsset>(const std::filesystem::path&, AssetId, const ModelAsset&);
 template void WriteAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId, const EnvironmentAsset&);
+template void WriteAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId, const SkeletonAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
 template MeshAsset ReadAssetFile<MeshAsset>(const std::filesystem::path&, AssetId);
 template ModelAsset ReadAssetFile<ModelAsset>(const std::filesystem::path&, AssetId);
 template EnvironmentAsset ReadAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId);
+template SkeletonAsset ReadAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId);
 
 }

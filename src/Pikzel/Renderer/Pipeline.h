@@ -46,15 +46,19 @@ enum class BlendMode : uint8_t {
 // The kinds of resource a shader can reach through a descriptor set. Each corresponds to a
 // Slang (HLSL) resource type and register kind:
 //
-//   ConstantBuffer   ConstantBuffer<T>                         b registers
-//   Texture          Texture2D, TextureCube                    t registers
-//   Sampler          SamplerState                              s registers
-//   StorageTexture   RWTexture2D, RWTexture2DArray (cubes)     u registers
+//   ConstantBuffer           ConstantBuffer<T>                         b registers
+//   Texture                  Texture2D, TextureCube                    t registers
+//   Sampler                  SamplerState                              s registers
+//   StorageTexture           RWTexture2D, RWTexture2DArray (cubes)     u registers
+//   StructuredBuffer         StructuredBuffer<T>                       t registers
+//   StorageStructuredBuffer  RWStructuredBuffer<T>                     u registers
 enum class DescriptorType : uint8_t {
    ConstantBuffer,
    Texture,
    Sampler,
    StorageTexture,
+   StructuredBuffer,
+   StorageStructuredBuffer,
 };
 
 // A run of descriptors of one type, bound to consecutive registers starting at
@@ -71,6 +75,23 @@ struct DescriptorRange {
 struct DescriptorSetLayout {
    uint32_t registerSpace = 0;
    std::vector<DescriptorRange> ranges;
+};
+
+// A buffer bound directly to the pipeline, rather than through a descriptor set: in register
+// space 0, alongside the push constants. CommandList::SetRootDescriptor binds a buffer to it,
+// and like push constants the binding is recorded into the command buffer, so it can change
+// between draws or dispatches at no more cost than that.
+//
+// For buffers that change with every draw or dispatch, such as the source and destination of
+// one mesh's skinning. A descriptor set for each would have to be allocated for good (see
+// DescriptorSet), which is no use for buffers that come and go with the assets.
+//
+// Only buffers can be root descriptors: ConstantBuffer, StructuredBuffer or
+// StorageStructuredBuffer. A ConstantBuffer one must not use register b0, which the push
+// constants have. On Vulkan these are push descriptors (VK_KHR_push_descriptor).
+struct RootDescriptor {
+   DescriptorType type = DescriptorType::StructuredBuffer;
+   uint32_t baseRegister = 0;
 };
 
 // One input to the vertex shader, read from each vertex in the vertex buffer.
@@ -147,6 +168,8 @@ struct GraphicsPipelineSettings {
    // Space 0 is therefore reserved for push constants when they are used.
    std::vector<DescriptorSetLayout> descriptorSets;
    uint32_t pushConstantsSize = 0;
+   // Bound with CommandList::SetRootDescriptor, by index into this list. See RootDescriptor.
+   std::vector<RootDescriptor> rootDescriptors;
 
    PrimitiveTopology topology = PrimitiveTopology::TriangleList;
    CullMode cullMode = CullMode::Back;
@@ -178,6 +201,7 @@ struct ComputePipelineSettings {
    const Shader* computeShader = nullptr;
    std::vector<DescriptorSetLayout> descriptorSets;
    uint32_t pushConstantsSize = 0;
+   std::vector<RootDescriptor> rootDescriptors;
 };
 
 // A compiled pipeline: either a graphics pipeline (shaders plus all the fixed-function state,
@@ -210,6 +234,7 @@ public:
    uint32_t GetVertexStride() const;
    uint32_t GetPushConstantsSize() const;
    const std::vector<DescriptorSetLayout>& GetDescriptorSetLayouts() const;
+   const std::vector<RootDescriptor>& GetRootDescriptors() const;
 
    // Renderer internal.
    nri::Pipeline& GetNriPipeline() const;
@@ -222,6 +247,7 @@ private:
    nri::PipelineLayout* m_PipelineLayout = nullptr;
    nri::Pipeline* m_Pipeline = nullptr;
    std::vector<DescriptorSetLayout> m_DescriptorSetLayouts;
+   std::vector<RootDescriptor> m_RootDescriptors;
    uint32_t m_VertexStride = 0;
    uint32_t m_PushConstantsSize = 0;
    bool m_IsCompute = false;

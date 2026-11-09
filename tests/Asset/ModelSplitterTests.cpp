@@ -2,10 +2,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <cstdint>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -96,4 +98,89 @@ TEST_CASE("Import settings scale the model and can leave out its lights", "[asse
    CHECK(rtm::vector_get_x(model.nodes[0].localTransform.scale) == 0.5f);
    CHECK(rtm::vector_get_x(model.nodes[1].localTransform.translation) == 10.0f);
    CHECK(rtm::vector_get_x(model.nodes[1].localTransform.scale) == 1.0f);
+}
+
+
+namespace {
+
+// A leg (Hip, Knee, Foot) under a root that is not part of it, a skinned body beside the leg
+// bound to skinJoints, and a prop hanging from the knee.
+//
+//    0 Root
+//    +-- 1 Hip
+//    |   +-- 2 Knee
+//    |       +-- 3 Foot
+//    |       +-- 5 Prop (mesh 1)
+//    +-- 4 Body (mesh 0, skin 0)
+pk::ModelData MakeSkinnedModel(const std::vector<uint32_t>& skinJoints) {
+   pk::ModelData model;
+   for (int i = 0; i < 6; ++i) {
+      model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
+      // Every vertex of the body is bound to the skin's first joint.
+      model.skinVertices.push_back({.joints = {0, 0, 0, 0}, .weights = {i < 3 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}});
+   }
+   model.indices = {0, 1, 2, 0, 1, 2};
+   model.meshes.push_back({.name = "Body", .submeshes = {{.firstIndex = 0, .indexCount = 3, .baseVertex = 0, .vertexCount = 3}}, .isSkinned = true});
+   model.meshes.push_back({.name = "Prop", .submeshes = {{.firstIndex = 3, .indexCount = 3, .baseVertex = 3, .vertexCount = 3}}});
+   model.skins.push_back({.name = "Skin", .joints = skinJoints, .inverseBindMatrices = std::vector<rtm::matrix3x4f>(skinJoints.size(), rtm::matrix_identity())});
+   model.nodes.push_back({.name = "Root", .localTransform = Translation(0.0f, 0.0f, 0.0f), .children = {1, 4}});
+   model.nodes.push_back({.name = "Hip", .localTransform = Translation(0.0f, 1.0f, 0.0f), .parent = 0, .children = {2}});
+   model.nodes.push_back({.name = "Knee", .localTransform = Translation(0.0f, -0.5f, 0.0f), .parent = 1, .children = {3, 5}});
+   model.nodes.push_back({.name = "Foot", .localTransform = Translation(0.0f, -0.4f, 0.0f), .parent = 2});
+   model.nodes.push_back({.name = "Body", .localTransform = Translation(0.0f, 0.0f, 0.0f), .mesh = 0, .skin = 0, .parent = 0});
+   model.nodes.push_back({.name = "Prop", .localTransform = Translation(0.1f, 0.0f, 0.0f), .mesh = 1, .parent = 2});
+   model.rootNodes = {0};
+   return model;
+}
+
+}
+
+
+TEST_CASE("A skin's joints become a skeleton asset, parents first, which its mesh is bound to", "[asset][split][animation]") {
+   // The knee is listed before the hip, and the foot is left out.
+   const pk::ImportedModel imported = pk::SplitModel(MakeSkinnedModel({2, 1}), s_SourceId, "Leg", {});
+
+   REQUIRE(imported.skeletons.size() == 1);
+   const auto& skeletonAsset = imported.skeletons[0];
+   CHECK(skeletonAsset.key == "Skeleton/Hip");
+   CHECK(skeletonAsset.id == pk::DeriveAssetId(s_SourceId, "Skeleton/Hip"));
+   const pk::Skeleton& skeleton = skeletonAsset.asset.skeleton;
+   REQUIRE(skeleton.GetJointCount() == 2);
+   CHECK(skeleton.GetJointNames()[0] == "Hip");
+   CHECK(skeleton.GetJointNames()[1] == "Knee");
+   CHECK(skeleton.GetParents()[0] == pk::NoParent);
+   CHECK(skeleton.GetParents()[1] == 0);
+   CHECK(rtm::vector_get_y(skeleton.GetRestPose()[0].translation) == 1.0f);
+   CHECK(rtm::vector_get_y(skeleton.GetRestPose()[1].translation) == -0.5f);
+
+   // The model knows which nodes are joints, and which node's mesh is bound to the skeleton.
+   const pk::ModelAsset& model = imported.model.asset;
+   REQUIRE(model.skeletons.size() == 1);
+   CHECK(model.skeletons[0].skeleton == skeletonAsset.id);
+   CHECK(model.skeletons[0].jointNodes == std::vector<uint32_t>{1, 2});
+   CHECK(model.nodes[4].skeleton == 0u);
+   CHECK_FALSE(model.nodes[5].skeleton);
+
+   // The mesh's joint indices are the skin's, mapped to the skeleton's joints.
+   REQUIRE(imported.meshes.size() == 2);
+   const pk::MeshAsset& body = imported.meshes[0].asset;
+   REQUIRE(body.skin);
+   CHECK(body.skin->skeleton == skeletonAsset.id);
+   CHECK(body.skin->joints == std::vector<uint16_t>{1, 0});
+   CHECK(body.skin->inverseBindMatrices.size() == 2);
+   CHECK(body.skin->vertices.size() == body.vertices.size());
+   CHECK_FALSE(imported.meshes[1].asset.skin);
+}
+
+
+TEST_CASE("Nodes between a skin's joints become joints too", "[asset][split][animation]") {
+   // The hip and foot are joints, so the knee between them must be too, to connect them.
+   const pk::ImportedModel imported = pk::SplitModel(MakeSkinnedModel({1, 3}), s_SourceId, "Leg", {});
+
+   REQUIRE(imported.skeletons.size() == 1);
+   const pk::Skeleton& skeleton = imported.skeletons[0].asset.skeleton;
+   REQUIRE(skeleton.GetJointCount() == 3);
+   CHECK(skeleton.FindJoint("Knee") == uint16_t{1});
+   CHECK(imported.model.asset.skeletons[0].jointNodes == std::vector<uint32_t>{1, 2, 3});
+   CHECK(imported.meshes[0].asset.skin->joints == std::vector<uint16_t>{0, 2});
 }

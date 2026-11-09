@@ -22,7 +22,11 @@ enum class BufferUsage : uint32_t {
    Vertex = 1 << 0,
    Index = 1 << 1,
    Constant = 1 << 2,
+   // Read by shaders as a structured buffer (StructuredBuffer<T>). Needs a structureStride.
    ShaderResource = 1 << 3,
+   // Written (or read and written) by compute shaders as a structured buffer
+   // (RWStructuredBuffer<T>). Needs a structureStride.
+   Storage = 1 << 4,
 };
 
 constexpr BufferUsage operator|(const BufferUsage lhs, const BufferUsage rhs) {
@@ -36,6 +40,12 @@ constexpr bool HasFlag(const BufferUsage usage, const BufferUsage flag) {
 struct BufferSettings {
    uint64_t size = 0;
    BufferUsage usage = BufferUsage::None;
+
+   // The size in bytes of one element, for a buffer that shaders read or write as an array
+   // of structs (ShaderResource or Storage usage). Elements are laid out as the shader's
+   // struct is. The engine's shaders use structs of scalars and float4s only, which the
+   // structured buffer rules of Vulkan and D3D12 both pack without padding.
+   uint32_t structureStride = 0;
 
    // Where the buffer's memory lives, which decides how the CPU fills it:
    //  - false: device-local memory, the fastest for the GPU to read but not writable by the
@@ -71,6 +81,8 @@ struct BufferSettings {
 // A buffer with BufferUsage::Constant also gets a constant buffer view, so it can be put
 // into a DescriptorSet. D3D12 requires constant buffer views to be a multiple of 256 bytes,
 // so the GPU allocation is rounded up to that; GetSize() still reports the requested size.
+// Likewise ShaderResource and Storage usage give a buffer a structured view of the whole
+// buffer, for shaders to read or write.
 class Buffer {
 public:
    // Creates a buffer with uninitialised contents. A host-writable buffer is filled with
@@ -78,7 +90,8 @@ public:
    Buffer(GraphicsDevice& device, const BufferSettings& settings);
 
    // Creates a device-local buffer the size of data, and uploads data into it.
-   Buffer(GraphicsDevice& device, BufferUsage usage, std::span<const std::byte> data);
+   // structureStride is as in BufferSettings.
+   Buffer(GraphicsDevice& device, BufferUsage usage, std::span<const std::byte> data, uint32_t structureStride = 0);
 
    ~Buffer();
 
@@ -102,6 +115,8 @@ public:
    // Renderer internal.
    nri::Buffer& GetNriBuffer() const;
    nri::Descriptor& GetNriConstantBufferView() const;
+   nri::Descriptor& GetNriShaderResourceView() const;
+   nri::Descriptor& GetNriStorageView() const;
 
 private:
    void Create(const BufferSettings& settings);
@@ -110,6 +125,8 @@ private:
    GraphicsDevice* m_Device = nullptr;
    nri::Buffer* m_Buffer = nullptr;
    nri::Descriptor* m_ConstantBufferView = nullptr;
+   nri::Descriptor* m_ShaderResourceView = nullptr;
+   nri::Descriptor* m_StorageView = nullptr;
    std::vector<nri::Memory*> m_Memory;
    uint64_t m_Size = 0;
    BufferUsage m_Usage = BufferUsage::None;

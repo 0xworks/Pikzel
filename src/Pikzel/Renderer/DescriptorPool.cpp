@@ -12,6 +12,8 @@ DescriptorPool::DescriptorPool(GraphicsDevice& device, const DescriptorPoolSetti
    desc.textureMaxNum = settings.textureCount;
    desc.samplerMaxNum = settings.samplerCount;
    desc.storageTextureMaxNum = settings.storageTextureCount;
+   desc.structuredBufferMaxNum = settings.structuredBufferCount;
+   desc.storageStructuredBufferMaxNum = settings.storageStructuredBufferCount;
    CheckNri(device.GetNri().CreateDescriptorPool(device.GetDevice(), desc, m_DescriptorPool), "CreateDescriptorPool");
 }
 
