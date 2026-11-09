@@ -1,5 +1,6 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Renderer/DescriptorPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Nri.h"
 
@@ -206,7 +207,7 @@ nri::DescriptorPool& GraphicsDevice::GetDescriptorPool() const {
 }
 
 
-void GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record) {
+void GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record, const DescriptorPool* descriptorPool) {
    const auto& nri = *m_Nri;
    nri::CommandAllocator* allocator = nullptr;
    nri::CommandBuffer* commandBuffer = nullptr;
@@ -222,7 +223,7 @@ void GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record
       CheckNri(nri.CreateCommandBuffer(*allocator, commandBuffer), "CreateCommandBuffer");
       CheckNri(nri.CreateFence(*m_Device, {.initialValue = 0}, fence), "CreateFence");
 
-      CheckNri(nri.BeginCommandBuffer(*commandBuffer, m_DescriptorPool), "BeginCommandBuffer");
+      CheckNri(nri.BeginCommandBuffer(*commandBuffer, descriptorPool ? &descriptorPool->GetNriDescriptorPool() : m_DescriptorPool), "BeginCommandBuffer");
       CommandList commandList(nri, *commandBuffer);
       record(commandList);
       CheckNri(nri.EndCommandBuffer(*commandBuffer), "EndCommandBuffer");

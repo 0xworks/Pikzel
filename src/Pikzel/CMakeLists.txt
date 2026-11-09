@@ -55,6 +55,8 @@ target_sources(
       Renderer/CommandList.h
       Renderer/CommandList.cpp
       Renderer/CompareOp.h
+      Renderer/DescriptorPool.h
+      Renderer/DescriptorPool.cpp
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
       Renderer/EnvironmentMaps.h

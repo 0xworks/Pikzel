@@ -6,12 +6,14 @@
 
 namespace nri {
 struct Descriptor;
+struct DescriptorPool;
 struct DescriptorSet;
 }
 
 namespace Pikzel {
 
 class Buffer;
+class DescriptorPool;
 class GraphicsDevice;
 class Sampler;
 class Texture;
@@ -34,7 +36,9 @@ class Texture;
 //
 // Descriptor sets are allocated from the GraphicsDevice's descriptor pool and, as NRI
 // works, are never returned to it individually: the pool is only reclaimed as a whole. So
-// create sets up front (per material, per frame in flight) rather than per draw. A future
+// create sets up front (per material, per frame in flight) rather than per draw. One-off
+// work that is thrown away afterwards, and may be repeated, makes its sets from a
+// DescriptorPool of its own instead, which is reclaimed when it is destroyed. A future
 // renderer is likely to move to bindless resources, where shaders index one large array of
 // descriptors and this kind of set is barely needed.
 class DescriptorSet {
@@ -43,6 +47,10 @@ public:
    // into GraphicsPipelineSettings::descriptorSets). The set can then be bound to any
    // pipeline with an identical layout in that position.
    DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, uint32_t setIndex);
+
+   // As above, but from pool rather than the device's pool. The set is only valid while
+   // the pool lives, and only in commands run with that pool (see DescriptorPool).
+   DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, uint32_t setIndex, const DescriptorPool& pool);
 
    // Each function fills one descriptor of the range rangeIndex (an index into the
    // DescriptorSetLayout's ranges), at arrayIndex within the range. The range's type must
@@ -63,6 +71,8 @@ public:
    nri::DescriptorSet& GetNriDescriptorSet() const;
 
 private:
+   DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, uint32_t setIndex, nri::DescriptorPool& pool);
+
    void Update(uint32_t rangeIndex, DescriptorType type, nri::Descriptor& descriptor, uint32_t arrayIndex);
 
    GraphicsDevice* m_Device = nullptr;
@@ -71,7 +81,7 @@ private:
    // depending on the pipeline staying alive.
    DescriptorSetLayout m_Layout;
 
-   // Owned by the device's descriptor pool, not by this object.
+   // Owned by the descriptor pool it came from, not by this object.
    nri::DescriptorSet* m_DescriptorSet = nullptr;
 };
 
