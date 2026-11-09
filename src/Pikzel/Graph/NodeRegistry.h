@@ -1,0 +1,422 @@
+#pragma once
+
+#include "Pikzel/Core/Reflection.h"
+#include "Pikzel/Graph/Graph.h"
+
+#include <any>
+#include <cassert>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+// The types a node graph can be built from: pin types, graph kinds and node types.
+//
+// Each domain that authors graphs (animation, and later procedural content, sound, AI) registers
+// what it needs: the types of value that flow along its links (pin types), the kinds of graph it
+// builds and their rules (graph kinds), and its nodes (node types). The generic graph code
+// (validation, serialization, the editor) then works from these descriptions, and never names a
+// domain's types. Registration describes authoring only: how a node runs is decided by the
+// domain's compiler, so a NodeDescription has no evaluate function (see docs/NodeGraph.md).
+//
+// A node type is described the way a component is (see Scene/ComponentRegistry.h): a C++ struct
+// of the node's authored properties, registered with a builder that describes its fields and
+// pins.
+//
+//    struct BlendNode {
+//       float Weight = 0.5f;
+//       BlendSyncMode SyncMode = BlendSyncMode::None;
+//    };
+//
+//    registry.RegisterNode<BlendNode>("anim.blend2", {.category = "Blend", .graphKinds = {"animation"}})
+//       .Input("a", "anim.Pose")
+//       .Input("b", "anim.Pose")
+//       .Input<&BlendNode::Weight>("weight", {.min = 0.0f, .max = 1.0f})
+//       .Field<&BlendNode::SyncMode>("syncMode", {.enumValues = s_SyncModeNames})
+//       .Output("pose", "anim.Pose");
+//
+// An input can be bound to a field, like "weight" above. While the input is not linked, the
+// field holds its value, edited on the node; once linked, the value comes from upstream. Fields
+// not bound to inputs are plain properties.
+//
+// The registry is an ordinary object, which the program fills at startup and passes to whatever
+// needs it. After registration it is only read, which is safe from any number of threads. Names
+// are kept as views, so they must outlive the registry: normally they are string literals.
+namespace Pikzel {
+
+enum class PinDirection {
+   Input,
+   Output,
+};
+
+// The type of value that flows along links, such as "Float" or "anim.Pose".
+//
+// Pin types are an open set, unlike FieldTypes: each domain registers its own, and only that
+// domain knows what its values are. Most are never saved or edited. A pin type that maps to a
+// FieldType can also hold a value written on the node, for an input that is not linked; one that
+// does not, such as a pose, can only be linked.
+//
+// The registry creates one pin type for each FieldType, named as the FieldType ("Float",
+// "Bool", ...; see GetFieldTypeName).
+struct PinTypeDescription {
+   std::string_view name;
+   std::string label;
+   std::optional<FieldType> fieldType;
+};
+
+struct PinDescription {
+   // The pin's identifier, saved in links. Unique among the node's pins.
+   std::string_view name;
+   std::string label;
+   PinDirection direction = PinDirection::Input;
+   // A registered pin type. Empty for the output of a "graph.parameter" node, whose type is the
+   // type of the parameter it reads.
+   std::string_view type;
+   // For an input bound to a field: the index of the field in NodeDescription::fields.
+   std::optional<std::size_t> field;
+   // Inputs accept one link unless this is set; outputs always accept any number.
+   bool allowsManyLinks = false;
+   // For an input not bound to a field: whether it must be linked.
+   bool isRequired = false;
+};
+
+// Optional settings for a pin that is not bound to a field.
+struct PinSettings {
+   // Empty means one made from the pin's name.
+   std::string_view label;
+   bool allowsManyLinks = false;
+   bool isRequired = false;
+};
+
+// A graph owned by each node of a type: a state machine node owns a graph of states, a loop
+// node owns the graph of its body.
+//
+// A slot can declare an interface: values passed into the child graph and values it passes back.
+// Inside the child graph these are the pins of two built-in nodes. Values passed in come out of
+// the "graph.input" node's output pins, and values passed back go into the "graph.output" node's
+// input pins. The framework declares and checks the interface; what passing values in and out
+// means (run once, run once per iteration, run while a state is active) is up to the domain's
+// compiler.
+struct ChildGraphSlot {
+   std::string_view name;
+   // The kind of the child graph.
+   std::string_view kind;
+   // The pins of the graph.input node inside the child graph: outputs.
+   std::vector<PinDescription> inputs;
+   // The pins of the graph.output node inside the child graph: inputs.
+   std::vector<PinDescription> outputs;
+};
+
+// Optional settings for a node type.
+struct NodeSettings {
+   // Empty means one made from the part of the type name after its last '.': "anim.blend2" is
+   // shown as "Blend2".
+   std::string_view label;
+   // Where the node is listed in the editor's node palette, such as "Blend".
+   std::string_view category;
+   // Shown as a tooltip in the editor.
+   std::string_view description;
+   // The graph kinds the node may appear in. Empty means any kind.
+   std::vector<std::string_view> graphKinds;
+   // Incremented when the node's saved form changes, so that older files can be migrated as
+   // they are loaded.
+   uint32_t version = 1;
+};
+
+struct NodeDescription {
+   // The node's type name, saved in files. Conventionally prefixed by its domain: "anim.blend2".
+   std::string_view type;
+   std::string label;
+   std::string_view category;
+   std::string_view description;
+   std::vector<std::string_view> graphKinds;
+   uint32_t version = 1;
+   // The fields of the node's properties struct, in the order described. Bound inputs' fields
+   // are among them.
+   std::vector<FieldDescription> fields;
+   // In the order described, inputs and outputs mixed.
+   std::vector<PinDescription> pins;
+   std::vector<ChildGraphSlot> childGraphs;
+   // Returns a default-constructed instance of the node's properties struct.
+   std::any (*create)() = nullptr;
+
+   const FieldDescription* FindField(std::string_view fieldName) const;
+   const PinDescription* FindPin(std::string_view pinName) const;
+   const ChildGraphSlot* FindChildGraph(std::string_view slotName) const;
+   // Whether the node may appear in a graph of the given kind.
+   bool IsAllowedIn(std::string_view kind) const;
+};
+
+// Optional settings for a graph kind.
+struct GraphKindSettings {
+   // Empty means one made from the kind's name.
+   std::string_view label;
+   // Whether links may form cycles. Dataflow graphs, which compute each value from the values
+   // before it, may not; state machines, whose links are transitions, may.
+   bool allowsCycles = false;
+};
+
+struct GraphKindDescription {
+   std::string_view name;
+   std::string label;
+   bool allowsCycles = false;
+   // The fields of the struct carried by each link in graphs of this kind, such as a state
+   // machine transition's duration. Empty when links carry nothing.
+   std::vector<FieldDescription> linkFields;
+   // Returns a default-constructed link properties struct, or null when links carry nothing.
+   std::any (*createLinkProperties)() = nullptr;
+
+   const FieldDescription* FindLinkField(std::string_view fieldName) const;
+};
+
+// The built-in node types, registered in every NodeRegistry.
+//
+// The interface nodes of a child graph (see ChildGraphSlot). Their pins come from the slot that
+// owns the graph, so their descriptions have none.
+inline constexpr std::string_view GraphInputNodeType = "graph.input";
+inline constexpr std::string_view GraphOutputNodeType = "graph.output";
+// Reads a parameter of the root graph by name. Its one output pin, "value", has the type of the
+// parameter, and so the only pin type not fixed by a node's description.
+inline constexpr std::string_view GraphParameterNodeType = "graph.parameter";
+inline constexpr std::string_view GraphParameterNodePin = "value";
+
+// The properties of a "graph.parameter" node.
+struct GraphParameterNode {
+   std::string Parameter;
+};
+
+// Adds fields and pins to a node type as it is registered (see NodeRegistry::RegisterNode).
+// Each function that names a member checks, at compile time, that it belongs to T.
+template<typename T>
+class NodeBuilder {
+public:
+   explicit NodeBuilder(NodeDescription& description)
+   : m_Description(description) {}
+
+   // An input of the given pin type that can only be linked.
+   NodeBuilder& Input(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
+      return AddPin(MakePin(name, PinDirection::Input, type, settings));
+   }
+
+   // An input bound to a field: the field holds the input's value while it is not linked. Its
+   // pin type is the field's FieldType's.
+   template<auto... Members>
+   NodeBuilder& Input(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      static_assert(!std::is_enum_v<Detail::FieldValueType<Members...>>, "Enum inputs are not supported yet: every enum would share the pin type \"Enum\". Use Field for an enum property.");
+      FieldDescription field = MakeField<Members...>(name, settings);
+      PinDescription pin = MakePin(name, PinDirection::Input, GetFieldTypeName(field.type), {.label = settings.label});
+      pin.field = m_Description.fields.size();
+      AddField(std::move(field));
+      return AddPin(std::move(pin));
+   }
+
+   NodeBuilder& Output(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
+      assert(!settings.isRequired && !settings.allowsManyLinks && "isRequired and allowsManyLinks apply to inputs");
+      return AddPin(MakePin(name, PinDirection::Output, type, settings));
+   }
+
+   // A property that is not an input.
+   template<auto... Members>
+   NodeBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return AddField(MakeField<Members...>(name, settings));
+   }
+
+   template<auto... Members>
+   NodeBuilder& Vector3Field(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return AddField(MakeVector3Field<Members...>(name, settings));
+   }
+
+   template<auto... Members>
+   NodeBuilder& QuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return AddField(MakeQuaternionField<Members...>(name, settings));
+   }
+
+   // A child graph of the given kind. The ChildGraphInput and ChildGraphOutput calls that follow
+   // declare its interface.
+   NodeBuilder& ChildGraph(const std::string_view name, const std::string_view kind) {
+      assert(m_Description.FindChildGraph(name) == nullptr && "Two child graph slots of a node have the same name");
+      m_Description.childGraphs.push_back(ChildGraphSlot{.name = name, .kind = kind});
+      return *this;
+   }
+
+   // A value passed into the child graph declared last: an output of its graph.input node.
+   NodeBuilder& ChildGraphInput(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
+      ChildGraphSlot& slot = GetLastChildGraph();
+      assert(FindInterfacePin(slot.inputs, name) == nullptr && "Two inputs of a child graph have the same name");
+      slot.inputs.push_back(MakePin(name, PinDirection::Output, type, settings));
+      return *this;
+   }
+
+   // A value passed back from the child graph declared last: an input of its graph.output node.
+   NodeBuilder& ChildGraphOutput(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
+      ChildGraphSlot& slot = GetLastChildGraph();
+      assert(FindInterfacePin(slot.outputs, name) == nullptr && "Two outputs of a child graph have the same name");
+      slot.outputs.push_back(MakePin(name, PinDirection::Input, type, settings));
+      return *this;
+   }
+
+private:
+   template<auto... Members>
+   static constexpr void CheckOwner() {
+      static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the node's properties struct");
+   }
+
+   static PinDescription MakePin(const std::string_view name, const PinDirection direction, const std::string_view type, const PinSettings& settings) {
+      return {
+         .name = name,
+         .label = settings.label.empty() ? MakeDisplayLabel(name) : std::string(settings.label),
+         .direction = direction,
+         .type = type,
+         .allowsManyLinks = settings.allowsManyLinks,
+         .isRequired = settings.isRequired,
+      };
+   }
+
+   static const PinDescription* FindInterfacePin(const std::span<const PinDescription> pins, const std::string_view name) {
+      for (const PinDescription& pin : pins) {
+         if (pin.name == name) {
+            return &pin;
+         }
+      }
+      return nullptr;
+   }
+
+   NodeBuilder& AddField(FieldDescription field) {
+      assert(m_Description.FindField(field.name) == nullptr && "Two fields of a node have the same name");
+      m_Description.fields.push_back(std::move(field));
+      return *this;
+   }
+
+   NodeBuilder& AddPin(PinDescription pin) {
+      assert(m_Description.FindPin(pin.name) == nullptr && "Two pins of a node have the same name");
+      m_Description.pins.push_back(std::move(pin));
+      return *this;
+   }
+
+   ChildGraphSlot& GetLastChildGraph() {
+      assert(!m_Description.childGraphs.empty() && "Declare the child graph (ChildGraph) before its interface");
+      return m_Description.childGraphs.back();
+   }
+
+   NodeDescription& m_Description;
+};
+
+// Adds fields to the struct carried by the links of a graph kind (see
+// NodeRegistry::RegisterGraphKind).
+template<typename T>
+class GraphKindBuilder {
+public:
+   explicit GraphKindBuilder(GraphKindDescription& description)
+   : m_Description(description) {}
+
+   template<auto... Members>
+   GraphKindBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
+      static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's link properties struct");
+      assert(m_Description.FindLinkField(name) == nullptr && "Two link fields of a graph kind have the same name");
+      m_Description.linkFields.push_back(MakeField<Members...>(name, settings));
+      return *this;
+   }
+
+private:
+   GraphKindDescription& m_Description;
+};
+
+class NodeRegistry {
+public:
+   // Registers the pin types for FieldTypes, and the built-in nodes.
+   NodeRegistry();
+
+   NodeRegistry(const NodeRegistry&) = delete;
+   NodeRegistry& operator=(const NodeRegistry&) = delete;
+   NodeRegistry(NodeRegistry&&) = default;
+   NodeRegistry& operator=(NodeRegistry&&) = default;
+
+   // A pin type with no FieldType: its values can only be passed along links.
+   void RegisterPinType(std::string_view name, std::string_view label = {});
+
+   // A graph kind whose links carry nothing.
+   void RegisterGraphKind(std::string_view name, const GraphKindSettings& settings = {});
+
+   // A graph kind whose links each carry an instance of T, described with the builder returned.
+   template<typename T>
+   GraphKindBuilder<T> RegisterGraphKind(const std::string_view name, const GraphKindSettings& settings = {}) {
+      CheckPropertiesType<T>();
+      GraphKindDescription& description = AddGraphKind(name, settings);
+      description.createLinkProperties = []() -> std::any {
+         return T{};
+      };
+      return GraphKindBuilder<T>(description);
+   }
+
+   // A node type whose properties are an instance of T, described with the builder returned.
+   template<typename T>
+   NodeBuilder<T> RegisterNode(const std::string_view type, NodeSettings settings = {}) {
+      CheckPropertiesType<T>();
+      NodeDescription& description = AddNode(type, std::move(settings));
+      description.create = []() -> std::any {
+         return T{};
+      };
+      return NodeBuilder<T>(description);
+   }
+
+   const PinTypeDescription* FindPinType(std::string_view name) const;
+   const GraphKindDescription* FindGraphKind(std::string_view name) const;
+   const NodeDescription* FindNode(std::string_view type) const;
+
+   // In the order registered. Deques, so that registering more does not move the descriptions
+   // that pointers from the Find functions refer to.
+   const std::deque<PinTypeDescription>& GetPinTypes() const;
+   const std::deque<GraphKindDescription>& GetGraphKinds() const;
+   const std::deque<NodeDescription>& GetNodes() const;
+
+private:
+   template<typename T>
+   static constexpr void CheckPropertiesType() {
+      static_assert(std::default_initializable<T>, "Properties structs must be default-constructible, so that tools can create them");
+      static_assert(std::copy_constructible<T> && std::is_copy_assignable_v<T>, "Properties structs must be copyable, so that graphs can be copied");
+   }
+
+   GraphKindDescription& AddGraphKind(std::string_view name, const GraphKindSettings& settings);
+   NodeDescription& AddNode(std::string_view type, NodeSettings settings);
+
+   // Searched linearly, as in ComponentRegistry: lookups happen when loading, validating and
+   // compiling, not every frame. A compiler resolves names once, into its own runtime form.
+   std::deque<PinTypeDescription> m_PinTypes;
+   std::deque<GraphKindDescription> m_GraphKinds;
+   std::deque<NodeDescription> m_Nodes;
+};
+
+// The pins of a node as it appears in a graph: its description's pins, except for the interface
+// nodes (graph.input and graph.output), whose pins are given by the slot that owns the graph.
+// slot is null for a root graph, where interface nodes have no pins.
+std::span<const PinDescription> GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot);
+
+// Adds a node of a registered type to graph, with default properties, and with an empty child
+// graph for each of its type's child graph slots. A child graph whose slot declares an interface
+// starts with its graph.input and graph.output nodes. Returns the new node's id.
+//
+// The type must be registered. Whether it is allowed in the graph's kind is not checked here;
+// the editor offers only the types that are, and validation reports any others.
+NodeId CreateNode(Graph& graph, const NodeRegistry& registry, std::string_view type);
+
+// Adds a link to graph, with default link properties if the graph's kind declares any. Returns
+// whether it was added (see Graph::AddLink).
+bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef to);
+
+// A parameter of the given registered pin type, with the default value of the pin type's
+// FieldType (zero, false, empty), or none if it has no FieldType. Enum pin types have no default
+// either, since the enum is unknown.
+GraphParameter CreateParameter(const NodeRegistry& registry, std::string name, std::string_view type);
+
+}

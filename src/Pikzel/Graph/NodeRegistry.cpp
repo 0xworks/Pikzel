@@ -1,0 +1,239 @@
+#include "Pikzel/Graph/NodeRegistry.h"
+#include "Pikzel/Asset/AssetId.h"
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+
+namespace Pikzel {
+
+namespace {
+
+// Every FieldType, for registering a pin type for each.
+constexpr std::array s_FieldTypes = {
+   FieldType::Bool,
+   FieldType::Float,
+   FieldType::Uint32,
+   FieldType::String,
+   FieldType::Path,
+   FieldType::Float3,
+   FieldType::OptionalFloat,
+   FieldType::Vector3,
+   FieldType::Quaternion,
+   FieldType::Enum,
+   FieldType::AssetId,
+};
+
+
+// A label made from the last part of a dotted name: "anim.blend2" is shown as "Blend2", and
+// "anim.Pose" as "Pose". The prefix says which domain a name belongs to, which matters in
+// files but is clutter in the editor, where the graph's kind already says it.
+std::string MakeLabel(const std::string_view label, const std::string_view name) {
+   if (!label.empty()) {
+      return std::string(label);
+   }
+   const std::size_t dot = name.rfind('.');
+   return MakeDisplayLabel(dot == std::string_view::npos ? name : name.substr(dot + 1));
+}
+
+
+// A default value of the C++ type of a FieldType. Enums have none: the FieldType does not say
+// which enum.
+std::any MakeDefaultValue(const FieldType type) {
+   switch (type) {
+      case FieldType::Bool:
+         return false;
+      case FieldType::Float:
+         return 0.0f;
+      case FieldType::Uint32:
+         return uint32_t{0};
+      case FieldType::String:
+         return std::string();
+      case FieldType::Path:
+         return std::filesystem::path();
+      case FieldType::Float3:
+         return std::array<float, 3>{};
+      case FieldType::OptionalFloat:
+         return std::optional<float>();
+      case FieldType::Vector3:
+         return rtm::vector_zero();
+      case FieldType::Quaternion:
+         return rtm::quat_identity();
+      case FieldType::Enum:
+         return {};
+      case FieldType::AssetId:
+         return AssetId{};
+   }
+   return {};
+}
+
+}
+
+
+const FieldDescription* NodeDescription::FindField(const std::string_view fieldName) const {
+   const auto field = std::ranges::find(fields, fieldName, &FieldDescription::name);
+   return field != fields.end() ? &*field : nullptr;
+}
+
+
+const PinDescription* NodeDescription::FindPin(const std::string_view pinName) const {
+   const auto pin = std::ranges::find(pins, pinName, &PinDescription::name);
+   return pin != pins.end() ? &*pin : nullptr;
+}
+
+
+const ChildGraphSlot* NodeDescription::FindChildGraph(const std::string_view slotName) const {
+   const auto slot = std::ranges::find(childGraphs, slotName, &ChildGraphSlot::name);
+   return slot != childGraphs.end() ? &*slot : nullptr;
+}
+
+
+bool NodeDescription::IsAllowedIn(const std::string_view kind) const {
+   return graphKinds.empty() || std::ranges::contains(graphKinds, kind);
+}
+
+
+const FieldDescription* GraphKindDescription::FindLinkField(const std::string_view fieldName) const {
+   const auto field = std::ranges::find(linkFields, fieldName, &FieldDescription::name);
+   return field != linkFields.end() ? &*field : nullptr;
+}
+
+
+NodeRegistry::NodeRegistry() {
+   for (const FieldType type : s_FieldTypes) {
+      const std::string_view name = GetFieldTypeName(type);
+      m_PinTypes.push_back(PinTypeDescription{.name = name, .label = std::string(name), .fieldType = type});
+   }
+
+   // The interface nodes have no properties of their own, and their pins come from the slot
+   // that owns their graph (see GetNodePins).
+   struct InterfaceNode {};
+   RegisterNode<InterfaceNode>(GraphInputNodeType, {.label = "Graph Input", .description = "The values passed into this graph by the node that owns it."});
+   RegisterNode<InterfaceNode>(GraphOutputNodeType, {.label = "Graph Output", .description = "The values this graph passes back to the node that owns it."});
+
+   // The parameter node's output has no type of its own (an empty type): it has the type of the
+   // parameter it reads, found through the root graph.
+   RegisterNode<GraphParameterNode>(GraphParameterNodeType, {.label = "Parameter", .description = "Reads a parameter of the graph."})
+      .Field<&GraphParameterNode::Parameter>("parameter")
+      .Output(GraphParameterNodePin, {});
+}
+
+
+void NodeRegistry::RegisterPinType(const std::string_view name, const std::string_view label) {
+   assert(FindPinType(name) == nullptr && "A pin type with this name is already registered");
+   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(label, name)});
+}
+
+
+void NodeRegistry::RegisterGraphKind(const std::string_view name, const GraphKindSettings& settings) {
+   AddGraphKind(name, settings);
+}
+
+
+const PinTypeDescription* NodeRegistry::FindPinType(const std::string_view name) const {
+   const auto pinType = std::ranges::find(m_PinTypes, name, &PinTypeDescription::name);
+   return pinType != m_PinTypes.end() ? &*pinType : nullptr;
+}
+
+
+const GraphKindDescription* NodeRegistry::FindGraphKind(const std::string_view name) const {
+   const auto kind = std::ranges::find(m_GraphKinds, name, &GraphKindDescription::name);
+   return kind != m_GraphKinds.end() ? &*kind : nullptr;
+}
+
+
+const NodeDescription* NodeRegistry::FindNode(const std::string_view type) const {
+   const auto node = std::ranges::find(m_Nodes, type, &NodeDescription::type);
+   return node != m_Nodes.end() ? &*node : nullptr;
+}
+
+
+const std::deque<PinTypeDescription>& NodeRegistry::GetPinTypes() const {
+   return m_PinTypes;
+}
+
+
+const std::deque<GraphKindDescription>& NodeRegistry::GetGraphKinds() const {
+   return m_GraphKinds;
+}
+
+
+const std::deque<NodeDescription>& NodeRegistry::GetNodes() const {
+   return m_Nodes;
+}
+
+
+GraphKindDescription& NodeRegistry::AddGraphKind(const std::string_view name, const GraphKindSettings& settings) {
+   assert(FindGraphKind(name) == nullptr && "A graph kind with this name is already registered");
+   return m_GraphKinds.emplace_back(GraphKindDescription{.name = name, .label = MakeLabel(settings.label, name), .allowsCycles = settings.allowsCycles});
+}
+
+
+NodeDescription& NodeRegistry::AddNode(const std::string_view type, NodeSettings settings) {
+   assert(FindNode(type) == nullptr && "A node type with this name is already registered");
+   return m_Nodes.emplace_back(NodeDescription{
+      .type = type,
+      .label = MakeLabel(settings.label, type),
+      .category = settings.category,
+      .description = settings.description,
+      .graphKinds = std::move(settings.graphKinds),
+      .version = settings.version,
+   });
+}
+
+
+std::span<const PinDescription> GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot) {
+   if (description.type == GraphInputNodeType) {
+      return slot != nullptr ? std::span<const PinDescription>(slot->inputs) : std::span<const PinDescription>();
+   }
+   if (description.type == GraphOutputNodeType) {
+      return slot != nullptr ? std::span<const PinDescription>(slot->outputs) : std::span<const PinDescription>();
+   }
+   return description.pins;
+}
+
+
+NodeId CreateNode(Graph& graph, const NodeRegistry& registry, const std::string_view type) {
+   const NodeDescription* description = registry.FindNode(type);
+   assert(description != nullptr && "CreateNode with a node type that is not registered");
+   if (description == nullptr) {
+      return NodeId::Invalid;
+   }
+
+   const NodeId id = graph.AddNode(std::string(type), description->create());
+   Node& node = *graph.FindNode(id);
+   for (const ChildGraphSlot& slot : description->childGraphs) {
+      Graph child{std::string(slot.kind)};
+      if (!slot.inputs.empty()) {
+         CreateNode(child, registry, GraphInputNodeType);
+      }
+      if (!slot.outputs.empty()) {
+         CreateNode(child, registry, GraphOutputNodeType);
+      }
+      node.children.push_back(ChildGraph{.slot = std::string(slot.name), .graph = std::move(child)});
+   }
+   return id;
+}
+
+
+bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef to) {
+   Link link{.from = std::move(from), .to = std::move(to)};
+   if (const GraphKindDescription* kind = registry.FindGraphKind(graph.GetKind()); kind != nullptr && kind->createLinkProperties != nullptr) {
+      link.properties = kind->createLinkProperties();
+   }
+   return graph.AddLink(std::move(link));
+}
+
+
+GraphParameter CreateParameter(const NodeRegistry& registry, std::string name, const std::string_view type) {
+   GraphParameter parameter{.name = std::move(name), .type = std::string(type)};
+   if (const PinTypeDescription* pinType = registry.FindPinType(type); pinType != nullptr && pinType->fieldType) {
+      parameter.defaultValue = MakeDefaultValue(*pinType->fieldType);
+   }
+   return parameter;
+}
+
+}

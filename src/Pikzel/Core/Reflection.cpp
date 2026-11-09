@@ -19,6 +19,35 @@ std::string MakeDisplayLabel(const std::string_view name) {
 }
 
 
+std::string_view GetFieldTypeName(const FieldType type) {
+   switch (type) {
+      case FieldType::Bool:
+         return "Bool";
+      case FieldType::Float:
+         return "Float";
+      case FieldType::Uint32:
+         return "Uint32";
+      case FieldType::String:
+         return "String";
+      case FieldType::Path:
+         return "Path";
+      case FieldType::Float3:
+         return "Float3";
+      case FieldType::OptionalFloat:
+         return "OptionalFloat";
+      case FieldType::Vector3:
+         return "Vector3";
+      case FieldType::Quaternion:
+         return "Quaternion";
+      case FieldType::Enum:
+         return "Enum";
+      case FieldType::AssetId:
+         return "AssetId";
+   }
+   return {};
+}
+
+
 int64_t FieldDescription::GetEnum(const void* object) const {
    assert(type == FieldType::Enum && "GetEnum() on a field that is not an Enum");
    return loadEnum(access(const_cast<void*>(object)));
