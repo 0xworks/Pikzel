@@ -2,8 +2,8 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
 
 // ScrollToItem is part of ImGui's internal API, announced to become public. It scrolls only
 // when the item is out of view, which SetScrollHereY cannot tell. The window-wide drop target

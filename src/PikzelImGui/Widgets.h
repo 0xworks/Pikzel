@@ -9,7 +9,8 @@
 #include <string>
 #include <string_view>
 
-// The editor's standard controls for viewing and editing values.
+// The standard controls for viewing and editing values, used by the editor and by any other
+// tool built on PikzelImGui.
 //
 // Panels build their property editors from these functions rather than from ImGui's widgets
 // directly, so every property in the editor is laid out, labelled and behaves the same way:

@@ -1,6 +1,6 @@
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/Theme.h"
 #include "Pikzel/Core/Filesystem.h"
-#include "PikzelEd/UI/LogicalPixels.h"
+#include "PikzelImGui/LogicalPixels.h"
 
 #include <filesystem>
 #include <format>
@@ -17,7 +17,7 @@ ImFont* s_MonoFont = nullptr;
 
 
 // Loads a font from the Fonts folder that the build copies next to the executable (see
-// src/PikzelEd/Resources/Fonts).
+// src/PikzelImGui/Resources/Fonts).
 //
 // ImGui rasterises glyphs on demand, at whatever size they are drawn, so one font file
 // serves every size and display scale, and nothing needs rebuilding when the scale changes.

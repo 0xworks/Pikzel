@@ -3,9 +3,9 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "PikzelEd/RecentProjects.h"
-#include "PikzelEd/UI/LogicalPixels.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
 
 #include <imgui.h>
 // RenderTextEllipsis, for shortening long paths to fit, is part of ImGui's internal API.

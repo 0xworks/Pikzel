@@ -4,7 +4,7 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "PikzelEd/FileDialogs.h"
-#include "PikzelEd/ImGui/ImGuiLayer.h"
+#include "PikzelImGui/ImGuiLayer.h"
 
 #include <filesystem>
 #include <optional>

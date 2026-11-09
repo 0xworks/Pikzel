@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PikzelEd/ImGui/ImGuiRenderer.h"
+#include "PikzelImGui/ImGuiRenderer.h"
 
 #include <filesystem>
 
@@ -11,8 +11,9 @@ class SwapChain;
 class Window;
 struct Frame;
 
-// Dear ImGui, set up for the editor: the ImGui context, the GLFW platform backend that feeds
-// it input, and the renderer backend that draws its output.
+// Dear ImGui, set up for the engine's tools (the editor, and examples with a user interface):
+// the ImGui context, the GLFW platform backend that feeds it input, and the renderer backend
+// that draws its output.
 //
 // Each frame:
 //
@@ -20,9 +21,9 @@ struct Frame;
 //    ... ImGui calls that build the UI ...
 //    imGui.Render(frame);   // or EndFrame() if the swap chain gave no frame
 //
-// ImGui keeps its state in a global "current context". The editor has exactly one, created
-// and destroyed with this object, and nothing else creates contexts, so the global is
-// harmless here. Like the window, it belongs to the main thread.
+// ImGui keeps its state in a global "current context". A program has at most one layer at a
+// time, the context is created and destroyed with it, and nothing else creates contexts, so
+// the global is harmless here. Like the window, it belongs to the main thread.
 //
 // The window must outlive the layer: the platform backend installs GLFW callbacks on it
 // (chaining to the ones the Window already installed), and removes them on destruction.

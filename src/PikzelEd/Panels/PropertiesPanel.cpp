@@ -6,71 +6,23 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
-#include "PikzelEd/UI/Widgets.h"
+#include "PikzelImGui/FieldWidgets.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
 
 #include <rtm/vector4f.h>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstdint>
 #include <filesystem>
 #include <format>
-#include <numbers>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <vector>
 
 namespace Pikzel {
 
 namespace {
-
-constexpr float s_DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
-
-
-// Euler angles
-// ------------
-// A rotation is stored as a quaternion, but edited as three angles, about the X, Y and Z axes,
-// which people can reason about. The editor's convention: rotate about X first, then Y, then
-// Z, each about the fixed world axes. As quaternions that is q = qz * qy * qx (the rightmost
-// applies first). RTM's quat_mul(a, b) means "a, then b", so it is written
-// quat_mul(quat_mul(qx, qy), qz).
-//
-// Going back from a quaternion to angles is the standard roll-pitch-yaw extraction for that
-// order. It is ambiguous at the poles (Y at +-90 degrees, "gimbal lock"), where X and Z rotate
-// about the same axis and only their sum is determined, and in general several sets of
-// angles give the same rotation. See DrawTransform for why that matters.
-rtm::quatf FromEulerDegrees(const std::array<float, 3>& degrees) {
-   const rtm::quatf x = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), degrees[0] / s_DegreesPerRadian);
-   const rtm::quatf y = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), degrees[1] / s_DegreesPerRadian);
-   const rtm::quatf z = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), degrees[2] / s_DegreesPerRadian);
-   return rtm::quat_normalize(rtm::quat_mul(rtm::quat_mul(x, y), z));
-}
-
-
-std::array<float, 3> ToEulerDegrees(const rtm::quatf& rotation) {
-   const float x = rtm::quat_get_x(rotation);
-   const float y = rtm::quat_get_y(rotation);
-   const float z = rtm::quat_get_z(rotation);
-   const float w = rtm::quat_get_w(rotation);
-   const float angleX = std::atan2(2.0f * (w * x + y * z), 1.0f - 2.0f * (x * x + y * y));
-   // Rounding can push the sine just past +-1 near the poles.
-   const float angleY = std::asin(std::clamp(2.0f * (w * y - z * x), -1.0f, 1.0f));
-   const float angleZ = std::atan2(2.0f * (w * z + x * y), 1.0f - 2.0f * (y * y + z * z));
-   return {angleX * s_DegreesPerRadian, angleY * s_DegreesPerRadian, angleZ * s_DegreesPerRadian};
-}
-
-
-// rtm::quatf and rtm::vector4f can be the same SIMD type, so this cannot overload ToArray.
-std::array<float, 4> QuatToArray(const rtm::quatf& rotation) {
-   std::array<float, 4> result = {};
-   rtm::quat_store(rotation, result.data());
-   return result;
-}
-
 
 std::array<float, 3> ToArray(const rtm::vector4f& vector) {
    std::array<float, 3> result = {};
@@ -81,23 +33,6 @@ std::array<float, 3> ToArray(const rtm::vector4f& vector) {
 
 rtm::vector4f ToVector(const std::array<float, 3>& value) {
    return rtm::vector_load3(value.data());
-}
-
-
-// The ImGui format string for a float field: three decimals, then the unit if it has one.
-// ImGui formats are printf formats, so a % in the unit is doubled to print as itself.
-std::string MakeFloatFormat(const std::string_view unit) {
-   std::string format = "%.3f";
-   if (!unit.empty()) {
-      format += ' ';
-      for (const char c : unit) {
-         if (c == '%') {
-            format += '%';
-         }
-         format += c;
-      }
-   }
-   return format;
 }
 
 
@@ -211,138 +146,8 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
       return result;
    }
    for (const FieldDescription& field : description.fields) {
-      result |= DrawField(field, component, assets);
+      result |= DrawField(field, component, m_RotationEditor, &assets);
    }
-   return result;
-}
-
-
-// One property row for a field, with the widget chosen by its type and hint. Fields that are
-// not editable are drawn disabled, or as plain text where there is no widget to disable.
-EditResult PropertiesPanel::DrawField(const FieldDescription& field, void* component, const AssetDatabase& assets) {
-   const FieldSettings& settings = field.settings;
-   const char* label = field.label.c_str();
-   const Widgets::FloatSettings floatSettings = {
-      .speed = settings.speed > 0.0f ? settings.speed : Widgets::FloatSettings{}.speed,
-      .min = settings.min,
-      .max = settings.max,
-   };
-   const std::string format = MakeFloatFormat(settings.unit);
-
-   ImGui::BeginDisabled(!settings.isEditable);
-   EditResult result;
-   switch (field.type) {
-      case FieldType::Bool:
-         result = Widgets::Checkbox(label, field.Get<bool>(component));
-         break;
-
-      case FieldType::Float: {
-         float& value = field.Get<float>(component);
-         if (settings.hint == FieldHint::Angle) {
-            result = Widgets::Angle(label, value, settings.min * s_DegreesPerRadian, settings.max * s_DegreesPerRadian);
-         } else {
-            Widgets::FloatSettings withFormat = floatSettings;
-            withFormat.format = format.c_str();
-            result = Widgets::Float(label, value, withFormat);
-         }
-         break;
-      }
-
-      case FieldType::Uint32:
-         result = Widgets::Uint32(label, field.Get<uint32_t>(component));
-         break;
-
-      case FieldType::String:
-         if (settings.isEditable) {
-            result = Widgets::InputText(label, field.Get<std::string>(component));
-         } else {
-            Widgets::Text(label, field.Get<std::string>(component));
-         }
-         break;
-
-      case FieldType::Path: {
-         std::filesystem::path& path = field.Get<std::filesystem::path>(component);
-         std::string text = ToUtf8(path);
-         if (!settings.isEditable) {
-            Widgets::Text(label, text);
-         } else if ((result = Widgets::InputText(label, text))) {
-            path = std::filesystem::path(std::u8string(text.begin(), text.end()));
-         }
-         break;
-      }
-
-      // An asset reference shows the asset's name, with its id in a tooltip. One the project
-      // has no compiled asset for (its source was deleted, or failed to compile) is shown as
-      // missing. Choosing a different asset is not supported yet.
-      case FieldType::AssetId: {
-         const AssetId id = field.Get<AssetId>(component);
-         if (id.IsNull()) {
-            Widgets::Text(label, "None");
-         } else if (const AssetInfo* asset = assets.FindAsset(id)) {
-            Widgets::Text(label, asset->name);
-            ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset->type).data(), std::format("{}", id).c_str());
-         } else {
-            const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-            Widgets::Text(label, std::format("Missing {}", id));
-         }
-         break;
-      }
-
-      case FieldType::Float3: {
-         std::array<float, 3>& value = field.Get<std::array<float, 3>>(component);
-         if (settings.hint == FieldHint::Color) {
-            result = Widgets::LinearColor(label, value);
-         } else {
-            result = Widgets::Vec3(label, value, 0.0f, floatSettings);
-         }
-         break;
-      }
-
-      case FieldType::OptionalFloat: {
-         Widgets::FloatSettings withFormat = floatSettings;
-         withFormat.format = format.c_str();
-         // When first set, the value starts at 1, or as near to it as the limits allow.
-         const float valueWhenSet = settings.min < settings.max ? std::clamp(1.0f, settings.min, settings.max) : 1.0f;
-         result = Widgets::OptionalFloat(label, field.Get<std::optional<float>>(component), valueWhenSet, withFormat);
-         break;
-      }
-
-      case FieldType::Vector3: {
-         rtm::vector4f& vector = field.Get<rtm::vector4f>(component);
-         std::array<float, 3> value = ToArray(vector);
-         if ((result = Widgets::Vec3(label, value, 0.0f, floatSettings))) {
-            vector = ToVector(value);
-         }
-         break;
-      }
-
-      case FieldType::Quaternion:
-         result = EditRotation(label, field.Get<rtm::quatf>(component));
-         break;
-
-      case FieldType::Enum: {
-         // The combo box lists the enum's values by name, in the order they were described.
-         std::vector<const char*> names;
-         std::vector<std::string> nameStorage;
-         nameStorage.reserve(settings.enumValues.size());
-         int index = -1;
-         const int64_t current = field.GetEnum(component);
-         for (const EnumValue& enumValue : settings.enumValues) {
-            if (enumValue.value == current) {
-               index = static_cast<int>(nameStorage.size());
-            }
-            nameStorage.emplace_back(enumValue.name);
-         }
-         for (const std::string& name : nameStorage) {
-            names.push_back(name.c_str());
-         }
-         if ((result = Widgets::Combo(label, index, names)) && index >= 0) {
-            field.SetEnum(component, settings.enumValues[static_cast<std::size_t>(index)].value);
-         }
-         break;
-      }
-   }
-   ImGui::EndDisabled();
    return result;
 }
 
@@ -360,7 +165,7 @@ EditResult PropertiesPanel::DrawTransform(Transform& transform) {
       result |= edit;
    }
 
-   result |= EditRotation("Rotation", transform.Rotation);
+   result |= m_RotationEditor.Edit("Rotation", transform.Rotation);
 
    // Unlike the generated rows, scale resets to 1 rather than 0, which is what makes
    // Transform worth a hand-written section.
@@ -368,26 +173,6 @@ EditResult PropertiesPanel::DrawTransform(Transform& transform) {
    if (const EditResult edit = Widgets::Vec3("Scale", scale, 1.0f); edit) {
       transform.Scale = ToVector(scale);
       result |= edit;
-   }
-   return result;
-}
-
-
-// The angles shown are kept between frames rather than worked out from the quaternion every
-// frame. Because several sets of angles describe the same rotation, converting the edited
-// angles to a quaternion and back can give a different set: drag Y past 90 degrees and X and
-// Z would jump by 180. So the angles are only worked out afresh when the rotation was changed
-// by something other than this panel, or a different rotation is shown.
-EditResult PropertiesPanel::EditRotation(const char* label, rtm::quatf& rotation) {
-   if (&rotation != m_EulerSource || QuatToArray(rotation) != m_EulerRotation) {
-      m_EulerSource = &rotation;
-      m_EulerRotation = QuatToArray(rotation);
-      m_EulerDegrees = ToEulerDegrees(rotation);
-   }
-   const EditResult result = Widgets::Vec3(label, m_EulerDegrees, 0.0f, {.speed = 0.5f, .format = "%.1f\xC2\xB0"});
-   if (result) {
-      rotation = FromEulerDegrees(m_EulerDegrees);
-      m_EulerRotation = QuatToArray(rotation);
    }
    return result;
 }

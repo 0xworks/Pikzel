@@ -6,9 +6,9 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
-#include "PikzelEd/UI/LogicalPixels.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
 
 #include <rtm/vector4f.h>
 

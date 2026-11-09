@@ -1,7 +1,7 @@
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "Pikzel/Core/Log.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
 
 #include <spdlog/sinks/base_sink.h>
 

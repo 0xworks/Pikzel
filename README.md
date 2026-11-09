@@ -221,6 +221,7 @@ ctest --preset windows-x64-debug
 |---|---|
 | `src/Pikzel/` | Engine runtime library, one folder per subsystem (`Core/`, `Platform/`, `Renderer/`, ...) |
 | `src/PikzelEd/` | The editor |
+| `src/PikzelImGui/` | Dear ImGui integration, theme and widgets shared by the editor and other tools |
 | `tools/` | Command-line tools, such as the asset compiler |
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |

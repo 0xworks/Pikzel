@@ -54,6 +54,12 @@ include(Shaders)
 
 add_subdirectory(src/Pikzel)
 
+# The shared ImGui library is built for anything with a user interface: the editor, and some
+# of the examples.
+if(PKZL_BUILD_EDITOR OR PKZL_BUILD_EXAMPLES)
+   add_subdirectory(src/PikzelImGui)
+endif()
+
 if(PKZL_BUILD_EDITOR)
    add_subdirectory(src/PikzelEd)
 endif()

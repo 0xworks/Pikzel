@@ -1,25 +1,16 @@
 #include "Pikzel/Scene/SceneSerializer.h"
+#include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 
-#include <nlohmann/json.hpp>
-
-#include <rtm/quatf.h>
-#include <rtm/scalarf.h>
-#include <rtm/vector4f.h>
-
 #include <algorithm>
-#include <array>
-#include <cassert>
 #include <charconv>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <format>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -32,15 +23,6 @@ namespace Pikzel {
 
 namespace {
 
-// nlohmann::json configured for scene files:
-//  - ordered_map keeps an object's keys in the order they were added, so files list "id",
-//    "parent" and "components" in that order rather than alphabetically.
-//  - Numbers with a fraction are stored as float rather than double. Everything a scene holds
-//    is single precision, and the writer prints the shortest text that reads back as the same
-//    value of the number type. With float, 0.1f is written as 0.1; with double, it would be
-//    written as 0.10000000149011612, the exact value of the nearest float.
-using Json = nlohmann::basic_json<nlohmann::ordered_map, std::vector, std::string, bool, std::int64_t, std::uint64_t, float>;
-
 constexpr std::string_view s_FormatName = "Pikzel Scene";
 
 // Increment when a change to the format means older versions of the engine can no longer
@@ -48,45 +30,6 @@ constexpr std::string_view s_FormatName = "Pikzel Scene";
 //  2: MeshInstance refers to its mesh by asset id ("mesh"), rather than by a model file and
 //     mesh index ("model", "meshIndex"). Version 1 MeshInstances are skipped on loading.
 constexpr int64_t s_FormatVersion = 2;
-
-
-// --- Paths ---
-//
-// JSON text is UTF-8. std::filesystem::path::string() converts to the system's narrow
-// encoding, which on Windows is often not UTF-8 and would mangle non-ASCII names, so paths
-// go through the char8_t forms instead.
-
-std::string ToUtf8(const std::filesystem::path& path) {
-   const std::u8string text = path.generic_u8string();
-   return {text.begin(), text.end()};
-}
-
-
-std::filesystem::path FromUtf8(const std::string_view text) {
-   return std::filesystem::path(std::u8string(text.begin(), text.end()));
-}
-
-
-std::string ToScenePath(const std::filesystem::path& path, const std::filesystem::path& baseDirectory) {
-   if (path.empty() || baseDirectory.empty()) {
-      return ToUtf8(path);
-   }
-   // Lexical rather than std::filesystem::relative, which resolves symbolic links and so
-   // needs the files to exist. lexically_relative returns an empty path when there is no
-   // relative path, such as between drives on Windows.
-   const std::filesystem::path absolutePath = std::filesystem::absolute(path).lexically_normal();
-   const std::filesystem::path relativePath = absolutePath.lexically_relative(std::filesystem::absolute(baseDirectory).lexically_normal());
-   return ToUtf8(relativePath.empty() ? absolutePath : relativePath);
-}
-
-
-std::filesystem::path FromScenePath(const std::string_view text, const std::filesystem::path& baseDirectory) {
-   const std::filesystem::path path = FromUtf8(text);
-   if (path.empty() || path.is_absolute() || baseDirectory.empty()) {
-      return path;
-   }
-   return (baseDirectory / path).lexically_normal();
-}
 
 
 // --- Ids ---
@@ -119,96 +62,6 @@ Id ParseId(const Json& value, const std::string_view what) {
 }
 
 
-// --- Writing values ---
-
-// RTM's getters return proxy objects that convert to float (so that the same call can also
-// give a SIMD scalar), hence the casts.
-Json WriteVector3(const rtm::vector4f& vector) {
-   return Json::array({static_cast<float>(rtm::vector_get_x(vector)), static_cast<float>(rtm::vector_get_y(vector)), static_cast<float>(rtm::vector_get_z(vector))});
-}
-
-
-Json WriteQuaternion(const rtm::quatf& quaternion) {
-   return Json::array({static_cast<float>(rtm::quat_get_x(quaternion)), static_cast<float>(rtm::quat_get_y(quaternion)), static_cast<float>(rtm::quat_get_z(quaternion)), static_cast<float>(rtm::quat_get_w(quaternion))});
-}
-
-
-// --- Reading values ---
-//
-// Each Read function checks the type of what it is given and throws a std::runtime_error
-// naming the field, so that a mistake in a hand-edited file produces a message that says
-// where it is. nlohmann's own accessors would throw too, but with messages that do not say
-// which field was wrong.
-
-float ReadFloat(const Json& value, const std::string_view what) {
-   if (!value.is_number()) {
-      throw std::runtime_error(std::format("'{}' must be a number", what));
-   }
-   const float number = value.get<float>();
-   if (!std::isfinite(number)) {
-      throw std::runtime_error(std::format("'{}' is out of range", what));
-   }
-   return number;
-}
-
-
-uint32_t ReadUint32(const Json& value, const std::string_view what) {
-   if (!value.is_number_unsigned() || value.get<uint64_t>() > std::numeric_limits<uint32_t>::max()) {
-      throw std::runtime_error(std::format("'{}' must be a whole number from 0 to {}", what, std::numeric_limits<uint32_t>::max()));
-   }
-   return static_cast<uint32_t>(value.get<uint64_t>());
-}
-
-
-const std::string& ReadString(const Json& value, const std::string_view what) {
-   if (!value.is_string()) {
-      throw std::runtime_error(std::format("'{}' must be a string", what));
-   }
-   return value.get_ref<const std::string&>();
-}
-
-
-template<std::size_t N>
-std::array<float, N> ReadFloats(const Json& value, const std::string_view what) {
-   if (!value.is_array() || value.size() != N) {
-      throw std::runtime_error(std::format("'{}' must be an array of {} numbers", what, N));
-   }
-   std::array<float, N> numbers = {};
-   for (std::size_t i = 0; i < N; ++i) {
-      numbers[i] = ReadFloat(value[i], what);
-   }
-   return numbers;
-}
-
-
-rtm::vector4f ReadVector3(const Json& value, const std::string_view what) {
-   const auto [x, y, z] = ReadFloats<3>(value, what);
-   return rtm::vector_set(x, y, z, 0.0f);
-}
-
-
-rtm::quatf ReadQuaternion(const Json& value, const std::string_view what) {
-   const auto [x, y, z, w] = ReadFloats<4>(value, what);
-   const rtm::quatf quaternion = rtm::quat_set(x, y, z, w);
-   // Only unit quaternions are rotations, and values typed by hand may not be one, so they
-   // are normalised; a zero quaternion has no direction to normalise to. Values that are
-   // already unit length, as everything the engine writes is, are kept exactly as they are:
-   // normalising them again could change the last bit, and the next save would then differ
-   // from the file it was loaded from.
-   if (rtm::quat_length_squared(quaternion) < 1e-12f) {
-      throw std::runtime_error(std::format("'{}' must not be zero", what));
-   }
-   return rtm::quat_is_normalized(quaternion) ? quaternion : rtm::quat_normalize(quaternion);
-}
-
-
-void RequireObject(const Json& value, const std::string_view what) {
-   if (!value.is_object()) {
-      throw std::runtime_error(std::format("'{}' must be an object", what));
-   }
-}
-
-
 // Unknown fields and components are skipped rather than rejected, so that a file written by
 // a newer version of the engine, with things this one does not know, still loads.
 void WarnUnknownField(const std::string_view owner, const std::string_view key) {
@@ -219,109 +72,8 @@ void WarnUnknownField(const std::string_view owner, const std::string_view key) 
 // --- Components ---
 //
 // Components are written and read through their descriptions in the registry (see
-// ComponentRegistry.h), with one case per FieldType, so this file knows nothing about any
-// particular component.
-
-Json WriteField(const FieldDescription& field, const void* component, const std::filesystem::path& baseDirectory) {
-   switch (field.type) {
-      case FieldType::Bool:
-         return field.Get<bool>(component);
-      case FieldType::Float:
-         return field.Get<float>(component);
-      case FieldType::Uint32:
-         return field.Get<uint32_t>(component);
-      case FieldType::String:
-         return field.Get<std::string>(component);
-      case FieldType::Path:
-         return ToScenePath(field.Get<std::filesystem::path>(component), baseDirectory);
-      case FieldType::Float3:
-         return field.Get<std::array<float, 3>>(component);
-      case FieldType::OptionalFloat:
-         // Only called when the value is present (see WriteComponent).
-         return *field.Get<std::optional<float>>(component);
-      case FieldType::Vector3:
-         return WriteVector3(field.Get<rtm::vector4f>(component));
-      case FieldType::Quaternion:
-         return WriteQuaternion(field.Get<rtm::quatf>(component));
-      case FieldType::Enum: {
-         const std::string_view name = field.GetEnumName(field.GetEnum(component));
-         assert(!name.empty() && "An Enum field holds a value that has no name");
-         return std::string(name);
-      }
-      case FieldType::AssetId:
-         // As 32 hexadecimal digits, for the same reason as entity Ids (see ParseId). A null
-         // id, meaning no asset, is written as an empty string.
-         if (const AssetId id = field.Get<AssetId>(component); !id.IsNull()) {
-            return std::format("{}", id);
-         }
-         return "";
-   }
-   return nullptr;
-}
-
-
-// what names the field in error messages, such as "Light.intensity".
-void ReadField(const FieldDescription& field, const Json& value, void* component, const std::string_view what, const std::filesystem::path& baseDirectory) {
-   switch (field.type) {
-      case FieldType::Bool:
-         if (!value.is_boolean()) {
-            throw std::runtime_error(std::format("'{}' must be true or false", what));
-         }
-         field.Get<bool>(component) = value.get<bool>();
-         return;
-      case FieldType::Float:
-         field.Get<float>(component) = ReadFloat(value, what);
-         return;
-      case FieldType::Uint32:
-         field.Get<uint32_t>(component) = ReadUint32(value, what);
-         return;
-      case FieldType::String:
-         field.Get<std::string>(component) = ReadString(value, what);
-         return;
-      case FieldType::Path:
-         field.Get<std::filesystem::path>(component) = FromScenePath(ReadString(value, what), baseDirectory);
-         return;
-      case FieldType::Float3:
-         field.Get<std::array<float, 3>>(component) = ReadFloats<3>(value, what);
-         return;
-      case FieldType::OptionalFloat:
-         field.Get<std::optional<float>>(component) = ReadFloat(value, what);
-         return;
-      case FieldType::Vector3:
-         field.Get<rtm::vector4f>(component) = ReadVector3(value, what);
-         return;
-      case FieldType::Quaternion:
-         field.Get<rtm::quatf>(component) = ReadQuaternion(value, what);
-         return;
-      case FieldType::Enum: {
-         const std::string& text = ReadString(value, what);
-         const std::optional<int64_t> enumValue = field.FindEnumValue(text);
-         if (!enumValue) {
-            std::string names;
-            for (const EnumValue& enumName : field.settings.enumValues) {
-               names += std::format("{}{}", names.empty() ? "" : ", ", enumName.name);
-            }
-            throw std::runtime_error(std::format("'{}' must be one of {}, not \"{}\"", what, names, text));
-         }
-         field.SetEnum(component, *enumValue);
-         return;
-      }
-      case FieldType::AssetId: {
-         const std::string& text = ReadString(value, what);
-         if (text.empty()) {
-            field.Get<AssetId>(component) = {};
-            return;
-         }
-         const std::optional<AssetId> id = ParseAssetId(text);
-         if (!id) {
-            throw std::runtime_error(std::format("'{}' must be an asset id of 32 hexadecimal digits, not \"{}\"", what, text));
-         }
-         field.Get<AssetId>(component) = *id;
-         return;
-      }
-   }
-}
-
+// ComponentRegistry.h), and each field by the code shared with other file formats (see
+// FieldSerialization.h), so this file knows nothing about any particular component.
 
 Json WriteComponent(const ComponentDescription& description, const void* component, const std::filesystem::path& baseDirectory) {
    Json json = Json::object();

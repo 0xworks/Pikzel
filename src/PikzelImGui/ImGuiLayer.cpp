@@ -1,9 +1,9 @@
-#include "PikzelEd/ImGui/ImGuiLayer.h"
+#include "PikzelImGui/ImGuiLayer.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/SwapChain.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/Theme.h"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
