@@ -35,6 +35,7 @@ endif()
 option(PKZL_BUILD_EXAMPLES "Build the example programs" ${PROJECT_IS_TOP_LEVEL})
 option(PKZL_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(PKZL_BUILD_EDITOR "Build the PikzelEd editor" ${PROJECT_IS_TOP_LEVEL})
+option(PKZL_BUILD_TOOLS "Build the command-line tools, such as PikzelAssetCompiler" ${PROJECT_IS_TOP_LEVEL})
 
 # Vulkan support is always built. D3D12 support is optional, and Windows only. With it
 # enabled the engine contains both backends, every shader is compiled to both SPIR-V and
@@ -55,6 +56,10 @@ add_subdirectory(src/Pikzel)
 
 if(PKZL_BUILD_EDITOR)
    add_subdirectory(src/PikzelEd)
+endif()
+
+if(PKZL_BUILD_TOOLS)
+   add_subdirectory(tools)
 endif()
 
 if(PKZL_BUILD_EXAMPLES)

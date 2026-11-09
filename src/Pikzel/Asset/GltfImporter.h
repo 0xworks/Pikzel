@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/ModelData.h"
 
 #include <filesystem>
+#include <vector>
 
 namespace Pikzel {
 
@@ -30,5 +31,13 @@ namespace Pikzel {
 // extension the importer does not support (such as Draco mesh compression), or contains
 // data that is out of range.
 ModelData ImportGltf(const std::filesystem::path& path);
+
+// The other files that the glTF file at path reads: external buffers (.bin) and images,
+// as absolute paths. Empty for a self-contained file (most .glb files, and .gltf files
+// with everything embedded as data URIs). The asset database watches these as well as the
+// file itself, so that changing a texture reimports the model that uses it.
+//
+// Throws std::runtime_error if the file cannot be read or parsed.
+std::vector<std::filesystem::path> ListGltfDependencies(const std::filesystem::path& path);
 
 }

@@ -1,0 +1,214 @@
+# Asset System
+
+This document describes how a project's source files become assets that the engine loads: asset ids, `.meta` files, compiling sources into a cache of binary files, loading those files at run time, and how the scene, the renderer and the editor use them. [AssetImport.md](AssetImport.md) covers the step before: reading a glTF file into the engine's model representation.
+
+## Pieces
+
+| Type / function | Header | Responsibility |
+|---|---|---|
+| `AssetId`, `GenerateAssetId`, `DeriveAssetId` | `Asset/AssetId.h` | A 128-bit asset identity, random or derived from another. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material and texture asset per part. |
+| `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
+| `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
+| `AssetDatabase` | `Asset/AssetDatabase.h` | The source side: scans a project, keeps `.meta` files, decides what is out of date and compiles it. Editor and tools only. |
+| `AssetManager`, `AssetHandle<T>` | `Asset/AssetManager.h` | The runtime side: loads compiled assets by id, in the background, shared and reference counted. |
+| `PikzelAssetCompiler` | `tools/PikzelAssetCompiler` | Compiles a project from the command line. |
+
+## A project on disk
+
+```
+MyGame/
+   Assets/                               sources, kept in version control
+      Models/Robot.glb
+      Models/Robot.glb.meta              the source's id and import settings
+      Scenes/Main.pkscene                scenes refer to assets by id
+   Library/                              generated: delete it at any time
+      .gitignore                         "*", so version control ignores the folder
+      Assets/3f/3fa2...e1.pkasset        one compiled file per asset, named by its id
+      Imports/<source id>.json           what the last compile of each source read and produced
+```
+
+Three representations are kept apart, as AGENTS.md asks:
+
+1. **Sources** in `Assets/`: whatever the authoring tools wrote.
+2. **The importer's intermediate form**, `ModelData` (see [AssetImport.md](AssetImport.md)): the engine's own model description, in memory, made while compiling and then thrown away.
+3. **Compiled assets** in `Library/Assets/`: one binary file per asset, in exactly the form the runtime wants.
+
+A shipped game needs only the third. The asset manager, which is part of the runtime, knows nothing about the first two; the asset database, which does, is used only by the editor and tools.
+
+## Asset ids
+
+Everything that refers to an asset, a scene's `MeshInstance`, a mesh's material, a material's textures, does so by `AssetId`, never by path. Paths change when files are renamed or reorganised; an id stays the same for the life of the asset.
+
+An `AssetId` is 128 bits, written as 32 hex digits. Entity `Id`s are 64 bits, which is plenty inside one scene. Asset ids need more because they are meant to be unique across everything that might ever be combined: every project, every package, every asset a team copies between projects. At 128 random bits, the chance of two ids colliding is negligible even across billions of assets; at 64 bits it becomes merely unlikely once collections grow large.
+
+### Where a source's id lives: the .meta file
+
+Each source file has a `.meta` file beside it, named after it (`Robot.glb.meta`), which the database creates the first time it sees the source:
+
+```json
+{
+   "format": "Pikzel Meta",
+   "version": 1,
+   "id": "3fa2c0ffee0123456789abcdef0123e1",
+   "importer": "gltf",
+   "settings": {
+      "scale": 1.0,
+      "importLights": true
+   }
+}
+```
+
+The alternatives were deriving the id from the source's path, or keeping a table of every id in one project-wide file:
+
+- **An id derived from the path** needs no extra files, but renaming or moving the source changes its id and breaks every reference to it.
+- **A project-wide table** keeps the `Assets` folder clean, but every new asset edits the same file, so two people adding assets at once always conflict in version control, and a source copied into another project arrives without its id.
+- **A `.meta` file per source** survives renames as long as the `.meta` moves with its source, merges cleanly, and travels with the source between projects. It is also the natural place for **import settings**: how a source is imported is a property of that source, decided by an author and kept in version control, which is the other half of what a `.meta` holds. This is the scheme Unity uses, for the same reasons.
+
+The cost is that the `.meta` must move with its source. One left behind is reported as orphaned (the editor shows them in the asset browser, the compiler as warnings); a source moved without it gets a new id, and references to the old one show as missing. A `.meta` copied along with its source would give two sources the same id: the database notices and gives the copy a new one. A `.meta` that cannot be read is skipped, with an error, rather than replaced, since replacing it would lose its id.
+
+### Sub-asset ids are derived
+
+One glTF file becomes many assets: one **model** (its node hierarchy), and a **mesh**, **material** and **texture** asset for each of its meshes, materials and images (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
+
+```
+DeriveAssetId(sourceId, "Mesh/Body")
+DeriveAssetId(sourceId, "Material/Visor")
+DeriveAssetId(sourceId, "Texture/#3")      // an unnamed part uses its index
+DeriveAssetId(sourceId, "Mesh/Wheel#1")    // the second part named "Wheel"
+```
+
+`DeriveAssetId` hashes the parent id and the key (two FNV-1a hashes seeded differently, each mixed with SplitMix64's finaliser to spread the bits), so the same source and key always give the same id, and different keys give unrelated ones.
+
+Because ids come from names rather than positions, a model re-exported with its meshes in a different order keeps every id, and so does everything that refers to them. Renaming a part in the modelling tool does change its id, which is the honest result: the database cannot tell a renamed part from a deleted one and a new one. Storing a table of sub-asset ids in the `.meta` would survive renames, but it would mean rewriting the `.meta` on every import, turning an import into a version control change, and still need a rule for matching old parts to new ones. Unity derives its sub-asset ids from names the same way.
+
+## Compiling
+
+`AssetDatabase` does the source-side work:
+
+```cpp
+Pikzel::AssetDatabase database("MyGame");   // must contain an Assets folder
+database.Refresh();                          // scan Assets, create missing .meta files
+const Pikzel::CompileResult result = database.CompileStale();
+```
+
+Compiling a source runs its importer (`ImportGltf`) with its settings, splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to), writes each asset's file into `Library/Assets`, and writes an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
+
+Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG, generating mip chains. Loading a compiled asset is reading a file and copying its contents into place. Texture compression (BC7 through KTX-Software) and mesh optimisation (meshoptimizer) belong here too, and are the next additions.
+
+### Staleness
+
+A source needs compiling if anything that went into its last compile has changed. The import record (`Library/Imports/<source id>.json`) lists:
+
+- the size and modification time of the source and of every file it read: a `.gltf`'s `.bin` buffers and image files, found before importing with `ListGltfDependencies`;
+- a hash of the `.meta` file's contents, so changing an import setting recompiles the source, but touching the `.meta` without changing it does not;
+- the importer's version and the compiled format's version, so a change to either recompiles everything;
+- the assets produced. If any of their files is missing, the source is compiled again.
+
+Sizes and times are cheap to check, so checking a whole project on every editor focus change costs almost nothing. The price is an occasional needless recompile when a file is touched without being changed. Hashing every source's contents would avoid that, at the cost of reading every source on every check.
+
+A failed compile is recorded too, with its error. The source is not retried, and its error not repeated, until something about it changes. Its previous assets, from the last successful compile, are kept, so a source saved half-finished from a modelling tool does not make the scene lose its meshes. When a source is deleted, its record and its compiled files are deleted with it.
+
+`CompileResult::changedAssets` lists every asset whose file was written or removed, which is what anything holding a loaded copy needs to reload (see [Reloading](#reloading)).
+
+The database is single-threaded: the editor and the compiler both call it from one thread. Compiling sources in parallel is a clear future gain for large projects, since each source compiles independently.
+
+## Loading
+
+`AssetManager` is the runtime side. It is given the directory of compiled assets, and nothing else:
+
+```cpp
+Pikzel::AssetManager assets({.directory = database.GetCompiledDirectory()});
+
+Pikzel::AssetHandle<Pikzel::MeshAsset> mesh = assets.Load<Pikzel::MeshAsset>(id);
+// ...later, without blocking:
+if (const Pikzel::MeshAsset* data = mesh.Get()) { /* loaded */ }
+// or, when it is needed right now:
+const Pikzel::ModelAsset& model = assets.Load<Pikzel::ModelAsset>(modelId).Wait();
+```
+
+`Load` returns at once, and the file is read on one of the manager's loader threads. The compiled file's header names the asset's type and id, and the reader checks both, along with every count, index and size in the data, against what it asked for, so a damaged or mismatched file fails to load with an error rather than being misread. A failed load is reported through the handle (`IsFailed`, `GetError`, or the exception `Wait` throws), and logged once.
+
+### Lifetime: shared ownership, for once
+
+Every handle to one asset points at one shared slot: the load's status, and the asset once it has loaded. The handles own it together. That is a genuine case of shared ownership, which is what `std::shared_ptr` is for: the asset stays in memory while anything holds a handle, and is freed when the last one goes. Nothing has to remember to unload anything.
+
+The manager's cache holds only `std::weak_ptr`s, so it never keeps an asset alive itself. Asking for an asset that is loaded, or still loading, finds the existing slot and shares it, so ten requests for one texture read it once. Asking for one whose handles have all gone loads it again.
+
+Handles are typed (`AssetHandle<MeshAsset>`), and the slot records the type it was loaded as, so asking for an id as the wrong type is an error rather than a reinterpretation.
+
+### Threading
+
+Loads are independent, so they simply run in parallel on a couple of loader threads (`std::jthread`, stopped and joined when the manager is destroyed). The queue and the cache are each guarded by a mutex. A slot's status is an atomic: the loader thread fills in the asset and then stores `Loaded` with release ordering, and handles read it with acquire ordering, so a handle that sees `Loaded` sees the whole asset. A loaded asset is immutable, so any number of threads can read it without locks. `Wait` blocks with `std::atomic::wait` rather than polling.
+
+The queue holds weak pointers too: a load whose handles were all dropped before it started is skipped.
+
+The threads are the manager's own because the engine has no job system yet. When it does, a load becomes a job, and nothing outside the manager changes.
+
+### Assets without files
+
+`AssetManager::Add` puts an asset that exists only in memory into the cache, as if it had been loaded. ModelViewer uses it: it imports a glTF file directly, splits it with `SplitModel`, and adds the results, so it can draw any model without a project. Tests use it to give the renderer and the scene assets without writing files.
+
+## Why split a model
+
+A glTF file could have been compiled into one asset holding everything. Splitting it into a model, meshes, materials and textures means:
+
+- **Sharing.** Two models that use the same texture can refer to one texture asset. (Today each model's textures are its own; shared textures come with standalone texture sources.)
+- **Loading what is used.** A scene that places one mesh from a large model loads that mesh and its materials and textures, not the whole file.
+- **Reloading what changed.** Recompiling a model rewrites all of its files, but the renderer only rebuilds what it was using.
+- **Replacing parts.** A future material override needs only an id to point a mesh instance at a different material.
+
+The cost is more, smaller files, and that a mesh's geometry has its own vertex and index buffer, rather than all of a model's meshes sharing one, so drawing a model binds one buffer pair per mesh rather than per model. That is a few extra binds per model, which the renderer's draw sorting keeps to a minimum.
+
+## Using assets
+
+### In scenes
+
+A `MeshInstance` is just `{ AssetId Mesh; }`. The scene stores the id, saves it (as 32 hex digits) and copies it, and never loads anything: a scene can be built, saved and loaded with no GPU and no asset manager. `InstantiateModel(scene, modelAsset, parent)` creates entities from a loaded `ModelAsset`, giving each node with a mesh a `MeshInstance` naming the mesh's id. See [Scene.md](Scene.md#instantiating-models) and [SceneSerialization.md](SceneSerialization.md#asset-references).
+
+### In the renderer
+
+The scene renderer is given an `AssetManager` and loads what it draws on demand: when it gathers draws and finds a `MeshInstance` whose mesh it does not have, it asks for it. An uploaded mesh asks for its materials, and a material for its textures. Each frame, the renderer uploads whatever has finished loading, within a small time budget, so a scene streams in over a few frames rather than stalling one. A mesh is drawn once its buffers and all its materials are ready, so a model never appears briefly in the wrong colours. `LoadAssets(scene)` does the same thing, waiting until everything the scene uses is ready, for programs that want a scene fully loaded before showing it. See [SceneRenderer.md](SceneRenderer.md#assets-on-demand).
+
+### In the editor
+
+The editor opens a project. It compiles changed sources when it starts and whenever its window regains focus, shows the project in the asset browser, and adds models to the scene when they are dragged from it. See [Editor.md](Editor.md#assets).
+
+### Reloading
+
+After a compile, everything that holds a copy of a changed asset forgets it: `AssetManager::Invalidate(id)` removes it from the cache, so the next load reads the new file, and `SceneRenderer::InvalidateAssets(ids)` drops the GPU copies, which are then loaded again through the manager the next time they are drawn. A material whose texture was dropped is rebuilt too, since its descriptor set points at the old texture.
+
+Handles to the old version stay valid, and keep the old asset, until they are released. That is what makes reloading safe without coordination: nothing can be holding a dangling reference.
+
+Entities already created from a model keep the hierarchy they were created with; only what they refer to is reloaded. Applying a changed hierarchy to existing instances is what prefabs will do.
+
+## The command-line compiler
+
+```
+PikzelAssetCompiler <project directory> [--force]
+```
+
+`PikzelAssetCompiler` compiles a project without the editor, for build machines and scripts. It does exactly what the editor does at startup: refreshes the project, creating any missing `.meta` files, and compiles whatever is out of date, or everything with `--force`. It needs no window or GPU. It exits with code 1 if any source has failed to compile, including one that failed earlier and has not changed since, so a build stops on a broken asset rather than shipping without it.
+
+Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
+
+## Tests
+
+`tests/Asset/` covers the pipeline headlessly:
+
+- `AssetIdTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
+- `AssetFileTests.cpp`: every asset type survives writing and reading, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
+- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings.
+- `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
+- `AssetDatabaseTests.cpp`: `.meta` creation, staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, and cleanup after a source is deleted.
+
+## Not yet
+
+- **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
+- **Standalone textures**, as sources of their own, which materials in different models could share.
+- **More asset types**: skeletons and animation clips, audio, scenes as assets.
+- **Moving and renaming in the asset browser**, which would move each `.meta` with its source.
+- **Parallel compiling**, and compiling in the background while the editor stays responsive.
+- **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.
+- **Packaging** compiled assets into a few large files for shipping, which the asset manager would read in place of the `Library` folder.

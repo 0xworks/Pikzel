@@ -1,8 +1,8 @@
 #include "PikzelEd/Panels/PropertiesPanel.h"
+#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Light.h"
-#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/UI/Scoped.h"
 #include "PikzelEd/UI/Theme.h"
@@ -165,7 +165,7 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
          ImGui::EndPopup();
       }
       if (isOpen) {
-         isChanged |= static_cast<bool>(DrawComponent(description, component));
+         isChanged |= static_cast<bool>(DrawComponent(description, component, context.assetDatabase));
       }
    }
    if (toRemove != nullptr) {
@@ -187,7 +187,7 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
 
 // Chooses how to draw a component: a hand-written section for components that need one, and
 // one generated from its fields for everything else.
-EditResult PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component) {
+EditResult PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component, const AssetDatabase& assets) {
    if (description.type == typeid(Transform)) {
       return DrawTransform(*static_cast<Transform*>(component));
    }
@@ -195,28 +195,18 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
       return DrawLight(*static_cast<Light*>(component));
    }
 
-   EditResult result = DrawFields(description, component);
-
-   // The generated rows, and one more for state that is not a field: whether the mesh has
-   // been resolved to an uploaded mesh. It is not saved or edited, but it is useful to see.
-   if (description.type == typeid(MeshInstance)) {
-      if (const PropertyTable table("MeshInstanceState"); table) {
-         const MeshHandle mesh = static_cast<const MeshInstance*>(component)->Mesh;
-         Widgets::Text("Loaded Mesh", mesh.IsNull() ? std::string("None") : std::format("{}", mesh.Index));
-      }
-   }
-   return result;
+   return DrawFields(description, component, assets);
 }
 
 
-EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, void* component) {
+EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, void* component, const AssetDatabase& assets) {
    EditResult result;
    const PropertyTable table(description.label.c_str());
    if (!table) {
       return result;
    }
    for (const FieldDescription& field : description.fields) {
-      result |= DrawField(field, component);
+      result |= DrawField(field, component, assets);
    }
    return result;
 }
@@ -224,7 +214,7 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
 
 // One property row for a field, with the widget chosen by its type and hint. Fields that are
 // not editable are drawn disabled, or as plain text where there is no widget to disable.
-EditResult PropertiesPanel::DrawField(const FieldDescription& field, void* component) {
+EditResult PropertiesPanel::DrawField(const FieldDescription& field, void* component, const AssetDatabase& assets) {
    const FieldSettings& settings = field.settings;
    const char* label = field.label.c_str();
    const Widgets::FloatSettings floatSettings = {
@@ -272,6 +262,23 @@ EditResult PropertiesPanel::DrawField(const FieldDescription& field, void* compo
             Widgets::Text(label, text);
          } else if ((result = Widgets::InputText(label, text))) {
             path = std::filesystem::path(std::u8string(text.begin(), text.end()));
+         }
+         break;
+      }
+
+      // An asset reference shows the asset's name, with its id in a tooltip. One the project
+      // has no compiled asset for (its source was deleted, or failed to compile) is shown as
+      // missing. Choosing a different asset is not supported yet.
+      case FieldType::AssetId: {
+         const AssetId id = field.Get<AssetId>(component);
+         if (id.IsNull()) {
+            Widgets::Text(label, "None");
+         } else if (const AssetInfo* asset = assets.FindAsset(id)) {
+            Widgets::Text(label, asset->name);
+            ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset->type).data(), std::format("{}", id).c_str());
+         } else {
+            const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+            Widgets::Text(label, std::format("Missing {}", id));
          }
          break;
       }

@@ -1,10 +1,15 @@
 #include "PikzelEd/EntityEdits.h"
+#include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
+#include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
 
 #include <cassert>
+#include <exception>
 #include <format>
 #include <optional>
 #include <utility>
@@ -20,6 +25,32 @@ Entity CreateEntity(EditorContext& context, const Entity parent) {
    edit.changes.push_back({.after = CaptureEntity(context.scene, context.components, entity)});
    context.history.Record(std::move(edit));
    return entity;
+}
+
+
+// The step creates every entity in the model: undoing it destroys them, and redoing it
+// recreates them, with the same Ids, from the snapshots taken here, so redoing needs neither
+// the model nor its file.
+Entity InstantiateModelAsset(EditorContext& context, const AssetId model, const Entity parent) {
+   Scene& scene = context.scene;
+   Entity root;
+   try {
+      // The handle keeps the model loaded until it has been instantiated.
+      const AssetHandle<ModelAsset> handle = context.assetManager.Load<ModelAsset>(model);
+      root = InstantiateModel(scene, handle.Wait(), parent);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("Cannot add model {}: {}", model, e.what());
+      return {};
+   }
+   scene.UpdateWorldTransforms();
+   context.selection = root;
+
+   SceneEdit edit{.description = std::format("Add {}", GetEntityLabel(scene, root))};
+   for (EntitySnapshot& snapshot : CaptureSubtree(scene, context.components, root)) {
+      edit.changes.push_back({.after = std::move(snapshot)});
+   }
+   context.history.Record(std::move(edit));
+   return root;
 }
 
 

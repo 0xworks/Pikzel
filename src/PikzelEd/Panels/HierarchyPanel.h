@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "PikzelEd/Panels/Panel.h"
 
 #include <vector>
@@ -38,12 +39,15 @@ private:
          Create,
          Delete,
          Reparent,
+         AddModel,
       };
       Kind kind = Kind::None;
       // The entity to delete or move. Unused for Create.
       Entity entity;
       // The parent to create under or move to. Null for a root.
       Entity parent;
+      // The model asset to add, for AddModel.
+      AssetId model;
    };
 
    void DrawEntity(EditorContext& context, Entity entity);

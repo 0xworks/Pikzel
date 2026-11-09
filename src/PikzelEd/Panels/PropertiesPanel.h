@@ -10,6 +10,7 @@
 
 namespace Pikzel {
 
+class AssetDatabase;
 class Scene;
 struct ComponentDescription;
 struct FieldDescription;
@@ -38,9 +39,10 @@ protected:
    void OnImGui(EditorContext& context) override;
 
 private:
-   EditResult DrawComponent(const ComponentDescription& description, void* component);
-   EditResult DrawFields(const ComponentDescription& description, void* component);
-   EditResult DrawField(const FieldDescription& field, void* component);
+   // assets names the assets that fields refer to.
+   EditResult DrawComponent(const ComponentDescription& description, void* component, const AssetDatabase& assets);
+   EditResult DrawFields(const ComponentDescription& description, void* component, const AssetDatabase& assets);
+   EditResult DrawField(const FieldDescription& field, void* component, const AssetDatabase& assets);
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
    // Returns the component added, if one was.

@@ -115,6 +115,11 @@ bool Window::IsMinimized() const {
 }
 
 
+bool Window::IsFocused() const {
+   return glfwGetWindowAttrib(m_Window, GLFW_FOCUSED) == GLFW_TRUE;
+}
+
+
 NativeWindowHandle Window::GetNativeHandle() const {
 #if defined(_WIN32)
    return Win32WindowHandle{glfwGetWin32Window(m_Window)};

@@ -1,23 +1,27 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/Environment.h"
 #include "Pikzel/Renderer/Format.h"
+#include "Pikzel/Renderer/GpuAssets.h"
 #include "Pikzel/Renderer/Pipeline.h"
 #include "Pikzel/Renderer/Sampler.h"
 #include "Pikzel/Renderer/Texture.h"
-#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Entity.h"
 
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
+#include <chrono>
 #include <cstdint>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace Pikzel {
@@ -27,9 +31,6 @@ class GraphicsDevice;
 class Scene;
 class SwapChain;
 struct Frame;
-struct GpuMaterial;
-struct GpuMesh;
-struct RenderModel;
 class RenderTarget;
 struct ScissorRect;
 
@@ -59,10 +60,15 @@ struct SceneView {
 // so whatever moved, appeared or disappeared since the last frame is simply drawn as it is
 // now. There is no retained copy of the scene to keep in step.
 //
-// It also owns the GPU side of the meshes the scene refers to. AddModel uploads a model's
-// geometry, textures and materials, and returns handles that MeshInstance components hold.
-// The renderer owns them, rather than a separate resource store, because a material's
-// descriptor set is made for the renderer's pipelines.
+// It also owns the GPU side of the assets the scene uses: meshes, their materials, and the
+// materials' textures. A MeshInstance names its mesh by asset id; the first time the
+// renderer meets an id it asks the AssetManager to load the mesh, which happens in the
+// background, and goes on without it. Each Render then uploads whatever has finished
+// loading (meshes, then the materials they name, then the textures those name), up to a
+// small time budget so that a scene streaming in does not stall the frame rate, and draws a
+// mesh once it and all its materials are on the GPU. LoadAssets does the same at once, for
+// when a scene should appear complete. The renderer owns these resources, rather than a
+// separate resource store, because a material's descriptor set is made for its pipelines.
 //
 // Each frame it renders:
 //
@@ -89,12 +95,14 @@ struct SceneRendererSettings {
 
 class SceneRenderer {
 public:
-   SceneRenderer(GraphicsDevice& device, const SceneRendererSettings& settings);
+   // Meshes, materials and textures are loaded through assets, which must outlive the
+   // renderer.
+   SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SceneRendererSettings& settings);
 
    // Renders straight into the swap chain's back buffers: pipelines are made for its color
    // and depth formats, so it must have a depth buffer. SetEnvironment must be called before
    // the first Render.
-   SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain);
+   SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SwapChain& swapChain);
    ~SceneRenderer();
 
    // The renderer's GPU resources refer to each other and to the device, so it stays put.
@@ -103,10 +111,20 @@ public:
    SceneRenderer(SceneRenderer&&) = delete;
    SceneRenderer& operator=(SceneRenderer&&) = delete;
 
-   // Uploads a model's geometry, textures and materials, and returns one handle per mesh:
-   // the handle at index i is for model.meshes[i]. Pass them to InstantiateModel. The
-   // model's data is copied; it need not outlive the call.
-   std::vector<MeshHandle> AddModel(const ModelData& model);
+   // Loads and uploads every asset the scene's meshes use, waiting until all are on the GPU
+   // (or have failed to load), so that the next Render draws the scene complete. For when a
+   // scene is opened; meshes added later stream in by themselves.
+   void LoadAssets(const Scene& scene);
+
+   // Forgets the GPU copies of the given assets, so that they are loaded again when next
+   // drawn: for after they have been recompiled. Materials using a forgotten texture are
+   // forgotten too. Waits for the GPU to finish any frames in flight, which may be using
+   // them. Call AssetManager::Invalidate as well, so that the new versions are read.
+   void InvalidateAssets(std::span<const AssetId> ids);
+
+   // Forgets every asset's GPU copy, freeing the memory, for when the scene is replaced by
+   // one that may use different assets. Waits for the GPU, as InvalidateAssets does.
+   void ReleaseAssets();
 
    // Sets the light surrounding the scene, which lights it (image-based lighting) and is
    // drawn behind it. Waits for the GPU to finish any frames in flight, since they may be
@@ -114,7 +132,8 @@ public:
    void SetEnvironment(Environment environment);
 
    // The axis-aligned box, in world space, around every mesh in the scene, or nothing if no
-   // entity has a visible mesh. Uses WorldTransforms as they are: update them first.
+   // entity has a visible mesh. Only meshes already on the GPU are included (see
+   // LoadAssets). Uses WorldTransforms as they are: update them first.
    std::optional<BoundingBox> ComputeBounds(const Scene& scene) const;
 
    // Records the frame's rendering into frame.commandList, into its back buffer and depth
@@ -151,6 +170,35 @@ public:
 private:
    struct DrawItem;
 
+   // The GPU side of one asset: while it loads, the handle to it; once uploaded, the
+   // resource. A failed asset is remembered, so it is not requested again every frame.
+   template<typename Asset, typename Resource>
+   struct GpuAssetSlot {
+      AssetHandle<Asset> asset;
+      std::optional<Resource> resource;
+      bool isFailed = false;
+   };
+
+   using TextureSlot = GpuAssetSlot<TextureAsset, Texture>;
+   using MaterialSlot = GpuAssetSlot<MaterialAsset, GpuMaterial>;
+   using MeshSlot = GpuAssetSlot<MeshAsset, GpuMesh>;
+
+   // Find an asset's slot, creating it and starting the asset's load if it has none.
+   TextureSlot& RequestTexture(AssetId id);
+   MaterialSlot& RequestMaterial(AssetId id);
+   MeshSlot& RequestMesh(AssetId id);
+
+   // Uploads assets that have finished loading, until timeBudget has passed (at least one
+   // is always uploaded). Returns whether any asset is still waiting.
+   bool UploadLoadedAssets(std::chrono::steady_clock::duration timeBudget);
+
+   // The mesh with this id if it and all its materials are ready to draw, else null. A mesh
+   // not seen before starts loading.
+   const GpuMesh* FindDrawableMesh(AssetId id);
+   // The material a submesh is drawn with: its own, or the default if it has none or it
+   // failed to load. Only valid once FindDrawableMesh has accepted the submesh's mesh.
+   const GpuMaterial& GetSubmeshMaterial(const GpuSubmesh& submesh) const;
+
    // The work shared by RenderEntityIds and RenderEntityMask. ids, if not empty, is sorted and
    // lists the entity ids (handles plus one) to draw; empty means draw everything.
    void DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, std::span<const uint32_t> ids, uint32_t inFlightIndex);
@@ -164,6 +212,7 @@ private:
    void DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, bool isViewMirrored, const IsVisible& isVisible) const;
 
    GraphicsDevice& m_Device;
+   AssetManager& m_Assets;
 
    std::optional<Environment> m_Environment;
 
@@ -181,10 +230,17 @@ private:
    std::vector<Pipeline> m_EntityIdPipelines;
    Pipeline m_SkyboxPipeline;
 
-   // Uploaded models, and the materials and meshes they brought, which MeshHandles index.
-   std::vector<RenderModel> m_Models;
-   std::vector<GpuMaterial> m_Materials;
-   std::vector<GpuMesh> m_Meshes;
+   // The GPU side of assets, by id, and the ids still loading. The maps are node-based, so
+   // a resource stays at the same address until it is erased, which only InvalidateAssets
+   // and ReleaseAssets do, after waiting for the GPU.
+   std::unordered_map<AssetId, TextureSlot> m_Textures;
+   std::unordered_map<AssetId, MaterialSlot> m_Materials;
+   std::unordered_map<AssetId, MeshSlot> m_Meshes;
+   std::vector<AssetId> m_LoadingTextures;
+   std::vector<AssetId> m_LoadingMaterials;
+   std::vector<AssetId> m_LoadingMeshes;
+   // glTF's default material, for submeshes with none.
+   std::optional<GpuMaterial> m_DefaultMaterial;
 
    // One layer per cascade; one per spot light; one cube per point light.
    Texture m_CascadeShadowMap;

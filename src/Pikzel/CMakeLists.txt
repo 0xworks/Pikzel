@@ -12,6 +12,16 @@ add_library(Pikzel::Pikzel ALIAS Pikzel)
 target_sources(
    Pikzel
    PRIVATE
+      Asset/AssetDatabase.h
+      Asset/AssetDatabase.cpp
+      Asset/AssetFile.h
+      Asset/AssetFile.cpp
+      Asset/AssetId.h
+      Asset/AssetId.cpp
+      Asset/AssetManager.h
+      Asset/AssetManager.cpp
+      Asset/AssetTypes.h
+      Asset/AssetTypes.cpp
       Asset/GltfImporter.h
       Asset/GltfImporter.cpp
       Asset/Image.h
@@ -19,7 +29,11 @@ target_sources(
       Asset/LightType.h
       Asset/ModelData.h
       Asset/ModelData.cpp
+      Asset/ModelSplitter.h
+      Asset/ModelSplitter.cpp
 
+      Core/BinaryStream.h
+      Core/BinaryStream.cpp
       Core/Filesystem.h
       Core/Filesystem.cpp
       Core/Log.h
@@ -47,6 +61,8 @@ target_sources(
       Renderer/Format.h
       Renderer/Frustum.h
       Renderer/Frustum.cpp
+      Renderer/GpuAssets.h
+      Renderer/GpuAssets.cpp
       Renderer/GpuLight.h
       Renderer/GpuLight.cpp
       Renderer/GraphicsDevice.h
@@ -55,8 +71,6 @@ target_sources(
       Renderer/Nri.cpp
       Renderer/Pipeline.h
       Renderer/Pipeline.cpp
-      Renderer/RenderModel.h
-      Renderer/RenderModel.cpp
       Renderer/Sampler.h
       Renderer/Sampler.cpp
       Renderer/SceneRenderer.h

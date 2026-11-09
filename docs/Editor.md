@@ -1,23 +1,24 @@
 # The Editor (PikzelEd)
 
-PikzelEd is the engine's editor. This document describes how it is put together: how Dear ImGui is hosted and drawn, how a consistent look and feel is kept across panels, and how the 3D viewport fits into a 2D layout.
+PikzelEd is the engine's editor. This document describes how it is put together: how Dear ImGui is hosted and drawn, how a consistent look and feel is kept across panels, how the 3D viewport fits into a 2D layout, and how it works with a project's assets.
 
 ```
-PikzelEd [scene.pkscene | model.gltf | model.glb] [--environment <panorama.hdr>] [--d3d12]
+PikzelEd <project directory> [scene.pkscene] [--environment <panorama.hdr>] [--d3d12]
 ```
 
 ## Pieces
 
 | Type | File | Responsibility |
 |---|---|---|
-| `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, renderers, scene and panels; runs the frame loop; opens and saves scenes. |
+| `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, project assets, renderers, scene and panels; runs the frame loop; opens and saves scenes. |
 | `ImGuiLayer` | `PikzelEd/ImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
 | `ImGuiRenderer`, `ImGuiImage` | `PikzelEd/ImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
 | `Theme` | `PikzelEd/UI/Theme.h` | Colors, sizes and fonts, in one place. |
 | `_lp` | `PikzelEd/UI/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
 | `Widgets`, `PropertyTable`, `EditResult` | `PikzelEd/UI/Widgets.h` | The standard property editors every panel is built from. |
 | `ScopedId`, `ScopedStyle`, ... | `PikzelEd/UI/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
-| `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history). |
+| `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history, assets). |
+| `AssetBrowserPanel` | `PikzelEd/Panels/AssetBrowserPanel.h` | The project's sources and their assets; import settings; dragging models into the scene. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
 | `CreateEntity`, `DeleteEntity`, `ReparentEntity` | `PikzelEd/EntityEdits.h` | Creating, deleting and reparenting entities, each as one undo step. |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |
@@ -189,11 +190,11 @@ The width is 2 logical pixels, scaled by the display scale like the rest of the 
 
 ## Panels and shared state
 
-A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection, the component registry and the undo history: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
+A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection, the component registry, the undo history and the project's assets: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
 
-**Revealing the selection.** The selection can change without the hierarchy's involvement, by picking in the viewport or importing a model. The hierarchy then opens the selected entity's ancestors and, if the entity is out of view, scrolls to centre it. It notices by comparing the selection with the one it saw last frame, rather than being told: panels share state, not messages, and a selection made while the hierarchy was closed is still revealed when it reopens. Selections made by clicking in the hierarchy are already in view, and are left alone so the tree does not move under the mouse.
+**Revealing the selection.** The selection can change without the hierarchy's involvement, by picking in the viewport or adding a model. The hierarchy then opens the selected entity's ancestors and, if the entity is out of view, scrolls to centre it. It notices by comparing the selection with the one it saw last frame, rather than being told: panels share state, not messages, and a selection made while the hierarchy was closed is still revealed when it reopens. Selections made by clicking in the hierarchy are already in view, and are left alone so the tree does not move under the mouse.
 
-The default layout (hierarchy above properties on the left, console along the bottom, viewport filling the rest) is built with ImGui's dock builder when there is no saved layout. The hierarchy, properties and viewport start with their tab bars hidden; the triangle in a panel's corner shows it again. View > Reset Layout gets it back, as does deleting `PikzelEd.ini`.
+The default layout (hierarchy above properties on the left, the asset browser and console sharing a tabbed area along the bottom, viewport filling the rest) is built with ImGui's dock builder when there is no saved layout. The hierarchy, properties and viewport start with their tab bars hidden; the triangle in a panel's corner shows it again. View > Reset Layout gets it back, as does deleting `PikzelEd.ini`.
 
 **The console.** `ConsolePanel` shows what is logged to the app logger (`PKZL_LOG_INFO` and the rest), colored by level, with informational messages in terminal green. It adds an spdlog *sink*, a destination for log messages, to the app logger alongside the one that writes to standard output, and removes it when the panel is destroyed. The sink keeps the most recent 10,000 messages. Messages can be logged from any thread, so the sink guards them with the mutex spdlog's `base_sink` already locks while a message is added, and the panel takes the same lock while drawing. Only the visible messages are drawn (`ImGuiListClipper`), however many there are. The view follows new messages while scrolled to the bottom. The engine's own core logger is not shown: the panel is for the application's messages.
 
@@ -237,17 +238,37 @@ Siblings cannot be reordered: the scene keeps no sibling order of its own yet, a
 
 Undo and redo are ignored in the middle of an edit, which has not been recorded yet: undoing underneath it would restore an earlier state that the edit, once recorded, would then overwrite. While a text field has focus, Ctrl+Z goes to the field's own undo, since the editor's shortcuts use ImGui's global route, which only gets keys that no focused item claims.
 
+## Assets
+
+The editor works on a project: a directory with an `Assets` folder of source files (see [AssetSystem.md](AssetSystem.md)). It owns the project's `AssetDatabase`, which knows the sources and compiles them, and an `AssetManager`, which loads the compiled assets for the renderer.
+
+**Compiling.** When the editor starts, it compiles every source that changed since the project was last open: everything, the first time, or after `Library` has been deleted. It checks again whenever its window regains focus, so a model re-exported from a modelling tool appears as soon as the user switches back. Checking costs a scan of the `Assets` folder and a comparison of file sizes and times, which is why it happens on focus rather than every frame. The asset browser's Refresh button does the same on demand.
+
+After any compile, the assets that changed are reloaded: the asset manager forgets its copies and the renderer its GPU copies, which are loaded again from the new files as soon as they are drawn (see [AssetSystem.md](AssetSystem.md#reloading)). Entities already in the scene keep the hierarchy they were created with; only the meshes and materials they show are replaced.
+
+Compiling happens on the main thread, so the editor pauses while a large source compiles. Compiling in the background, with the old assets in use until the new ones are ready, is a later improvement.
+
+**The asset browser** (`AssetBrowserPanel`) shows the `Assets` folder as a tree. Each source opens to list the assets it produced: its model, meshes, materials and textures. A source not yet compiled, or that failed to compile, says so, and hovering a failed one shows why. `.meta` files whose source has gone are listed as orphaned.
+
+Selecting a source shows its import settings (scale, and whether to import its lights), edited on a copy. Apply writes them to the source's `.meta` file and compiles the source again; Revert discards the edits. Reimport, on the source's context menu or beside the settings, compiles a source whether or not it changed.
+
+The panel changes the database, but what has to follow a compile, reloading the changed assets, involves the renderer, which the panel knows nothing about. The editor gives the panel a callback for that, so the panel needs only the database.
+
+**Adding models.** A model, or the source that produced it, can be dragged from the asset browser onto the viewport, which adds it as a root, or onto the hierarchy: onto an entity to add it as that entity's last child, or onto empty space for a root. The drag carries the model's asset id. Adding it loads the model asset (waiting for it, since a model is only a small node hierarchy), creates its entities with `InstantiateModel`, selects the new root, and records one undo step holding a snapshot of every entity created, so redoing it needs neither the model nor its file. The meshes stream in over the next few frames.
+
+**The properties panel** shows a `MeshInstance`'s mesh, and any other asset field, by the asset's name, with its type and id in a tooltip, or as missing if the project has no such asset. It cannot be changed there yet.
+
 ## Scene files
 
-The File menu creates, opens and saves scenes (`.pkscene`, see [SceneSerialization.md](SceneSerialization.md)), and imports glTF models into the open scene. Ctrl+S saves. A scene file, or a model to open in a new scene, can also be given on the command line. The title bar shows the scene's file name.
+The File menu creates, opens and saves scenes (`.pkscene`, see [SceneSerialization.md](SceneSerialization.md)). Ctrl+S saves. A scene file can also be given on the command line. The title bar shows the scene's file name. Scenes are usually kept in the project's `Assets` folder, where the dialogs start.
 
 Files are chosen in the operating system's own open and save dialogs, through nativefiledialog-extended (NFDe). Each platform's dialog has a different API (COM's `IFileDialog` on Windows, `NSSavePanel` on macOS, the XDG desktop portal over D-Bus on Linux), and NFDe puts one small C interface over them. `FileDialogs` keeps that interface, and its UTF-8 strings, out of the rest of the editor: callers get a `std::optional<std::filesystem::path>`, empty if the user cancelled. The dialog is given the editor's window as its parent, taken from `Window::GetNativeHandle`, so it stays on top of the editor and the editor does not need GLFW to find it. On Linux NFDe is built against the desktop portal rather than GTK, so the editor does not link a second UI toolkit, and the dialog is the one the user's desktop provides.
 
 The dialogs are modal: they block, and the frame loop stops until they close. Two things follow. Menu items only record which dialog they want, and `RunFileAction` shows it after the menu bar is drawn, so a menu is not left half built while the dialog is open. And the editor's window gets no input while the dialog has it, so ImGui never hears about keys and buttons released over the dialog (the Ctrl of Ctrl+S, the button that clicked OK) and would think them still held; `RunFileAction` clears ImGui's input state when the dialog returns.
 
-Failures to open, save or import are reported in the console, and leave the current scene as it was.
+Failures to open or save are reported in the console, and leave the current scene as it was.
 
-A saved scene records where its meshes come from, not the meshes, so after opening one the editor imports and uploads each model it refers to and fills in the instances' mesh handles (`Editor::ResolveMeshes`). Each model is uploaded once per run, however many instances or scenes use it, since the renderer never unloads meshes. A missing model is reported once and its instances are left without a mesh; the rest of the scene still opens. This is the resource manager's job once there is one.
+A saved scene refers to its meshes by asset id. After opening one, the editor releases the previous scene's assets and loads everything the new one uses, waiting for it so that the viewport can frame the scene. An asset the project does not have is reported once, and its instances draw nothing; the rest of the scene still opens.
 
 The environment (sky or panorama) and the viewport's exposure belong to the renderer and the editor, not the scene, so they are not saved.
 
@@ -255,6 +276,7 @@ The environment (sky or panorama) and the viewport's exposure belong to the rend
 
 - **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. Every edit now goes through the undo history, so the scene is unchanged exactly when the history is back at the step it was saved at.
 - **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.
-- **An asset browser** panel, for finding and dragging in models and scenes from the project, alongside the native dialogs.
+- **More from the asset browser**: opening scenes, moving and renaming sources (with their `.meta` files), thumbnails, and choosing a different asset for a `MeshInstance` in the properties panel.
+- **Placing dropped models** under the mouse, on the surface there, rather than where the model's file put them.
 - **Picking lights and other entities without meshes**, which the id pass cannot see. Icons drawn in the viewport, and drawn into the id pass too, would give them something to click.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

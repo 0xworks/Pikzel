@@ -6,12 +6,12 @@
 #include "Pikzel/Renderer/Frustum.h"
 #include "Pikzel/Renderer/GpuLight.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
-#include "Pikzel/Renderer/RenderModel.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Renderer/ShaderTypes.h"
 #include "Pikzel/Renderer/ShadowCascades.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -22,8 +22,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <format>
 #include <limits>
 #include <span>
@@ -82,6 +84,10 @@ constexpr uint32_t s_PointShadowMapSize = 512;
 // spreads its texels ever more thinly towards 90 degrees, and cannot reach it. Beyond this
 // angle a wider spot light casts no shadow.
 constexpr float s_MaxSpotShadowAngle = 80.0f * s_Pi / 180.0f;
+
+// How long each frame may spend uploading assets that have finished loading. A quarter of a
+// 60 Hz frame: a scene streaming in costs some frame rate, but never freezes the program.
+constexpr std::chrono::milliseconds s_UploadTimeBudget{4};
 
 // Mirrors FrameConstants in Model.slang.
 struct FrameConstants {
@@ -518,8 +524,10 @@ std::array<ShadowCascade, s_CascadeCount> FitShadowCascades(FrameConstants& fram
 // One submesh to draw, at one place in the scene.
 struct SceneRenderer::DrawItem {
    DrawConstants constants;
+   // Valid for the frame the item was gathered in.
+   const GpuMesh* mesh = nullptr;
    const GpuSubmesh* submesh = nullptr;
-   uint32_t model = 0;
+   const GpuMaterial* material = nullptr;
    // Drawn with front and back faces swapped, because its transform is a mirror image.
    bool isMirrored = false;
    // A sphere around the submesh's bounds in world space: its centre sorts blended draws,
@@ -535,8 +543,8 @@ struct SceneRenderer::DrawItem {
 };
 
 
-SceneRenderer::SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain)
-: SceneRenderer(device, SceneRendererSettings{.colorFormat = swapChain.GetFormat(), .depthFormat = swapChain.GetDepthFormat(), .framesInFlight = swapChain.GetFramesInFlight()}) {}
+SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SwapChain& swapChain)
+: SceneRenderer(device, assets, SceneRendererSettings{.colorFormat = swapChain.GetFormat(), .depthFormat = swapChain.GetDepthFormat(), .framesInFlight = swapChain.GetFramesInFlight()}) {}
 
 
 // The samplers: materials' textures repeat, with anisotropic filtering. The environment is
@@ -547,8 +555,9 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SwapChain& swapChain)
 //
 // The spot and point lights' shadow maps are allocated for the most lights that can cast
 // shadows, so that the number doing so can change from frame to frame.
-SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings& settings)
+SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SceneRendererSettings& settings)
 : m_Device(device)
+, m_Assets(assets)
 , m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}})
 , m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16})
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
@@ -603,6 +612,8 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings
    }
    m_SkyboxSet.SetSampler(1, m_EnvironmentSampler);
 
+   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
+
    // Every layer of every shadow map is cleared before anything else happens. The main pass
    // has them all bound, including layers no light uses this frame, and D3D12 does not
    // allow a depth texture to be used at all before it has been cleared (or discarded, or
@@ -634,34 +645,217 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, const SceneRendererSettings
 SceneRenderer::~SceneRenderer() = default;
 
 
-std::vector<MeshHandle> SceneRenderer::AddModel(const ModelData& model) {
-   const auto modelIndex = static_cast<uint32_t>(m_Models.size());
-   const RenderModel& renderModel = m_Models.emplace_back(UploadModel(m_Device, model));
-
-   // The model's materials go on the end of the shared table, followed by its default
-   // material (see CreateMaterials), so a submesh's material is offset by firstMaterial.
-   const auto firstMaterial = static_cast<uint32_t>(m_Materials.size());
-   const auto defaultMaterial = firstMaterial + static_cast<uint32_t>(model.materials.size());
-   for (GpuMaterial& material : CreateMaterials(m_Device, m_Pipelines.front(), s_MaterialSetIndex, model, renderModel.textures, m_WhiteTexture, m_MaterialSampler)) {
-      m_Materials.push_back(std::move(material));
+SceneRenderer::TextureSlot& SceneRenderer::RequestTexture(const AssetId id) {
+   const auto [slot, isNew] = m_Textures.try_emplace(id);
+   if (isNew) {
+      slot->second.asset = m_Assets.Load<TextureAsset>(id);
+      m_LoadingTextures.push_back(id);
    }
+   return slot->second;
+}
 
-   std::vector<MeshHandle> handles;
-   handles.reserve(model.meshes.size());
-   for (const MeshData& mesh : model.meshes) {
-      GpuMesh& gpuMesh = m_Meshes.emplace_back(GpuMesh{.model = modelIndex});
-      for (const SubmeshData& submesh : mesh.submeshes) {
-         gpuMesh.submeshes.push_back({
-            .firstIndex = submesh.firstIndex,
-            .indexCount = submesh.indexCount,
-            .baseVertex = submesh.baseVertex,
-            .material = submesh.material ? firstMaterial + *submesh.material : defaultMaterial,
-            .bounds = submesh.bounds,
-         });
+
+SceneRenderer::MaterialSlot& SceneRenderer::RequestMaterial(const AssetId id) {
+   const auto [slot, isNew] = m_Materials.try_emplace(id);
+   if (isNew) {
+      slot->second.asset = m_Assets.Load<MaterialAsset>(id);
+      m_LoadingMaterials.push_back(id);
+   }
+   return slot->second;
+}
+
+
+SceneRenderer::MeshSlot& SceneRenderer::RequestMesh(const AssetId id) {
+   const auto [slot, isNew] = m_Meshes.try_emplace(id);
+   if (isNew) {
+      slot->second.asset = m_Assets.Load<MeshAsset>(id);
+      m_LoadingMeshes.push_back(id);
+   }
+   return slot->second;
+}
+
+
+// Assets go through three stages, each feeding the next: an uploaded mesh requests its
+// materials, and a loaded material requests its textures and is created once they are all
+// uploaded. A stage only sees what earlier stages requested on an earlier call, so a model
+// takes a few frames to appear even when everything is already loaded; LoadAssets simply
+// calls this until nothing is waiting.
+//
+// Uploading blocks until the GPU has the data (GraphicsDevice::RunCommands), so the budget
+// is checked between uploads, and one large texture can still exceed it. Copying through a
+// staging ring on a transfer queue, without waiting, is the full solution, for when
+// streaming large worlds needs it.
+bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration timeBudget) {
+   const auto start = std::chrono::steady_clock::now();
+   bool hasUploaded = false;
+   const auto isOverBudget = [&] {
+      return hasUploaded && std::chrono::steady_clock::now() - start >= timeBudget;
+   };
+
+   // Handles the ids in loading whose assets have finished loading, removing each from
+   // loading once it is dealt with. process returns false to leave an id waiting.
+   const auto processLoaded = [&](std::vector<AssetId>& loading, auto& slots, auto&& process) {
+      std::erase_if(loading, [&](const AssetId id) {
+         if (isOverBudget()) {
+            return false;
+         }
+         auto& slot = slots.at(id);
+         if (slot.asset.IsFailed()) {
+            // The asset manager has already logged why.
+            slot.isFailed = true;
+            slot.asset = {};
+            return true;
+         }
+         if (!slot.asset.IsReady()) {
+            return false;
+         }
+         return process(slot);
+      });
+   };
+
+   processLoaded(m_LoadingMeshes, m_Meshes, [&](MeshSlot& slot) {
+      slot.resource.emplace(UploadMesh(m_Device, *slot.asset.Get()));
+      slot.asset = {};
+      hasUploaded = true;
+      for (const GpuSubmesh& submesh : slot.resource->submeshes) {
+         if (submesh.material) {
+            RequestMaterial(*submesh.material);
+         }
       }
-      handles.push_back({.Index = static_cast<uint32_t>(m_Meshes.size() - 1)});
+      return true;
+   });
+
+   processLoaded(m_LoadingMaterials, m_Materials, [&](MaterialSlot& slot) {
+      const MaterialAsset& material = *slot.asset.Get();
+      bool areTexturesReady = true;
+      for (const std::optional<AssetId>& texture : {material.baseColorTexture, material.metallicRoughnessTexture, material.occlusionTexture, material.emissiveTexture, material.normalTexture}) {
+         if (texture) {
+            const TextureSlot& textureSlot = RequestTexture(*texture);
+            areTexturesReady = areTexturesReady && (textureSlot.resource || textureSlot.isFailed);
+         }
+      }
+      if (!areTexturesReady) {
+         return false;
+      }
+      // A texture that failed to load is replaced by white, as a missing one is.
+      const auto textureOrWhite = [&](const std::optional<AssetId>& texture) -> const Texture& {
+         if (texture) {
+            if (const TextureSlot& textureSlot = m_Textures.at(*texture); textureSlot.resource) {
+               return *textureSlot.resource;
+            }
+         }
+         return m_WhiteTexture;
+      };
+      const MaterialTextures textures = {
+         .baseColor = textureOrWhite(material.baseColorTexture),
+         .metallicRoughness = textureOrWhite(material.metallicRoughnessTexture),
+         .occlusion = textureOrWhite(material.occlusionTexture),
+         .emissive = textureOrWhite(material.emissiveTexture),
+         .normal = textureOrWhite(material.normalTexture),
+      };
+      slot.resource.emplace(CreateMaterial(m_Device, m_Pipelines.front(), s_MaterialSetIndex, material, textures, m_MaterialSampler));
+      slot.asset = {};
+      hasUploaded = true;
+      return true;
+   });
+
+   processLoaded(m_LoadingTextures, m_Textures, [&](TextureSlot& slot) {
+      slot.resource.emplace(UploadTexture(m_Device, *slot.asset.Get()));
+      slot.asset = {};
+      hasUploaded = true;
+      return true;
+   });
+
+   return !m_LoadingMeshes.empty() || !m_LoadingMaterials.empty() || !m_LoadingTextures.empty();
+}
+
+
+void SceneRenderer::LoadAssets(const Scene& scene) {
+   scene.Each<const MeshInstance>([&](Entity, const MeshInstance& instance) {
+      if (!instance.Mesh.IsNull()) {
+         RequestMesh(instance.Mesh);
+      }
+   });
+
+   // Waits for each stage's loads on the asset manager's threads, then uploads them, which
+   // requests the next stage's assets, until nothing is left.
+   const auto waitFor = [](const std::vector<AssetId>& loading, const auto& slots) {
+      for (const AssetId id : loading) {
+         try {
+            slots.at(id).asset.Wait();
+         } catch (const std::exception&) {
+            // A failed load is dealt with, and was logged, like any other.
+         }
+      }
+   };
+   do {
+      waitFor(m_LoadingMeshes, m_Meshes);
+      waitFor(m_LoadingMaterials, m_Materials);
+      waitFor(m_LoadingTextures, m_Textures);
+   } while (UploadLoadedAssets(std::chrono::steady_clock::duration::max()));
+}
+
+
+void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
+   m_Device.WaitIdle();
+   const auto forget = [](auto& slots, std::vector<AssetId>& loading, const AssetId id) {
+      if (slots.erase(id) > 0) {
+         std::erase(loading, id);
+      }
+   };
+   for (const AssetId id : ids) {
+      forget(m_Meshes, m_LoadingMeshes, id);
+      forget(m_Materials, m_LoadingMaterials, id);
+      forget(m_Textures, m_LoadingTextures, id);
    }
-   return handles;
+   // A material's descriptor set points at its textures, so materials using a forgotten
+   // texture are forgotten too, to be rebuilt with the new texture.
+   std::erase_if(m_Materials, [&](const auto& entry) {
+      const MaterialSlot& slot = entry.second;
+      return slot.resource && std::ranges::any_of(slot.resource->textures, [&](const AssetId texture) {
+         return !m_Textures.contains(texture);
+      });
+   });
+}
+
+
+void SceneRenderer::ReleaseAssets() {
+   m_Device.WaitIdle();
+   m_Meshes.clear();
+   m_Materials.clear();
+   m_Textures.clear();
+   m_LoadingMeshes.clear();
+   m_LoadingMaterials.clear();
+   m_LoadingTextures.clear();
+}
+
+
+const GpuMesh* SceneRenderer::FindDrawableMesh(const AssetId id) {
+   const MeshSlot& slot = RequestMesh(id);
+   if (!slot.resource) {
+      return nullptr;
+   }
+   // Drawn only once every material is ready (or has failed, and is replaced by the
+   // default), so that a model does not first appear in the wrong colours.
+   for (const GpuSubmesh& submesh : slot.resource->submeshes) {
+      if (submesh.material) {
+         const MaterialSlot& material = RequestMaterial(*submesh.material);
+         if (!material.resource && !material.isFailed) {
+            return nullptr;
+         }
+      }
+   }
+   return &*slot.resource;
+}
+
+
+const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const GpuSubmesh& submesh) const {
+   if (submesh.material) {
+      if (const MaterialSlot& slot = m_Materials.at(*submesh.material); slot.resource) {
+         return *slot.resource;
+      }
+   }
+   return *m_DefaultMaterial;
 }
 
 
@@ -681,14 +875,14 @@ void SceneRenderer::SetEnvironment(Environment environment) {
 std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) const {
    std::optional<BoundingBox> bounds;
    scene.Each<const MeshInstance, const WorldTransform>([&](Entity, const MeshInstance& instance, const WorldTransform& world) {
-      if (instance.Mesh.IsNull()) {
+      const auto slot = m_Meshes.find(instance.Mesh);
+      if (slot == m_Meshes.end() || !slot->second.resource) {
          return;
       }
-      assert(instance.Mesh.Index < m_Meshes.size() && "MeshInstance refers to a mesh this renderer does not have");
       if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(world.Matrix))))) {
          return;
       }
-      for (const GpuSubmesh& submesh : m_Meshes[instance.Mesh.Index].submeshes) {
+      for (const GpuSubmesh& submesh : slot->second.resource->submeshes) {
          GrowBounds(bounds, TransformBounds(submesh.bounds, world.Matrix));
       }
    });
@@ -702,11 +896,14 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
    std::optional<BoundingBox> bounds;
 
    scene.Each<const MeshInstance, const WorldTransform>([&](const Entity entity, const MeshInstance& instance, const WorldTransform& worldTransform) {
-      // Not resolved to an uploaded mesh (see MeshInstance), so there is nothing to draw.
+      // No mesh, or one that is still loading.
       if (instance.Mesh.IsNull()) {
          return;
       }
-      assert(instance.Mesh.Index < m_Meshes.size() && "MeshInstance refers to a mesh this renderer does not have");
+      const GpuMesh* mesh = FindDrawableMesh(instance.Mesh);
+      if (mesh == nullptr) {
+         return;
+      }
       const rtm::matrix3x4f& world = worldTransform.Matrix;
 
       // A mirror image reverses the winding of every triangle, so front faces appear
@@ -729,15 +926,16 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
          .entityId = entity.GetHandle() + 1,
       };
 
-      const GpuMesh& mesh = m_Meshes[instance.Mesh.Index];
-      for (const GpuSubmesh& submesh : mesh.submeshes) {
+      for (const GpuSubmesh& submesh : mesh->submeshes) {
          const BoundingBox submeshBounds = TransformBounds(submesh.bounds, world);
          GrowBounds(bounds, submeshBounds);
-         std::vector<DrawItem>& items = m_Materials[submesh.material].isBlended ? m_BlendedItems : m_OpaqueItems;
+         const GpuMaterial& material = GetSubmeshMaterial(submesh);
+         std::vector<DrawItem>& items = material.isBlended ? m_BlendedItems : m_OpaqueItems;
          DrawItem& item = items.emplace_back(DrawItem{
             .constants = constants,
+            .mesh = mesh,
             .submesh = &submesh,
-            .model = mesh.model,
+            .material = &material,
             .isMirrored = isMirrored,
             .radius = 0.5f * rtm::vector_length3(rtm::vector_sub(submeshBounds.max, submeshBounds.min)),
          });
@@ -745,11 +943,12 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
       }
    });
 
-   // Opaque draws are sorted by pipeline, model and material, so that each is bound as few
-   // times as possible; the depth buffer takes care of visibility.
+   // Opaque draws are sorted by pipeline, mesh and material, so that each is bound as few
+   // times as possible; the depth buffer takes care of visibility. Meshes and materials are
+   // grouped by address, which serves as well as any other order for grouping.
    std::ranges::sort(m_OpaqueItems, [&](const DrawItem& a, const DrawItem& b) {
       const auto key = [&](const DrawItem& item) {
-         return std::tuple(m_Materials[item.submesh->material].isDoubleSided, item.isMirrored, item.model, item.submesh->material);
+         return std::tuple(item.material->isDoubleSided, item.isMirrored, item.mesh, item.material);
       };
       return key(a) < key(b);
    });
@@ -769,13 +968,13 @@ template<typename IsVisible>
 void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible) const {
    commandList.BeginRendering({.depthTarget = &target, .clearDepth = 0.0f});
    const Pipeline* boundPipeline = nullptr;
-   std::optional<uint32_t> boundModel;
-   std::optional<uint32_t> boundMaterial;
+   const GpuMesh* boundMesh = nullptr;
+   const GpuMaterial* boundMaterial = nullptr;
    for (const DrawItem& item : m_OpaqueItems) {
       if (!isVisible(item)) {
          continue;
       }
-      const GpuMaterial& material = m_Materials[item.submesh->material];
+      const GpuMaterial& material = *item.material;
       // Through a mirroring view (a cube face) every triangle's winding is reversed, so the
       // culled side swaps, as it does for mirrored entities.
       const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored != isViewMirrored ? Culling::Front : Culling::Back);
@@ -784,18 +983,18 @@ void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarg
          commandList.BindPipeline(pipeline);
          commandList.BindDescriptorSet(s_FrameSetIndex, passSet);
          boundPipeline = &pipeline;
-         boundModel.reset();
-         boundMaterial.reset();
+         boundMesh = nullptr;
+         boundMaterial = nullptr;
       }
-      if (boundModel != item.model) {
-         commandList.BindVertexBuffer(m_Models[item.model].vertexBuffer);
-         commandList.BindIndexBuffer(m_Models[item.model].indexBuffer, IndexType::UInt32);
-         boundModel = item.model;
+      if (boundMesh != item.mesh) {
+         commandList.BindVertexBuffer(item.mesh->vertexBuffer);
+         commandList.BindIndexBuffer(item.mesh->indexBuffer, IndexType::UInt32);
+         boundMesh = item.mesh;
       }
       // Only alpha-tested materials read their material set here.
-      if (material.isAlphaTested && boundMaterial != item.submesh->material) {
+      if (material.isAlphaTested && boundMaterial != item.material) {
          commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
-         boundMaterial = item.submesh->material;
+         boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
       commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
@@ -813,6 +1012,10 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
 void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const uint32_t inFlightIndex) {
    assert(m_Environment && "SetEnvironment must be called before Render");
    assert(inFlightIndex < m_FrameSets.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+
+   // Assets that have finished loading since the last frame are uploaded first, so that
+   // they are drawn this frame.
+   UploadLoadedAssets(s_UploadTimeBudget);
 
    // What to draw, and the box around it. With nothing to draw, a unit box around the origin
    // stands in, so the shadow setup below still has something to work with.
@@ -925,27 +1128,27 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // Binding a pipeline unbinds the descriptor sets, so they are bound again whenever the
    // pipeline changes.
    const Pipeline* boundPipeline = nullptr;
-   std::optional<uint32_t> boundModel;
-   std::optional<uint32_t> boundMaterial;
+   const GpuMesh* boundMesh = nullptr;
+   const GpuMaterial* boundMaterial = nullptr;
    const auto draw = [&](const DrawItem& item) {
-      const GpuMaterial& material = m_Materials[item.submesh->material];
+      const GpuMaterial& material = *item.material;
       const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
       const Pipeline& pipeline = m_Pipelines[(material.isBlended ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
          commandList.BindDescriptorSet(s_FrameSetIndex, m_FrameSets[inFlightIndex]);
          boundPipeline = &pipeline;
-         boundModel.reset();
-         boundMaterial.reset();
+         boundMesh = nullptr;
+         boundMaterial = nullptr;
       }
-      if (boundModel != item.model) {
-         commandList.BindVertexBuffer(m_Models[item.model].vertexBuffer);
-         commandList.BindIndexBuffer(m_Models[item.model].indexBuffer, IndexType::UInt32);
-         boundModel = item.model;
+      if (boundMesh != item.mesh) {
+         commandList.BindVertexBuffer(item.mesh->vertexBuffer);
+         commandList.BindIndexBuffer(item.mesh->indexBuffer, IndexType::UInt32);
+         boundMesh = item.mesh;
       }
-      if (boundMaterial != item.submesh->material) {
+      if (boundMaterial != item.material) {
          commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
-         boundMaterial = item.submesh->material;
+         boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
       commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));
@@ -1021,30 +1224,30 @@ void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, Com
    commandList.SetScissor(region);
 
    const Pipeline* boundPipeline = nullptr;
-   std::optional<uint32_t> boundModel;
-   std::optional<uint32_t> boundMaterial;
+   const GpuMesh* boundMesh = nullptr;
+   const GpuMaterial* boundMaterial = nullptr;
    const auto draw = [&](const DrawItem& item) {
       if (!ids.empty() && !std::ranges::binary_search(ids, item.constants.entityId)) {
          return;
       }
-      const GpuMaterial& material = m_Materials[item.submesh->material];
+      const GpuMaterial& material = *item.material;
       const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
       const Pipeline& pipeline = m_EntityIdPipelines[static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
          commandList.BindDescriptorSet(s_FrameSetIndex, m_EntityIdPassSets[inFlightIndex]);
          boundPipeline = &pipeline;
-         boundModel.reset();
-         boundMaterial.reset();
+         boundMesh = nullptr;
+         boundMaterial = nullptr;
       }
-      if (boundModel != item.model) {
-         commandList.BindVertexBuffer(m_Models[item.model].vertexBuffer);
-         commandList.BindIndexBuffer(m_Models[item.model].indexBuffer, IndexType::UInt32);
-         boundModel = item.model;
+      if (boundMesh != item.mesh) {
+         commandList.BindVertexBuffer(item.mesh->vertexBuffer);
+         commandList.BindIndexBuffer(item.mesh->indexBuffer, IndexType::UInt32);
+         boundMesh = item.mesh;
       }
-      if (boundMaterial != item.submesh->material) {
+      if (boundMaterial != item.material) {
          commandList.BindDescriptorSet(s_MaterialSetIndex, material.descriptorSet);
-         boundMaterial = item.submesh->material;
+         boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
       commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex));

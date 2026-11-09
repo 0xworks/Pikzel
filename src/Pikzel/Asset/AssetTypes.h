@@ -1,0 +1,141 @@
+#pragma once
+
+#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/Image.h"
+#include "Pikzel/Asset/ModelData.h"
+
+#include <rtm/types.h>
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The runtime asset types: what the asset manager loads from compiled asset files, and
+// what the renderer and scene consume.
+//
+// They differ from the importer's ModelData (ModelData.h) in one way that matters: a
+// ModelData is one self-contained file's worth of data, whose parts refer to each other by
+// index into its arrays, while each asset here stands alone and refers to other assets by
+// AssetId. One glTF file becomes a ModelAsset (the node hierarchy), plus a MeshAsset per
+// mesh, a MaterialAsset per material and a TextureAsset per image (see ModelSplitter.h).
+// Splitting them lets assets be loaded, shared, replaced and unloaded independently: two
+// materials using the same texture share one copy of it, and a material can later be
+// edited or swapped without touching the meshes that use it.
+namespace Pikzel {
+
+enum class AssetType : uint8_t {
+   Texture,
+   Material,
+   Mesh,
+   Model,
+};
+
+std::string_view GetAssetTypeName(AssetType type);
+
+// An image, with its mip chain, in the form ImageData describes.
+using TextureAsset = ImageData;
+
+// A glTF metallic-roughness material, as MaterialData describes, but referring to its
+// textures by AssetId rather than by index into a model's images.
+struct MaterialAsset {
+   std::string name;
+
+   std::array<float, 4> baseColorFactor = {1.0f, 1.0f, 1.0f, 1.0f};
+   std::optional<AssetId> baseColorTexture;
+
+   float metallicFactor = 1.0f;
+   float roughnessFactor = 1.0f;
+   std::optional<AssetId> metallicRoughnessTexture;
+
+   std::optional<AssetId> normalTexture;
+   float normalScale = 1.0f;
+
+   std::optional<AssetId> occlusionTexture;
+   float occlusionStrength = 1.0f;
+
+   std::array<float, 3> emissiveFactor = {0.0f, 0.0f, 0.0f};
+   std::optional<AssetId> emissiveTexture;
+
+   AlphaMode alphaMode = AlphaMode::Opaque;
+   float alphaCutoff = 0.5f;
+   bool isDoubleSided = false;
+};
+
+// A run of a mesh's triangles drawn with one material. See SubmeshData.
+struct MeshSubmesh {
+   uint32_t firstIndex = 0;
+   uint32_t indexCount = 0;
+   uint32_t baseVertex = 0;
+   uint32_t vertexCount = 0;
+   // Empty means glTF's default material.
+   std::optional<AssetId> material;
+   // In the mesh's local space.
+   BoundingBox bounds;
+};
+
+// One mesh's geometry: its own vertices and indices, with submeshes as ranges of them.
+//
+// In ModelData all of a model's meshes share one vertex array and one index array, so
+// that a renderer binds them once per model. Here each mesh has its own, so that it can be
+// loaded and unloaded on its own and used by any number of models and scenes. The cost is
+// one vertex and index buffer bind per mesh rather than per model, which is small next to
+// the per-draw work, and which a renderer could recover by packing meshes into shared
+// buffers when it uploads them.
+struct MeshAsset {
+   std::string name;
+   std::vector<MeshVertex> vertices;
+   std::vector<uint32_t> indices;
+   std::vector<MeshSubmesh> submeshes;
+   BoundingBox bounds;
+};
+
+// One node of a model's hierarchy. See NodeData.
+struct ModelNode {
+   std::string name;
+   rtm::vqvf localTransform;
+   std::optional<AssetId> mesh;
+   // A light is a few numbers, so it is kept in the node rather than as an asset of its own.
+   std::optional<LightData> light;
+   std::optional<uint32_t> parent;
+   std::vector<uint32_t> children;
+};
+
+// A model's node hierarchy, referring to the meshes it places. This is what is added to a
+// scene to place a model in it (see InstantiateModel); it holds no geometry itself.
+struct ModelAsset {
+   std::string name;
+   std::vector<ModelNode> nodes;
+   // The nodes with no parent: where traversal starts.
+   std::vector<uint32_t> rootNodes;
+};
+
+// The AssetType of each asset type, for code that is written once for all of them, such as
+// AssetManager::Load<T>. Only the asset types have one, so using any other type with such
+// code fails to compile.
+template<typename T>
+struct AssetTraits;
+
+template<>
+struct AssetTraits<TextureAsset> {
+   static constexpr AssetType Type = AssetType::Texture;
+};
+
+template<>
+struct AssetTraits<MaterialAsset> {
+   static constexpr AssetType Type = AssetType::Material;
+};
+
+template<>
+struct AssetTraits<MeshAsset> {
+   static constexpr AssetType Type = AssetType::Mesh;
+};
+
+template<>
+struct AssetTraits<ModelAsset> {
+   static constexpr AssetType Type = AssetType::Model;
+};
+
+}

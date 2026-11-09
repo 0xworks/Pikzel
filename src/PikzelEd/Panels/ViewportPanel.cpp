@@ -4,6 +4,8 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/UI/LogicalPixels.h"
 #include "PikzelEd/UI/Scoped.h"
 #include "PikzelEd/UI/Theme.h"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -271,6 +274,16 @@ void ViewportPanel::OnImGui(EditorContext& context) {
       }
    }
    m_IsCameraMoving = isActive;
+
+   // A model dragged from the asset browser and dropped on the view is added to the scene as
+   // a root, where its file placed it. Placing it under the mouse, on whatever surface is
+   // there, would need the depth of the pixel under it, which picking could provide.
+   if (ImGui::BeginDragDropTarget()) {
+      if (const std::optional<AssetId> model = AcceptModelDrop(context.assetDatabase)) {
+         InstantiateModelAsset(context, *model, {});
+      }
+      ImGui::EndDragDropTarget();
+   }
 
    // Left drag orbits, middle drag pans, and the wheel zooms. Holding the right button flies:
    // the mouse looks around, WASD moves, Q and E go down and up, Shift goes faster, and the

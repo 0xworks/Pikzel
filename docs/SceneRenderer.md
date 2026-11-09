@@ -1,15 +1,16 @@
 # Scene Renderer
 
-This document describes how a `Scene` is drawn: how meshes are uploaded and named, what the renderer reads from the scene each frame, and the passes it records. [Lighting](Lighting.md) covers the shading, the lights and the shadow techniques themselves; [Renderer](Renderer.md) covers the GPU layer underneath. `ModelViewer` is the example that uses it.
+This document describes how a `Scene` is drawn: how the assets it refers to are loaded and uploaded, what the renderer reads from the scene each frame, and the passes it records. [Lighting](Lighting.md) covers the shading, the lights and the shadow techniques themselves; [Renderer](Renderer.md) covers the GPU layer underneath. `ModelViewer` is the example that uses it.
 
 ## Pieces
 
 | Type / function | Header | Responsibility |
 |---|---|---|
-| `SceneRenderer` | `Renderer/SceneRenderer.h` | Uploads models, and draws a scene each frame. |
+| `SceneRenderer` | `Renderer/SceneRenderer.h` | Loads and uploads the assets a scene uses, and draws the scene each frame. |
 | `SceneView` | `Renderer/SceneRenderer.h` | The camera and exposure for one `Render` call. |
-| `MeshHandle`, `MeshInstance` | `Scene/Components/MeshInstance.h` | Names an uploaded mesh; places it in the scene. |
-| `RenderModel`, `GpuMaterial`, `GpuMesh`, `UploadModel`, `CreateMaterials` | `Renderer/RenderModel.h` | **Internal.** The GPU side of an imported model. |
+| `MeshInstance` | `Scene/Components/MeshInstance.h` | Places a mesh asset, by id, in the scene. |
+| `AssetManager` | `Asset/AssetManager.h` | Loads the compiled assets the renderer asks for (see [AssetSystem.md](AssetSystem.md)). |
+| `GpuMesh`, `GpuMaterial`, `UploadMesh`, `UploadTexture`, `CreateMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A `Light` component and world transform, converted to what the shader reads. |
 | `ComputeExposure` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
 | `Environment` | `Renderer/Environment.h` | The light around the scene, prepared for image-based lighting. |
@@ -18,23 +19,25 @@ This document describes how a `Scene` is drawn: how meshes are uploaded and name
 ## Data flow
 
 ```
-ModelData ──AddModel──► SceneRenderer: models, materials, meshes   (GPU, owned by the renderer)
-    │                        ▲ MeshHandle indexes the mesh table
-    └──InstantiateModel──► Scene: entities with Transform, MeshInstance{MeshHandle}, Light
-                               │
+ModelAsset ──InstantiateModel──► Scene: entities with Transform, MeshInstance{AssetId}, Light
+                                    │
            each frame:  UpdateWorldTransforms, then Render(scene, view, frame)
-                               │ reads only: Each<const MeshInstance, const WorldTransform>
-                               │             Each<const Light, const WorldTransform>
-                               ▼
+                                    │ reads only: Each<const MeshInstance, const WorldTransform>
+                                    │             Each<const Light, const WorldTransform>
+                                    ▼
+      mesh ids not seen before ──► AssetManager::Load ──► loader threads ──► uploaded in later frames
+                                    │                                       (GPU, owned by the renderer)
+                                    ▼
                          draw list, lights, shadow passes ──► Frame's command list
 ```
 
 A program using it:
 
 ```cpp
-Pikzel::SceneRenderer renderer(device, swapChain);
-const std::vector<Pikzel::MeshHandle> meshes = renderer.AddModel(model);
-Pikzel::InstantiateModel(scene, model, modelPath, meshes);
+Pikzel::AssetManager assets({.directory = "MyGame/Library/Assets"});
+Pikzel::SceneRenderer renderer(device, assets, swapChain);
+Pikzel::InstantiateModel(scene, assets.Load<Pikzel::ModelAsset>(modelId).Wait());
+renderer.LoadAssets(scene); // optional: wait for everything, rather than streaming it in
 renderer.SetEnvironment(Pikzel::Environment(device, panorama));
 
 // Each frame:
@@ -42,29 +45,37 @@ scene.UpdateWorldTransforms();
 renderer.Render(scene, {.viewMatrix = view, .position = eye, .forward = forward, .ev100 = ev100}, *frame);
 ```
 
-## Mesh handles
+## Assets on demand
 
-The scene must not depend on the renderer: it has to work headlessly, in tools and on servers with no GPU. So a `MeshInstance` cannot hold a pointer to a GPU buffer. It holds a `MeshHandle`, a 32-bit index that the scene stores and copies without knowing what it means. Only the renderer looks inside.
+The scene must not depend on the renderer: it has to work headlessly, in tools and on servers with no GPU. So a `MeshInstance` holds no GPU data, only the id of a mesh asset (see [AssetSystem.md](AssetSystem.md)). The renderer turns ids into GPU resources itself, as it meets them.
 
-A `MeshInstance` also holds a `MeshSource`, the model file and mesh index it came from, which is what saved scenes record (see [SceneSerialization.md](SceneSerialization.md#meshes-before-the-resource-manager)). A scene that has just been loaded has sources but null handles, until its owner uploads the models and fills them in. The renderer skips instances whose handle is null.
+It keeps three caches, keyed by asset id: meshes (a vertex and an index buffer, and the submeshes as ranges of them), materials (a constant buffer and a descriptor set) and textures. Each entry holds an `AssetHandle` while the asset is loading, then the GPU resource once it has been uploaded, at which point the handle is dropped and the CPU copy is freed. An asset that fails to load is remembered as failed, so it is reported once rather than requested every frame.
 
-The handle is an index into the renderer's mesh table, with no version. Meshes are never unloaded yet, so an index cannot outlive its mesh. When the resource manager arrives and meshes can be unloaded, the handle will gain a version, as `Entity` has, so that a stale handle is caught rather than silently drawing whatever mesh reused the slot. Adding the version now would be code with nothing to test it.
+Loading proceeds in stages, each started by the one before:
 
-### Why the renderer owns the meshes
+1. Gathering draws meets a `MeshInstance` whose mesh is not in the cache, and asks the asset manager for it. Loading happens on the manager's threads; the frame goes on without it.
+2. At the start of each `Render`, the renderer uploads what has finished loading (`UploadLoadedAssets`). An uploaded mesh asks for its materials.
+3. A loaded material asks for its textures, and is created once they have all been uploaded, since its descriptor set binds them. A texture that failed to load is replaced by white, as a missing one is.
 
-A separate mesh store, independent of the renderer, sounds cleaner. But a material's descriptor set is created for a particular pipeline layout (`DescriptorSet(device, pipeline, setIndex)`), and the pipelines belong to the renderer. A separate store would need the renderer's pipeline handed to it, which ties the two together anyway, so the renderer owns its meshes and materials directly. The upload code still lives in its own file (`RenderModel.cpp`) so that `SceneRenderer.cpp` is about drawing.
+Uploads happen on the main thread, because they record GPU commands, and stop once they have taken 4 ms, so a large scene streams in over several frames rather than stalling one. An upload waits for the GPU to finish copying (`GraphicsDevice::RunCommands`), so a single large texture can still exceed the budget; copying through a staging ring on a transfer queue, without waiting, is the full solution when streaming large worlds needs it.
 
-`AddModel` keeps three tables:
+A mesh is only drawn once its buffers and all its materials are ready. Drawing it sooner with a stand-in material would make models flash in the wrong colours as they load. Submeshes with no material use the renderer's default material (glTF's: white, opaque, single-sided).
 
-- **Models**: each model's vertex buffer, index buffer and textures. One buffer pair per model means geometry is bound once per model, not once per submesh.
-- **Materials**: shared by all models. A model's materials are appended, followed by its own copy of glTF's default material, and its submeshes' material indices are offset to match.
-- **Meshes**: what handles index. Each records its model and its submeshes as ranges of that model's buffers.
+`LoadAssets(scene)` does the same work, but waits: it requests every mesh the scene uses, then waits for each stage to load and uploads it, until nothing is left. Programs that want the scene complete before showing it call it once; the editor calls it when it opens a scene, so that it can frame the scene by its meshes' bounds.
+
+`InvalidateAssets(ids)` forgets the given assets after a recompile (see [AssetSystem.md](AssetSystem.md#reloading)), along with any material whose descriptor set used a forgotten texture. They are loaded again the next time something draws them. `ReleaseAssets()` forgets everything, for when the scene is replaced. Both wait for the GPU to go idle first, since frames in flight may still be using the resources. Nothing else is unloaded yet: a mesh that leaves the scene stays uploaded until one of these is called.
+
+### Why the renderer owns the GPU resources
+
+A separate GPU asset store, independent of the renderer, sounds cleaner. But a material's descriptor set is created for a particular pipeline layout (`DescriptorSet(device, pipeline, setIndex)`), and the pipelines belong to the renderer. A separate store would need the renderer's pipeline handed to it, which ties the two together anyway, so the renderer owns its meshes, materials and textures directly. The upload code still lives in its own file (`GpuAssets.cpp`) so that `SceneRenderer.cpp` is about drawing.
+
+Each mesh asset has its own vertex and index buffer, rather than all of a model's meshes sharing one, so that meshes load and reload independently (see [AssetSystem.md](AssetSystem.md#why-split-a-model)). Opaque draws are sorted by mesh, so each buffer pair is still bound about once per pipeline per frame.
 
 ## Each frame
 
 `Render` reads the scene and keeps nothing from it between frames. Whatever moved, appeared or disappeared since the last frame is simply drawn as it is now, so there is no retained copy of the scene to keep in step, and no change notifications to subscribe to.
 
-1. **Gather draws.** Every entity with a `MeshInstance` and `WorldTransform` contributes one draw per submesh, with its model matrix and normal matrix (the inverse transpose of the 3x3 part). Transforms with a zero determinant (hidden) are skipped, and negative ones (mirrored) swap the culled face. Each draw's world-space bounding sphere is computed for sorting and culling, and the box around all of them becomes the scene's bounds for the frame. Draws are split into opaque and blended; opaque ones are sorted by pipeline, model and material so each is bound as few times as possible, and blended ones back to front.
+1. **Gather draws.** Every entity with a `MeshInstance` and `WorldTransform` contributes one draw per submesh, with its model matrix and normal matrix (the inverse transpose of the 3x3 part). Transforms with a zero determinant (hidden) are skipped, and negative ones (mirrored) swap the culled face. Each draw's world-space bounding sphere is computed for sorting and culling, and the box around all of them becomes the scene's bounds for the frame. Meshes still loading are skipped, and requested. Draws are split into opaque and blended; opaque ones are sorted by pipeline, mesh and material so each is bound as few times as possible, and blended ones back to front.
 2. **Gather lights.** Every entity with a `Light` and `WorldTransform` becomes a `GpuLight`, up to 16 (the fixed array in the frame constants).
 3. **Choose shadow casters.** The brightest directional light gets cascaded shadows; the brightest four spot and four point lights get shadow maps.
 4. **Shadow passes**, then the **main pass**: opaque surfaces, the skybox, blended surfaces.
@@ -101,7 +112,7 @@ The camera is a `SceneView` passed to `Render`, not an entity in the scene. A ca
 
 `SetEnvironment` replaces the light surrounding the scene. It must be called before the first `Render`, and may be called again later. It waits for the GPU to go idle before rebinding the environment textures, since frames in flight may still be reading the old ones; that makes it a load-time operation, not something to do every frame.
 
-ModelViewer sets the environment after instantiating the model, because the default sky's brightness is chosen from the scene's lights and bounds, which need the meshes uploaded first. That ordering is why the environment is not a constructor argument.
+ModelViewer sets the environment after instantiating the model and loading its assets, because the default sky's brightness is chosen from the scene's lights and bounds, which need the meshes uploaded first. That ordering is why the environment is not a constructor argument.
 
 ## Not yet
 
@@ -109,4 +120,5 @@ ModelViewer sets the environment after instantiating the model, because the defa
 - **More lights.** The fixed array of 16 lights and the per-pixel loop over all of them suit small scenes. Many lights need a structured buffer and tiled or clustered culling.
 - **Instancing and GPU-driven rendering.** Each submesh is one draw call. Instanced draws for repeated meshes, and later GPU culling and indirect draws, come when draw counts call for them.
 - **Shadow caching** for static lights and geometry, as described above.
-- **Resource lifetime.** Nothing is unloaded. The resource manager will add reference counting or explicit unloading, versioned handles, and asynchronous upload.
+- **Unloading unused assets.** GPU copies stay until `ReleaseAssets` or `InvalidateAssets`. Evicting what no scene has drawn for a while comes with large, streamed worlds.
+- **Asynchronous upload** through a staging ring and the transfer queue, as described above.

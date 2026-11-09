@@ -1,6 +1,6 @@
 # Asset Import
 
-This document describes how source models get into the engine: the glTF importer, the model representation it produces, and how images are prepared for the GPU. `ModelViewer` is the example that uses all of it, through the [scene renderer](SceneRenderer.md).
+This document describes how source models get into the engine: the glTF importer, the model representation it produces, and how images are prepared for the GPU. [AssetSystem.md](AssetSystem.md) describes what happens next: compiling the result into assets, and loading them. `ModelViewer` is the example that uses all of it, through the [scene renderer](SceneRenderer.md).
 
 ## Pieces
 
@@ -18,11 +18,11 @@ A model passes through three forms:
 
 1. **The source file** (glTF). Whatever the authoring tool wrote: JSON or binary, external or embedded buffers, many possible component types, PNG or JPEG images, node transforms as matrices or as components.
 2. **`ModelData`.** The engine's own description of a model, defined by the engine rather than by any file format. Every mesh is an indexed triangle list with one fixed vertex layout, every image is RGBA8 with a full mip chain, and every node transform is rotation, translation and scale.
-3. **GPU resources.** Buffers, textures and descriptor sets, created from `ModelData` by whoever draws it.
+3. **Compiled assets.** `ModelData` split into a model, meshes, materials and textures, each saved in a binary file that loads without parsing (see [AssetSystem.md](AssetSystem.md)). The renderer creates GPU resources from these.
 
-The importer turns (1) into (2) and needs no GPU, so it runs in tests and could run in a command-line tool. The renderer never sees glTF, and fastgltf and stb_image are linked to the engine `PRIVATE`, so no engine header exposes them.
+The importer turns (1) into (2) and needs no GPU, so it runs in tests and in the command-line asset compiler. The renderer never sees glTF, and fastgltf and stb_image are linked to the engine `PRIVATE`, so no engine header exposes them.
 
-For now, programs import source files directly when they start, which is simple and fine for examples. A full asset pipeline will move this work into an offline **asset compiler**: it will import once, do the expensive processing (decoding, mip generation, texture compression, mesh optimisation), and save the result in a form that loads without parsing. `ModelData` is shaped so that it can become that saved form, or the input to it, without the importer or the renderer having to change.
+The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, and later texture compression and mesh optimisation), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF file without a project, still imports directly when it starts.
 
 ## The glTF importer
 
@@ -97,9 +97,9 @@ A known limitation remains for alpha-tested (`MASK`) materials: averaging alpha 
 
 ## Drawing a model: ModelViewer
 
-`examples/ModelViewer` imports a model given on the command line and draws it with a camera that orbits it (left drag), pans (right or middle drag) and zooms (mouse wheel). The model is uploaded with `SceneRenderer::AddModel` and instantiated into a `Scene`, which the scene renderer draws. This is what the renderer does with `ModelData`:
+`examples/ModelViewer` imports a model given on the command line and draws it with a camera that orbits it (left drag), pans (right or middle drag) and zooms (mouse wheel). It needs no project: it splits the imported model into assets with `SplitModel` and adds them to an `AssetManager` in memory (`AssetManager::Add`), instantiates the model into a `Scene`, and has the scene renderer load what the scene uses (see [SceneRenderer.md](SceneRenderer.md#assets-on-demand)). This is what the renderer does with the model's assets:
 
-- One vertex buffer and one 32-bit index buffer hold all of a model's geometry.
+- Each mesh gets one vertex buffer and one 32-bit index buffer, holding all of its submeshes.
 - Each image becomes a texture with its mip chain, in the format its color space calls for. Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
 - Each material becomes a small device-local constant buffer (its factors and alpha cutoff) and a descriptor set with its base color, metallic-roughness, occlusion and emissive textures, created once. A default material stands in for submeshes that have none.
 - The node hierarchy becomes entities (see [Scene](Scene.md#instantiating-models)), and each frame the renderer gathers a list of draws from them, each with its world matrix and normal matrix.
@@ -132,4 +132,4 @@ The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Ass
 `tests/Asset/` covers what can be checked without a GPU:
 
 - `ImageTests.cpp`: mip counts and dimensions, linear-space averaging of sRGB images, fractional weighting for odd sizes, alpha-weighted color, and rejection of undecodable data.
-- `GltfImporterTests.cpp`: a small glTF file written by the test (with a separate `.bin` buffer) checks indexed and strip primitives, generated flat normals, materials, the node hierarchy and world transforms, and that quaternion and matrix rotations both turn the way glTF specifies; plus files that must fail (missing file, required unknown extension, out-of-range index).
+- `GltfImporterTests.cpp`: listing a `.gltf`'s external files (`ListGltfDependencies`); a small glTF file written by the test (with a separate `.bin` buffer) checks indexed and strip primitives, generated flat normals, materials, the node hierarchy and world transforms, and that quaternion and matrix rotations both turn the way glTF specifies; plus files that must fail (missing file, required unknown extension, out-of-range index).

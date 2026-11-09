@@ -30,7 +30,7 @@ On top of these sits the [scene renderer](SceneRenderer.md), which draws a `Scen
 | Type | Header | Responsibility |
 |---|---|---|
 | `SceneRenderer`, `SceneView` | `Renderer/SceneRenderer.h` | Owns uploaded meshes and materials, and draws a scene's meshes and lights each frame from a camera. |
-| `RenderModel`, `GpuMaterial`, `GpuMesh` | `Renderer/RenderModel.h` | **Internal.** The GPU side of an imported model. |
+| `GpuMesh`, `GpuMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A light as the shader reads it. |
 | `ComputeExposure`, `ComputeMeteredEv100` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
 | `Environment` | `Renderer/Environment.h` | Prepares an environment for image-based lighting. |
