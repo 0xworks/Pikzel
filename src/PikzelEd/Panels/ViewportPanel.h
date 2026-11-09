@@ -10,6 +10,7 @@
 #include "PikzelEd/SelectionOutline.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelEd/UndoHistory.h"
+#include "PikzelEd/ViewportGrid.h"
 
 #include <cstdint>
 #include <optional>
@@ -33,8 +34,9 @@ struct SceneView;
 //  1. OnImGui, while the UI is built: works out the panel's size (recreating the textures if
 //     it changed), places the image, draws the transform gizmo over the selected entity, and
 //     handles camera input;
-//  2. Render, in the frame: renders the scene into the texture, outlines the selection (see
-//     SelectionOutline), and leaves the texture ready for ImGui to sample.
+//  2. Render, in the frame: renders the scene into the texture, draws the ground grid (see
+//     ViewportGrid), outlines the selection (see SelectionOutline), and leaves the texture
+//     ready for ImGui to sample.
 //
 // The image texture moves between two states (see TextureState). The scene renderer draws
 // into it as a ColorAttachment, then it is transitioned to ShaderResource for ImGui to sample
@@ -99,6 +101,7 @@ private:
    // The entity id under each pixel, rendered only when picking.
    Texture m_EntityIdTexture;
    ImGuiImage m_Image;
+   ViewportGrid m_Grid;
    SelectionOutline m_SelectionOutline;
    // The textures have just been created, and hold nothing: their first transition comes
    // from the Undefined state.
@@ -141,6 +144,7 @@ private:
    float m_NearDistance = 0.01f;
    float m_Ev100 = 15.0f;
    bool m_IsCascadeViewEnabled = false;
+   bool m_IsGridVisible = true;
 };
 
 }

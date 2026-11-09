@@ -55,6 +55,9 @@ inline constexpr ImVec4 AccentActive = FromRgb(0x2D6EC3);
 // against most scenes and differs from the accent used for selection in lists.
 inline constexpr ImVec4 SelectionOutline = FromRgb(0xFF9A1F);
 
+// The lines of the viewport's ground grid, drawn with some transparency (see ViewportGrid).
+inline constexpr ImVec4 GridLine = FromRgb(0x9A9CA3);
+
 // The usual axis colors: X red, Y green, Z blue. Used wherever a value is broken down by axis.
 // Like the accent, each has a brighter hovered and a darker active (pressed) variant.
 inline constexpr ImVec4 AxisX = FromRgb(0xC8413C);
