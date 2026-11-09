@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Scene.h"
@@ -165,6 +166,24 @@ TEST_CASE("Saving and loading a scene preserves its entities and components", "[
    const rtm::matrix3x4f& bodyWorld = loaded.Get<pk::WorldTransform>(children[0]).Matrix;
    CheckVectorsEqual(bodyWorld.w_axis, 0.0f, 2.5f, -1.0f);
    CheckVectorsEqual(bodyWorld.x_axis, 0.0f, 0.0f, -2.0f);
+}
+
+
+TEST_CASE("Environments are saved with their panorama and sky", "[Scene][Serialization]") {
+   pk::Scene original;
+   const pk::Environment environment{.Panorama = s_RobotMesh, .SkyColor = {0.1f, 0.2f, 0.3f}, .GroundColor = {0.4f, 0.5f, 0.6f}, .Intensity = 1234.0f, .IsBackgroundVisible = false};
+   original.Add<pk::Environment>(original.CreateEntity("Sky"), environment);
+   original.Add<pk::Environment>(original.CreateEntity("Default"));
+
+   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
+   const pk::Environment& sky = loaded.Get<pk::Environment>(FindByName(loaded, "Sky"));
+   CHECK(sky.Panorama == environment.Panorama);
+   CHECK(sky.SkyColor == environment.SkyColor);
+   CHECK(sky.GroundColor == environment.GroundColor);
+   CHECK(sky.Intensity == environment.Intensity);
+   CHECK_FALSE(sky.IsBackgroundVisible);
+   // No panorama is saved as none, not as a null id that fails to load.
+   CHECK(loaded.Get<pk::Environment>(FindByName(loaded, "Default")).Panorama.IsNull());
 }
 
 

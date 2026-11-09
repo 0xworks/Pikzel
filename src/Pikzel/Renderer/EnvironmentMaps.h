@@ -30,16 +30,20 @@ struct HdrImageData;
 //    and bias to F0, by N.V and roughness. It does not depend on the environment at all,
 //    but is computed alongside the rest.
 //
-// See docs/Lighting.md for the maths. Values are luminance, in candela per square metre.
-class Environment {
+// See docs/Lighting.md for the maths.
+//
+// The maps hold relative values. The renderer scales them to luminance as it shades, by the
+// Environment component's intensity, and rotates them to the component's entity as it looks
+// them up (see SceneRenderer). Both are cheap there, while baking the maps is not, so
+// brightening or turning an environment never needs the maps made again.
+class EnvironmentMaps {
 public:
-   // An environment from an HDR panorama (equirectangular projection), whose texel values
-   // are taken as luminance.
-   Environment(GraphicsDevice& device, const HdrImageData& image);
+   // An environment from an HDR panorama (equirectangular projection).
+   EnvironmentMaps(GraphicsDevice& device, const HdrImageData& image);
 
    // A simple environment of a sky above the horizon and ground below it, for when there is
-   // no panorama. Luminances are linear RGB, in candela per square metre.
-   Environment(GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
+   // no panorama. The colors are linear RGB.
+   EnvironmentMaps(GraphicsDevice& device, const std::array<float, 3>& skyColor, const std::array<float, 3>& groundColor);
 
    const Texture& GetEnvironmentCube() const;
    const Texture& GetSpecularCube() const;
@@ -48,7 +52,7 @@ public:
 
 private:
    // Builds everything from the environment cube's level 0, which the constructors fill.
-   Environment(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
+   EnvironmentMaps(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance);
 
    Texture m_EnvironmentCube;
    Texture m_SpecularCube;

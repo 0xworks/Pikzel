@@ -80,6 +80,11 @@ struct FrameConstants {
    uint isCascadeViewEnabled;
    // The near plane distance the point light shadow cubes were rendered with.
    float pointShadowNear;
+   // Turns a world direction into the environment's own, for looking it up (see
+   // EnvironmentMaps in Pbr.slang).
+   float3x4 worldToEnvironment;
+   // Scales the environment maps' values to luminance.
+   float environmentIntensity;
    Light lights[MAX_LIGHTS];
 };
 
@@ -440,6 +445,8 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    environment.specularMipCount = g_Frame.specularMipCount;
    environment.brdfLookupTable = g_BrdfLookupTable;
    environment.linearSampler = g_EnvironmentSampler;
+   environment.worldToEnvironment = g_Frame.worldToEnvironment;
+   environment.intensity = g_Frame.environmentIntensity;
 
    const CascadeChoice cascade = SelectCascade(input.worldPosition);
    float3 radiance = ShadeEnvironment(surface, v, environment, occlusion);

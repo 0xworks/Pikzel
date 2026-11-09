@@ -186,7 +186,7 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Model, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::Environment, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -371,6 +371,30 @@ void ReadData(BinaryReader& reader, ModelAsset& model) {
 }
 
 
+// The panorama's texels are 32-bit floats, written as they are: an HDR image is linear light
+// without an upper limit, which 8-bit formats cannot hold. Half floats (or BC6H, through KTX)
+// would halve the file, and are where this should go once files get large; for now the
+// importer keeps panoramas small instead (see AssetDatabase.cpp).
+void WriteData(BinaryWriter& writer, const EnvironmentAsset& environment) {
+   writer.WriteString(environment.name);
+   writer.Write(environment.panorama.width);
+   writer.Write(environment.panorama.height);
+   writer.WriteVector(environment.panorama.texels);
+}
+
+
+void ReadData(BinaryReader& reader, EnvironmentAsset& environment) {
+   environment.name = reader.ReadString();
+   HdrImageData& panorama = environment.panorama;
+   panorama.width = reader.Read<uint32_t>();
+   panorama.height = reader.Read<uint32_t>();
+   panorama.texels = reader.ReadVector<float>();
+   if (panorama.width == 0 || panorama.height == 0 || panorama.texels.size() != std::size_t{panorama.width} * panorama.height * 4) {
+      throw std::runtime_error(std::format("Corrupt data: {} texel values for a {}x{} panorama", panorama.texels.size(), panorama.width, panorama.height));
+   }
+}
+
+
 template<typename T>
 std::vector<std::byte> Serialize(const AssetId id, const T& asset) {
    BinaryWriter writer;
@@ -413,6 +437,11 @@ std::vector<std::byte> SerializeAsset(const AssetId id, const ModelAsset& asset)
 }
 
 
+std::vector<std::byte> SerializeAsset(const AssetId id, const EnvironmentAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
    BinaryReader reader(data);
@@ -450,15 +479,18 @@ template TextureAsset DeserializeAsset<TextureAsset>(std::span<const std::byte>,
 template MaterialAsset DeserializeAsset<MaterialAsset>(std::span<const std::byte>, AssetId);
 template MeshAsset DeserializeAsset<MeshAsset>(std::span<const std::byte>, AssetId);
 template ModelAsset DeserializeAsset<ModelAsset>(std::span<const std::byte>, AssetId);
+template EnvironmentAsset DeserializeAsset<EnvironmentAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
 template void WriteAssetFile<MeshAsset>(const std::filesystem::path&, AssetId, const MeshAsset&);
 template void WriteAssetFile<ModelAsset>(const std::filesystem::path&, AssetId, const ModelAsset&);
+template void WriteAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId, const EnvironmentAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
 template MeshAsset ReadAssetFile<MeshAsset>(const std::filesystem::path&, AssetId);
 template ModelAsset ReadAssetFile<ModelAsset>(const std::filesystem::path&, AssetId);
+template EnvironmentAsset ReadAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId);
 
 }

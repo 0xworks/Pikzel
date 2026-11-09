@@ -33,7 +33,7 @@ On top of these sits the [scene renderer](SceneRenderer.md), which draws a `Scen
 | `GpuMesh`, `GpuMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A light as the shader reads it. |
 | `ComputeExposure`, `ComputeMeteredEv100` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
-| `Environment` | `Renderer/Environment.h` | Prepares an environment for image-based lighting. |
+| `EnvironmentMaps` | `Renderer/EnvironmentMaps.h` | Prepares an environment for image-based lighting. |
 
 Dependencies point one way: the renderer knows about `Window` (to build a swap chain), but `Window` knows nothing about the renderer or NRI. It exposes a `NativeWindowHandle` (a variant of Win32, X11 and Wayland handles), and `SwapChain` converts that into NRI's window description.
 

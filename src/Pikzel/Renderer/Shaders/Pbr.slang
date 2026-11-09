@@ -239,6 +239,12 @@ struct EnvironmentMaps {
    uint specularMipCount;
    // The split-sum scale (red) and bias (green) to F0, by N.V (across) and roughness (down).
    Texture2D brdfLookupTable;
+   // The cubes are made in the environment's own space, and its entity turns it in the
+   // world, so directions are turned back into that space before looking them up. A
+   // rotation, so it is the transpose of the entity's.
+   float3x4 worldToEnvironment;
+   // The cubes hold relative values: this makes them luminance.
+   float intensity;
    SamplerState linearSampler;
 };
 
@@ -247,13 +253,14 @@ float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float o
    const float nDotV = max(dot(n, v), 1e-4);
 
    // Diffuse: the irradiance arriving around the normal, times albedo.
-   const float3 diffuse = GetDiffuseColor(surface) * maps.irradiance.SampleLevel(maps.linearSampler, n, 0.0).rgb;
+   const float3 environmentN = mul(n, maps.worldToEnvironment).xyz;
+   const float3 diffuse = GetDiffuseColor(surface) * maps.irradiance.SampleLevel(maps.linearSampler, environmentN, 0.0).rgb;
 
    // Specular, by the split-sum approximation: the environment seen in the mirror direction
    // through a lobe of this roughness, times the BRDF's integral for this F0, N.V and
    // roughness. Roughness picks the prefiltered level; levels in between are interpolated,
    // since the sampler filters between mip levels too.
-   const float3 r = reflect(-v, n);
+   const float3 r = mul(reflect(-v, n), maps.worldToEnvironment).xyz;
    const float level = surface.roughness * float(maps.specularMipCount - 1);
    const float3 prefiltered = maps.specular.SampleLevel(maps.linearSampler, r, level).rgb;
    const float2 scaleBias = maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(nDotV, surface.roughness), 0.0).rg;
@@ -261,7 +268,7 @@ float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float o
 
    // Ambient occlusion only darkens environment light: it says how much of the environment
    // a point can see, and says nothing about a punctual light, which shadows will handle.
-   return (diffuse + specular) * occlusion;
+   return (diffuse + specular) * (occlusion * maps.intensity);
 }
 
 // ------------------------------------------------------------------------------------

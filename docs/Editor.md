@@ -3,7 +3,7 @@
 PikzelEd is the engine's editor. This document describes how it is put together: how Dear ImGui is hosted and drawn, how a consistent look and feel is kept across panels, how the 3D viewport fits into a 2D layout, and how it works with a project's assets.
 
 ```
-PikzelEd [<project directory> [scene.pkscene]] [--environment <panorama.hdr>] [--d3d12]
+PikzelEd [<project directory> [scene.pkscene]] [--d3d12]
 ```
 
 Without a project, the editor starts with the project launcher (see [Choosing a project](#choosing-a-project)).
@@ -266,15 +266,17 @@ After any compile, the assets that changed are reloaded: the asset manager forge
 
 Compiling happens on the main thread, so the editor pauses while a large source compiles. Compiling in the background, with the old assets in use until the new ones are ready, is a later improvement.
 
-**The asset browser** (`AssetBrowserPanel`) shows the `Assets` folder as a tree. Each source opens to list the assets it produced: its model, meshes, materials and textures. A source not yet compiled, or that failed to compile, says so, and hovering a failed one shows why. `.meta` files whose source has gone are listed as orphaned.
+**The asset browser** (`AssetBrowserPanel`) shows the `Assets` folder as a tree. Each source opens to list the assets it produced: a model's meshes, materials and textures, or a panorama's environment. A source not yet compiled, or that failed to compile, says so, and hovering a failed one shows why. `.meta` files whose source has gone are listed as orphaned.
 
-Selecting a source shows its import settings (scale, and whether to import its lights), edited on a copy. Apply writes them to the source's `.meta` file and compiles the source again; Revert discards the edits. Reimport, on the source's context menu or beside the settings, compiles a source whether or not it changed.
+Selecting a source shows its import settings, if it has any (a model's scale, and whether to import its lights), edited on a copy. Apply writes them to the source's `.meta` file and compiles the source again; Revert discards the edits. Reimport, on the source's context menu or beside the settings, compiles a source whether or not it changed.
 
 The panel changes the database, but what has to follow a compile, reloading the changed assets, involves the renderer, which the panel knows nothing about. The editor gives the panel a callback for that, so the panel needs only the database.
 
 **Adding models.** A model, or the source that produced it, can be dragged from the asset browser onto the viewport, which adds it as a root, or onto the hierarchy: onto an entity to add it as that entity's last child, or onto empty space for a root. The drag carries the model's asset id. Adding it loads the model asset (waiting for it, since a model is only a small node hierarchy), creates its entities with `InstantiateModel`, selects the new root, and records one undo step holding a snapshot of every entity created, so redoing it needs neither the model nor its file. The meshes stream in over the next few frames.
 
 **The properties panel** shows a `MeshInstance`'s mesh, and any other asset field, by the asset's name, with its type and id in a tooltip, or as missing if the project has no such asset. It cannot be changed there yet.
+
+**Environments.** A new scene has an entity with an `Environment` component, beside the sun. Its section in the properties panel is hand-written: the panorama is chosen from a list of the project's environment assets, or dragged onto that list from the asset browser (`AcceptAssetDrop` takes only assets of the type asked for), and the sky colors are shown only when there is no panorama, since only then do they matter. Rotating the entity turns the sky. A scene with more than one environment says so in the section, since only one is used.
 
 ## Scene files
 
@@ -294,7 +296,7 @@ Failures to open or save are reported in the console, and leave the current scen
 
 A saved scene refers to its meshes by asset id. After opening one, the editor releases the previous scene's assets and loads everything the new one uses, waiting for it so that the viewport can frame the scene. An asset the project does not have is reported once, and its instances draw nothing; the rest of the scene still opens.
 
-The environment (sky or panorama) and the viewport's exposure belong to the renderer and the editor, not the scene, so they are not saved.
+The environment is saved with the scene, as a component (see [SceneRenderer.md](SceneRenderer.md#environment)). The viewport's exposure belongs to the editor, not the scene, so it is not saved.
 
 ## Not yet
 

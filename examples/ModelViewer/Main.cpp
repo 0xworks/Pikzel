@@ -25,8 +25,9 @@
 //    shadows for the sun and shadow maps for spot and point lights);
 //  - the example decides what the renderer should not: where the camera is, how to expose
 //    the image, what the environment looks like, and whether to add a sun to a model that
-//    has no lights of its own. The environment is an HDR panorama given with
-//    --environment, or else a simple sky.
+//    has no lights of its own. The environment is an entity with an Environment component,
+//    whose panorama, given with --environment, is added to the asset manager like the
+//    model's assets, or else a simple sky.
 //
 // --show-cascades tints each shadow cascade a different colour. See docs/SceneRenderer.md
 // and docs/Lighting.md.
@@ -47,11 +48,11 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Camera.h"
-#include "Pikzel/Renderer/Environment.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
@@ -62,7 +63,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -89,10 +89,9 @@ constexpr float s_VerticalFov = s_Pi / 3.0f;
 // Reference values for the default lighting, used when there is no HDR panorama. Direct
 // midday sunlight is around 100,000 lux. A clear sky's luminance is roughly 6% of the sun's
 // illuminance (in candela per square metre against lux), and light bounced up from the
-// ground a few percent.
+// ground a few percent (the ground's share is in the Environment's default GroundColor).
 constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
-constexpr float s_GroundFraction = 0.02f;
 
 
 constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--show-cascades] [--d3d12]";
@@ -357,19 +356,22 @@ void Run(const Options& options) {
    const float ev100 = options.ev100.value_or(pk::ComputeMeteredEv100(referenceIlluminance));
    PKZL_LOG_INFO("{} light(s), exposure EV100 {:.1f}{}", CountLights(scene), ev100, options.ev100 ? "" : " (pass --ev100 to change it)");
 
-   const auto environmentStart = std::chrono::steady_clock::now();
+   // The environment is part of the scene, like the lights. A panorama's texels were taken as
+   // luminance when estimating its illuminance, so its intensity is 1.
+   const pk::Entity environmentEntity = scene.CreateEntity("Environment");
+   pk::Environment& environment = scene.Add<pk::Environment>(environmentEntity);
    if (panorama) {
-      renderer.SetEnvironment(pk::Environment(device, *panorama));
+      environment.Panorama = pk::GenerateAssetId();
+      environment.Intensity = 1.0f;
+      assets.Add(environment.Panorama, pk::EnvironmentAsset{.name = options.environmentPath.stem().string(), .panorama = std::move(*panorama)});
       panorama.reset();
    } else {
       // The sky stands in for light from everywhere other than the lights: blue sky, and
       // light bounced off the ground. It is tied to the brightest light, so a scene lit only
       // by small lights of its own does not drown in a sun-strength sky.
-      const float sky = referenceIlluminance * s_SkyFraction;
-      const float ground = referenceIlluminance * s_GroundFraction;
-      renderer.SetEnvironment(pk::Environment(device, {sky * 0.7f, sky * 0.85f, sky}, {ground, ground * 0.9f, ground * 0.8f}));
+      environment.Intensity = referenceIlluminance * s_SkyFraction;
    }
-   PKZL_LOG_INFO("Prepared the environment for image-based lighting in {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - environmentStart).count());
+   scene.UpdateWorldTransforms();
 
    PKZL_LOG_INFO("{} entities. Left drag to orbit, right or middle drag to pan, scroll to zoom.", scene.GetEntityCount());
 

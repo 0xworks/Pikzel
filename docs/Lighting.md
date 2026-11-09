@@ -21,7 +21,8 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Splits the camera's view into cascades and fits a directional light's shadow map to each. |
 | `CreateOrthographicMatrix` | `Renderer/Camera.h` | The reversed-Z orthographic projection a directional light's shadow map is rendered with. |
 | `HdrImageData`, `DecodeHdrImage` | `Asset/Image.h` | Decodes Radiance HDR panoramas. |
-| `Environment`, `Ibl.slang` | `Renderer/`, `Renderer/Shaders/` | Prepares an environment for image-based lighting with compute shaders. |
+| `Environment` | `Scene/Components/Environment.h` | The scene's environment: which panorama, or a simple sky, and how bright. |
+| `EnvironmentMaps`, `Ibl.slang` | `Renderer/`, `Renderer/Shaders/` | Prepares an environment for image-based lighting with compute shaders. |
 | `Skybox.slang` | `Renderer/Shaders/` | Draws the environment behind the scene. |
 
 Choosing the exposure is left to the application: the renderer takes an EV100, and ModelViewer acts as the light meter (see below).
@@ -110,7 +111,7 @@ The distance is kept above 1 cm, so that a surface touching a light does not rec
 
 Without shadows, every light reaches every surface that faces it, however much is in the way. The scene renderer shadows one light, the brightest directional light, with a **shadow map**: the scene's depth rendered from the light's point of view. While shading, a point is moved into the light's view and compared with the depth stored there. If the map holds something nearer to the light, the point is in shadow. The renderer features this uses (depth-only passes, depth bias, comparison samplers, border addressing, the transitions) are described in [Renderer](Renderer.md#depth-only-passes-and-sampled-depth).
 
-The brightest directional light casts shadows from cascaded maps that follow the camera. Up to four spot lights and four point lights, the brightest of each, cast shadows too, from maps rendered once at load time (see [Spot and point lights](#spot-and-point-lights)). The sun in an HDR panorama casts none: with `--environment` and no lights of its own, a model has no shadows.
+The brightest directional light casts shadows from cascaded maps that follow the camera. Up to four spot lights and four point lights, the brightest of each, cast shadows too, from maps rendered once at load time (see [Spot and point lights](#spot-and-point-lights)). The sun in an HDR panorama casts none: lit only by a panorama, a model has no shadows.
 
 A directional light is infinitely far away and its rays are parallel, so it sees the scene through an **orthographic** projection: a box aligned with the light's direction, in which size does not change with distance (`CreateOrthographicMatrix`). As with the camera's projection, depth is reversed (1 near the light, 0 far away), but here it is linear in distance, and the far plane is finite.
 
@@ -209,14 +210,18 @@ Without light from the surroundings, everything facing away from the lights is b
 
 ### Where the environment comes from
 
-- **An HDR panorama**, given with `--environment <file.hdr>`: a Radiance HDR image in equirectangular projection (longitude across, latitude down, like a world map). Its centre is straight ahead (-Z), its top straight up, and right in the image is to the right, so it is not mirrored. HDR images store linear light without an upper limit, which is what lets a reflected sun be thousands of times brighter than a reflected wall. `DecodeHdrImage()` (`Asset/Image.h`) reads them with stb_image.
-- **A default sky** when there is none: sky luminance above the horizon blending into ground luminance below it, plus a 100,000 lux sun as a punctual light. The sky is 6% and the ground 2% of the brightest light's illuminance. Against the sun that gives a 6,000 cd/m² sky, about right for a clear day, and a model lit only by small lights of its own is not drowned in a sun-strength sky.
+A scene's environment is an entity with an `Environment` component (see [SceneRenderer.md](SceneRenderer.md#environment)). It is one of:
 
-Panorama texel values are taken as luminance in cd/m². Most downloadable HDRIs, including Poly Haven's, are not calibrated to absolute units, so their scale is arbitrary. That is harmless when the panorama is the only light, because exposure adapts to it, but it decides how bright the panorama is relative to a model's own punctual lights. ModelViewer's light meter measures the illuminance the panorama delivers to an upward-facing surface (integrating *L cos θ* over the upper half of the panorama, weighting each texel by the solid angle it covers) and treats it like any other light.
+- **An HDR panorama**, an `.hdr` file in the project compiled into an `EnvironmentAsset` (or, in ModelViewer, given with `--environment <file.hdr>`): a Radiance HDR image in equirectangular projection (longitude across, latitude down, like a world map). Its centre is straight ahead (-Z), its top straight up, and right in the image is to the right, so it is not mirrored. HDR images store linear light without an upper limit, which is what lets a reflected sun be thousands of times brighter than a reflected wall. `DecodeHdrImage()` (`Asset/Image.h`) reads them with stb_image.
+- **A simple sky** when there is no panorama: the sky color above the horizon blending into the ground color below it. The defaults, with the default intensity of 6,000 cd/m², are about right for a clear day under a 100,000 lux sun (the sky is 6% and the ground 2% of the sun's illuminance). ModelViewer, which adds a sun to a model without lights, sets the intensity to 6% of the brightest light's illuminance instead, so a model lit only by small lights of its own is not drowned in a sun-strength sky.
+
+The component's **intensity** is the luminance, in cd/m², of a value of 1, in the panorama or the sky colors. Most downloadable HDRIs, including Poly Haven's, are not calibrated to absolute units, so their scale is arbitrary, and the intensity is how a panorama is made to match the scene's own lights. A panorama whose sky is around 1 suits the default intensity under a sun. ModelViewer instead sets it to 1, taking the texels as luminance, and exposes for the panorama: its light meter measures the illuminance the panorama delivers to an upward-facing surface (integrating *L cos θ* over the upper half of the panorama, weighting each texel by the solid angle it covers) and treats it like any other light.
+
+The maps below hold the environment's relative values, and the intensity scales them as they are read, so changing it does not mean preparing the maps again. Likewise the entity's rotation: the maps are made in the environment's own space, and directions are turned into that space before each lookup.
 
 ### Precomputation
 
-Lighting a pixel with an environment means integrating the environment times the BRDF over the hemisphere around the normal, far too slow per pixel. Most of it is precomputed when the environment loads, by compute shaders (`src/Pikzel/Renderer/Shaders/Ibl.slang`, run by `Renderer/Environment.cpp` through `GraphicsDevice::RunCommands`). It takes about a quarter of a second:
+Lighting a pixel with an environment means integrating the environment times the BRDF over the hemisphere around the normal, far too slow per pixel. Most of it is precomputed when the environment loads, by compute shaders (`src/Pikzel/Renderer/Shaders/Ibl.slang`, run by `Renderer/EnvironmentMaps.cpp` through `GraphicsDevice::RunCommands`). It takes about a quarter of a second:
 
 1. **Environment cube** (512² per face, full mip chain). A cube map stores everything seen from a point as six square faces, and is sampled by direction with filtering across face edges. The panorama is resampled into it, and each mip level is the 2x2 average of the level above, one compute pass per level.
 2. **Specular cube** (256², 6 levels). See below.
@@ -258,7 +263,9 @@ Spherical harmonics are the other common way to store irradiance: nine coefficie
 
 - **diffuse** = diffuse color × irradiance cube(*n*);
 - **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + B*), with *A* and *B* from the lookup table at (*N·V*, roughness);
-- both are multiplied by the material's ambient occlusion. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.
+- both are multiplied by the environment's intensity, and by the material's ambient occlusion.
+
+The cube lookups use *n* and the reflection direction turned into the environment's space: multiplied by the transpose of the environment entity's rotation, which for a rotation is its inverse. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.
 
 ### Skybox
 

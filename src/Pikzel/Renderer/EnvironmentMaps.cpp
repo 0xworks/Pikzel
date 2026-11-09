@@ -1,4 +1,4 @@
-#include "Pikzel/Renderer/Environment.h"
+#include "Pikzel/Renderer/EnvironmentMaps.h"
 
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Renderer/CommandList.h"
@@ -99,15 +99,15 @@ Texture CreateCube(GraphicsDevice& device, const uint32_t size, const uint32_t m
 }
 
 
-Environment::Environment(GraphicsDevice& device, const HdrImageData& image)
-: Environment(device, &image, {}, {}) {}
+EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const HdrImageData& image)
+: EnvironmentMaps(device, &image, {}, {}) {}
 
 
-Environment::Environment(GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
-: Environment(device, nullptr, skyLuminance, groundLuminance) {}
+EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
+: EnvironmentMaps(device, nullptr, skyLuminance, groundLuminance) {}
 
 
-Environment::Environment(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
+EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const HdrImageData* image, const std::array<float, 3>& skyLuminance, const std::array<float, 3>& groundLuminance)
 : m_EnvironmentCube(CreateCube(device, s_EnvironmentSize, GetFullMipCount(s_EnvironmentSize, s_EnvironmentSize)))
 , m_SpecularCube(CreateCube(device, s_SpecularSize, s_SpecularMipCount))
 , m_IrradianceCube(CreateCube(device, s_IrradianceSize, 1))
@@ -215,22 +215,22 @@ Environment::Environment(GraphicsDevice& device, const HdrImageData* image, cons
 }
 
 
-const Texture& Environment::GetEnvironmentCube() const {
+const Texture& EnvironmentMaps::GetEnvironmentCube() const {
    return m_EnvironmentCube;
 }
 
 
-const Texture& Environment::GetSpecularCube() const {
+const Texture& EnvironmentMaps::GetSpecularCube() const {
    return m_SpecularCube;
 }
 
 
-const Texture& Environment::GetIrradianceCube() const {
+const Texture& EnvironmentMaps::GetIrradianceCube() const {
    return m_IrradianceCube;
 }
 
 
-const Texture& Environment::GetBrdfLookupTable() const {
+const Texture& EnvironmentMaps::GetBrdfLookupTable() const {
    return m_BrdfLookupTable;
 }
 

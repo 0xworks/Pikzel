@@ -1,11 +1,12 @@
 // PikzelEd: the Pikzel editor.
 //
-//    PikzelEd [<project directory> [scene.pkscene]] [--environment <panorama.hdr>] [--d3d12]
+//    PikzelEd [<project directory> [scene.pkscene]] [--d3d12]
 //
 // Opens the project, a directory with an Assets folder holding its source files, and the scene file if one is
 // given. Without a project, a launcher window asks for one: a recent project, a new one, or one browsed for.
 // File > Close Project in the editor goes back to the launcher.
-// Models from the project's Assets folder are added to the scene by dragging them from the asset browser.
+// Models from the project's Assets folder are added to the scene by dragging them from the asset browser, and HDR
+// panoramas light it through the Environment component.
 // In the viewport, left drag orbits, middle drag pans, the mouse wheel zooms, and holding the right button flies.
 
 #include "Pikzel/Core/Filesystem.h"
@@ -29,7 +30,7 @@ namespace pk = Pikzel;
 
 namespace {
 
-constexpr std::string_view s_Usage = "Usage: PikzelEd [<project directory> [scene.pkscene]] [--environment <panorama.hdr>] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: PikzelEd [<project directory> [scene.pkscene]] [--d3d12]";
 
 
 pk::EditorSettings ParseArguments(const std::span<char*> arguments) {
@@ -38,11 +39,6 @@ pk::EditorSettings ParseArguments(const std::span<char*> arguments) {
       const std::string_view argument = arguments[i];
       if (argument == "--d3d12") {
          settings.api = pk::GraphicsApi::D3D12;
-      } else if (argument == "--environment") {
-         if (i + 1 >= arguments.size()) {
-            throw std::runtime_error(std::format("--environment needs a file. {}", s_Usage));
-         }
-         settings.environmentPath = arguments[++i];
       } else if (argument.starts_with("--")) {
          throw std::runtime_error(std::format("Unknown option '{}'. {}", argument, s_Usage));
       } else if (std::filesystem::path(argument).extension() == pk::SceneFileExtension) {

@@ -2,8 +2,10 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/UI/Scoped.h"
 #include "PikzelEd/UI/Theme.h"
 #include "PikzelEd/UI/Widgets.h"
@@ -165,7 +167,7 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
          ImGui::EndPopup();
       }
       if (isOpen) {
-         isChanged |= static_cast<bool>(DrawComponent(description, component, context.assetDatabase));
+         isChanged |= static_cast<bool>(DrawComponent(description, component, context));
       }
    }
    if (toRemove != nullptr) {
@@ -187,15 +189,18 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
 
 // Chooses how to draw a component: a hand-written section for components that need one, and
 // one generated from its fields for everything else.
-EditResult PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component, const AssetDatabase& assets) {
+EditResult PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context) {
    if (description.type == typeid(Transform)) {
       return DrawTransform(*static_cast<Transform*>(component));
    }
    if (description.type == typeid(Light)) {
       return DrawLight(*static_cast<Light*>(component));
    }
+   if (description.type == typeid(Environment)) {
+      return DrawEnvironment(*static_cast<Environment*>(component), context);
+   }
 
-   return DrawFields(description, component, assets);
+   return DrawFields(description, component, context.assetDatabase);
 }
 
 
@@ -421,6 +426,82 @@ EditResult PropertiesPanel::DrawLight(Light& light) {
       // The light fades from the inner angle to the outer one, so the inner cannot be wider.
       light.InnerConeAngle = std::min(light.InnerConeAngle, light.OuterConeAngle);
    }
+   return result;
+}
+
+
+// The panorama is chosen from a list of the project's environment assets, or dropped on the
+// list from the asset browser. The sky colors only matter without one, so they are only shown
+// then. A scene uses one environment, so a second is pointed out.
+EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const EditorContext& context) {
+   EditResult result;
+
+   std::size_t environmentCount = 0;
+   context.scene.Each<const Environment>([&](Entity, const Environment&) {
+      ++environmentCount;
+   });
+   if (environmentCount > 1) {
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextWrapped("The scene has %zu environments, but only one is used. Remove the others.", environmentCount);
+   }
+
+   const PropertyTable table("Environment");
+   if (!table) {
+      return result;
+   }
+
+   const AssetDatabase& assets = context.assetDatabase;
+   std::string preview = "None (simple sky)";
+   if (!environment.Panorama.IsNull()) {
+      const AssetInfo* asset = assets.FindAsset(environment.Panorama);
+      preview = asset ? asset->name : std::format("Missing {}", environment.Panorama);
+   }
+   {
+      const ScopedId id("Panorama");
+      Widgets::Row("Panorama");
+      bool isChanged = false;
+      if (ImGui::BeginCombo("##Value", preview.c_str())) {
+         if (ImGui::Selectable("None (simple sky)", environment.Panorama.IsNull())) {
+            environment.Panorama = {};
+            isChanged = true;
+         }
+         for (const AssetSource& source : assets.GetSources()) {
+            for (const AssetInfo& asset : source.assets) {
+               if (asset.type != AssetType::Environment) {
+                  continue;
+               }
+               const ScopedId assetId(&asset);
+               if (ImGui::Selectable(asset.name.c_str(), asset.id == environment.Panorama)) {
+                  environment.Panorama = asset.id;
+                  isChanged = true;
+               }
+               ImGui::SetItemTooltip("%s", ToUtf8(source.path).c_str());
+            }
+         }
+         ImGui::EndCombo();
+      }
+      if (ImGui::BeginDragDropTarget()) {
+         if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Environment)) {
+            environment.Panorama = *dropped;
+            isChanged = true;
+         }
+         ImGui::EndDragDropTarget();
+      }
+      ImGui::SetItemTooltip("An HDR panorama from the project, or none for a simple sky. Drag one here from the asset browser.");
+      // Choosing is a single click, so it is a whole edit at once.
+      result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+   }
+
+   if (environment.Panorama.IsNull()) {
+      result |= Widgets::LinearColor("Sky Color", environment.SkyColor);
+      result |= Widgets::LinearColor("Ground Color", environment.GroundColor);
+   }
+
+   // Like a light's intensity, this spans orders of magnitude (a dim interior's surroundings
+   // are tens of cd/m^2, a clear sky thousands), so the drag speed follows the value.
+   result |= Widgets::Float("Intensity", environment.Intensity, {.speed = std::max(environment.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2"});
+   ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
+   result |= Widgets::Checkbox("Show Background", environment.IsBackgroundVisible);
    return result;
 }
 

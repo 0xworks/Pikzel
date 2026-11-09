@@ -92,6 +92,11 @@ bool Section(const char* label, bool isOpenByDefault = true);
 // A read-only row.
 void Text(const char* label, std::string_view value);
 
+// Starts a row whose value the caller draws, for a control too specific to a panel to be one
+// of these: the label, then the next widget filling the value column. Push an ID around the
+// row's widgets, as the other rows do with their labels.
+void Row(const char* label);
+
 EditResult Float(const char* label, float& value, const FloatSettings& settings = {});
 
 // An optional value: a checkbox for whether it is set, and the value beside it when it is.

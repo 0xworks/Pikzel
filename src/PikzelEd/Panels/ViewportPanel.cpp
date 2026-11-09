@@ -279,7 +279,7 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    // a root, where its file placed it. Placing it under the mouse, on whatever surface is
    // there, would need the depth of the pixel under it, which picking could provide.
    if (ImGui::BeginDragDropTarget()) {
-      if (const std::optional<AssetId> model = AcceptModelDrop(context.assetDatabase)) {
+      if (const std::optional<AssetId> model = AcceptAssetDrop(context.assetDatabase, AssetType::Model)) {
          InstantiateModelAsset(context, *model, {});
       }
       ImGui::EndDragDropTarget();

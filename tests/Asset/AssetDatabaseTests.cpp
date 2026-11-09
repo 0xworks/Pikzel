@@ -11,8 +11,10 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -52,6 +54,23 @@ void WriteTriangle(const std::filesystem::path& directory) {
    WriteText(directory / "Triangle.gltf", s_Gltf);
    const auto bytes = std::as_bytes(std::span(s_Positions));
    std::ofstream(directory / "Triangle.bin", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+
+// A 2x1 Radiance HDR panorama, uncompressed: (1, 0.5, 0.25) and (6, 4, 2). See the HDR test
+// in ImageTests.cpp for the encoding.
+void WritePanorama(const std::filesystem::path& path) {
+   std::string file = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n";
+   for (const int value : {128, 64, 32, 129, 192, 128, 64, 131}) {
+      file.push_back(static_cast<char>(value));
+   }
+   WriteText(path, file);
+}
+
+
+std::string ReadText(const std::filesystem::path& path) {
+   std::ifstream file(path, std::ios::binary);
+   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
 
@@ -279,6 +298,62 @@ TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]
    std::ifstream file(project.GetModels() / "Triangle.gltf.meta");
    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
    CHECK(text == "{ not json");
+}
+
+
+TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") {
+   const TestProject project("DatabaseHdr");
+   const std::filesystem::path skies = project.directory.GetPath() / "Assets" / "Skies";
+   WritePanorama(skies / "Noon.hdr");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const pk::AssetSource* source = nullptr;
+   for (const pk::AssetSource& candidate : database.GetSources()) {
+      if (candidate.path.extension() == ".hdr") {
+         source = &candidate;
+      }
+   }
+   REQUIRE(source != nullptr);
+   CHECK(source->importer == pk::AssetImporter::Hdr);
+   // The .meta names its importer, and has no settings to give.
+   const std::string meta = ReadText(skies / "Noon.hdr.meta");
+   CHECK(meta.find(R"("importer": "hdr")") != std::string::npos);
+   CHECK(meta.find("settings") == std::string::npos);
+   CHECK_THROWS_AS(database.SetImportSettings(source->id, {}), std::runtime_error);
+
+   const pk::CompileResult result = database.CompileStale();
+   CHECK(result.failedCount == 0);
+   REQUIRE(source->assets.size() == 1);
+   CHECK(source->assets[0].id == source->id);
+   CHECK(source->assets[0].type == pk::AssetType::Environment);
+   CHECK(source->assets[0].name == "Noon");
+
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   const auto handle = manager.Load<pk::EnvironmentAsset>(source->id);
+   const pk::EnvironmentAsset& environment = handle.Wait();
+   CHECK(environment.panorama.width == 2);
+   CHECK(environment.panorama.height == 1);
+   CHECK(environment.panorama.texels[4] == 6.0f);
+
+   // Compiled once, it is not compiled again.
+   database.Refresh();
+   CHECK(database.CompileStale().compiledCount == 0);
+}
+
+
+TEST_CASE("A .meta file for a different kind of source is reported and left alone", "[asset][database]") {
+   const TestProject project("DatabaseWrongImporter");
+   const std::filesystem::path panorama = project.GetModels() / "Sky.hdr";
+   WritePanorama(panorama);
+   const std::string meta = R"({"format": "Pikzel Meta", "version": 1, "id": "3fa2c0ffee0123456789abcdef0123e1", "importer": "gltf"})";
+   WriteText(project.GetModels() / "Sky.hdr.meta", meta);
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   for (const pk::AssetSource& source : database.GetSources()) {
+      CHECK(source.path.filename() != "Sky.hdr");
+   }
+   CHECK(ReadText(project.GetModels() / "Sky.hdr.meta") == meta);
 }
 
 

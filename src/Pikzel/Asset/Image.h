@@ -63,6 +63,12 @@ struct HdrImageData {
 // Throws std::runtime_error if the data is not an HDR image or cannot be decoded.
 HdrImageData DecodeHdrImage(std::span<const std::byte> fileData);
 
+// Scales an HDR image down, keeping its proportions, so that it is no wider than maxWidth.
+// Narrower images are left as they are. Each new texel is the average of the texels it
+// covers (a box filter, as GenerateMipChain uses), which keeps the image's total light: a
+// small, very bright sun becomes a larger, dimmer spot rather than disappearing.
+void ShrinkHdrImage(HdrImageData& image, uint32_t maxWidth);
+
 // Replaces a single-level image with a complete mip chain, down to 1x1.
 //
 // Each level is a box filter of the level above: every texel of the smaller level is the

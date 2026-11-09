@@ -5,7 +5,7 @@
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
-#include "Pikzel/Renderer/Environment.h"
+#include "Pikzel/Renderer/EnvironmentMaps.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/GpuAssets.h"
 #include "Pikzel/Renderer/Pipeline.h"
@@ -16,6 +16,7 @@
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <numbers>
@@ -30,6 +31,7 @@ class CommandList;
 class GraphicsDevice;
 class Scene;
 class SwapChain;
+struct Environment;
 struct Frame;
 class RenderTarget;
 struct ScissorRect;
@@ -53,17 +55,18 @@ struct SceneView {
    bool isCascadeViewEnabled = false;
 };
 
-// Draws a Scene: every entity with a MeshInstance, lit by every entity with a Light.
+// Draws a Scene: every entity with a MeshInstance, lit by every entity with a Light and by
+// the scene's Environment.
 //
 // The renderer reads the scene; it never changes it. Each Render call gathers what to draw
 // from the scene's components (MeshInstance and WorldTransform, Light and WorldTransform),
 // so whatever moved, appeared or disappeared since the last frame is simply drawn as it is
 // now. There is no retained copy of the scene to keep in step.
 //
-// It also owns the GPU side of the assets the scene uses: meshes, their materials, and the
-// materials' textures. A MeshInstance names its mesh by asset id; the first time the
-// renderer meets an id it asks the AssetManager to load the mesh, which happens in the
-// background, and goes on without it. Each Render then uploads whatever has finished
+// It also owns the GPU side of the assets the scene uses: meshes, their materials, the
+// materials' textures, and environments (see PrepareEnvironment). A MeshInstance names its
+// mesh by asset id; the first time the renderer meets an id it asks the AssetManager to load
+// the mesh, which happens in the background, and goes on without it. Each Render then uploads whatever has finished
 // loading (meshes, then the materials they name, then the textures those name), up to a
 // small time budget so that a scene streaming in does not stall the frame rate, and draws a
 // mesh once it and all its materials are on the GPU. LoadAssets does the same at once, for
@@ -77,7 +80,7 @@ struct SceneView {
 //  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
 //     (a cube of six maps each);
 //  3. opaque and alpha-tested surfaces, sorted to minimise state changes;
-//  4. the environment, as a skybox behind them;
+//  4. the environment, as a skybox behind them (unless the Environment hides it);
 //  5. blended surfaces, back to front.
 //
 // Surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the lights and
@@ -100,8 +103,7 @@ public:
    SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SceneRendererSettings& settings);
 
    // Renders straight into the swap chain's back buffers: pipelines are made for its color
-   // and depth formats, so it must have a depth buffer. SetEnvironment must be called before
-   // the first Render.
+   // and depth formats, so it must have a depth buffer.
    SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SwapChain& swapChain);
    ~SceneRenderer();
 
@@ -111,9 +113,9 @@ public:
    SceneRenderer(SceneRenderer&&) = delete;
    SceneRenderer& operator=(SceneRenderer&&) = delete;
 
-   // Loads and uploads every asset the scene's meshes use, waiting until all are on the GPU
-   // (or have failed to load), so that the next Render draws the scene complete. For when a
-   // scene is opened; meshes added later stream in by themselves.
+   // Loads and uploads every asset the scene's meshes and environment use, waiting until all
+   // are on the GPU (or have failed to load), so that the next Render draws the scene
+   // complete. For when a scene is opened; assets used later stream in by themselves.
    void LoadAssets(const Scene& scene);
 
    // Forgets the GPU copies of the given assets, so that they are loaded again when next
@@ -125,11 +127,6 @@ public:
    // Forgets every asset's GPU copy, freeing the memory, for when the scene is replaced by
    // one that may use different assets. Waits for the GPU, as InvalidateAssets does.
    void ReleaseAssets();
-
-   // Sets the light surrounding the scene, which lights it (image-based lighting) and is
-   // drawn behind it. Waits for the GPU to finish any frames in flight, since they may be
-   // reading the previous environment.
-   void SetEnvironment(Environment environment);
 
    // The axis-aligned box, in world space, around every mesh in the scene, or nothing if no
    // entity has a visible mesh. Only meshes already on the GPU are included (see
@@ -182,11 +179,20 @@ private:
    using TextureSlot = GpuAssetSlot<TextureAsset, Texture>;
    using MaterialSlot = GpuAssetSlot<MaterialAsset, GpuMaterial>;
    using MeshSlot = GpuAssetSlot<MeshAsset, GpuMesh>;
+   using EnvironmentSlot = GpuAssetSlot<EnvironmentAsset, EnvironmentMaps>;
 
    // Find an asset's slot, creating it and starting the asset's load if it has none.
    TextureSlot& RequestTexture(AssetId id);
    MaterialSlot& RequestMaterial(AssetId id);
    MeshSlot& RequestMesh(AssetId id);
+   EnvironmentSlot& RequestEnvironment(AssetId id);
+
+   // The maps to light the scene with for environment: its panorama's, once loaded and
+   // prepared, or else the simple sky in its colors. Prepares whichever is needed and not
+   // ready yet.
+   const EnvironmentMaps& PrepareEnvironment(const Environment& environment);
+   // Points the frame and skybox descriptor sets at maps, if they point elsewhere.
+   void BindEnvironment(const EnvironmentMaps& maps);
 
    // Uploads assets that have finished loading, until timeBudget has passed (at least one
    // is always uploaded). Returns whether any asset is still waiting.
@@ -214,8 +220,6 @@ private:
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
 
-   std::optional<Environment> m_Environment;
-
    // Bound in place of textures a material does not have.
    Texture m_WhiteTexture;
    Sampler m_MaterialSampler;
@@ -236,11 +240,21 @@ private:
    std::unordered_map<AssetId, TextureSlot> m_Textures;
    std::unordered_map<AssetId, MaterialSlot> m_Materials;
    std::unordered_map<AssetId, MeshSlot> m_Meshes;
+   std::unordered_map<AssetId, EnvironmentSlot> m_Environments;
    std::vector<AssetId> m_LoadingTextures;
    std::vector<AssetId> m_LoadingMaterials;
    std::vector<AssetId> m_LoadingMeshes;
    // glTF's default material, for submeshes with none.
    std::optional<GpuMaterial> m_DefaultMaterial;
+
+   // The simple sky, for an Environment with no panorama (or one still loading), in the
+   // colors it was made with. It is made again when they change.
+   std::optional<EnvironmentMaps> m_Sky;
+   std::array<float, 3> m_SkyColor = {};
+   std::array<float, 3> m_GroundColor = {};
+   // The maps the descriptor sets point at. Null when they point at nothing valid, after
+   // the maps they pointed at were released, so the next Render binds some.
+   const EnvironmentMaps* m_BoundEnvironment = nullptr;
 
    // One layer per cascade; one per spot light; one cube per point light.
    Texture m_CascadeShadowMap;
@@ -264,6 +278,7 @@ private:
    std::vector<DrawItem> m_BlendedItems;
 
    bool m_HasWarnedAboutLightCount = false;
+   bool m_HasWarnedAboutEnvironmentCount = false;
    bool m_HasWarnedAboutSpotCone = false;
 };
 

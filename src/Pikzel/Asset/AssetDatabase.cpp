@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
@@ -32,11 +33,20 @@ constexpr int64_t s_MetaVersion = 1;
 constexpr std::string_view s_RecordFormat = "Pikzel Import Record";
 constexpr int64_t s_RecordVersion = 1;
 
-// The only importer so far. Its name is written to .meta files, so that when there are
-// more, each file says which one it is for. Increment the version whenever the importer
-// produces different output for the same input, so that every model is reimported.
+// Each importer's name, written to .meta files, and version. Increment a version whenever
+// that importer produces different output for the same input, so that every source it
+// imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
 constexpr uint32_t s_GltfImporterVersion = 1;
+constexpr std::string_view s_HdrImporter = "hdr";
+constexpr uint32_t s_HdrImporterVersion = 1;
+
+// The widest a panorama is kept. The renderer turns a panorama into a cube of 512 x 512
+// texels per face (see EnvironmentMaps.cpp), whose faces each span 90 degrees, so about
+// 2048 texels around the horizon: the most the cube can use. Panoramas are commonly made
+// 4096 or 8192 wide, for viewing directly, and scaling them down here makes the compiled
+// file 4 to 16 times smaller and quicker to load, for no visible difference.
+constexpr uint32_t s_MaxPanoramaWidth = 2048;
 
 
 // --- Small helpers ---
@@ -78,6 +88,29 @@ std::string ToLower(std::string text) {
 }
 
 
+// The importer for a file, by its extension, or nothing if no importer reads it.
+std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
+   const std::string extension = ToLower(Filesystem::ToUtf8(path.extension()));
+   if (extension == ".gltf" || extension == ".glb") {
+      return AssetImporter::Gltf;
+   }
+   if (extension == ".hdr") {
+      return AssetImporter::Hdr;
+   }
+   return std::nullopt;
+}
+
+
+std::string_view GetImporterName(const AssetImporter importer) {
+   return importer == AssetImporter::Gltf ? s_GltfImporter : s_HdrImporter;
+}
+
+
+uint32_t GetImporterVersion(const AssetImporter importer) {
+   return importer == AssetImporter::Gltf ? s_GltfImporterVersion : s_HdrImporterVersion;
+}
+
+
 template<typename T>
 T GetOr(const Json& object, const std::string_view key, const T fallback) {
    const auto found = object.find(key);
@@ -89,27 +122,31 @@ T GetOr(const Json& object, const std::string_view key, const T fallback) {
 
 struct MetaFile {
    AssetId id;
+   AssetImporter importer = AssetImporter::Gltf;
    ModelImportSettings settings;
 };
 
 
 std::string WriteMeta(const MetaFile& meta) {
-   const Json json = {
+   Json json = {
       {"format", s_MetaFormat},
       {"version", s_MetaVersion},
       {"id", std::format("{}", meta.id)},
-      {"importer", s_GltfImporter},
-      {"settings", {
+      {"importer", GetImporterName(meta.importer)},
+   };
+   if (meta.importer == AssetImporter::Gltf) {
+      json["settings"] = {
          {"scale", meta.settings.scale},
          {"importLights", meta.settings.isLightImportEnabled},
-      }},
-   };
+      };
+   }
    return json.dump(3) + "\n";
 }
 
 
-// Throws std::runtime_error if text is not a valid .meta file.
-MetaFile ReadMeta(const std::string_view text) {
+// Throws std::runtime_error if text is not a valid .meta file for the importer expected
+// (the one the source's extension calls for).
+MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
    const Json json = Json::parse(text, nullptr, false);
    if (json.is_discarded() || !json.is_object()) {
       throw std::runtime_error("not valid JSON");
@@ -124,13 +161,13 @@ MetaFile ReadMeta(const std::string_view text) {
    if (!id) {
       throw std::runtime_error("'id' must be 32 hexadecimal digits");
    }
-   if (const std::string importer = GetOr<std::string>(json, "importer", ""); importer != s_GltfImporter) {
-      throw std::runtime_error(std::format("unknown importer \"{}\"", importer));
+   if (const std::string importer = GetOr<std::string>(json, "importer", ""); importer != GetImporterName(expectedImporter)) {
+      throw std::runtime_error(std::format("the importer is \"{}\", but this kind of file needs \"{}\"", importer, GetImporterName(expectedImporter)));
    }
 
    // Missing settings take their defaults, so a hand-written .meta can give just the id,
    // and settings added in later versions need no change to existing files.
-   MetaFile meta{.id = *id};
+   MetaFile meta{.id = *id, .importer = expectedImporter};
    if (const auto settings = json.find("settings"); settings != json.end() && settings->is_object()) {
       meta.settings.scale = GetOr<float>(*settings, "scale", meta.settings.scale);
       meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
@@ -206,7 +243,7 @@ std::string WriteRecord(const ImportRecord& record) {
 
 
 std::optional<AssetType> ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -302,8 +339,7 @@ const std::filesystem::path& AssetDatabase::GetCompiledDirectory() const {
 
 
 bool AssetDatabase::IsSourceFile(const std::filesystem::path& path) {
-   const std::string extension = ToLower(Filesystem::ToUtf8(path.extension()));
-   return extension == ".gltf" || extension == ".glb";
+   return FindImporter(path).has_value();
 }
 
 
@@ -368,10 +404,11 @@ void AssetDatabase::Refresh() {
    for (const std::filesystem::path& sourcePath : sourcePaths) {
       const std::filesystem::path metaPath = GetMetaPath(sourcePath);
       const std::string relativeName = Filesystem::ToUtf8(sourcePath.lexically_relative(m_AssetsDirectory).generic_u8string());
-      MetaFile meta;
+      const AssetImporter importer = *FindImporter(sourcePath);
+      MetaFile meta{.importer = importer};
       if (std::filesystem::exists(metaPath)) {
          try {
-            meta = ReadMeta(ReadTextFile(metaPath));
+            meta = ReadMeta(ReadTextFile(metaPath), importer);
          } catch (const std::exception& e) {
             PKZL_CORE_LOG_ERROR("'{}' is skipped: its .meta file is invalid ({}). Fix or delete the .meta file; deleting it gives the source a new id, breaking references to its assets.", relativeName, e.what());
             continue;
@@ -388,7 +425,7 @@ void AssetDatabase::Refresh() {
       }
       idOwners.emplace(meta.id, sourcePath.lexically_relative(m_AssetsDirectory));
 
-      AssetSource& source = m_Sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .settings = meta.settings});
+      AssetSource& source = m_Sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .importer = importer, .settings = meta.settings});
       UpdateState(source);
    }
 
@@ -440,7 +477,7 @@ void AssetDatabase::UpdateState(AssetSource& source) {
    source.error = record->error;
 
    const auto isUnchanged = [&] {
-      if (record->importerVersion != s_GltfImporterVersion || record->assetFileVersion != GetAssetFileVersion()) {
+      if (record->importerVersion != GetImporterVersion(source.importer) || record->assetFileVersion != GetAssetFileVersion()) {
          return false;
       }
       try {
@@ -473,32 +510,40 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
    const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
    const std::vector<AssetInfo> previousAssets = source.assets;
 
-   ImportRecord record{.importerVersion = s_GltfImporterVersion, .assetFileVersion = GetAssetFileVersion()};
+   ImportRecord record{.importerVersion = GetImporterVersion(source.importer), .assetFileVersion = GetAssetFileVersion()};
    std::vector<std::filesystem::path> inputs = {sourcePath};
    try {
       record.metaHash = HashText(ReadTextFile(GetMetaPath(sourcePath)));
-      const MetaFile meta = ReadMeta(ReadTextFile(GetMetaPath(sourcePath)));
+      const MetaFile meta = ReadMeta(ReadTextFile(GetMetaPath(sourcePath)), source.importer);
       source.settings = meta.settings;
 
-      ImportedModel imported = SplitModel(ImportGltf(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), source.settings);
-      for (std::filesystem::path& dependency : ListGltfDependencies(sourcePath)) {
-         inputs.push_back(std::move(dependency));
-      }
+      // The main asset first, so that it is always assets[0].
+      if (source.importer == AssetImporter::Gltf) {
+         ImportedModel imported = SplitModel(ImportGltf(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), source.settings);
+         for (std::filesystem::path& dependency : ListGltfDependencies(sourcePath)) {
+            inputs.push_back(std::move(dependency));
+         }
 
-      // The model first, so that it is always assets[0].
-      WriteAssetFile(m_CompiledDirectory, imported.model.id, imported.model.asset);
-      record.assets.push_back(Describe(imported.model, source.id));
-      for (const auto& mesh : imported.meshes) {
-         WriteAssetFile(m_CompiledDirectory, mesh.id, mesh.asset);
-         record.assets.push_back(Describe(mesh, source.id));
-      }
-      for (const auto& material : imported.materials) {
-         WriteAssetFile(m_CompiledDirectory, material.id, material.asset);
-         record.assets.push_back(Describe(material, source.id));
-      }
-      for (const auto& texture : imported.textures) {
-         WriteAssetFile(m_CompiledDirectory, texture.id, texture.asset);
-         record.assets.push_back(Describe(texture, source.id));
+         WriteAssetFile(m_CompiledDirectory, imported.model.id, imported.model.asset);
+         record.assets.push_back(Describe(imported.model, source.id));
+         for (const auto& mesh : imported.meshes) {
+            WriteAssetFile(m_CompiledDirectory, mesh.id, mesh.asset);
+            record.assets.push_back(Describe(mesh, source.id));
+         }
+         for (const auto& material : imported.materials) {
+            WriteAssetFile(m_CompiledDirectory, material.id, material.asset);
+            record.assets.push_back(Describe(material, source.id));
+         }
+         for (const auto& texture : imported.textures) {
+            WriteAssetFile(m_CompiledDirectory, texture.id, texture.asset);
+            record.assets.push_back(Describe(texture, source.id));
+         }
+      } else {
+         // A panorama is a single asset, whose id is the source's own.
+         ImportedAsset<EnvironmentAsset> environment{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(sourcePath))}};
+         ShrinkHdrImage(environment.asset.panorama, s_MaxPanoramaWidth);
+         WriteAssetFile(m_CompiledDirectory, environment.id, environment.asset);
+         record.assets.push_back(Describe(environment, source.id));
       }
 
       // Assets the source no longer produces (a mesh deleted, or renamed, in the modelling
@@ -613,10 +658,13 @@ void AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportS
    if (source == nullptr) {
       throw std::runtime_error(std::format("There is no source with id {}", sourceId));
    }
+   if (source->importer != AssetImporter::Gltf) {
+      throw std::runtime_error(std::format("'{}' has no import settings", Filesystem::ToUtf8(source->path.generic_u8string())));
+   }
    if (!(settings.scale > 0.0f)) {
       throw std::runtime_error(std::format("The scale must be greater than zero, not {}", settings.scale));
    }
-   WriteTextFile(GetMetaPath(m_AssetsDirectory / source->path), WriteMeta({.id = source->id, .settings = settings}));
+   WriteTextFile(GetMetaPath(m_AssetsDirectory / source->path), WriteMeta({.id = source->id, .importer = source->importer, .settings = settings}));
    source->settings = settings;
    UpdateState(*source);
 }

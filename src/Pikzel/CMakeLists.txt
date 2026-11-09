@@ -57,8 +57,8 @@ target_sources(
       Renderer/CompareOp.h
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
-      Renderer/Environment.h
-      Renderer/Environment.cpp
+      Renderer/EnvironmentMaps.h
+      Renderer/EnvironmentMaps.cpp
       Renderer/Exposure.h
       Renderer/Format.h
       Renderer/Frustum.h
@@ -90,6 +90,7 @@ target_sources(
 
       Scene/ComponentRegistry.h
       Scene/ComponentRegistry.cpp
+      Scene/Components/Environment.h
       Scene/Components/Identity.h
       Scene/Components/Light.h
       Scene/Components/MeshInstance.h

@@ -82,10 +82,16 @@ void DragAsset(const AssetId id, const std::string& label) {
 }
 
 
-// The model a source produced, which dragging the source drags: its main asset, if that is a
-// model.
-const AssetInfo* FindModel(const AssetSource& source) {
-   if (!source.assets.empty() && source.assets.front().type == AssetType::Model) {
+// Whether an asset of this type can be dragged anywhere.
+bool IsDraggable(const AssetType type) {
+   return type == AssetType::Model || type == AssetType::Environment;
+}
+
+
+// The asset that dragging a source drags: its main asset (its model, or its environment), if
+// that can be dragged.
+const AssetInfo* FindDraggableAsset(const AssetSource& source) {
+   if (!source.assets.empty() && IsDraggable(source.assets.front().type)) {
       return &source.assets.front();
    }
    return nullptr;
@@ -94,10 +100,10 @@ const AssetInfo* FindModel(const AssetSource& source) {
 }
 
 
-// A drop the database cannot place, an asset that is not a model or one that no longer
-// exists, is claimed without highlighting and shows a "not allowed" cursor, as an entity
-// dropped somewhere it cannot go does in the hierarchy.
-std::optional<AssetId> AcceptModelDrop(const AssetDatabase& database) {
+// A drop the target cannot take, an asset of another type or one that no longer exists, is
+// claimed without highlighting and shows a "not allowed" cursor, as an entity dropped
+// somewhere it cannot go does in the hierarchy.
+std::optional<AssetId> AcceptAssetDrop(const AssetDatabase& database, const AssetType type) {
    const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(AssetPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
    if (peek == nullptr) {
       return {};
@@ -105,7 +111,7 @@ std::optional<AssetId> AcceptModelDrop(const AssetDatabase& database) {
    AssetId id;
    std::memcpy(&id, peek->Data, sizeof(id));
    const AssetInfo* asset = database.FindAsset(id);
-   if (asset == nullptr || asset->type != AssetType::Model) {
+   if (asset == nullptr || asset->type != type) {
       ImGui::AcceptDragDropPayload(AssetPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
       ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
       return {};
@@ -158,7 +164,7 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       if (ImGui::BeginChild("Tree")) {
          if (m_Database.GetSources().empty()) {
             const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-            ImGui::TextWrapped("No assets. Put glTF files (.gltf, .glb) in the project's Assets folder.");
+            ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb) and HDR panoramas (.hdr) in the project's Assets folder.");
          }
          DrawFolder(BuildFolderTree(m_Database.GetSources()));
       }
@@ -224,8 +230,8 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
       m_SelectedSource = source.id;
    }
-   if (const AssetInfo* model = FindModel(source)) {
-      DragAsset(model->id, label);
+   if (const AssetInfo* asset = FindDraggableAsset(source)) {
+      DragAsset(asset->id, label);
    }
    if (ImGui::BeginPopupContextItem("SourceMenu")) {
       if (ImGui::MenuItem("Reimport")) {
@@ -256,7 +262,7 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
          const ScopedTreeRowStyle rowStyle;
          ImGui::TreeNodeEx("##Asset", s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", asset.name.c_str());
       }
-      if (asset.type == AssetType::Model) {
+      if (IsDraggable(asset.type)) {
          DragAsset(asset.id, asset.name);
       }
       ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
@@ -273,7 +279,7 @@ void AssetBrowserPanel::DrawDetails() {
    const AssetSource* source = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
    if (source == nullptr) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextWrapped("Select a source file to see its import settings. Drag a model into the viewport or the hierarchy to add it to the scene.");
+      ImGui::TextWrapped("Select a source file to see its import settings. Drag a model into the viewport or the hierarchy to add it to the scene, or a panorama onto an Environment's Panorama to light it.");
       return;
    }
 
@@ -301,6 +307,14 @@ void AssetBrowserPanel::DrawDetails() {
       }
    }
    ImGui::Spacing();
+
+   if (source->importer != AssetImporter::Gltf) {
+      ImGui::TextDisabled("No import settings");
+      if (ImGui::Button("Reimport")) {
+         m_ReimportRequest = source->id;
+      }
+      return;
+   }
 
    if (const PropertyTable table("ImportSettings"); table) {
       Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.01f, .min = 0.0001f, .max = 10000.0f});
