@@ -1,13 +1,44 @@
 #pragma once
 
+#include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ModelData.h"
 
+#include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace Pikzel {
+
+// How root motion is taken out of a model's clips (see Animation/RootMotion.h).
+struct RootMotionSettings {
+   // The joint whose movement is the character's: usually a root joint below the hips, or
+   // the hips themselves. Empty for no root motion: the clip plays as authored, moving away
+   // from its entity and back.
+   std::string joint;
+   // Which parts of the joint's movement are extracted.
+   RootMotionMask mask;
+   // Takes the root motion out and throws it away, making the clip play in place, for clips
+   // whose movement the game decides itself.
+   bool isDiscarded = false;
+
+   bool operator==(const RootMotionSettings&) const = default;
+};
+
+// Settings for one clip, which add to or override the model's.
+struct ClipImportSettings {
+   // Replaces the model's root motion settings for this clip, if set.
+   std::optional<RootMotionSettings> rootMotion;
+   // Times in seconds from the clip's start. Events outside the clip are moved to its nearest
+   // end, and reported.
+   std::vector<ClipEvent> events;
+
+   bool operator==(const ClipImportSettings&) const = default;
+};
 
 // Settings that change how a model is imported, kept in its source's .meta file (see
 // AssetDatabase.h) and editable in the editor.
@@ -22,6 +53,12 @@ struct ModelImportSettings {
    // Keys between frames are smoothed over: a sharp movement authored at 60 Hz loses detail
    // at 30.
    float clipSampleRate = 30.0f;
+   // Root motion for every clip, unless a clip's own settings say otherwise. Characters
+   // exported together usually share one rig, and so one root joint.
+   RootMotionSettings rootMotion;
+   // Settings for particular clips, by clip name: the name of the animation it is made from,
+   // followed by its skeleton's in brackets when the animation moves several ("Walk (Hips)").
+   std::map<std::string, ClipImportSettings, std::less<>> clips;
 
    bool operator==(const ModelImportSettings&) const = default;
 };
@@ -67,6 +104,10 @@ struct ImportedModel {
 // resampled only if a channel drives them, and a track that does not change is kept as one
 // value. Channels moving nodes that are not joints (a door, a prop) are skipped, and reported:
 // only skeletons are animated for now. ModelSkeleton::clips lists each skeleton's clips.
+//
+// Root motion is extracted from the joint the settings name (ExtractRootMotion), in each clip
+// whose skeleton has a joint of that name; a clip whose skeleton has none is reported and
+// left as it is. Clips are given the events their settings list.
 //
 // Sub-asset ids are derived from sourceId and a key made of the kind and name of each
 // part, "Mesh/Body", "Material/Visor", "Texture/BaseColor", "Skeleton/Hips" (a skeleton is

@@ -1,10 +1,16 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Playback.h"
+#include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <exception>
 #include <span>
@@ -82,6 +88,9 @@ const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
 
 void AnimationSystem::Update(Scene& scene, const float deltaTime) {
    scene.Each<Animator>([&](Entity, Animator& animator) {
+      animator.RootMotion = rtm::vqv_identity();
+      animator.Events.clear();
+
       const SkeletonAsset* skeletonAsset = animator.Skeleton.IsNull() ? nullptr : RequestSkeleton(animator.Skeleton).Get();
       if (skeletonAsset == nullptr) {
          // No skeleton, or one still loading or that failed to: no pose.
@@ -109,13 +118,40 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime) {
          LocalToModel(skeleton, skeleton.GetRestPose(), animator.ModelPose);
       } else {
          const Clip& clip = clipAsset->clip;
-         AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, animator.Speed * animator.PlaybackRate, animator.IsLooping);
+         // The span starts where the time is now, so a time set directly (by scrubbing) since
+         // the last update moves nothing and fires nothing.
+         const float speed = animator.Speed * animator.PlaybackRate;
+         const float startTime = ClampNormalizedTime(animator.Time);
+         const PlaybackStep step = AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, speed, animator.IsLooping);
+         const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
+
+         animator.RootMotion = GetRootMotion(clip, span);
+         m_CrossedEvents.clear();
+         FindCrossedEvents(clip, span, m_CrossedEvents);
+         for (const uint32_t event : m_CrossedEvents) {
+            animator.Events.push_back({.name = clip.GetEvents()[event].name, .clip = animator.Clip});
+         }
+
          m_LocalPose.resize(jointCount);
          const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
          SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
          LocalToModel(skeleton, localPose, animator.ModelPose);
       }
       animator.PoseSkeleton = animator.Skeleton;
+   });
+}
+
+
+void AnimationSystem::ApplyRootMotion(Scene& scene) const {
+   scene.Each<const Animator, Transform>([](Entity, const Animator& animator, Transform& transform) {
+      // Most characters are not moving: leave their Transforms exactly as they are.
+      if (rtm::vector_all_equal3(animator.RootMotion.translation, rtm::vector_zero()) && rtm::quat_get_w(animator.RootMotion.rotation) == 1.0f) {
+         return;
+      }
+      const Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
+      transform = CombineTransforms(motion, transform);
+      // Many small rotations multiplied together drift from unit length.
+      transform.Rotation = rtm::quat_normalize(transform.Rotation);
    });
 }
 

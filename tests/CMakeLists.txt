@@ -12,6 +12,7 @@ target_sources(
       TemporaryDirectory.h
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
+      Animation/RootMotionTests.cpp
       Animation/SkeletonTests.cpp
       Asset/AnimationChannelTests.cpp
       Asset/AssetDatabaseTests.cpp

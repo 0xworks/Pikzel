@@ -63,6 +63,23 @@ Each source file has a `.meta` file beside it, named after it (`Robot.glb.meta`)
 }
 ```
 
+A model with animations can also say how root motion is taken out of its clips, and give clips settings of their own (see [Animation.md](Animation.md#root-motion) and [Animation.md](Animation.md#events)):
+
+```json
+"settings": {
+   "scale": 1.0,
+   "importLights": true,
+   "clipSampleRate": 30.0,
+   "rootMotion": {"joint": "root", "translation": "xz", "rotation": "yaw", "discard": false},
+   "clips": {
+      "Walk_Fwd_Loop": {"events": [{"name": "FootDown", "time": 0.4}, {"name": "FootDown", "time": 0.9}]},
+      "Idle_Loop": {"rootMotion": {"joint": "root", "discard": true}}
+   }
+}
+```
+
+Both are written only when set, so a model without animation keeps a short `.meta`. They are written as words (`"xz"`, `"yaw"`) rather than numbers so that they can be read and edited by hand, and a word the database does not know is an error rather than a default. `clips` is keyed by clip name: the animation's name, followed by its skeleton's in brackets when one animation moves several skeletons (`"Walk (Hips)"`). Settings for a clip the model no longer has are reported when it compiles, since they usually mean the clip was renamed.
+
 The alternatives were deriving the id from the source's path, or keeping a table of every id in one project-wide file:
 
 - **An id derived from the path** needs no extra files, but renaming or moving the source changes its id and breaks every reference to it.
@@ -183,7 +200,7 @@ The skeleton's rest pose is its nodes' local transforms, after the import scale 
 
 ### Clips
 
-Each animation becomes a `ClipAsset` for each skeleton it moves, stored in that skeleton's joint order (see [Animation.md](Animation.md#clips)). The splitter sorts the animation's channels by the skeleton and joint their node is, and resamples each at a fixed rate, the `clipSampleRate` import setting (30 frames a second by default), from the animation's first key to its last. The rate is adjusted slightly so that a whole number of frames spans the animation exactly, putting its first and last frames on its first and last keys, which a looping clip needs to join up without a jump. Every clip of one animation covers the whole animation's time span, so clips of skeletons meant to move together stay together.
+Each animation becomes a `ClipAsset` for each skeleton it moves, stored in that skeleton's joint order (see [Animation.md](Animation.md#clips)), with its root motion extracted and its events added as its import settings say. The splitter sorts the animation's channels by the skeleton and joint their node is, and resamples each at a fixed rate, the `clipSampleRate` import setting (30 frames a second by default), from the animation's first key to its last. The rate is adjusted slightly so that a whole number of frames spans the animation exactly, putting its first and last frames on its first and last keys, which a looping clip needs to join up without a jump. Every clip of one animation covers the whole animation's time span, so clips of skeletons meant to move together stay together.
 
 Resampling makes glTF's three kinds of interpolation, and channels keyed at different times, into one form that every clip is sampled the same way from. The cost is detail between frames: keys closer together than a frame are smoothed over, and a step becomes a ramp a frame long. A higher sample rate keeps more, for a bigger clip. Each resampled rotation is kept on the same side of the hypersphere as the one before (q and -q are the same rotation), and a track whose frames are all the same is kept as one value.
 
@@ -227,10 +244,10 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 
 - `AssetIdTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
 - `AssetFileTests.cpp`: every asset type survives writing and reading, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
-- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, and channels on other nodes skipped.
+- `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, channels on other nodes skipped, root motion extracted from the joint named, overridden or discarded per clip, and events added and kept inside their clip.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
-- `AssetDatabaseTests.cpp`: `.meta` creation, staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, and cleanup after a source is deleted.
+- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, and cleanup after a source is deleted.
 
 ## Not yet
 

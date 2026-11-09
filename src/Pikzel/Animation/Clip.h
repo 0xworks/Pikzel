@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 // Animation clips: how a skeleton's joints move over time, and sampling them into a pose.
@@ -24,6 +25,10 @@
 //  - a value per frame.
 // Most joints of most clips animate rotation only, so collapsing the other tracks keeps clips
 // a fraction of the size they would be with a full transform per joint per frame.
+//
+// A clip can also carry a root track, the movement of the character as a whole that was
+// taken out of one of its joints when it was imported (see RootMotion.h), and events, named
+// moments such as a foot touching the ground (see FindCrossedEvents in Playback.h).
 //
 // This is the uncompressed reference form: simple, and exact at its frames. The Animation
 // Compression Library is the planned next step once there are enough clips for size to
@@ -48,6 +53,17 @@ struct ClipJoint {
    bool operator==(const ClipJoint&) const = default;
 };
 
+// A named moment in a clip, such as a foot touching the ground or a weapon being released,
+// reported when playback passes it (see FindCrossedEvents). Events are authored in a model's
+// import settings, since glTF has no way to carry them.
+struct ClipEvent {
+   std::string name;
+   // Seconds from the clip's start: from 0 to its duration.
+   float time = 0.0f;
+
+   bool operator==(const ClipEvent&) const = default;
+};
+
 class Clip {
 public:
    // An empty clip, of no joints.
@@ -59,10 +75,15 @@ public:
    // Each joint's tracks are ranges of the value arrays (rotations, translations, scales);
    // translations' and scales' w is ignored.
    //
+   // rootMotion is the root track, one transform per frame (see RootMotion.h), or empty for a
+   // clip with no root motion. events are sorted by time here, so they can be given in any
+   // order.
+   //
    // Throws std::invalid_argument if there are no frames, the duration is negative, not
    // finite or does not match the frame count (zero for one frame, more for several), a
-   // track's count is not 0, 1 or frameCount, or a track's range is outside its array.
-   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales);
+   // track's count is not 0, 1 or frameCount, a track's range is outside its array, the root
+   // track is neither empty nor one per frame, or an event's time is outside the clip.
+   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion = {}, std::vector<ClipEvent> events = {});
 
    float GetDuration() const;
    uint32_t GetFrameCount() const;
@@ -73,6 +94,14 @@ public:
    std::span<const rtm::vector4f> GetTranslations() const;
    std::span<const rtm::vector4f> GetScales() const;
 
+   // The root track: where the character is at each frame, relative to where it was at the
+   // first. Empty if the clip has no root motion.
+   std::span<const rtm::vqvf> GetRootMotion() const;
+   bool HasRootMotion() const;
+
+   // Sorted by time.
+   std::span<const ClipEvent> GetEvents() const;
+
 private:
    float m_Duration = 0.0f;
    uint32_t m_FrameCount = 1;
@@ -80,6 +109,8 @@ private:
    std::vector<rtm::quatf> m_Rotations;
    std::vector<rtm::vector4f> m_Translations;
    std::vector<rtm::vector4f> m_Scales;
+   std::vector<rtm::vqvf> m_RootMotion;
+   std::vector<ClipEvent> m_Events;
 };
 
 // Writes the clip's pose at time seconds into pose, one joint-local transform per joint of
@@ -97,5 +128,10 @@ private:
 // Throws std::invalid_argument if the clip, skeleton and pose do not all have the same
 // number of joints.
 void SampleClip(const Clip& clip, const Skeleton& skeleton, float time, std::span<rtm::vqvf> pose);
+
+// The clip's root track at time seconds: where the character is then, relative to where it was
+// at the clip's start, interpolated between frames as SampleClip does. Identity for a clip
+// with no root motion. Times outside the clip are clamped to it.
+rtm::vqvf SampleRootMotion(const Clip& clip, float time);
 
 }

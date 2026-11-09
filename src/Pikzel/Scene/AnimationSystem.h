@@ -5,6 +5,7 @@
 
 #include <rtm/types.h>
 
+#include <cstdint>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,7 +16,8 @@ namespace Pikzel {
 class Scene;
 
 // Updates every Animator in a scene: plays its clip, works out its pose, and writes it to the
-// Animator for the renderer and anything else that reads it.
+// Animator for the renderer and anything else that reads it, along with how far the clip's
+// root motion moved the character and which of its events it passed.
 //
 // The system finds each Animator's skeleton and clip through the AssetManager, loading them
 // in the background the first time they are asked for. An Animator whose skeleton is not
@@ -43,8 +45,19 @@ public:
    void ReleaseAssets();
 
    // Advances every Animator's clip by deltaTime seconds (times its speed), and poses every
-   // Animator whose skeleton has loaded. A deltaTime of 0 poses them where they are.
+   // Animator whose skeleton has loaded. A deltaTime of 0 poses them where they are. Each
+   // Animator's RootMotion and Events are set to what happened in this update.
    void Update(Scene& scene, float deltaTime);
+
+   // Moves each Animator's entity by its RootMotion from the last Update, applied before the
+   // entity's Transform, so that the character moves the way it faces, and scaled with it.
+   // Call it after Update and before Scene::UpdateWorldTransforms.
+   //
+   // It is separate from Update because not everything that plays animation wants the scene
+   // changed by it. The editor plays clips while a scene is being edited, and moving
+   // characters there would change the scene being saved; a character controller will want to
+   // take the movement and decide itself where the character can go.
+   void ApplyRootMotion(Scene& scene) const;
 
    // The clip, if it has loaded; null while it loads, or if it failed to. Starts loading it
    // the first time it is asked for. For tools that show a clip's length and frames, such as
@@ -64,6 +77,9 @@ private:
    // A clip's joint-local pose, before it is taken to model space. Kept between updates so
    // that it allocates only when a bigger skeleton comes along.
    std::vector<rtm::vqvf> m_LocalPose;
+   // The events an Animator's clip passed, as indices into the clip's events. Kept between
+   // updates for the same reason.
+   std::vector<uint32_t> m_CrossedEvents;
 };
 
 }

@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--show-cascades] [--show-skeleton] [--d3d12]
+//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -34,6 +34,13 @@
 //
 // An animated model plays its first animation, looping. --clip chooses another by name (the
 // log lists them), and --speed plays it faster, slower or (negative) backwards.
+//
+// --root-motion takes root motion out of the clips from the joint named (see
+// Animation/RootMotion.h), and the character then walks away across the scene as its clip
+// moves it, rather than snapping back each loop: the camera stays put, so pan to follow it.
+// --event adds an event to the clip (to every clip without --clip), such as
+// --event FootDown@0.4, and the log reports each one as it is passed. In a project, both are
+// import settings in the model's .meta file (see docs/AssetSystem.md).
 //
 // --show-cascades tints each shadow cascade a different colour. See docs/SceneRenderer.md
 // and docs/Lighting.md. --show-skeleton draws every skeleton's bones and joint axes over the
@@ -104,7 +111,7 @@ constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--show-cascades] [--show-skeleton] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]";
 
 
 struct Options {
@@ -121,6 +128,10 @@ struct Options {
    // The animation to play. Empty for the first.
    std::string clipName;
    float speed = 1.0f;
+   // The joint to take root motion from. Empty for none.
+   std::string rootMotionJoint;
+   // Events to add to the clip played (or every clip, if none is named).
+   std::vector<pk::ClipEvent> events;
 };
 
 
@@ -164,6 +175,18 @@ Options ParseOptions(const std::span<char*> arguments) {
             throw std::runtime_error(std::format("--speed needs a value. {}", s_Usage));
          }
          options.speed = ParseFloat(arguments[++i]);
+      } else if (argument == "--root-motion") {
+         if (i + 1 >= arguments.size()) {
+            throw std::runtime_error(std::format("--root-motion needs a joint name. {}", s_Usage));
+         }
+         options.rootMotionJoint = arguments[++i];
+      } else if (argument == "--event") {
+         const std::string_view event = i + 1 < arguments.size() ? std::string_view(arguments[++i]) : std::string_view();
+         const std::size_t at = event.rfind('@');
+         if (at == std::string_view::npos || at == 0) {
+            throw std::runtime_error(std::format("--event needs a name and a time in seconds, such as FootDown@0.4. {}", s_Usage));
+         }
+         options.events.push_back({.name = std::string(event.substr(0, at)), .time = ParseFloat(event.substr(at + 1))});
       } else if (argument.starts_with("--")) {
          throw std::runtime_error(std::format("Unknown option '{}'. {}", argument, s_Usage));
       } else {
@@ -365,10 +388,24 @@ void Run(const Options& options) {
       PKZL_LOG_WARN("The model has no triangles to draw");
    }
 
+   // Root motion and events are import settings, which would normally come from the model's
+   // .meta file.
+   pk::ModelImportSettings settings;
+   settings.rootMotion.joint = options.rootMotionJoint;
+   if (!options.events.empty()) {
+      for (std::size_t i = 0; i < model.animations.size(); ++i) {
+         const std::string& name = model.animations[i].name;
+         const std::string clipName = name.empty() ? std::format("Animation {}", i) : name;
+         if (options.clipName.empty() || options.clipName == clipName) {
+            settings.clips[clipName].events = options.events;
+         }
+      }
+   }
+
    // The model's parts become assets, held in memory by the asset manager. The model's id
    // would normally come from its .meta file; any new id does here.
    pk::AssetManager assets({});
-   pk::ImportedModel imported = pk::SplitModel(std::move(model), pk::GenerateAssetId(), options.modelPath.stem().string(), {});
+   pk::ImportedModel imported = pk::SplitModel(std::move(model), pk::GenerateAssetId(), options.modelPath.stem().string(), settings);
    for (auto& texture : imported.textures) {
       assets.Add(texture.id, std::move(texture.asset));
    }
@@ -473,12 +510,18 @@ void Run(const Options& options) {
       }
 
       // Clips play in real time. A long frame (the window was dragged, say) is not allowed to
-      // jump them far ahead. A game would also change Transforms here, so world transforms
-      // are recomputed every frame, as they would then need to be.
+      // jump them far ahead. Root motion moves characters' Transforms, as a game's own code
+      // would, so world transforms are recomputed every frame.
       const auto now = std::chrono::steady_clock::now();
       const float deltaTime = std::min(std::chrono::duration<float>(now - lastFrameTime).count(), 0.1f);
       lastFrameTime = now;
       animation.Update(scene, deltaTime);
+      animation.ApplyRootMotion(scene);
+      scene.Each<const pk::Animator>([](pk::Entity, const pk::Animator& animator) {
+         for (const pk::AnimationEvent& event : animator.Events) {
+            PKZL_LOG_INFO("Event '{}'", event.name);
+         }
+      });
       scene.UpdateWorldTransforms();
 
       renderer.Render(

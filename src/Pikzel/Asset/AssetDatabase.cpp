@@ -9,7 +9,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
 #include <exception>
 #include <format>
 #include <optional>
@@ -37,7 +39,7 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 3; // 2: skins and skeletons; 3: animation clips
+constexpr uint32_t s_GltfImporterVersion = 4; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 
@@ -83,7 +85,9 @@ std::string HashText(const std::string_view text) {
 
 
 std::string ToLower(std::string text) {
-   std::ranges::transform(text, text.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+   std::ranges::transform(text, text.begin(), [](const unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+   });
    return text;
 }
 
@@ -120,6 +124,114 @@ T GetOr(const Json& object, const std::string_view key, const T fallback) {
 
 // --- .meta files ---
 
+// Root motion settings are written as words rather than numbers, so that a .meta can be read
+// and edited by hand: {"joint": "root", "translation": "xz", "rotation": "yaw"}.
+constexpr std::array<std::string_view, 3> s_RootMotionRotationNames = {"none", "yaw", "full"};
+
+
+std::string WriteAxes(const std::array<bool, 3>& axes) {
+   std::string text;
+   for (std::size_t i = 0; i < axes.size(); ++i) {
+      if (axes[i]) {
+         text += "xyz"[i];
+      }
+   }
+   return text;
+}
+
+
+std::array<bool, 3> ReadAxes(const std::string_view text) {
+   std::array<bool, 3> axes = {};
+   for (const char axis : text) {
+      const std::size_t index = std::string_view("xyz").find(axis);
+      if (index == std::string_view::npos) {
+         throw std::runtime_error(std::format("'translation' must be made of the axes x, y and z, not \"{}\"", text));
+      }
+      axes[index] = true;
+   }
+   return axes;
+}
+
+
+Json WriteRootMotion(const RootMotionSettings& settings) {
+   return {
+      {"joint", settings.joint},
+      {"translation", WriteAxes(settings.mask.translationAxes)},
+      {"rotation", s_RootMotionRotationNames[static_cast<std::size_t>(settings.mask.rotation)]},
+      {"discard", settings.isDiscarded},
+   };
+}
+
+
+// Missing fields take their defaults, as with the rest of the settings.
+RootMotionSettings ReadRootMotion(const Json& json) {
+   if (!json.is_object()) {
+      throw std::runtime_error("'rootMotion' must be an object");
+   }
+   RootMotionSettings settings;
+   settings.joint = GetOr<std::string>(json, "joint", settings.joint);
+   if (const auto axes = json.find("translation"); axes != json.end()) {
+      settings.mask.translationAxes = ReadAxes(axes->get<std::string>());
+   }
+   if (const auto rotation = json.find("rotation"); rotation != json.end()) {
+      const auto name = rotation->get<std::string>();
+      const auto found = std::ranges::find(s_RootMotionRotationNames, name);
+      if (found == s_RootMotionRotationNames.end()) {
+         throw std::runtime_error(std::format("'rotation' must be \"none\", \"yaw\" or \"full\", not \"{}\"", name));
+      }
+      settings.mask.rotation = static_cast<RootMotionRotation>(found - s_RootMotionRotationNames.begin());
+   }
+   settings.isDiscarded = GetOr<bool>(json, "discard", settings.isDiscarded);
+   return settings;
+}
+
+
+// Only what is set is written: a clip with only events has no "rootMotion".
+Json WriteClipSettings(const ClipImportSettings& settings) {
+   Json json = Json::object();
+   if (settings.rootMotion) {
+      json["rootMotion"] = WriteRootMotion(*settings.rootMotion);
+   }
+   if (!settings.events.empty()) {
+      Json events = Json::array();
+      for (const ClipEvent& event : settings.events) {
+         events.push_back({{"name", event.name}, {"time", event.time}});
+      }
+      json["events"] = std::move(events);
+   }
+   return json;
+}
+
+
+ClipImportSettings ReadClipSettings(const std::string_view clip, const Json& json) {
+   if (!json.is_object()) {
+      throw std::runtime_error(std::format("the settings of clip '{}' must be an object", clip));
+   }
+   ClipImportSettings settings;
+   if (const auto rootMotion = json.find("rootMotion"); rootMotion != json.end()) {
+      settings.rootMotion = ReadRootMotion(*rootMotion);
+   }
+   if (const auto events = json.find("events"); events != json.end()) {
+      if (!events->is_array()) {
+         throw std::runtime_error(std::format("the events of clip '{}' must be an array", clip));
+      }
+      for (const Json& event : *events) {
+         if (!event.is_object()) {
+            throw std::runtime_error(std::format("an event of clip '{}' is not an object", clip));
+         }
+         ClipEvent& added = settings.events.emplace_back(ClipEvent{.name = GetOr<std::string>(event, "name", ""), .time = GetOr<float>(event, "time", 0.0f)});
+         if (added.name.empty()) {
+            throw std::runtime_error(std::format("an event of clip '{}' has no name", clip));
+         }
+         if (!std::isfinite(added.time)) {
+            throw std::runtime_error(std::format("event '{}' of clip '{}' has no time", added.name, clip));
+         }
+      }
+   }
+   return settings;
+}
+
+
 struct MetaFile {
    AssetId id;
    AssetImporter importer = AssetImporter::Gltf;
@@ -140,6 +252,19 @@ std::string WriteMeta(const MetaFile& meta) {
          {"importLights", meta.settings.isLightImportEnabled},
          {"clipSampleRate", meta.settings.clipSampleRate},
       };
+      // Root motion and clips are written only when there is something to say, so that the
+      // .meta of a model without animation stays short.
+      Json& settings = json["settings"];
+      if (meta.settings.rootMotion != RootMotionSettings{}) {
+         settings["rootMotion"] = WriteRootMotion(meta.settings.rootMotion);
+      }
+      if (!meta.settings.clips.empty()) {
+         Json clips = Json::object();
+         for (const auto& [name, clip] : meta.settings.clips) {
+            clips[name] = WriteClipSettings(clip);
+         }
+         settings["clips"] = std::move(clips);
+      }
    }
    return json.dump(3) + "\n";
 }
@@ -173,6 +298,17 @@ MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImpor
       meta.settings.scale = GetOr<float>(*settings, "scale", meta.settings.scale);
       meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
       meta.settings.clipSampleRate = GetOr<float>(*settings, "clipSampleRate", meta.settings.clipSampleRate);
+      if (const auto rootMotion = settings->find("rootMotion"); rootMotion != settings->end()) {
+         meta.settings.rootMotion = ReadRootMotion(*rootMotion);
+      }
+      if (const auto clips = settings->find("clips"); clips != settings->end()) {
+         if (!clips->is_object()) {
+            throw std::runtime_error("'clips' must be an object, of settings by clip name");
+         }
+         for (const auto& [name, clip] : clips->items()) {
+            meta.settings.clips.emplace(name, ReadClipSettings(name, clip));
+         }
+      }
    }
    if (!(meta.settings.scale > 0.0f)) {
       throw std::runtime_error(std::format("'scale' must be greater than zero, not {}", meta.settings.scale));

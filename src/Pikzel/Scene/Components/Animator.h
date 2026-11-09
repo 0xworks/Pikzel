@@ -2,11 +2,21 @@
 
 #include "Pikzel/Asset/AssetId.h"
 
+#include <rtm/quatf.h>
 #include <rtm/types.h>
+#include <rtm/vector4f.h>
 
+#include <string>
 #include <vector>
 
 namespace Pikzel {
+
+// An event a clip passed in an update (see ClipEvent).
+struct AnimationEvent {
+   std::string name;
+   // The clip it came from.
+   AssetId clip;
+};
 
 // Poses a skeleton, and with it every skinned mesh bound to that skeleton that is the
 // entity itself or below it in the hierarchy.
@@ -24,6 +34,10 @@ namespace Pikzel {
 //
 // For now an Animator plays one clip, or holds the rest pose if it has none. Animation
 // graphs, which blend and choose between clips, come later (see docs/AnimationBrief.md).
+//
+// A clip with root motion plays in place relative to the entity, and the entity itself is
+// moved by how far the clip moved: RootMotion, which AnimationSystem::ApplyRootMotion adds
+// to the entity's Transform (see Animation/RootMotion.h).
 //
 // Skeleton is set when a model is instantiated, from the skeleton its skinned meshes are
 // bound to, rather than chosen by hand, and kept so that the character goes on working if
@@ -52,6 +66,14 @@ struct Animator {
    // The skeleton ModelPose was made for. It differs from Skeleton for the moment between
    // Skeleton changing and the next update.
    AssetId PoseSkeleton;
+
+   // How far the clip's root motion moved the character in the last update, in the entity's
+   // own space: to be applied before the entity's Transform. Identity for a clip without root
+   // motion, a paused clip, or a time set directly.
+   rtm::vqvf RootMotion = {rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)};
+   // The events the clip passed in the last update, in the order it passed them. Cleared at
+   // the start of each update; read them before the next.
+   std::vector<AnimationEvent> Events;
 };
 
 }

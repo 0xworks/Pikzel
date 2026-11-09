@@ -554,7 +554,7 @@ namespace {
 // Node 0 (a root) holds the leg's joints, hip (1) and knee (2), and a prop (3) hangs from
 // the knee. Node 4, a second root, places the skinned body beside the skeleton, as glTF files
 // often do. Its one animation, "Lift", raises the hip from y = 1 to y = 3 over 2 seconds.
-pk::ImportedModel ImportSkinnedLeg() {
+pk::ImportedModel ImportSkinnedLeg(const pk::ModelImportSettings& settings = {}) {
    pk::ModelData model;
    for (int i = 0; i < 6; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
@@ -589,7 +589,7 @@ pk::ImportedModel ImportSkinnedLeg() {
    pk::AnimationData lift{.name = "Lift"};
    lift.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 2.0f}, .values = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 3.0f, 0.0f)}});
    model.animations.push_back(std::move(lift));
-   return pk::SplitModel(model, {.High = 1, .Low = 1}, "Leg", {});
+   return pk::SplitModel(model, {.High = 1, .Low = 1}, "Leg", settings);
 }
 
 }
@@ -669,4 +669,60 @@ TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]
    animator.Clip = {};
    animation.Update(scene, 0.5f);
    CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+}
+
+
+TEST_CASE("The animation system reports root motion and events, and can move entities by it", "[Scene][animation]") {
+   // The hip's rise becomes root motion, a metre a second, and the clip has an event halfway.
+   pk::ModelImportSettings settings;
+   settings.rootMotion = {.joint = "Hip", .mask = {.translationAxes = {false, true, false}, .rotation = pk::RootMotionRotation::None}};
+   settings.clips["Lift"].events = {{.name = "Halfway", .time = 1.0f}};
+   pk::ImportedModel imported = ImportSkinnedLeg(settings);
+   const pk::AssetId clipId = imported.clips[0].id;
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(clipId, std::move(imported.clips[0].asset));
+   pk::Scene scene;
+   pk::InstantiateModel(scene, imported.model.asset);
+   pk::Entity root;
+   scene.Each<pk::Animator>([&](const pk::Entity entity, pk::Animator&) {
+      root = entity;
+   });
+   REQUIRE_FALSE(root.IsNull());
+   pk::Animator& animator = scene.Get<pk::Animator>(root);
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+
+   // The hip stays where it started relative to the entity, and the entity rises instead.
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(animator.RootMotion.translation), WithinAbs(0.5f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+   CHECK(animator.Events.empty());
+   animation.ApplyRootMotion(scene);
+   CHECK_THAT(rtm::vector_get_y(scene.Get<pk::Transform>(root).Translation), WithinAbs(0.5f, 1e-5f));
+
+   animation.Update(scene, 1.0f);
+   REQUIRE(animator.Events.size() == 1);
+   CHECK(animator.Events[0].name == "Halfway");
+   CHECK(animator.Events[0].clip == clipId);
+   animation.ApplyRootMotion(scene);
+   CHECK_THAT(rtm::vector_get_y(scene.Get<pk::Transform>(root).Translation), WithinAbs(1.5f, 1e-5f));
+
+   // Looping carries on upwards rather than dropping back: from 1.5 s round to 0.5 s is a metre.
+   animation.Update(scene, 1.0f);
+   CHECK_THAT(animator.Time, WithinAbs(0.25f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(animator.RootMotion.translation), WithinAbs(1.0f, 1e-5f));
+
+   // Scrubbing moves the time without moving the character or firing events.
+   animator.PlaybackRate = 0.0f;
+   animator.Time = 0.75f;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(animator.RootMotion.translation), WithinAbs(0.0f, 1e-6f));
+   CHECK(animator.Events.empty());
+
+   // Paused, the entity is left exactly where it is.
+   const pk::Transform before = scene.Get<pk::Transform>(root);
+   animation.ApplyRootMotion(scene);
+   CHECK(rtm::vector_all_equal3(scene.Get<pk::Transform>(root).Translation, before.Translation));
+   CHECK(rtm::quat_get_w(scene.Get<pk::Transform>(root).Rotation) == rtm::quat_get_w(before.Rotation));
 }

@@ -1,19 +1,20 @@
 # Animation
 
-This document describes Pikzel's skeletal animation as it stands: skeletons, skins and animations imported from glTF, clips and their playback, the `Animator` that plays a clip on a skeleton in a scene, and skinning on the GPU. The design it is heading towards (blending, animation graphs, root motion, IK, retargeting) is set out in [AnimationBrief.md](AnimationBrief.md), whose sections move here as they are built. So far that is the first two steps of its build order: a character can be imported and drawn playing one of its clips, looping or not, at any speed, forwards or backwards, with the editor's timeline to pause, step and scrub it.
+This document describes Pikzel's skeletal animation as it stands: skeletons, skins and animations imported from glTF, clips and their playback, the `Animator` that plays a clip on a skeleton in a scene, and skinning on the GPU. The design it is heading towards (blending, animation graphs, root motion, IK, retargeting) is set out in [AnimationBrief.md](AnimationBrief.md), whose sections move here as they are built. So far that is the first three steps of its build order: a character can be imported and drawn playing one of its clips, looping or not, at any speed, forwards or backwards, with the editor's timeline to pause, step and scrub it; a clip's root motion can be taken out of it on import and moves the character instead; and a clip's events are reported as playback passes them.
 
 ## Pieces
 
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `Skeleton`, `LocalToModel`, `NoParent` | `Animation/Skeleton.h` | A hierarchy of joints and its rest pose, with derived data computed once. |
-| `Clip`, `ClipJoint`, `ClipTrack`, `SampleClip` | `Animation/Clip.h` | A clip's frames, and sampling it into a pose at any time. |
-| `AdvancePlayback`, `PlaybackStep` | `Animation/Playback.h` | Moving a clip's normalized time along: speed, direction, looping and finishing. |
+| `Clip`, `ClipJoint`, `ClipTrack`, `ClipEvent`, `SampleClip`, `SampleRootMotion` | `Animation/Clip.h` | A clip's frames, root track and events, and sampling it into a pose at any time. |
+| `AdvancePlayback`, `PlaybackStep`, `PlaybackSpan`, `FindCrossedEvents` | `Animation/Playback.h` | Moving a clip's normalized time along: speed, direction, looping and finishing; and which events a step of it passes. |
+| `ExtractRootMotion`, `GetRootMotion`, `RootMotionMask` | `Animation/RootMotion.h` | Taking root motion out of a joint at import, and how far a step of playback moves the character. |
 | `SkinVertex`, `SkinData`, `AnimationData`, `SampleAnimationChannel` | `Asset/ModelData.h` | A vertex's joints and weights, a glTF skin, and a glTF animation's channels, as the importer reads them. |
 | `SkeletonAsset`, `ClipAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton and clip assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
-| `SplitModel` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips (see [AssetSystem.md](AssetSystem.md#skeletons)). |
-| `Animator` | `Scene/Components/Animator.h` | Plays a clip on a skeleton, and poses the skinned meshes bound to it, in a scene. |
-| `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s clip and works out its pose every frame. |
+| `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion and events as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
+| `Animator`, `AnimationEvent` | `Scene/Components/Animator.h` | Plays a clip on a skeleton, and poses the skinned meshes bound to it, in a scene; and what the clip did in the last update. |
+| `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s clip and works out its pose, root motion and events every frame; moves characters by their root motion. |
 | `SceneRenderer` | `Renderer/SceneRenderer.h` | Skins meshes in a compute pass, and draws skeletons (see [SceneRenderer.md](SceneRenderer.md#skinned-meshes)). |
 | `TimelinePanel` | `PikzelEd/Panels/TimelinePanel.h` | The editor's controls for the selected character's clip. |
 
@@ -25,7 +26,8 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 glTF skins, animations ──ImportGltf──► SkinData + SkinVertex per vertex, AnimationData
                                           │
                                 SplitModel│ skins ──► skeletons (joints parents first)
-                                          │ animations ──► clips, resampled, in joint order
+                                          │ animations ──► clips, resampled, in joint order,
+                                          │   root motion extracted, events added
                                           ▼
           SkeletonAsset, ClipAsset, MeshAsset::skin, ModelAsset::skeletons (with their clips)
                                           │
@@ -34,6 +36,10 @@ glTF skins, animations ──ImportGltf──► SkinData + SkinVertex per verte
                                           ▼
    each frame:  AnimationSystem::Update ──► AdvancePlayback, SampleClip, LocalToModel
                                           │       ──► Animator::ModelPose
+                                          │   GetRootMotion, FindCrossedEvents
+                                          │       ──► Animator::RootMotion, Animator::Events
+                 AnimationSystem::        │
+                   ApplyRootMotion        │ RootMotion ──► the Animator entity's Transform
                             SceneRenderer │ joint matrices ──► skinning compute pass ──► every draw pass
 ```
 
@@ -75,7 +81,59 @@ A playing clip keeps its time as **normalized time**, the fraction played: 0 at 
 
 - **Looping.** A looping clip wraps past its end to its start, or past its start to its end when playing backwards, and the step counts the wraps. A long step through a short clip can wrap several times, and each counts, so that events at the loop point will fire for every one. The arithmetic is in double precision, so that many loops in one step still leave an accurate fraction.
 - **Finishing.** A clip that does not loop stops at its end (its start, backwards), and the step that gets there reports that it finished. Later steps report nothing, so a finish is reported once.
-- **Setting the time.** The time is clamped to [0, 1] before it moves, so a time set from outside (by scrubbing, or left by a longer clip) is always valid. Setting it directly counts as no playback at all: once clips have root motion and events, a time set directly will produce neither.
+- **Setting the time.** The time is clamped to [0, 1] before it moves, so a time set from outside (by scrubbing, or left by a longer clip) is always valid. Setting it directly counts as no playback at all: a time set directly produces neither root motion nor events (see below).
+
+## Root motion
+
+A moving clip, a walk authored to cover ground, keeps the feet planted: the character travels exactly as far as its stride does. Played as it is, though, it walks away from its entity and snaps back each time it loops, and the entity, which is what the game moves, collides and follows with a camera, stays where it was. **Root motion** fixes both. On import, the movement is taken out of one joint (the root, or the hips) and kept as a separate **root track**. The pose then plays in place relative to the entity, and each update the entity is moved by however far the root track moved.
+
+**Extraction happens at import** (`ExtractRootMotion`), so the runtime only ever sees joint tracks and a root track, as the brief asks. The import settings (`RootMotionSettings`, see [AssetSystem.md](AssetSystem.md#where-a-sources-id-lives-the-meta-file)) name the joint and a mask of what to extract:
+
+- **Translation** by axis, in model space. The default takes x and z, the horizontal, and leaves y in the pose, so a walk's bob and a jump's height stay where they are while the character moves across the ground. A climb would take y too.
+- **Rotation**: none, **yaw** (the default: turning about the model's up axis, +y, glTF's up), or all of it. Yaw is the rotation's *twist* about the up axis: keep the quaternion's y and w and renormalize. This splits any rotation into a turn about up and a remaining tilt, and works whatever the joint's resting orientation, which matters because rigs exported from z-up tools often have a root lying a quarter turn on its back.
+- **Discard**, which extracts and throws the movement away, for clips whose movement the game decides itself.
+
+The model has one set of these for all its clips, since clips exported together usually share a rig, and any clip can have its own instead (`ClipImportSettings`).
+
+For frame f, with M the joint's transform in model space (from the joint and its ancestors' frames), extraction computes
+
+```
+E[f] = the masked part of M[f]          (its yaw, and its x and z, by default)
+R[f] = inverse(E[0]) then E[f]          the root track
+M[f] = M[f] then inverse(R[f])          the joint, relative to where the character now is
+```
+
+and writes the joint's new transform relative to its parent back into the clip. Measuring from the first frame leaves the first frame's pose untouched: hips that start a little forward of the character's origin stay there rather than being pulled back to it. Extracting in model space, rather than from the joint's own channels, means any joint can carry the motion, a root or hips below a rotated root, and "horizontal" means the model's horizontal rather than the joint's.
+
+**At runtime**, `GetRootMotion` turns a step of playback into how far the character moved in it. Between two times a and b of the clip, the movement is
+
+```
+R[b] then inverse(R[a])
+```
+
+which is relative to where the character was at a: the transform to apply *before* the entity's own, so that "forwards" is wherever the character faces, and a character that turns while it walks curves rather than sidestepping. A step that loops is followed piece by piece, each piece relative to where the last left the character:
+
+- **forwards**: a to the end, then a whole clip for each further loop, then the start to b;
+- **backwards**: a to the start, then whole clips backwards, then the end to b.
+
+A clip's end is its last frame, so the root track there is exact without sampling between frames. A step of no movement gives nothing, and that is how scrubbing produces no root motion: the step after a time is set starts from the time set (see below).
+
+`AnimationSystem::Update` puts each Animator's movement in `Animator::RootMotion`. **Applying it** is separate: `AnimationSystem::ApplyRootMotion` combines it with each Animator entity's `Transform`, before it, and is called after `Update` and before world transforms are computed. Not everything that plays clips wants the scene changed by them. The editor plays clips while the scene is edited, and moving characters there would change the scene being saved, behind the back of undo; it does not call it, so characters with root motion walk in place there. A character controller, once there is physics, will want to take the movement and decide itself where the character can go.
+
+## Events
+
+An **event** is a named moment in a clip, a footstep or a weapon release, for gameplay, audio and effects to react to. glTF has no way to carry them, so they are authored in the model's import settings, by clip, as a name and a time in seconds (an event outside its clip is moved to its nearest end, and reported). A clip keeps its events sorted by time.
+
+Each update, the animation system finds the events the step of playback passed (`FindCrossedEvents`) and lists them, in the order they were passed, in `Animator::Events`, which is cleared at the start of the next update. Scripts and audio, when they exist, will read the list after the update; for now ModelViewer logs it and the editor's timeline shows it.
+
+A step's stretch of the clip is a `PlaybackSpan`: the normalized time it started from, the one it ended at, how many times it wrapped and in which direction. Finding the events it passes is easiest on an unwrapped time line, on which loop n of the clip covers [n, n + 1]: playing forwards from 0.75, looping twice, to 0.25 covers (0.75, 2.25], and an event at normalized time e happens at e + n for every n. An event fires for each of its times in the stretch, which counts every loop, as `AdvancePlayback` does. Two rules decide the ends:
+
+- **The stretch is open at its start and closed at its end** (forwards; mirrored backwards). An event at the time a step starts from fired on the step that arrived there, and one at the time a step stops at fires now, so a non-looping clip that reaches its end fires an event placed there.
+- **The two ends of a looping clip are the same moment**, so an event at its start or its end fires once at each wrap.
+
+Scrubbing passes no events, for the same reason it produces no root motion. When the editor's timeline sets the time, the next step starts from the time set, not from where the clip was before: the span covers only the playback after the scrub.
+
+Graph events (players looping and finishing, states entered and exited) and filtering events of clips blended in at low weight come with blending and graphs.
 
 ## In the scene
 
@@ -87,15 +145,15 @@ Until sockets exist, nodes below a joint that are not joints themselves (a prop 
 
 A skinned mesh is drawn by the nearest `Animator` at or above its entity that has a pose of the mesh's skeleton. glTF often places a skinned mesh beside its skeleton rather than below it, so `InstantiateModel` moves such meshes below their Animator's entity. That costs nothing in where the mesh is drawn: glTF ignores a skinned mesh node's own transform, since its joints place every vertex, and so does the engine.
 
-An Animator's saved fields are its `Skeleton`, its `Clip`, its `Speed` and whether it loops (`IsLooping`). The skeleton is set from the model rather than chosen by hand, and kept so that a character goes on working if its meshes are swapped for others bound to the same skeleton. The clip starts as the skeleton's first, so that an animated model moves as soon as it is placed, and can be changed for another made for the same skeleton, or for none, which holds the rest pose. `Time` (normalized), `PlaybackRate`, `ModelPose` and `PoseSkeleton` are runtime state. `PlaybackRate` multiplies the speed, for tools to pause (0) or reverse (−1) playback without touching the saved speed, as the editor's timeline does.
+An Animator's saved fields are its `Skeleton`, its `Clip`, its `Speed` and whether it loops (`IsLooping`). The skeleton is set from the model rather than chosen by hand, and kept so that a character goes on working if its meshes are swapped for others bound to the same skeleton. The clip starts as the skeleton's first, so that an animated model moves as soon as it is placed, and can be changed for another made for the same skeleton, or for none, which holds the rest pose. `Time` (normalized), `PlaybackRate`, `ModelPose`, `PoseSkeleton`, `RootMotion` and `Events` are runtime state. `PlaybackRate` multiplies the speed, for tools to pause (0) or reverse (−1) playback without touching the saved speed, as the editor's timeline does.
 
 ## The animation system
 
-`AnimationSystem::Update(scene, deltaTime)` updates every `Animator` in a scene: it finds the Animator's skeleton and clip through the `AssetManager` (loading them in the background the first time), advances the clip's time by deltaTime seconds at the Animator's speed (`AdvancePlayback`), samples it into a joint-local pose (`SampleClip`), and takes that to model space (`LocalToModel`) in `Animator::ModelPose`, each joint in the skeleton's model space. The joint-local pose is kept by the system between updates, and the model pose by the Animator, so neither allocates after the first frame.
+`AnimationSystem::Update(scene, deltaTime)` updates every `Animator` in a scene: it finds the Animator's skeleton and clip through the `AssetManager` (loading them in the background the first time), advances the clip's time by deltaTime seconds at the Animator's speed (`AdvancePlayback`), samples it into a joint-local pose (`SampleClip`), and takes that to model space (`LocalToModel`) in `Animator::ModelPose`, each joint in the skeleton's model space. It also sets `Animator::RootMotion` and `Animator::Events` to what the step of playback did (see [Root motion](#root-motion) and [Events](#events)); an Animator with no clip playing gets none of either. `ApplyRootMotion` then moves each Animator's entity by its root motion, for programs that want characters moved; ModelViewer calls it, and the editor does not. The joint-local pose is kept by the system between updates, and the model pose by the Animator, so neither allocates after the first frame.
 
 An Animator whose skeleton has not loaded has no pose, and its meshes are not drawn until it has, as a mesh is not drawn before its materials are ready. One without a clip, or whose clip is still loading, holds the rest pose, and its time stands still. A clip made for another skeleton would move the wrong joints, or read past the end of the pose, so it is not played: the Animator holds the rest pose, and the clip is reported once. A deltaTime of 0 poses every Animator where it is, for when a scene has just been opened.
 
-Call `Update` once a frame, before `Scene::UpdateWorldTransforms` (root motion will change Transforms) and before rendering. `LoadAssets` waits for a scene's skeletons and clips, for when a scene is opened, and `InvalidateAssets` and `ReleaseAssets` work as the renderer's do. `FindClip` gives tools a loaded clip, for its length and frames. ModelViewer and the editor both own one, and pass the time since the last frame, capped at a tenth of a second so that a long frame (a window being dragged, assets compiling) does not jump characters far ahead.
+Call `Update` once a frame, then `ApplyRootMotion` if characters should move, before `Scene::UpdateWorldTransforms` and before rendering. `LoadAssets` waits for a scene's skeletons and clips, for when a scene is opened, and `InvalidateAssets` and `ReleaseAssets` work as the renderer's do. `FindClip` gives tools a loaded clip, for its length and frames. ModelViewer and the editor both own one, and pass the time since the last frame, capped at a tenth of a second so that a long frame (a window being dragged, assets compiling) does not jump characters far ahead.
 
 ## On the GPU
 
@@ -105,7 +163,7 @@ Joint matrices go to the GPU as a 3×4 row-major matrix, 48 bytes each (`JointMa
 
 ## Seeing it
 
-ModelViewer plays a model's first clip, looping, and lists the model's clips in its log. `--clip <name>` plays another (Fox has `Survey`, `Walk` and `Run`), and `--speed <factor>` plays it faster, slower or, negative, backwards. In the editor, the properties panel's Animator section chooses the clip, speed and looping, and the **Timeline** panel plays, pauses, steps and scrubs the selected character's clip (see [Editor.md](Editor.md#panels-and-shared-state)).
+ModelViewer plays a model's first clip, looping, and lists the model's clips in its log. `--clip <name>` plays another (Fox has `Survey`, `Walk` and `Run`), and `--speed <factor>` plays it faster, slower or, negative, backwards. `--root-motion <joint>` extracts root motion from the joint named, and applies it: Quaternius' Universal Animation Library 2 (its root motion version) has a joint named `root` that carries its clips' movement, so `--clip Walk_Fwd_Loop --root-motion root` walks the character steadily forwards and away from the camera (pan to follow), and `Turn180_L` turns it on the spot, where without the option the walk snaps back at every loop. `--event <name>@<seconds>` adds an event to the clip, which the log reports each time it is passed. None of the Khronos samples has root motion: their walks are authored in place. In the editor, the properties panel's Animator section chooses the clip, speed and looping, and the **Timeline** panel plays, pauses, steps and scrubs the selected character's clip (see [Editor.md](Editor.md#panels-and-shared-state)).
 
 `ModelViewer --show-skeleton` and the editor viewport's **Skeletons** checkbox draw every posed skeleton over the scene: a line from each joint to its parent, and each joint's axes (x red, y green, z blue) a quarter of its length long. The glTF samples BrainStem, CesiumMan and Fox are skinned and animated.
 
@@ -113,16 +171,23 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 
 - `tests/Animation/SkeletonTests.cpp`: parent ordering is enforced, model space rest poses combine joints with their parents and match `LocalToModel`, the inverse rest pose undoes the rest pose, joint lengths, finding joints by name.
 - `tests/Animation/ClipTests.cpp`: bad frame counts, durations and track ranges are rejected; sampling is exact at frames, interpolates between them (rotations the shorter way round), holds constant tracks, keeps the rest pose for what is not animated whatever the pose held before, clamps outside the clip, and refuses a skeleton of another size.
-- `tests/Animation/PlaybackTests.cpp`: normalized time follows speed and duration; loops are counted, several in one step; playing backwards wraps at the start; a clip that does not loop stops and reports finishing once; a clip of no length, or a step of no time, stays put; a time set from outside is clamped.
+- `tests/Animation/PlaybackTests.cpp`: normalized time follows speed and duration; loops are counted, several in one step; playing backwards wraps at the start; a clip that does not loop stops and reports finishing once; a clip of no length, or a step of no time, stays put; a time set from outside is clamped. Events: kept in time order and refused outside their clip; passed after the start of a step and up to its end; every event of every loop, in order; latest first backwards; none for a span of no length.
+- `tests/Animation/RootMotionTests.cpp`: extraction takes the masked translation from where the joint started and leaves the rest (a bob) in the pose; takes yaw out of a rotated root and leaves its tilt; is measured in model space through a rotated parent; with nothing masked changes nothing. The root track is checked and sampled between frames. Root motion over a span follows the track, forwards and backwards, is nothing for a span of no length, carries on across one or several loops, and turns with the character from one loop to the next.
 - `tests/Asset/AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation.
 - `tests/Asset/GltfImporterTests.cpp`: skins, inverse bind matrices, and joints and weights per vertex (normalised, with unweighted joints cleared); vertices bound to joints their skin lacks are rejected; animations keep their keys.
 - `tests/Asset/ModelSplitterTests.cpp`: skins become skeletons, parents first, with the mesh's joints remapped; nodes between joints become joints; animations become clips at the sample rate, with constant tracks collapsed, a root joint scaled with the model, and channels on other nodes skipped.
 - `tests/Asset/AssetFileTests.cpp`: skeletons, clips, mesh skins and model skeletons with their clips round-trip; skins that disagree with their mesh, and clips with tracks out of range, are rejected.
-- `tests/Scene/SceneTests.cpp`: instantiating a skinned model creates no joint entities, puts the Animator where the skeleton hangs, playing its first clip, and moves the skinned mesh below it; the animation system plays, pauses and reverses a clip, and holds the rest pose without one.
+- `tests/Scene/SceneTests.cpp`: instantiating a skinned model creates no joint entities, puts the Animator where the skeleton hangs, playing its first clip, and moves the skinned mesh below it; the animation system plays, pauses and reverses a clip, and holds the rest pose without one; it reports root motion and events, moves the entity by the root motion when asked, carries on across a loop, and reports neither after scrubbing.
 
 ## Not yet
 
-The rest of the brief's build order, starting with root motion and events, then blending, graphs, IK and retargeting. Closer to what exists:
+The rest of the brief's build order, starting with blending and the graph compiler, then blend spaces, state machines, IK and retargeting. Closer to what exists:
+
+- **Root motion in the editor.** Characters play in place while a scene is edited (see [Root motion](#root-motion)). A play mode, which runs a copy of the scene, is where they will move.
+- **A character controller** to hand root motion to, once there is physics, rather than writing it straight to the Transform.
+- **Dispatching events** to scripts and audio, which do not exist yet. Events are listed on the Animator for whatever reads them.
+- **The additive reference pose** import setting, which comes with additive blending.
+- **A preview of the extracted root motion path** in the clip import settings.
 
 - **Animating ordinary entities.** Channels moving nodes that are not joints (a door, a prop, the node a skeleton hangs from) are skipped on import, and reported. BrainStem has one.
 - **Choosing an animation's time span.** A clip runs from its animation's first key to its last. Clips whose first key is not at 0 start at that key, which is usually what is wanted, but cannot be told otherwise yet.
