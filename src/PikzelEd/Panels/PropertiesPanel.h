@@ -13,6 +13,7 @@ namespace Pikzel {
 class AssetDatabase;
 class Scene;
 struct ComponentDescription;
+struct Environment;
 struct FieldDescription;
 struct Light;
 struct Transform;
@@ -26,7 +27,8 @@ struct Transform;
 //
 // That is the default, not a rule. Some components need editing that their fields alone
 // cannot describe, and get a hand-written section instead (see DrawComponent): Light shows
-// only the fields that apply to its type of light, for example. Generated sections cover the
+// only the fields that apply to its type of light, for example, and Environment picks its
+// panorama from the project's environment assets. Generated sections cover the
 // common case, so hand-written ones are kept for components where they add something.
 //
 // Edits are written straight into the scene by the widgets, and recorded for undo as they
@@ -39,12 +41,13 @@ protected:
    void OnImGui(EditorContext& context) override;
 
 private:
+   EditResult DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context);
    // assets names the assets that fields refer to.
-   EditResult DrawComponent(const ComponentDescription& description, void* component, const AssetDatabase& assets);
    EditResult DrawFields(const ComponentDescription& description, void* component, const AssetDatabase& assets);
    EditResult DrawField(const FieldDescription& field, void* component, const AssetDatabase& assets);
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
+   EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 

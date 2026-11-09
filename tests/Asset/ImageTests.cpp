@@ -133,6 +133,30 @@ TEST_CASE("Radiance HDR images decode to linear floats beyond 1", "[asset][image
 }
 
 
+TEST_CASE("Shrinking an HDR image averages it down to the width asked for", "[asset][image]") {
+   // 4x2, every texel 0 but one of 8: halved to 2x1, the texel it falls in averages 4 texels.
+   pk::HdrImageData image{.width = 4, .height = 2, .texels = std::vector<float>(4 * 2 * 4, 0.0f)};
+   for (std::size_t i = 3; i < image.texels.size(); i += 4) {
+      image.texels[i] = 1.0f;
+   }
+   image.texels[0] = 8.0f;
+
+   pk::ShrinkHdrImage(image, 2);
+   REQUIRE(image.width == 2);
+   REQUIRE(image.height == 1);
+   REQUIRE(image.texels.size() == 8);
+   CHECK(image.texels[0] == 2.0f);
+   CHECK(image.texels[3] == 1.0f);
+   CHECK(image.texels[4] == 0.0f);
+
+   // An image already narrow enough is left alone.
+   const std::vector<float> before = image.texels;
+   pk::ShrinkHdrImage(image, 2);
+   CHECK(image.width == 2);
+   CHECK(image.texels == before);
+}
+
+
 TEST_CASE("Decoding a non-HDR image as HDR throws", "[asset][image]") {
    const std::vector<std::byte> garbage(64, std::byte{0x5A});
    CHECK_THROWS_AS(pk::DecodeHdrImage(garbage), std::runtime_error);

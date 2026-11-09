@@ -141,5 +141,5 @@ Before the asset system, a `MeshInstance` recorded a model file path and a mesh 
 
 - **Entity references inside components**, translated to and from `Id`s automatically. That needs an `Entity` field type (see [ComponentReflection.md](ComponentReflection.md#not-yet)).
 - **Prefabs**, and the stable identities for nodes inside imported models that they need (see [Scene.md](Scene.md#instantiating-models)).
-- **Scene settings**, such as the environment and exposure, which belong to the renderer and the editor for now and are not saved.
+- **Scene settings**, such as exposure, which belongs to the editor for now and is not saved. (The environment is a component, so it is saved like any other.)
 - **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games.

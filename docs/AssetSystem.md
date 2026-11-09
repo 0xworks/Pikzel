@@ -7,7 +7,7 @@ This document describes how a project's source files become assets that the engi
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `AssetId`, `GenerateAssetId`, `DeriveAssetId` | `Asset/AssetId.h` | A 128-bit asset identity, random or derived from another. |
-| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
 | `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material and texture asset per part. |
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
 | `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
@@ -95,7 +95,12 @@ database.Refresh();                          // scan Assets, create missing .met
 const Pikzel::CompileResult result = database.CompileStale();
 ```
 
-Compiling a source runs its importer (`ImportGltf`) with its settings, splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to), writes each asset's file into `Library/Assets`, and writes an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
+Compiling a source runs its importer, chosen by the file's extension and named in its `.meta` (`"importer"`), so that a `.meta` copied beside the wrong kind of file is reported rather than misread:
+
+- **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to).
+- **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).
+
+Each asset's file is written into `Library/Assets`, followed by an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
 
 Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG, generating mip chains. Loading a compiled asset is reading a file and copying its contents into place. Texture compression (BC7 through KTX-Software) and mesh optimisation (meshoptimizer) belong here too, and are the next additions.
 

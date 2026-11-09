@@ -1,9 +1,8 @@
 #include "PikzelEd/Editor.h"
-#include "Pikzel/Asset/Image.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Renderer/Environment.h"
 #include "Pikzel/Renderer/Exposure.h"
+#include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
@@ -37,12 +36,9 @@ namespace Pikzel {
 
 namespace {
 
-// Direct midday sunlight is around 100,000 lux. A clear sky's luminance is roughly 6% of the
-// sun's illuminance (in candela per square metre against lux), and light bounced up from the
-// ground a few percent.
+// Direct midday sunlight is around 100,000 lux. The Environment component's defaults are a
+// clear sky to go with it.
 constexpr float s_SunIlluminance = 100'000.0f;
-constexpr float s_SkyFraction = 0.06f;
-constexpr float s_GroundFraction = 0.02f;
 
 
 // Adds a sun: a directional light from high in the sky and to one side, slightly warm. It
@@ -58,6 +54,13 @@ void AddSun(Scene& scene) {
    const Entity sun = scene.CreateEntity("Sun");
    scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
    scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
+}
+
+
+// Adds the sky: an Environment with its defaults, a simple sky to go with the sun, which the
+// user can give a panorama.
+void AddSky(Scene& scene) {
+   scene.Add<Environment>(scene.CreateEntity("Environment"));
 }
 
 
@@ -144,18 +147,8 @@ Editor::Editor(const EditorSettings& settings)
    }
 
    // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
-   // their own lights, or by a panorama, may need the exposure adjusting in the viewport.
+   // their own lights may need the exposure adjusting in the viewport.
    m_Viewport->SetEv100(ComputeMeteredEv100(s_SunIlluminance));
-
-   // The environment belongs to the renderer, not the scene, so it is not saved with scenes.
-   if (!settings.environmentPath.empty()) {
-      const HdrImageData panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(settings.environmentPath));
-      m_SceneRenderer.SetEnvironment(Environment(m_Device, panorama));
-   } else {
-      const float sky = s_SunIlluminance * s_SkyFraction;
-      const float ground = s_SunIlluminance * s_GroundFraction;
-      m_SceneRenderer.SetEnvironment(Environment(m_Device, {sky * 0.7f, sky * 0.85f, sky}, {ground, ground * 0.9f, ground * 0.8f}));
-   }
 }
 
 
@@ -203,6 +196,7 @@ EditorExit Editor::Run() {
 void Editor::NewScene() {
    Scene scene;
    AddSun(scene);
+   AddSky(scene);
    SetScene(std::move(scene), {});
 }
 

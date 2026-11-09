@@ -1,5 +1,6 @@
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
@@ -45,6 +46,15 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
    // Not editable yet: choosing a different mesh needs an asset picker in the editor.
    registry.Register<MeshInstance>("MeshInstance")
       .Field<&MeshInstance::Mesh>("mesh", {.isEditable = false, .isRequired = true});
+
+   // The sky colors are saved even with a panorama, so that removing the panorama brings the
+   // same sky back.
+   registry.Register<Environment>("Environment")
+      .Field<&Environment::Panorama>("panorama")
+      .Field<&Environment::SkyColor>("skyColor", {.hint = FieldHint::Color})
+      .Field<&Environment::GroundColor>("groundColor", {.hint = FieldHint::Color})
+      .Field<&Environment::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})
+      .Field<&Environment::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"});
 }
 
 }

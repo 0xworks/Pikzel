@@ -12,6 +12,8 @@ std::string_view GetAssetTypeName(const AssetType type) {
          return "mesh";
       case AssetType::Model:
          return "model";
+      case AssetType::Environment:
+         return "environment";
    }
    return "unknown asset type";
 }

@@ -166,6 +166,11 @@ void Text(const char* label, const std::string_view value) {
 }
 
 
+void Row(const char* label) {
+   BeginRow(label);
+}
+
+
 EditResult Float(const char* label, float& value, const FloatSettings& settings) {
    const ScopedId id(label);
    BeginRow(label);

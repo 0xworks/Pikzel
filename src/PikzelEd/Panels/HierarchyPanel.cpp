@@ -111,7 +111,7 @@ void HierarchyPanel::OnImGui(EditorContext& context) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped};
       }
       // A model dragged from the asset browser is added as a root.
-      if (const std::optional<AssetId> model = AcceptModelDrop(context.assetDatabase)) {
+      if (const std::optional<AssetId> model = AcceptAssetDrop(context.assetDatabase, AssetType::Model)) {
          m_PendingEdit = {.kind = PendingEdit::Kind::AddModel, .model = *model};
       }
       ImGui::EndDragDropTarget();
@@ -210,7 +210,7 @@ void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const E
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped, .parent = entity};
       }
       // A model dropped on an entity is added as its last child.
-      if (const std::optional<AssetId> model = AcceptModelDrop(context.assetDatabase)) {
+      if (const std::optional<AssetId> model = AcceptAssetDrop(context.assetDatabase, AssetType::Model)) {
          m_PendingEdit = {.kind = PendingEdit::Kind::AddModel, .parent = entity, .model = *model};
       }
       ImGui::EndDragDropTarget();

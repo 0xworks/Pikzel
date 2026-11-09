@@ -40,8 +40,6 @@ struct EditorSettings {
    // A scene file to open, which must be in the project's Assets folder. Without one, the
    // editor opens the project's startup scene, or starts with a new scene if it has none.
    std::filesystem::path scenePath;
-   // An HDR panorama to light the scene with. Empty for a simple sky.
-   std::filesystem::path environmentPath;
 };
 
 // PikzelEd, the Pikzel editor.
@@ -90,7 +88,7 @@ private:
       SaveAs,
    };
 
-   // A scene with a sun in it: what File > New gives.
+   // A scene with a sun and a sky in it: what File > New gives.
    void NewScene();
 
    // These throw std::runtime_error on failure, including for a path outside the project's

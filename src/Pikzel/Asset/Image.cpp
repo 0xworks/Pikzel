@@ -162,6 +162,21 @@ HdrImageData DecodeHdrImage(const std::span<const std::byte> fileData) {
 }
 
 
+void ShrinkHdrImage(HdrImageData& image, const uint32_t maxWidth) {
+   assert(maxWidth > 0);
+   if (image.width <= maxWidth) {
+      return;
+   }
+   // The height keeps the image's proportions, rounded to the nearest texel. Alpha is always
+   // 1, so Downsample's alpha weighting leaves this a plain box filter.
+   const uint32_t width = maxWidth;
+   const auto height = std::max(static_cast<uint32_t>((static_cast<uint64_t>(image.height) * maxWidth + image.width / 2) / image.width), 1u);
+   image.texels = Downsample(image.texels, image.width, image.height, width, height);
+   image.width = width;
+   image.height = height;
+}
+
+
 void GenerateMipChain(ImageData& image) {
    assert(image.mipCount == 1 && "GenerateMipChain() expects an image with a single mip level");
    assert(image.texels.size() == static_cast<std::size_t>(image.width) * image.height * s_Channels);

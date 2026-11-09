@@ -123,6 +123,20 @@ TEST_CASE("Compiled models round-trip", "[asset][file]") {
 }
 
 
+TEST_CASE("Compiled environments round-trip, and are checked for size", "[asset][file]") {
+   pk::EnvironmentAsset environment{.name = "Sky", .panorama = {.width = 2, .height = 1, .texels = {1.0f, 0.5f, 0.25f, 1.0f, 60000.0f, 4.0f, 2.0f, 1.0f}}};
+   const pk::EnvironmentAsset loaded = pk::DeserializeAsset<pk::EnvironmentAsset>(pk::SerializeAsset(s_Id, environment), s_Id);
+   CHECK(loaded.name == "Sky");
+   CHECK(loaded.panorama.width == 2);
+   CHECK(loaded.panorama.height == 1);
+   CHECK(loaded.panorama.texels == environment.panorama.texels);
+
+   // Texels that do not fill the panorama would be read past their end when uploaded.
+   environment.panorama.texels.pop_back();
+   CHECK_THROWS_AS(pk::DeserializeAsset<pk::EnvironmentAsset>(pk::SerializeAsset(s_Id, environment), s_Id), std::runtime_error);
+}
+
+
 TEST_CASE("Compiled asset files that are wrong or damaged are rejected", "[asset][file]") {
    const std::vector<std::byte> data = pk::SerializeAsset(s_Id, MakeMesh());
 

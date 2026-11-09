@@ -13,7 +13,8 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 | `GpuMesh`, `GpuMaterial`, `UploadMesh`, `UploadTexture`, `CreateMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A `Light` component and world transform, converted to what the shader reads. |
 | `ComputeExposure` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
-| `Environment` | `Renderer/Environment.h` | The light around the scene, prepared for image-based lighting. |
+| `Environment` | `Scene/Components/Environment.h` | The scene's surroundings: a panorama asset or a simple sky, its intensity, and whether it is seen. |
+| `EnvironmentMaps` | `Renderer/EnvironmentMaps.h` | An environment prepared for image-based lighting. |
 | `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
 
 ## Data flow
@@ -37,8 +38,8 @@ A program using it:
 Pikzel::AssetManager assets({.directory = "MyGame/Library/Assets"});
 Pikzel::SceneRenderer renderer(device, assets, swapChain);
 Pikzel::InstantiateModel(scene, assets.Load<Pikzel::ModelAsset>(modelId).Wait());
+scene.Add<Pikzel::Environment>(scene.CreateEntity("Sky"), {.Panorama = panoramaId});
 renderer.LoadAssets(scene); // optional: wait for everything, rather than streaming it in
-renderer.SetEnvironment(Pikzel::Environment(device, panorama));
 
 // Each frame:
 scene.UpdateWorldTransforms();
@@ -110,9 +111,15 @@ The camera is a `SceneView` passed to `Render`, not an entity in the scene. A ca
 
 ## Environment
 
-`SetEnvironment` replaces the light surrounding the scene. It must be called before the first `Render`, and may be called again later. It waits for the GPU to go idle before rebinding the environment textures, since frames in flight may still be reading the old ones; that makes it a load-time operation, not something to do every frame.
+The light surrounding the scene is part of the scene: an entity with an `Environment` component, saved with the scene like its lights. It names an `EnvironmentAsset` (an HDR panorama, see [AssetSystem.md](AssetSystem.md)) or has none, for a simple sky in two colors, and sets the intensity, the luminance of a value of 1. The entity's world rotation turns the environment, which is how a panorama's sun is lined up with the scene's sun; its position and scale mean nothing for something infinitely far away. A scene has one environment. Several is reported once, and one of them is used; none means the component's defaults, a clear sky to suit a 100,000 lux sun.
 
-ModelViewer sets the environment after instantiating the model and loading its assets, because the default sky's brightness is chosen from the scene's lights and bounds, which need the meshes uploaded first. That ordering is why the environment is not a constructor argument.
+An earlier version had the program hand the renderer an environment (`SetEnvironment`), so it was not saved with scenes and each program chose it its own way. Making it a component treats the sky like everything else a scene contains: saved, undone, edited in the properties panel and picked from the project's assets, with no special path in the editor. A scene-wide settings block was the other option. It suits something there is always exactly one of, but would need its own saving, undo and editing, and has no transform to turn the sky with.
+
+Each `Render` finds the environment and prepares its maps (`EnvironmentMaps`, see [Lighting.md](Lighting.md#precomputation)) if they are not ready. Preparing takes a few milliseconds of GPU time, so it happens only when the environment itself changes: once per panorama, which is then kept until the renderer's assets are released, and for the simple sky whenever its colors change. Rotation and intensity are applied as the scene is shaded (`worldToEnvironment` and `environmentIntensity` in the frame constants, and the skybox's matrix and scale), so turning or brightening an environment costs nothing. A panorama still loading, or one that failed to load, is replaced by the simple sky in the component's colors, so the scene is always lit. `LoadAssets` waits for the panorama to load, so an opened scene does not start with the wrong sky.
+
+When the maps to use change, the renderer waits for the GPU to go idle before pointing its descriptor sets at them, since frames in flight may still be reading the old ones. That happens only when an environment finishes loading or another is chosen, so waiting is simpler than keeping descriptor sets per environment.
+
+ModelViewer adds the environment entity after loading the model's assets, because the simple sky's intensity is chosen from the scene's lights and bounds, which need the meshes uploaded first. A panorama given with `--environment` is added to the asset manager directly (`AssetManager::Add`), as the model's parts are.
 
 ## Not yet
 

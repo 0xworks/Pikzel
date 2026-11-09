@@ -10,6 +10,7 @@
 #include "Pikzel/Renderer/ShaderTypes.h"
 #include "Pikzel/Renderer/ShadowCascades.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -105,6 +106,9 @@ struct FrameConstants {
    uint32_t shadowLightIndex = s_NoShadow;
    uint32_t isCascadeViewEnabled = 0;
    float pointShadowNear = 1.0f;
+   Float3x4 worldToEnvironment;
+   float environmentIntensity = 1.0f;
+   std::array<float, 3> padding = {};
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
@@ -121,8 +125,10 @@ static_assert(offsetof(FrameConstants, specularMipCount) == 656);
 static_assert(offsetof(FrameConstants, shadowLightIndex) == 660);
 static_assert(offsetof(FrameConstants, isCascadeViewEnabled) == 664);
 static_assert(offsetof(FrameConstants, pointShadowNear) == 668);
-static_assert(offsetof(FrameConstants, lights) == 672);
-static_assert(sizeof(FrameConstants) == 672 + sizeof(GpuLight) * s_MaxLights);
+static_assert(offsetof(FrameConstants, worldToEnvironment) == 672);
+static_assert(offsetof(FrameConstants, environmentIntensity) == 720);
+static_assert(offsetof(FrameConstants, lights) == 736);
+static_assert(sizeof(FrameConstants) == 736 + sizeof(GpuLight) * s_MaxLights);
 
 // Mirrors ShadowPassConstants in Model.slang: what the shadow pass needs to render one
 // shadow map (a cascade, a spot light's map, or a face of a point light's cube).
@@ -148,10 +154,10 @@ enum FrameBinding : uint32_t {
 // Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
 struct SkyboxConstants {
    Float4x4 inverseViewProjection;
-   float exposure = 1.0f;
+   float scale = 1.0f;
 };
 
-static_assert(offsetof(SkyboxConstants, exposure) == 64);
+static_assert(offsetof(SkyboxConstants, scale) == 64);
 static_assert(sizeof(SkyboxConstants) == 68);
 
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
@@ -351,6 +357,15 @@ rtm::matrix3x3f GetLinearPart(const rtm::matrix3x4f& world) {
 }
 
 
+// Takes world directions into an environment's own space, given its entity's world
+// transform. Transforms have no shear (see Transform.h), so removing the scale from the 3x3
+// part leaves the rotation, whose inverse is its transpose. With RTM's row vectors, d_world =
+// d_environment * R, so d_environment = d_world * transpose(R).
+rtm::matrix3x3f ComputeWorldToEnvironment(const rtm::matrix3x4f& world) {
+   return rtm::matrix_transpose(rtm::matrix_remove_scale(GetLinearPart(world)));
+}
+
+
 // The determinant of the 3x3 part says how a transform changes volumes: zero means it
 // flattens the mesh (glTF uses a zero scale to hide nodes), and negative means it mirrors
 // it.
@@ -547,6 +562,9 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 : SceneRenderer(device, assets, SceneRendererSettings{.colorFormat = swapChain.GetFormat(), .depthFormat = swapChain.GetDepthFormat(), .framesInFlight = swapChain.GetFramesInFlight()}) {}
 
 
+// The simple sky is not made here: the first Render makes it in the colors the scene asks
+// for (see PrepareEnvironment).
+//
 // The samplers: materials' textures repeat, with anisotropic filtering. The environment is
 // clamped, so that the BRDF lookup table's edges are not blended with the opposite edges.
 // The shadow maps are read with a comparison sampler: linear filtering makes each lookup
@@ -593,7 +611,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
       m_EntityIdPipelines.push_back(CreateEntityIdPipeline(device, settings.depthFormat, shadowVertexShader, entityIdFragmentShader, culling));
    }
 
-   // The environment's textures are bound by SetEnvironment.
+   // The environment's textures are bound by BindEnvironment.
    for (uint32_t i = 0; i < settings.framesInFlight; ++i) {
       const Buffer& buffer = m_FrameConstantBuffers.emplace_back(device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
       DescriptorSet& set = m_FrameSets.emplace_back(device, m_Pipelines.front(), s_FrameSetIndex);
@@ -670,6 +688,17 @@ SceneRenderer::MeshSlot& SceneRenderer::RequestMesh(const AssetId id) {
    if (isNew) {
       slot->second.asset = m_Assets.Load<MeshAsset>(id);
       m_LoadingMeshes.push_back(id);
+   }
+   return slot->second;
+}
+
+
+// Environments are not streamed through UploadLoadedAssets: a scene uses one at a time, so
+// PrepareEnvironment checks the one it needs each frame instead.
+SceneRenderer::EnvironmentSlot& SceneRenderer::RequestEnvironment(const AssetId id) {
+   const auto [slot, isNew] = m_Environments.try_emplace(id);
+   if (isNew) {
+      slot->second.asset = m_Assets.Load<EnvironmentAsset>(id);
    }
    return slot->second;
 }
@@ -777,6 +806,18 @@ void SceneRenderer::LoadAssets(const Scene& scene) {
       }
    });
 
+   // The environment's panorama is only loaded here; the next Render prepares it, which is
+   // GPU work that a frame would do anyway.
+   scene.Each<const Environment>([&](Entity, const Environment& environment) {
+      if (!environment.Panorama.IsNull()) {
+         try {
+            RequestEnvironment(environment.Panorama).asset.Wait();
+         } catch (const std::exception&) {
+            // Logged by the asset manager. Render falls back to the simple sky.
+         }
+      }
+   });
+
    // Waits for each stage's loads on the asset manager's threads, then uploads them, which
    // requests the next stage's assets, until nothing is left.
    const auto waitFor = [](const std::vector<AssetId>& loading, const auto& slots) {
@@ -807,6 +848,12 @@ void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
       forget(m_Meshes, m_LoadingMeshes, id);
       forget(m_Materials, m_LoadingMaterials, id);
       forget(m_Textures, m_LoadingTextures, id);
+      if (const auto environment = m_Environments.find(id); environment != m_Environments.end()) {
+         if (environment->second.resource && &*environment->second.resource == m_BoundEnvironment) {
+            m_BoundEnvironment = nullptr;
+         }
+         m_Environments.erase(environment);
+      }
    }
    // A material's descriptor set points at its textures, so materials using a forgotten
    // texture are forgotten too, to be rebuilt with the new texture.
@@ -824,6 +871,10 @@ void SceneRenderer::ReleaseAssets() {
    m_Meshes.clear();
    m_Materials.clear();
    m_Textures.clear();
+   m_Environments.clear();
+   if (m_BoundEnvironment != nullptr && (!m_Sky || m_BoundEnvironment != &*m_Sky)) {
+      m_BoundEnvironment = nullptr;
+   }
    m_LoadingMeshes.clear();
    m_LoadingMaterials.clear();
    m_LoadingTextures.clear();
@@ -859,16 +910,63 @@ const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const GpuSubmesh& submesh) 
 }
 
 
-void SceneRenderer::SetEnvironment(Environment environment) {
-   // Descriptor sets must not be changed while the GPU may still be reading them.
-   m_Device.WaitIdle();
-   m_Environment.emplace(std::move(environment));
-   for (DescriptorSet& set : m_FrameSets) {
-      set.SetTexture(FrameBindingIrradiance, m_Environment->GetIrradianceCube());
-      set.SetTexture(FrameBindingSpecular, m_Environment->GetSpecularCube());
-      set.SetTexture(FrameBindingBrdfLookupTable, m_Environment->GetBrdfLookupTable());
+// Preparing maps takes a few milliseconds of GPU time (see EnvironmentMaps), so it is done
+// only when the environment changes: once per panorama, kept until the assets are released,
+// and for the sky, whenever its colors are edited. Turning or brightening an environment
+// costs nothing here, since Render applies both as it draws.
+//
+// A panorama still loading, or one that failed, is replaced by the sky, so the scene is
+// always lit by something.
+const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const Environment& environment) {
+   if (!environment.Panorama.IsNull()) {
+      EnvironmentSlot& slot = RequestEnvironment(environment.Panorama);
+      if (!slot.resource && !slot.isFailed) {
+         if (slot.asset.IsFailed()) {
+            // The asset manager has already logged why.
+            slot.isFailed = true;
+            slot.asset = {};
+         } else if (slot.asset.IsReady()) {
+            slot.resource.emplace(m_Device, slot.asset.Get()->panorama);
+            slot.asset = {};
+         }
+      }
+      if (slot.resource) {
+         return *slot.resource;
+      }
    }
-   m_SkyboxSet.SetTexture(0, m_Environment->GetEnvironmentCube());
+
+   if (!m_Sky || environment.SkyColor != m_SkyColor || environment.GroundColor != m_GroundColor) {
+      // The old sky's textures may be bound and in use by frames in flight.
+      if (m_Sky) {
+         m_Device.WaitIdle();
+         if (m_BoundEnvironment == &*m_Sky) {
+            m_BoundEnvironment = nullptr;
+         }
+         m_Sky.reset();
+      }
+      m_Sky.emplace(m_Device, environment.SkyColor, environment.GroundColor);
+      m_SkyColor = environment.SkyColor;
+      m_GroundColor = environment.GroundColor;
+   }
+   return *m_Sky;
+}
+
+
+void SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
+   if (&maps == m_BoundEnvironment) {
+      return;
+   }
+   // Descriptor sets must not be changed while the GPU may still be reading them. Switching
+   // environments is rare (a panorama finishing loading, another being chosen), so waiting
+   // is simpler than keeping a set per environment.
+   m_Device.WaitIdle();
+   for (DescriptorSet& set : m_FrameSets) {
+      set.SetTexture(FrameBindingIrradiance, maps.GetIrradianceCube());
+      set.SetTexture(FrameBindingSpecular, maps.GetSpecularCube());
+      set.SetTexture(FrameBindingBrdfLookupTable, maps.GetBrdfLookupTable());
+   }
+   m_SkyboxSet.SetTexture(0, maps.GetEnvironmentCube());
+   m_BoundEnvironment = &maps;
 }
 
 
@@ -1010,12 +1108,31 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
 
 
 void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const uint32_t inFlightIndex) {
-   assert(m_Environment && "SetEnvironment must be called before Render");
    assert(inFlightIndex < m_FrameSets.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
 
    // Assets that have finished loading since the last frame are uploaded first, so that
    // they are drawn this frame.
    UploadLoadedAssets(s_UploadTimeBudget);
+
+   // The scene's environment: the first Environment found, or the defaults if there is none.
+   // Several is a mistake (a scene has one sky), reported once; which one is used then
+   // depends on the order the scene stores them in.
+   static const Environment s_DefaultEnvironment;
+   const Environment* environment = &s_DefaultEnvironment;
+   rtm::matrix3x3f worldToEnvironment = rtm::matrix_identity();
+   std::size_t environmentCount = 0;
+   scene.Each<const Environment, const WorldTransform>([&](Entity, const Environment& sceneEnvironment, const WorldTransform& world) {
+      if (environmentCount++ == 0) {
+         environment = &sceneEnvironment;
+         worldToEnvironment = ComputeWorldToEnvironment(world.Matrix);
+      }
+   });
+   if (environmentCount > 1 && !m_HasWarnedAboutEnvironmentCount) {
+      PKZL_LOG_WARN("The scene has {} entities with an Environment. Only one is used.", environmentCount);
+      m_HasWarnedAboutEnvironmentCount = true;
+   }
+   const EnvironmentMaps& environmentMaps = PrepareEnvironment(*environment);
+   BindEnvironment(environmentMaps);
 
    // What to draw, and the box around it. With nothing to draw, a unit box around the origin
    // stands in, so the shadow setup below still has something to work with.
@@ -1038,7 +1155,9 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    }
 
    frameConstants.exposure = ComputeExposure(view.ev100);
-   frameConstants.specularMipCount = m_Environment->GetSpecularCube().GetMipCount();
+   frameConstants.specularMipCount = environmentMaps.GetSpecularCube().GetMipCount();
+   frameConstants.worldToEnvironment = ToFloat3x4(worldToEnvironment);
+   frameConstants.environmentIntensity = environment->Intensity;
    frameConstants.isCascadeViewEnabled = view.isCascadeViewEnabled ? 1 : 0;
    ChooseShadowLight(frameConstants);
    const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
@@ -1120,7 +1239,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
 
    commandList.BeginRendering({
       .colorTarget = &colorTarget,
-      .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it
+      .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it, if it is shown
       .depthTarget = &depthTarget,
       .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
    });
@@ -1160,18 +1279,24 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
 
    // The skybox, after opaque geometry so that the depth test skips the pixels it covers,
    // and before blended surfaces, which must be drawn over it. The view's translation is
-   // left out: the environment is infinitely far away.
-   const rtm::matrix4x4f& viewMatrix = view.viewMatrix;
-   const rtm::matrix4x4f viewRotation = rtm::matrix_set(viewMatrix.x_axis, viewMatrix.y_axis, viewMatrix.z_axis, rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f));
-   const SkyboxConstants skyboxConstants = {
-      .inverseViewProjection = ToFloat4x4(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection))),
-      .exposure = frameConstants.exposure,
-   };
-   commandList.BindPipeline(m_SkyboxPipeline);
-   commandList.BindDescriptorSet(0, m_SkyboxSet);
-   commandList.PushConstants(skyboxConstants);
-   commandList.Draw(3);
-   boundPipeline = nullptr;
+   // left out: the environment is infinitely far away. Clip space goes back to a world
+   // direction through the inverse view-projection, then into the environment's space; with
+   // row vectors the matrix applied first is on the left.
+   if (environment->IsBackgroundVisible) {
+      const rtm::matrix4x4f& viewMatrix = view.viewMatrix;
+      const rtm::vector4f noTranslation = rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f);
+      const rtm::matrix4x4f viewRotation = rtm::matrix_set(viewMatrix.x_axis, viewMatrix.y_axis, viewMatrix.z_axis, noTranslation);
+      const rtm::matrix4x4f toEnvironment = rtm::matrix_set(rtm::vector_set_w(worldToEnvironment.x_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.y_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.z_axis, 0.0f), noTranslation);
+      const SkyboxConstants skyboxConstants = {
+         .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection)), toEnvironment)),
+         .scale = environment->Intensity * frameConstants.exposure,
+      };
+      commandList.BindPipeline(m_SkyboxPipeline);
+      commandList.BindDescriptorSet(0, m_SkyboxSet);
+      commandList.PushConstants(skyboxConstants);
+      commandList.Draw(3);
+      boundPipeline = nullptr;
+   }
 
    for (const DrawItem& item : m_BlendedItems) {
       draw(item);

@@ -31,6 +31,7 @@ enum class AssetType : uint8_t {
    Material,
    Mesh,
    Model,
+   Environment,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -112,6 +113,15 @@ struct ModelAsset {
    std::vector<uint32_t> rootNodes;
 };
 
+// An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
+// prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
+// needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
+// cube maps. A scene picks its environment with an Environment component.
+struct EnvironmentAsset {
+   std::string name;
+   HdrImageData panorama;
+};
+
 // The AssetType of each asset type, for code that is written once for all of them, such as
 // AssetManager::Load<T>. Only the asset types have one, so using any other type with such
 // code fails to compile.
@@ -136,6 +146,11 @@ struct AssetTraits<MeshAsset> {
 template<>
 struct AssetTraits<ModelAsset> {
    static constexpr AssetType Type = AssetType::Model;
+};
+
+template<>
+struct AssetTraits<EnvironmentAsset> {
+   static constexpr AssetType Type = AssetType::Environment;
 };
 
 }
