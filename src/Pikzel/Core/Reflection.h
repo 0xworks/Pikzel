@@ -58,6 +58,10 @@ enum class FieldType {
    AssetId,       // a reference to an asset (Pikzel::AssetId), saved as its id
 };
 
+// The FieldType's name as written in its declaration, such as "Float3". Node graphs use these
+// as the names of the pin types for values of each FieldType.
+std::string_view GetFieldTypeName(FieldType type);
+
 // How tools should present a field, where its type alone does not say.
 enum class FieldHint {
    None,

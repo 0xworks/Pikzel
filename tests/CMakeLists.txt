@@ -18,6 +18,9 @@ target_sources(
       Asset/ImageTests.cpp
       Asset/ModelSplitterTests.cpp
       Asset/ProjectSettingsTests.cpp
+      Graph/GraphTestNodes.h
+      Graph/GraphTests.cpp
+      Graph/NodeRegistryTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
@@ -29,8 +32,18 @@ target_sources(
       Scene/SceneTests.cpp
 )
 
-# Shared test helpers, such as TemporaryDirectory.h, are included by name from here.
-target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# The math nodes live with the NodeGraph example, which edits graphs of them; the graph tests
+# compile the same files (see examples/NodeGraph/MathNodes.h).
+target_sources(
+   PikzelTests
+   PRIVATE
+      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.h"
+      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.cpp"
+)
+
+# Shared test helpers, such as TemporaryDirectory.h, are included by name from here, and the
+# math nodes from the example's directory.
+target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/examples/NodeGraph")
 
 target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain)
 

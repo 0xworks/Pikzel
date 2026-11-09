@@ -45,6 +45,11 @@ target_sources(
       Core/Reflection.h
       Core/Reflection.cpp
 
+      Graph/Graph.h
+      Graph/Graph.cpp
+      Graph/NodeRegistry.h
+      Graph/NodeRegistry.cpp
+
       Platform/Window.h
       Platform/Window.cpp
 
