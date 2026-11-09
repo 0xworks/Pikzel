@@ -1282,8 +1282,18 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, con
    commandList.BindPipeline(m_SkinningPipeline);
    commandList.SetRootDescriptor(SkinningBindingJointMatrices, *jointBuffer);
    commandList.SetRootDescriptor(SkinningBindingSkinnedVertices, *skinnedBuffer);
-   // Each dispatch writes a range of its own, so they need no barriers between them.
+   // Each dispatch writes a range of its own, so strictly they need no barriers between them.
+   // But the skinned buffer is bound whole, so Vulkan's synchronization validation cannot
+   // see that the ranges are disjoint, and reports each dispatch after the first as a
+   // write-after-write hazard (which NRI's validation treats as fatal). A storage-to-storage
+   // barrier between dispatches satisfies it, at the cost of letting one mesh's skinning
+   // overlap the next's no longer. Skinning every instance in one dispatch would remove both.
+   bool isFirstDispatch = true;
    for (const SkinningDispatch& dispatch : dispatches) {
+      if (!isFirstDispatch) {
+         commandList.TransitionBuffer(*skinnedBuffer, BufferState::Storage, BufferState::Storage);
+      }
+      isFirstDispatch = false;
       commandList.SetRootDescriptor(SkinningBindingVertices, dispatch.mesh->vertexBuffer);
       commandList.SetRootDescriptor(SkinningBindingSkinVertices, dispatch.mesh->skin->vertexBuffer);
       commandList.PushConstants(dispatch.constants);
