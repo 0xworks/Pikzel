@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 
@@ -303,6 +304,43 @@ const std::filesystem::path& AssetDatabase::GetCompiledDirectory() const {
 bool AssetDatabase::IsSourceFile(const std::filesystem::path& path) {
    const std::string extension = ToLower(Filesystem::ToUtf8(path.extension()));
    return extension == ".gltf" || extension == ".glb";
+}
+
+
+bool AssetDatabase::IsProjectDirectory(const std::filesystem::path& directory) {
+   std::error_code error;
+   return std::filesystem::is_directory(directory / "Assets", error);
+}
+
+
+void AssetDatabase::CreateProject(const std::filesystem::path& directory) {
+   std::error_code error;
+   if (std::filesystem::exists(directory, error) && !(std::filesystem::is_directory(directory, error) && std::filesystem::is_empty(directory, error))) {
+      throw std::runtime_error(std::format("Cannot create a project at '{}': something is already there", Filesystem::ToUtf8(directory)));
+   }
+   std::filesystem::create_directories(directory / "Assets", error);
+   if (error) {
+      throw std::runtime_error(std::format("Cannot create a project at '{}': {}", Filesystem::ToUtf8(directory), error.message()));
+   }
+   SaveProjectSettings(directory, {});
+}
+
+
+std::optional<std::filesystem::path> AssetDatabase::GetAssetsRelativePath(const std::filesystem::path& path) const {
+   // weakly_canonical resolves what exists of each path through the file system, which gives
+   // the names their real case, and leaves the rest (a file not yet saved) as written.
+   std::error_code assetsError;
+   std::error_code targetError;
+   const std::filesystem::path assets = std::filesystem::weakly_canonical(m_AssetsDirectory, assetsError);
+   const std::filesystem::path target = std::filesystem::weakly_canonical(std::filesystem::absolute(path), targetError);
+   if (assetsError || targetError) {
+      return std::nullopt;
+   }
+   const std::filesystem::path relative = target.lexically_relative(assets);
+   if (relative.empty() || relative == "." || *relative.begin() == "..") {
+      return std::nullopt;
+   }
+   return relative;
 }
 
 

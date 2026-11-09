@@ -280,3 +280,32 @@ TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]
    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
    CHECK(text == "{ not json");
 }
+
+
+TEST_CASE("Creating a project makes an empty Assets folder, and only in an empty place", "[asset][database]") {
+   const TemporaryDirectory directory("DatabaseCreateProject");
+
+   const std::filesystem::path project = directory.GetPath() / "Nested" / "Game";
+   CHECK_FALSE(pk::AssetDatabase::IsProjectDirectory(project));
+   pk::AssetDatabase::CreateProject(project);
+   CHECK(pk::AssetDatabase::IsProjectDirectory(project));
+   CHECK(std::filesystem::is_empty(project / "Assets"));
+
+   // An existing project, or any folder with files in it, is refused.
+   CHECK_THROWS(pk::AssetDatabase::CreateProject(project));
+   const std::filesystem::path occupied = directory.GetPath() / "Occupied";
+   WriteText(occupied / "Notes.txt", "Mine");
+   CHECK_THROWS(pk::AssetDatabase::CreateProject(occupied));
+   CHECK_FALSE(pk::AssetDatabase::IsProjectDirectory(occupied));
+
+   // An empty folder is fine.
+   const std::filesystem::path empty = directory.GetPath() / "Empty";
+   std::filesystem::create_directories(empty);
+   pk::AssetDatabase::CreateProject(empty);
+   CHECK(pk::AssetDatabase::IsProjectDirectory(empty));
+
+   // And the new project opens.
+   pk::AssetDatabase database(project);
+   database.Refresh();
+   CHECK(database.GetSources().empty());
+}

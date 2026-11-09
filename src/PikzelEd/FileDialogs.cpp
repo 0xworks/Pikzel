@@ -120,4 +120,16 @@ std::optional<std::filesystem::path> FileDialogs::Save(const std::span<const Fil
    return TakeResult(result, path);
 }
 
+
+std::optional<std::filesystem::path> FileDialogs::PickFolder(const std::filesystem::path& directory) const {
+   const std::string defaultPath = ToUtf8(directory);
+   const nfdpickfolderu8args_t args = {
+      .defaultPath = NullIfEmpty(defaultPath),
+      .parentWindow = ToNfdWindow(m_Parent),
+   };
+   nfdu8char_t* path = nullptr;
+   const nfdresult_t result = NFD_PickFolderU8_With(&path, &args);
+   return TakeResult(result, path);
+}
+
 }

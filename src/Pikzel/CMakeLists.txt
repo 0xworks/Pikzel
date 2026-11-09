@@ -31,6 +31,8 @@ target_sources(
       Asset/ModelData.cpp
       Asset/ModelSplitter.h
       Asset/ModelSplitter.cpp
+      Asset/ProjectSettings.h
+      Asset/ProjectSettings.cpp
 
       Core/BinaryStream.h
       Core/BinaryStream.cpp

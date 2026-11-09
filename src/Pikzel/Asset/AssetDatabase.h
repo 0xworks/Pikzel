@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -147,8 +148,23 @@ public:
    // and the next CompileStale compiles it with them.
    void SetImportSettings(AssetId sourceId, const ModelImportSettings& settings);
 
+   // path relative to the Assets folder, if it is inside it. Nothing if it is not, or is the
+   // folder itself. Symbolic links and, on Windows, differences of case are resolved first, so
+   // "x:\game\assets\a.pkscene" is found in "X:\Game\Assets".
+   std::optional<std::filesystem::path> GetAssetsRelativePath(const std::filesystem::path& path) const;
+
    // Whether path names a file the database can import (by its extension).
    static bool IsSourceFile(const std::filesystem::path& path);
+
+   // Whether directory is a project: whether it has an Assets folder.
+   static bool IsProjectDirectory(const std::filesystem::path& directory);
+
+   // Makes directory a new, empty project, creating it, its Assets folder and its settings
+   // file (see ProjectSettings.h). The directory must not exist yet, or be empty, so that an
+   // existing folder's files are never mixed into a project by accident. Throws
+   // std::runtime_error otherwise, or if it cannot be created. Library is left for the
+   // database to create when the project is first opened.
+   static void CreateProject(const std::filesystem::path& directory);
 
 private:
    AssetSource* FindSourceForEdit(AssetId sourceId);

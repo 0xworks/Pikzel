@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
@@ -17,6 +18,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,11 +26,19 @@ namespace Pikzel {
 
 class ViewportPanel;
 
+// How the editor was left: quitting ends the program, closing the project goes back to the
+// launcher to choose another.
+enum class EditorExit {
+   Quit,
+   CloseProject
+};
+
 struct EditorSettings {
    GraphicsApi api = GraphicsApi::Vulkan;
    // The project to work on: a directory with an Assets folder (see AssetDatabase.h).
    std::filesystem::path projectPath;
-   // A scene file to open. Without one, the editor starts with a new scene.
+   // A scene file to open, which must be in the project's Assets folder. Without one, the
+   // editor opens the project's startup scene, or starts with a new scene if it has none.
    std::filesystem::path scenePath;
    // An HDR panorama to light the scene with. Empty for a simple sky.
    std::filesystem::path environmentPath;
@@ -43,7 +53,8 @@ struct EditorSettings {
 //
 // It works on one project (see Asset/AssetDatabase.h), and edits one scene at a time, which
 // it can save to and open from scene files (see Scene/SceneSerializer.h). Scenes refer to the
-// project's assets by id. The editor compiles the project's changed sources when it starts
+// project's assets by id, so only scenes in the project's Assets folder can be opened or
+// saved. The project opens with its startup scene (see Asset/ProjectSettings.h). The editor compiles the project's changed sources when it starts
 // and whenever its window regains focus, so a model re-exported from a modelling tool shows
 // up as soon as the user switches back, and the renderer reloads the assets that changed.
 // The asset browser panel adds models to the scene, and compiles sources on request.
@@ -68,8 +79,8 @@ public:
    Editor(Editor&&) = delete;
    Editor& operator=(Editor&&) = delete;
 
-   // Runs until the window is closed.
-   void Run();
+   // Runs until the window is closed (Quit), or File > Exit or File > Close Project is chosen.
+   EditorExit Run();
 
 private:
    // A file dialog a menu item asked for (see RunFileAction).
@@ -82,10 +93,18 @@ private:
    // A scene with a sun in it: what File > New gives.
    void NewScene();
 
-   // These throw std::runtime_error on failure, leaving the current scene as it was. The menu
-   // reports failures in the console.
+   // These throw std::runtime_error on failure, including for a path outside the project's
+   // Assets folder, leaving the current scene as it was. The menu reports failures in the
+   // console.
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
+
+   // Makes the scene file at scenePath the one the project opens with, or leaves the project
+   // with none if scenePath is empty, and saves the project's settings. Throws
+   // std::runtime_error if they cannot be saved, leaving them as they were.
+   void SetStartupScene(const std::filesystem::path& scenePath);
+   // Whether the scene being edited is the project's startup scene.
+   bool IsStartupScene() const;
 
    // Makes scene the one being edited: clears the selection and the undo history, loads its
    // assets and frames it in the viewport.
@@ -114,6 +133,7 @@ private:
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.
    AssetDatabase m_AssetDatabase;
+   ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
 
@@ -137,7 +157,8 @@ private:
    // Whether the window had the focus last frame, to notice when it regains it.
    bool m_WasFocused = true;
    bool m_IsDemoWindowOpen = false;
-   bool m_IsExitRequested = false;
+   // Set by the File menu to leave the editor at the end of the frame.
+   std::optional<EditorExit> m_ExitRequest;
    bool m_IsLayoutResetRequested = false;
 };
 
