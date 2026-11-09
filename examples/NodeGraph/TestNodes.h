@@ -5,7 +5,10 @@
 #include <cstdint>
 #include <string_view>
 
-// Node types for the graph tests, beside the math nodes (examples/NodeGraph/MathNodes.h).
+// Node types that exercise nested graphs, beside the math nodes (MathNodes.h). The graph tests
+// use them, and so do the NodeGraph example and the editor, to build and edit nested graphs
+// before any domain (animation, in the next phase) provides real ones. They have no compiler:
+// graphs of them can be validated, edited and saved, but not run.
 //
 // They model the shape of an animation graph without any animation: a "test.machine" node owns
 // a state machine graph ("test.states") whose links are transitions carrying properties, and

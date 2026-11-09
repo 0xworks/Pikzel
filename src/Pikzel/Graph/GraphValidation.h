@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Pikzel/Graph/Diagnostic.h"
+#include "Pikzel/Graph/Graph.h"
 
+#include <optional>
+#include <string>
 #include <vector>
 
 // Checks that a graph makes sense, given the types registered.
@@ -23,9 +26,18 @@
 // Domain compilers validate first, then add diagnostics of their own in the same form.
 namespace Pikzel {
 
-class Graph;
 class NodeRegistry;
+struct ChildGraphSlot;
 
 std::vector<Diagnostic> ValidateGraph(const Graph& graph, const NodeRegistry& registry);
+
+// Whether a link from the output from to the input to may be added to graph, by the rules
+// validation applies: the check the editor makes while a link is being dragged, so that it
+// refuses links validation would report. Returns why not, or nothing if it may.
+//
+// graph is root itself or a graph nested in it (parameter nodes' types are looked up in root),
+// and slot is the slot graph fills, or null for the root. Linking an input that accepts one link
+// and already has one is allowed: the editor replaces the old link.
+std::optional<std::string> CheckNewLink(const Graph& root, const Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry, const PinRef& from, const PinRef& to);
 
 }

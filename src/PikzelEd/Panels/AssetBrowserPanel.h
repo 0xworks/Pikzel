@@ -5,8 +5,10 @@
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "PikzelEd/Panels/Panel.h"
 
+#include <filesystem>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace Pikzel {
 
@@ -38,14 +40,24 @@ std::optional<AssetId> AcceptAssetDrop(const AssetDatabase& database, AssetType 
 // The panel changes the database (compiling, saving settings), but what follows a compile,
 // reloading the changed assets, involves the asset manager and the renderer, which the panel
 // knows nothing about. It reports each compile to onCompiled, which the editor gives it.
+//
+// The tree also lists the graph files (.pkgraph) in the Assets folder. They are not sources:
+// nothing compiles them yet, so the database does not know them, and the panel finds them
+// itself (see RefreshGraphFiles). Double-clicking one reports it to onOpenGraph.
 class AssetBrowserPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(const CompileResult&)>;
+   using OpenGraphCallback = std::function<void(const std::filesystem::path&)>;
 
    // A folder in the tree. Defined with the panel's implementation.
    struct Folder;
 
-   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled);
+   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph);
+
+   // Looks for graph files in the Assets folder again. The panel does so when it is created and
+   // when Refresh is pressed; the editor calls it when the database is refreshed for other
+   // reasons, and after a graph is saved.
+   void RefreshGraphFiles();
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -53,10 +65,14 @@ protected:
 private:
    void DrawFolder(const Folder& folder);
    void DrawSource(const AssetSource& source);
+   void DrawGraphFile(const std::filesystem::path& path);
    void DrawDetails();
 
    AssetDatabase& m_Database;
    CompileCallback m_OnCompiled;
+   OpenGraphCallback m_OnOpenGraph;
+   // The graph files in the Assets folder, relative to it, in path order.
+   std::vector<std::filesystem::path> m_GraphFiles;
 
    // The selected source, by id, which survives the database refreshing its list.
    AssetId m_SelectedSource;

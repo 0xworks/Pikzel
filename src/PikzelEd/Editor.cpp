@@ -1,4 +1,5 @@
 #include "PikzelEd/Editor.h"
+#include "MathNodes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -9,10 +10,12 @@
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
+#include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/TransformGizmo.h"
+#include "TestNodes.h"
 
 // The dock builder, which lays out the default arrangement of panels, is part of ImGui's
 // internal API: stable in practice, and the documented way to do this, but not covered by
@@ -35,6 +38,13 @@
 namespace Pikzel {
 
 namespace {
+
+// The graphs the graph panel's New menu makes.
+constexpr std::array s_NewGraphKinds = {
+   NewGraphKind{.label = "Math Graph", .kind = MathGraph::Kind},
+   NewGraphKind{.label = "Nested Test Graph", .kind = GraphTest::OuterKind},
+};
+
 
 // Direct midday sunlight is around 100,000 lux. The Environment component's defaults are a
 // clear sky to go with it.
@@ -112,6 +122,11 @@ Editor::Editor(const EditorSettings& settings)
 , m_Context{.scene = m_Scene, .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
+   // No domain registers graph nodes yet: animation will be the first. Until then the editor
+   // registers the nodes of the NodeGraph example, so that graphs can be made and edited here
+   // as they are there (see examples/NodeGraph/MathNodes.h and TestNodes.h).
+   MathGraph::RegisterMathNodes(m_GraphNodes);
+   GraphTest::RegisterTestNodes(m_GraphNodes);
 
    auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
@@ -120,9 +135,22 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::make_unique<PropertiesPanel>());
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
-   m_Panels.push_back(std::make_unique<AssetBrowserPanel>(m_AssetDatabase, [this](const CompileResult& result) {
-      ReloadCompiledAssets(result);
-   }));
+   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_FileDialogs, [this] {
+      m_AssetBrowser->RefreshGraphFiles();
+   });
+   GraphPanel* graphs = graphPanel.get();
+   auto assetBrowser = std::make_unique<AssetBrowserPanel>(
+      m_AssetDatabase,
+      [this](const CompileResult& result) {
+         ReloadCompiledAssets(result);
+      },
+      [graphs](const std::filesystem::path& path) {
+         graphs->Open(path);
+      }
+   );
+   m_AssetBrowser = assetBrowser.get();
+   m_Panels.push_back(std::move(assetBrowser));
+   m_Panels.push_back(std::move(graphPanel));
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it.
@@ -278,6 +306,9 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
 
 void Editor::CompileChangedAssets() {
    m_AssetDatabase.Refresh();
+   if (m_AssetBrowser != nullptr) {
+      m_AssetBrowser->RefreshGraphFiles();
+   }
    ReloadCompiledAssets(m_AssetDatabase.CompileStale());
 }
 
@@ -332,6 +363,12 @@ void Editor::DrawUi() {
 
    for (const std::unique_ptr<Panel>& panel : m_Panels) {
       panel->Draw(m_Context);
+   }
+   // Windows appearing for the first time take the focus, so the last panel drawn would
+   // otherwise be the tab shown in a node it shares.
+   if (m_IsViewportFocusRequested) {
+      m_IsViewportFocusRequested = false;
+      ImGui::SetWindowFocus("Viewport");
    }
 
    if (m_IsDemoWindowOpen) {
@@ -537,16 +574,20 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("Properties", leftBottom);
       ImGui::DockBuilderDockWindow("Assets", bottom);
       ImGui::DockBuilderDockWindow("Console", bottom);
+      // The graph panel shares the centre with the viewport, as a tab behind it.
+      ImGui::DockBuilderDockWindow("Graph", center);
       ImGui::DockBuilderDockWindow("Viewport", center);
 
       // A node holding a single panel does not need a tab bar, so it starts hidden, which
       // leaves a little more room for the contents. Hidden rather than removed: the small
       // triangle in the node's corner brings it back, for dragging the panel somewhere else.
-      // The bottom node keeps its tab bar, which the asset browser and console share.
-      for (const ImGuiID node : {left, leftBottom, center}) {
+      // The bottom node keeps its tab bar, which the asset browser and console share, and so
+      // does the centre, which the viewport and graph panel share.
+      for (const ImGuiID node : {left, leftBottom}) {
          ImGui::DockBuilderGetNode(node)->LocalFlags |= ImGuiDockNodeFlags_HiddenTabBar;
       }
       ImGui::DockBuilderFinish(dockSpaceId);
+      m_IsViewportFocusRequested = true;
    }
 
    ImGui::DockSpaceOverViewport(dockSpaceId, viewport);

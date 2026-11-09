@@ -1,6 +1,8 @@
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Log.h"
+#include "Pikzel/Graph/GraphSerializer.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -9,13 +11,14 @@
 #include <cstring>
 #include <format>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 namespace Pikzel {
 
-// A folder of the Assets folder, as the tree shows it: its subfolders and the sources directly
-// in it, both in path order.
+// A folder of the Assets folder, as the tree shows it: its subfolders, and the sources and graph
+// files directly in it, each in path order.
 //
 // The tree is rebuilt from the database's list of sources every frame. That is cheap for the
 // few hundred sources of a typical project, and means the panel never holds on to a view of
@@ -25,25 +28,36 @@ struct AssetBrowserPanel::Folder {
    // A std::vector, rather than a map by name, because it may hold the incomplete type Folder.
    std::vector<Folder> folders;
    std::vector<const AssetSource*> sources;
+   std::vector<const std::filesystem::path*> graphs;
 };
 
 namespace {
 
-// Sources go into the folders of their paths. The database lists sources ordered by path, so
-// folders and sources are added in order.
-AssetBrowserPanel::Folder BuildFolderTree(const std::vector<AssetSource>& sources) {
+// The folder of the tree for a path relative to the Assets folder, created if need be.
+AssetBrowserPanel::Folder& FindFolder(AssetBrowserPanel::Folder& root, const std::filesystem::path& path) {
+   AssetBrowserPanel::Folder* folder = &root;
+   for (const std::filesystem::path& part : path.parent_path()) {
+      const std::string name = Filesystem::ToUtf8(part);
+      auto found = std::ranges::find(folder->folders, name, &AssetBrowserPanel::Folder::name);
+      if (found == folder->folders.end()) {
+         found = folder->folders.insert(folder->folders.end(), {.name = name});
+      }
+      folder = &*found;
+   }
+   return *folder;
+}
+
+
+// Sources and graph files go into the folders of their paths. Both lists are ordered by path,
+// so folders are added in order, although a folder holding only graph files comes after those
+// holding sources.
+AssetBrowserPanel::Folder BuildFolderTree(const std::vector<AssetSource>& sources, const std::vector<std::filesystem::path>& graphs) {
    AssetBrowserPanel::Folder root;
    for (const AssetSource& source : sources) {
-      AssetBrowserPanel::Folder* folder = &root;
-      for (const std::filesystem::path& part : source.path.parent_path()) {
-         const std::string name = Filesystem::ToUtf8(part);
-         auto found = std::ranges::find(folder->folders, name, &AssetBrowserPanel::Folder::name);
-         if (found == folder->folders.end()) {
-            found = folder->folders.insert(folder->folders.end(), {.name = name});
-         }
-         folder = &*found;
-      }
-      folder->sources.push_back(&source);
+      FindFolder(root, source.path).sources.push_back(&source);
+   }
+   for (const std::filesystem::path& graph : graphs) {
+      FindFolder(root, graph).graphs.push_back(&graph);
    }
    return root;
 }
@@ -124,10 +138,29 @@ std::optional<AssetId> AcceptAssetDrop(const AssetDatabase& database, const Asse
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled)
+AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph)
 : Panel("Assets")
 , m_Database(database)
-, m_OnCompiled(std::move(onCompiled)) {}
+, m_OnCompiled(std::move(onCompiled))
+, m_OnOpenGraph(std::move(onOpenGraph)) {
+   RefreshGraphFiles();
+}
+
+
+void AssetBrowserPanel::RefreshGraphFiles() {
+   m_GraphFiles.clear();
+   std::error_code error;
+   const std::filesystem::path& assets = m_Database.GetAssetsDirectory();
+   for (auto entry = std::filesystem::recursive_directory_iterator(assets, error); !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+      if (entry->is_regular_file() && entry->path().extension() == GraphFileExtension) {
+         m_GraphFiles.push_back(entry->path().lexically_relative(assets));
+      }
+   }
+   if (error) {
+      PKZL_LOG_WARN("Could not look for graph files in '{}': {}", Filesystem::ToUtf8(assets), error.message());
+   }
+   std::ranges::sort(m_GraphFiles);
+}
 
 
 // Compiling and refreshing change the database's list of sources, which the tree is drawn
@@ -162,11 +195,11 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
 
       ImGui::TableNextColumn();
       if (ImGui::BeginChild("Tree")) {
-         if (m_Database.GetSources().empty()) {
+         if (m_Database.GetSources().empty() && m_GraphFiles.empty()) {
             const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
             ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb) and HDR panoramas (.hdr) in the project's Assets folder.");
          }
-         DrawFolder(BuildFolderTree(m_Database.GetSources()));
+         DrawFolder(BuildFolderTree(m_Database.GetSources(), m_GraphFiles));
       }
       ImGui::EndChild();
 
@@ -180,6 +213,7 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
    }
 
    if (std::exchange(m_IsRefreshRequested, false)) {
+      RefreshGraphFiles();
       m_Database.Refresh();
       m_OnCompiled(m_Database.CompileStale());
    }
@@ -209,6 +243,27 @@ void AssetBrowserPanel::DrawFolder(const Folder& folder) {
    for (const AssetSource* source : folder.sources) {
       DrawSource(*source);
    }
+   for (const std::filesystem::path* graph : folder.graphs) {
+      DrawGraphFile(*graph);
+   }
+}
+
+
+void AssetBrowserPanel::DrawGraphFile(const std::filesystem::path& path) {
+   const ScopedId id(&path);
+   const std::string label = Filesystem::ToUtf8(path.filename());
+   {
+      const ScopedTreeRowStyle rowStyle;
+      ImGui::TreeNodeEx("##Graph", s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", label.c_str());
+   }
+   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      m_OnOpenGraph(m_Database.GetAssetsDirectory() / path);
+   }
+   ImGui::SetItemTooltip("Double-click to open the graph");
+   const ScopedTreeRowStyle rowStyle;
+   ImGui::SameLine();
+   const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+   ImGui::TextUnformatted("Graph");
 }
 
 

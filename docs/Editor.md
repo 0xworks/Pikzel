@@ -10,7 +10,7 @@ Without a project, the editor starts with the project launcher (see [Choosing a 
 
 ## Pieces
 
-The editor is split in two. `src/PikzelEd` is the editor program: its panels, viewport, undo history and project handling. `src/PikzelImGui` is a static library holding what any program with an ImGui interface built on the engine needs: the ImGui layer and its renderer backend, the theme and fonts, the standard widgets, and the widgets for described fields. Code inside an executable cannot be linked by another program, so keeping these in a library lets examples and future tools (a graph editor demo, an asset viewer) look and behave like the editor without linking it. `examples/HelloImGui` is the smallest such program: an `ImGuiLayer` over a window and swap chain, and a struct edited through `DrawField`. The engine library itself has no ImGui dependency.
+The editor is split in two. `src/PikzelEd` is the editor program: its panels, viewport, undo history and project handling. `src/PikzelImGui` is a static library holding what any program with an ImGui interface built on the engine needs: the ImGui layer and its renderer backend, the theme and fonts, the standard widgets, and the widgets for described fields. Code inside an executable cannot be linked by another program, so keeping these in a library lets examples and other tools (the `NodeGraph` example's graph editor, a future asset viewer) look and behave like the editor without linking it. `examples/HelloImGui` is the smallest such program: an `ImGuiLayer` over a window and swap chain, and a struct edited through `DrawField`. The engine library itself has no ImGui dependency.
 
 | Type | File | Responsibility |
 |---|---|---|
@@ -21,9 +21,11 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | `_lp` | `PikzelImGui/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
 | `Widgets`, `PropertyTable`, `EditResult` | `PikzelImGui/Widgets.h` | The standard property editors every panel is built from. |
 | `DrawField`, `RotationEditor` | `PikzelImGui/FieldWidgets.h` | A property row for a described field of any struct, chosen by its `FieldType`; rotations edited as Euler angles. |
+| `GraphEditor`, `GraphHistory` | `PikzelImGui/GraphEditor.h`, `GraphHistory.h` | The node graph editor widget and its undo history (see [NodeGraph.md](NodeGraph.md#the-editor)). |
 | `ScopedId`, `ScopedStyle`, ... | `PikzelImGui/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
 | `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history, assets). |
 | `AssetBrowserPanel` | `PikzelEd/Panels/AssetBrowserPanel.h` | The project's sources and their assets; import settings; dragging models into the scene. |
+| `GraphPanel` | `PikzelEd/Panels/GraphPanel.h` | Graph files open in tabs, each edited with the graph editor, with its own undo history. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
 | `CreateEntity`, `DeleteEntity`, `ReparentEntity` | `PikzelEd/EntityEdits.h` | Creating, deleting and reparenting entities, each as one undo step. |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |

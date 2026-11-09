@@ -1,12 +1,13 @@
-#include "Graph/GraphTestNodes.h"
 #include "MathNodes.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "TestNodes.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <any>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -253,4 +254,22 @@ TEST_CASE("Parameters are created with their pin type's default value", "[Graph]
 
    // A pin type with no FieldType has no value that can be written down.
    CHECK_FALSE(pk::CreateParameter(registry, "flow", "test.Flow").defaultValue.has_value());
+}
+
+
+TEST_CASE("Every value pin type's parameter can be edited as a field", "[Graph]") {
+   const pk::NodeRegistry registry = CreateRegistry();
+   for (const pk::PinTypeDescription& type : registry.GetPinTypes()) {
+      if (!type.fieldType || type.fieldType == pk::FieldType::Enum) {
+         continue;
+      }
+      INFO(type.name);
+      // The default value must be held as the field type's own C++ type, which the field's
+      // access casts to: a std::any holding something that only converts to it (as RTM's
+      // vector_zero() does) is not found.
+      pk::GraphParameter parameter = pk::CreateParameter(registry, "value", type.name);
+      const std::optional<pk::FieldDescription> field = pk::MakeParameterField(registry, parameter);
+      REQUIRE(field);
+      CHECK(field->access(&parameter.defaultValue) != nullptr);
+   }
 }

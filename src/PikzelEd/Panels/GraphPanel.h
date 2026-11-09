@@ -1,0 +1,80 @@
+#pragma once
+
+#include "PikzelEd/Panels/Panel.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace Pikzel {
+
+class AssetDatabase;
+class FileDialogs;
+class NodeRegistry;
+
+// A kind of graph the panel can create from nothing, for its New menu. Graph kinds that only
+// appear nested in other graphs (a state machine's states) are not listed.
+struct NewGraphKind {
+   const char* label = "";
+   std::string_view kind;
+};
+
+// Edits graph files (.pkgraph), each in a tab of its own, with PikzelImGui's graph editor.
+//
+// The panel is the graph editor's host in the editor, as the NodeGraph example is outside it:
+// it owns the open documents, each with its graph, its file, its undo history and its own
+// GraphEditor, validates each graph as it changes and shows the problems on its nodes, and saves
+// and opens files. Graphs are opened from the asset browser, by double-clicking one.
+//
+// Each document has its own undo history, separate from the scene's: Ctrl+Z while the panel has
+// the focus undoes the last change to the graph shown, rather than to the scene. Graph files are
+// not compiled assets yet (that comes with the first domain that runs graphs), so a saved graph
+// changes nothing in the scene.
+class GraphPanel final : public Panel {
+public:
+   GraphPanel(const NodeRegistry& registry, std::span<const NewGraphKind> newKinds, const AssetDatabase& database, const FileDialogs& fileDialogs, std::function<void()> onSaved);
+   ~GraphPanel() override;
+
+   // Opens the graph file at path in a tab, or shows its tab if it is open already. Reports
+   // failures in the console.
+   void Open(const std::filesystem::path& path);
+
+protected:
+   void OnImGui(EditorContext& context) override;
+
+private:
+   // An open graph and everything kept for it. Defined with the panel's implementation.
+   struct Document;
+
+   void DrawToolbar();
+   void DrawDocument(Document& document);
+   void Validate(Document& document) const;
+   // Saves document to its file, or asks where if it has none. Returns whether it was saved.
+   bool Save(Document& document);
+   bool SaveAs(Document& document);
+   void Undo(Document& document);
+   void Redo(Document& document);
+   void DrawCloseConfirmation();
+
+   const NodeRegistry& m_Registry;
+   std::span<const NewGraphKind> m_NewKinds;
+   const AssetDatabase& m_Database;
+   const FileDialogs& m_FileDialogs;
+   std::function<void()> m_OnSaved;
+
+   std::vector<std::unique_ptr<Document>> m_Documents;
+   // The document whose tab is shown, if any.
+   Document* m_Active = nullptr;
+   // A document whose tab should be brought to the front next frame.
+   Document* m_SelectRequest = nullptr;
+   // A document with unsaved changes whose tab was closed, awaiting the user's answer.
+   Document* m_CloseRequest = nullptr;
+   // Gives each document's tab an ID that survives renaming it by saving under another name.
+   uint32_t m_NextDocumentId = 1;
+};
+
+}

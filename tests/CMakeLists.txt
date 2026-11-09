@@ -20,7 +20,6 @@ target_sources(
       Asset/ProjectSettingsTests.cpp
       Graph/GraphAlgorithmsTests.cpp
       Graph/GraphSerializerTests.cpp
-      Graph/GraphTestNodes.h
       Graph/GraphTests.cpp
       Graph/GraphValidationTests.cpp
       Graph/MathCompilerTests.cpp
@@ -45,6 +44,7 @@ target_sources(
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathCompiler.cpp"
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.h"
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.cpp"
+      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/TestNodes.h"
 )
 
 # Shared test helpers, such as TemporaryDirectory.h, are included by name from here, and the

@@ -58,10 +58,13 @@ std::any MakeDefaultValue(const FieldType type) {
          return std::array<float, 3>{};
       case FieldType::OptionalFloat:
          return std::optional<float>();
+      // RTM's vector_zero() and quat_identity() return helper types that convert to the vector
+      // or quaternion they are assigned to. A std::any would hold the helper type instead, so
+      // the type is named.
       case FieldType::Vector3:
-         return rtm::vector_zero();
+         return rtm::vector4f(rtm::vector_zero());
       case FieldType::Quaternion:
-         return rtm::quat_identity();
+         return rtm::quatf(rtm::quat_identity());
       case FieldType::Enum:
          return {};
       case FieldType::AssetId:
