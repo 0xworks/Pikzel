@@ -42,14 +42,9 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Light::InnerConeAngle>("innerConeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f})
       .Field<&Light::OuterConeAngle>("outerConeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f});
 
-   // Only the Source is described. The Mesh handle is runtime state, filled in by whoever
-   // resolves the Source, and is neither saved nor edited.
-   //
-   // The source is not editable yet: changing it would also mean uploading the new model and
-   // resolving the handle again, which belongs with the resource manager.
+   // Not editable yet: choosing a different mesh needs an asset picker in the editor.
    registry.Register<MeshInstance>("MeshInstance")
-      .Field<&MeshInstance::Source, &MeshSource::Model>("model", {.isEditable = false, .isRequired = true})
-      .Field<&MeshInstance::Source, &MeshSource::Index>("meshIndex", {.isEditable = false});
+      .Field<&MeshInstance::Mesh>("mesh", {.isEditable = false, .isRequired = true});
 }
 
 }

@@ -8,13 +8,16 @@
 
 namespace Pikzel {
 
+class AssetDatabase;
+class AssetManager;
 class ComponentRegistry;
 class Scene;
 class UndoHistory;
 
 // What the editor's panels share: the scene being edited, the current selection, the
-// registry describing the component types that can be shown and edited, and the undo history
-// that edits are recorded in.
+// registry describing the component types that can be shown and edited, the undo history
+// that edits are recorded in, and the project's assets: the database, to show what an asset
+// id refers to, and the asset manager, to load an asset that is dropped into the scene.
 //
 // Panels never talk to each other directly. The hierarchy sets the selection and the
 // properties panel shows it, without either knowing the other exists, so a panel can be added,
@@ -23,6 +26,8 @@ struct EditorContext {
    Scene& scene;
    const ComponentRegistry& components;
    UndoHistory& history;
+   const AssetDatabase& assetDatabase;
+   AssetManager& assetManager;
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;

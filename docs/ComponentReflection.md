@@ -42,11 +42,11 @@ C++23 cannot list a struct's members, so descriptions are written by hand, one l
 
 So descriptions are a runtime table, built with a little compile-time help. `MakeField<&Light::Intensity>("intensity")` takes the member pointer as a template argument, works out the `FieldType` from the member's type, and instantiates the access function. A wrong type, or a member of a different struct, is a compile error rather than a bug found later. Each access through the table costs a switch and an indirect call, which is nothing next to parsing JSON or drawing a widget; code that needs a field quickly uses the member directly.
 
-A chain of member pointers describes a field of a nested struct: `Field<&MeshInstance::Source, &MeshSource::Model>("model")` follows both, so the file stores `model` directly under `MeshInstance`. The chain is followed with a fold expression over the `.*` operator.
+A chain of member pointers describes a field of a nested struct: `Field<&Camera::Settings, &CameraSettings::FieldOfView>("fieldOfView")` follows both, so the file stores `fieldOfView` directly under `Camera`. The chain is followed with a fold expression over the `.*` operator.
 
 ## A closed set of field types
 
-`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion` and `Enum`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
+`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `AssetId`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion` and `Enum`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
 
 Two cases need more than the C++ type:
 

@@ -1,6 +1,6 @@
 # Scene Serialization
 
-This document describes how scenes are saved to and loaded from files: the file format, how entities and their references survive the trip, how meshes are referred to before there is a resource manager, and how loading deals with files that are wrong. [Scene.md](Scene.md) describes the scene itself.
+This document describes how scenes are saved to and loaded from files: the file format, how entities and their references survive the trip, how meshes are referred to, and how loading deals with files that are wrong. [Scene.md](Scene.md) describes the scene itself.
 
 ## Pieces
 
@@ -9,7 +9,7 @@ This document describes how scenes are saved to and loaded from files: the file 
 | `SerializeScene`, `DeserializeScene` | `Scene/SceneSerializer.h` | Convert between a `Scene` and the text of a scene file. |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | The same, to and from files. |
 | `ComponentRegistry` | `Scene/ComponentRegistry.h` | Which components are saved, and their fields (see [ComponentReflection.md](ComponentReflection.md)). |
-| `MeshSource` | `Scene/Components/MeshInstance.h` | Where a mesh comes from: a model file and a mesh index. Saved with the scene. |
+| `AssetId` | `Asset/AssetId.h` | Which asset a component refers to, such as a `MeshInstance`'s mesh. Saved as 32 hex digits. |
 | `Filesystem::WriteFile` | `Core/Filesystem.h` | Replaces a file without risking a half-written one. |
 
 ```cpp
@@ -25,7 +25,7 @@ Pikzel::Scene loaded = Pikzel::LoadScene("Scenes/Level1.pkscene", registry);
 EnTT can snapshot a registry: write out its entity identifiers and component storage, and restore them exactly. That was not used, for three reasons:
 
 - **Handles are not identity.** A snapshot saves entity handles, which name storage slots. The engine's identity for an entity is its `Id` (see [Scene.md](Scene.md#ids-identity-that-survives-saving)), and handles are deliberately allowed to differ from run to run.
-- **Derived and runtime data.** A snapshot saves every component it is given, including `WorldTransform` (derived from the transforms), `Hierarchy`'s sibling links (implied by the order of children), and `MeshHandle`s (meaningless outside the run that issued them). A scene file should hold only what an author decided.
+- **Derived and runtime data.** A snapshot saves every component it is given, including `WorldTransform` (derived from the transforms), `Hierarchy`'s sibling links (implied by the order of children), and any runtime state a component holds. A scene file should hold only what an author decided.
 - **The file outlives the library.** The format is the engine's, so it can stay the same if the ECS underneath changes, and a person or a script can read it without knowing EnTT exists.
 
 ## The format
@@ -69,7 +69,7 @@ Scene files are JSON, with the extension `.pkscene`:
 
 **Ids as strings.** `Id`s are written as 16 hexadecimal digits, not JSON numbers. JSON puts no limit on numbers, but many readers (JavaScript, and so most web tooling) hold every number as a `double`, which represents integers exactly only up to 2^53. A random 64-bit `Id` read by such a tool would quietly become a different `Id`.
 
-**Paths relative to the scene.** Path fields, such as a mesh's model path, are written relative to the scene file's directory, with forward slashes on every platform, so a project's scenes and models can be moved or checked out elsewhere together. A path that cannot be made relative (another drive, on Windows) is written as it is. Paths go through UTF-8 explicitly (`generic_u8string`), because `path::string()` uses the system's narrow encoding, which on Windows is often not UTF-8.
+**Paths relative to the scene.** Path fields (none of the engine's own components has one now, but a game's may) are written relative to the scene file's directory, with forward slashes on every platform, so a project's scenes and models can be moved or checked out elsewhere together. A path that cannot be made relative (another drive, on Windows) is written as it is. Paths go through UTF-8 explicitly (`generic_u8string`), because `path::string()` uses the system's narrow encoding, which on Windows is often not UTF-8.
 
 **Versioning.** `version` is incremented only for changes that older loaders would get wrong. Adding a component type or an optional field needs no new version, because loaders skip what they do not know (below). A loader rejects files newer than it understands, with a message saying so.
 
@@ -83,9 +83,9 @@ Scene files are JSON, with the extension `.pkscene`:
 | `Transform` | `Transform` component, always |
 | `WorldTransform` | Not saved. Derived, and recomputed after loading. |
 | `Light` | `Light` component. `range` is left out when the light has none. |
-| `MeshInstance` | `MeshInstance` component: the `Source` (model and mesh index). The `MeshHandle` is not saved. |
+| `MeshInstance` | `MeshInstance` component: the mesh's asset id. |
 
-The serializer knows none of these types. It saves every component whose type is in the `ComponentRegistry` it is given, writing each field according to its `FieldType` (see [ComponentReflection.md](ComponentReflection.md)), so a subsystem or game makes its components saveable by registering them, without the serializer depending on it. Components of unregistered types are not saved. Fields are written in the order they were registered, and loading accepts them in any order. A field described with `isSaved = false`, runtime state such as the `MeshHandle`, is never written, and one described with `isRequired`, such as a `MeshInstance`'s `model`, makes loading fail if it is absent.
+The serializer knows none of these types. It saves every component whose type is in the `ComponentRegistry` it is given, writing each field according to its `FieldType` (see [ComponentReflection.md](ComponentReflection.md)), so a subsystem or game makes its components saveable by registering them, without the serializer depending on it. Components of unregistered types are not saved. Fields are written in the order they were registered, and loading accepts them in any order. A field described with `isSaved = false`, runtime state, is never written, and one described with `isRequired`, such as a `MeshInstance`'s `mesh`, makes loading fail if it is absent.
 
 ### Order, and identical saves
 
@@ -121,27 +121,21 @@ The scene is built in a local variable and returned only when everything has suc
 
 `SaveScene` writes through `Filesystem::WriteFile`, which writes to a temporary file next to the destination and then renames it over the original. A rename within a directory replaces the file in one step, so a crash or full disk part way through a save leaves the previous version intact rather than a truncated file.
 
-## Meshes, before the resource manager
+## Asset references
 
-A `MeshHandle` is an index into the renderer's mesh table, issued when a model is uploaded. It means nothing in a file, nor to a headless tool with no renderer. The scene needs a persistent way to say which mesh an entity shows, and the engine does not yet have asset identifiers.
+A scene refers to meshes, and will refer to other assets, by `AssetId` (see [AssetSystem.md](AssetSystem.md)). An id is written as 32 hex digits, and a null one as an empty string:
 
-`MeshInstance` therefore holds both:
-
-```cpp
-struct MeshInstance {
-   MeshSource Source; // persistent: model file and mesh index, saved with the scene
-   MeshHandle Mesh;   // runtime: the uploaded mesh Source was resolved to, or null
-};
+```json
+"MeshInstance": {"mesh": "db697987ed86968e585149b290bb22c4"}
 ```
 
-`InstantiateModel` fills in both. Loading a scene fills in only `Source`, and leaves `Mesh` null. Resolving sources into handles is the job of whoever owns a renderer: the editor, after opening a scene, imports and uploads each model the scene refers to (once per model, however many instances use it) and fills in the handles (`Editor::ResolveMeshes`). The renderer skips instances whose handle is still null, so a scene whose model is missing still opens and draws everything else, and a headless program can load and save scenes without losing their mesh references.
+Loading a scene only reads the ids. It does not check that the assets exist, or load them: that is the job of whoever uses the scene, such as the renderer, which loads what it draws and reports an asset it cannot find, once, while drawing everything else. So a scene opens even when some of its assets are missing, and a headless program can load and save scenes without an asset manager, keeping every reference as it was.
 
-Two alternatives were considered:
+The file holds only the id, not the source's path as a hint for people reading it. A hint would go stale whenever a source moved, which is exactly when the id keeps working; the editor shows each asset's name, from the project's asset database, instead.
 
-- **A resolver callback passed to `LoadScene`**, called for each mesh to get a handle. That makes loading a scene depend on uploading models, so a headless load needs a dummy resolver, and saving needs the reverse mapping from handles back to sources, which only the resolver knows.
-- **Storing the source only on the model's root entity**, with mesh instances holding just an index. Smaller, but an entity moved out from under its model's root would lose its mesh.
+### Version 1 scenes
 
-When the resource manager arrives, `MeshSource` becomes an asset identifier, and resolving becomes asking the resource manager for the asset. The shape stays the same: a persistent reference that is saved, and a runtime handle that is not.
+Before the asset system, a `MeshInstance` recorded a model file path and a mesh index. Scene files are now at version 2. A version 1 file still loads, but its `MeshInstance`s are skipped, with one warning saying how many: turning a path and index into an id would need the project's asset database while loading, which the loader deliberately does not depend on, and few version 1 scenes exist. Entities, names, transforms and lights load as before.
 
 ## Not yet
 

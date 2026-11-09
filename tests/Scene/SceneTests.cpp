@@ -1,3 +1,4 @@
+#include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
@@ -503,16 +504,10 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    model.nodes[3].name = "Second";
    model.rootNodes = {0, 3};
    model.meshes.resize(8);
-
-   // Uploaded handles deliberately differ from the model's mesh indices, so the test shows
-   // that the mapping is applied.
-   std::vector<pk::MeshHandle> meshes;
-   for (uint32_t i = 0; i < model.meshes.size(); ++i) {
-      meshes.push_back({.Index = 100 + i});
-   }
+   const pk::ModelAsset asset = pk::SplitModel(model, {.High = 1, .Low = 1}, "Robot", {}).model.asset;
 
    pk::Scene scene;
-   const pk::Entity modelRoot = pk::InstantiateModel(scene, model, "Robot.gltf", meshes, "Robot");
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, asset);
    scene.UpdateWorldTransforms();
 
    CHECK(scene.GetEntityCount() == 5); // the model root plus nodes 0 to 3
@@ -531,8 +526,8 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    CHECK(scene.Get<pk::Name>(lamp).Value == "Node 2");
 
    REQUIRE(scene.Has<pk::MeshInstance>(body));
-   CHECK(scene.Get<pk::MeshInstance>(body).Mesh == pk::MeshHandle{.Index = 107});
-   CHECK(scene.Get<pk::MeshInstance>(body).Source == pk::MeshSource{.Model = "Robot.gltf", .Index = 7});
+   REQUIRE(asset.nodes[1].mesh);
+   CHECK(scene.Get<pk::MeshInstance>(body).Mesh == *asset.nodes[1].mesh);
    CHECK_FALSE(scene.Has<pk::Light>(body));
 
    REQUIRE(scene.Has<pk::Light>(lamp));
@@ -547,25 +542,4 @@ TEST_CASE("Instantiating a model", "[Scene]") {
    CheckMatricesEqual(scene.Get<pk::WorldTransform>(body).Matrix, expected[1]);
    CheckMatricesEqual(scene.Get<pk::WorldTransform>(lamp).Matrix, expected[2]);
    CheckTranslation(scene.Get<pk::WorldTransform>(body).Matrix, 1.0f, 5.0f, 0.0f);
-}
-
-
-TEST_CASE("Instantiating a model without uploaded meshes", "[Scene]") {
-   // Headless use: with an empty span of handles, MeshInstances still record where their
-   // meshes come from, but have no uploaded mesh.
-   pk::ModelData model;
-   model.meshes.resize(1);
-   model.nodes.resize(1);
-   model.nodes[0].localTransform = {rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)};
-   model.nodes[0].mesh = 0;
-   model.rootNodes = {0};
-
-   pk::Scene scene;
-   const pk::Entity modelRoot = pk::InstantiateModel(scene, model, "Crate.glb", {});
-   const std::vector<pk::Entity> roots = GetChildren(scene, modelRoot);
-   REQUIRE(roots.size() == 1);
-   REQUIRE(scene.Has<pk::MeshInstance>(roots[0]));
-   const pk::MeshInstance& instance = scene.Get<pk::MeshInstance>(roots[0]);
-   CHECK(instance.Source == pk::MeshSource{.Model = "Crate.glb", .Index = 0});
-   CHECK(instance.Mesh.IsNull());
 }

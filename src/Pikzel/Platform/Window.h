@@ -104,6 +104,10 @@ public:
 
    bool IsMinimized() const;
 
+   // Whether the window has the keyboard focus. A program can check what changed on disk while
+   // it was in the background when this turns true again, as the editor does with assets.
+   bool IsFocused() const;
+
    // The ratio between the display's current scale setting and its default: 1 at 100%,
    // 1.5 at 150%, and so on. It changes when the window moves to a monitor with a different
    // scale, or the user changes the setting. Interfaces use it to size text and controls so

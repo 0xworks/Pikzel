@@ -34,7 +34,7 @@ constexpr float s_Tolerance = 1e-6f;
 // created on disk except by the test that saves a file.
 const std::filesystem::path s_ProjectDirectory = std::filesystem::absolute("SceneSerializerTestProject");
 const std::filesystem::path s_SceneDirectory = s_ProjectDirectory / "Scenes";
-const std::filesystem::path s_RobotModel = s_ProjectDirectory / "Models" / "Robot.gltf";
+const pk::AssetId s_RobotMesh{.High = 0x0123456789abcdefull, .Low = 0x0011223344556677ull};
 
 
 // The engine's own components, which decide what scene files contain.
@@ -87,7 +87,7 @@ pk::Scene CreateTestScene() {
    robotTransform.Scale = rtm::vector_set(2.0f, 2.0f, 2.0f);
 
    const pk::Entity body = scene.CreateEntity("Body", robot);
-   scene.Add<pk::MeshInstance>(body, pk::MeshInstance{.Source = {.Model = s_RobotModel, .Index = 3}, .Mesh = {.Index = 42}});
+   scene.Add<pk::MeshInstance>(body, pk::MeshInstance{.Mesh = s_RobotMesh});
    scene.CreateEntity(robot);
 
    const pk::Entity sun = scene.CreateEntity("Sun");
@@ -109,8 +109,8 @@ pk::Entity FindByName(const pk::Scene& scene, const std::string& name) {
 
 
 // A minimal scene file around the given entities array.
-std::string MakeSceneFile(const std::string& entities) {
-   return R"({"format": "Pikzel Scene", "version": 1, "entities": )" + entities + "}";
+std::string MakeSceneFile(const std::string& entities, const int version = 2) {
+   return std::format(R"({{"format": "Pikzel Scene", "version": {}, "entities": {}}})", version, entities);
 }
 
 }
@@ -157,12 +157,8 @@ TEST_CASE("Saving and loading a scene preserves its entities and components", "[
    CHECK(GetName(loaded, children[0]) == "Body");
    CHECK_FALSE(loaded.Has<pk::Name>(children[1]));
 
-   // The mesh source survives; the handle, which only meant something to the renderer that
-   // issued it, does not.
    REQUIRE(loaded.Has<pk::MeshInstance>(children[0]));
-   const pk::MeshInstance& instance = loaded.Get<pk::MeshInstance>(children[0]);
-   CHECK(instance.Source == pk::MeshSource{.Model = s_RobotModel, .Index = 3});
-   CHECK(instance.Mesh.IsNull());
+   CHECK(loaded.Get<pk::MeshInstance>(children[0]).Mesh == s_RobotMesh);
 
    // World transforms are computed on load: Body is at the origin of Robot, which is at the
    // Lamp's position.
@@ -181,13 +177,13 @@ TEST_CASE("Saving an unchanged scene gives an identical file", "[Scene][Serializ
 }
 
 
-TEST_CASE("Scene files store Ids as text and paths relative to the scene", "[Scene][Serialization]") {
+TEST_CASE("Scene files store Ids and asset ids as text", "[Scene][Serialization]") {
    const pk::Scene scene = CreateTestScene();
    const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);
 
    CHECK_THAT(text, ContainsSubstring(R"("format": "Pikzel Scene")"));
    CHECK_THAT(text, ContainsSubstring(std::format(R"("id": "{}")", scene.Get<pk::Id>(FindByName(scene, "Lamp")))));
-   CHECK_THAT(text, ContainsSubstring(R"("model": "../Models/Robot.gltf")"));
+   CHECK_THAT(text, ContainsSubstring(R"("mesh": "0123456789abcdef0011223344556677")"));
    // Floats are written in their shortest form.
    CHECK_THAT(text, ContainsSubstring("0.1,"));
 
@@ -249,8 +245,8 @@ TEST_CASE("Loading rejects invalid scene files", "[Scene][Serialization]") {
    check(MakeSceneFile(R"([{"id": "1", "components": {"Transform": {"scale": [1, 2]}}}])"), "Transform.scale");
    check(MakeSceneFile(R"([{"id": "1", "components": {"Transform": {"rotation": [0, 0, 0, 0]}}}])"), "must not be zero");
    check(MakeSceneFile(R"([{"id": "1", "components": {"Light": {"type": "Laser"}}}])"), "Light.type");
-   check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {"meshIndex": 0}}}])"), "MeshInstance.model");
-   check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {"model": "a.gltf", "meshIndex": -1}}}])"), "MeshInstance.meshIndex");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {}}}])"), "MeshInstance.mesh");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {"mesh": "not an id"}}}])"), "MeshInstance.mesh");
 
    // Errors say which entity they are in.
    check(MakeSceneFile(R"([{"id": "1"}, {"id": "2", "components": {"Light": {"intensity": "bright"}}}])"), "entity 1 (id 2)");
@@ -265,11 +261,47 @@ TEST_CASE("Saving a scene to a file and loading it back", "[Scene][Serialization
    const pk::Scene loaded = pk::LoadScene(path, GetComponents());
    CHECK(loaded.GetEntityCount() == 5);
 
-   // The relative path in the file is resolved against the scene file's directory.
-   const pk::MeshInstance& instance = loaded.Get<pk::MeshInstance>(FindByName(loaded, "Body"));
-   CHECK(instance.Source.Model == s_RobotModel);
+   CHECK(loaded.Get<pk::MeshInstance>(FindByName(loaded, "Body")).Mesh == s_RobotMesh);
 
    CHECK_THROWS_WITH(pk::LoadScene(s_SceneDirectory / "Missing.pkscene", GetComponents()), ContainsSubstring("Missing.pkscene"));
 
    std::filesystem::remove_all(s_ProjectDirectory);
+}
+
+
+TEST_CASE("Version 1 mesh instances, which referred to model files, are skipped", "[Scene][Serialization]") {
+   const pk::Scene scene = pk::DeserializeScene(MakeSceneFile(R"([
+      {"id": "1", "components": {"Name": {"value": "Body"}, "MeshInstance": {"model": "../Models/Robot.gltf", "meshIndex": 3}}}
+   ])", 1),
+                                                GetComponents(), s_SceneDirectory);
+
+   const pk::Entity body = scene.FindEntity({1});
+   CHECK(GetName(scene, body) == "Body");
+   CHECK_FALSE(scene.Has<pk::MeshInstance>(body));
+}
+
+
+namespace {
+
+struct Document {
+   std::filesystem::path File;
+};
+
+}
+
+
+TEST_CASE("Path fields are saved relative to the scene file", "[Scene][Serialization]") {
+   pk::ComponentRegistry registry;
+   pk::RegisterSceneComponents(registry);
+   registry.Register<Document>("Document").Field<&Document::File>("file");
+
+   pk::Scene scene;
+   const pk::Entity entity = scene.CreateEntity("Notes");
+   scene.Add<Document>(entity, Document{.File = s_ProjectDirectory / "Docs" / "Notes.txt"});
+
+   const std::string text = pk::SerializeScene(scene, registry, s_SceneDirectory);
+   CHECK_THAT(text, ContainsSubstring(R"("file": "../Docs/Notes.txt")"));
+
+   const pk::Scene loaded = pk::DeserializeScene(text, registry, s_SceneDirectory);
+   CHECK(loaded.Get<Document>(FindByName(loaded, "Notes")).File == s_ProjectDirectory / "Docs" / "Notes.txt");
 }

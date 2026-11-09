@@ -3,7 +3,6 @@
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Scene.h"
 
-#include <cassert>
 #include <cstdint>
 #include <format>
 #include <ranges>
@@ -12,10 +11,8 @@
 
 namespace Pikzel {
 
-Entity InstantiateModel(Scene& scene, const ModelData& model, const std::filesystem::path& modelPath, const std::span<const MeshHandle> meshes, std::string name, const Entity parent) {
-   assert((meshes.empty() || meshes.size() == model.meshes.size()) && "meshes must be empty or have one handle per model mesh");
-
-   const Entity modelRoot = scene.CreateEntity(std::move(name), parent);
+Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity parent) {
+   const Entity modelRoot = scene.CreateEntity(model.name.empty() ? std::string("Model") : model.name, parent);
 
    // Depth-first, like ComputeWorldTransforms, so that a node's parent entity exists before
    // the node's own. Scene appends each new entity after its existing siblings, so children
@@ -36,7 +33,7 @@ Entity InstantiateModel(Scene& scene, const ModelData& model, const std::filesys
       }
       isVisited[index] = true;
 
-      const NodeData& node = model.nodes[index];
+      const ModelNode& node = model.nodes[index];
       const Entity entity = scene.CreateEntity(node.name.empty() ? std::format("Node {}", index) : node.name, parentEntity);
 
       Transform& transform = scene.Get<Transform>(entity);
@@ -45,10 +42,10 @@ Entity InstantiateModel(Scene& scene, const ModelData& model, const std::filesys
       transform.Scale = node.localTransform.scale;
 
       if (node.mesh) {
-         scene.Add<MeshInstance>(entity, MeshInstance{.Source = {.Model = modelPath, .Index = *node.mesh}, .Mesh = meshes.empty() ? MeshHandle{} : meshes[*node.mesh]});
+         scene.Add<MeshInstance>(entity, MeshInstance{.Mesh = *node.mesh});
       }
       if (node.light) {
-         const LightData& source = model.lights[*node.light];
+         const LightData& source = *node.light;
          Light& light = scene.Add<Light>(entity);
          light.Type = source.type;
          light.Color = source.color;

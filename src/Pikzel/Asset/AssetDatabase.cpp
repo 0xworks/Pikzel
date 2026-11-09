@@ -1,0 +1,597 @@
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Log.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <exception>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
+
+namespace Pikzel {
+
+namespace {
+
+// Keeps keys in the order written, so files read in a sensible order.
+using Json = nlohmann::ordered_json;
+
+constexpr std::string_view s_MetaExtension = ".meta";
+constexpr std::string_view s_MetaFormat = "Pikzel Meta";
+constexpr int64_t s_MetaVersion = 1;
+
+constexpr std::string_view s_RecordFormat = "Pikzel Import Record";
+constexpr int64_t s_RecordVersion = 1;
+
+// The only importer so far. Its name is written to .meta files, so that when there are
+// more, each file says which one it is for. Increment the version whenever the importer
+// produces different output for the same input, so that every model is reimported.
+constexpr std::string_view s_GltfImporter = "gltf";
+constexpr uint32_t s_GltfImporterVersion = 1;
+
+
+// --- Small helpers ---
+
+std::filesystem::path GetMetaPath(const std::filesystem::path& sourcePath) {
+   std::filesystem::path metaPath = sourcePath;
+   metaPath += s_MetaExtension;
+   return metaPath;
+}
+
+
+std::string ReadTextFile(const std::filesystem::path& path) {
+   const std::vector<std::byte> bytes = Filesystem::ReadBinaryFile(path);
+   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+
+void WriteTextFile(const std::filesystem::path& path, const std::string_view text) {
+   std::filesystem::create_directories(path.parent_path());
+   Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
+}
+
+
+// 64-bit FNV-1a, as hexadecimal text. Only used to notice that a .meta file has changed,
+// so it need not be cryptographic.
+std::string HashText(const std::string_view text) {
+   uint64_t hash = 0xcbf29ce484222325ull;
+   for (const char c : text) {
+      hash ^= static_cast<uint8_t>(c);
+      hash *= 0x100000001b3ull;
+   }
+   return std::format("{:016x}", hash);
+}
+
+
+std::string ToLower(std::string text) {
+   std::ranges::transform(text, text.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+   return text;
+}
+
+
+template<typename T>
+T GetOr(const Json& object, const std::string_view key, const T fallback) {
+   const auto found = object.find(key);
+   return found != object.end() ? found->get<T>() : fallback;
+}
+
+
+// --- .meta files ---
+
+struct MetaFile {
+   AssetId id;
+   ModelImportSettings settings;
+};
+
+
+std::string WriteMeta(const MetaFile& meta) {
+   const Json json = {
+      {"format", s_MetaFormat},
+      {"version", s_MetaVersion},
+      {"id", std::format("{}", meta.id)},
+      {"importer", s_GltfImporter},
+      {"settings", {
+         {"scale", meta.settings.scale},
+         {"importLights", meta.settings.isLightImportEnabled},
+      }},
+   };
+   return json.dump(3) + "\n";
+}
+
+
+// Throws std::runtime_error if text is not a valid .meta file.
+MetaFile ReadMeta(const std::string_view text) {
+   const Json json = Json::parse(text, nullptr, false);
+   if (json.is_discarded() || !json.is_object()) {
+      throw std::runtime_error("not valid JSON");
+   }
+   if (GetOr<std::string>(json, "format", "") != s_MetaFormat) {
+      throw std::runtime_error(std::format("'format' must be \"{}\"", s_MetaFormat));
+   }
+   if (const int64_t version = GetOr<int64_t>(json, "version", 0); version < 1 || version > s_MetaVersion) {
+      throw std::runtime_error(std::format("version {} is not supported (this engine reads up to version {})", version, s_MetaVersion));
+   }
+   const std::optional<AssetId> id = ParseAssetId(GetOr<std::string>(json, "id", ""));
+   if (!id) {
+      throw std::runtime_error("'id' must be 32 hexadecimal digits");
+   }
+   if (const std::string importer = GetOr<std::string>(json, "importer", ""); importer != s_GltfImporter) {
+      throw std::runtime_error(std::format("unknown importer \"{}\"", importer));
+   }
+
+   // Missing settings take their defaults, so a hand-written .meta can give just the id,
+   // and settings added in later versions need no change to existing files.
+   MetaFile meta{.id = *id};
+   if (const auto settings = json.find("settings"); settings != json.end() && settings->is_object()) {
+      meta.settings.scale = GetOr<float>(*settings, "scale", meta.settings.scale);
+      meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
+   }
+   if (!(meta.settings.scale > 0.0f)) {
+      throw std::runtime_error(std::format("'scale' must be greater than zero, not {}", meta.settings.scale));
+   }
+   return meta;
+}
+
+
+// --- Import records ---
+
+// A file's size and last modification time, which change whenever its contents do.
+struct FileStamp {
+   std::filesystem::path path; // relative to the Assets folder
+   uint64_t size = 0;
+   int64_t time = 0;
+
+   bool operator==(const FileStamp&) const = default;
+};
+
+
+// The stamp of the file at path, or nothing if it does not exist.
+std::optional<FileStamp> StampFile(const std::filesystem::path& assetsDirectory, const std::filesystem::path& path) {
+   std::error_code error;
+   const uint64_t size = std::filesystem::file_size(path, error);
+   if (error) {
+      return std::nullopt;
+   }
+   const auto time = std::filesystem::last_write_time(path, error);
+   if (error) {
+      return std::nullopt;
+   }
+   return FileStamp{.path = path.lexically_relative(assetsDirectory), .size = size, .time = time.time_since_epoch().count()};
+}
+
+
+struct ImportRecord {
+   uint32_t importerVersion = 0;
+   uint32_t assetFileVersion = 0;
+   std::string metaHash;
+   std::vector<FileStamp> files;
+   std::vector<AssetInfo> assets;
+   // Empty if the import succeeded.
+   std::string error;
+};
+
+
+std::string WriteRecord(const ImportRecord& record) {
+   Json files = Json::array();
+   for (const FileStamp& file : record.files) {
+      files.push_back({{"path", Filesystem::ToUtf8(file.path.generic_u8string())}, {"size", file.size}, {"time", file.time}});
+   }
+   Json assets = Json::array();
+   for (const AssetInfo& asset : record.assets) {
+      assets.push_back({{"id", std::format("{}", asset.id)}, {"type", GetAssetTypeName(asset.type)}, {"name", asset.name}});
+   }
+   Json json = {
+      {"format", s_RecordFormat},
+      {"version", s_RecordVersion},
+      {"importerVersion", record.importerVersion},
+      {"assetFileVersion", record.assetFileVersion},
+      {"metaHash", record.metaHash},
+      {"files", std::move(files)},
+      {"assets", std::move(assets)},
+   };
+   if (!record.error.empty()) {
+      json["error"] = record.error;
+   }
+   return json.dump(3) + "\n";
+}
+
+
+std::optional<AssetType> ParseAssetType(const std::string_view name) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model}) {
+      if (GetAssetTypeName(type) == name) {
+         return type;
+      }
+   }
+   return std::nullopt;
+}
+
+
+// Records are written only by the database, so anything unexpected means the record is
+// damaged or from another version: it is treated as missing, and the source recompiled.
+std::optional<ImportRecord> ReadRecord(const std::filesystem::path& path, const AssetId sourceId) {
+   std::error_code error;
+   if (!std::filesystem::exists(path, error)) {
+      return std::nullopt;
+   }
+   try {
+      const Json json = Json::parse(ReadTextFile(path));
+      if (json.at("format").get<std::string>() != s_RecordFormat || json.at("version").get<int64_t>() != s_RecordVersion) {
+         return std::nullopt;
+      }
+      ImportRecord record{
+         .importerVersion = json.at("importerVersion").get<uint32_t>(),
+         .assetFileVersion = json.at("assetFileVersion").get<uint32_t>(),
+         .metaHash = json.at("metaHash").get<std::string>(),
+         .error = GetOr<std::string>(json, "error", ""),
+      };
+      for (const Json& file : json.at("files")) {
+         record.files.push_back({.path = Filesystem::FromUtf8(file.at("path").get<std::string>()), .size = file.at("size").get<uint64_t>(), .time = file.at("time").get<int64_t>()});
+      }
+      for (const Json& asset : json.at("assets")) {
+         const std::optional<AssetId> id = ParseAssetId(asset.at("id").get<std::string>());
+         const std::optional<AssetType> type = ParseAssetType(asset.at("type").get<std::string>());
+         if (!id || !type) {
+            return std::nullopt;
+         }
+         record.assets.push_back({.id = *id, .type = *type, .name = asset.at("name").get<std::string>(), .sourceId = sourceId});
+      }
+      return record;
+   } catch (const std::exception&) {
+      return std::nullopt;
+   }
+}
+
+
+void RemoveCompiledAssets(const std::filesystem::path& compiledDirectory, const std::vector<AssetInfo>& assets) {
+   for (const AssetInfo& asset : assets) {
+      std::error_code ignored;
+      std::filesystem::remove(GetCompiledAssetPath(compiledDirectory, asset.id), ignored);
+   }
+}
+
+
+template<typename T>
+AssetInfo Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
+   return {.id = imported.id, .type = AssetTraits<T>::Type, .name = imported.asset.name.empty() ? imported.key : imported.asset.name, .sourceId = sourceId};
+}
+
+}
+
+
+AssetDatabase::AssetDatabase(const std::filesystem::path& projectDirectory)
+: m_ProjectDirectory(std::filesystem::absolute(projectDirectory).lexically_normal())
+, m_AssetsDirectory(m_ProjectDirectory / "Assets")
+, m_CompiledDirectory(m_ProjectDirectory / "Library" / "Assets")
+, m_ImportsDirectory(m_ProjectDirectory / "Library" / "Imports") {
+   if (!std::filesystem::is_directory(m_AssetsDirectory)) {
+      throw std::runtime_error(std::format("'{}' is not a project: it has no Assets folder", Filesystem::ToUtf8(m_ProjectDirectory)));
+   }
+
+   // The Library folder is generated, and should never be committed. A .gitignore inside
+   // it that ignores everything, itself included, keeps it out of Git without anyone
+   // having to add it to the project's own .gitignore.
+   const std::filesystem::path gitIgnore = m_ProjectDirectory / "Library" / ".gitignore";
+   if (!std::filesystem::exists(gitIgnore)) {
+      WriteTextFile(gitIgnore, "# Generated by Pikzel: everything here is rebuilt from Assets.\n*\n");
+   }
+}
+
+
+const std::filesystem::path& AssetDatabase::GetProjectDirectory() const {
+   return m_ProjectDirectory;
+}
+
+
+const std::filesystem::path& AssetDatabase::GetAssetsDirectory() const {
+   return m_AssetsDirectory;
+}
+
+
+const std::filesystem::path& AssetDatabase::GetCompiledDirectory() const {
+   return m_CompiledDirectory;
+}
+
+
+bool AssetDatabase::IsSourceFile(const std::filesystem::path& path) {
+   const std::string extension = ToLower(Filesystem::ToUtf8(path.extension()));
+   return extension == ".gltf" || extension == ".glb";
+}
+
+
+void AssetDatabase::Refresh() {
+   m_Sources.clear();
+   m_OrphanedMetaFiles.clear();
+
+   std::vector<std::filesystem::path> sourcePaths;
+   std::vector<std::filesystem::path> metaPaths;
+   for (const std::filesystem::directory_entry& entry : std::filesystem::recursive_directory_iterator(m_AssetsDirectory, std::filesystem::directory_options::skip_permission_denied)) {
+      if (!entry.is_regular_file()) {
+         continue;
+      }
+      if (entry.path().extension() == s_MetaExtension) {
+         metaPaths.push_back(entry.path());
+      } else if (IsSourceFile(entry.path())) {
+         sourcePaths.push_back(entry.path());
+      }
+   }
+   // In order of path, so that which of two sources with the same id keeps it (the first)
+   // does not depend on the order the file system lists them in.
+   std::ranges::sort(sourcePaths);
+
+   std::unordered_map<AssetId, std::filesystem::path> idOwners;
+   for (const std::filesystem::path& sourcePath : sourcePaths) {
+      const std::filesystem::path metaPath = GetMetaPath(sourcePath);
+      const std::string relativeName = Filesystem::ToUtf8(sourcePath.lexically_relative(m_AssetsDirectory).generic_u8string());
+      MetaFile meta;
+      if (std::filesystem::exists(metaPath)) {
+         try {
+            meta = ReadMeta(ReadTextFile(metaPath));
+         } catch (const std::exception& e) {
+            PKZL_CORE_LOG_ERROR("'{}' is skipped: its .meta file is invalid ({}). Fix or delete the .meta file; deleting it gives the source a new id, breaking references to its assets.", relativeName, e.what());
+            continue;
+         }
+         if (const auto owner = idOwners.find(meta.id); owner != idOwners.end()) {
+            PKZL_CORE_LOG_WARN("'{}' has the same id as '{}' (probably copied with its .meta file), so it is given a new one", relativeName, Filesystem::ToUtf8(owner->second.generic_u8string()));
+            meta.id = GenerateAssetId();
+            WriteTextFile(metaPath, WriteMeta(meta));
+         }
+      } else {
+         meta.id = GenerateAssetId();
+         WriteTextFile(metaPath, WriteMeta(meta));
+         PKZL_CORE_LOG_INFO("Created '{}{}'", relativeName, s_MetaExtension);
+      }
+      idOwners.emplace(meta.id, sourcePath.lexically_relative(m_AssetsDirectory));
+
+      AssetSource& source = m_Sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .settings = meta.settings});
+      UpdateState(source);
+   }
+
+   for (const std::filesystem::path& metaPath : metaPaths) {
+      std::filesystem::path sourcePath = metaPath;
+      sourcePath.replace_extension();
+      if (!std::filesystem::exists(sourcePath)) {
+         m_OrphanedMetaFiles.push_back(metaPath.lexically_relative(m_AssetsDirectory));
+         PKZL_CORE_LOG_WARN("'{}' has no source file. If the source was moved or renamed, move its .meta file with it to keep its id.", Filesystem::ToUtf8(m_OrphanedMetaFiles.back().generic_u8string()));
+      }
+   }
+
+   // Sources that have gone leave their compiled assets behind; remove them, so the
+   // Library does not fill up with assets nothing can refer to.
+   std::error_code error;
+   if (std::filesystem::is_directory(m_ImportsDirectory, error)) {
+      std::vector<std::filesystem::path> staleRecords;
+      for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(m_ImportsDirectory)) {
+         const std::optional<AssetId> id = ParseAssetId(Filesystem::ToUtf8(entry.path().stem()));
+         if (id && !idOwners.contains(*id)) {
+            if (const std::optional<ImportRecord> record = ReadRecord(entry.path(), *id)) {
+               RemoveCompiledAssets(m_CompiledDirectory, record->assets);
+            }
+            staleRecords.push_back(entry.path());
+         }
+      }
+      for (const std::filesystem::path& record : staleRecords) {
+         std::filesystem::remove(record, error);
+      }
+   }
+
+   RebuildAssetIndex();
+}
+
+
+void AssetDatabase::UpdateState(AssetSource& source) {
+   const std::filesystem::path sourcePath = m_AssetsDirectory / source.path;
+   const std::optional<ImportRecord> record = ReadRecord(m_ImportsDirectory / std::format("{}.json", source.id), source.id);
+   if (!record) {
+      source.state = AssetSourceState::Stale;
+      source.assets.clear();
+      source.error.clear();
+      return;
+   }
+
+   // What the last compile produced stays visible even while the source is stale or broken:
+   // the compiled files are still there, and still the best version available.
+   source.assets = record->assets;
+   source.error = record->error;
+
+   const auto isUnchanged = [&] {
+      if (record->importerVersion != s_GltfImporterVersion || record->assetFileVersion != GetAssetFileVersion()) {
+         return false;
+      }
+      try {
+         if (record->metaHash != HashText(ReadTextFile(GetMetaPath(sourcePath)))) {
+            return false;
+         }
+      } catch (const std::exception&) {
+         return false;
+      }
+      for (const FileStamp& file : record->files) {
+         if (StampFile(m_AssetsDirectory, (m_AssetsDirectory / file.path).lexically_normal()) != file) {
+            return false;
+         }
+      }
+      return std::ranges::all_of(record->assets, [&](const AssetInfo& asset) {
+         return std::filesystem::exists(GetCompiledAssetPath(m_CompiledDirectory, asset.id));
+      });
+   };
+
+   if (!isUnchanged()) {
+      source.state = AssetSourceState::Stale;
+   } else {
+      source.state = record->error.empty() ? AssetSourceState::Compiled : AssetSourceState::Failed;
+   }
+}
+
+
+void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
+   const std::filesystem::path sourcePath = m_AssetsDirectory / source.path;
+   const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
+   const std::vector<AssetInfo> previousAssets = source.assets;
+
+   ImportRecord record{.importerVersion = s_GltfImporterVersion, .assetFileVersion = GetAssetFileVersion()};
+   std::vector<std::filesystem::path> inputs = {sourcePath};
+   try {
+      record.metaHash = HashText(ReadTextFile(GetMetaPath(sourcePath)));
+      const MetaFile meta = ReadMeta(ReadTextFile(GetMetaPath(sourcePath)));
+      source.settings = meta.settings;
+
+      ImportedModel imported = SplitModel(ImportGltf(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), source.settings);
+      for (std::filesystem::path& dependency : ListGltfDependencies(sourcePath)) {
+         inputs.push_back(std::move(dependency));
+      }
+
+      // The model first, so that it is always assets[0].
+      WriteAssetFile(m_CompiledDirectory, imported.model.id, imported.model.asset);
+      record.assets.push_back(Describe(imported.model, source.id));
+      for (const auto& mesh : imported.meshes) {
+         WriteAssetFile(m_CompiledDirectory, mesh.id, mesh.asset);
+         record.assets.push_back(Describe(mesh, source.id));
+      }
+      for (const auto& material : imported.materials) {
+         WriteAssetFile(m_CompiledDirectory, material.id, material.asset);
+         record.assets.push_back(Describe(material, source.id));
+      }
+      for (const auto& texture : imported.textures) {
+         WriteAssetFile(m_CompiledDirectory, texture.id, texture.asset);
+         record.assets.push_back(Describe(texture, source.id));
+      }
+
+      // Assets the source no longer produces (a mesh deleted, or renamed, in the modelling
+      // tool) are removed, so nothing goes on loading an outdated copy.
+      std::vector<AssetInfo> removed;
+      for (const AssetInfo& previous : previousAssets) {
+         if (!std::ranges::contains(record.assets, previous.id, &AssetInfo::id)) {
+            removed.push_back(previous);
+            result.changedAssets.push_back(previous.id);
+         }
+      }
+      RemoveCompiledAssets(m_CompiledDirectory, removed);
+      for (const AssetInfo& asset : record.assets) {
+         result.changedAssets.push_back(asset.id);
+      }
+
+      source.state = AssetSourceState::Compiled;
+      source.error.clear();
+      ++result.compiledCount;
+      PKZL_CORE_LOG_INFO("Compiled '{}': {} assets", name, record.assets.size());
+   } catch (const std::exception& e) {
+      // The previous compile's assets are kept, and still listed, so that scenes using
+      // them go on working with the last good version until the source is fixed.
+      record.error = e.what();
+      record.assets = previousAssets;
+      source.state = AssetSourceState::Failed;
+      source.error = record.error;
+      ++result.failedCount;
+      PKZL_CORE_LOG_ERROR("Failed to compile '{}': {}", name, record.error);
+   }
+
+   for (const std::filesystem::path& input : inputs) {
+      if (std::optional<FileStamp> stamp = StampFile(m_AssetsDirectory, input)) {
+         record.files.push_back(std::move(*stamp));
+      }
+   }
+   source.assets = record.assets;
+   try {
+      WriteTextFile(m_ImportsDirectory / std::format("{}.json", source.id), WriteRecord(record));
+   } catch (const std::exception& e) {
+      // Without a record the source is simply compiled again next time.
+      PKZL_CORE_LOG_ERROR("Failed to write the import record of '{}': {}", name, e.what());
+   }
+}
+
+
+CompileResult AssetDatabase::CompileStale() {
+   CompileResult result;
+   for (AssetSource& source : m_Sources) {
+      if (source.state == AssetSourceState::Stale) {
+         CompileSource(source, result);
+      }
+   }
+   RebuildAssetIndex();
+   return result;
+}
+
+
+CompileResult AssetDatabase::CompileAll() {
+   CompileResult result;
+   for (AssetSource& source : m_Sources) {
+      CompileSource(source, result);
+   }
+   RebuildAssetIndex();
+   return result;
+}
+
+
+CompileResult AssetDatabase::Compile(const AssetId sourceId) {
+   CompileResult result;
+   if (AssetSource* source = FindSourceForEdit(sourceId)) {
+      CompileSource(*source, result);
+      RebuildAssetIndex();
+   }
+   return result;
+}
+
+
+const std::vector<AssetSource>& AssetDatabase::GetSources() const {
+   return m_Sources;
+}
+
+
+const AssetSource* AssetDatabase::FindSource(const AssetId sourceId) const {
+   const auto found = std::ranges::find(m_Sources, sourceId, &AssetSource::id);
+   return found != m_Sources.end() ? &*found : nullptr;
+}
+
+
+AssetSource* AssetDatabase::FindSourceForEdit(const AssetId sourceId) {
+   const auto found = std::ranges::find(m_Sources, sourceId, &AssetSource::id);
+   return found != m_Sources.end() ? &*found : nullptr;
+}
+
+
+const AssetInfo* AssetDatabase::FindAsset(const AssetId id) const {
+   const auto found = m_AssetIndex.find(id);
+   if (found == m_AssetIndex.end()) {
+      return nullptr;
+   }
+   return &m_Sources[found->second.first].assets[found->second.second];
+}
+
+
+const std::vector<std::filesystem::path>& AssetDatabase::GetOrphanedMetaFiles() const {
+   return m_OrphanedMetaFiles;
+}
+
+
+void AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportSettings& settings) {
+   AssetSource* source = FindSourceForEdit(sourceId);
+   if (source == nullptr) {
+      throw std::runtime_error(std::format("There is no source with id {}", sourceId));
+   }
+   if (!(settings.scale > 0.0f)) {
+      throw std::runtime_error(std::format("The scale must be greater than zero, not {}", settings.scale));
+   }
+   WriteTextFile(GetMetaPath(m_AssetsDirectory / source->path), WriteMeta({.id = source->id, .settings = settings}));
+   source->settings = settings;
+   UpdateState(*source);
+}
+
+
+void AssetDatabase::RebuildAssetIndex() {
+   m_AssetIndex.clear();
+   for (std::size_t sourceIndex = 0; sourceIndex < m_Sources.size(); ++sourceIndex) {
+      const std::vector<AssetInfo>& assets = m_Sources[sourceIndex].assets;
+      for (std::size_t assetIndex = 0; assetIndex < assets.size(); ++assetIndex) {
+         m_AssetIndex.emplace(assets[assetIndex].id, std::pair{sourceIndex, assetIndex});
+      }
+   }
+}
+
+}

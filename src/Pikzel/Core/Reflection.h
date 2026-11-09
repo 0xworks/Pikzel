@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
+
 #include <rtm/quatf.h>
 #include <rtm/types.h>
 #include <rtm/vector4f.h>
@@ -53,6 +55,7 @@ enum class FieldType {
    Vector3,       // rtm::vector4f with w unused
    Quaternion,    // rtm::quatf, a rotation
    Enum,          // any enum, with its values named by FieldSettings::enumValues
+   AssetId,       // a reference to an asset (Pikzel::AssetId), saved as its id
 };
 
 // How tools should present a field, where its type alone does not say.
@@ -143,8 +146,8 @@ struct MemberPointerTraits<Member Class::*> {
    using ClassType = Class;
 };
 
-// The struct that a chain of member pointers starts from: for &MeshInstance::Source,
-// &MeshSource::Model, that is MeshInstance. (A struct does the work, because an alias template
+// The struct that a chain of member pointers starts from: for &Camera::Settings,
+// &CameraSettings::FieldOfView, that is Camera. (A struct does the work, because an alias template
 // cannot split a pack into its first element and the rest.)
 template<auto First, auto... Rest>
 struct FirstMember {
@@ -209,6 +212,8 @@ consteval FieldType DeduceFieldType() {
       return FieldType::OptionalFloat;
    } else if constexpr (std::is_enum_v<T>) {
       return FieldType::Enum;
+   } else if constexpr (std::same_as<T, AssetId>) {
+      return FieldType::AssetId;
    } else {
       static_assert(sizeof(T) == 0, "This member's type has no FieldType. Add one if a component needs it.");
    }
@@ -238,6 +243,8 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, rtm::quatf>;
       case FieldType::Enum:
          return std::is_enum_v<T>;
+      case FieldType::AssetId:
+         return std::same_as<T, AssetId>;
    }
    return false;
 }

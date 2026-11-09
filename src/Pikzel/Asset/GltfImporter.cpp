@@ -617,17 +617,13 @@ void ReportUnsupportedExtensions(ImportContext& context) {
 }
 
 
-fastgltf::Asset Parse(const std::filesystem::path& path) {
+fastgltf::Asset Parse(const std::filesystem::path& path, const fastgltf::Options options) {
    auto data = fastgltf::GltfDataBuffer::FromPath(path);
    if (data.error() != fastgltf::Error::None) {
       throw std::runtime_error(std::format("Failed to read '{}': {}", path.string(), fastgltf::getErrorMessage(data.error())));
    }
 
    fastgltf::Parser parser(s_SupportedExtensions);
-
-   // Load external buffers and images into memory, split node matrices into translation,
-   // rotation and scale, and give every primitive indices.
-   constexpr auto options = fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadExternalImages | fastgltf::Options::DecomposeNodeMatrices | fastgltf::Options::GenerateMeshIndices;
    auto asset = parser.loadGltf(data.get(), path.parent_path(), options);
    if (asset.error() != fastgltf::Error::None) {
       throw std::runtime_error(std::format("Failed to load '{}': {}", path.string(), fastgltf::getErrorMessage(asset.error())));
@@ -641,7 +637,10 @@ fastgltf::Asset Parse(const std::filesystem::path& path) {
 ModelData ImportGltf(const std::filesystem::path& path) {
    const auto startTime = std::chrono::steady_clock::now();
 
-   const fastgltf::Asset asset = Parse(path);
+   // Load external buffers and images into memory, split node matrices into translation,
+   // rotation and scale, and give every primitive indices.
+   constexpr auto options = fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadExternalImages | fastgltf::Options::DecomposeNodeMatrices | fastgltf::Options::GenerateMeshIndices;
+   const fastgltf::Asset asset = Parse(path, options);
 
    ModelData model;
    ImportContext context{.asset = asset, .model = model};
@@ -688,6 +687,31 @@ ModelData ImportGltf(const std::filesystem::path& path) {
    PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images", path.filename().string(), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size());
 
    return model;
+}
+
+
+
+std::vector<std::filesystem::path> ListGltfDependencies(const std::filesystem::path& path) {
+   // Without the Load* options, fastgltf leaves external buffers and images as the URIs the
+   // file gives, which is all that is wanted here.
+   const fastgltf::Asset asset = Parse(path, fastgltf::Options::None);
+
+   std::vector<std::filesystem::path> dependencies;
+   const auto add = [&](const fastgltf::DataSource& source) {
+      if (const auto* uri = std::get_if<fastgltf::sources::URI>(&source); uri != nullptr && uri->uri->isLocalPath()) {
+         std::filesystem::path dependency = (path.parent_path() / uri->uri->fspath()).lexically_normal();
+         if (!std::ranges::contains(dependencies, dependency)) {
+            dependencies.push_back(std::move(dependency));
+         }
+      }
+   };
+   for (const fastgltf::Buffer& buffer : asset.buffers) {
+      add(buffer.data);
+   }
+   for (const fastgltf::Image& image : asset.images) {
+      add(image.data);
+   }
+   return dependencies;
 }
 
 }

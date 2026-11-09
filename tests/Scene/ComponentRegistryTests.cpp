@@ -29,7 +29,12 @@ enum class Mood : int16_t {
    Grumpy = -3,
 };
 
+struct Settings {
+   uint32_t Level = 0;
+};
+
 struct Gadget {
+   Settings Options;
    bool IsArmed = false;
    uint32_t Charges = 0;
    std::string Label;
@@ -78,11 +83,18 @@ TEST_CASE("Field descriptions reach the fields they describe", "[Reflection]") {
    CHECK(light.Intensity == 250.0f);
 
    // A chain of members reaches into a nested struct.
-   const pk::FieldDescription meshIndex = pk::MakeField<&pk::MeshInstance::Source, &pk::MeshSource::Index>("meshIndex");
-   CHECK(meshIndex.type == pk::FieldType::Uint32);
+   const pk::FieldDescription level = pk::MakeField<&Gadget::Options, &Settings::Level>("level");
+   CHECK(level.type == pk::FieldType::Uint32);
+   Gadget levelled;
+   level.Get<uint32_t>(&levelled) = 7;
+   CHECK(levelled.Options.Level == 7);
+
+   // Asset references.
+   const pk::FieldDescription mesh = pk::MakeField<&pk::MeshInstance::Mesh>("mesh");
+   CHECK(mesh.type == pk::FieldType::AssetId);
    pk::MeshInstance instance;
-   meshIndex.Get<uint32_t>(&instance) = 7;
-   CHECK(instance.Source.Index == 7);
+   mesh.Get<pk::AssetId>(&instance) = {.High = 1, .Low = 2};
+   CHECK(instance.Mesh == pk::AssetId{.High = 1, .Low = 2});
 
    // Enums are read and written as integers, whatever their underlying type, and named.
    const pk::FieldDescription mood = pk::MakeField<&Gadget::Temper>("mood", {.enumValues = s_MoodValues});

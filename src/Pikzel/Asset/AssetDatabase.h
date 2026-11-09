@@ -1,0 +1,170 @@
+#pragma once
+
+#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Asset/ModelSplitter.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// The source side of the asset pipeline: a project's source files, their .meta files, and
+// compiling them into the assets the runtime loads.
+//
+// A project is a directory with two folders:
+//
+//    Assets/    source files (glTF models, ...), each with a .meta file beside it. Kept in
+//               version control.
+//    Library/   everything generated from them: compiled assets (Library/Assets, see
+//               AssetFile.h) and a record of each source's last import (Library/Imports).
+//               Not kept in version control: it can be deleted and rebuilt at any time.
+//
+// The .meta file
+// --------------
+// Every source file has a .meta file next to it, named after it ("Robot.glb.meta"),
+// created the first time the database sees the source. It holds the source's AssetId and
+// its import settings:
+//
+//    {
+//       "format": "Pikzel Meta",
+//       "version": 1,
+//       "id": "3fa2c0ffee0123456789abcdef0123e1",
+//       "importer": "gltf",
+//       "settings": {"scale": 1.0, "importLights": true}
+//    }
+//
+// The id lives here, rather than being derived from the source's path, so that renaming or
+// moving the source keeps it, and with it every reference to the source's assets. The
+// .meta must move with its source; a .meta whose source has gone is reported as orphaned.
+// A .meta copied along with its source would give two sources the same id; the database
+// notices, and gives the copy a new one.
+//
+// Sub-asset ids are derived from the source's id (see ModelSplitter.h), so the .meta holds
+// no list of them and importing never rewrites it.
+//
+// Staleness
+// ---------
+// After compiling a source, the database writes an import record to
+// Library/Imports/<source id>.json: the size and modification time of the source and of
+// every file it reads (a .gltf's .bin and image files), a hash of the .meta's contents, the
+// importer's and compiled format's versions, and the assets produced. A source is stale,
+// and needs compiling, if any of those differ from what is on disk now, or a produced
+// asset's file is missing. Sizes and times are cheap to check, so checking a large project
+// is fast; the cost is a needless recompile when a file is touched without changing.
+//
+// A failed import is recorded too, with its error, so that a broken source is not retried
+// (and its error repeated) every time the project is checked, only when it changes.
+//
+// The database needs no GPU, so the editor and the command-line asset compiler share it.
+// It is not thread-safe: use it from one thread.
+namespace Pikzel {
+
+enum class AssetSourceState {
+   // Compiled, and nothing has changed since.
+   Compiled,
+   // Never compiled, or changed since it was.
+   Stale,
+   // The last compile failed, and nothing has changed since.
+   Failed,
+};
+
+// One asset produced by compiling a source.
+struct AssetInfo {
+   AssetId id;
+   AssetType type = AssetType::Model;
+   // For people: the asset's own name, or its key if it has none.
+   std::string name;
+   // The source it comes from.
+   AssetId sourceId;
+};
+
+// A source file in the project's Assets folder.
+struct AssetSource {
+   AssetId id;
+   // Relative to the Assets folder.
+   std::filesystem::path path;
+   ModelImportSettings settings;
+   AssetSourceState state = AssetSourceState::Stale;
+   // Why the last compile failed, when state is Failed.
+   std::string error;
+   // What the last compile produced, main asset first. Empty if it never succeeded.
+   std::vector<AssetInfo> assets;
+};
+
+// What a compile did.
+struct CompileResult {
+   uint32_t compiledCount = 0;
+   uint32_t failedCount = 0;
+   // Assets whose compiled files were written or removed. Anything holding a loaded copy
+   // of one should reload it (AssetManager::Invalidate, SceneRenderer::InvalidateAsset).
+   std::vector<AssetId> changedAssets;
+};
+
+class AssetDatabase {
+public:
+   // The project at projectDirectory, which must contain an Assets folder. Call Refresh to
+   // scan it.
+   explicit AssetDatabase(const std::filesystem::path& projectDirectory);
+
+   const std::filesystem::path& GetProjectDirectory() const;
+   const std::filesystem::path& GetAssetsDirectory() const;
+   // Where compiled assets are written: what an AssetManager loads from.
+   const std::filesystem::path& GetCompiledDirectory() const;
+
+   // Scans the Assets folder for source files, creates missing .meta files, reads the rest,
+   // and works out each source's state. Sources whose .meta cannot be read are skipped,
+   // with an error logged, rather than having their .meta replaced. Removes the import
+   // records and compiled assets of sources that no longer exist.
+   void Refresh();
+
+   // Compiles every stale source. Errors are logged, and recorded in the source; one
+   // source failing does not stop the others.
+   CompileResult CompileStale();
+
+   // Compiles every source, stale or not.
+   CompileResult CompileAll();
+
+   // Compiles the source with id sourceId, stale or not.
+   CompileResult Compile(AssetId sourceId);
+
+   // Every source found by the last Refresh, ordered by path.
+   const std::vector<AssetSource>& GetSources() const;
+
+   // The source with id sourceId, or null.
+   const AssetSource* FindSource(AssetId sourceId) const;
+
+   // A compiled asset, from any source, or null if no successful compile produced it.
+   const AssetInfo* FindAsset(AssetId id) const;
+
+   // .meta files found by the last Refresh whose source file does not exist.
+   const std::vector<std::filesystem::path>& GetOrphanedMetaFiles() const;
+
+   // Saves new import settings for a source to its .meta file. The source is then stale,
+   // and the next CompileStale compiles it with them.
+   void SetImportSettings(AssetId sourceId, const ModelImportSettings& settings);
+
+   // Whether path names a file the database can import (by its extension).
+   static bool IsSourceFile(const std::filesystem::path& path);
+
+private:
+   AssetSource* FindSourceForEdit(AssetId sourceId);
+   void CompileSource(AssetSource& source, CompileResult& result);
+   void UpdateState(AssetSource& source);
+   void RebuildAssetIndex();
+
+   std::filesystem::path m_ProjectDirectory;
+   std::filesystem::path m_AssetsDirectory;
+   std::filesystem::path m_CompiledDirectory;
+   std::filesystem::path m_ImportsDirectory;
+
+   std::vector<AssetSource> m_Sources;
+   std::vector<std::filesystem::path> m_OrphanedMetaFiles;
+   // Every compiled asset, by id: an index into m_Sources and into its assets.
+   std::unordered_map<AssetId, std::pair<std::size_t, std::size_t>> m_AssetIndex;
+};
+
+}

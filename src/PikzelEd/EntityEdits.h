@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Scene/Entity.h"
 
 // Edits to the scene's set of entities and their hierarchy, made by the user from the editor's
@@ -21,6 +22,13 @@ struct EditorContext;
 // Creates an entity named "Entity", as the last child of parent or as a root if parent is
 // null, selects it and records the step.
 Entity CreateEntity(EditorContext& context, Entity parent);
+
+// Creates the entities of the model asset with id model (see InstantiateModel), under parent
+// or as a root if parent is null, selects the new root and records the step. Waits for the
+// model to load if it is not loaded yet: a model is only its hierarchy, which loads quickly,
+// and its meshes are loaded by the renderer once they are needed. Returns null, having logged
+// why, if the model fails to load.
+Entity InstantiateModelAsset(EditorContext& context, AssetId model, Entity parent);
 
 // Destroys entity and all of its descendants, as one step. The selection is cleared if it was
 // any of them.

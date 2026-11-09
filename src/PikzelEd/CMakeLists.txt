@@ -30,6 +30,8 @@ target_sources(
       ImGui/ImGuiRenderer.h
       ImGui/ImGuiRenderer.cpp
 
+      Panels/AssetBrowserPanel.h
+      Panels/AssetBrowserPanel.cpp
       Panels/ConsolePanel.h
       Panels/ConsolePanel.cpp
       Panels/HierarchyPanel.h

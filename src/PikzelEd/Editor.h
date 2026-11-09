@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
@@ -15,7 +16,6 @@
 #include <imgui.h>
 
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,10 +26,10 @@ class ViewportPanel;
 
 struct EditorSettings {
    GraphicsApi api = GraphicsApi::Vulkan;
-   // A scene file to open. Takes precedence over modelPath.
+   // The project to work on: a directory with an Assets folder (see AssetDatabase.h).
+   std::filesystem::path projectPath;
+   // A scene file to open. Without one, the editor starts with a new scene.
    std::filesystem::path scenePath;
-   // A glTF model to open, in a new scene. With neither, the editor starts with a new scene.
-   std::filesystem::path modelPath;
    // An HDR panorama to light the scene with. Empty for a simple sky.
    std::filesystem::path environmentPath;
 };
@@ -41,10 +41,12 @@ struct EditorSettings {
 // about it. What it adds is the user interface, built with Dear ImGui: a main menu, and
 // dockable panels (see Panel) that view and edit the scene.
 //
-// It edits one scene at a time, which it can save to and open from scene files (see
-// Scene/SceneSerializer.h). A saved scene records where its meshes come from, not the meshes
-// themselves, so after opening a scene the editor imports and uploads each model the scene
-// refers to (ResolveMeshes). That is the resource manager's job once there is one.
+// It works on one project (see Asset/AssetDatabase.h), and edits one scene at a time, which
+// it can save to and open from scene files (see Scene/SceneSerializer.h). Scenes refer to the
+// project's assets by id. The editor compiles the project's changed sources when it starts
+// and whenever its window regains focus, so a model re-exported from a modelling tool shows
+// up as soon as the user switches back, and the renderer reloads the assets that changed.
+// The asset browser panel adds models to the scene, and compiles sources on request.
 //
 // Each frame it
 //  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
@@ -75,31 +77,24 @@ private:
       None,
       Open,
       SaveAs,
-      ImportModel,
    };
 
-   // A scene with a sun in it: what File > New gives, and what a model given on the command
-   // line is opened into.
+   // A scene with a sun in it: what File > New gives.
    void NewScene();
 
-   // These throw std::runtime_error on failure, leaving the current scene as it was (or, for
-   // ImportModel, unchanged). The menu reports failures in the console.
+   // These throw std::runtime_error on failure, leaving the current scene as it was. The menu
+   // reports failures in the console.
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
-   void ImportModel(const std::filesystem::path& path);
 
-   // Makes scene the one being edited: clears the selection and the undo history, uploads its
-   // meshes and frames it in the viewport.
+   // Makes scene the one being edited: clears the selection and the undo history, loads its
+   // assets and frames it in the viewport.
    void SetScene(Scene scene, std::filesystem::path path);
 
-   // Gives every MeshInstance without a mesh handle the handle for its Source, importing and
-   // uploading models that have not been uploaded yet. Models that fail to load, and indices
-   // past the end of a model's meshes, are reported and their instances left without a mesh.
-   void ResolveMeshes();
-
-   // The uploaded meshes of the model at path (absolute and normalised), uploading it first if
-   // it has not been. model, if given, is the model already imported from path.
-   const std::vector<MeshHandle>& GetModelMeshes(const std::filesystem::path& path, const ModelData* model = nullptr);
+   // Looks for changed sources in the project and compiles them (see AssetDatabase).
+   void CompileChangedAssets();
+   // Has whatever holds a loaded copy of an asset the compile changed reload it.
+   void ReloadCompiledAssets(const CompileResult& result);
 
    // Undo or redo the latest step, and select the entity it changed. Ignored in the middle of
    // an edit, such as a drag, that has not been recorded yet.
@@ -116,6 +111,10 @@ private:
    GraphicsDevice m_Device;
    SwapChain m_SwapChain;
    ImGuiLayer m_ImGui;
+   // The project's sources, and the loader of their compiled assets. Before the scene
+   // renderer, which holds handles to assets the manager loaded.
+   AssetDatabase m_AssetDatabase;
+   AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
 
    // The component types the editor can save, show and add. Declared, like m_Scene and
@@ -128,11 +127,6 @@ private:
    // The file the scene was opened from or last saved to. Empty for a scene never saved.
    std::filesystem::path m_ScenePath;
 
-   // Every model uploaded to the scene renderer, by absolute path, with the handles of its
-   // meshes. The renderer never unloads meshes, so a model opened again, or used by another
-   // scene, is uploaded only once.
-   std::map<std::filesystem::path, std::vector<MeshHandle>> m_ModelMeshes;
-
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.
    ViewportPanel* m_Viewport = nullptr;
@@ -140,6 +134,8 @@ private:
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
 
+   // Whether the window had the focus last frame, to notice when it regains it.
+   bool m_WasFocused = true;
    bool m_IsDemoWindowOpen = false;
    bool m_IsExitRequested = false;
    bool m_IsLayoutResetRequested = false;

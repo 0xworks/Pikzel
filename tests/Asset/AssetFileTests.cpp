@@ -1,0 +1,166 @@
+#include "Pikzel/Asset/AssetFile.h"
+#include "TemporaryDirectory.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
+
+#include <cstddef>
+#include <stdexcept>
+#include <vector>
+
+namespace pk = Pikzel;
+
+namespace {
+
+const pk::AssetId s_Id{.High = 0xaaaa, .Low = 0xbbbb};
+const pk::AssetId s_OtherId{.High = 0xcccc, .Low = 0xdddd};
+
+
+pk::MeshAsset MakeMesh() {
+   pk::MeshAsset mesh;
+   mesh.name = "Quad";
+   for (int i = 0; i < 4; ++i) {
+      mesh.vertices.push_back({.position = {float(i), 0.0f, 0.0f}, .normal = {0.0f, 1.0f, 0.0f}, .uv = {0.5f, 0.25f}, .tangent = {1.0f, 0.0f, 0.0f, -1.0f}});
+   }
+   mesh.indices = {0, 1, 2, 0, 2, 3};
+   mesh.submeshes.push_back({.firstIndex = 0, .indexCount = 3, .baseVertex = 0, .vertexCount = 4, .material = s_OtherId, .bounds = {rtm::vector_set(0.0f), rtm::vector_set(3.0f, 0.0f, 0.0f)}});
+   mesh.submeshes.push_back({.firstIndex = 3, .indexCount = 3, .baseVertex = 0, .vertexCount = 4});
+   mesh.bounds = {rtm::vector_set(-1.0f, -2.0f, -3.0f), rtm::vector_set(1.0f, 2.0f, 3.0f)};
+   return mesh;
+}
+
+}
+
+
+TEST_CASE("Compiled textures round-trip", "[asset][file]") {
+   pk::TextureAsset texture{.name = "Checker", .width = 2, .height = 1, .mipCount = 2, .colorSpace = pk::ColorSpace::Linear};
+   texture.texels.resize(2 * 1 * 4 + 1 * 1 * 4);
+   for (std::size_t i = 0; i < texture.texels.size(); ++i) {
+      texture.texels[i] = std::byte(i * 7);
+   }
+
+   const pk::TextureAsset loaded = pk::DeserializeAsset<pk::TextureAsset>(pk::SerializeAsset(s_Id, texture), s_Id);
+   CHECK(loaded.name == "Checker");
+   CHECK(loaded.width == 2);
+   CHECK(loaded.height == 1);
+   CHECK(loaded.mipCount == 2);
+   CHECK(loaded.colorSpace == pk::ColorSpace::Linear);
+   CHECK(loaded.texels == texture.texels);
+}
+
+
+TEST_CASE("Compiled materials round-trip", "[asset][file]") {
+   const pk::MaterialAsset material{
+      .name = "Visor",
+      .baseColorFactor = {0.1f, 0.2f, 0.3f, 0.4f},
+      .baseColorTexture = s_OtherId,
+      .metallicFactor = 0.5f,
+      .roughnessFactor = 0.6f,
+      .normalTexture = s_Id,
+      .normalScale = 0.7f,
+      .emissiveFactor = {1.0f, 2.0f, 3.0f},
+      .alphaMode = pk::AlphaMode::Mask,
+      .alphaCutoff = 0.25f,
+      .isDoubleSided = true,
+   };
+
+   const pk::MaterialAsset loaded = pk::DeserializeAsset<pk::MaterialAsset>(pk::SerializeAsset(s_Id, material), s_Id);
+   CHECK(loaded.name == "Visor");
+   CHECK(loaded.baseColorFactor == material.baseColorFactor);
+   CHECK(loaded.baseColorTexture == s_OtherId);
+   CHECK_FALSE(loaded.metallicRoughnessTexture);
+   CHECK(loaded.normalTexture == s_Id);
+   CHECK(loaded.normalScale == 0.7f);
+   CHECK_FALSE(loaded.occlusionTexture);
+   CHECK(loaded.emissiveFactor == material.emissiveFactor);
+   CHECK(loaded.alphaMode == pk::AlphaMode::Mask);
+   CHECK(loaded.alphaCutoff == 0.25f);
+   CHECK(loaded.isDoubleSided);
+}
+
+
+TEST_CASE("Compiled meshes round-trip", "[asset][file]") {
+   const pk::MeshAsset mesh = MakeMesh();
+   const pk::MeshAsset loaded = pk::DeserializeAsset<pk::MeshAsset>(pk::SerializeAsset(s_Id, mesh), s_Id);
+
+   CHECK(loaded.name == "Quad");
+   REQUIRE(loaded.vertices.size() == 4);
+   CHECK(loaded.vertices[3].position == mesh.vertices[3].position);
+   CHECK(loaded.vertices[3].tangent == mesh.vertices[3].tangent);
+   CHECK(loaded.indices == mesh.indices);
+   REQUIRE(loaded.submeshes.size() == 2);
+   CHECK(loaded.submeshes[0].material == s_OtherId);
+   CHECK_FALSE(loaded.submeshes[1].material);
+   CHECK(loaded.submeshes[1].firstIndex == 3);
+   CHECK(rtm::vector_get_x(loaded.submeshes[0].bounds.max) == 3.0f);
+   CHECK(rtm::vector_get_z(loaded.bounds.min) == -3.0f);
+}
+
+
+TEST_CASE("Compiled models round-trip", "[asset][file]") {
+   pk::ModelAsset model{.name = "Robot", .rootNodes = {0}};
+   model.nodes.push_back({.name = "Body", .localTransform = rtm::vqv_set(rtm::quat_set(0.0f, 0.0f, 0.6f, 0.8f), rtm::vector_set(1.0f, 2.0f, 3.0f), rtm::vector_set(2.0f)), .mesh = s_OtherId, .children = {1}});
+   model.nodes.push_back({.name = "Lamp", .localTransform = rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)), .light = pk::LightData{.name = "Bulb", .type = pk::LightType::Spot, .intensity = 800.0f, .range = 10.0f}, .parent = 0});
+
+   const pk::ModelAsset loaded = pk::DeserializeAsset<pk::ModelAsset>(pk::SerializeAsset(s_Id, model), s_Id);
+   CHECK(loaded.name == "Robot");
+   CHECK(loaded.rootNodes == std::vector<uint32_t>{0});
+   REQUIRE(loaded.nodes.size() == 2);
+   CHECK(loaded.nodes[0].mesh == s_OtherId);
+   CHECK(loaded.nodes[0].children == std::vector<uint32_t>{1});
+   CHECK_FALSE(loaded.nodes[0].parent);
+   CHECK(rtm::quat_get_z(loaded.nodes[0].localTransform.rotation) == 0.6f);
+   CHECK(rtm::vector_get_y(loaded.nodes[0].localTransform.translation) == 2.0f);
+   CHECK(rtm::vector_get_x(loaded.nodes[0].localTransform.scale) == 2.0f);
+   CHECK(loaded.nodes[1].parent == 0u);
+   REQUIRE(loaded.nodes[1].light);
+   CHECK(loaded.nodes[1].light->type == pk::LightType::Spot);
+   CHECK(loaded.nodes[1].light->intensity == 800.0f);
+   CHECK(loaded.nodes[1].light->range == 10.0f);
+}
+
+
+TEST_CASE("Compiled asset files that are wrong or damaged are rejected", "[asset][file]") {
+   const std::vector<std::byte> data = pk::SerializeAsset(s_Id, MakeMesh());
+
+   SECTION("wrong id") {
+      CHECK_THROWS_AS(pk::DeserializeAsset<pk::MeshAsset>(data, s_OtherId), std::runtime_error);
+   }
+   SECTION("wrong type") {
+      CHECK_THROWS_AS(pk::DeserializeAsset<pk::ModelAsset>(data, s_Id), std::runtime_error);
+   }
+   SECTION("not an asset file") {
+      std::vector<std::byte> damaged = data;
+      damaged[0] = std::byte{'X'};
+      CHECK_THROWS_AS(pk::DeserializeAsset<pk::MeshAsset>(damaged, s_Id), std::runtime_error);
+   }
+   SECTION("every truncation") {
+      for (std::size_t size = 0; size < data.size(); ++size) {
+         CHECK_THROWS_AS(pk::DeserializeAsset<pk::MeshAsset>(std::span(data).first(size), s_Id), std::runtime_error);
+      }
+   }
+   SECTION("trailing bytes") {
+      std::vector<std::byte> longer = data;
+      longer.push_back(std::byte{0});
+      CHECK_THROWS_AS(pk::DeserializeAsset<pk::MeshAsset>(longer, s_Id), std::runtime_error);
+   }
+   SECTION("index out of range") {
+      pk::MeshAsset mesh = MakeMesh();
+      mesh.indices[4] = 4;
+      CHECK_THROWS_AS(pk::DeserializeAsset<pk::MeshAsset>(pk::SerializeAsset(s_Id, mesh), s_Id), std::runtime_error);
+   }
+}
+
+
+TEST_CASE("Compiled asset files are written to and read from their id's path", "[asset][file]") {
+   const TemporaryDirectory directory("AssetFiles");
+   pk::WriteAssetFile(directory.GetPath(), s_Id, MakeMesh());
+
+   CHECK(pk::GetCompiledAssetPath(directory.GetPath(), s_Id) == directory.GetPath() / "00" / "000000000000aaaa000000000000bbbb.pkasset");
+   CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(directory.GetPath(), s_Id)));
+   CHECK(pk::ReadAssetFile<pk::MeshAsset>(directory.GetPath(), s_Id).name == "Quad");
+   CHECK_THROWS_AS(pk::ReadAssetFile<pk::MeshAsset>(directory.GetPath(), s_OtherId), std::runtime_error);
+}

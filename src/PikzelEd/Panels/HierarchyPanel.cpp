@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/UI/Scoped.h"
 #include "PikzelEd/UI/Theme.h"
 
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -108,6 +110,10 @@ void HierarchyPanel::OnImGui(EditorContext& context) {
       if (const Entity dropped = AcceptEntityDrop(scene, {}); !dropped.IsNull()) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped};
       }
+      // A model dragged from the asset browser is added as a root.
+      if (const std::optional<AssetId> model = AcceptModelDrop(context.assetDatabase)) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::AddModel, .model = *model};
+      }
       ImGui::EndDragDropTarget();
    }
 
@@ -203,6 +209,10 @@ void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const E
       if (const Entity dropped = AcceptEntityDrop(scene, entity); !dropped.IsNull()) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped, .parent = entity};
       }
+      // A model dropped on an entity is added as its last child.
+      if (const std::optional<AssetId> model = AcceptModelDrop(context.assetDatabase)) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::AddModel, .parent = entity, .model = *model};
+      }
       ImGui::EndDragDropTarget();
    }
 
@@ -234,6 +244,9 @@ void HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
       case PendingEdit::Kind::Reparent:
          ReparentEntity(context, edit.entity, edit.parent);
          context.selection = edit.entity;
+         break;
+      case PendingEdit::Kind::AddModel:
+         InstantiateModelAsset(context, edit.model, edit.parent);
          break;
    }
 }

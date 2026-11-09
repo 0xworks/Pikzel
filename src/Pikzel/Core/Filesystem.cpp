@@ -81,4 +81,15 @@ void WriteFile(const std::filesystem::path& path, const std::span<const std::byt
    }
 }
 
+
+std::string ToUtf8(const std::filesystem::path& path) {
+   const std::u8string text = path.u8string();
+   return {text.begin(), text.end()};
+}
+
+
+std::filesystem::path FromUtf8(const std::string_view text) {
+   return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
 }

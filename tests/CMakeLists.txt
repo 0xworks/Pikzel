@@ -9,8 +9,14 @@ target_sources(
    PikzelTests
    PRIVATE
       LogListener.cpp
+      TemporaryDirectory.h
+      Asset/AssetDatabaseTests.cpp
+      Asset/AssetFileTests.cpp
+      Asset/AssetIdTests.cpp
+      Asset/AssetManagerTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
+      Asset/ModelSplitterTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
@@ -21,6 +27,9 @@ target_sources(
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
 )
+
+# Shared test helpers, such as TemporaryDirectory.h, are included by name from here.
+target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain)
 

@@ -1,0 +1,282 @@
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/AssetManager.h"
+#include "TemporaryDirectory.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <rtm/vector4f.h>
+
+#include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace pk = Pikzel;
+
+namespace {
+
+// One triangle (positions only, in Triangle.bin), with a material, placed by a root node
+// that also has a child carrying a point light.
+constexpr std::string_view s_Gltf = R"({
+   "asset": {"version": "2.0"},
+   "extensionsUsed": ["KHR_lights_punctual"],
+   "extensions": {"KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 100}]}},
+   "scene": 0,
+   "scenes": [{"nodes": [0]}],
+   "nodes": [
+      {"name": "Root", "mesh": 0, "translation": [1, 0, 0], "children": [1]},
+      {"name": "Lamp", "extensions": {"KHR_lights_punctual": {"light": 0}}}
+   ],
+   "meshes": [{"name": "Tri", "primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+   "materials": [{"name": "Red", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}],
+   "buffers": [{"uri": "Triangle.bin", "byteLength": 36}],
+   "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
+   "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]
+})";
+
+constexpr std::array<float, 9> s_Positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+
+
+void WriteText(const std::filesystem::path& path, const std::string_view text) {
+   std::filesystem::create_directories(path.parent_path());
+   std::ofstream(path, std::ios::binary) << text;
+}
+
+
+void WriteTriangle(const std::filesystem::path& directory) {
+   WriteText(directory / "Triangle.gltf", s_Gltf);
+   const auto bytes = std::as_bytes(std::span(s_Positions));
+   std::ofstream(directory / "Triangle.bin", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+
+// Moves a file's modification time forward, as editing it would.
+void Touch(const std::filesystem::path& path) {
+   std::filesystem::last_write_time(path, std::filesystem::last_write_time(path) + std::chrono::seconds(5));
+}
+
+
+// A project with Assets/Models/Triangle.gltf.
+struct TestProject {
+   explicit TestProject(const std::string_view name)
+   : directory(name) {
+      WriteTriangle(GetModels());
+   }
+
+   std::filesystem::path GetModels() const {
+      return directory.GetPath() / "Assets" / "Models";
+   }
+
+   TemporaryDirectory directory;
+};
+
+}
+
+
+TEST_CASE("Sources get .meta files and compile into assets", "[asset][database]") {
+   const TestProject project("DatabaseCompile");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   REQUIRE(database.GetSources().size() == 1);
+   const pk::AssetSource& source = database.GetSources()[0];
+   CHECK(source.path == std::filesystem::path("Models") / "Triangle.gltf");
+   CHECK(source.state == pk::AssetSourceState::Stale);
+   CHECK(std::filesystem::exists(project.GetModels() / "Triangle.gltf.meta"));
+   CHECK(std::filesystem::exists(project.directory.GetPath() / "Library" / ".gitignore"));
+
+   const pk::CompileResult result = database.CompileStale();
+   CHECK(result.compiledCount == 1);
+   CHECK(result.failedCount == 0);
+   CHECK(source.state == pk::AssetSourceState::Compiled);
+
+   // A model, a mesh and a material; no textures.
+   REQUIRE(source.assets.size() == 3);
+   CHECK(source.assets[0].id == source.id);
+   CHECK(source.assets[0].type == pk::AssetType::Model);
+   CHECK(source.assets[0].name == "Triangle");
+   CHECK(source.assets[1].type == pk::AssetType::Mesh);
+   CHECK(source.assets[1].name == "Tri");
+   CHECK(source.assets[2].type == pk::AssetType::Material);
+   CHECK(result.changedAssets.size() == 3);
+   for (const pk::AssetInfo& asset : source.assets) {
+      CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(database.GetCompiledDirectory(), asset.id)));
+      CHECK(database.FindAsset(asset.id) != nullptr);
+   }
+
+   // The runtime loads what was compiled.
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   // The handles are kept: an asset lives only as long as a handle to it.
+   const auto modelHandle = manager.Load<pk::ModelAsset>(source.id);
+   const pk::ModelAsset& model = modelHandle.Wait();
+   REQUIRE(model.nodes.size() == 2);
+   CHECK(model.nodes[0].mesh == source.assets[1].id);
+   CHECK(model.nodes[1].light);
+   const auto meshHandle = manager.Load<pk::MeshAsset>(source.assets[1].id);
+   const pk::MeshAsset& mesh = meshHandle.Wait();
+   CHECK(mesh.vertices.size() == 3);
+   CHECK(mesh.submeshes[0].material == source.assets[2].id);
+}
+
+
+TEST_CASE("Unchanged sources are not compiled again, and keep their ids", "[asset][database]") {
+   const TestProject project("DatabaseUnchanged");
+   pk::AssetId sourceId;
+   pk::AssetId meshId;
+   {
+      pk::AssetDatabase database(project.directory.GetPath());
+      database.Refresh();
+      database.CompileStale();
+      sourceId = database.GetSources()[0].id;
+      meshId = database.GetSources()[0].assets[1].id;
+   }
+
+   // A new database, as in a new run of the editor.
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   CHECK(database.GetSources()[0].id == sourceId);
+   CHECK(database.GetSources()[0].state == pk::AssetSourceState::Compiled);
+   CHECK(database.CompileStale().compiledCount == 0);
+
+   // Compiling again gives every asset the same id.
+   CHECK(database.CompileAll().compiledCount == 1);
+   CHECK(database.GetSources()[0].assets[1].id == meshId);
+}
+
+
+TEST_CASE("Changing a source, a file it reads, or its settings makes it stale", "[asset][database]") {
+   const TestProject project("DatabaseStale");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   database.CompileStale();
+
+   SECTION("the source") {
+      Touch(project.GetModels() / "Triangle.gltf");
+   }
+   SECTION("its buffer") {
+      Touch(project.GetModels() / "Triangle.bin");
+   }
+   SECTION("its .meta file") {
+      Touch(project.GetModels() / "Triangle.gltf.meta");
+      // Only the contents of a .meta matter: touching it changes nothing.
+      database.Refresh();
+      CHECK(database.GetSources()[0].state == pk::AssetSourceState::Compiled);
+      WriteText(project.GetModels() / "Triangle.gltf.meta", std::format(R"({{"format": "Pikzel Meta", "version": 1, "id": "{}", "importer": "gltf"}})", database.GetSources()[0].id));
+   }
+   SECTION("a compiled file is missing") {
+      std::filesystem::remove(pk::GetCompiledAssetPath(database.GetCompiledDirectory(), database.GetSources()[0].assets[1].id));
+   }
+
+   database.Refresh();
+   CHECK(database.GetSources()[0].state == pk::AssetSourceState::Stale);
+   CHECK(database.CompileStale().compiledCount == 1);
+}
+
+
+TEST_CASE("Import settings are saved in the .meta file and used when compiling", "[asset][database]") {
+   const TestProject project("DatabaseSettings");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   database.CompileStale();
+   const pk::AssetId id = database.GetSources()[0].id;
+
+   database.SetImportSettings(id, {.scale = 2.0f, .isLightImportEnabled = false});
+   CHECK(database.GetSources()[0].state == pk::AssetSourceState::Stale);
+   database.CompileStale();
+
+   pk::AssetDatabase reopened(project.directory.GetPath());
+   reopened.Refresh();
+   CHECK(reopened.GetSources()[0].settings.scale == 2.0f);
+   CHECK_FALSE(reopened.GetSources()[0].settings.isLightImportEnabled);
+
+   const pk::ModelAsset model = pk::ReadAssetFile<pk::ModelAsset>(database.GetCompiledDirectory(), id);
+   CHECK(rtm::vector_get_x(model.nodes[0].localTransform.translation) == 2.0f);
+   CHECK_FALSE(model.nodes[1].light);
+}
+
+
+TEST_CASE("Moving a source with its .meta keeps its id; removing it removes its assets", "[asset][database]") {
+   const TestProject project("DatabaseMove");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   database.CompileStale();
+   const pk::AssetSource source = database.GetSources()[0];
+
+   SECTION("moved with its .meta") {
+      const std::filesystem::path moved = project.directory.GetPath() / "Assets" / "Moved";
+      WriteTriangle(moved);
+      std::filesystem::rename(project.GetModels() / "Triangle.gltf.meta", moved / "Triangle.gltf.meta");
+      std::filesystem::remove_all(project.GetModels());
+
+      database.Refresh();
+      REQUIRE(database.GetSources().size() == 1);
+      CHECK(database.GetSources()[0].id == source.id);
+      CHECK(database.GetSources()[0].path == std::filesystem::path("Moved") / "Triangle.gltf");
+   }
+   SECTION("removed, leaving its .meta") {
+      std::filesystem::remove(project.GetModels() / "Triangle.gltf");
+      database.Refresh();
+      CHECK(database.GetSources().empty());
+      REQUIRE(database.GetOrphanedMetaFiles().size() == 1);
+      CHECK(database.GetOrphanedMetaFiles()[0] == std::filesystem::path("Models") / "Triangle.gltf.meta");
+      for (const pk::AssetInfo& asset : source.assets) {
+         CHECK_FALSE(std::filesystem::exists(pk::GetCompiledAssetPath(database.GetCompiledDirectory(), asset.id)));
+      }
+   }
+}
+
+
+TEST_CASE("A copy of a source with its .meta gets a new id", "[asset][database]") {
+   const TestProject project("DatabaseCopy");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const std::filesystem::path copy = project.directory.GetPath() / "Assets" / "Zcopy";
+   WriteTriangle(copy);
+   std::filesystem::copy_file(project.GetModels() / "Triangle.gltf.meta", copy / "Triangle.gltf.meta");
+
+   database.Refresh();
+   REQUIRE(database.GetSources().size() == 2);
+   CHECK(database.GetSources()[0].id != database.GetSources()[1].id);
+}
+
+
+TEST_CASE("A source that fails to compile is reported, and not retried until it changes", "[asset][database]") {
+   const TestProject project("DatabaseFailure");
+   std::filesystem::remove(project.GetModels() / "Triangle.bin");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const pk::CompileResult result = database.CompileStale();
+   CHECK(result.failedCount == 1);
+   CHECK(database.GetSources()[0].state == pk::AssetSourceState::Failed);
+   CHECK_FALSE(database.GetSources()[0].error.empty());
+
+   database.Refresh();
+   CHECK(database.GetSources()[0].state == pk::AssetSourceState::Failed);
+   CHECK(database.CompileStale().failedCount == 0);
+
+   // Fixed: compiles.
+   WriteTriangle(project.GetModels());
+   Touch(project.GetModels() / "Triangle.gltf");
+   database.Refresh();
+   CHECK(database.CompileStale().compiledCount == 1);
+}
+
+
+TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]") {
+   const TestProject project("DatabaseBadMeta");
+   WriteText(project.GetModels() / "Triangle.gltf.meta", "{ not json");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   CHECK(database.GetSources().empty());
+
+   std::ifstream file(project.GetModels() / "Triangle.gltf.meta");
+   const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+   CHECK(text == "{ not json");
+}

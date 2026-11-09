@@ -10,9 +10,9 @@ This document describes the scene layer: how entities and components are stored,
 | `Entity` | `Scene/Entity.h` | A handle to an entity: a small value, validated by the scene. |
 | `Id`, `Name` | `Scene/Components/Identity.h` | The entity's stable identity (core) and an optional human-readable name. |
 | `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
-| `MeshInstance`, `MeshSource`, `MeshHandle` | `Scene/Components/MeshInstance.h` | A mesh drawn at the entity's world transform: where it comes from, and the handle that names it once uploaded. |
+| `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh asset, by id, drawn at the entity's world transform. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
-| `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelData`'s node hierarchy. |
+| `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelAsset`'s node hierarchy. |
 | `EntitySnapshot`, `CaptureEntity`, `RestoreEntity` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo. |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | Saves scenes to, and loads them from, scene files (see [SceneSerialization.md](SceneSerialization.md)). |
 
@@ -151,9 +151,9 @@ World transforms are not updated when a `Transform` changes. Recomputing everyth
 
 ## Instantiating models
 
-`InstantiateModel(scene, model, modelPath, meshes, name, parent)` creates one entity for the model, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance`; nodes with a light get a `Light`, copied from the model's `LightData`.
+`InstantiateModel(scene, model, parent)` creates one entity for the model, named after it, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance` naming the mesh's asset id; nodes with a light get a `Light`, copied from the model's `LightData`.
 
-`MeshInstance` holds a `MeshSource` (the model file and mesh index, which is what a saved scene records) and a `MeshHandle`, not a reference to GPU data. `meshes` says which handle each of the model's meshes became: `SceneRenderer::AddModel` uploads a model and returns them, one per mesh. The scene stores the handle as plain data and never looks inside it, so it stays independent of the renderer and works headlessly: passing an empty `meshes` gives every `MeshInstance` a null handle, for tools and tests with no GPU, and the renderer skips instances with null handles. A handle is an index into the renderer's mesh table for now; it gains a version, like `Entity`, when the resource manager arrives and meshes can be unloaded. See [SceneRenderer](SceneRenderer.md#mesh-handles).
+`MeshInstance` holds only an `AssetId`, not a reference to loaded or GPU data. Only the model's hierarchy is needed to instantiate it: its meshes need not be loaded, and are loaded by whoever draws the scene (see [SceneRenderer](SceneRenderer.md#assets-on-demand)). The scene stores the id as plain data, so it stays independent of the renderer and of the asset manager, and works headlessly: a scene can be built, saved, copied for undo and simulated with no GPU, and an instance created in any way (loading, pasting, undoing a deletion) needs no extra step before it can be drawn.
 
 The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit stack, skipping nodes already visited to survive malformed files. Since the scene appends each child after its existing siblings, children are pushed in reverse so they come off the stack, and are created, in their original order. A test checks that the resulting world transforms match `ComputeWorldTransforms` for the same model.
 

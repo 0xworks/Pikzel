@@ -100,7 +100,7 @@ Planned subsystems include:
 
 ### Editor
 
-The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport, an entity hierarchy and a properties panel (see [docs/Editor.md](docs/Editor.md)).
+The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport, an entity hierarchy, a properties panel and an asset browser, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
 
 Planned functionality includes:
 
@@ -114,9 +114,13 @@ Planned functionality includes:
 
 ### Asset Compiler
 
-A separate asset-processing pipeline will convert source assets into runtime-ready resources.
+A separate asset-processing pipeline converts source assets into runtime-ready resources (see [docs/AssetSystem.md](docs/AssetSystem.md)). Sources carry their ids and import settings in `.meta` files, and compile into binary assets that load without parsing. The editor compiles a project as it changes; `PikzelAssetCompiler` does the same from the command line:
 
-This will support model importing, texture processing, mesh optimisation, animation processing and compiled asset generation.
+```bash
+build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
+```
+
+glTF models are supported today. Texture compression, mesh optimisation and animation processing are planned.
 
 ## Animation and IK
 
@@ -216,10 +220,12 @@ ctest --preset windows-x64-debug
 | Path | Contents |
 |---|---|
 | `src/Pikzel/` | Engine runtime library, one folder per subsystem (`Core/`, `Platform/`, `Renderer/`, ...) |
+| `src/PikzelEd/` | The editor |
+| `tools/` | Command-line tools, such as the asset compiler |
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md) and [`docs/SceneRenderer.md`](docs/SceneRenderer.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md) and [`docs/SceneRenderer.md`](docs/SceneRenderer.md)) |
 
 
 ## Project Status
@@ -233,7 +239,7 @@ Planned development milestones:
 - [x] Rendering foundation
 - [x] Scene management and ECS integration
 - [x] Editor foundation
-- [ ] Asset pipeline
+- [x] Asset pipeline (core: ids, compiling, loading; texture compression and mesh optimisation to come)
 - [ ] Physics integration
 - [ ] Animation and IK
 - [ ] Animation graph editor

@@ -8,11 +8,18 @@
 //
 //  - the model is imported on the CPU into the engine's own representation (ModelData,
 //    see Asset/GltfImporter.h), which knows nothing about the GPU;
-//  - the scene renderer uploads its geometry, textures and materials
-//    (SceneRenderer::AddModel), and hands back a handle for each mesh;
+//  - it is split into assets (SplitModel, see Asset/ModelSplitter.h): a model asset for
+//    its node hierarchy, and mesh, material and texture assets, which refer to each other
+//    by asset id. These go straight to an AssetManager (AssetManager::Add). A game would
+//    instead load assets compiled ahead of time by the asset compiler, and the editor
+//    compiles a project's sources itself (see Asset/AssetDatabase.h); this example skips
+//    that step, so it can show any glTF file without a project;
 //  - the model's node hierarchy becomes entities in a Scene (InstantiateModel): each node
-//    an entity with a Transform, the nodes with meshes holding a MeshInstance, and the
-//    nodes with lights a Light;
+//    an entity with a Transform, the nodes with meshes holding a MeshInstance that names
+//    the mesh by asset id, and the nodes with lights a Light;
+//  - the scene renderer finds each mesh in the asset manager, and uploads it with its
+//    materials and textures (SceneRenderer::LoadAssets does it at once, before the first
+//    frame);
 //  - each frame, the scene renderer draws whatever the scene holds (see
 //    Renderer/SceneRenderer.h for what it does: PBR shading, image-based lighting, cascaded
 //    shadows for the sun and shadow maps for spot and point lights);
@@ -31,9 +38,11 @@
 // It runs on Vulkan by default. Pass --d3d12 to run on D3D12 instead (only available when
 // the engine is built with PKZL_ENABLE_D3D12).
 
+#include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Platform/Window.h"
@@ -67,6 +76,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -289,22 +299,37 @@ std::size_t CountLights(const pk::Scene& scene) {
 
 
 void Run(const Options& options) {
-   const pk::ModelData model = pk::ImportGltf(options.modelPath);
-
-   pk::Window window({.title = std::format("Model Viewer - {}", options.modelPath.filename().string())});
-   pk::GraphicsDevice device({.api = options.api});
-   pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
-   pk::SceneRenderer renderer(device, swapChain);
-
+   pk::ModelData model = pk::ImportGltf(options.modelPath);
    if (model.vertices.empty()) {
       PKZL_LOG_WARN("The model has no triangles to draw");
    }
 
-   // The model's meshes go to the GPU, and its nodes become entities that refer to them.
+   // The model's parts become assets, held in memory by the asset manager. The model's id
+   // would normally come from its .meta file; any new id does here.
+   pk::AssetManager assets({});
+   pk::ImportedModel imported = pk::SplitModel(std::move(model), pk::GenerateAssetId(), options.modelPath.stem().string(), {});
+   for (auto& texture : imported.textures) {
+      assets.Add(texture.id, std::move(texture.asset));
+   }
+   for (auto& material : imported.materials) {
+      assets.Add(material.id, std::move(material.asset));
+   }
+   for (auto& mesh : imported.meshes) {
+      assets.Add(mesh.id, std::move(mesh.asset));
+   }
+
+   pk::Window window({.title = std::format("Model Viewer - {}", options.modelPath.filename().string())});
+   pk::GraphicsDevice device({.api = options.api});
+   pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
+   pk::SceneRenderer renderer(device, assets, swapChain);
+
+   // The model's nodes become entities, whose MeshInstances name the mesh assets. The
+   // renderer uploads those meshes, and their materials and textures, before the first
+   // frame, so that the camera can be fitted to them.
    pk::Scene scene;
-   const std::vector<pk::MeshHandle> meshes = renderer.AddModel(model);
-   pk::InstantiateModel(scene, model, options.modelPath, meshes, options.modelPath.stem().string());
+   pk::InstantiateModel(scene, imported.model.asset);
    scene.UpdateWorldTransforms();
+   renderer.LoadAssets(scene);
 
    const pk::BoundingBox bounds = renderer.ComputeBounds(scene).value_or(pk::BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
    const auto center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);

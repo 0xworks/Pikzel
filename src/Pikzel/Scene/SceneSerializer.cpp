@@ -45,7 +45,9 @@ constexpr std::string_view s_FormatName = "Pikzel Scene";
 
 // Increment when a change to the format means older versions of the engine can no longer
 // read files correctly. A loader accepts files of its own version and older.
-constexpr int64_t s_FormatVersion = 1;
+//  2: MeshInstance refers to its mesh by asset id ("mesh"), rather than by a model file and
+//     mesh index ("model", "meshIndex"). Version 1 MeshInstances are skipped on loading.
+constexpr int64_t s_FormatVersion = 2;
 
 
 // --- Paths ---
@@ -246,6 +248,13 @@ Json WriteField(const FieldDescription& field, const void* component, const std:
          assert(!name.empty() && "An Enum field holds a value that has no name");
          return std::string(name);
       }
+      case FieldType::AssetId:
+         // As 32 hexadecimal digits, for the same reason as entity Ids (see ParseId). A null
+         // id, meaning no asset, is written as an empty string.
+         if (const AssetId id = field.Get<AssetId>(component); !id.IsNull()) {
+            return std::format("{}", id);
+         }
+         return "";
    }
    return nullptr;
 }
@@ -295,6 +304,19 @@ void ReadField(const FieldDescription& field, const Json& value, void* component
             throw std::runtime_error(std::format("'{}' must be one of {}, not \"{}\"", what, names, text));
          }
          field.SetEnum(component, *enumValue);
+         return;
+      }
+      case FieldType::AssetId: {
+         const std::string& text = ReadString(value, what);
+         if (text.empty()) {
+            field.Get<AssetId>(component) = {};
+            return;
+         }
+         const std::optional<AssetId> id = ParseAssetId(text);
+         if (!id) {
+            throw std::runtime_error(std::format("'{}' must be an asset id of 32 hexadecimal digits, not \"{}\"", what, text));
+         }
+         field.Get<AssetId>(component) = *id;
          return;
       }
    }
@@ -359,9 +381,15 @@ Json WriteEntity(const Scene& scene, const ComponentRegistry& registry, const En
 }
 
 
-void ReadComponents(Scene& scene, const ComponentRegistry& registry, const Entity entity, const Json& components, const std::filesystem::path& baseDirectory) {
+// skippedMeshes counts the version 1 MeshInstances skipped (see s_FormatVersion), which
+// are reported once for the whole file rather than once each.
+void ReadComponents(Scene& scene, const ComponentRegistry& registry, const Entity entity, const Json& components, const std::filesystem::path& baseDirectory, const int64_t version, uint32_t& skippedMeshes) {
    RequireObject(components, "components");
    for (const auto& [name, value] : components.items()) {
+      if (version < 2 && name == "MeshInstance") {
+         ++skippedMeshes;
+         continue;
+      }
       const ComponentDescription* description = registry.Find(name);
       if (description == nullptr) {
          PKZL_CORE_LOG_WARN("Scene file: skipped unknown component '{}'", name);
@@ -515,15 +543,23 @@ Scene DeserializeScene(const std::string_view text, const ComponentRegistry& reg
       scene.SetParent(entity, parent);
    });
 
+   uint32_t skippedMeshes = 0;
    ForEachEntity(*entitiesJson, [&](const std::size_t index, const Json& json) {
       for (const auto& [key, value] : json.items()) {
          if (key == "components") {
-            ReadComponents(scene, registry, entities[index], value, baseDirectory);
+            ReadComponents(scene, registry, entities[index], value, baseDirectory, version->get<int64_t>(), skippedMeshes);
          } else if (key != "id" && key != "parent") {
             PKZL_CORE_LOG_WARN("Scene file: skipped unknown entity field '{}'", key);
          }
       }
    });
+
+   // Version 1 referred to meshes by model file and index. Turning those into asset ids
+   // would need the project's asset database, which a runtime loading a scene does not
+   // have, so they are dropped: reimport the models into the scene.
+   if (skippedMeshes > 0) {
+      PKZL_CORE_LOG_WARN("Scene file: skipped {} MeshInstance components saved by an older version of the engine, which referred to model files rather than assets. Add the models to the scene again from the project's assets.", skippedMeshes);
+   }
 
    scene.UpdateWorldTransforms();
    return scene;
