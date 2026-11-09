@@ -1,5 +1,6 @@
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/DescriptorPool.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 #include "Pikzel/Renderer/Sampler.h"
@@ -11,6 +12,14 @@
 namespace Pikzel {
 
 DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex)
+: DescriptorSet(device, pipeline, setIndex, device.GetDescriptorPool()) {}
+
+
+DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, const DescriptorPool& pool)
+: DescriptorSet(device, pipeline, setIndex, pool.GetNriDescriptorPool()) {}
+
+
+DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, nri::DescriptorPool& pool)
 : m_Device(&device) {
    const auto& layouts = pipeline.GetDescriptorSetLayouts();
    if (setIndex >= layouts.size()) {
@@ -19,7 +28,7 @@ DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, c
    m_Layout = layouts[setIndex];
 
    // The set's layout comes from the pipeline layout, which already describes it.
-   CheckNri(device.GetNri().AllocateDescriptorSets(device.GetDescriptorPool(), pipeline.GetNriPipelineLayout(), setIndex, &m_DescriptorSet, 1, 0), "AllocateDescriptorSets");
+   CheckNri(device.GetNri().AllocateDescriptorSets(pool, pipeline.GetNriPipelineLayout(), setIndex, &m_DescriptorSet, 1, 0), "AllocateDescriptorSets");
 }
 
 

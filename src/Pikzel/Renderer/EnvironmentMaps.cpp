@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Renderer/DescriptorPool.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Pipeline.h"
@@ -131,8 +132,17 @@ EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const HdrImageData* ima
 
    // Descriptor sets are written before recording starts and must stay alive until the GPU
    // has finished, so one is made for every pass up front.
+   //
+   // They come from a pool of their own, destroyed with them once the GPU has finished. Made
+   // from the device's pool they could never be given back, and since the sky's maps are
+   // made again whenever its colors are edited (every frame while a color is dragged), the
+   // device's pool would soon run out. Each pass's set holds at most one output, one input
+   // and one sampler, so a pool with that many of each per set always has room.
+   const uint32_t setCount = 1 + (m_EnvironmentCube.GetMipCount() - 1) + s_SpecularMipCount + 1 + 1;
+   const DescriptorPool pool(device, {.setCount = setCount, .textureCount = setCount, .samplerCount = setCount, .storageTextureCount = setCount});
+
    const auto makeSet = [&](const Pipeline& pipeline, const Texture& output, const uint32_t outputMip) {
-      DescriptorSet set(device, pipeline, 0);
+      DescriptorSet set(device, pipeline, 0, pool);
       set.SetStorageTexture(PassBindingOutput, output, outputMip);
       if (pipeline.GetDescriptorSetLayouts()[0].ranges.size() > PassBindingSampler) {
          set.SetSampler(PassBindingSampler, sampler);
@@ -211,7 +221,8 @@ EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const HdrImageData* ima
       commands.PushConstants(IblConstants{});
       commands.Dispatch(GroupCount(s_BrdfLookupTableSize), GroupCount(s_BrdfLookupTableSize));
       commands.TransitionTexture(m_BrdfLookupTable, Storage, ShaderResource);
-   });
+   },
+                      &pool);
 }
 
 

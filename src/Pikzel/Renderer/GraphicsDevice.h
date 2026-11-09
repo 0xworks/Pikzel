@@ -14,6 +14,7 @@ struct Queue;
 namespace Pikzel {
 
 class CommandList;
+class DescriptorPool;
 struct NriInterface;
 
 // The low-level graphics API the renderer runs on. Vulkan is always available. D3D12 is
@@ -109,7 +110,10 @@ public:
    // GPU to finish them. For one-off work outside the frame loop, such as precomputing
    // textures with compute shaders at load time. It waits for the GPU and creates and
    // destroys its own command buffer each time, so it is too slow to use every frame.
-   void RunCommands(const std::function<void(CommandList&)>& record);
+   //
+   // The commands bind descriptor sets from descriptorPool if one is given (see
+   // DescriptorPool), or else from the device's pool.
+   void RunCommands(const std::function<void(CommandList&)>& record, const DescriptorPool* descriptorPool = nullptr);
 
    GraphicsApi GetApi() const;
 
