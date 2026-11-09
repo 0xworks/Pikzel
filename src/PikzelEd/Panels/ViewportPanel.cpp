@@ -27,6 +27,23 @@ namespace {
 constexpr uint32_t s_InitialSize = 64;
 
 
+Color ToColor(const ImVec4& color, const float alpha) {
+   return Color::FromSrgb(color.x, color.y, color.z, alpha);
+}
+
+
+// The grid is drawn over a tone mapped scene of any brightness, so its lines are a neutral
+// grey, made visible by opacity rather than by contrast with one background.
+ViewportGrid::Colors GetGridColors() {
+   return {
+      .minor = ToColor(Theme::GridLine, 0.25f),
+      .major = ToColor(Theme::GridLine, 0.5f),
+      .axisX = ToColor(Theme::AxisX, 0.9f),
+      .axisZ = ToColor(Theme::AxisZ, 0.9f),
+   };
+}
+
+
 // The undo description of a gizmo drag: "Move Lamp", for example.
 std::string GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& scene, const Entity entity) {
    const std::string label = GetEntityLabel(scene, entity);
@@ -76,6 +93,7 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 , m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize))
 , m_EntityIdTexture(CreateEntityIdTexture(device, s_InitialSize, s_InitialSize))
 , m_Image(imGuiRenderer, m_ColorTexture)
+, m_Grid(device, ColorFormat, DepthFormat)
 , m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize)
 , m_IsPickPending(framesInFlight, false) {
    // One 4-byte id, in a row padded to the alignment copies need.
@@ -105,6 +123,12 @@ void ViewportPanel::Render(const Scene& scene, CommandList& commandList, const u
 
    const SceneView view = GetSceneView();
    m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
+   if (m_IsGridVisible) {
+      // The grid tests against the scene's depth; the barrier orders its reads after the
+      // scene's writes.
+      commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
+      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), GetGridColors());
+   }
    if (!m_OutlinedEntities.empty()) {
       // The outline's mask pass reuses the depth texture; the barrier orders its depth writes
       // after the scene's.
@@ -391,6 +415,10 @@ void ViewportPanel::DrawOverlay() {
       ImGui::SetNextItemWidth(60_lp);
       ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
       ImGui::SetItemTooltip("Exposure value at ISO 100. Higher is darker.");
+
+      ImGui::SameLine();
+      ImGui::Checkbox("Grid", &m_IsGridVisible);
+      ImGui::SetItemTooltip("Show a grid on the ground plane, with the X and Z axes.");
 
       ImGui::SameLine();
       ImGui::Checkbox("Cascades", &m_IsCascadeViewEnabled);

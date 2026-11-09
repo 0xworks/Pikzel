@@ -28,6 +28,8 @@ target_sources(
       TransformGizmo.cpp
       UndoHistory.h
       UndoHistory.cpp
+      ViewportGrid.h
+      ViewportGrid.cpp
 
       ImGui/ImGuiLayer.h
       ImGui/ImGuiLayer.cpp
@@ -57,6 +59,7 @@ target_sources(
 
 pikzel_add_shader(PikzelEd ImGui/ImGui.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(PikzelEd SelectionOutline.slang ENTRY_POINTS VertexMain FragmentMain)
+pikzel_add_shader(PikzelEd ViewportGrid.slang ENTRY_POINTS VertexMain FragmentMain)
 
 # The fonts and their licences (see Resources/Fonts/README.md) go in a Fonts folder next to
 # the executable, where Theme::LoadFonts looks for them.
