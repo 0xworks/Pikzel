@@ -51,6 +51,10 @@ target_sources(
       Graph/Graph.cpp
       Graph/GraphAlgorithms.h
       Graph/GraphAlgorithms.cpp
+      Graph/GraphMigration.h
+      Graph/GraphMigration.cpp
+      Graph/GraphSerializer.h
+      Graph/GraphSerializer.cpp
       Graph/GraphValidation.h
       Graph/GraphValidation.cpp
       Graph/NodeRegistry.h

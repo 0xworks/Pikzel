@@ -2,7 +2,7 @@
 
 This document describes the node graph framework as built so far. The design it follows, and the phases still to come, are in [NodeGraphBrief.md](NodeGraphBrief.md).
 
-Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, validation, the questions every compiler asks of a graph, and (in later phases) saving and loading, and the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
+Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, validation, the questions every compiler asks of a graph, saving and loading, and (in a later phase) the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
 
 ## Pieces
 
@@ -17,6 +17,8 @@ Several engine features are naturally authored as graphs of connected nodes: ani
 | `GetNodePins` | `Graph/NodeRegistry.h` | A node's pins as it appears in a graph, including the interface nodes' pins. |
 | `Diagnostic`, `FormatDiagnostic` | `Graph/Diagnostic.h` | A problem found in a graph, as data, from validation or a compiler. |
 | `ValidateGraph` | `Graph/GraphValidation.h` | Checks a graph, and every graph nested in it, against the registry. |
+| `SaveGraph`, `LoadGraph`, `SerializeGraph`, `DeserializeGraph` | `Graph/GraphSerializer.h` | Graph files: the authored graph as JSON, with unknown nodes kept as saved. |
+| `GraphMigrations`, `NodeMigrationContext` | `Graph/GraphMigration.h` | Upgrades nodes saved by older versions of their types as they are loaded. |
 | `SortTopologically`, `FindCycle`, `ResolveInput`, `ResolvePinType`, `ForEachGraph` | `Graph/GraphAlgorithms.h` | What compilers ask of a graph: evaluation order, cycles, where inputs get their values, pin types, nested graphs. |
 | `CompileMathGraph`, `MathGraphInstance` | `examples/NodeGraph/MathCompiler.h` | The math nodes' compiler and runtime, the reference for dataflow compilers. |
 
@@ -38,7 +40,7 @@ Pikzel::CreateLink(graph, registry, {two, "result"}, {multiply, "a"});
 A `Graph` is a **value type**: plain data that can be copied and compared by eye in a debugger. The graph editor will record undo steps by copying whole graphs, as the scene editor snapshots entities, and tests build graphs directly in code.
 
 - **Nodes** are a registered type name and a properties struct held in a `std::any`, as components are copied in and out of scenes (see [ComponentReflection.md](ComponentReflection.md)). A node knows nothing of its pins; those come from its type's description in the registry.
-- **Node ids** come from a per-graph counter, are never reused while the graph exists, and will be saved in files. A counter rather than random ids keeps files deterministic and diffs readable. Each nested graph has its own ids, so a node deep in a hierarchy is identified by the path of ids leading to it.
+- **Node ids** come from a per-graph counter, are never reused while the graph exists, and are saved in files. A counter rather than random ids keeps files deterministic and diffs readable. Each nested graph has its own ids, so a node deep in a hierarchy is identified by the path of ids leading to it.
 - **Links** join an output pin to an input pin, each named by the pin's name in its node's description, never by label or position. A link can carry properties, such as a state machine transition's duration, when its graph's kind declares a link properties struct.
 - **Nested graphs** are part of the model from the start, because animation state machines need them and so does every later client. A node type declares named child graph slots, each with a graph kind, and each node holds a `ChildGraph` per slot.
 - **Parameters** are declared on the root graph and read anywhere below it by built-in `graph.parameter` nodes.
@@ -156,6 +158,63 @@ The compiler walks the graph once, in topological order, and gives every value a
 **Value edits without recompiling.** The slots are laid out as `[constants | parameters | node outputs]`. Constants (inline input values, constant nodes) live in the compiled graph and are copied into the slots at the start of each evaluation, so `CompiledMathGraph::SetConstant(node, field, value)` changes the next result at once. The editor will use this when a value is dragged, recompiling only when the structure changes (a link, or a node added or removed). Compiling records which node and field each constant came from, so that the editor can find it.
 
 **State belongs to the instance.** A `MathGraphInstance` holds the slots and its own parameter values. Evaluating does not change the compiled graph, so one compiled graph serves any number of instances, on any number of threads, each with its own parameters. Domains whose nodes keep state between evaluations (playback times, the active state of a state machine) keep it in the instance in the same way, laid out by their compiler, rather than in the nodes.
+
+## Saving and loading
+
+`SaveGraph` and `LoadGraph` (`Graph/GraphSerializer.h`) write and read graph files (`.pkgraph`), which are JSON, like scene files, so that graphs diff and merge under version control:
+
+```json
+{
+   "format": "Pikzel Graph",
+   "version": 1,
+   "kind": "test.outer",
+   "parameters": [
+      {"name": "speed", "type": "Float", "default": 1.5, "min": 0, "max": 10, "unit": "m/s"}
+   ],
+   "nodes": [
+      {"id": 1, "type": "test.machine", "version": 1,
+       "children": {"states": {"kind": "test.states", "nodes": [...], "links": [...]}}},
+      {"id": 2, "type": "test.loop", "version": 1, "properties": {"iterations": 7}, "children": {...}},
+      {"id": 3, "type": "graph.parameter", "version": 1, "properties": {"parameter": "speed"}}
+   ],
+   "links": [
+      {"from": [3, "value"], "to": [2, "initial"]}
+   ],
+   "layout": {"1": [120, 40], "2": [320, 40]}
+}
+```
+
+(Shown compacted; the files are indented.) The file is the **authored graph**, nothing more. Loading does not flatten child graphs, generate nodes or insert adapters, so what the editor shows is what is in the file, and compilers do any such rewriting in their own copy.
+
+**Everything is saved by name**: node types, pins, properties, enum values and graph kinds. Nothing depends on the order node types were registered in, so registering domains in a different order, or adding a domain, never changes how an existing graph loads or saves. Node ids are saved as numbers, because they are the graph's own identifiers rather than an index into anything; a loaded graph's counter resumes after the highest id, so new nodes never reuse one. Editor state (selection, imgui-node-editor's ids) is never saved, and layout has a section of its own, written in node order so the file depends only on the graph, that compilers never read.
+
+Properties, link properties and parameter defaults are all described fields, and are written by the same code as scene components (`Core/FieldSerialization.h`): a Float is saved the same way whether it is a light's intensity or a blend weight. A parameter's default value has no struct of its own, so `MakeParameterField` describes it as a field whose object is the `std::any`, and the same code reads and writes it. Optional values are left out when absent, as in scene files, and an empty properties object is not written.
+
+### What this program does not know
+
+Graphs outlive the programs that made them. A graph may be opened by a tool that has not registered every domain, or by an older build than the one that saved it. Losing data in either case would be far worse than failing to compile, so loading separates problems into two groups:
+
+- **Problems the graph can be loaded despite** become warnings in the same `Diagnostic` form as validation. A node whose type is not registered, or that was saved by a *newer* version of its type, is kept as it was saved: `Node::unknownData` holds its JSON text, and saving writes it back unchanged, with its children and the links to it. Validation reports such nodes as errors, so the graph does not compile, but opening and saving it loses nothing. Properties a type no longer has, layout for nodes that are not there and duplicate links are skipped with a warning.
+- **Problems that make the file unreadable** throw `std::runtime_error` with the position of the problem: not JSON, not a graph file, a newer file format, a node without an id, two nodes with one id, a link to a node that is not there, a value of the wrong type. Loading builds a separate graph and returns it only if all of it was read, so nothing is half-loaded.
+
+Unknown nodes are held as JSON text rather than a JSON value so that `Graph.h` stays free of JSON types, as the rest of the engine's public headers are.
+
+### Migrations
+
+A node type has a version (`NodeSettings::version`), saved with every node. When a type's saved form changes, its version is incremented and a migration registered that rewrites the old form into the new:
+
+```cpp
+Pikzel::GraphMigrations migrations;
+migrations.Add("test.gain", 1, [](Pikzel::NodeMigrationContext& context) {
+   context.RenameProperty("gain", "amount");
+   context.RenamePin("in", "input");
+});
+const auto graph = Pikzel::LoadGraph(path, registry, diagnostics, &migrations);
+```
+
+Migrations run as nodes are loaded, before their properties are read, one version at a time (a node saved at version 1 of a type now at version 3 goes through the migrations from 1 and from 2), and the loader renames the pins of the node's links as the migration says. The loaded graph is then entirely in the current form, and saving it writes the current versions. The alternative, keeping old forms alive in loaded graphs through compatibility nodes or versioned descriptions, would make every compiler and the editor handle every old form forever; migrating once at the boundary confines old forms to the migrations.
+
+Migrations work on the saved JSON, the only place an old form still exists, because the old properties struct is gone. That makes `GraphMigration.h` the one public header that includes `FieldSerialization.h`, and code that registers migrations links `nlohmann_json` itself. A node saved at an older version with no migration registered is read as it is, with a warning, which works when the change was only an addition.
 
 ## The math nodes
 

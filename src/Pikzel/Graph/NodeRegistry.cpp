@@ -70,6 +70,44 @@ std::any MakeDefaultValue(const FieldType type) {
    return {};
 }
 
+
+// Reaching the value held by a std::any as a field: the field's object is the std::any.
+using FieldAccess = void* (*)(void* object);
+
+template<typename T>
+void* AccessAny(void* object) {
+   return std::any_cast<T>(static_cast<std::any*>(object));
+}
+
+
+FieldAccess GetAnyAccess(const FieldType type) {
+   switch (type) {
+      case FieldType::Bool:
+         return &AccessAny<bool>;
+      case FieldType::Float:
+         return &AccessAny<float>;
+      case FieldType::Uint32:
+         return &AccessAny<uint32_t>;
+      case FieldType::String:
+         return &AccessAny<std::string>;
+      case FieldType::Path:
+         return &AccessAny<std::filesystem::path>;
+      case FieldType::Float3:
+         return &AccessAny<std::array<float, 3>>;
+      case FieldType::OptionalFloat:
+         return &AccessAny<std::optional<float>>;
+      case FieldType::Vector3:
+         return &AccessAny<rtm::vector4f>;
+      case FieldType::Quaternion:
+         return &AccessAny<rtm::quatf>;
+      case FieldType::AssetId:
+         return &AccessAny<AssetId>;
+      case FieldType::Enum:
+         return nullptr;
+   }
+   return nullptr;
+}
+
 }
 
 
@@ -246,6 +284,25 @@ bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef 
       link.properties = kind->createLinkProperties();
    }
    return graph.AddLink(std::move(link));
+}
+
+
+std::optional<FieldDescription> MakeParameterField(const NodeRegistry& registry, const GraphParameter& parameter) {
+   const PinTypeDescription* pinType = registry.FindPinType(parameter.type);
+   if (pinType == nullptr || !pinType->fieldType || *pinType->fieldType == FieldType::Enum) {
+      return std::nullopt;
+   }
+   const FieldType type = *pinType->fieldType;
+   if (!parameter.defaultValue.has_value() || parameter.defaultValue.type() != MakeDefaultValue(type).type()) {
+      return std::nullopt;
+   }
+   FieldDescription field;
+   field.name = "default";
+   field.label = "Default";
+   field.type = type;
+   field.settings = {.min = parameter.min, .max = parameter.max, .unit = parameter.unit};
+   field.access = GetAnyAccess(type);
+   return field;
 }
 
 

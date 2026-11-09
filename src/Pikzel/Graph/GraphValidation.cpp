@@ -82,6 +82,10 @@ private:
          Report(node.id, {}, std::format("The node type '{}' is not registered", node.type));
          return;
       }
+      if (node.unknownData) {
+         Report(node.id, {}, "The node's saved data could not be read, and is kept unchanged");
+         return;
+      }
       if (kind != nullptr && !description->IsAllowedIn(kind->name)) {
          Report(node.id, {}, std::format("'{}' nodes are not allowed in graphs of kind '{}'", node.type, kind->name));
       }
@@ -182,9 +186,10 @@ private:
       const Graph& graph = m_Visit->graph;
       const Node& from = *graph.FindNode(link.from.node);
       const Node& to = *graph.FindNode(link.to.node);
-      const NodeDescription* fromDescription = m_Registry.FindNode(from.type);
-      const NodeDescription* toDescription = m_Registry.FindNode(to.type);
-      // Links to nodes of unknown types cannot be checked; the nodes themselves are reported.
+      // Links to nodes that are unregistered or could not be read cannot be checked, as their
+      // pins are unknown; the nodes themselves are reported.
+      const NodeDescription* fromDescription = !from.unknownData ? m_Registry.FindNode(from.type) : nullptr;
+      const NodeDescription* toDescription = !to.unknownData ? m_Registry.FindNode(to.type) : nullptr;
       const PinDescription* fromPin = fromDescription != nullptr ? FindPin(GetNodePins(*fromDescription, m_Visit->slot), link.from.pin) : nullptr;
       const PinDescription* toPin = toDescription != nullptr ? FindPin(GetNodePins(*toDescription, m_Visit->slot), link.to.pin) : nullptr;
 
