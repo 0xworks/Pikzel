@@ -18,8 +18,11 @@ target_sources(
       Asset/ImageTests.cpp
       Asset/ModelSplitterTests.cpp
       Asset/ProjectSettingsTests.cpp
+      Graph/GraphAlgorithmsTests.cpp
       Graph/GraphTestNodes.h
       Graph/GraphTests.cpp
+      Graph/GraphValidationTests.cpp
+      Graph/MathCompilerTests.cpp
       Graph/NodeRegistryTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
@@ -37,6 +40,8 @@ target_sources(
 target_sources(
    PikzelTests
    PRIVATE
+      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathCompiler.h"
+      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathCompiler.cpp"
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.h"
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.cpp"
 )

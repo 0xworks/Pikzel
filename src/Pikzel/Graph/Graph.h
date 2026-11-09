@@ -3,6 +3,7 @@
 #include <any>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -161,3 +162,11 @@ struct Node {
 };
 
 }
+
+// Formats a NodeId as its number, for messages: std::format("node {}", id).
+template<>
+struct std::formatter<Pikzel::NodeId> : std::formatter<uint32_t> {
+   auto format(const Pikzel::NodeId id, std::format_context& context) const {
+      return std::formatter<uint32_t>::format(static_cast<uint32_t>(id), context);
+   }
+};

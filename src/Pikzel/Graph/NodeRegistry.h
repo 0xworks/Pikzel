@@ -146,6 +146,15 @@ struct NodeDescription {
    std::vector<ChildGraphSlot> childGraphs;
    // Returns a default-constructed instance of the node's properties struct.
    std::any (*create)() = nullptr;
+   // Returns the address of the properties struct held by a node's properties, or null if they
+   // hold something else. This is how fields are reached: a FieldDescription needs the address
+   // of the struct, and std::any only gives one to code that names the type.
+   void* (*access)(std::any& properties) = nullptr;
+
+   // The node's properties struct, for use with the fields' Get functions, or null if
+   // properties does not hold one.
+   void* GetProperties(std::any& properties) const;
+   const void* GetProperties(const std::any& properties) const;
 
    const FieldDescription* FindField(std::string_view fieldName) const;
    const PinDescription* FindPin(std::string_view pinName) const;
@@ -172,6 +181,12 @@ struct GraphKindDescription {
    std::vector<FieldDescription> linkFields;
    // Returns a default-constructed link properties struct, or null when links carry nothing.
    std::any (*createLinkProperties)() = nullptr;
+   // As NodeDescription::access, for link properties. Null when links carry nothing.
+   void* (*accessLinkProperties)(std::any& properties) = nullptr;
+
+   // The link properties struct, or null if properties does not hold one.
+   void* GetLinkProperties(std::any& properties) const;
+   const void* GetLinkProperties(const std::any& properties) const;
 
    const FieldDescription* FindLinkField(std::string_view fieldName) const;
 };
@@ -356,6 +371,9 @@ public:
       description.createLinkProperties = []() -> std::any {
          return T{};
       };
+      description.accessLinkProperties = [](std::any& properties) -> void* {
+         return std::any_cast<T>(&properties);
+      };
       return GraphKindBuilder<T>(description);
    }
 
@@ -366,6 +384,9 @@ public:
       NodeDescription& description = AddNode(type, std::move(settings));
       description.create = []() -> std::any {
          return T{};
+      };
+      description.access = [](std::any& properties) -> void* {
+         return std::any_cast<T>(&properties);
       };
       return NodeBuilder<T>(description);
    }

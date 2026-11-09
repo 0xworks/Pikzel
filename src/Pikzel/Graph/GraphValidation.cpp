@@ -1,0 +1,249 @@
+#include "Pikzel/Graph/GraphValidation.h"
+#include "Pikzel/Graph/GraphAlgorithms.h"
+#include "Pikzel/Graph/NodeRegistry.h"
+
+#include <algorithm>
+#include <any>
+#include <cstddef>
+#include <format>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace Pikzel {
+
+namespace {
+
+const PinDescription* FindPin(const std::span<const PinDescription> pins, const std::string_view name) {
+   const auto pin = std::ranges::find(pins, name, &PinDescription::name);
+   return pin != pins.end() ? &*pin : nullptr;
+}
+
+
+// Checks one graph of the hierarchy at a time, as ForEachGraph visits them. Messages name node
+// types and pins as they are saved, which is how they appear in files and in the registry; the
+// editor shows diagnostics on the nodes themselves, where labels are visible anyway.
+class Validator {
+public:
+   Validator(const Graph& root, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics)
+   : m_Root(root)
+   , m_Registry(registry)
+   , m_Diagnostics(diagnostics) {}
+
+   void ValidateGraph(const GraphVisit& visit) {
+      m_Visit = &visit;
+      const Graph& graph = visit.graph;
+      const GraphKindDescription* kind = m_Registry.FindGraphKind(graph.GetKind());
+      if (kind == nullptr) {
+         Report(NodeId::Invalid, {}, std::format("The graph kind '{}' is not registered", graph.GetKind()));
+      }
+      if (visit.path.empty()) {
+         ValidateParameters(graph);
+      }
+      for (const Node& node : graph.GetNodes()) {
+         ValidateNode(node, kind);
+      }
+      ValidateInterface(graph);
+      for (const Link& link : graph.GetLinks()) {
+         ValidateLink(link);
+      }
+      if (kind != nullptr && !kind->allowsCycles) {
+         ValidateNoCycles(graph);
+      }
+   }
+
+private:
+   // Reports a diagnostic about node in the graph being visited, or about the graph itself if
+   // node is Invalid.
+   void Report(const NodeId node, std::string pin, std::string message, const DiagnosticSeverity severity = DiagnosticSeverity::Error) {
+      Diagnostic diagnostic{.severity = severity, .path = {m_Visit->path.begin(), m_Visit->path.end()}, .pin = std::move(pin), .message = std::move(message)};
+      if (node != NodeId::Invalid) {
+         diagnostic.path.push_back(node);
+      }
+      m_Diagnostics.push_back(std::move(diagnostic));
+   }
+
+   bool IsChildGraph() const {
+      return !m_Visit->path.empty();
+   }
+
+   void ValidateParameters(const Graph& graph) {
+      for (const GraphParameter& parameter : graph.GetParameters()) {
+         if (m_Registry.FindPinType(parameter.type) == nullptr) {
+            Report(NodeId::Invalid, {}, std::format("The parameter '{}' has the type '{}', which is not registered", parameter.name, parameter.type));
+         }
+      }
+   }
+
+   void ValidateNode(const Node& node, const GraphKindDescription* kind) {
+      const NodeDescription* description = m_Registry.FindNode(node.type);
+      if (description == nullptr) {
+         Report(node.id, {}, std::format("The node type '{}' is not registered", node.type));
+         return;
+      }
+      if (kind != nullptr && !description->IsAllowedIn(kind->name)) {
+         Report(node.id, {}, std::format("'{}' nodes are not allowed in graphs of kind '{}'", node.type, kind->name));
+      }
+
+      if (node.type == GraphInputNodeType || node.type == GraphOutputNodeType) {
+         ValidateInterfaceNode(node);
+      } else if (node.type == GraphParameterNodeType) {
+         ValidateParameterNode(node);
+      }
+      ValidateChildGraphs(node, *description);
+      ValidateInputs(node, *description);
+   }
+
+   void ValidateInterfaceNode(const Node& node) {
+      if (!IsChildGraph()) {
+         Report(node.id, {}, std::format("'{}' nodes belong only in graphs owned by another node", node.type));
+         return;
+      }
+      const ChildGraphSlot* slot = m_Visit->slot;
+      if (slot == nullptr) {
+         return; // The owner's type or slot is unknown, which is reported on the owner.
+      }
+      const bool isInput = node.type == GraphInputNodeType;
+      if (isInput && slot->inputs.empty()) {
+         Report(node.id, {}, std::format("The slot '{}' passes no values into its graph, so the graph has no use for a '{}' node", slot->name, node.type));
+      } else if (!isInput && slot->outputs.empty()) {
+         Report(node.id, {}, std::format("The slot '{}' takes no values back from its graph, so the graph has no use for a '{}' node", slot->name, node.type));
+      }
+   }
+
+   void ValidateParameterNode(const Node& node) {
+      const auto* properties = std::any_cast<GraphParameterNode>(&node.properties);
+      if (properties == nullptr || properties->Parameter.empty()) {
+         Report(node.id, {}, "No parameter is chosen");
+      } else if (m_Root.FindParameter(properties->Parameter) == nullptr) {
+         Report(node.id, {}, std::format("The parameter '{}' is not declared", properties->Parameter));
+      }
+   }
+
+   void ValidateChildGraphs(const Node& node, const NodeDescription& description) {
+      for (const ChildGraphSlot& slot : description.childGraphs) {
+         const Graph* child = node.FindChild(slot.name);
+         if (child == nullptr) {
+            Report(node.id, {}, std::format("The child graph '{}' is missing", slot.name));
+         } else if (child->GetKind() != slot.kind) {
+            Report(node.id, {}, std::format("The child graph '{}' is of kind '{}', but must be of kind '{}'", slot.name, child->GetKind(), slot.kind));
+         }
+      }
+      for (const ChildGraph& child : node.children) {
+         if (description.FindChildGraph(child.slot) == nullptr) {
+            Report(node.id, {}, std::format("The child graph '{}' is not one that '{}' nodes have", child.slot, node.type));
+         }
+      }
+   }
+
+   void ValidateInputs(const Node& node, const NodeDescription& description) {
+      for (const PinDescription& pin : GetNodePins(description, m_Visit->slot)) {
+         if (pin.direction != PinDirection::Input) {
+            continue;
+         }
+         const std::size_t linkCount = FindLinksTo(m_Visit->graph, {node.id, std::string(pin.name)}).size();
+         if (pin.isRequired && !pin.field && linkCount == 0) {
+            Report(node.id, std::string(pin.name), std::format("The input '{}' must be linked", pin.name));
+         }
+         if (!pin.allowsManyLinks && linkCount > 1) {
+            Report(node.id, std::string(pin.name), std::format("The input '{}' accepts one link, but has {}", pin.name, linkCount));
+         }
+      }
+   }
+
+   // At most one of each interface node, and an output node whenever the slot takes values back.
+   void ValidateInterface(const Graph& graph) {
+      if (!IsChildGraph()) {
+         return;
+      }
+      bool hasInput = false;
+      bool hasOutput = false;
+      for (const Node& node : graph.GetNodes()) {
+         const bool isInput = node.type == GraphInputNodeType;
+         if (!isInput && node.type != GraphOutputNodeType) {
+            continue;
+         }
+         bool& hasOne = isInput ? hasInput : hasOutput;
+         if (hasOne) {
+            Report(node.id, {}, std::format("A graph has at most one '{}' node", node.type));
+         }
+         hasOne = true;
+      }
+      // A graph of the wrong kind is reported on its owner, and its interface would only add
+      // noise to that.
+      const ChildGraphSlot* slot = m_Visit->slot;
+      if (slot != nullptr && slot->kind == graph.GetKind() && !slot->outputs.empty() && !hasOutput) {
+         Report(NodeId::Invalid, {}, std::format("The child graph '{}' has no '{}' node, so it passes nothing back", slot->name, GraphOutputNodeType));
+      }
+   }
+
+   void ValidateLink(const Link& link) {
+      const Graph& graph = m_Visit->graph;
+      const Node& from = *graph.FindNode(link.from.node);
+      const Node& to = *graph.FindNode(link.to.node);
+      const NodeDescription* fromDescription = m_Registry.FindNode(from.type);
+      const NodeDescription* toDescription = m_Registry.FindNode(to.type);
+      // Links to nodes of unknown types cannot be checked; the nodes themselves are reported.
+      const PinDescription* fromPin = fromDescription != nullptr ? FindPin(GetNodePins(*fromDescription, m_Visit->slot), link.from.pin) : nullptr;
+      const PinDescription* toPin = toDescription != nullptr ? FindPin(GetNodePins(*toDescription, m_Visit->slot), link.to.pin) : nullptr;
+
+      if (fromDescription != nullptr && fromPin == nullptr) {
+         Report(from.id, link.from.pin, std::format("A link starts at the pin '{}', which '{}' nodes do not have", link.from.pin, from.type));
+      } else if (fromPin != nullptr && fromPin->direction != PinDirection::Output) {
+         Report(from.id, link.from.pin, std::format("A link starts at '{}', which is an input; links run from outputs to inputs", link.from.pin));
+         fromPin = nullptr;
+      }
+      if (toDescription != nullptr && toPin == nullptr) {
+         Report(to.id, link.to.pin, std::format("A link ends at the pin '{}', which '{}' nodes do not have", link.to.pin, to.type));
+      } else if (toPin != nullptr && toPin->direction != PinDirection::Input) {
+         Report(to.id, link.to.pin, std::format("A link ends at '{}', which is an output; links run from outputs to inputs", link.to.pin));
+         toPin = nullptr;
+      }
+
+      // Pin types must match exactly. A parameter node's type is unknown when its parameter is
+      // not declared, which is reported on the parameter node.
+      if (fromPin != nullptr && toPin != nullptr) {
+         const std::string_view fromType = ResolvePinType(m_Root, from, *fromPin);
+         const std::string_view toType = ResolvePinType(m_Root, to, *toPin);
+         if (!fromType.empty() && !toType.empty() && fromType != toType) {
+            Report(to.id, link.to.pin, std::format("A '{}' output cannot be linked to the '{}' input '{}'", fromType, toType, link.to.pin));
+         }
+      }
+   }
+
+   void ValidateNoCycles(const Graph& graph) {
+      const std::vector<NodeId> cycle = FindCycle(graph);
+      if (cycle.empty()) {
+         return;
+      }
+      std::string nodes;
+      for (const NodeId id : cycle) {
+         nodes += std::format("{} > ", id);
+      }
+      nodes += std::format("{}", cycle.front());
+      // Reported on each node of the cycle, so that the editor marks all of them.
+      for (const NodeId id : cycle) {
+         Report(id, {}, std::format("The links form a cycle ({}), which graphs of kind '{}' do not allow", nodes, graph.GetKind()));
+      }
+   }
+
+   const Graph& m_Root;
+   const NodeRegistry& m_Registry;
+   std::vector<Diagnostic>& m_Diagnostics;
+   const GraphVisit* m_Visit = nullptr;
+};
+
+}
+
+
+std::vector<Diagnostic> ValidateGraph(const Graph& graph, const NodeRegistry& registry) {
+   std::vector<Diagnostic> diagnostics;
+   Validator validator(graph, registry, diagnostics);
+   ForEachGraph(graph, registry, [&validator](const GraphVisit& visit) {
+      validator.ValidateGraph(visit);
+   });
+   return diagnostics;
+}
+
+}

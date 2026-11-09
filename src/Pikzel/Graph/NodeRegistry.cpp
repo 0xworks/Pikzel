@@ -73,6 +73,17 @@ std::any MakeDefaultValue(const FieldType type) {
 }
 
 
+void* NodeDescription::GetProperties(std::any& properties) const {
+   return access(properties);
+}
+
+
+const void* NodeDescription::GetProperties(const std::any& properties) const {
+   // access only finds an address, so it is safe to give it const properties.
+   return access(const_cast<std::any&>(properties));
+}
+
+
 const FieldDescription* NodeDescription::FindField(const std::string_view fieldName) const {
    const auto field = std::ranges::find(fields, fieldName, &FieldDescription::name);
    return field != fields.end() ? &*field : nullptr;
@@ -93,6 +104,16 @@ const ChildGraphSlot* NodeDescription::FindChildGraph(const std::string_view slo
 
 bool NodeDescription::IsAllowedIn(const std::string_view kind) const {
    return graphKinds.empty() || std::ranges::contains(graphKinds, kind);
+}
+
+
+void* GraphKindDescription::GetLinkProperties(std::any& properties) const {
+   return accessLinkProperties != nullptr ? accessLinkProperties(properties) : nullptr;
+}
+
+
+const void* GraphKindDescription::GetLinkProperties(const std::any& properties) const {
+   return GetLinkProperties(const_cast<std::any&>(properties));
 }
 
 

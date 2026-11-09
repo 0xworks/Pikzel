@@ -61,7 +61,7 @@ inline void RegisterTestNodes(Pikzel::NodeRegistry& registry) {
       .Input("in", "test.Flow", {.allowsManyLinks = true})
       .Output("out", "test.Flow")
       .ChildGraph("blend", BlendKind)
-      .ChildGraphOutput("result", "Float");
+      .ChildGraphOutput("result", "Float", {.isRequired = true});
 
    registry.RegisterNode<LoopNode>("test.loop", {.graphKinds = {OuterKind}})
       .Field<&LoopNode::Iterations>("iterations")
