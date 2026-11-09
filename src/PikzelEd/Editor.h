@@ -10,9 +10,9 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/FileDialogs.h"
-#include "PikzelEd/ImGui/ImGuiLayer.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
+#include "PikzelImGui/ImGuiLayer.h"
 
 #include <imgui.h>
 

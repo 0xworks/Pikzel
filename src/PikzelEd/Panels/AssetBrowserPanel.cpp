@@ -1,9 +1,9 @@
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
-#include "PikzelEd/UI/Widgets.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
 
 #include <algorithm>
 #include <cstring>

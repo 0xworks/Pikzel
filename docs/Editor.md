@@ -10,15 +10,18 @@ Without a project, the editor starts with the project launcher (see [Choosing a 
 
 ## Pieces
 
+The editor is split in two. `src/PikzelEd` is the editor program: its panels, viewport, undo history and project handling. `src/PikzelImGui` is a static library holding what any program with an ImGui interface built on the engine needs: the ImGui layer and its renderer backend, the theme and fonts, the standard widgets, and the widgets for described fields. Code inside an executable cannot be linked by another program, so keeping these in a library lets examples and future tools (a graph editor demo, an asset viewer) look and behave like the editor without linking it. `examples/HelloImGui` is the smallest such program: an `ImGuiLayer` over a window and swap chain, and a struct edited through `DrawField`. The engine library itself has no ImGui dependency.
+
 | Type | File | Responsibility |
 |---|---|---|
 | `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, project assets, renderers, scene and panels; runs the frame loop; opens and saves scenes. |
-| `ImGuiLayer` | `PikzelEd/ImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
-| `ImGuiRenderer`, `ImGuiImage` | `PikzelEd/ImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
-| `Theme` | `PikzelEd/UI/Theme.h` | Colors, sizes and fonts, in one place. |
-| `_lp` | `PikzelEd/UI/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
-| `Widgets`, `PropertyTable`, `EditResult` | `PikzelEd/UI/Widgets.h` | The standard property editors every panel is built from. |
-| `ScopedId`, `ScopedStyle`, ... | `PikzelEd/UI/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
+| `ImGuiLayer` | `PikzelImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
+| `ImGuiRenderer`, `ImGuiImage` | `PikzelImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
+| `Theme` | `PikzelImGui/Theme.h` | Colors, sizes and fonts, in one place. |
+| `_lp` | `PikzelImGui/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
+| `Widgets`, `PropertyTable`, `EditResult` | `PikzelImGui/Widgets.h` | The standard property editors every panel is built from. |
+| `DrawField`, `RotationEditor` | `PikzelImGui/FieldWidgets.h` | A property row for a described field of any struct, chosen by its `FieldType`; rotations edited as Euler angles. |
+| `ScopedId`, `ScopedStyle`, ... | `PikzelImGui/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
 | `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history, assets). |
 | `AssetBrowserPanel` | `PikzelEd/Panels/AssetBrowserPanel.h` | The project's sources and their assets; import settings; dragging models into the scene. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
@@ -66,7 +69,7 @@ Consistency comes from conventions captured in code, not from abstraction:
 
 Sizes are written in logical pixels with the `_lp` literal, in the theme and in panels alike. See "Display scaling" below.
 
-**Fonts.** Interface text is Noto Sans, a proportional font designed for screen text. Its digits are all the same width, so a number being dragged in the properties panel does not shift sideways as its digits change. Console messages are Cascadia Mono, a monospaced font (`Theme::GetMonoFont()`, drawn with a `ScopedFont`). Both are under the SIL Open Font License and are kept in the repository, in `src/PikzelEd/Resources/Fonts` with their licences and where they came from. They are not downloaded at build time because neither project publishes a font on its own: Cascadia's release is a 150 MB archive of every weight and format. The build copies them to a `Fonts` folder next to the executable.
+**Fonts.** Interface text is Noto Sans, a proportional font designed for screen text. Its digits are all the same width, so a number being dragged in the properties panel does not shift sideways as its digits change. Console messages are Cascadia Mono, a monospaced font (`Theme::GetMonoFont()`, drawn with a `ScopedFont`). Both are under the SIL Open Font License and are kept in the repository, in `src/PikzelImGui/Resources/Fonts` with their licences and where they came from. They are not downloaded at build time because neither project publishes a font on its own: Cascadia's release is a 150 MB archive of every weight and format. The build copies them to a `Fonts` folder in the shared runtime output directory, next to every executable, as it does with shaders.
 
 **Widgets.** Panels build property editors from `Widgets::*` rather than raw ImGui calls. Each property is a row of a `PropertyTable`: a muted label on the left, the value filling the right. `Widgets::Vec3` draws X, Y and Z in the axis colors, and clicking an axis label resets it. `Widgets::Angle` stores radians and shows degrees. `Widgets::LinearColor` edits linear colors (such as a light's) in sRGB, so the swatch looks right. Raw ImGui is still fine for layout and one-off controls, such as the viewport's overlay.
 
@@ -204,7 +207,7 @@ The default layout (hierarchy above properties on the left, the asset browser an
 
 **Iteration and structural changes.** The hierarchy collects root entities before drawing them, so nothing a click does can change the scene's storage during iteration (see [Scene.md](Scene.md)). The same rule will apply when panels can create and destroy entities: they will record commands, applied after the UI is built, rather than changing the scene from inside a loop over it.
 
-**The properties panel** lists components from the `ComponentRegistry` in the `EditorContext`, so it shows every registered component, including ones the editor knows nothing about (see [ComponentReflection.md](ComponentReflection.md)). Each is drawn from its field descriptions by default, one widget per field chosen by its `FieldType` and hint, disabled when the field is not editable. Components whose editing needs more than their fields get a hand-written section instead: `Light` shows only the fields its type of light uses, with units that follow the type, and `Transform` resets scale to 1. Right-clicking a section's header removes the component (except core components, which every entity has), and Add Component lists the registered components the entity does not have.
+**The properties panel** lists components from the `ComponentRegistry` in the `EditorContext`, so it shows every registered component, including ones the editor knows nothing about (see [ComponentReflection.md](ComponentReflection.md)). Each is drawn from its field descriptions by default, one widget per field chosen by its `FieldType` and hint, disabled when the field is not editable (`DrawField`, in `PikzelImGui/FieldWidgets.h`, which other tools such as the graph editor share). Components whose editing needs more than their fields get a hand-written section instead: `Light` shows only the fields its type of light uses, with units that follow the type, and `Transform` resets scale to 1. Right-clicking a section's header removes the component (except core components, which every entity has), and Add Component lists the registered components the entity does not have.
 
 **Rotations.** The properties panel edits rotations as Euler angles (X, then Y, then Z, about the world axes), but the scene stores quaternions. Several sets of angles describe the same rotation, so converting edited angles to a quaternion and straight back can give a different set, and the fields would jump while being dragged. The properties panel keeps the angles it last showed, and only works them out afresh when the rotation was changed by something else. Generated sections edit every `Quaternion` field the same way.
 

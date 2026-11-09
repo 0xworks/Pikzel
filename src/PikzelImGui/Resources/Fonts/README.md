@@ -1,6 +1,6 @@
 # Editor fonts
 
-The fonts the editor draws its interface with. Both are under the SIL Open Font License 1.1, whose text is next to each font and must be distributed with it. The build copies this folder next to the editor's executable.
+The fonts the editor draws its interface with. Both are under the SIL Open Font License 1.1, whose text is next to each font and must be distributed with it. The build copies this folder into the shared runtime output directory, next to every program that links `PikzelImGui`.
 
 | File | Used for | Source |
 |---|---|---|

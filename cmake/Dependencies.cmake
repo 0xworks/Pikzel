@@ -216,7 +216,8 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(json)
 
-# Dear ImGui: the editor's user interface. Only needed when the editor is built.
+# Dear ImGui: the user interface of the editor and of examples built on PikzelImGui. Only
+# needed when the editor or the examples are built.
 #
 # The docking branch is used: its dockable, tear-off windows are what an editor's layout is
 # built from, and it is otherwise the same as the main branch (they are released together).
@@ -226,10 +227,10 @@ FetchContent_MakeAvailable(json)
 # Of ImGui's backends, only the GLFW platform backend (input, cursors, clipboard) is used.
 # imgui_stdlib adds InputText overloads that edit a std::string.
 # Rendering goes through the editor's own renderer backend, built on the engine's renderer
-# rather than on a graphics API (see src/PikzelEd/ImGui/ImGuiRenderer.h).
+# rather than on a graphics API (see src/PikzelImGui/ImGuiRenderer.h).
 #
 # IMGUI_DISABLE_OBSOLETE_FUNCTIONS keeps the editor off APIs ImGui is phasing out.
-if(PKZL_BUILD_EDITOR)
+if(PKZL_BUILD_EDITOR OR PKZL_BUILD_EXAMPLES)
    FetchContent_Declare(
       imgui
       GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -253,7 +254,10 @@ if(PKZL_BUILD_EDITOR)
    target_include_directories(imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends" "${imgui_SOURCE_DIR}/misc/cpp")
    target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
    target_link_libraries(imgui PRIVATE glfw)
+endif()
 
+# The editor's other user interface libraries. Only needed when the editor is built.
+if(PKZL_BUILD_EDITOR)
    # nativefiledialog-extended (NFDe): the operating system's open and save dialogs, for the
    # editor's File menu.
    #

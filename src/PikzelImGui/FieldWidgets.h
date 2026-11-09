@@ -1,0 +1,52 @@
+#pragma once
+
+#include "PikzelImGui/Widgets.h"
+
+#include <rtm/quatf.h>
+
+#include <array>
+
+// Widgets for described fields (see Pikzel/Core/Reflection.h): one property row for a field of
+// any struct, chosen by the field's FieldType and hints.
+//
+// This is what lets a tool edit structs it has never heard of. The editor's properties panel
+// draws components with it, and the graph editor draws node properties and inline pin values
+// with it, so a Float edits the same way wherever it appears.
+namespace Pikzel {
+
+class AssetDatabase;
+struct FieldDescription;
+
+// Edits a rotation as three Euler angles, in degrees.
+//
+// The angles shown are kept between frames rather than worked out from the quaternion every
+// frame. Because several sets of angles describe the same rotation, converting the edited
+// angles to a quaternion and back can give a different set: drag Y past 90 degrees and X and
+// Z would jump by 180. So the angles are only worked out afresh when the rotation was changed
+// by something other than this editor, or a different rotation is shown.
+//
+// One RotationEditor can serve any number of rotations, as only one is edited at a time: it
+// remembers the last one it showed. Keep it alive for as long as the user interface that uses
+// it, typically as a member of a panel.
+class RotationEditor {
+public:
+   EditResult Edit(const char* label, rtm::quatf& rotation);
+
+private:
+   // Which quaternion the angles were last shown for (by address), its value (x, y, z, w) then,
+   // and the angles. The value is kept as plain floats: it is only compared, and rtm::quatf's
+   // SIMD alignment would pad the editor for nothing.
+   const rtm::quatf* m_Source = nullptr;
+   std::array<float, 4> m_Rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+   std::array<float, 3> m_Degrees = {};
+};
+
+// Draws one property row, inside a PropertyTable, for the field of object (an instance of the
+// struct the field belongs to), and edits the field in place. Fields that are not editable are
+// drawn disabled, or as plain text where there is no widget to disable.
+//
+// rotations edits Quaternion fields. assets names the assets that AssetId fields refer to; with
+// none, they are shown by id.
+EditResult DrawField(const FieldDescription& field, void* object, RotationEditor& rotations, const AssetDatabase* assets = nullptr);
+
+}

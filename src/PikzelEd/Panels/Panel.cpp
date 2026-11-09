@@ -1,6 +1,6 @@
 #include "PikzelEd/Panels/Panel.h"
 #include "Pikzel/Scene/Scene.h"
-#include "PikzelEd/UI/Scoped.h"
+#include "PikzelImGui/Scoped.h"
 
 #include <optional>
 #include <utility>

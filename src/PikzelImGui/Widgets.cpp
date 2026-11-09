@@ -1,8 +1,8 @@
-#include "PikzelEd/UI/Widgets.h"
+#include "PikzelImGui/Widgets.h"
 #include "Pikzel/Renderer/Color.h"
-#include "PikzelEd/UI/LogicalPixels.h"
-#include "PikzelEd/UI/Scoped.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
 
 // For GetHoveredID and GetActiveID, which tell EditableHeading whether its text field is in
 // use before it is drawn (see there).

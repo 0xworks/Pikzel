@@ -1,7 +1,7 @@
 #include "PikzelEd/TransformGizmo.h"
 #include "Pikzel/Scene/Scene.h"
-#include "PikzelEd/UI/LogicalPixels.h"
-#include "PikzelEd/UI/Theme.h"
+#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/Theme.h"
 
 #include <imgui.h>
 #include <ImGuizmo.h>

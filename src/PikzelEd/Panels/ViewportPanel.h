@@ -5,12 +5,12 @@
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "PikzelEd/EditorCamera.h"
-#include "PikzelEd/ImGui/ImGuiRenderer.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SelectionOutline.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelEd/UndoHistory.h"
 #include "PikzelEd/ViewportGrid.h"
+#include "PikzelImGui/ImGuiRenderer.h"
 
 #include <cstdint>
 #include <optional>
