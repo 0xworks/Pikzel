@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -123,11 +124,11 @@ ImGuiLayer::PlatformBackend::~PlatformBackend() {
 }
 
 
-ImGuiLayer::ImGuiLayer(Window& window, GraphicsDevice& device, const SwapChain& swapChain)
+ImGuiLayer::ImGuiLayer(Window& window, GraphicsDevice& device, const SwapChain& swapChain, std::filesystem::path settingsPath)
 : m_Window(window)
 , m_ContentScale(window.GetContentScale())
 , m_LayoutScale(m_ContentScale)
-, m_SettingsPath(Filesystem::GetExecutableDirectory() / "PikzelEd.ini")
+, m_SettingsPath(std::move(settingsPath))
 , m_PlatformBackend(window)
 , m_Renderer(device, swapChain.GetFormat(), swapChain.GetFramesInFlight()) {
    ImGuiIO& io = ImGui::GetIO();
@@ -192,7 +193,7 @@ const ImGuiRenderer& ImGuiLayer::GetRenderer() const {
 // Must run before the first frame: ImGui applies saved settings to windows and dock nodes as
 // they are created.
 void ImGuiLayer::LoadSettings() {
-   if (!std::filesystem::exists(m_SettingsPath)) {
+   if (m_SettingsPath.empty() || !std::filesystem::exists(m_SettingsPath)) {
       return;
    }
    const std::vector<std::byte> file = Filesystem::ReadBinaryFile(m_SettingsPath);
@@ -202,6 +203,10 @@ void ImGuiLayer::LoadSettings() {
 
 
 void ImGuiLayer::SaveSettings() {
+   if (m_SettingsPath.empty()) {
+      ImGui::GetIO().WantSaveIniSettings = false;
+      return;
+   }
    const std::string settings = ScaleLayout(ImGui::SaveIniSettingsToMemory(), 1.0f / m_LayoutScale);
    ImGui::GetIO().WantSaveIniSettings = false;
 

@@ -18,6 +18,10 @@ target_sources(
       EntityEdits.cpp
       FileDialogs.h
       FileDialogs.cpp
+      ProjectLauncher.h
+      ProjectLauncher.cpp
+      RecentProjects.h
+      RecentProjects.cpp
       SelectionOutline.h
       SelectionOutline.cpp
       TransformGizmo.h
@@ -70,7 +74,8 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 #
 # ImGuizmo draws and drives the viewport's transform gizmo (see TransformGizmo.h).
 # nativefiledialog-extended shows the operating system's file dialogs (see FileDialogs.h).
-target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui imguizmo::imguizmo nfd::nfd)
+# nlohmann/json reads and writes the list of recent projects (see RecentProjects.h).
+target_link_libraries(PikzelEd PRIVATE Pikzel::Pikzel imgui::imgui imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
 
 pikzel_set_compile_options(PikzelEd)
 set_target_properties(PikzelEd PROPERTIES FOLDER "Editor")

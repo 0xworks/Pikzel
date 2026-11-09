@@ -28,13 +28,15 @@ struct Frame;
 // (chaining to the ones the Window already installed), and removes them on destruction.
 //
 // The layer also loads and saves ImGui's settings (the window layout: which panels are open,
-// where they are docked, how big they are) in PikzelEd.ini next to the executable. ImGui
-// writes sizes and positions in physical pixels; the layer converts them to logical pixels in
-// the file, so a layout saved at one display scale comes back in the same proportions at
-// another.
+// where they are docked, how big they are) in the file it is given, if any. The editor keeps
+// them in PikzelEd.ini next to the executable; the project launcher, whose layout is fixed,
+// keeps none, so it cannot overwrite the editor's. ImGui writes sizes and positions in
+// physical pixels; the layer converts them to logical pixels in the file, so a layout saved at
+// one display scale comes back in the same proportions at another.
 class ImGuiLayer {
 public:
-   ImGuiLayer(Window& window, GraphicsDevice& device, const SwapChain& swapChain);
+   // settingsPath is where ImGui's settings are loaded from and saved to. Empty for none.
+   ImGuiLayer(Window& window, GraphicsDevice& device, const SwapChain& swapChain, std::filesystem::path settingsPath);
    ~ImGuiLayer();
 
    ImGuiLayer(const ImGuiLayer&) = delete;

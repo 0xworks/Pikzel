@@ -12,6 +12,7 @@ This document describes how a project's source files become assets that the engi
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
 | `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
 | `AssetDatabase` | `Asset/AssetDatabase.h` | The source side: scans a project, keeps `.meta` files, decides what is out of date and compiles it. Editor and tools only. |
+| `ProjectSettings` | `Asset/ProjectSettings.h` | Settings for a whole project, such as its startup scene, in `Project.json`. |
 | `AssetManager`, `AssetHandle<T>` | `Asset/AssetManager.h` | The runtime side: loads compiled assets by id, in the background, shared and reference counted. |
 | `PikzelAssetCompiler` | `tools/PikzelAssetCompiler` | Compiles a project from the command line. |
 
@@ -23,6 +24,7 @@ MyGame/
       Models/Robot.glb
       Models/Robot.glb.meta              the source's id and import settings
       Scenes/Main.pkscene                scenes refer to assets by id
+   Project.json                          project settings, such as the startup scene
    Library/                              generated: delete it at any time
       .gitignore                         "*", so version control ignores the folder
       Assets/3f/3fa2...e1.pkasset        one compiled file per asset, named by its id

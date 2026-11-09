@@ -45,6 +45,10 @@ public:
    // be shown.
    std::optional<std::filesystem::path> Save(std::span<const FileFilter> filters, const std::filesystem::path& directory = {}, const std::string& name = {}) const;
 
+   // Asks for an existing folder. Returns nothing if the user cancels. The dialog starts in
+   // directory, if not empty. Throws std::runtime_error if the dialog cannot be shown.
+   std::optional<std::filesystem::path> PickFolder(const std::filesystem::path& directory = {}) const;
+
 private:
    NativeWindowHandle m_Parent;
 };

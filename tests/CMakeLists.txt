@@ -17,6 +17,7 @@ target_sources(
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Asset/ModelSplitterTests.cpp
+      Asset/ProjectSettingsTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp

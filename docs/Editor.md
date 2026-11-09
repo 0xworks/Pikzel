@@ -3,8 +3,10 @@
 PikzelEd is the engine's editor. This document describes how it is put together: how Dear ImGui is hosted and drawn, how a consistent look and feel is kept across panels, how the 3D viewport fits into a 2D layout, and how it works with a project's assets.
 
 ```
-PikzelEd <project directory> [scene.pkscene] [--environment <panorama.hdr>] [--d3d12]
+PikzelEd [<project directory> [scene.pkscene]] [--environment <panorama.hdr>] [--d3d12]
 ```
+
+Without a project, the editor starts with the project launcher (see [Choosing a project](#choosing-a-project)).
 
 ## Pieces
 
@@ -27,7 +29,9 @@ PikzelEd <project directory> [scene.pkscene] [--environment <panorama.hdr>] [--d
 | `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
-| `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open and save dialogs. |
+| `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
+| `ProjectLauncher` | `PikzelEd/ProjectLauncher.h` | The window for choosing a project when none is given: recent, new, or browsed for. |
+| `RecentProjects` | `PikzelEd/RecentProjects.h` | The projects opened lately, kept in `RecentProjects.json` next to the executable. |
 
 ## A client of the engine
 
@@ -238,6 +242,20 @@ Siblings cannot be reordered: the scene keeps no sibling order of its own yet, a
 
 Undo and redo are ignored in the middle of an edit, which has not been recorded yet: undoing underneath it would restore an earlier state that the edit, once recorded, would then overwrite. While a text field has focus, Ctrl+Z goes to the field's own undo, since the editor's shortcuts use ImGui's global route, which only gets keys that no focused item claims.
 
+## Choosing a project
+
+Started without a project, PikzelEd shows a small launcher window instead of the editor. It lists the recent projects, newest first, each with its folder's name, its path and when it was last opened. Double-clicking one, or selecting it and choosing Open, opens it. The launcher can also:
+
+- **Create a new project**: a name and a parent folder (by default the folder holding the most recent project). `AssetDatabase::CreateProject` makes the folder, its empty `Assets` folder and its `Project.json`; it refuses a folder that exists and is not empty, so a project is never mixed into somebody else's files.
+- **Open another project**, chosen in the operating system's folder dialog. A folder without an `Assets` folder is not a project, and the launcher says so.
+- **Remove a project from the list**, leaving its files alone, or **delete it**: the folder and everything in it, permanently, after a confirmation. Deleting skips the recycle bin, which has no portable API, and is only offered for folders that are still projects, so a stale entry that now names some other folder cannot be used to delete it.
+
+A project that no longer exists stays in the list, greyed out and marked "Not found", until it is removed: a project on a drive that is unplugged should not be forgotten.
+
+**One window after another.** The launcher has its own window, graphics device and `ImGuiLayer`, and they are destroyed before the editor creates its own. Sharing them would save creating a second device, a fraction of a second, but the editor would then need a state with no project, which the asset database, renderer and every panel would have to handle. Kept apart, an `Editor` always has a project, from construction to destruction, and the launcher can be read on its own. Going back works the same way: File > Close Project ends `Editor::Run` with `EditorExit::CloseProject` rather than `Quit`, and `main` destroys the editor and shows the launcher again, so the two simply take turns. Closing the project discards unsaved changes to the scene, as Exit does, until the editor tracks them (see [Not yet](#not-yet)). The launcher's layout is fixed, so its `ImGuiLayer` is given no settings file, and cannot overwrite the editor's layout in `PikzelEd.ini`.
+
+**The recent list.** A project goes to the top of the list once the editor has opened it, whether it came from the launcher or the command line, so the list never offers a project that failed to open. The list is kept in `RecentProjects.json`, next to the executable like `PikzelEd.ini`. Both are per-user settings and would belong in the user's settings folder (`%APPDATA%`, `~/.config`) in an installed editor; next to the executable keeps them together, and keeps separate builds from sharing them, while the editor is only run from its build directory. Paths are normalised (absolute, `..` removed, the platform's separators) before they are compared, so the same project is never listed twice. A list file that is missing or unreadable gives an empty list, never an error: it is a convenience.
+
 ## Assets
 
 The editor works on a project: a directory with an `Assets` folder of source files (see [AssetSystem.md](AssetSystem.md)). It owns the project's `AssetDatabase`, which knows the sources and compiles them, and an `AssetManager`, which loads the compiled assets for the renderer.
@@ -260,7 +278,13 @@ The panel changes the database, but what has to follow a compile, reloading the 
 
 ## Scene files
 
-The File menu creates, opens and saves scenes (`.pkscene`, see [SceneSerialization.md](SceneSerialization.md)). Ctrl+S saves. A scene file can also be given on the command line. The title bar shows the scene's file name. Scenes are usually kept in the project's `Assets` folder, where the dialogs start.
+The File menu creates, opens and saves scenes (`.pkscene`, see [SceneSerialization.md](SceneSerialization.md)): New Scene, Open Scene, Save Scene (Ctrl+S) and Save Scene As. The items say "Scene" because the editor also deals in projects, and "New" alone no longer says which. A scene file can also be given on the command line. The title bar shows the scene's file name.
+
+**Scenes belong to the project.** Only scenes inside the project's `Assets` folder can be opened or saved; Open Scene and Save Scene As report anything else in the console, and a scene outside it on the command line ends the program. A scene refers to the project's assets by id, so a scene from another project would show nothing, or the wrong things, and the project could not refer to it by a path that moves with the project. Keeping scenes with the other sources, rather than anywhere in the project folder, gives one place for everything authored and version-controlled, and keeps them out of `Library`, which is generated and deleted at will. `AssetDatabase::GetAssetsRelativePath` decides; it resolves symbolic links and, on Windows, differences of case first, so `x:\game\assets\a.pkscene` is inside `X:\Game\Assets`.
+
+**The startup scene.** A project names the scene it opens with in its settings file, `Project.json` (see `Asset/ProjectSettings.h`), by its path relative to the `Assets` folder. When the editor opens a project without a scene on the command line, it opens the startup scene, or a new scene if there is none. File > Startup Scene, a check mark, makes the scene being edited the startup scene, or stops it being one; it needs the scene saved first. The first scene saved in a project with no startup scene becomes it, since a project's first scene is nearly always the one it should open with, and the console says so. A startup scene that cannot be opened, because it was moved, renamed or broken, is reported and the editor starts with a new scene, rather than ending: otherwise there would be no way to open the project to fix it.
+
+The startup scene is a path, not an id, because scenes are not assets the database compiles; they are read straight from their files. Moving or renaming it means setting it again. Giving scenes ids, like other sources, would fix that, and is worth doing once scenes refer to each other or are compiled for a shipped game.
 
 Files are chosen in the operating system's own open and save dialogs, through nativefiledialog-extended (NFDe). Each platform's dialog has a different API (COM's `IFileDialog` on Windows, `NSSavePanel` on macOS, the XDG desktop portal over D-Bus on Linux), and NFDe puts one small C interface over them. `FileDialogs` keeps that interface, and its UTF-8 strings, out of the rest of the editor: callers get a `std::optional<std::filesystem::path>`, empty if the user cancelled. The dialog is given the editor's window as its parent, taken from `Window::GetNativeHandle`, so it stays on top of the editor and the editor does not need GLFW to find it. On Linux NFDe is built against the desktop portal rather than GTK, so the editor does not link a second UI toolkit, and the dialog is the one the user's desktop provides.
 
@@ -274,9 +298,10 @@ The environment (sky or panorama) and the viewport's exposure belong to the rend
 
 ## Not yet
 
-- **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing or opening another. Every edit now goes through the undo history, so the scene is unchanged exactly when the history is back at the step it was saved at.
+- **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing it, opening another, or closing the project. Every edit now goes through the undo history, so the scene is unchanged exactly when the history is back at the step it was saved at.
 - **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.
 - **More from the asset browser**: opening scenes, moving and renaming sources (with their `.meta` files), thumbnails, and choosing a different asset for a `MeshInstance` in the properties panel.
 - **Placing dropped models** under the mouse, on the surface there, rather than where the model's file put them.
 - **Picking lights and other entities without meshes**, which the id pass cannot see. Icons drawn in the viewport, and drawn into the id pass too, would give them something to click.
+- **Moving and renaming scenes** from the editor, which would keep the startup scene pointing at its file.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

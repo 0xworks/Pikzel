@@ -1,0 +1,100 @@
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/ProjectSettings.h"
+#include "TemporaryDirectory.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+namespace pk = Pikzel;
+
+namespace {
+
+void WriteText(const std::filesystem::path& path, const std::string_view text) {
+   std::filesystem::create_directories(path.parent_path());
+   std::ofstream(path, std::ios::binary) << text;
+}
+
+
+std::string ReadText(const std::filesystem::path& path) {
+   std::ifstream file(path, std::ios::binary);
+   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+}
+
+
+TEST_CASE("A project without a settings file gets the defaults", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsMissing");
+   const pk::ProjectSettings settings = pk::LoadProjectSettings(directory.GetPath());
+   CHECK(settings.startupScene.empty());
+}
+
+
+TEST_CASE("Project settings are saved with forward slashes and read back", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsRoundTrip");
+   const std::filesystem::path scene = std::filesystem::path("Scenes") / "Main.pkscene";
+   pk::SaveProjectSettings(directory.GetPath(), {.startupScene = scene});
+
+   CHECK(ReadText(directory.GetPath() / pk::ProjectSettingsFileName).contains(R"("startupScene": "Scenes/Main.pkscene")"));
+
+   const pk::ProjectSettings settings = pk::LoadProjectSettings(directory.GetPath());
+   CHECK(settings.startupScene == scene);
+}
+
+
+TEST_CASE("A settings file that cannot be read is an error, not the defaults", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsInvalid");
+   const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;
+
+   WriteText(file, "{ not json");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+
+   WriteText(file, R"({"format": "Something Else", "version": 1})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+
+   WriteText(file, R"({"format": "Pikzel Project", "version": 99})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+}
+
+
+TEST_CASE("A new project has a settings file with no startup scene", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsNewProject");
+   const std::filesystem::path project = directory.GetPath() / "Game";
+   pk::AssetDatabase::CreateProject(project);
+   CHECK(std::filesystem::exists(project / pk::ProjectSettingsFileName));
+   CHECK(pk::LoadProjectSettings(project).startupScene.empty());
+}
+
+
+TEST_CASE("Paths are found relative to the Assets folder only if they are inside it", "[asset][project]") {
+   const TemporaryDirectory directory("AssetsRelative");
+   const std::filesystem::path project = directory.GetPath() / "Game";
+   pk::AssetDatabase::CreateProject(project);
+   const pk::AssetDatabase database(project);
+   const std::filesystem::path scenes = project / "Assets" / "Scenes";
+
+   // Inside, whether or not the file exists yet (a scene about to be saved does not).
+   WriteText(scenes / "Main.pkscene", "{}");
+   CHECK(database.GetAssetsRelativePath(scenes / "Main.pkscene") == (std::filesystem::path("Scenes") / "Main.pkscene"));
+   CHECK(database.GetAssetsRelativePath(scenes / "New.pkscene") == (std::filesystem::path("Scenes") / "New.pkscene"));
+   CHECK(database.GetAssetsRelativePath(scenes / ".." / "A.pkscene") == std::filesystem::path("A.pkscene"));
+
+   // Outside: elsewhere in the project, the generated Library, a sibling whose name starts the
+   // same, escaping with "..", and the Assets folder itself.
+   CHECK_FALSE(database.GetAssetsRelativePath(project / "Scenes" / "Level.pkscene"));
+   CHECK_FALSE(database.GetAssetsRelativePath(project / "Library" / "A.pkscene"));
+   CHECK_FALSE(database.GetAssetsRelativePath(project / "AssetsOld" / "A.pkscene"));
+   CHECK_FALSE(database.GetAssetsRelativePath(scenes / ".." / ".." / "Escape.pkscene"));
+   CHECK_FALSE(database.GetAssetsRelativePath(project / "Assets"));
+
+#if defined(_WIN32)
+   // Windows file names ignore case, and paths typed by people or returned by dialogs do not
+   // always match the case on disk.
+   CHECK(database.GetAssetsRelativePath(project / "ASSETS" / "scenes" / "Main.pkscene") == (std::filesystem::path("Scenes") / "Main.pkscene"));
+#endif
+}
