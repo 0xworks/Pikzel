@@ -92,6 +92,10 @@ public:
    // type's properties struct, and returns its new id. Nodes with child graph slots also need
    // their child graphs: CreateNode (NodeRegistry.h) makes the node with everything it needs.
    NodeId AddNode(std::string type, std::any properties);
+   // Adds a whole node, keeping its id, for code that restores nodes: loading a file, or putting
+   // back a node that was removed. Returns false, adding nothing, if the id is Invalid or already
+   // used. Ids added later continue after the highest id in the graph.
+   bool InsertNode(Node node);
    // Removes the node, its layout position, and every link to or from it.
    void RemoveNode(NodeId id);
 

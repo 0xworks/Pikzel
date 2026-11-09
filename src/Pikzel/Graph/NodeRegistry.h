@@ -435,6 +435,16 @@ NodeId CreateNode(Graph& graph, const NodeRegistry& registry, std::string_view t
 // whether it was added (see Graph::AddLink).
 bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef to);
 
+// A description of a parameter's default value as a field, so that the code written for fields
+// (serialization, the editor's field widgets) handles it too. The field's object is the
+// parameter's defaultValue: pass &parameter.defaultValue (a std::any*) to its Get functions.
+// Limits and unit come from the parameter, and are views of its strings, so the description is
+// only valid while the parameter is unchanged.
+//
+// Returns nothing if the parameter's type has no FieldType, is an Enum, or its default value
+// does not hold the FieldType's C++ type.
+std::optional<FieldDescription> MakeParameterField(const NodeRegistry& registry, const GraphParameter& parameter);
+
 // A parameter of the given registered pin type, with the default value of the pin type's
 // FieldType (zero, false, empty), or none if it has no FieldType. Enum pin types have no default
 // either, since the enum is unknown.

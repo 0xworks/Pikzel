@@ -22,6 +22,16 @@ NodeId Graph::AddNode(std::string type, std::any properties) {
 }
 
 
+bool Graph::InsertNode(Node node) {
+   if (node.id == NodeId::Invalid || FindNode(node.id) != nullptr) {
+      return false;
+   }
+   m_NextNodeId = std::max(m_NextNodeId, static_cast<uint32_t>(node.id) + 1);
+   m_Nodes.push_back(std::move(node));
+   return true;
+}
+
+
 void Graph::RemoveNode(const NodeId id) {
    std::erase_if(m_Nodes, [id](const Node& node) {
       return node.id == id;

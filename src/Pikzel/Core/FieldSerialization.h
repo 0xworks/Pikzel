@@ -15,10 +15,11 @@
 // intensity and a graph node's blend weight are both Floats, and both save the same way.
 //
 // This header is internal to the engine library. nlohmann/json is a private dependency of
-// Pikzel (programs linking the engine do not get its include path), so the header can only be
-// included from the library's own .cpp files, and must never be included from another header.
+// Pikzel (programs linking the engine do not get its include path), so the header is included
+// from the library's own .cpp files, and from no public header other than GraphMigration.h.
 // Public headers such as SceneSerializer.h deal in text and paths, and keep JSON types out of
-// the engine's interface.
+// the engine's interface. Migrations are the exception: they rewrite saved JSON, so code that
+// registers them links nlohmann_json::nlohmann_json itself.
 namespace Pikzel {
 
 struct FieldDescription;

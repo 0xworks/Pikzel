@@ -19,6 +19,7 @@ target_sources(
       Asset/ModelSplitterTests.cpp
       Asset/ProjectSettingsTests.cpp
       Graph/GraphAlgorithmsTests.cpp
+      Graph/GraphSerializerTests.cpp
       Graph/GraphTestNodes.h
       Graph/GraphTests.cpp
       Graph/GraphValidationTests.cpp
@@ -50,7 +51,8 @@ target_sources(
 # math nodes from the example's directory.
 target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/examples/NodeGraph")
 
-target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain)
+# The graph migration tests write migrations, which work on saved JSON (see GraphMigration.h).
+target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 
 pikzel_set_compile_options(PikzelTests)
 set_target_properties(PikzelTests PROPERTIES FOLDER "Tests")
