@@ -74,8 +74,9 @@ struct GraphParameter {
    std::string unit;
 };
 
-// Where the editor drew the graph's nodes. Saved with the source graph so that it opens as it
-// was left; compilers never read it.
+// Where the editor drew the graph's nodes: the top left corner of each, in logical pixels (so
+// independent of the display's scale). Saved with the source graph so that it opens as it was
+// left; compilers never read it.
 struct GraphLayout {
    std::unordered_map<NodeId, std::array<float, 2>> positions;
 };

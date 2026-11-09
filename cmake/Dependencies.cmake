@@ -254,6 +254,39 @@ if(PKZL_BUILD_EDITOR OR PKZL_BUILD_EXAMPLES)
    target_include_directories(imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends" "${imgui_SOURCE_DIR}/misc/cpp")
    target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
    target_link_libraries(imgui PRIVATE glfw)
+
+   # imgui-node-editor (thedmd): presentation of node graphs, for PikzelImGui's graph editor.
+   #
+   # Nodes, pins and links, panning and zooming, selection, and dragging out new links are a
+   # large amount of fiddly interaction code, and this library provides them with an
+   # immediate-mode interface in ImGui's style. It draws and interacts only: what a node or link
+   # is stays with the engine's graph model (see src/PikzelImGui/GraphEditor.h), which is the
+   # only code that uses it.
+   #
+   # Its last release (0.9.3) predates the ImGui versions the engine uses; the develop branch
+   # keeps it compiling against current ImGui, so it is pinned to a commit and checked against a
+   # hash, like stb. Only the library's sources are built, not its examples. It brings its own
+   # small JSON parser (crude_json) for its optional settings file, which the graph editor does
+   # not use: node positions are saved with the graph instead.
+   FetchContent_Declare(
+      imgui_node_editor
+      URL "https://github.com/thedmd/imgui-node-editor/archive/27bcacec350a37db43e3afb8d37223237912577c.zip"
+      URL_HASH SHA256=bab9d364fbdea704a37a3d1131903497f37ca312efe797ce4403728f356fe60b
+      DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+      SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
+   )
+   FetchContent_MakeAvailable(imgui_node_editor)
+
+   add_library(
+      imgui_node_editor STATIC
+      "${imgui_node_editor_SOURCE_DIR}/crude_json.cpp"
+      "${imgui_node_editor_SOURCE_DIR}/imgui_canvas.cpp"
+      "${imgui_node_editor_SOURCE_DIR}/imgui_node_editor.cpp"
+      "${imgui_node_editor_SOURCE_DIR}/imgui_node_editor_api.cpp"
+   )
+   add_library(imgui_node_editor::imgui_node_editor ALIAS imgui_node_editor)
+   target_include_directories(imgui_node_editor SYSTEM PUBLIC "${imgui_node_editor_SOURCE_DIR}")
+   target_link_libraries(imgui_node_editor PUBLIC imgui)
 endif()
 
 # The editor's other user interface libraries. Only needed when the editor is built.
@@ -385,7 +418,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui imguizmo nfd Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

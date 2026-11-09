@@ -2,7 +2,7 @@
 
 This document describes the node graph framework as built so far. The design it follows, and the phases still to come, are in [NodeGraphBrief.md](NodeGraphBrief.md).
 
-Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, validation, the questions every compiler asks of a graph, saving and loading, and (in a later phase) the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
+Several engine features are naturally authored as graphs of connected nodes: animation graphs first, and later procedural content, sound and character AI. They run very differently (per character per frame, on the audio thread, offline in the asset compiler), so the framework does not run graphs. It provides what they share, which is **authoring**: the graph model, the catalogue of node types, validation, the questions every compiler asks of a graph, saving and loading, and the editor. Each domain registers its own node types and compiles graphs into its own runtime form.
 
 ## Pieces
 
@@ -20,6 +20,9 @@ Several engine features are naturally authored as graphs of connected nodes: ani
 | `SaveGraph`, `LoadGraph`, `SerializeGraph`, `DeserializeGraph` | `Graph/GraphSerializer.h` | Graph files: the authored graph as JSON, with unknown nodes kept as saved. |
 | `GraphMigrations`, `NodeMigrationContext` | `Graph/GraphMigration.h` | Upgrades nodes saved by older versions of their types as they are loaded. |
 | `SortTopologically`, `FindCycle`, `ResolveInput`, `ResolvePinType`, `ForEachGraph` | `Graph/GraphAlgorithms.h` | What compilers ask of a graph: evaluation order, cycles, where inputs get their values, pin types, nested graphs. |
+| `CheckNewLink` | `Graph/GraphValidation.h` | Whether a link may be made, by the rules validation applies, for the editor to accept or refuse it. |
+| `GraphEditor`, `GraphEditResult` | `PikzelImGui/GraphEditor.h` | The graph editor widget, built on imgui-node-editor, and what each frame changed. |
+| `GraphHistory` | `PikzelImGui/GraphHistory.h` | Undo and redo for one graph document, as snapshots of the graph. |
 | `CompileMathGraph`, `MathGraphInstance` | `examples/NodeGraph/MathCompiler.h` | The math nodes' compiler and runtime, the reference for dataflow compilers. |
 
 `Pikzel/Graph` depends only on `Core` (reflection) and the standard library. It knows nothing of the scene, the renderer, ImGui or any domain, so graphs can be built, loaded and compiled headlessly, in the asset compiler as well as the runtime.
@@ -37,7 +40,7 @@ Pikzel::CreateLink(graph, registry, {two, "result"}, {multiply, "a"});
 
 ## The graph model
 
-A `Graph` is a **value type**: plain data that can be copied and compared by eye in a debugger. The graph editor will record undo steps by copying whole graphs, as the scene editor snapshots entities, and tests build graphs directly in code.
+A `Graph` is a **value type**: plain data that can be copied and compared by eye in a debugger. The graph editor records undo steps by copying whole graphs, as the scene editor snapshots entities, and tests build graphs directly in code.
 
 - **Nodes** are a registered type name and a properties struct held in a `std::any`, as components are copied in and out of scenes (see [ComponentReflection.md](ComponentReflection.md)). A node knows nothing of its pins; those come from its type's description in the registry.
 - **Node ids** come from a per-graph counter, are never reused while the graph exists, and are saved in files. A counter rather than random ids keeps files deterministic and diffs readable. Each nested graph has its own ids, so a node deep in a hierarchy is identified by the path of ids leading to it.
@@ -121,7 +124,7 @@ A `graph.parameter` node reads a parameter by name, in the root graph or any gra
 - cycles, in graph kinds that do not allow them, on every node of the cycle
 - child graphs that do not match their node's slots: missing, unexpected or of the wrong kind; interface nodes in a root graph, more than one of either, one the slot has no use for, or no output node when the slot takes values back
 
-A diagnostic names its node by the **path** of node ids from the root graph down (`{4, 2}` is node 2 of the graph owned by node 4), since ids are only unique within one graph, and optionally a pin. Diagnostics are data, not log messages or exceptions: the editor will mark the nodes they concern, command-line tools print them with `FormatDiagnostic`, and all of a graph's problems are reported at once rather than one per attempt. Compilers report their own problems in the same form.
+A diagnostic names its node by the **path** of node ids from the root graph down (`{4, 2}` is node 2 of the graph owned by node 4), since ids are only unique within one graph, and optionally a pin. Diagnostics are data, not log messages or exceptions: the editor marks the nodes they concern, command-line tools print them with `FormatDiagnostic`, and all of a graph's problems are reported at once rather than one per attempt. Compilers report their own problems in the same form.
 
 Validation is separate from the model's methods for the reason given above: a graph is often invalid while it is being edited, and the editor needs to show what is wrong, not prevent the author from getting there.
 
@@ -155,7 +158,7 @@ The compiler walks the graph once, in topological order, and gives every value a
 
 **Value storage.** Math has one value type, so one array. A domain with several value types starts with one array per type, which keeps every access typed. Packing every value into one byte buffer at computed offsets is faster, but needs casts from raw bytes, and is worth it only if profiling says so. Large values (poses, point sets) would be held by reference or handle rather than copied into `Inputs`, and memory needed only during one evaluation would come from a per-evaluator `std::pmr::monotonic_buffer_resource`; math needs neither.
 
-**Value edits without recompiling.** The slots are laid out as `[constants | parameters | node outputs]`. Constants (inline input values, constant nodes) live in the compiled graph and are copied into the slots at the start of each evaluation, so `CompiledMathGraph::SetConstant(node, field, value)` changes the next result at once. The editor will use this when a value is dragged, recompiling only when the structure changes (a link, or a node added or removed). Compiling records which node and field each constant came from, so that the editor can find it.
+**Value edits without recompiling.** The slots are laid out as `[constants | parameters | node outputs]`. Constants (inline input values, constant nodes) live in the compiled graph and are copied into the slots at the start of each evaluation, so `CompiledMathGraph::SetConstant(node, field, value)` changes the next result at once. The `NodeGraph` example uses this when a value is dragged, recompiling only when the structure changes (a link, or a node added or removed). Compiling records which node and field each constant came from, so that the editor can find it.
 
 **State belongs to the instance.** A `MathGraphInstance` holds the slots and its own parameter values. Evaluating does not change the compiled graph, so one compiled graph serves any number of instances, on any number of threads, each with its own parameters. Domains whose nodes keep state between evaluations (playback times, the active state of a state machine) keep it in the instance in the same way, laid out by their compiler, rather than in the nodes.
 
@@ -218,4 +221,52 @@ Migrations work on the saved JSON, the only place an old form still exists, beca
 
 ## The math nodes
 
-`examples/NodeGraph/MathNodes.h` registers a tiny domain: a `math` graph kind with constant, add, multiply and output nodes, and `MathCompiler.h` compiles and evaluates it. They live with the `NodeGraph` example rather than in the engine, which ships no domain nodes, and the unit tests compile the same files. The tests also define a nested test domain (`tests/Graph/GraphTestNodes.h`) shaped like an animation graph: a state machine whose transitions carry properties and whose states each own a blend graph, two levels deep.
+`examples/NodeGraph/MathNodes.h` registers a tiny domain: a `math` graph kind with constant, add, multiply and output nodes, and `MathCompiler.h` compiles and evaluates it. They live with the `NodeGraph` example rather than in the engine, which ships no domain nodes, and the unit tests compile the same files. A nested test domain (`examples/NodeGraph/TestNodes.h`), used by the tests, the example and the editor, is shaped like an animation graph: a state machine whose transitions carry properties and whose states each own a blend graph, two levels deep.
+
+## The editor
+
+`GraphEditor` (`PikzelImGui/GraphEditor.h`) is a widget that shows one graph as nodes and links and edits it. It is the only code in the engine that uses [imgui-node-editor](https://github.com/thedmd/imgui-node-editor), and it is a widget rather than a panel: it edits a graph it does not own, and the host program owns the document (the graph, its file and its undo history), supplies the registry and decides where the widget goes. Two programs host it: the `NodeGraph` example puts it in a plain window, and `PikzelEd`'s graph panel puts it in a dockable panel with a tab per open file.
+
+```cpp
+GraphEditResult result = editor.Draw("Graph", graph, registry, diagnostics);
+result |= editor.DrawProperties(graph, registry);
+if (!result.finishedEdit.empty()) {
+   history.Record(result.finishedEdit, graph);
+}
+```
+
+### Translating to and from imgui-node-editor
+
+imgui-node-editor draws nodes, pins and links, and handles panning, zooming, selection and dragging, but it knows them only by number. The editor's work is translating between those numbers and the graph model:
+
+- **Ids.** A node's imgui-node-editor id is its `NodeId`. A pin's is made from its node's id and its index among the node's pins (`node << 16 | (index + 1)`), so it can be turned back into a `PinRef` without a lookup table. Links have no id in the model, so the editor numbers them as it first sees them, keyed by their two ends. None of these ids are saved.
+- **One context per graph.** Each graph shown (the root, and each child graph opened) has its own imgui-node-editor context, so each keeps its own pan, zoom and selection. Contexts are created with no settings file (`SettingsName = nullptr`): node positions belong to the graph's layout, not to an editor settings file, and nothing else imgui-node-editor would save is worth keeping.
+- **Positions.** The graph's layout stores each node's top-left corner in logical pixels; the editor multiplies by the UI scale when placing nodes and divides when reading them back, so a graph laid out on one display looks the same on another. Nodes are placed only when they first appear or the graph's layout changes (by undo, say), not every frame, which would fight imgui-node-editor's own dragging. A finished drag, reported by imgui-node-editor's `QueryEdit`, writes the new positions into the layout as one undoable edit.
+- **Creating links.** While a link is dragged, `CheckNewLink` (`Graph/GraphValidation.h`) decides whether it may be made, applying the same rules validation does: direction, pin types (including a parameter node's output, typed by its parameter), a single link into an input, and cycles where the graph's kind forbids them. A refused link shows the reason beside the cursor. A link into an input that already has one replaces it, and says so before the mouse is released.
+- **Deleting.** imgui-node-editor reports deleted nodes and links, and the editor removes them from the graph, nodes first, since deleting a node deletes its links too.
+
+Dragging a link into empty space, or right-clicking the background, opens the **node palette**: the node types the registry allows in this graph's kind, searchable by name, and when a link was being dragged, only those with a pin it can connect to. The new node is placed where the palette was opened and linked to the dragged pin.
+
+**Inline values.** An unlinked input bound to a property field shows an editor for the value inside the node, for the field types that fit (numbers, booleans, strings); others are edited in the properties. **Properties** shows the selected node's fields through the same `DrawField` widgets the scene properties panel uses, the selected link's properties, or, with nothing selected, the graph's parameters, which can be added, renamed (renaming updates the parameter nodes that read them) and removed there.
+
+**Child graphs.** Double-clicking a node with child graphs opens its first, and its context menu opens any of them; breadcrumbs above the canvas lead back up. The editor remembers the path of node ids and slot names it followed, not pointers into the graph, so undo replacing the graph does no harm: if a node on the path is gone, the editor goes back up to the deepest graph still there.
+
+**Diagnostics** from validation and the domain compiler are matched to nodes by their paths, so only those for the graph shown are drawn on its nodes (a border in the error or warning color, with the messages in its tooltip), and problems inside a node's child graphs are shown on the node too, so they can be found from the top. Problems with the graph as a whole are listed above the canvas. Nodes of unknown types (section "What this program does not know") are drawn with the pins their links use, so a graph from a newer program can be viewed and the rest of it edited.
+
+### Undo, and what changed
+
+Each document keeps a `GraphHistory` (`PikzelImGui/GraphHistory.h`): a list of snapshots of the whole graph, one per step, starting with the graph as opened. Undoing moves back a snapshot and hands the host a copy. This is the scene editor's approach (`UndoHistory`), and for the same reasons: an edit is recorded by copying the data after it, with no command class per kind of edit, so every edit is undoable by construction. Hand-authored graphs are small; if one proves too large, snapshotting only what changed is a later optimisation. The history also remembers which step was last saved, so a host knows whether its document has unsaved changes, even after undoing back to the saved state.
+
+`Draw` and `DrawProperties` report what they changed as a `GraphEditResult`:
+
+- `change` is how much changed: nothing, only `Layout` (positions, which no compiler reads), `Values`, or `Structure` (nodes, links or parameters added or removed).
+- `node` and `field` name the one value changed, when that is all that changed.
+- `finishedEdit` names the edit for the undo history ("Add Multiply"), and is set only on the frame an edit finishes. A value being dragged changes the graph every frame, but becomes one undo step when the mouse is released.
+
+This is what lets a host with a compiled graph avoid recompiling while a value is dragged. The `NodeGraph` example compiles its math graph and shows the result; when a single constant changes, it calls `CompiledMathGraph::SetConstant`, and it recompiles only for structural changes. The result updates live, every frame of the drag.
+
+### The hosts
+
+`examples/NodeGraph` registers the math and test nodes, opens a graph file named on the command line (or `NodeGraph.pkgraph`), and shows the graph, its properties, and the result of compiling and evaluating it with any problems found. *File* creates a new math graph or a nested test graph and saves; *Edit* undoes and redoes.
+
+In `PikzelEd`, the graph panel (`PikzelEd/Panels/GraphPanel.h`) opens graph files from the asset browser, which lists the project's `.pkgraph` files beside its sources (double-click one to open it). Each document has its own tab, undo history and `GraphEditor`, and is validated as it changes; *New* creates a graph of a kind the panel was given, and closing a tab with unsaved changes asks first. Graphs are not compiled assets yet, so saving one changes nothing in the scene; and until animation registers the first real domain, the editor registers the example's math and test nodes, so there is something to edit.

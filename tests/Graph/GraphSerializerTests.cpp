@@ -1,4 +1,3 @@
-#include "Graph/GraphTestNodes.h"
 #include "MathNodes.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/GraphMigration.h"
@@ -6,6 +5,7 @@
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 #include "TemporaryDirectory.h"
+#include "TestNodes.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>

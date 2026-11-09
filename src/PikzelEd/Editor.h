@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ProjectSettings.h"
+#include "Pikzel/Graph/NodeRegistry.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
@@ -24,6 +25,7 @@
 
 namespace Pikzel {
 
+class AssetBrowserPanel;
 class ViewportPanel;
 
 // How the editor was left: quitting ends the program, closing the project goes back to the
@@ -138,6 +140,9 @@ private:
    // The component types the editor can save, show and add. Declared, like m_Scene and
    // m_History, before m_Context, which refers to them.
    ComponentRegistry m_Components;
+   // The node types graphs can be made of, for the graph panel. Before the panels, which refer
+   // to it.
+   NodeRegistry m_GraphNodes;
    Scene m_Scene;
    // Cleared whenever m_Scene is replaced (see SetScene).
    UndoHistory m_History;
@@ -148,6 +153,9 @@ private:
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.
    ViewportPanel* m_Viewport = nullptr;
+   // Also in m_Panels. Told to look for graph files again when the project's files may have
+   // changed.
+   AssetBrowserPanel* m_AssetBrowser = nullptr;
 
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
@@ -158,6 +166,9 @@ private:
    // Set by the File menu to leave the editor at the end of the frame.
    std::optional<EditorExit> m_ExitRequest;
    bool m_IsLayoutResetRequested = false;
+   // Set when the default layout is built, to bring the viewport's tab to the front once its
+   // window exists.
+   bool m_IsViewportFocusRequested = false;
 };
 
 }

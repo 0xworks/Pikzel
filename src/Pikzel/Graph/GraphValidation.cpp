@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -239,6 +240,74 @@ private:
    const GraphVisit* m_Visit = nullptr;
 };
 
+}
+
+
+namespace {
+
+// Whether following links forward from start reaches target. Breadth-first, with an explicit
+// queue, as FindCycle avoids recursion.
+bool IsReachable(const Graph& graph, const NodeId start, const NodeId target) {
+   std::vector<NodeId> visited = {start};
+   for (std::size_t next = 0; next < visited.size(); ++next) {
+      for (const Link& link : graph.GetLinks()) {
+         if (link.from.node != visited[next] || std::ranges::contains(visited, link.to.node)) {
+            continue;
+         }
+         if (link.to.node == target) {
+            return true;
+         }
+         visited.push_back(link.to.node);
+      }
+   }
+   return false;
+}
+
+}
+
+
+std::optional<std::string> CheckNewLink(const Graph& root, const Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry, const PinRef& from, const PinRef& to) {
+   if (from.node == to.node) {
+      return "A node cannot be linked to itself";
+   }
+   const Node* fromNode = graph.FindNode(from.node);
+   const Node* toNode = graph.FindNode(to.node);
+   if (fromNode == nullptr || toNode == nullptr) {
+      return "The node is not in the graph";
+   }
+   const NodeDescription* fromDescription = !fromNode->unknownData ? registry.FindNode(fromNode->type) : nullptr;
+   const NodeDescription* toDescription = !toNode->unknownData ? registry.FindNode(toNode->type) : nullptr;
+   if (fromDescription == nullptr || toDescription == nullptr) {
+      return "Nodes that are not registered, or could not be read, cannot be linked";
+   }
+   const PinDescription* fromPin = FindPin(GetNodePins(*fromDescription, slot), from.pin);
+   const PinDescription* toPin = FindPin(GetNodePins(*toDescription, slot), to.pin);
+   if (fromPin == nullptr || toPin == nullptr) {
+      return "The pin does not exist";
+   }
+   if (fromPin->direction != PinDirection::Output || toPin->direction != PinDirection::Input) {
+      return "Links run from an output to an input";
+   }
+   if (graph.FindLink(from, to) != nullptr) {
+      return "These pins are already linked";
+   }
+
+   const std::string_view fromType = ResolvePinType(root, *fromNode, *fromPin);
+   const std::string_view toType = ResolvePinType(root, *toNode, *toPin);
+   if (fromType.empty() || toType.empty()) {
+      return "Choose the parameter node's parameter first";
+   }
+   if (fromType != toType) {
+      return std::format("A '{}' output cannot be linked to a '{}' input", fromType, toType);
+   }
+
+   // The link closes a cycle if the node it starts from can already be reached from the node it
+   // ends at.
+   const GraphKindDescription* kind = registry.FindGraphKind(graph.GetKind());
+   if (kind != nullptr && !kind->allowsCycles && IsReachable(graph, to.node, from.node)) {
+      return std::format("The link would make a cycle, which '{}' graphs do not allow", graph.GetKind());
+   }
+   return std::nullopt;
 }
 
 

@@ -1,8 +1,8 @@
-#include "Graph/GraphTestNodes.h"
 #include "MathNodes.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/GraphAlgorithms.h"
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "TestNodes.h"
 
 #include <catch2/catch_test_macros.hpp>
 
