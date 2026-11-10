@@ -46,14 +46,14 @@ A chain of member pointers describes a field of a nested struct: `Field<&Camera:
 
 ## A closed set of field types
 
-`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `AssetId`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion` and `Enum`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
+`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `Guid`, `Id`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion` and `Enum`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
 
 Two cases need more than the C++ type:
 
 - **RTM vectors and quaternions.** With SIMD enabled, `rtm::vector4f` and `rtm::quatf` can both be `__m128`, so the type cannot tell a position from a rotation. Those members are described with `Vector3Field` or `QuaternionField`, which say what they hold, and `Field` refuses them.
 - **Enums.** An enum field lists its values' names (`FieldSettings::enumValues`), which are what scene files store and what the editor's combo box shows. The description reads and writes the enum as a 64-bit integer through two small functions, so enums of any underlying type are handled alike.
 
-`FieldHint` adds what the type alone does not say: that a `Float3` is a color, or a `Float` an angle in radians.
+`FieldHint` adds what the type alone does not say: that a `Float3` is a color, a `Float` an angle in radians, a `Guid` an asset (`Asset`) or an `Id` an entity (`Entity`). A type says how a value is stored and saved; a hint says what it means. That is what keeps reflection in Core: it knows `Guid` and `Id`, plain values that Core owns, and nothing of assets or entities, so node graphs and everything else built on it depend on nothing above Core. The serializer looks only at the type; tools look at the hint, to show an asset's name or offer a choice of entities.
 
 ## The registry is an object, not a global
 

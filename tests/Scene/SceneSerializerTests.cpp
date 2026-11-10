@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
@@ -131,7 +132,7 @@ TEST_CASE("Saving and loading a scene preserves its entities and components", "[
       const pk::Entity copyParent = loaded.GetParent(copy);
       CHECK(parent.IsNull() == copyParent.IsNull());
       if (!parent.IsNull() && !copyParent.IsNull()) {
-         CHECK(original.Get<pk::Id>(parent) == loaded.Get<pk::Id>(copyParent));
+         CHECK(original.Get<const pk::Id>(parent) == loaded.Get<pk::Id>(copyParent));
       }
       CHECK(original.Has<pk::Name>(entity) == loaded.Has<pk::Name>(copy));
    });
@@ -187,6 +188,25 @@ TEST_CASE("Environments are saved with their panorama and sky", "[Scene][Seriali
 }
 
 
+TEST_CASE("Animators are saved with the Id of their skeleton entity", "[Scene][Serialization]") {
+   pk::Scene original;
+   const pk::Entity character = original.CreateEntity("Character");
+   const pk::Entity armature = original.CreateEntity("Armature", character);
+   original.Add<pk::Animator>(character, pk::Animator{.Skeleton = s_RobotMesh, .SkeletonEntity = original.Get<const pk::Id>(armature)});
+   const pk::Entity prop = original.CreateEntity("Prop");
+   original.Add<pk::Animator>(prop, pk::Animator{.Skeleton = s_RobotMesh});
+
+   const std::string text = pk::SerializeScene(original, GetComponents(), s_SceneDirectory);
+   CHECK_THAT(text, ContainsSubstring(std::format(R"("skeletonEntity": "{}")", original.Get<const pk::Id>(armature))));
+   // None, meaning the Animator's own entity, is saved as an empty string.
+   CHECK_THAT(text, ContainsSubstring(R"("skeletonEntity": "")"));
+
+   const pk::Scene loaded = pk::DeserializeScene(text, GetComponents(), s_SceneDirectory);
+   CHECK(loaded.Get<pk::Animator>(FindByName(loaded, "Character")).SkeletonEntity == loaded.Get<pk::Id>(FindByName(loaded, "Armature")));
+   CHECK(loaded.Get<pk::Animator>(FindByName(loaded, "Prop")).SkeletonEntity.Value == 0);
+}
+
+
 TEST_CASE("Saving an unchanged scene gives an identical file", "[Scene][Serialization]") {
    // The loaded scene's entities are created in a different order, and so sit in different
    // storage slots, from the original's. The file must not depend on that.
@@ -201,7 +221,7 @@ TEST_CASE("Scene files store Ids and asset ids as text", "[Scene][Serialization]
    const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);
 
    CHECK_THAT(text, ContainsSubstring(R"("format": "Pikzel Scene")"));
-   CHECK_THAT(text, ContainsSubstring(std::format(R"("id": "{}")", scene.Get<pk::Id>(FindByName(scene, "Lamp")))));
+   CHECK_THAT(text, ContainsSubstring(std::format(R"("id": "{}")", scene.Get<const pk::Id>(FindByName(scene, "Lamp")))));
    CHECK_THAT(text, ContainsSubstring(R"("mesh": "0123456789abcdef0011223344556677")"));
    // Floats are written in their shortest form.
    CHECK_THAT(text, ContainsSubstring("0.1,"));

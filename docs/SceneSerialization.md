@@ -9,7 +9,7 @@ This document describes how scenes are saved to and loaded from files: the file 
 | `SerializeScene`, `DeserializeScene` | `Scene/SceneSerializer.h` | Convert between a `Scene` and the text of a scene file. |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | The same, to and from files. |
 | `ComponentRegistry` | `Scene/ComponentRegistry.h` | Which components are saved, and their fields (see [ComponentReflection.md](ComponentReflection.md)). |
-| `AssetId` | `Asset/AssetId.h` | Which asset a component refers to, such as a `MeshInstance`'s mesh. Saved as 32 hex digits. |
+| `AssetId` | `Asset/AssetId.h` | Which asset a component refers to, such as a `MeshInstance`'s mesh: a `Guid` (`Core/Guid.h`). Saved as 32 hex digits. |
 | `Filesystem::WriteFile` | `Core/Filesystem.h` | Replaces a file without risking a half-written one. |
 
 ```cpp

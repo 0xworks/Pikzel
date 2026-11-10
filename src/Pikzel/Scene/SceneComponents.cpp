@@ -46,21 +46,23 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
 
    // Not editable yet: choosing a different mesh needs an asset picker in the editor.
    registry.Register<MeshInstance>("MeshInstance")
-      .Field<&MeshInstance::Mesh>("mesh", {.isEditable = false, .isRequired = true});
+      .Field<&MeshInstance::Mesh>("mesh", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true});
 
    // The skeleton is set when a model is instantiated, from the skeleton its skinned meshes are
    // bound to (see Animator), and the clip to the model's first for it. The editor has a
-   // section of its own for choosing a clip made for the skeleton.
+   // section of its own for choosing a clip made for the skeleton, and the entity the skeleton
+   // hangs from among the entity and its descendants.
    registry.Register<Animator>("Animator")
-      .Field<&Animator::Skeleton>("skeleton", {.isEditable = false, .isRequired = true})
-      .Field<&Animator::Clip>("clip")
+      .Field<&Animator::Skeleton>("skeleton", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true})
+      .Field<&Animator::Clip>("clip", {.hint = FieldHint::Asset})
       .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
-      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"});
+      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"})
+      .Field<&Animator::SkeletonEntity>("skeletonEntity", {.hint = FieldHint::Entity});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.
    registry.Register<Environment>("Environment")
-      .Field<&Environment::Panorama>("panorama")
+      .Field<&Environment::Panorama>("panorama", {.hint = FieldHint::Asset})
       .Field<&Environment::SkyColor>("skyColor", {.hint = FieldHint::Color})
       .Field<&Environment::GroundColor>("groundColor", {.hint = FieldHint::Color})
       .Field<&Environment::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})

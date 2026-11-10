@@ -46,7 +46,7 @@ private:
 
 template<typename T>
 ImportedAsset<T> MakeSubAsset(const AssetId sourceId, std::string key, T asset) {
-   const AssetId id = DeriveAssetId(sourceId, key);
+   const AssetId id = DeriveGuid(sourceId, key);
    return {.id = id, .key = std::move(key), .asset = std::move(asset)};
 }
 
@@ -529,7 +529,7 @@ ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string na
    std::vector<std::string> skeletonKeys;
    for (std::size_t i = 0; i < skeletonPlan.jointNodes.size(); ++i) {
       std::string key = keys.MakeKey("Skeleton", model.nodes[skeletonPlan.jointNodes[i].front()].name, i);
-      skeletonIds.push_back(DeriveAssetId(sourceId, key));
+      skeletonIds.push_back(DeriveGuid(sourceId, key));
       skeletonKeys.push_back(std::move(key));
    }
    std::vector<std::optional<MeshSkin>> meshSkins = BindSkins(model, skeletonPlan, skeletonIds);

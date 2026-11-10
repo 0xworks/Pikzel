@@ -67,7 +67,7 @@ struct ModelImportSettings {
 template<typename T>
 struct ImportedAsset {
    AssetId id;
-   // The sub-asset's key, which its id is derived from (DeriveAssetId), such as
+   // The sub-asset's key, which its id is derived from (DeriveGuid), such as
    // "Mesh/Body". Empty for the main asset, whose id is the source's own.
    std::string key;
    T asset;

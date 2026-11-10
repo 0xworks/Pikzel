@@ -12,6 +12,7 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <cassert>
 #include <exception>
 #include <span>
 
@@ -26,6 +27,19 @@ void Wait(AssetHandle<T>& handle) {
    } catch (const std::exception&) {
       // Logged by the asset manager. The Animator is left without it.
    }
+}
+
+
+// The transform from entity's space to ancestor's: the Transforms of entity and of each of
+// its ancestors below ancestor, combined. Identity when entity is ancestor, which must be
+// entity or one of its ancestors.
+Transform FindTransformToAncestor(const Scene& scene, const Entity entity, const Entity ancestor) {
+   Transform toAncestor;
+   for (Entity current = entity; current != ancestor; current = scene.GetParent(current)) {
+      assert(!current.IsNull() && "FindTransformToAncestor() needs an ancestor of the entity");
+      toAncestor = CombineTransforms(toAncestor, scene.Get<Transform>(current));
+   }
+   return toAncestor;
 }
 
 }
@@ -78,6 +92,7 @@ void AnimationSystem::ReleaseAssets() {
    m_Skeletons.clear();
    m_Clips.clear();
    m_MismatchedClips.clear();
+   m_InvalidSkeletonEntities.clear();
 }
 
 
@@ -87,9 +102,15 @@ const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
 
 
 void AnimationSystem::Update(Scene& scene, const float deltaTime) {
-   scene.Each<Animator>([&](Entity, Animator& animator) {
+   scene.Each<Animator>([&](const Entity entity, Animator& animator) {
       animator.RootMotion = rtm::vqv_identity();
       animator.Events.clear();
+
+      if (FindSkeletonEntity(scene, entity, animator).IsNull()) {
+         if (const Id id = scene.Get<const Id>(entity); m_InvalidSkeletonEntities.insert(id).second) {
+            PKZL_CORE_LOG_WARN("Animator of entity {}: its skeleton entity {} is not the entity or one below it, so its pose is placed relative to the Animator's own entity", id, animator.SkeletonEntity);
+         }
+      }
 
       const SkeletonAsset* skeletonAsset = animator.Skeleton.IsNull() ? nullptr : RequestSkeleton(animator.Skeleton).Get();
       if (skeletonAsset == nullptr) {
@@ -142,13 +163,40 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime) {
 }
 
 
+// Root motion is measured in the skeleton's model space, the space of the entity the
+// skeleton hangs from, and the Animator's entity is the one to move. Say R is the transform
+// from the skeleton entity's space to the Animator entity's (the Transforms between them,
+// combined), and M the motion. Applied to the skeleton entity's own Transform, M would move a
+// point p of the skeleton to p M R in the Animator entity's space (row vectors, as everywhere
+// in the engine). Moving the Animator's entity by M' instead takes it to p R M', so for the
+// skeleton to end up in the same place,
+//
+//    R M' = M R,   so   M' = R^-1 M R
+//
+// That is M seen from the Animator entity's space: its translation turned and scaled by R,
+// so that a skeleton authored in centimetres and lying on its back (a common glTF "Armature"
+// node) moves the right distance the right way, and its rotation turned about the skeleton's
+// origin, its feet, rather than about the Animator entity's. It is worked out afresh every
+// update from the current Transforms, so it stays right whatever moves or turns the
+// entities in between.
 void AnimationSystem::ApplyRootMotion(Scene& scene) const {
-   scene.Each<const Animator, Transform>([](Entity, const Animator& animator, Transform& transform) {
+   scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
       // Most characters are not moving: leave their Transforms exactly as they are.
       if (rtm::vector_all_equal3(animator.RootMotion.translation, rtm::vector_zero()) && rtm::quat_get_w(animator.RootMotion.rotation) == 1.0f) {
          return;
       }
-      const Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
+      Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
+
+      // A missing or misplaced skeleton entity is reported by Update; the pose is then taken
+      // to be in the Animator entity's own space, as the renderer takes it.
+      const Entity skeletonEntity = FindSkeletonEntity(scene, entity, animator);
+      if (!skeletonEntity.IsNull() && skeletonEntity != entity) {
+         const Transform toAnimator = FindTransformToAncestor(scene, skeletonEntity, entity);
+         const Transform fromAnimator = RelativeTransform(Transform{}, toAnimator, Transform{});
+         motion = CombineTransforms(CombineTransforms(fromAnimator, motion), toAnimator);
+      }
+
+      Transform& transform = scene.Get<Transform>(entity);
       transform = CombineTransforms(motion, transform);
       // Many small rotations multiplied together drift from unit length.
       transform.Rotation = rtm::quat_normalize(transform.Rotation);

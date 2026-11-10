@@ -185,7 +185,7 @@ void TimelinePanel::OnImGui(EditorContext& context) {
       const rtm::vqvf& end = clip.GetRootMotion().back();
       const float distance = rtm::vector_length3(end.translation);
       const float degrees = 2.0f * std::acos(std::min(std::abs(rtm::quat_get_w(end.rotation)), 1.0f)) * 180.0f / std::numbers::pi_v<float>;
-      ImGui::Text("Root motion: %.2f m and %.0f degrees per play, kept in place while editing", distance, degrees);
+      ImGui::Text("Root motion: %.2f m and %.0f degrees per play, %s", distance, degrees, context.isPlaying ? "moving the character" : "kept in place until the scene is played");
    }
 }
 

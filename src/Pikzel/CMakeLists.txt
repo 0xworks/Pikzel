@@ -26,7 +26,6 @@ target_sources(
       Asset/AssetFile.h
       Asset/AssetFile.cpp
       Asset/AssetId.h
-      Asset/AssetId.cpp
       Asset/AssetManager.h
       Asset/AssetManager.cpp
       Asset/AssetTypes.h
@@ -49,6 +48,9 @@ target_sources(
       Core/FieldSerialization.cpp
       Core/Filesystem.h
       Core/Filesystem.cpp
+      Core/Guid.h
+      Core/Guid.cpp
+      Core/Id.h
       Core/Log.h
       Core/Log.cpp
       Core/Reflection.h
@@ -121,6 +123,7 @@ target_sources(
       Scene/ComponentRegistry.h
       Scene/ComponentRegistry.cpp
       Scene/Components/Animator.h
+      Scene/Components/Animator.cpp
       Scene/Components/Environment.h
       Scene/Components/Identity.h
       Scene/Components/Light.h

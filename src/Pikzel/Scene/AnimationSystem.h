@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Core/Id.h"
 
 #include <rtm/types.h>
 
@@ -49,9 +50,10 @@ public:
    // Animator's RootMotion and Events are set to what happened in this update.
    void Update(Scene& scene, float deltaTime);
 
-   // Moves each Animator's entity by its RootMotion from the last Update, applied before the
-   // entity's Transform, so that the character moves the way it faces, and scaled with it.
-   // Call it after Update and before Scene::UpdateWorldTransforms.
+   // Moves each Animator's entity by the RootMotion from the last Update. The motion is taken
+   // from the skeleton's model space (see Animator::SkeletonEntity) to the Animator entity's,
+   // and applied before its Transform, so that the character moves the way it faces, and scaled
+   // with it. Call it after Update and before Scene::UpdateWorldTransforms.
    //
    // It is separate from Update because not everything that plays animation wants the scene
    // changed by it. The editor plays clips while a scene is being edited, and moving
@@ -74,6 +76,9 @@ private:
    // Clips an Animator has asked to play on a skeleton they were not made for, each reported
    // once.
    std::unordered_set<AssetId> m_MismatchedClips;
+   // The entities of Animators whose skeleton entity is missing or not below them, each
+   // reported once.
+   std::unordered_set<Id> m_InvalidSkeletonEntities;
    // A clip's joint-local pose, before it is taken to model space. Kept between updates so
    // that it allocates only when a bigger skeleton comes along.
    std::vector<rtm::vqvf> m_LocalPose;

@@ -283,7 +283,7 @@ MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImpor
    if (const int64_t version = GetOr<int64_t>(json, "version", 0); version < 1 || version > s_MetaVersion) {
       throw std::runtime_error(std::format("version {} is not supported (this engine reads up to version {})", version, s_MetaVersion));
    }
-   const std::optional<AssetId> id = ParseAssetId(GetOr<std::string>(json, "id", ""));
+   const std::optional<AssetId> id = ParseGuid(GetOr<std::string>(json, "id", ""));
    if (!id) {
       throw std::runtime_error("'id' must be 32 hexadecimal digits");
    }
@@ -415,7 +415,7 @@ std::optional<ImportRecord> ReadRecord(const std::filesystem::path& path, const 
          record.files.push_back({.path = Filesystem::FromUtf8(file.at("path").get<std::string>()), .size = file.at("size").get<uint64_t>(), .time = file.at("time").get<int64_t>()});
       }
       for (const Json& asset : json.at("assets")) {
-         const std::optional<AssetId> id = ParseAssetId(asset.at("id").get<std::string>());
+         const std::optional<AssetId> id = ParseGuid(asset.at("id").get<std::string>());
          const std::optional<AssetType> type = ParseAssetType(asset.at("type").get<std::string>());
          if (!id || !type) {
             return std::nullopt;
@@ -556,11 +556,11 @@ void AssetDatabase::Refresh() {
          }
          if (const auto owner = idOwners.find(meta.id); owner != idOwners.end()) {
             PKZL_CORE_LOG_WARN("'{}' has the same id as '{}' (probably copied with its .meta file), so it is given a new one", relativeName, Filesystem::ToUtf8(owner->second.generic_u8string()));
-            meta.id = GenerateAssetId();
+            meta.id = GenerateGuid();
             WriteTextFile(metaPath, WriteMeta(meta));
          }
       } else {
-         meta.id = GenerateAssetId();
+         meta.id = GenerateGuid();
          WriteTextFile(metaPath, WriteMeta(meta));
          PKZL_CORE_LOG_INFO("Created '{}{}'", relativeName, s_MetaExtension);
       }
@@ -585,7 +585,7 @@ void AssetDatabase::Refresh() {
    if (std::filesystem::is_directory(m_ImportsDirectory, error)) {
       std::vector<std::filesystem::path> staleRecords;
       for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(m_ImportsDirectory)) {
-         const std::optional<AssetId> id = ParseAssetId(Filesystem::ToUtf8(entry.path().stem()));
+         const std::optional<AssetId> id = ParseGuid(Filesystem::ToUtf8(entry.path().stem()));
          if (id && !idOwners.contains(*id)) {
             if (const std::optional<ImportRecord> record = ReadRecord(entry.path(), *id)) {
                RemoveCompiledAssets(m_CompiledDirectory, record->assets);

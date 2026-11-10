@@ -1,5 +1,6 @@
 #include "Pikzel/Graph/NodeRegistry.h"
-#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Core/Guid.h"
+#include "Pikzel/Core/Id.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
@@ -24,7 +25,7 @@ constexpr std::array s_FieldTypes = {
    FieldType::Vector3,
    FieldType::Quaternion,
    FieldType::Enum,
-   FieldType::AssetId,
+   FieldType::Guid,
 };
 
 
@@ -67,8 +68,10 @@ std::any MakeDefaultValue(const FieldType type) {
          return rtm::quatf(rtm::quat_identity());
       case FieldType::Enum:
          return {};
-      case FieldType::AssetId:
-         return AssetId{};
+      case FieldType::Guid:
+         return Guid{};
+      case FieldType::Id:
+         return Id{};
    }
    return {};
 }
@@ -103,8 +106,10 @@ FieldAccess GetAnyAccess(const FieldType type) {
          return &AccessAny<rtm::vector4f>;
       case FieldType::Quaternion:
          return &AccessAny<rtm::quatf>;
-      case FieldType::AssetId:
-         return &AccessAny<AssetId>;
+      case FieldType::Guid:
+         return &AccessAny<Guid>;
+      case FieldType::Id:
+         return &AccessAny<Id>;
       case FieldType::Enum:
          return nullptr;
    }

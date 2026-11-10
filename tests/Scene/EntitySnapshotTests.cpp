@@ -131,3 +131,63 @@ TEST_CASE("Restoring a snapshot moves an entity back to its parent", "[Scene]") 
    pk::RestoreEntity(scene, registry, snapshot);
    CHECK(scene.GetParent(child) == parent);
 }
+
+
+TEST_CASE("Restoring a captured scene undoes everything done to it since", "[Scene]") {
+   const pk::ComponentRegistry registry = CreateRegistry();
+   pk::Scene scene(1);
+   const pk::Entity root = scene.CreateEntity("Root");
+   const pk::Entity first = scene.CreateEntity("First", root);
+   const pk::Entity second = scene.CreateEntity("Second", root);
+   const pk::Entity other = scene.CreateEntity("Other");
+   scene.Add<pk::Light>(other, pk::Light{.Intensity = 5.0f});
+   const pk::Id secondId = scene.Get<const pk::Id>(second);
+
+   const std::vector<pk::EntitySnapshot> snapshots = pk::CaptureScene(scene, registry);
+   CHECK(snapshots.size() == 4);
+
+   // What playing a scene might do: move things, change and remove components, create
+   // entities, put existing ones under them, and destroy others.
+   scene.Get<pk::Transform>(first).Translation = rtm::vector_set(1.0f, 2.0f, 3.0f);
+   scene.Get<pk::Light>(other).Intensity = 50.0f;
+   scene.Add<pk::Light>(first);
+   const pk::Entity spawned = scene.CreateEntity("Spawned");
+   scene.CreateEntity("Spawned Child", spawned);
+   scene.SetParent(other, spawned);
+   scene.DestroyEntity(second);
+
+   pk::RestoreScene(scene, registry, snapshots);
+
+   CHECK(scene.GetEntityCount() == 4);
+   // Entities that were never destroyed keep their handles.
+   REQUIRE(scene.IsValid(root));
+   REQUIRE(scene.IsValid(first));
+   REQUIRE(scene.IsValid(other));
+   CHECK(rtm::vector_all_equal3(scene.Get<pk::Transform>(first).Translation, rtm::vector_zero()));
+   CHECK_FALSE(scene.Has<pk::Light>(first));
+   CHECK(scene.Get<pk::Light>(other).Intensity == 5.0f);
+   CHECK(scene.GetParent(other).IsNull());
+   CHECK_FALSE(scene.IsValid(spawned));
+   // A destroyed entity comes back with its Id, though perhaps not its handle.
+   const pk::Entity newSecond = scene.FindEntity(secondId);
+   REQUIRE_FALSE(newSecond.IsNull());
+   CHECK(scene.GetParent(newSecond) == root);
+   CHECK(GetChildNames(scene, root) == std::vector<std::string>{"First", "Second"});
+}
+
+
+TEST_CASE("Restoring a captured scene undoes a reversed hierarchy", "[Scene]") {
+   const pk::ComponentRegistry registry = CreateRegistry();
+   pk::Scene scene(1);
+   const pk::Entity parent = scene.CreateEntity("Parent");
+   const pk::Entity child = scene.CreateEntity("Child", parent);
+   const std::vector<pk::EntitySnapshot> snapshots = pk::CaptureScene(scene, registry);
+
+   // The child becomes the parent's parent: restoring must not make a cycle on the way back.
+   scene.SetParent(child, {});
+   scene.SetParent(parent, child);
+
+   pk::RestoreScene(scene, registry, snapshots);
+   CHECK(scene.GetParent(parent).IsNull());
+   CHECK(scene.GetParent(child) == parent);
+}

@@ -91,7 +91,7 @@ TEST_CASE("Field descriptions reach the fields they describe", "[Reflection]") {
 
    // Asset references.
    const pk::FieldDescription mesh = pk::MakeField<&pk::MeshInstance::Mesh>("mesh");
-   CHECK(mesh.type == pk::FieldType::AssetId);
+   CHECK(mesh.type == pk::FieldType::Guid);
    pk::MeshInstance instance;
    mesh.Get<pk::AssetId>(&instance) = {.High = 1, .Low = 2};
    CHECK(instance.Mesh == pk::AssetId{.High = 1, .Low = 2});

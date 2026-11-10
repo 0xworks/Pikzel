@@ -14,7 +14,7 @@ class ComponentRegistry;
 class Scene;
 class UndoHistory;
 
-// What the editor's panels share: the scene being edited, the current selection, the
+// What the editor's panels share: the scene being edited (or played), the current selection, the
 // registry describing the component types that can be shown and edited, the undo history
 // that edits are recorded in, and the project's assets: the database, to show what an asset
 // id refers to, and the asset manager, to load an asset that is dropped into the scene.
@@ -31,6 +31,9 @@ struct EditorContext {
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;
+   // Whether the scene is being played rather than edited (see Editor). Panels may still edit
+   // it, but what they change is thrown away when play stops.
+   bool isPlaying = false;
 };
 
 // What the panels show in place of the name of an entity with no name.

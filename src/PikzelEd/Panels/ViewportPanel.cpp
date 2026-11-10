@@ -236,6 +236,13 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    const ImVec2 position = ImGui::GetCursorScreenPos();
    ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
    m_IsImagePlaced = true;
+   // A frame around a scene being played, so that it is never mistaken for the one being
+   // edited: what is changed in it now is thrown away when play stops.
+   if (context.isPlaying) {
+      const float thickness = 2_lp;
+      const float inset = 0.5f * thickness;
+      ImGui::GetWindowDrawList()->AddRect({position.x + inset, position.y + inset}, {position.x + size.x - inset, position.y + size.y - inset}, ImGui::GetColorU32(Theme::Accent), 0.0f, thickness);
+   }
 
    // The gizmo is drawn over the image, with the projection the scene is rendered with, so its
    // handles sit exactly on the entity.

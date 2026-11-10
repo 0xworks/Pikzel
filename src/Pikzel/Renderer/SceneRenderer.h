@@ -183,8 +183,8 @@ private:
    struct SkinnedDraw {
       // Where its vertices start in the frame's skinned vertex buffer.
       uint32_t firstVertex = 0;
-      // Its vertices are in the space of its Animator's entity; this places that in the
-      // world.
+      // Its vertices are in its skeleton's model space, the space of the entity the
+      // skeleton hangs from (Animator::SkeletonEntity); this places that in the world.
       rtm::matrix3x4f world = rtm::matrix_identity();
       // The box around its vertices, in the same space.
       BoundingBox bounds;

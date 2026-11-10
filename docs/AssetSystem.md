@@ -6,7 +6,8 @@ This document describes how a project's source files become assets that the engi
 
 | Type / function | Header | Responsibility |
 |---|---|---|
-| `AssetId`, `GenerateAssetId`, `DeriveAssetId` | `Asset/AssetId.h` | A 128-bit asset identity, random or derived from another. |
+| `Guid`, `GenerateGuid`, `DeriveGuid` | `Core/Guid.h` | A 128-bit globally unique id, random or derived from another and a name. |
+| `AssetId` | `Asset/AssetId.h` | An asset's identity: an alias of `Guid`. |
 | `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
 | `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture, skeleton and clip asset per part. |
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
@@ -43,7 +44,7 @@ A shipped game needs only the third. The asset manager, which is part of the run
 
 Everything that refers to an asset, a scene's `MeshInstance`, a mesh's material, a material's textures, does so by `AssetId`, never by path. Paths change when files are renamed or reorganised; an id stays the same for the life of the asset.
 
-An `AssetId` is 128 bits, written as 32 hex digits. Entity `Id`s are 64 bits, which is plenty inside one scene. Asset ids need more because they are meant to be unique across everything that might ever be combined: every project, every package, every asset a team copies between projects. At 128 random bits, the chance of two ids colliding is negligible even across billions of assets; at 64 bits it becomes merely unlikely once collections grow large.
+An `AssetId` is a `Guid` (`Core/Guid.h`): 128 bits, written as 32 hex digits. It is an alias rather than a type of its own so that Core, and the field reflection in it, need not know about assets; a component field holding one is a `Guid` field with `FieldHint::Asset` (see [ComponentReflection.md](ComponentReflection.md)), and the compiler cannot tell it from any other `Guid`. Entity `Id`s are 64 bits, which is plenty inside one scene. Asset ids need more because they are meant to be unique across everything that might ever be combined: every project, every package, every asset a team copies between projects. At 128 random bits, the chance of two ids colliding is negligible even across billions of assets; at 64 bits it becomes merely unlikely once collections grow large.
 
 ### Where a source's id lives: the .meta file
 
@@ -93,15 +94,15 @@ The cost is that the `.meta` must move with its source. One left behind is repor
 One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, a **skeleton** for each connected set of joints, and a **clip** for each animation of each skeleton (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
 
 ```
-DeriveAssetId(sourceId, "Mesh/Body")
-DeriveAssetId(sourceId, "Material/Visor")
-DeriveAssetId(sourceId, "Texture/#3")      // an unnamed part uses its index
-DeriveAssetId(sourceId, "Mesh/Wheel#1")    // the second part named "Wheel"
-DeriveAssetId(sourceId, "Skeleton/Hips")   // named after its root joint
-DeriveAssetId(sourceId, "Clip/Walk")       // named after its animation
+DeriveGuid(sourceId, "Mesh/Body")
+DeriveGuid(sourceId, "Material/Visor")
+DeriveGuid(sourceId, "Texture/#3")      // an unnamed part uses its index
+DeriveGuid(sourceId, "Mesh/Wheel#1")    // the second part named "Wheel"
+DeriveGuid(sourceId, "Skeleton/Hips")   // named after its root joint
+DeriveGuid(sourceId, "Clip/Walk")       // named after its animation
 ```
 
-`DeriveAssetId` hashes the parent id and the key (two FNV-1a hashes seeded differently, each mixed with SplitMix64's finaliser to spread the bits), so the same source and key always give the same id, and different keys give unrelated ones.
+`DeriveGuid` hashes the parent id and the key (two FNV-1a hashes seeded differently, each mixed with SplitMix64's finaliser to spread the bits), so the same source and key always give the same id, and different keys give unrelated ones.
 
 Because ids come from names rather than positions, a model re-exported with its meshes in a different order keeps every id, and so does everything that refers to them. Renaming a part in the modelling tool does change its id, which is the honest result: the database cannot tell a renamed part from a deleted one and a new one. Storing a table of sub-asset ids in the `.meta` would survive renames, but it would mean rewriting the `.meta` on every import, turning an import into a version control change, and still need a rule for matching old parts to new ones. Unity derives its sub-asset ids from names the same way.
 
@@ -242,7 +243,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 
 `tests/Asset/` covers the pipeline headlessly:
 
-- `AssetIdTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
+- `tests/Core/GuidTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
 - `AssetFileTests.cpp`: every asset type survives writing and reading, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
 - `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, channels on other nodes skipped, root motion extracted from the joint named, overridden or discarded per clip, and events added and kept inside their clip.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.

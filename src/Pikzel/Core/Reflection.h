@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Core/Guid.h"
+#include "Pikzel/Core/Id.h"
 
 #include <rtm/quatf.h>
 #include <rtm/types.h>
@@ -42,6 +43,11 @@
 //
 // FieldType is a closed set on purpose. Each new type means a case in every tool, so types
 // are added when a component needs one, not in advance.
+//
+// A FieldType says how a value is stored and saved, not what it means: that is what
+// FieldHint is for. A Float3 may be a color; a Guid may name an asset, and an Id an entity.
+// Keeping meaning in hints keeps reflection, and everything built on it, such as node graphs,
+// free of any subsystem above Core: it knows Guids and Ids, not assets and entities.
 namespace Pikzel {
 
 enum class FieldType {
@@ -55,7 +61,8 @@ enum class FieldType {
    Vector3,       // rtm::vector4f with w unused
    Quaternion,    // rtm::quatf, a rotation
    Enum,          // any enum, with its values named by FieldSettings::enumValues
-   AssetId,       // a reference to an asset (Pikzel::AssetId), saved as its id
+   Guid,          // Pikzel::Guid, saved as 32 hexadecimal digits; null means none
+   Id,            // Pikzel::Id, saved as 16 hexadecimal digits; zero means none
 };
 
 // The FieldType's name as written in its declaration, such as "Float3". Node graphs use these
@@ -65,8 +72,10 @@ std::string_view GetFieldTypeName(FieldType type);
 // How tools should present a field, where its type alone does not say.
 enum class FieldHint {
    None,
-   Color, // a Float3 holding a linear RGB color
-   Angle, // a Float holding an angle in radians, shown in degrees
+   Color,  // a Float3 holding a linear RGB color
+   Angle,  // a Float holding an angle in radians, shown in degrees
+   Asset,  // a Guid naming an asset (see Asset/AssetId.h)
+   Entity, // an Id naming an entity in the same scene
 };
 
 // The name of one value of an enum, for saving it as text and choosing it from a list.
@@ -216,8 +225,10 @@ consteval FieldType DeduceFieldType() {
       return FieldType::OptionalFloat;
    } else if constexpr (std::is_enum_v<T>) {
       return FieldType::Enum;
-   } else if constexpr (std::same_as<T, AssetId>) {
-      return FieldType::AssetId;
+   } else if constexpr (std::same_as<T, Guid>) {
+      return FieldType::Guid;
+   } else if constexpr (std::same_as<T, Id>) {
+      return FieldType::Id;
    } else {
       static_assert(sizeof(T) == 0, "This member's type has no FieldType. Add one if a component needs it.");
    }
@@ -247,8 +258,10 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, rtm::quatf>;
       case FieldType::Enum:
          return std::is_enum_v<T>;
-      case FieldType::AssetId:
-         return std::same_as<T, AssetId>;
+      case FieldType::Guid:
+         return std::same_as<T, Guid>;
+      case FieldType::Id:
+         return std::same_as<T, Id>;
    }
    return false;
 }
@@ -262,6 +275,8 @@ FieldDescription MakeFieldDescription(const std::string_view name, const FieldTy
    field.type = type;
    field.settings = settings;
    field.access = &AccessField<Members...>;
+   assert((settings.hint != FieldHint::Asset || type == FieldType::Guid) && "FieldHint::Asset is for Guid fields");
+   assert((settings.hint != FieldHint::Entity || type == FieldType::Id) && "FieldHint::Entity is for Id fields");
    if constexpr (std::is_enum_v<Value>) {
       assert(!settings.enumValues.empty() && "An Enum field needs its values' names in FieldSettings::enumValues");
       field.loadEnum = &LoadEnum<Value>;
