@@ -69,6 +69,21 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
 
    const auto& nri = device.GetNri();
 
+   if (IsBlockCompressedFormat(settings.format)) {
+      // GPUs decode blocks as they sample, but cannot write them.
+      if (settings.usage != TextureUsage::ShaderResource) {
+         throw std::invalid_argument("Block-compressed textures can only have TextureUsage::ShaderResource");
+      }
+      // D3D12 requires it; Vulkan does not, but matching the stricter API keeps assets
+      // portable.
+      if (settings.width % 4 != 0 || settings.height % 4 != 0) {
+         throw std::invalid_argument(std::format("A block-compressed texture must be a multiple of 4 texels in size, not {}x{}", settings.width, settings.height));
+      }
+      if (!nri.GetDeviceDesc(device.GetDevice()).features.textureCompressionBC) {
+         throw std::runtime_error("The graphics device does not support block-compressed (BC) textures");
+      }
+   }
+
    nri::TextureDesc desc = {};
    desc.type = nri::TextureType::TEXTURE_2D;
    desc.usage = ToNri(settings.usage);
@@ -158,13 +173,20 @@ void Texture::Upload(const std::span<const std::byte> data) {
    // NRI takes one subresource description per mip level, each pointing at that level's
    // texels. It copies the rows into a staging buffer with whatever row alignment the
    // graphics API requires, so the source rows can be tightly packed.
+   //
+   // For a block-compressed format a "row" is a row of blocks, each block covering
+   // blockWidth x blockHeight texels in stride bytes. Plain formats are the case of 1x1
+   // blocks. A level smaller than a block (the last levels of a mip chain) still takes a
+   // whole block, hence rounding up.
    const auto* formatProps = nri::nriGetFormatProps(ToNri(m_Settings.format));
    std::vector<nri::TextureSubresourceUploadDesc> subresources;
    subresources.reserve(m_Settings.mipCount);
    std::size_t offset = 0;
    for (uint32_t mipLevel = 0; mipLevel < m_Settings.mipCount; ++mipLevel) {
-      const uint32_t rowPitch = GetMipDimension(m_Settings.width, mipLevel) * formatProps->stride;
-      const uint32_t slicePitch = rowPitch * GetMipDimension(m_Settings.height, mipLevel);
+      const uint32_t blocksWide = (GetMipDimension(m_Settings.width, mipLevel) + formatProps->blockWidth - 1) / formatProps->blockWidth;
+      const uint32_t blocksHigh = (GetMipDimension(m_Settings.height, mipLevel) + formatProps->blockHeight - 1) / formatProps->blockHeight;
+      const uint32_t rowPitch = blocksWide * formatProps->stride;
+      const uint32_t slicePitch = rowPitch * blocksHigh;
       if (offset + slicePitch <= data.size()) {
          subresources.push_back({.slices = data.data() + offset, .sliceNum = 1, .rowPitch = rowPitch, .slicePitch = slicePitch});
       }

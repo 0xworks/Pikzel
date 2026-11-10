@@ -382,6 +382,13 @@ ImageData PackRoughnessMetalness(const PendingImage& pending) {
    if (pending.metalness) {
       metalness = DecodeSource(*pending.metalness, ColorSpace::Linear);
    }
+   // Repacking block-compressed channels would mean decompressing and recompressing them.
+   if ((roughness && IsBlockCompressed(roughness->format)) || (metalness && IsBlockCompressed(metalness->format))) {
+      throw std::runtime_error("Separate roughness and metalness images cannot be combined when they are block-compressed (DDS)");
+   }
+   if ((roughness && roughness->mipCount > 1) || (metalness && metalness->mipCount > 1)) {
+      throw std::runtime_error("Separate roughness and metalness images cannot be combined when they have mip levels of their own (DDS)");
+   }
    if (roughness && metalness && (roughness->width != metalness->width || roughness->height != metalness->height)) {
       PKZL_CORE_LOG_WARN("Roughness image is {}x{} but metalness image is {}x{}; the metalness image is left out", roughness->width, roughness->height, metalness->width, metalness->height);
       metalness.reset();
@@ -420,7 +427,13 @@ void DecodeImages(ImportContext& context) {
          std::string name = std::move(image.name);
          image = pending.isPacked ? PackRoughnessMetalness(pending) : DecodeSource(*pending.source, image.colorSpace);
          image.name = std::move(name);
-         GenerateMipChain(image);
+         // DDS images bring their own mip levels, and block-compressed ones cannot be
+         // filtered on the CPU.
+         if (image.mipCount == 1 && !IsBlockCompressed(image.format)) {
+            GenerateMipChain(image);
+         } else if (image.mipCount == 1 && std::max(image.width, image.height) > 4) {
+            PKZL_CORE_LOG_WARN("Image '{}' is block-compressed with no mip levels, so it will alias when drawn small", image.name);
+         }
       } catch (const std::exception& e) {
          errors[i] = std::make_exception_ptr(std::runtime_error(std::format("Image '{}': {}", image.name, e.what())));
       }

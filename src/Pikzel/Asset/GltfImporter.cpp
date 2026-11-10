@@ -501,7 +501,11 @@ void DecodeImages(ImportContext& context) {
          std::string name = std::move(image.name);
          image = DecodeImage(GetEncodedImage(context.asset, source), image.colorSpace);
          image.name = std::move(name);
-         GenerateMipChain(image);
+         // glTF images are PNG or JPEG, but DecodeImage also reads DDS files, which bring
+         // their own mip levels.
+         if (image.mipCount == 1 && !IsBlockCompressed(image.format)) {
+            GenerateMipChain(image);
+         }
       } catch (const std::exception& e) {
          errors[i] = std::make_exception_ptr(std::runtime_error(std::format("Image '{}': {}", image.name, e.what())));
       }

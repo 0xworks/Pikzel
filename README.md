@@ -74,6 +74,7 @@ The project is built around the following technologies.
 | fastgltf | glTF asset importing |
 | ufbx | FBX asset importing |
 | stb_image | PNG, JPEG and TGA decoding |
+| dds-ktx | DDS texture reading |
 | MikkTSpace | Tangent generation for normal maps |
 | meshoptimizer | Mesh optimisation |
 | KTX-Software | Texture processing |

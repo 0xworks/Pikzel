@@ -80,7 +80,27 @@ TEST_CASE("Compiled textures round-trip", "[asset][file]") {
    CHECK(loaded.height == 1);
    CHECK(loaded.mipCount == 2);
    CHECK(loaded.colorSpace == pk::ColorSpace::Linear);
+   CHECK(loaded.format == pk::ImageFormat::RGBA8);
    CHECK(loaded.texels == texture.texels);
+}
+
+
+TEST_CASE("Compiled block-compressed textures round-trip", "[asset][file]") {
+   // 8x4 BC7 with two levels: two blocks, then one for 4x2.
+   pk::TextureAsset texture{.name = "Bricks", .width = 8, .height = 4, .mipCount = 2, .colorSpace = pk::ColorSpace::Srgb, .format = pk::ImageFormat::BC7};
+   texture.texels.resize(3 * 16);
+   for (std::size_t i = 0; i < texture.texels.size(); ++i) {
+      texture.texels[i] = std::byte(i * 3);
+   }
+
+   const pk::TextureAsset loaded = pk::DeserializeAsset<pk::TextureAsset>(pk::SerializeAsset(s_Id, texture), s_Id);
+   CHECK(loaded.format == pk::ImageFormat::BC7);
+   CHECK(loaded.mipCount == 2);
+   CHECK(loaded.texels == texture.texels);
+
+   // Texel data sized for RGBA8 is not a BC7 texture of this size.
+   texture.texels.resize(8 * 4 * 4 + 4 * 2 * 4);
+   CHECK_THROWS_AS(pk::DeserializeAsset<pk::TextureAsset>(pk::SerializeAsset(s_Id, texture), s_Id), std::runtime_error);
 }
 
 

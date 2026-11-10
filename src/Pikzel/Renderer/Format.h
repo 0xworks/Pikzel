@@ -37,10 +37,26 @@ enum class Format : uint8_t {
 
    // Depth buffers
    D32Float,
+
+   // Block-compressed textures, which can only be sampled (see ImageFormat in
+   // Asset/Image.h for what each holds). They store 4x4 texel blocks, so the full-size
+   // level must be a whole number of blocks.
+   BC1Unorm,
+   BC1Srgb,
+   BC3Unorm,
+   BC3Srgb,
+   BC4Unorm,
+   BC5Unorm,
+   BC7Unorm,
+   BC7Srgb,
 };
 
 constexpr bool IsDepthFormat(const Format format) {
    return format == Format::D32Float;
+}
+
+constexpr bool IsBlockCompressedFormat(const Format format) {
+   return format >= Format::BC1Unorm && format <= Format::BC7Srgb;
 }
 
 }

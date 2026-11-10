@@ -130,7 +130,7 @@ Texture2D g_BaseColor : register(t0, space2);         // sRGB
 Texture2D g_MetallicRoughness : register(t1, space2); // linear: roughness in G, metalness in B
 Texture2D g_Occlusion : register(t2, space2);         // linear: occlusion in R
 Texture2D g_Emissive : register(t3, space2);          // sRGB
-Texture2D g_Normal : register(t4, space2);            // linear: tangent-space normal in RGB
+Texture2D g_Normal : register(t4, space2);            // linear: tangent-space normal, x and y in RG
 SamplerState g_Sampler : register(s0, space2);
 
 struct VertexInput {
@@ -423,7 +423,17 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // This follows MikkTSpace's own recipe, which is what makes the result match the baking
    // tool: the bitangent is rebuilt per pixel from the interpolated normal and tangent, and
    // neither is normalised first. Only the final normal is.
-   float3 tangentSpaceNormal = g_Normal.Sample(g_Sampler, input.uv).xyz * 2.0 - 1.0;
+   //
+   // Only x and y are read from the texture; z is rebuilt from them. A tangent-space normal
+   // has unit length and always points out of the surface (z >= 0), so z = sqrt(1 - x^2 - y^2)
+   // carries no extra information. Two-channel normal maps (BC5, as DDS assets usually
+   // store them) rely on this: they spend all their bits on x and y, and sample as z = 0.
+   // Rebuilding z for every normal map, rather than only for two-channel ones, keeps one
+   // code path, and for three-channel maps differs only where the stored normal is not unit
+   // length, as in heavily filtered mip levels, which it then makes slightly flatter.
+   float3 tangentSpaceNormal;
+   tangentSpaceNormal.xy = g_Normal.Sample(g_Sampler, input.uv).xy * 2.0 - 1.0;
+   tangentSpaceNormal.z = sqrt(saturate(1.0 - dot(tangentSpaceNormal.xy, tangentSpaceNormal.xy)));
    tangentSpaceNormal.xy *= g_Material.normalScale;
    const float3 bitangent = cross(vertexNormal, tangent.xyz) * tangent.w;
    const float3 normal = normalize(tangentSpaceNormal.x * tangent.xyz + tangentSpaceNormal.y * bitangent + tangentSpaceNormal.z * vertexNormal);

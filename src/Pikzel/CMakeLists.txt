@@ -171,7 +171,7 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # engine interface exposes EnTT types (see Scene/Scene.h).
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
-# fastgltf, ufbx, stb_image and MikkTSpace are details of the asset importers, which produce
+# fastgltf, ufbx, stb_image, dds-ktx and MikkTSpace are details of the asset importers, which produce
 # engine types, and nlohmann/json is a detail of the serializers (see
 # Core/FieldSerialization.h).
 target_link_libraries(
@@ -186,6 +186,7 @@ target_link_libraries(
       fastgltf::fastgltf
       ufbx::ufbx
       stb::stb
+      ddsktx::ddsktx
       mikktspace::mikktspace
       nlohmann_json::nlohmann_json
 )

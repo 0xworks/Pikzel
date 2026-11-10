@@ -55,7 +55,29 @@ DescriptorSetLayout GetMaterialSetLayout() {
 
 
 Texture UploadTexture(GraphicsDevice& device, const TextureAsset& texture) {
-   const auto format = texture.colorSpace == ColorSpace::Srgb ? Format::RGBA8Srgb : Format::RGBA8Unorm;
+   const bool isSrgb = texture.colorSpace == ColorSpace::Srgb;
+   Format format = Format::Unknown;
+   switch (texture.format) {
+      case ImageFormat::RGBA8:
+         format = isSrgb ? Format::RGBA8Srgb : Format::RGBA8Unorm;
+         break;
+      case ImageFormat::BC1:
+         format = isSrgb ? Format::BC1Srgb : Format::BC1Unorm;
+         break;
+      case ImageFormat::BC3:
+         format = isSrgb ? Format::BC3Srgb : Format::BC3Unorm;
+         break;
+      case ImageFormat::BC7:
+         format = isSrgb ? Format::BC7Srgb : Format::BC7Unorm;
+         break;
+      // One- and two-channel formats have no sRGB variant: they hold data, not colors.
+      case ImageFormat::BC4:
+         format = Format::BC4Unorm;
+         break;
+      case ImageFormat::BC5:
+         format = Format::BC5Unorm;
+         break;
+   }
    return Texture(device, TextureSettings{.width = texture.width, .height = texture.height, .format = format, .mipCount = texture.mipCount}, texture.texels);
 }
 
