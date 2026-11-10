@@ -165,14 +165,15 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          break;
       }
 
-      // An asset reference shows the asset's name, with its id in a tooltip. One the project
-      // has no compiled asset for (its source was deleted, or failed to compile) is shown as
-      // missing. Choosing a different asset is not supported yet.
-      case FieldType::AssetId: {
-         const AssetId id = field.Get<AssetId>(object);
+      // An asset reference (FieldHint::Asset) shows the asset's name, with its id in a tooltip.
+      // One the project has no compiled asset for (its source was deleted, or failed to
+      // compile) is shown as missing. Any other Guid is shown as it is. Choosing a different
+      // asset is not supported yet.
+      case FieldType::Guid: {
+         const Guid id = field.Get<Guid>(object);
          if (id.IsNull()) {
             Widgets::Text(label, "None");
-         } else if (assets == nullptr) {
+         } else if (settings.hint != FieldHint::Asset || assets == nullptr) {
             Widgets::Text(label, std::format("{}", id));
          } else if (const AssetInfo* asset = assets->FindAsset(id)) {
             Widgets::Text(label, asset->name);
@@ -181,6 +182,15 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
             const ScopedColor color(ImGuiCol_Text, Theme::Warning);
             Widgets::Text(label, std::format("Missing {}", id));
          }
+         break;
+      }
+
+      // These widgets know nothing of scenes, so an Id, even an entity reference
+      // (FieldHint::Entity), is shown as it is. A tool that has the scene, such as the
+      // editor's properties panel, draws its own row that names the entity and chooses another.
+      case FieldType::Id: {
+         const Id id = field.Get<Id>(object);
+         Widgets::Text(label, id.Value == 0 ? std::string("None") : std::format("{}", id));
          break;
       }
 

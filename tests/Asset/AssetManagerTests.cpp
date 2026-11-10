@@ -21,7 +21,7 @@ pk::MaterialAsset MakeMaterial(const std::string& name) {
 
 TEST_CASE("Assets load from compiled files in the background", "[asset][manager]") {
    const TemporaryDirectory directory("AssetManagerLoad");
-   const pk::AssetId id = pk::GenerateAssetId();
+   const pk::AssetId id = pk::GenerateGuid();
    pk::WriteAssetFile(directory.GetPath(), id, MakeMaterial("Steel"));
 
    pk::AssetManager manager({.directory = directory.GetPath()});
@@ -37,7 +37,7 @@ TEST_CASE("Assets load from compiled files in the background", "[asset][manager]
 
 TEST_CASE("Requests for the same asset share one copy, which goes with the last handle", "[asset][manager]") {
    const TemporaryDirectory directory("AssetManagerShare");
-   const pk::AssetId id = pk::GenerateAssetId();
+   const pk::AssetId id = pk::GenerateGuid();
    pk::WriteAssetFile(directory.GetPath(), id, MakeMaterial("Steel"));
 
    pk::AssetManager manager({.directory = directory.GetPath(), .loaderThreadCount = 4});
@@ -69,7 +69,7 @@ TEST_CASE("Requests for the same asset share one copy, which goes with the last 
 
 TEST_CASE("Invalidating an asset makes the next load read it again", "[asset][manager]") {
    const TemporaryDirectory directory("AssetManagerInvalidate");
-   const pk::AssetId id = pk::GenerateAssetId();
+   const pk::AssetId id = pk::GenerateGuid();
    pk::WriteAssetFile(directory.GetPath(), id, MakeMaterial("Steel"));
 
    pk::AssetManager manager({.directory = directory.GetPath()});
@@ -85,12 +85,12 @@ TEST_CASE("Invalidating an asset makes the next load read it again", "[asset][ma
 
 TEST_CASE("Failed loads report why", "[asset][manager]") {
    const TemporaryDirectory directory("AssetManagerFail");
-   const pk::AssetId id = pk::GenerateAssetId();
+   const pk::AssetId id = pk::GenerateGuid();
    pk::WriteAssetFile(directory.GetPath(), id, MakeMaterial("Steel"));
    pk::AssetManager manager({.directory = directory.GetPath()});
 
    SECTION("missing file") {
-      const auto handle = manager.Load<pk::MaterialAsset>(pk::GenerateAssetId());
+      const auto handle = manager.Load<pk::MaterialAsset>(pk::GenerateGuid());
       CHECK_THROWS_AS(handle.Wait(), std::runtime_error);
       CHECK(handle.IsFailed());
       CHECK(handle.Get() == nullptr);
@@ -113,7 +113,7 @@ TEST_CASE("Failed loads report why", "[asset][manager]") {
 
 TEST_CASE("Added assets need no files and stay until invalidated", "[asset][manager]") {
    pk::AssetManager manager({});
-   const pk::AssetId id = pk::GenerateAssetId();
+   const pk::AssetId id = pk::GenerateGuid();
    manager.Add(id, MakeMaterial("Imported"));
 
    const auto handle = manager.Load<pk::MaterialAsset>(id);
@@ -121,5 +121,5 @@ TEST_CASE("Added assets need no files and stay until invalidated", "[asset][mana
    CHECK(handle.Get()->name == "Imported");
 
    // No directory, so anything not added fails.
-   CHECK_THROWS_AS(manager.Load<pk::MaterialAsset>(pk::GenerateAssetId()).Wait(), std::runtime_error);
+   CHECK_THROWS_AS(manager.Load<pk::MaterialAsset>(pk::GenerateGuid()).Wait(), std::runtime_error);
 }

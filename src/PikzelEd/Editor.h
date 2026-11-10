@@ -10,6 +10,7 @@
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
@@ -64,9 +65,23 @@ struct EditorSettings {
 // Each frame it
 //  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
 //     which edit the scene and record their edits in the undo history (see UndoHistory.h);
-//  2. updates the scene's world transforms, to include any edits just made;
+//  2. updates the scene's animation, and its world transforms, to include any edits just made;
 //  3. begins a frame, renders the scene into the viewport's image, then draws the UI, viewport
 //     image and all, into the window.
+//
+// Play mode
+// ---------
+// Play (Ctrl+P) runs the scene as the game would, in place: root motion moves characters, and
+// later physics, scripts and AI will run here too. Stop puts the scene back exactly as it was
+// when Play was pressed. Pause freezes it, to look around or inspect it.
+//
+// The scene is captured whole when play starts (CaptureScene) and restored in place when it
+// stops (RestoreScene), rather than played on a copy: the panels, the renderer and the context
+// all refer to one Scene, and restoring in place keeps the handles of entities that survived,
+// so the selection stays put. Edits made while playing are allowed, to try things out, and go
+// into a history of their own, which is thrown away on Stop; the editing history is set aside
+// meanwhile, and comes back matching the restored scene. Saving is disabled while playing, so
+// a played scene is never saved by mistake.
 //
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
@@ -90,6 +105,12 @@ private:
       None,
       Open,
       SaveAs,
+   };
+
+   enum class PlayState {
+      Editing,
+      Playing,
+      Paused
    };
 
    // A scene with a sun and a sky in it: what File > New gives.
@@ -122,10 +143,22 @@ private:
    void Undo();
    void Redo();
 
+   // Start and stop play mode (see above). Stopping restores the scene captured when play
+   // started; Discard instead forgets it, for when the scene is being replaced anyway.
+   void Play();
+   void Stop();
+   void DiscardPlay();
+   bool IsPlaying() const;
+   // Advances the scene's animation by deltaTime, and when playing (not paused), moves
+   // characters by their root motion.
+   void UpdateScene(float deltaTime);
+
    void UpdateTitle();
    void DrawUi();
    void DockNewPanel(const Panel& panel);
    void DrawMenuBar();
+   // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
+   void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested);
    void RunFileAction();
    void DrawDockSpace();
 
@@ -154,6 +187,12 @@ private:
    EditorContext m_Context;
    // The file the scene was opened from or last saved to. Empty for a scene never saved.
    std::filesystem::path m_ScenePath;
+
+   PlayState m_PlayState = PlayState::Editing;
+   // While playing: the scene as it was when play started, which Stop restores, and the
+   // editing history, set aside while m_History records edits made during play.
+   std::vector<EntitySnapshot> m_EditSnapshot;
+   UndoHistory m_EditHistory;
 
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.

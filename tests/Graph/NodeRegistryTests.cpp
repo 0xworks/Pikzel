@@ -61,7 +61,7 @@ TEST_CASE("Every registry has pin types for FieldTypes and the built-in nodes", 
    const pk::PinTypeDescription* floatType = registry.FindPinType("Float");
    REQUIRE(floatType != nullptr);
    CHECK(floatType->fieldType == pk::FieldType::Float);
-   CHECK(registry.FindPinType("AssetId") != nullptr);
+   CHECK(registry.FindPinType("Guid") != nullptr);
    CHECK(registry.FindPinType("anim.Pose") == nullptr);
 
    const pk::NodeDescription* parameter = registry.FindNode(pk::GraphParameterNodeType);

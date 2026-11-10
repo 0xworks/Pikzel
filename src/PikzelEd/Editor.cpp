@@ -5,6 +5,7 @@
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/EntityEdits.h"
@@ -16,6 +17,8 @@
 #include "PikzelEd/Panels/TimelinePanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/TransformGizmo.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
 #include "TestNodes.h"
 
 // The dock builder, which lays out the default arrangement of panels, is part of ImGui's
@@ -213,14 +216,12 @@ EditorExit Editor::Run() {
       m_ImGui.BeginFrame();
       DrawUi();
 
-      // Clips play in the editor as they will in the game, so that characters can be seen
-      // moving while the scene is put together. A long frame (the window was minimized, or
-      // assets compiled) is not allowed to jump them far ahead.
+      // A long frame (the window was minimized, or assets compiled) is not allowed to jump the
+      // scene far ahead.
       const auto now = std::chrono::steady_clock::now();
       const float deltaTime = std::min(std::chrono::duration<float>(now - m_LastFrameTime).count(), s_MaxAnimationStep);
       m_LastFrameTime = now;
-      m_AnimationSystem.Update(m_Scene, deltaTime);
-      m_Scene.UpdateWorldTransforms();
+      UpdateScene(deltaTime);
 
       auto frame = m_SwapChain.BeginFrame();
       if (!frame) {
@@ -297,6 +298,9 @@ bool Editor::IsStartupScene() const {
 
 
 void Editor::SetScene(Scene scene, std::filesystem::path path) {
+   // A scene being played is replaced along with the rest: there is nothing left to stop.
+   DiscardPlay();
+
    // m_Context refers to m_Scene, which stays the same object: only its contents are
    // replaced. Entity handles from the old scene mean nothing in the new one, so the
    // selection goes.
@@ -363,9 +367,68 @@ void Editor::Redo() {
 }
 
 
+void Editor::Play() {
+   if (IsPlaying()) {
+      return;
+   }
+   m_EditSnapshot = CaptureScene(m_Scene, m_Components);
+   m_EditHistory = std::exchange(m_History, UndoHistory());
+   m_PlayState = PlayState::Playing;
+   m_Context.isPlaying = true;
+   UpdateTitle();
+   PKZL_LOG_INFO("Playing the scene. Changes made while it plays are undone when it stops.");
+}
+
+
+void Editor::Stop() {
+   if (!IsPlaying()) {
+      return;
+   }
+   RestoreScene(m_Scene, m_Components, m_EditSnapshot);
+   // An entity created while playing is gone again. One that survived keeps its handle, and
+   // stays selected.
+   if (!m_Scene.IsValid(m_Context.selection)) {
+      m_Context.selection = {};
+   }
+   DiscardPlay();
+   PKZL_LOG_INFO("Stopped playing");
+}
+
+
+void Editor::DiscardPlay() {
+   if (!IsPlaying()) {
+      return;
+   }
+   m_EditSnapshot.clear();
+   m_History = std::exchange(m_EditHistory, UndoHistory());
+   m_PlayState = PlayState::Editing;
+   m_Context.isPlaying = false;
+   UpdateTitle();
+}
+
+
+bool Editor::IsPlaying() const {
+   return m_PlayState != PlayState::Editing;
+}
+
+
+// Clips play while editing too, as they will in the game, so that characters can be seen
+// moving while the scene is put together. Only playing lets them change the scene, by moving
+// characters with their root motion: while editing, that would change the scene being saved,
+// behind the back of undo. Paused, the clock stops for everything, but the scene is still
+// posed, so that edits made while paused show.
+void Editor::UpdateScene(const float deltaTime) {
+   m_AnimationSystem.Update(m_Scene, m_PlayState == PlayState::Paused ? 0.0f : deltaTime);
+   if (m_PlayState == PlayState::Playing) {
+      m_AnimationSystem.ApplyRootMotion(m_Scene);
+   }
+   m_Scene.UpdateWorldTransforms();
+}
+
+
 void Editor::UpdateTitle() {
    const std::string name = m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.filename());
-   m_Window.SetTitle(std::format("{} - PikzelEd", name));
+   m_Window.SetTitle(std::format("{}{} - PikzelEd", name, IsPlaying() ? " [Playing]" : ""));
 }
 
 
@@ -427,6 +490,9 @@ void Editor::DrawMenuBar() {
    // Delete works wherever the focus is, the viewport included. A text field being typed in
    // owns the Delete key while it is active, so deleting characters never deletes the entity.
    bool isDeleteRequested = ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteGlobal);
+   // As in other engines' editors: Ctrl+P plays and stops, Ctrl+Shift+P pauses and resumes.
+   bool isPlayToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
+   bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
 
    if (ImGui::BeginMenu("File")) {
       if (ImGui::MenuItem("New Scene")) {
@@ -436,10 +502,12 @@ void Editor::DrawMenuBar() {
          m_FileAction = FileAction::Open;
       }
       ImGui::Separator();
-      if (ImGui::MenuItem("Save Scene", "Ctrl+S")) {
+      // A scene being played is not the one being edited, and saving it would keep whatever
+      // playing did to it. Stop first.
+      if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, !IsPlaying())) {
          isSaveRequested = true;
       }
-      if (ImGui::MenuItem("Save Scene As...")) {
+      if (ImGui::MenuItem("Save Scene As...", nullptr, false, !IsPlaying())) {
          m_FileAction = FileAction::SaveAs;
       }
       ImGui::Separator();
@@ -464,7 +532,9 @@ void Editor::DrawMenuBar() {
    }
 
    // Saving a scene that has never been saved asks where to save it.
-   if (isSaveRequested) {
+   if (isSaveRequested && IsPlaying()) {
+      PKZL_LOG_WARN("The scene cannot be saved while it is playing. Stop it first (Ctrl+P).");
+   } else if (isSaveRequested) {
       if (m_ScenePath.empty()) {
          m_FileAction = FileAction::SaveAs;
       } else {
@@ -520,7 +590,64 @@ void Editor::DrawMenuBar() {
       ImGui::EndMenu();
    }
 
+   if (ImGui::BeginMenu("Play")) {
+      if (ImGui::MenuItem(IsPlaying() ? "Stop" : "Play", "Ctrl+P")) {
+         isPlayToggleRequested = true;
+      }
+      if (ImGui::MenuItem(m_PlayState == PlayState::Paused ? "Resume" : "Pause", "Ctrl+Shift+P", false, IsPlaying())) {
+         isPauseToggleRequested = true;
+      }
+      ImGui::EndMenu();
+   }
+
+   DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested);
+
+   // Like undo, these wait for an edit under way to finish, so that it is recorded in the
+   // history it was started in. Starting or stopping play is safe here, before the panels
+   // draw, for the same reason file actions are.
+   if (!IsEditUnderWay()) {
+      if (isPlayToggleRequested) {
+         if (IsPlaying()) {
+            Stop();
+         } else {
+            Play();
+         }
+      } else if (isPauseToggleRequested && IsPlaying()) {
+         m_PlayState = m_PlayState == PlayState::Paused ? PlayState::Playing : PlayState::Paused;
+      }
+   }
+
    ImGui::EndMainMenuBar();
+}
+
+
+// Play and pause buttons in the middle of the menu bar, where they are always to hand, as in
+// other engines' editors. While playing, the play button becomes Stop and takes the accent
+// color, so that it is obvious the scene is not the one being edited.
+void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested) {
+   const ImGuiStyle& style = ImGui::GetStyle();
+   // Fixed widths, so that the buttons do not shift as their labels change.
+   const float buttonWidth = ImGui::CalcTextSize("Resume").x + 2.0f * style.FramePadding.x;
+   const float width = 2.0f * buttonWidth + style.ItemSpacing.x;
+   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), 0.5f * (ImGui::GetWindowWidth() - width)));
+
+   {
+      const ScopedColor color(ImGuiCol_Button, IsPlaying() ? Theme::Accent : Theme::Background3);
+      // The ### IDs keep each button's ID the same as its label changes, and apart from the
+      // Play menu beside it, which would otherwise share the "Play" button's ID and take its
+      // clicks.
+      if (ImGui::Button(IsPlaying() ? "Stop###PlayButton" : "Play###PlayButton", {buttonWidth, 0.0f})) {
+         isPlayToggleRequested = true;
+      }
+   }
+   ImGui::SetItemTooltip("%s", IsPlaying() ? "Stop playing, and put the scene back as it was (Ctrl+P)" : "Play the scene as the game would (Ctrl+P)");
+
+   const ScopedDisabled disabled(!IsPlaying());
+   const ScopedColor color(ImGuiCol_Button, m_PlayState == PlayState::Paused ? Theme::Accent : Theme::Background3);
+   if (ImGui::Button(m_PlayState == PlayState::Paused ? "Resume###PauseButton" : "Pause###PauseButton", {buttonWidth, 0.0f})) {
+      isPauseToggleRequested = true;
+   }
+   ImGui::SetItemTooltip("Freeze the scene while it plays (Ctrl+Shift+P)");
 }
 
 

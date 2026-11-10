@@ -8,7 +8,8 @@ This document describes the scene layer: how entities and components are stored,
 |---|---|---|
 | `Scene` | `Scene/Scene.h` | Owns entities and their components; maintains the transform hierarchy; computes world transforms. |
 | `Entity` | `Scene/Entity.h` | A handle to an entity: a small value, validated by the scene. |
-| `Id`, `Name` | `Scene/Components/Identity.h` | The entity's stable identity (core) and an optional human-readable name. |
+| `Id` | `Core/Id.h` | The entity's stable identity, a core component. In Core so that code below the scene, such as reflection, can refer to entities. |
+| `Name` | `Scene/Components/Identity.h` | An optional human-readable name. |
 | `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
 | `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh asset, by id, drawn at the entity's world transform. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
@@ -160,6 +161,8 @@ The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit sta
 ## Entity snapshots
 
 `CaptureEntity` copies an entity's state: its `Id`, its parent's `Id`, and every component it has whose type is registered (see [ComponentReflection.md](ComponentReflection.md)), each as a whole value. `RestoreEntity` makes the scene match a snapshot again: it recreates the entity with the same `Id` if it no longer exists, moves it back under its parent, and gives it exactly the registered components the snapshot holds, adding, replacing and removing as needed. `CaptureSubtree` captures an entity and its descendants with parents first and siblings in order, the order they can be restored in. The editor's undo history is built on these (see [Editor.md](Editor.md#undo-and-redo)).
+
+`CaptureScene` captures every entity, each root followed by its subtree, and `RestoreScene` makes the whole scene match such a capture: it restores every snapshot, parents first, then destroys every entity the capture does not mention. It works in place rather than rebuilding the scene, so entities that still exist keep their `Entity` handles; the editor's play mode uses it to put the scene back when play stops (see [Editor.md](Editor.md#play-mode)). Restoring before destroying is what makes both passes safe. Once every captured entity is back under its captured parent, none can be below an entity about to be destroyed; and an entity is only ever moved under a parent whose ancestors have all been restored already, which cannot make a cycle.
 
 Snapshots refer to entities by `Id`, because a destroyed and recreated entity may get a different `Entity` handle. They live in the runtime rather than the editor because nothing in them is editor-specific: duplicating entities, copy and paste, and prefabs need the same thing, and the runtime can be tested headlessly.
 

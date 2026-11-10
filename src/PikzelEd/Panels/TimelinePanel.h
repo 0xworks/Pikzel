@@ -22,9 +22,10 @@ class AnimationSystem;
 // dragging through a clip does not move the character or play its footsteps. The clip's events
 // are marked on the timeline, and the panel shows the last one played past.
 //
-// The editor does not apply root motion while a scene is being edited, since moving
-// characters would change the scene being saved (see AnimationSystem::ApplyRootMotion). A
-// clip with root motion plays in place, and the panel says how far it would move.
+// The editor applies root motion only while the scene is played (see Editor), since moving
+// characters while editing would change the scene being saved (see
+// AnimationSystem::ApplyRootMotion). While editing, a clip with root motion plays in place,
+// and the panel says how far it would move.
 class TimelinePanel final : public Panel {
 public:
    // Clips are found through animation, which must outlive the panel.

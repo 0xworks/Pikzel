@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <ranges>
+#include <unordered_set>
 
 namespace Pikzel {
 
@@ -72,6 +73,56 @@ Entity RestoreEntity(Scene& scene, const ComponentRegistry& registry, const Enti
       }
    }
    return entity;
+}
+
+
+std::vector<EntitySnapshot> CaptureScene(const Scene& scene, const ComponentRegistry& registry) {
+   // Gathered first: CaptureSubtree walks the hierarchy, which must not happen inside Each.
+   std::vector<Entity> roots;
+   scene.Each<const Hierarchy>([&roots](const Entity entity, const Hierarchy& hierarchy) {
+      if (hierarchy.Parent.IsNull()) {
+         roots.push_back(entity);
+      }
+   });
+
+   std::vector<EntitySnapshot> snapshots;
+   snapshots.reserve(scene.GetEntityCount());
+   for (const Entity root : roots) {
+      snapshots.append_range(CaptureSubtree(scene, registry, root));
+   }
+   return snapshots;
+}
+
+
+// Two passes, as in UndoHistory: first every snapshot is restored, parents before children,
+// then whatever is left over is destroyed. Restoring first is what makes the destroying safe.
+// Once every captured entity is back under its captured parent, none of them can be below an
+// entity that is about to go, so destroying one (which destroys its descendants) takes only
+// entities that were not captured.
+//
+// Restoring in order never makes the hierarchy a cycle either. When an entity is moved under
+// its captured parent, that parent and all of its ancestors have already been restored, so its
+// chain up to the root is the captured one, which cannot contain the entity being moved.
+void RestoreScene(Scene& scene, const ComponentRegistry& registry, const std::span<const EntitySnapshot> snapshots) {
+   std::unordered_set<Id> capturedIds;
+   capturedIds.reserve(snapshots.size());
+   for (const EntitySnapshot& snapshot : snapshots) {
+      RestoreEntity(scene, registry, snapshot);
+      capturedIds.insert(snapshot.id);
+   }
+
+   std::vector<Entity> extras;
+   scene.Each<const Id>([&](const Entity entity, const Id& id) {
+      if (!capturedIds.contains(id)) {
+         extras.push_back(entity);
+      }
+   });
+   for (const Entity entity : extras) {
+      // An extra entity below another extra one went with it.
+      if (scene.IsValid(entity)) {
+         scene.DestroyEntity(entity);
+      }
+   }
 }
 
 }

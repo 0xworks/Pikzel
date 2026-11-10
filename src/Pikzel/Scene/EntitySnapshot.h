@@ -4,6 +4,7 @@
 #include "Pikzel/Scene/Entity.h"
 
 #include <any>
+#include <span>
 #include <vector>
 
 // Copies of an entity's state that can be put back into a scene later.
@@ -61,5 +62,18 @@ std::vector<EntitySnapshot> CaptureSubtree(const Scene& scene, const ComponentRe
 // as the scene keeps no other record of sibling order. Restoring a whole subtree in the order
 // CaptureSubtree returns therefore recreates it with its children in their original order.
 Entity RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnapshot& snapshot);
+
+// Captures every entity in the scene: each root followed by its subtree, in CaptureSubtree's
+// order, so the result can be restored front to back.
+std::vector<EntitySnapshot> CaptureScene(const Scene& scene, const ComponentRegistry& registry);
+
+// Makes the whole scene match snapshots, which CaptureScene took with the same registry:
+// restores every entity in them, then destroys every entity they do not mention.
+//
+// The scene is changed in place rather than rebuilt, so entities that still exist keep their
+// Entity handles and their place in storage, and only what changed is created or destroyed.
+// That is what lets the editor stop playing a scene without losing its selection, or the
+// order its hierarchy panel lists entities in.
+void RestoreScene(Scene& scene, const ComponentRegistry& registry, std::span<const EntitySnapshot> snapshots);
 
 }

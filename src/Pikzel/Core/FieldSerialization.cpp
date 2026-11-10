@@ -1,5 +1,6 @@
 #include "Pikzel/Core/FieldSerialization.h"
-#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Core/Guid.h"
+#include "Pikzel/Core/Id.h"
 #include "Pikzel/Core/Reflection.h"
 
 #include <rtm/quatf.h>
@@ -8,6 +9,7 @@
 
 #include <array>
 #include <cassert>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -173,12 +175,21 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
          assert(!name.empty() && "An Enum field holds a value that has no name");
          return std::string(name);
       }
-      case FieldType::AssetId:
+      case FieldType::Guid:
          // As 32 hexadecimal digits rather than a JSON number. JSON itself puts no limit on
          // numbers, but many readers (JavaScript among them, and so most web tooling) hold
          // every number as a double, which represents integers exactly only up to 2^53. A null
-         // id, meaning no asset, is written as an empty string.
-         if (const AssetId id = field.Get<AssetId>(object); !id.IsNull()) {
+         // Guid, meaning none, is written as an empty string.
+         if (const Guid guid = field.Get<Guid>(object); !guid.IsNull()) {
+            return std::format("{}", guid);
+         }
+         return "";
+      case FieldType::Id:
+         // As 16 hexadecimal digits, as a scene file writes each entity's own Id, and for the
+         // same reason as Guids. A zero Id, meaning none, is written as an empty string. The Id
+         // is saved as it is: whether whatever it names exists is for whoever follows the
+         // reference to decide, since it may be in a part of the file not loaded yet.
+         if (const Id id = field.Get<Id>(object); id.Value != 0) {
             return std::format("{}", id);
          }
          return "";
@@ -232,17 +243,27 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
          field.SetEnum(object, *enumValue);
          return;
       }
-      case FieldType::AssetId: {
+      case FieldType::Guid: {
          const std::string& text = ReadString(value, what);
          if (text.empty()) {
-            field.Get<AssetId>(object) = {};
+            field.Get<Guid>(object) = {};
             return;
          }
-         const std::optional<AssetId> id = ParseAssetId(text);
-         if (!id) {
-            throw std::runtime_error(std::format("'{}' must be an asset id of 32 hexadecimal digits, not \"{}\"", what, text));
+         const std::optional<Guid> guid = ParseGuid(text);
+         if (!guid) {
+            throw std::runtime_error(std::format("'{}' must be an id of 32 hexadecimal digits, not \"{}\"", what, text));
          }
-         field.Get<AssetId>(object) = *id;
+         field.Get<Guid>(object) = *guid;
+         return;
+      }
+      case FieldType::Id: {
+         const std::string& text = ReadString(value, what);
+         Id id;
+         const char* const end = text.data() + text.size();
+         if (const auto [last, error] = std::from_chars(text.data(), end, id.Value, 16); !text.empty() && (error != std::errc{} || last != end)) {
+            throw std::runtime_error(std::format("'{}' must be an id of hexadecimal digits, or empty for none, not \"{}\"", what, text));
+         }
+         field.Get<Id>(object) = id;
          return;
       }
    }

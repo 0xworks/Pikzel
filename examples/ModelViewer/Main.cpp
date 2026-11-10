@@ -405,7 +405,7 @@ void Run(const Options& options) {
    // The model's parts become assets, held in memory by the asset manager. The model's id
    // would normally come from its .meta file; any new id does here.
    pk::AssetManager assets({});
-   pk::ImportedModel imported = pk::SplitModel(std::move(model), pk::GenerateAssetId(), options.modelPath.stem().string(), settings);
+   pk::ImportedModel imported = pk::SplitModel(std::move(model), pk::GenerateGuid(), options.modelPath.stem().string(), settings);
    for (auto& texture : imported.textures) {
       assets.Add(texture.id, std::move(texture.asset));
    }
@@ -474,7 +474,7 @@ void Run(const Options& options) {
    const pk::Entity environmentEntity = scene.CreateEntity("Environment");
    pk::Environment& environment = scene.Add<pk::Environment>(environmentEntity);
    if (panorama) {
-      environment.Panorama = pk::GenerateAssetId();
+      environment.Panorama = pk::GenerateGuid();
       environment.Intensity = 1.0f;
       assets.Add(environment.Panorama, pk::EnvironmentAsset{.name = options.environmentPath.stem().string(), .panorama = std::move(*panorama)});
       panorama.reset();

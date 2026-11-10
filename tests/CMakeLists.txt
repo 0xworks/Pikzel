@@ -17,12 +17,12 @@ target_sources(
       Asset/AnimationChannelTests.cpp
       Asset/AssetDatabaseTests.cpp
       Asset/AssetFileTests.cpp
-      Asset/AssetIdTests.cpp
       Asset/AssetManagerTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Asset/ModelSplitterTests.cpp
       Asset/ProjectSettingsTests.cpp
+      Core/GuidTests.cpp
       Graph/GraphAlgorithmsTests.cpp
       Graph/GraphSerializerTests.cpp
       Graph/GraphTests.cpp

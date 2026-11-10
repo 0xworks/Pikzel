@@ -45,7 +45,7 @@ private:
 // struct the field belongs to), and edits the field in place. Fields that are not editable are
 // drawn disabled, or as plain text where there is no widget to disable.
 //
-// rotations edits Quaternion fields. assets names the assets that AssetId fields refer to; with
+// rotations edits Quaternion fields. assets names the assets that Guid fields with FieldHint::Asset refer to; with
 // none, they are shown by id.
 EditResult DrawField(const FieldDescription& field, void* object, RotationEditor& rotations, const AssetDatabase* assets = nullptr);
 

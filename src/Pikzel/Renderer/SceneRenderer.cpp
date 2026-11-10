@@ -524,6 +524,15 @@ std::pair<Entity, const Animator*> FindAnimator(const Scene& scene, const Entity
 }
 
 
+// The world transform of the space an Animator's pose is in: that of the entity its skeleton
+// hangs from (see Animator::SkeletonEntity). An Animator whose skeleton entity is missing or
+// misplaced, which the animation system reports, is posed relative to its own entity.
+const rtm::matrix3x4f& GetPoseWorld(const Scene& scene, const Entity animatorEntity, const Animator& animator) {
+   const Entity skeletonEntity = FindSkeletonEntity(scene, animatorEntity, animator);
+   return scene.Get<WorldTransform>(skeletonEntity.IsNull() ? animatorEntity : skeletonEntity).Matrix;
+}
+
+
 // Whether pose has every joint skin refers to. A skin's skeleton is the skeleton its pose
 // was made for, so it always should; this guards against assets that disagree.
 bool CanPose(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
@@ -1188,12 +1197,12 @@ std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) cons
          if (animator == nullptr || !CanPose(*mesh.skin, animator->ModelPose)) {
             return;
          }
-         const rtm::matrix3x4f& animatorWorld = scene.Get<WorldTransform>(animatorEntity).Matrix;
-         if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(animatorWorld))))) {
+         const rtm::matrix3x4f& poseWorld = GetPoseWorld(scene, animatorEntity, *animator);
+         if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(poseWorld))))) {
             return;
          }
          if (const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(*mesh.skin, animator->ModelPose)) {
-            GrowBounds(bounds, TransformBounds(*skinnedBounds, animatorWorld));
+            GrowBounds(bounds, TransformBounds(*skinnedBounds, poseWorld));
          }
          return;
       }
@@ -1214,7 +1223,7 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, con
    skinnedDraws.clear();
 
    // Each instance's joint matrices (inverse bind x the joint's transform in the pose, which
-   // together take the mesh's space to the Animator entity's) go one after another into one
+   // together take the mesh's space to the skeleton's model space) go one after another into one
    // buffer, and its skinned vertices likewise into another, so that every instance is
    // skinned with one set of bindings.
    struct SkinningDispatch {
@@ -1256,7 +1265,7 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, con
       }
       skinnedDraws[entity.GetHandle()] = {
          .firstVertex = skinnedVertexCount,
-         .world = scene.Get<WorldTransform>(animatorEntity).Matrix,
+         .world = GetPoseWorld(scene, animatorEntity, *animator),
          .bounds = *skinnedBounds,
       };
       dispatches.push_back({.mesh = mesh, .constants = {.vertexCount = skin.vertexCount, .firstJoint = firstJoint, .firstSkinnedVertex = skinnedVertexCount}});
@@ -1322,7 +1331,7 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
       }
 
       // A skinned mesh is drawn from the frame's skinned vertices, which are in its
-      // Animator entity's space, if it was skinned this frame. Its own transform plays no
+      // skeleton's model space, if it was skinned this frame. Its own transform plays no
       // part: its joints place every vertex.
       const SkinnedDraw* skinned = nullptr;
       if (mesh->skin) {
@@ -1655,10 +1664,11 @@ void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& vie
       LineVertex& end = vertices.emplace_back(LineVertex{.color = color});
       rtm::vector_store3(to, end.position.data());
    };
-   scene.Each<const Animator, const WorldTransform>([&](Entity, const Animator& animator, const WorldTransform& world) {
+   scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
       if (animator.ModelPose.empty()) {
          return;
       }
+      const rtm::matrix3x4f& poseWorld = GetPoseWorld(scene, entity, animator);
       const auto [slot, isNew] = m_Skeletons.try_emplace(animator.PoseSkeleton);
       if (isNew) {
          slot->second = m_Assets.Load<SkeletonAsset>(animator.PoseSkeleton);
@@ -1674,9 +1684,9 @@ void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& vie
       const std::span<const rtm::vqvf> pose = animator.ModelPose;
       const std::array axes = {rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, 1.0f)};
       for (std::size_t joint = 0; joint < pose.size(); ++joint) {
-         const rtm::vector4f position = rtm::matrix_mul_point3(pose[joint].translation, world.Matrix);
+         const rtm::vector4f position = rtm::matrix_mul_point3(pose[joint].translation, poseWorld);
          if (parents[joint] != NoParent) {
-            addLine(rtm::matrix_mul_point3(pose[parents[joint]].translation, world.Matrix), position, s_BoneColor);
+            addLine(rtm::matrix_mul_point3(pose[parents[joint]].translation, poseWorld), position, s_BoneColor);
          }
          // The axes are measured in the skeleton's model space, as the joint lengths are, so
          // that a joint's own scale does not shrink them out of sight.
@@ -1684,7 +1694,7 @@ void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& vie
          for (std::size_t axis = 0; axis < axes.size(); ++axis) {
             const rtm::vector4f direction = rtm::quat_mul_vector3(axes[axis], pose[joint].rotation);
             const rtm::vector4f end = rtm::vector_add(rtm::vector_mul(direction, axisLength), pose[joint].translation);
-            addLine(position, rtm::matrix_mul_point3(end, world.Matrix), s_AxisColors[axis]);
+            addLine(position, rtm::matrix_mul_point3(end, poseWorld), s_AxisColors[axis]);
          }
       }
    });

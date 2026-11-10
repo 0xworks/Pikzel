@@ -41,8 +41,10 @@ std::string_view GetFieldTypeName(const FieldType type) {
          return "Quaternion";
       case FieldType::Enum:
          return "Enum";
-      case FieldType::AssetId:
-         return "AssetId";
+      case FieldType::Guid:
+         return "Guid";
+      case FieldType::Id:
+         return "Id";
    }
    return {};
 }

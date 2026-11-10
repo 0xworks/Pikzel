@@ -68,7 +68,7 @@ TEST_CASE("Splitting a model gives stand-alone assets that refer to each other b
    CHECK(imported.meshes[0].key == "Mesh/Body");
    CHECK(imported.meshes[1].key == "Mesh/#1");
    for (const auto& mesh : imported.meshes) {
-      CHECK(mesh.id == pk::DeriveAssetId(s_SourceId, mesh.key));
+      CHECK(mesh.id == pk::DeriveGuid(s_SourceId, mesh.key));
    }
 
    // References by index become references by id.
@@ -147,7 +147,7 @@ TEST_CASE("A skin's joints become a skeleton asset, parents first, which its mes
    REQUIRE(imported.skeletons.size() == 1);
    const auto& skeletonAsset = imported.skeletons[0];
    CHECK(skeletonAsset.key == "Skeleton/Hip");
-   CHECK(skeletonAsset.id == pk::DeriveAssetId(s_SourceId, "Skeleton/Hip"));
+   CHECK(skeletonAsset.id == pk::DeriveGuid(s_SourceId, "Skeleton/Hip"));
    const pk::Skeleton& skeleton = skeletonAsset.asset.skeleton;
    REQUIRE(skeleton.GetJointCount() == 2);
    CHECK(skeleton.GetJointNames()[0] == "Hip");

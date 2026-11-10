@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Core/Guid.h"
 
 #include <charconv>
 #include <random>
@@ -41,7 +41,7 @@ uint64_t Fnv1a(uint64_t hash, uint64_t value) {
 }
 
 
-AssetId GenerateAssetId() {
+Guid GenerateGuid() {
    // One generator per thread, so no locking is needed. Each is seeded from the operating
    // system's entropy source (std::random_device), with enough seed material for the
    // generator's whole state, so different threads, processes and machines produce
@@ -52,7 +52,7 @@ AssetId GenerateAssetId() {
       return std::mt19937_64(seed);
    }();
 
-   AssetId id;
+   Guid id;
    do {
       id = {.High = generator(), .Low = generator()};
    } while (id.IsNull());
@@ -60,18 +60,18 @@ AssetId GenerateAssetId() {
 }
 
 
-AssetId DeriveAssetId(const AssetId parent, const std::string_view key) {
+Guid DeriveGuid(const Guid parent, const std::string_view key) {
    // Two independent 64-bit FNV-1a hashes of the parent and key, started from different
    // offset bases, each then mixed so that similar keys ("Mesh/#1", "Mesh/#2") give
-   // unrelated ids. FNV-1a is simple and has no dependencies; it is not a cryptographic
-   // hash, which ids do not need: nobody gains anything by forging one.
+   // unrelated Guids. FNV-1a is simple and has no dependencies; it is not a cryptographic
+   // hash, which Guids do not need: nobody gains anything by forging one.
    const auto hash = [&](const uint64_t offsetBasis) {
       uint64_t h = Fnv1a(offsetBasis, parent.High);
       h = Fnv1a(h, parent.Low);
       h = Fnv1a(h, key);
       return Mix(h);
    };
-   AssetId id{.High = hash(0xcbf29ce484222325ull), .Low = hash(0x84222325cbf29ce4ull)};
+   Guid id{.High = hash(0xcbf29ce484222325ull), .Low = hash(0x84222325cbf29ce4ull)};
    if (id.IsNull()) {
       id.Low = 1;
    }
@@ -79,7 +79,7 @@ AssetId DeriveAssetId(const AssetId parent, const std::string_view key) {
 }
 
 
-std::optional<AssetId> ParseAssetId(const std::string_view text) {
+std::optional<Guid> ParseGuid(const std::string_view text) {
    if (text.size() != 32) {
       return std::nullopt;
    }
@@ -97,7 +97,7 @@ std::optional<AssetId> ParseAssetId(const std::string_view text) {
    if (!high || !low) {
       return std::nullopt;
    }
-   const AssetId id{.High = *high, .Low = *low};
+   const Guid id{.High = *high, .Low = *low};
    if (id.IsNull()) {
       return std::nullopt;
    }

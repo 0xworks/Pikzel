@@ -76,18 +76,30 @@ Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity pare
       const std::optional<uint32_t> skeleton = skeletonOfNode[pending.index];
       Entity parentEntity = pending.parentEntity;
 
-      // A skeleton's root joint hangs from parentEntity, which takes the skeleton's Animator:
-      // its space is the skeleton's model space. An entity can hold one Animator, so a second
-      // skeleton hanging from the same entity gets an entity of its own, in the same place.
+      // A skeleton's root joint hangs from parentEntity, whose space is the skeleton's model
+      // space. The skeleton plays its first clip, if it has any, so that an animated model moves
+      // as soon as it is placed.
+      //
+      // The first skeleton's Animator goes on the model's root entity, which is the character
+      // as a whole: root motion moves it, and tools and scripts find the Animator there. Its
+      // SkeletonEntity names parentEntity, unless that is the model's root itself. An entity
+      // can hold one Animator, so any other skeleton's goes on the entity it hangs from, and
+      // one hanging from an entity that already has an Animator gets an entity of its own, in
+      // the same place.
       if (skeleton && pending.index == model.skeletons[*skeleton].jointNodes.front()) {
-         if (scene.Has<Animator>(parentEntity)) {
-            parentEntity = scene.CreateEntity(std::format("{} Skeleton", node.name), parentEntity);
-         }
-         // The skeleton plays its first clip, if it has any, so that an animated model moves as
-         // soon as it is placed.
          const ModelSkeleton& modelSkeleton = model.skeletons[*skeleton];
-         scene.Add<Animator>(parentEntity, Animator{.Skeleton = modelSkeleton.skeleton, .Clip = modelSkeleton.clips.empty() ? AssetId{} : modelSkeleton.clips.front()});
-         animatorEntities[*skeleton] = parentEntity;
+         Animator animator{.Skeleton = modelSkeleton.skeleton, .Clip = modelSkeleton.clips.empty() ? AssetId{} : modelSkeleton.clips.front()};
+         Entity animatorEntity = modelRoot;
+         if (scene.Has<Animator>(modelRoot)) {
+            if (scene.Has<Animator>(parentEntity)) {
+               parentEntity = scene.CreateEntity(std::format("{} Skeleton", node.name), parentEntity);
+            }
+            animatorEntity = parentEntity;
+         } else if (parentEntity != modelRoot) {
+            animator.SkeletonEntity = scene.Get<const Id>(parentEntity);
+         }
+         scene.Add<Animator>(animatorEntity, std::move(animator));
+         animatorEntities[*skeleton] = animatorEntity;
       }
 
       // The node in parentEntity's space.
@@ -139,8 +151,9 @@ Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity pare
    }
 
    // A skinned mesh is posed by the nearest Animator at or above it (see SceneRenderer), so it
-   // must be below its skeleton's. glTF often places a skinned mesh beside its skeleton rather
-   // than under it; such meshes are moved. Where the mesh's entity is makes no difference to
+   // must be below its skeleton's. Below the model's root, it always is; glTF often places a
+   // skinned mesh beside its skeleton rather than under it, so a mesh of any other skeleton
+   // may not be, and is moved. Where the mesh's entity is makes no difference to
    // where it is drawn: glTF ignores a skinned mesh's own transform, and so does the engine,
    // since its joints place every vertex.
    for (const auto& [entity, skeleton] : skinnedEntities) {
