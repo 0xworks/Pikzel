@@ -234,19 +234,150 @@ ctest --preset windows-x64-debug
 
 <em>Early development / Initial architecture</em>
 
-The project is currently at the foundation and architecture stage.
+The foundations (core, rendering, scene, editor, assets, node graphs) are in place, and work has started on animation. Ticked items are done; the rest are planned, roughly in order within each area.
 
-Planned development milestones:
-- [x] Core infrastructure and platform layer
-- [x] Rendering foundation
-- [x] Scene management and ECS integration
-- [x] Editor foundation
-- [x] Asset pipeline (core: ids, compiling, loading; texture compression and mesh optimisation to come)
-- [ ] Physics integration
-- [ ] Animation and IK
-- [ ] Animation graph editor
-- [ ] C# scripting
-- [ ] AI, audio and advanced rendering features
+### Core and Platform
+
+- [x] Logging (spdlog with `std::format`)
+- [x] Filesystem helpers, binary streams, GUIDs and typed ids
+- [x] Component reflection and field serialization
+- [x] Windowing and input (GLFW)
+- [x] Unit test framework (Catch2)
+- [ ] Job system
+- [ ] Profiling (Tracy)
+- [ ] Memory allocation strategy (`std::pmr` where it helps)
+
+### Rendering
+
+- [x] NRI device, swap chain, command lists, pipelines and descriptors
+- [x] Vulkan backend, with optional D3D12 selectable at run time
+- [x] Slang shader compilation (SPIR-V and DXIL)
+- [x] Buffers, textures, samplers, depth, mipmaps and cube maps
+- [x] Physically based shading with glTF materials and normal mapping
+- [x] HDR environments and image-based lighting
+- [x] Directional shadows (stabilised cascades) and local light shadows
+- [x] Scene renderer driven by the ECS
+- [x] GPU skinning (compute)
+- [ ] Shader reflection to generate or verify pipeline layouts
+- [ ] Memory sub-allocation and asynchronous uploads
+- [ ] HDR render target and post-processing (tone mapping pass, bloom, ...)
+- [ ] Clustered lighting for many lights
+- [ ] Instancing and GPU-driven rendering
+- [ ] Ray tracing, denoising and upscaling
+
+### Scene and ECS
+
+- [x] Scene and entity wrappers over EnTT
+- [x] Transform hierarchy
+- [x] Versioned scene serialization
+- [x] Model instantiation into entities
+- [x] Play mode on a copy of the scene
+- [ ] Prefabs
+- [ ] Scenes as assets
+
+### Asset Pipeline
+
+- [x] Project layout with `.meta` files, asset ids and import settings
+- [x] Compiled binary assets, with staleness checks
+- [x] glTF import (meshes, materials, lights, skins, animations)
+- [x] FBX import
+- [x] Asynchronous loading with typed handles and caching
+- [x] Command-line asset compiler
+- [ ] Texture compression (KTX-Software)
+- [ ] Mesh optimisation (meshoptimizer)
+- [ ] Standalone texture sources
+- [ ] Parallel and background compiling
+- [ ] Unloading unused assets
+- [ ] Packaging for shipping
+
+### Editor
+
+- [x] Dockable layout: viewport, hierarchy, properties, asset browser, console
+- [x] Editor camera (orbit and fly)
+- [x] Transform gizmos, GPU picking and selection outlines
+- [x] Undo and redo
+- [x] Hierarchy editing
+- [x] Project launcher and project settings
+- [x] Import settings editing and reimport
+- [x] Animation timeline
+- [ ] Unsaved-change tracking
+- [ ] Viewport icons for lights and other mesh-less entities
+- [ ] Asset thumbnails, moving and renaming assets
+- [ ] Multiple viewports
+- [ ] Physics, animation and AI debug views
+- [ ] Profiler view
+
+### Node Graph Framework
+
+- [x] Graph data model, node registry and validation
+- [x] Serialization with versioned migrations
+- [x] Compiling graphs to a runtime form (math graph example)
+- [x] Graph editor (imgui-node-editor), with undo
+- [ ] Animation graph nodes and compiler
+- [ ] Further graph kinds (behaviour trees, materials, visual scripting)
+
+### Animation
+
+- [x] Skeletons and skinned meshes
+- [x] Animation clips and playback
+- [x] Root motion extraction
+- [x] Animation events
+- [ ] Blending and additive animation
+- [ ] Layers and masks
+- [ ] Blend spaces
+- [ ] State machines
+- [ ] Animation graphs
+- [ ] Sockets (objects following joints)
+- [ ] Animating non-joint nodes
+- [ ] Morph targets
+- [ ] Retargeting
+- [ ] Animation compression
+- [ ] Multithreaded evaluation
+- [ ] Motion matching
+
+### Inverse Kinematics
+
+- [ ] Two-bone IK with pole vectors
+- [ ] Look-at constraints
+- [ ] FABRIK and CCD
+- [ ] Jacobian / damped least squares solver
+- [ ] Joint limits
+- [ ] Multiple weighted constraints
+- [ ] Foot placement and other procedural animation
+- [ ] IK in the animation graph
+
+### Physics
+
+- [ ] Physics engine evaluation (Box3D, Jolt)
+- [ ] Rigid bodies and colliders
+- [ ] Collision queries (raycasts, overlaps, sweeps)
+- [ ] Constraints and joints
+- [ ] Character controller, driven by root motion
+- [ ] Ragdolls and physics-driven animation
+
+### Scripting
+
+- [ ] CoreCLR hosting
+- [ ] Native/managed interop layer
+- [ ] Entity and component API
+- [ ] Script lifecycle and events (including animation events)
+- [ ] Exception propagation
+- [ ] Hot reload
+
+### AI
+
+- [ ] Finite state machines
+- [ ] Behaviour trees
+- [ ] Utility AI
+- [ ] Navigation meshes and pathfinding
+- [ ] Perception
+- [ ] Goal-oriented action planning
+
+### Audio
+
+- [ ] Audio playback (miniaudio)
+- [ ] Audio assets
+- [ ] Spatial audio
 
 
 ## License
