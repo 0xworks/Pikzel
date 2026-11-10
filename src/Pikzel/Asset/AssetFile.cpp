@@ -25,7 +25,8 @@ namespace {
 //  2: skeletons; skins on meshes; skeletons on models.
 //  3: clips; clips on models' skeletons.
 //  4: clips' root tracks and events.
-constexpr uint32_t s_AssetFileVersion = 4;
+//  5: textures' format (block-compressed textures).
+constexpr uint32_t s_AssetFileVersion = 5;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -232,16 +233,6 @@ void CheckIndex(const uint32_t index, const std::size_t count, const std::string
 }
 
 
-// The total size, in bytes, of an RGBA8 image's mip chain.
-std::size_t GetMipChainSize(const uint32_t width, const uint32_t height, const uint32_t mipCount) {
-   std::size_t size = 0;
-   for (uint32_t mip = 0; mip < mipCount; ++mip) {
-      size += std::size_t{std::max(width >> mip, 1u)} * std::max(height >> mip, 1u) * 4;
-   }
-   return size;
-}
-
-
 // --- Each asset type's data ---
 
 void WriteData(BinaryWriter& writer, const TextureAsset& texture) {
@@ -250,6 +241,7 @@ void WriteData(BinaryWriter& writer, const TextureAsset& texture) {
    writer.Write(texture.height);
    writer.Write(texture.mipCount);
    writer.Write(texture.colorSpace);
+   writer.Write(texture.format);
    writer.WriteVector(texture.texels);
 }
 
@@ -260,11 +252,12 @@ void ReadData(BinaryReader& reader, TextureAsset& texture) {
    texture.height = reader.Read<uint32_t>();
    texture.mipCount = reader.Read<uint32_t>();
    texture.colorSpace = ReadEnum(reader, ColorSpace::Srgb, "A texture's color space");
+   texture.format = ReadEnum(reader, ImageFormat::BC7, "A texture's format");
    if (texture.width == 0 || texture.height == 0 || texture.mipCount == 0 || texture.mipCount > static_cast<uint32_t>(std::bit_width(std::max(texture.width, texture.height)))) {
       throw std::runtime_error(std::format("Corrupt data: a {}x{} texture with {} mip levels", texture.width, texture.height, texture.mipCount));
    }
    texture.texels = reader.ReadVector<std::byte>();
-   if (texture.texels.size() != GetMipChainSize(texture.width, texture.height, texture.mipCount)) {
+   if (texture.texels.size() != GetImageSize(texture.format, texture.width, texture.height, texture.mipCount)) {
       throw std::runtime_error(std::format("Corrupt data: {} bytes of texels for a {}x{} texture with {} mip levels", texture.texels.size(), texture.width, texture.height, texture.mipCount));
    }
 }

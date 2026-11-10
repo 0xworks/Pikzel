@@ -11,18 +11,18 @@ This document describes how source models get into the engine: the glTF and FBX 
 | `GenerateTangents` | `Asset/Tangents.h` | MikkTSpace tangents for an indexed triangle list, shared by both importers. |
 | `ModelData`, `MeshData`, `SubmeshData`, `MeshVertex`, `MaterialData`, `NodeData` | `Asset/ModelData.h` | The engine's in-memory model: geometry, materials, images and node hierarchy. |
 | `ComputeWorldTransforms` | `Asset/ModelData.h` | Each node's transform into model space, from the hierarchy. |
-| `ImageData`, `ColorSpace` | `Asset/Image.h` | A decoded RGBA8 image with its mip chain. |
-| `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG/TGA decoding, and mip generation in the image's color space. |
+| `ImageData`, `ColorSpace`, `ImageFormat` | `Asset/Image.h` | A decoded image (RGBA8, or block-compressed from a DDS file) with its mip chain. |
+| `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG/TGA decoding, DDS reading, and mip generation in the image's color space. |
 
 ## Three representations, kept apart
 
 A model passes through three forms:
 
 1. **The source file** (glTF or FBX). Whatever the authoring tool wrote: JSON or binary, external or embedded buffers, many possible component types, PNG or JPEG images, node transforms as matrices or as components.
-2. **`ModelData`.** The engine's own description of a model, defined by the engine rather than by any file format. Every mesh is an indexed triangle list with one fixed vertex layout, every image is RGBA8 with a full mip chain, and every node transform is rotation, translation and scale.
+2. **`ModelData`.** The engine's own description of a model, defined by the engine rather than by any file format. Every mesh is an indexed triangle list with one fixed vertex layout, every image is RGBA8 with a full mip chain (or, from a DDS file, the format and mip levels the file holds), and every node transform is rotation, translation and scale.
 3. **Compiled assets.** `ModelData` split into a model, meshes, materials and textures, each saved in a binary file that loads without parsing (see [AssetSystem.md](AssetSystem.md)). The renderer creates GPU resources from these.
 
-The importers turn (1) into (2) and need no GPU, so they run in tests and in the command-line asset compiler. The renderer never sees glTF or FBX, and fastgltf, ufbx and stb_image are linked to the engine `PRIVATE`, so no engine header exposes them.
+The importers turn (1) into (2) and need no GPU, so they run in tests and in the command-line asset compiler. The renderer never sees glTF or FBX, and fastgltf, ufbx, stb_image and dds-ktx are linked to the engine `PRIVATE`, so no engine header exposes them.
 
 The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, and later texture compression and mesh optimisation), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF or FBX file without a project, still imports directly when it starts.
 
@@ -127,7 +127,13 @@ The [ufbx repository's test files](https://github.com/ufbx/ufbx/tree/master/data
 
 ### Decoding
 
-glTF images are PNG or JPEG files, which fastgltf hands over undecoded; FBX files add TGA, common in game art. [stb_image](https://github.com/nothings/stb) decodes all three, always to 8-bit RGBA: one format keeps the importer and renderer simple, at the cost of memory for images with fewer channels and of precision for 16-bit PNGs. GPU block-compressed formats (BC7 and friends, stored in KTX2 files) are where texture storage is heading, and will replace this choice when the asset compiler exists. stb_image is not a hardened decoder and should only be given trusted files, which assets in an engine's own projects are.
+glTF images are PNG or JPEG files, which fastgltf hands over undecoded; FBX files add TGA, common in game art. [stb_image](https://github.com/nothings/stb) decodes all three, always to 8-bit RGBA: one format keeps the importer and renderer simple, at the cost of memory for images with fewer channels and of precision for 16-bit PNGs. stb_image is not a hardened decoder and should only be given trusted files, which assets in an engine's own projects are.
+
+FBX files exported from game pipelines often use **DDS** files instead: the DirectX texture container, holding GPU block-compressed data with its mip levels already built. Amazon Lumberyard's Bistro is one: its 622 textures are BC1 and BC3 color and BC5 normal maps, 1.4 GB on disk. Expanded to RGBA8 they would take about 7.5 GB, so `DecodeImage` does not decompress DDS files. [dds-ktx](https://github.com/septag/dds-ktx) parses the header (decades of writers describe the same formats in different ways, which is the hard part) and finds each mip level, and the blocks are copied into `ImageData` as they are, with `ImageData::format` saying which format they are in (`ImageFormat`: RGBA8, BC1, BC3, BC4, BC5 or BC7). The GPU decodes blocks as it samples, so the textures stay compressed in GPU memory as well. Uncompressed 8-bit RGBA and BGRA DDS files become RGBA8. Each level is checked against the file's actual size, since a header's claims cannot be trusted.
+
+Blocks are 4x4 texels, and D3D12 requires the full-size level of a block-compressed texture to be a whole number of blocks. Images smaller than that with no further levels (Bistro has 1x1 placeholder normal maps) are a single block either way, and are treated as 4x4. Larger images that are not whole blocks are rejected.
+
+Block-compressed images cannot be changed on the CPU without decompressing them, so they are used with the mip levels their file has (a warning reports a large image with none), and the FBX importer cannot pack separate DDS roughness and metalness images into one. Producing block-compressed textures from PNG or JPEG sources is the job of an encoder, which the asset compiler can gain later through KTX-Software.
 
 Images are independent of each other, and decoding plus mip generation dominates import time, so images are processed in parallel with `std::for_each(std::execution::par, ...)`. Image sizes vary a lot within a model, which dynamic scheduling handles well. An exception escaping a parallel algorithm terminates the program, so each image catches its own errors, and the first is rethrown once all are done.
 
@@ -142,7 +148,7 @@ An image used both ways is very unusual (it would be a mistake in the asset); it
 
 ### Mip generation
 
-Each texture gets a full mip chain down to 1x1, built on the CPU at import time. Without mips, a texture drawn smaller than its full size is sampled sparsely and shimmers as the camera moves; mips also make sampling more cache friendly. The chain adds a third to the memory.
+Each RGBA8 texture without mip levels of its own gets a full mip chain down to 1x1, built on the CPU at import time. Without mips, a texture drawn smaller than its full size is sampled sparsely and shimmers as the camera moves; mips also make sampling more cache friendly. The chain adds a third to the memory.
 
 Each level is a **box filter** of the level above. Three details matter for correct results:
 
@@ -159,7 +165,7 @@ A known limitation remains for alpha-tested (`MASK`) materials: averaging alpha 
 `examples/ModelViewer` imports a model given on the command line and draws it with a camera that orbits it (left drag), pans (right or middle drag) and zooms (mouse wheel). It needs no project: it splits the imported model into assets with `SplitModel` and adds them to an `AssetManager` in memory (`AssetManager::Add`), instantiates the model into a `Scene`, and has the scene renderer load what the scene uses (see [SceneRenderer.md](SceneRenderer.md#assets-on-demand)). This is what the renderer does with the model's assets:
 
 - Each mesh gets one vertex buffer and one 32-bit index buffer, holding all of its submeshes.
-- Each image becomes a texture with its mip chain, in the format its color space calls for. Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
+- Each image becomes a texture with its mip chain, in the format its `ImageFormat` and color space call for (`RGBA8Srgb` or `BC1Srgb` for an sRGB image, the `Unorm` variants for linear ones; BC4 and BC5 have only `Unorm`, as they hold data). Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
 - Each material becomes a small device-local constant buffer (its factors and alpha cutoff) and a descriptor set with its base color, metallic-roughness, occlusion and emissive textures, created once. A default material stands in for submeshes that have none.
 - The node hierarchy becomes entities (see [Scene](Scene.md#instantiating-models)), and each frame the renderer gathers a list of draws from them, each with its world matrix and normal matrix.
 
@@ -190,6 +196,6 @@ The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Ass
 
 `tests/Asset/` covers what can be checked without a GPU:
 
-- `ImageTests.cpp`: mip counts and dimensions, linear-space averaging of sRGB images, fractional weighting for odd sizes, alpha-weighted color, and rejection of undecodable data.
+- `ImageTests.cpp`: mip counts and dimensions, linear-space averaging of sRGB images, fractional weighting for odd sizes, alpha-weighted color, and rejection of undecodable data; DDS files built in memory: BC levels kept as stored, a missing mip count, single-block images padded to 4x4, BGRA swizzled to RGBA8, and rejection of partial blocks and truncated files.
 - `GltfImporterTests.cpp`: listing a `.gltf`'s external files (`ListGltfDependencies`); a small glTF file written by the test (with a separate `.bin` buffer) checks indexed and strip primitives, generated flat normals, materials, the node hierarchy and world transforms, and that quaternion and matrix rotations both turn the way glTF specifies; plus files that must fail (missing file, required unknown extension, out-of-range index).
 - `FbxImporterTests.cpp`: a small ASCII FBX file written by the test, Z up and in centimetres as 3ds Max writes them, checks the conversion to Y up and metres, triangulation and flipped texture coordinates, a Phong material whose texture (a TGA, given by a path from another machine) is found next to the file or left out when missing, a two-bone skin (inverse bind matrices that put the mesh back where its node is, and weights sorted and normalised), and a baked animation; plus files that must fail.

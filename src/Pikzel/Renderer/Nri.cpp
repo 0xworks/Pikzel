@@ -75,6 +75,22 @@ nri::Format ToNri(const Format format) {
          return nri::Format::R32_UINT;
       case Format::D32Float:
          return nri::Format::D32_SFLOAT;
+      case Format::BC1Unorm:
+         return nri::Format::BC1_RGBA_UNORM;
+      case Format::BC1Srgb:
+         return nri::Format::BC1_RGBA_SRGB;
+      case Format::BC3Unorm:
+         return nri::Format::BC3_RGBA_UNORM;
+      case Format::BC3Srgb:
+         return nri::Format::BC3_RGBA_SRGB;
+      case Format::BC4Unorm:
+         return nri::Format::BC4_R_UNORM;
+      case Format::BC5Unorm:
+         return nri::Format::BC5_RG_UNORM;
+      case Format::BC7Unorm:
+         return nri::Format::BC7_RGBA_UNORM;
+      case Format::BC7Srgb:
+         return nri::Format::BC7_RGBA_SRGB;
       case Format::Unknown:
       default:
          return nri::Format::UNKNOWN;
@@ -108,6 +124,22 @@ Format FromNri(const nri::Format format) {
          return Format::R32Uint;
       case nri::Format::D32_SFLOAT:
          return Format::D32Float;
+      case nri::Format::BC1_RGBA_UNORM:
+         return Format::BC1Unorm;
+      case nri::Format::BC1_RGBA_SRGB:
+         return Format::BC1Srgb;
+      case nri::Format::BC3_RGBA_UNORM:
+         return Format::BC3Unorm;
+      case nri::Format::BC3_RGBA_SRGB:
+         return Format::BC3Srgb;
+      case nri::Format::BC4_R_UNORM:
+         return Format::BC4Unorm;
+      case nri::Format::BC5_RG_UNORM:
+         return Format::BC5Unorm;
+      case nri::Format::BC7_RGBA_UNORM:
+         return Format::BC7Unorm;
+      case nri::Format::BC7_RGBA_SRGB:
+         return Format::BC7Srgb;
       default:
          return Format::Unknown;
    }

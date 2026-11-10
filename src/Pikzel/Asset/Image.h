@@ -22,28 +22,67 @@ enum class ColorSpace : uint8_t {
    Srgb,
 };
 
+// How an image's texels are stored.
+//
+// RGBA8 is four 8-bit channels per texel. PNG, JPEG and TGA images are always expanded to
+// it, whatever the file contained: one format keeps the importers simple, at the cost of
+// memory for single-channel images and of precision for 16-bit ones.
+//
+// The BC (block compression) formats store the image in 4x4 texel blocks of fixed size,
+// which GPUs decode in hardware as they sample, so the texture stays compressed in GPU
+// memory as well as on disk:
+//  - BC1: RGB with optional 1-bit alpha, 8 bytes per block (4 bits per texel, 1/8 of RGBA8).
+//  - BC3: RGBA, 16 bytes per block: BC1-style color plus a separately compressed alpha.
+//  - BC4: one channel (red), 8 bytes per block. Suits greyscale data such as roughness.
+//  - BC5: two channels (red and green), 16 bytes per block: two BC4 blocks. Suits normal
+//    maps, which store only x and y; shaders rebuild z (see Model.slang).
+//  - BC7: RGBA, 16 bytes per block, with a much better (and much slower to encode) encoder
+//    than BC1 or BC3.
+// Block-compressed images come ready-made from DDS files: encoding them is the job of an
+// offline tool, which the asset compiler may later gain (through KTX-Software).
+//
+// Whether the colors are sRGB is not part of the format but of colorSpace, as for RGBA8.
+enum class ImageFormat : uint8_t {
+   RGBA8,
+   BC1,
+   BC3,
+   BC4,
+   BC5,
+   BC7,
+};
+
+constexpr bool IsBlockCompressed(const ImageFormat format) {
+   return format != ImageFormat::RGBA8;
+}
+
+// The size, in bytes, of mip levels [0, mipCount) of a width x height image in the given
+// format, stored one after another. A block-compressed level always occupies whole blocks,
+// so a 2x2 or 1x1 level still takes one block.
+std::size_t GetImageSize(ImageFormat format, uint32_t width, uint32_t height, uint32_t mipCount);
+
 // A decoded image held in CPU memory, ready to be uploaded to a texture.
 //
-// Texels are always 8-bit RGBA, whatever the source file contained: one format keeps the
-// importer and renderer simple, at the cost of memory for single-channel images and of
-// precision for 16-bit ones. GPU-compressed formats (BC7 and friends, through KTX) are
-// where texture storage will eventually go, and will replace this choice.
-//
 // texels holds every mip level one after another, largest first, each level tightly packed
-// rows, top row first: the layout the Texture constructor expects.
+// rows (of texels, or of 4x4 blocks), top row first: the layout the Texture constructor
+// expects.
 struct ImageData {
    std::string name;
    uint32_t width = 0;
    uint32_t height = 0;
    uint32_t mipCount = 0;
    ColorSpace colorSpace = ColorSpace::Srgb;
+   ImageFormat format = ImageFormat::RGBA8;
    std::vector<std::byte> texels;
 };
 
-// Decodes a PNG, JPEG or TGA file held in memory into an RGBA8 image with a single mip
-// level. The format is detected from the data itself (TGA, which has no signature, is tried
-// last). colorSpace only labels the result: decoding
-// does not change the values. Throws std::runtime_error if the data cannot be decoded.
+// Decodes an image file held in memory. The file type is detected from the data itself.
+//  - PNG, JPEG and TGA (which has no signature, so is tried last) decode to RGBA8 with a
+//    single mip level.
+//  - DDS files are read as they are, with the mip levels they contain. Block-compressed
+//    data is kept compressed (BC1, BC3, BC4, BC5 or BC7); uncompressed 8-bit RGBA and BGRA
+//    become RGBA8. Only 2D images are supported, not cube maps, arrays or volumes.
+// colorSpace only labels the result: decoding does not change the values. Throws
+// std::runtime_error if the data cannot be decoded.
 ImageData DecodeImage(std::span<const std::byte> fileData, ColorSpace colorSpace);
 
 // A decoded high dynamic range image, such as an environment map for image-based lighting.
@@ -70,7 +109,7 @@ HdrImageData DecodeHdrImage(std::span<const std::byte> fileData);
 // small, very bright sun becomes a larger, dimmer spot rather than disappearing.
 void ShrinkHdrImage(HdrImageData& image, uint32_t maxWidth);
 
-// Replaces a single-level image with a complete mip chain, down to 1x1.
+// Replaces a single-level RGBA8 image with a complete mip chain, down to 1x1.
 //
 // Each level is a box filter of the level above: every texel of the smaller level is the
 // average of the texels it covers in the larger one. When a dimension is odd, a smaller

@@ -141,10 +141,11 @@ public:
    Texture(GraphicsDevice& device, const TextureSettings& settings);
 
    // Creates a texture and uploads data into it. data holds every mip level one after
-   // another, largest first; each level is tightly packed rows of texels, top row first, in
-   // the texture's format. The texture is left ready to be sampled by shaders, so
-   // settings.usage must include ShaderResource. Like Buffer's initial upload, this waits
-   // for the GPU to finish. Not available for cube maps yet.
+   // another, largest first; each level is tightly packed rows of texels (or of 4x4 blocks,
+   // for a block-compressed format), top row first, in the texture's format. The texture
+   // is left ready to be sampled by shaders, so settings.usage must include
+   // ShaderResource. Like Buffer's initial upload, this waits for the GPU to finish. Not
+   // available for cube maps yet.
    Texture(GraphicsDevice& device, const TextureSettings& settings, std::span<const std::byte> data);
 
    ~Texture();

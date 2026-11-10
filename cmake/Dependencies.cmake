@@ -187,6 +187,34 @@ add_library(stb INTERFACE)
 add_library(stb::stb ALIAS stb)
 target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
 
+# dds-ktx: DDS file parsing.
+#
+# DDS is the DirectX texture container, and many assets (Amazon Lumberyard's Bistro, for
+# one) ship their textures as DDS files holding block-compressed (BC) data with prebuilt mip
+# levels. A DDS file is a header followed by the texel data, so the hard part of reading one
+# is not the data but the header: decades of writers describe the same formats in different
+# ways (FourCC codes, channel bit masks, or the newer DX10 extension header). dds-ktx maps
+# all of these to one format enumeration and finds each mip level's data. It does not decode
+# anything, which suits the engine: block-compressed data is handed to the GPU as it is (see
+# Asset/Image.h). KTX-Software reads only KTX files, not DDS. dds-ktx is a single C header,
+# BSD-2 licensed.
+#
+# The last release tag (v1.1) predates fixes for malformed files, so it is pinned to a
+# commit and checked against a hash, like stb. The implementation is compiled once, in
+# Asset/Image.cpp.
+FetchContent_Declare(
+   ddsktx
+   URL "https://github.com/septag/dds-ktx/archive/5560d77b4432843b42282867c3c464e18f685bf3.zip"
+   URL_HASH SHA256=6fe15e9c5157f76ecf124f08c70d71e9a69f47575603fc35e3882880b31f16ba
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SOURCE_SUBDIR "no-cmake-project" # download and extract only; there is nothing to build
+)
+FetchContent_MakeAvailable(ddsktx)
+
+add_library(ddsktx INTERFACE)
+add_library(ddsktx::ddsktx ALIAS ddsktx)
+target_include_directories(ddsktx SYSTEM INTERFACE "${ddsktx_SOURCE_DIR}")
+
 # MikkTSpace: tangent generation for normal mapping.
 #
 # A normal map stores normals relative to a tangent frame at each vertex, and only decodes
