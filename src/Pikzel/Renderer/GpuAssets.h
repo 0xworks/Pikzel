@@ -56,7 +56,7 @@ struct GpuSubmesh {
 // What the skinning pass needs of a skinned mesh (see MeshSkin).
 //
 // The joint data stays on the CPU: each instance's joint matrices are made there, from its
-// Animator's pose, and written to the frame's joint buffer. Only the per-vertex data, which
+// skeleton's pose (SkeletonPose), and written to the frame's joint buffer. Only the per-vertex data, which
 // never changes, lives on the GPU.
 struct GpuSkin {
    AssetId skeleton;

@@ -5,6 +5,7 @@
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
 
 #include <array>
@@ -49,15 +50,16 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&MeshInstance::Mesh>("mesh", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true});
 
    // The skeleton is set when a model is instantiated, from the skeleton its skinned meshes are
-   // bound to (see Animator), and the clip to the model's first for it. The editor has a
-   // section of its own for choosing a clip made for the skeleton, and the entity the skeleton
-   // hangs from among the entity and its descendants.
+   // bound to (see SkeletonPose), and is shown but not chosen.
+   registry.Register<SkeletonPose>("SkeletonPose")
+      .Field<&SkeletonPose::Skeleton>("skeleton", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true});
+
+   // The clip starts as the model's first for the skeleton. The editor has a section of its
+   // own for choosing a clip made for the skeleton the Animator plays.
    registry.Register<Animator>("Animator")
-      .Field<&Animator::Skeleton>("skeleton", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true})
       .Field<&Animator::Clip>("clip", {.hint = FieldHint::Asset})
       .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
-      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"})
-      .Field<&Animator::SkeletonEntity>("skeletonEntity", {.hint = FieldHint::Entity});
+      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.

@@ -45,7 +45,6 @@ private:
    EditResult DrawLight(Light& light);
    EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
-   EditResult DrawSkeletonEntity(Animator& animator, const EditorContext& context);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 

@@ -17,7 +17,7 @@
 //  - the model's node hierarchy becomes entities in a Scene (InstantiateModel): each node
 //    an entity with a Transform, the nodes with meshes holding a MeshInstance that names
 //    the mesh by asset id, and the nodes with lights a Light. A skeleton's joints become
-//    no entities: the skeleton is posed by an Animator, on the entity it hangs from;
+//    no entities: the skeleton is posed in a SkeletonPose, on the entity it hangs from;
 //  - each frame, the animation system (Scene/AnimationSystem.h) plays each Animator's clip
 //    and poses its skeleton, and the renderer skins the meshes bound to it;
 //  - the scene renderer finds each mesh in the asset manager, and uploads it with its
@@ -70,6 +70,7 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -360,8 +361,12 @@ void ChooseClips(pk::Scene& scene, const pk::ModelAsset& model, const std::vecto
       return it != clips.end() ? it->second : std::string();
    };
    bool isClipFound = options.clipName.empty();
-   scene.Each<pk::Animator>([&](pk::Entity, pk::Animator& animator) {
-      const auto skeleton = std::ranges::find(model.skeletons, animator.Skeleton, &pk::ModelSkeleton::skeleton);
+   scene.Each<pk::Animator>([&](const pk::Entity entity, pk::Animator& animator) {
+      const pk::Entity skeletonEntity = pk::FindAnimatedSkeleton(scene, entity);
+      if (skeletonEntity.IsNull()) {
+         return;
+      }
+      const auto skeleton = std::ranges::find(model.skeletons, scene.Get<pk::SkeletonPose>(skeletonEntity).Skeleton, &pk::ModelSkeleton::skeleton);
       if (skeleton == model.skeletons.end() || skeleton->clips.empty()) {
          return;
       }

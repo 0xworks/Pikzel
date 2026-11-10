@@ -11,10 +11,10 @@
 #include "Pikzel/Renderer/ShadowCascades.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Animation/Skeleton.h"
-#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -510,26 +510,17 @@ JointMatrix ToJointMatrix(const rtm::matrix3x4f& matrix) {
 }
 
 
-// The Animator that poses a skinned mesh on entity bound to skeleton: the nearest one at or
-// above the entity that holds a pose of that skeleton. Null if there is none, or it has no
-// pose yet.
-std::pair<Entity, const Animator*> FindAnimator(const Scene& scene, const Entity entity, const AssetId skeleton) {
+// The SkeletonPose that poses a skinned mesh on entity bound to skeleton: the nearest one at
+// or above the entity that holds a pose of that skeleton. Null if there is none, or it has no
+// pose yet. Its entity is the space the pose is in.
+std::pair<Entity, const SkeletonPose*> FindSkeletonPose(const Scene& scene, const Entity entity, const AssetId skeleton) {
    for (Entity current = entity; !current.IsNull(); current = scene.GetParent(current)) {
-      const Animator* animator = scene.TryGet<Animator>(current);
-      if (animator != nullptr && animator->PoseSkeleton == skeleton && !animator->ModelPose.empty()) {
-         return {current, animator};
+      const SkeletonPose* pose = scene.TryGet<SkeletonPose>(current);
+      if (pose != nullptr && pose->PoseSkeleton == skeleton && !pose->ModelPose.empty()) {
+         return {current, pose};
       }
    }
    return {Entity(), nullptr};
-}
-
-
-// The world transform of the space an Animator's pose is in: that of the entity its skeleton
-// hangs from (see Animator::SkeletonEntity). An Animator whose skeleton entity is missing or
-// misplaced, which the animation system reports, is posed relative to its own entity.
-const rtm::matrix3x4f& GetPoseWorld(const Scene& scene, const Entity animatorEntity, const Animator& animator) {
-   const Entity skeletonEntity = FindSkeletonEntity(scene, animatorEntity, animator);
-   return scene.Get<WorldTransform>(skeletonEntity.IsNull() ? animatorEntity : skeletonEntity).Matrix;
 }
 
 
@@ -1191,17 +1182,17 @@ std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) cons
       }
       const GpuMesh& mesh = *slot->second.resource;
 
-      // A skinned mesh is where its Animator's pose puts it.
+      // A skinned mesh is where its skeleton's pose puts it.
       if (mesh.skin) {
-         const auto [animatorEntity, animator] = FindAnimator(scene, entity, mesh.skin->skeleton);
-         if (animator == nullptr || !CanPose(*mesh.skin, animator->ModelPose)) {
+         const auto [poseEntity, pose] = FindSkeletonPose(scene, entity, mesh.skin->skeleton);
+         if (pose == nullptr || !CanPose(*mesh.skin, pose->ModelPose)) {
             return;
          }
-         const rtm::matrix3x4f& poseWorld = GetPoseWorld(scene, animatorEntity, *animator);
+         const rtm::matrix3x4f& poseWorld = scene.Get<WorldTransform>(poseEntity).Matrix;
          if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(poseWorld))))) {
             return;
          }
-         if (const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(*mesh.skin, animator->ModelPose)) {
+         if (const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(*mesh.skin, pose->ModelPose)) {
             GrowBounds(bounds, TransformBounds(*skinnedBounds, poseWorld));
          }
          return;
@@ -1242,11 +1233,11 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, con
          return;
       }
       const GpuSkin& skin = *mesh->skin;
-      const auto [animatorEntity, animator] = FindAnimator(scene, entity, skin.skeleton);
-      if (animator == nullptr) {
+      const auto [poseEntity, skeletonPose] = FindSkeletonPose(scene, entity, skin.skeleton);
+      if (skeletonPose == nullptr) {
          return;
       }
-      const std::span<const rtm::vqvf> pose = animator->ModelPose;
+      const std::span<const rtm::vqvf> pose = skeletonPose->ModelPose;
       if (!CanPose(skin, pose)) {
          if (!m_HasWarnedAboutSkinJoints) {
             PKZL_LOG_WARN("A skinned mesh refers to joints its skeleton does not have, so it is not drawn");
@@ -1265,7 +1256,7 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, con
       }
       skinnedDraws[entity.GetHandle()] = {
          .firstVertex = skinnedVertexCount,
-         .world = GetPoseWorld(scene, animatorEntity, *animator),
+         .world = scene.Get<WorldTransform>(poseEntity).Matrix,
          .bounds = *skinnedBounds,
       };
       dispatches.push_back({.mesh = mesh, .constants = {.vertexCount = skin.vertexCount, .firstJoint = firstJoint, .firstSkinnedVertex = skinnedVertexCount}});
@@ -1664,24 +1655,24 @@ void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& vie
       LineVertex& end = vertices.emplace_back(LineVertex{.color = color});
       rtm::vector_store3(to, end.position.data());
    };
-   scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
-      if (animator.ModelPose.empty()) {
+   scene.Each<const SkeletonPose>([&](const Entity entity, const SkeletonPose& skeletonPose) {
+      if (skeletonPose.ModelPose.empty()) {
          return;
       }
-      const rtm::matrix3x4f& poseWorld = GetPoseWorld(scene, entity, animator);
-      const auto [slot, isNew] = m_Skeletons.try_emplace(animator.PoseSkeleton);
+      const rtm::matrix3x4f& poseWorld = scene.Get<WorldTransform>(entity).Matrix;
+      const auto [slot, isNew] = m_Skeletons.try_emplace(skeletonPose.PoseSkeleton);
       if (isNew) {
-         slot->second = m_Assets.Load<SkeletonAsset>(animator.PoseSkeleton);
+         slot->second = m_Assets.Load<SkeletonAsset>(skeletonPose.PoseSkeleton);
       }
       const SkeletonAsset* asset = slot->second.Get();
-      if (asset == nullptr || asset->skeleton.GetJointCount() != animator.ModelPose.size()) {
+      if (asset == nullptr || asset->skeleton.GetJointCount() != skeletonPose.ModelPose.size()) {
          return;
       }
 
       const Skeleton& skeleton = asset->skeleton;
       const std::span<const uint16_t> parents = skeleton.GetParents();
       const std::span<const float> lengths = skeleton.GetJointLengths();
-      const std::span<const rtm::vqvf> pose = animator.ModelPose;
+      const std::span<const rtm::vqvf> pose = skeletonPose.ModelPose;
       const std::array axes = {rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, 1.0f)};
       for (std::size_t joint = 0; joint < pose.size(); ++joint) {
          const rtm::vector4f position = rtm::matrix_mul_point3(pose[joint].translation, poseWorld);

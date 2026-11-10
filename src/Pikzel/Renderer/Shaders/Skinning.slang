@@ -4,7 +4,7 @@
 // A skinned vertex is the weighted sum of where each of its joints takes it. Each joint's
 // matrix (inverse bind x joint's current transform) takes the mesh's space, in which the
 // vertices were modelled, to the skeleton's model space: the space of the entity the skeleton
-// hangs from (Animator::SkeletonEntity), which the draws place in the world. Joint matrices are blended before they are applied, so
+// hangs from (its SkeletonPose's), which the draws place in the world. Joint matrices are blended before they are applied, so
 // a vertex is transformed once rather than once per joint.
 //
 // Normals and tangents are transformed by the blended matrix's linear part and normalised.

@@ -98,7 +98,7 @@ DeriveGuid(sourceId, "Mesh/Body")
 DeriveGuid(sourceId, "Material/Visor")
 DeriveGuid(sourceId, "Texture/#3")      // an unnamed part uses its index
 DeriveGuid(sourceId, "Mesh/Wheel#1")    // the second part named "Wheel"
-DeriveGuid(sourceId, "Skeleton/Hips")   // named after its root joint
+DeriveGuid(sourceId, "Skeleton/Hips")   // keyed by its root joint
 DeriveGuid(sourceId, "Clip/Walk")       // named after its animation
 ```
 
@@ -197,7 +197,7 @@ glTF has no skeletons, only skins: a skin lists the nodes a mesh is bound to, an
 2. Nodes that lie between two marked nodes are marked too, which joins skins that share a hierarchy (two meshes skinned to overlapping parts of one character) into one skeleton.
 3. Each marked node whose parent is unmarked roots a skeleton, whose joints are listed depth first, so every parent comes before its children.
 
-The skeleton's rest pose is its nodes' local transforms, after the import scale (so a skeleton whose root is a root node is scaled with it). The model asset records each skeleton's id and which nodes are its joints (`ModelSkeleton`), and each node that places a skinned mesh, which skeleton (`ModelNode::skeleton`). Each skinned mesh's skin (`MeshSkin`) names its skeleton, maps the skin's joint indices to the skeleton's, and keeps the inverse bind matrices and the per-vertex joints and weights. A mesh is bound with the skin of the first node that places it; glTF lets two nodes place one mesh with different skins, which is rare and is reported.
+The skeleton's rest pose is its nodes' local transforms, after the import scale (so a skeleton whose root is a root node is scaled with it). Its key, and so its id, comes from its root joint, but it is shown with the model's name: characters' root joints are nearly all called "root" or "Hips", and a project of several characters would otherwise list a column of skeletons with the same name. A model with more than one skeleton names them "Model (root joint)", as its clips of more than one skeleton are "Clip (root joint)". The model asset records each skeleton's id and which nodes are its joints (`ModelSkeleton`), and each node that places a skinned mesh, which skeleton (`ModelNode::skeleton`). Each skinned mesh's skin (`MeshSkin`) names its skeleton, maps the skin's joint indices to the skeleton's, and keeps the inverse bind matrices and the per-vertex joints and weights. A mesh is bound with the skin of the first node that places it; glTF lets two nodes place one mesh with different skins, which is rare and is reported.
 
 ### Clips
 

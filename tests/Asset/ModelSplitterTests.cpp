@@ -148,6 +148,8 @@ TEST_CASE("A skin's joints become a skeleton asset, parents first, which its mes
    const auto& skeletonAsset = imported.skeletons[0];
    CHECK(skeletonAsset.key == "Skeleton/Hip");
    CHECK(skeletonAsset.id == pk::DeriveGuid(s_SourceId, "Skeleton/Hip"));
+   // Shown with the model's name, since characters' root joints tend to share theirs.
+   CHECK(skeletonAsset.asset.name == "Leg");
    const pk::Skeleton& skeleton = skeletonAsset.asset.skeleton;
    REQUIRE(skeleton.GetJointCount() == 2);
    CHECK(skeleton.GetJointNames()[0] == "Hip");

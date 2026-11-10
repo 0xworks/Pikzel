@@ -3,6 +3,7 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <cstdint>
@@ -47,8 +48,8 @@ Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity pare
          skeletonOfNode[node] = static_cast<uint32_t>(skeleton);
       }
    }
-   // The entity holding each skeleton's Animator, once its root joint is reached.
-   std::vector<Entity> animatorEntities(model.skeletons.size());
+   // The entity holding each skeleton's SkeletonPose, once its root joint is reached.
+   std::vector<Entity> skeletonEntities(model.skeletons.size());
    // The entities with skinned meshes, and the skeleton each is bound to.
    std::vector<std::pair<Entity, uint32_t>> skinnedEntities;
    std::size_t attachedCount = 0;
@@ -77,29 +78,25 @@ Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity pare
       Entity parentEntity = pending.parentEntity;
 
       // A skeleton's root joint hangs from parentEntity, whose space is the skeleton's model
-      // space. The skeleton plays its first clip, if it has any, so that an animated model moves
-      // as soon as it is placed.
+      // space, so its SkeletonPose goes there. An entity holds one SkeletonPose, so a skeleton
+      // hanging from an entity that already has one gets an entity of its own, in the same
+      // place.
       //
-      // The first skeleton's Animator goes on the model's root entity, which is the character
-      // as a whole: root motion moves it, and tools and scripts find the Animator there. Its
-      // SkeletonEntity names parentEntity, unless that is the model's root itself. An entity
-      // can hold one Animator, so any other skeleton's goes on the entity it hangs from, and
-      // one hanging from an entity that already has an Animator gets an entity of its own, in
-      // the same place.
+      // The skeleton plays its first clip, if it has any, so that an animated model moves as
+      // soon as it is placed. The first skeleton reached has its Animator on the model's root
+      // entity, which is the character as a whole: root motion moves it, and tools and scripts
+      // find the Animator there. Nodes are visited depth-first in child order, as
+      // FindAnimatedSkeleton searches, so that Animator finds this skeleton. Any other
+      // skeleton's Animator goes on its own SkeletonPose's entity.
       if (skeleton && pending.index == model.skeletons[*skeleton].jointNodes.front()) {
          const ModelSkeleton& modelSkeleton = model.skeletons[*skeleton];
-         Animator animator{.Skeleton = modelSkeleton.skeleton, .Clip = modelSkeleton.clips.empty() ? AssetId{} : modelSkeleton.clips.front()};
-         Entity animatorEntity = modelRoot;
-         if (scene.Has<Animator>(modelRoot)) {
-            if (scene.Has<Animator>(parentEntity)) {
-               parentEntity = scene.CreateEntity(std::format("{} Skeleton", node.name), parentEntity);
-            }
-            animatorEntity = parentEntity;
-         } else if (parentEntity != modelRoot) {
-            animator.SkeletonEntity = scene.Get<const Id>(parentEntity);
+         if (scene.Has<SkeletonPose>(parentEntity)) {
+            parentEntity = scene.CreateEntity(std::format("{} Skeleton", node.name), parentEntity);
          }
-         scene.Add<Animator>(animatorEntity, std::move(animator));
-         animatorEntities[*skeleton] = animatorEntity;
+         scene.Add<SkeletonPose>(parentEntity, SkeletonPose{.Skeleton = modelSkeleton.skeleton});
+         const Entity animatorEntity = scene.Has<Animator>(modelRoot) ? parentEntity : modelRoot;
+         scene.Add<Animator>(animatorEntity, Animator{.Clip = modelSkeleton.clips.empty() ? AssetId{} : modelSkeleton.clips.front()});
+         skeletonEntities[*skeleton] = parentEntity;
       }
 
       // The node in parentEntity's space.
@@ -150,20 +147,19 @@ Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity pare
       }
    }
 
-   // A skinned mesh is posed by the nearest Animator at or above it (see SceneRenderer), so it
-   // must be below its skeleton's. Below the model's root, it always is; glTF often places a
-   // skinned mesh beside its skeleton rather than under it, so a mesh of any other skeleton
-   // may not be, and is moved. Where the mesh's entity is makes no difference to
+   // A skinned mesh is posed by the nearest SkeletonPose at or above it (see SceneRenderer), so
+   // it must be below its skeleton's. glTF often places a skinned mesh beside its skeleton
+   // rather than under it, so it is moved. Where the mesh's entity is makes no difference to
    // where it is drawn: glTF ignores a skinned mesh's own transform, and so does the engine,
    // since its joints place every vertex.
    for (const auto& [entity, skeleton] : skinnedEntities) {
-      const Entity animatorEntity = animatorEntities[skeleton];
-      if (animatorEntity.IsNull()) {
+      const Entity skeletonEntity = skeletonEntities[skeleton];
+      if (skeletonEntity.IsNull()) {
          PKZL_CORE_LOG_WARN("Model '{}': the skeleton of skinned mesh '{}' is not part of the model's scene, so it will not be drawn", model.name, scene.Get<Name>(entity).Value);
          continue;
       }
-      if (entity != animatorEntity && !scene.IsAncestorOf(animatorEntity, entity)) {
-         scene.SetParent(entity, animatorEntity);
+      if (entity != skeletonEntity && !scene.IsAncestorOf(skeletonEntity, entity)) {
+         scene.SetParent(entity, skeletonEntity);
       }
    }
 

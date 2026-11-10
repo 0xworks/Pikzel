@@ -128,6 +128,7 @@ target_sources(
       Scene/Components/Identity.h
       Scene/Components/Light.h
       Scene/Components/MeshInstance.h
+      Scene/Components/SkeletonPose.h
       Scene/Components/Transform.h
       Scene/Components/Transform.cpp
       Scene/Entity.h

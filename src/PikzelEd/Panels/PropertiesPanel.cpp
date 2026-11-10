@@ -5,6 +5,7 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelImGui/FieldWidgets.h"
@@ -295,10 +296,11 @@ EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const Edit
 }
 
 
-// The clip is chosen from those made for the Animator's skeleton: the clips imported from the
-// same model, until retargeting lets one skeleton's clips play on another. A clip dropped from
-// the asset browser is taken whatever it was made for, and the animation system reports it if
-// it does not fit. The skeleton is shown but not chosen; it comes from the model.
+// The clip is chosen from those made for the skeleton the Animator plays (its SkeletonPose's):
+// the clips imported from the same model, until retargeting lets one skeleton's clips play on
+// another. A clip dropped from the asset browser is taken whatever it was made for, and the
+// animation system reports it if it does not fit. The skeleton is shown, to say which clips
+// are offered, but not chosen: it is found below the Animator (see FindAnimatedSkeleton).
 EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) {
    EditResult result;
    const PropertyTable table("Animator");
@@ -314,8 +316,17 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
       const AssetInfo* asset = assets.FindAsset(id);
       return asset ? asset->name : std::format("Missing {}", id);
    };
-   const AssetInfo* skeleton = assets.FindAsset(animator.Skeleton);
-   Widgets::Text("Skeleton", describe(animator.Skeleton, "None"));
+   const Scene& scene = context.scene;
+   const Entity skeletonEntity = FindAnimatedSkeleton(scene, context.selection);
+   const AssetId skeletonId = skeletonEntity.IsNull() ? AssetId{} : scene.Get<SkeletonPose>(skeletonEntity).Skeleton;
+   const AssetInfo* skeleton = assets.FindAsset(skeletonId);
+   if (skeletonEntity.IsNull()) {
+      const ScopedColor warning(ImGuiCol_Text, Theme::Warning);
+      Widgets::Text("Skeleton", "None below this entity");
+   } else {
+      Widgets::Text("Skeleton", skeletonEntity == context.selection ? describe(skeletonId, "None") : std::format("{} (on {})", describe(skeletonId, "None"), GetEntityLabel(scene, skeletonEntity)));
+   }
+   ImGui::SetItemTooltip("The skeleton this Animator plays: the SkeletonPose on this entity, or the first one below it.");
 
    {
       const ScopedId id("Clip");
@@ -360,60 +371,7 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
    result |= Widgets::Float("Speed", animator.Speed, {.speed = 0.01f, .min = -10.0f, .max = 10.0f, .format = "%.2fx"});
    ImGui::SetItemTooltip("1 plays the clip as authored; a negative speed plays it backwards.");
    result |= Widgets::Checkbox("Loop", animator.IsLooping);
-   result |= DrawSkeletonEntity(animator, context);
    return result;
-}
-
-
-// The skeleton entity is chosen from the Animator's entity and its descendants, indented by
-// depth, as the skeleton's pose is placed relative to it and must move with the character. One
-// that is neither (it was deleted, or moved elsewhere in the hierarchy) is shown as a warning;
-// the pose is then placed relative to the Animator's own entity.
-EditResult PropertiesPanel::DrawSkeletonEntity(Animator& animator, const EditorContext& context) {
-   const Scene& scene = context.scene;
-   const Entity entity = context.selection;
-   const Entity skeletonEntity = FindSkeletonEntity(scene, entity, animator);
-
-   const ScopedId id("SkeletonEntity");
-   Widgets::Row("Skeleton Entity");
-   std::string preview;
-   if (skeletonEntity.IsNull()) {
-      const Entity named = scene.FindEntity(animator.SkeletonEntity);
-      preview = named.IsNull() ? std::format("Missing {}", animator.SkeletonEntity) : std::format("{} (not below this entity)", GetEntityLabel(scene, named));
-   } else {
-      preview = skeletonEntity == entity ? "This entity" : GetEntityLabel(scene, skeletonEntity);
-   }
-   bool isChanged = false;
-   // Only the preview is in the warning color, not the list it opens.
-   std::optional<ScopedColor> warning;
-   if (skeletonEntity.IsNull()) {
-      warning.emplace(ImGuiCol_Text, Theme::Warning);
-   }
-   const bool isOpen = ImGui::BeginCombo("##Value", preview.c_str());
-   warning.reset();
-   if (isOpen) {
-      if (ImGui::Selectable("This entity", animator.SkeletonEntity.Value == 0)) {
-         animator.SkeletonEntity = {};
-         isChanged = true;
-      }
-      const auto drawDescendants = [&](const auto& self, const Entity parent, const int depth) -> void {
-         scene.ForEachChild(parent, [&](const Entity child) {
-            const ScopedId childId(static_cast<int>(child.GetHandle()));
-            const Id childEntityId = scene.Get<Id>(child);
-            const std::string label = std::string(static_cast<std::size_t>(depth) * 2, ' ') + GetEntityLabel(scene, child);
-            if (ImGui::Selectable(label.c_str(), childEntityId == animator.SkeletonEntity)) {
-               animator.SkeletonEntity = childEntityId;
-               isChanged = true;
-            }
-            self(self, child, depth + 1);
-         });
-      };
-      drawDescendants(drawDescendants, entity, 1);
-      ImGui::EndCombo();
-   }
-   ImGui::SetItemTooltip("The entity the skeleton hangs from: the pose is placed relative to it. For an imported model, the node above the skeleton's root joint, often named \"Armature\".");
-   // Choosing is a single click, so it is a whole edit at once.
-   return EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
 }
 
 
