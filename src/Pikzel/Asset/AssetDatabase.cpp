@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ProjectSettings.h"
@@ -40,6 +41,8 @@ constexpr int64_t s_RecordVersion = 1;
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
 constexpr uint32_t s_GltfImporterVersion = 4; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events
+constexpr std::string_view s_FbxImporter = "fbx";
+constexpr uint32_t s_FbxImporterVersion = 1;
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 
@@ -98,6 +101,9 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
    if (extension == ".gltf" || extension == ".glb") {
       return AssetImporter::Gltf;
    }
+   if (extension == ".fbx") {
+      return AssetImporter::Fbx;
+   }
    if (extension == ".hdr") {
       return AssetImporter::Hdr;
    }
@@ -106,12 +112,28 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
 
 
 std::string_view GetImporterName(const AssetImporter importer) {
-   return importer == AssetImporter::Gltf ? s_GltfImporter : s_HdrImporter;
+   switch (importer) {
+      case AssetImporter::Gltf:
+         return s_GltfImporter;
+      case AssetImporter::Fbx:
+         return s_FbxImporter;
+      case AssetImporter::Hdr:
+         return s_HdrImporter;
+   }
+   return s_GltfImporter;
 }
 
 
 uint32_t GetImporterVersion(const AssetImporter importer) {
-   return importer == AssetImporter::Gltf ? s_GltfImporterVersion : s_HdrImporterVersion;
+   switch (importer) {
+      case AssetImporter::Gltf:
+         return s_GltfImporterVersion;
+      case AssetImporter::Fbx:
+         return s_FbxImporterVersion;
+      case AssetImporter::Hdr:
+         return s_HdrImporterVersion;
+   }
+   return s_GltfImporterVersion;
 }
 
 
@@ -246,7 +268,7 @@ std::string WriteMeta(const MetaFile& meta) {
       {"id", std::format("{}", meta.id)},
       {"importer", GetImporterName(meta.importer)},
    };
-   if (meta.importer == AssetImporter::Gltf) {
+   if (IsModelImporter(meta.importer)) {
       json["settings"] = {
          {"scale", meta.settings.scale},
          {"importLights", meta.settings.isLightImportEnabled},
@@ -659,9 +681,10 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
       source.settings = meta.settings;
 
       // The main asset first, so that it is always assets[0].
-      if (source.importer == AssetImporter::Gltf) {
-         ImportedModel imported = SplitModel(ImportGltf(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), source.settings);
-         for (std::filesystem::path& dependency : ListGltfDependencies(sourcePath)) {
+      if (IsModelImporter(source.importer)) {
+         const bool isGltf = source.importer == AssetImporter::Gltf;
+         ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath) : ImportFbx(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), source.settings);
+         for (std::filesystem::path& dependency : isGltf ? ListGltfDependencies(sourcePath) : ListFbxDependencies(sourcePath)) {
             inputs.push_back(std::move(dependency));
          }
 
@@ -807,7 +830,7 @@ void AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportS
    if (source == nullptr) {
       throw std::runtime_error(std::format("There is no source with id {}", sourceId));
    }
-   if (source->importer != AssetImporter::Gltf) {
+   if (!IsModelImporter(source->importer)) {
       throw std::runtime_error(std::format("'{}' has no import settings", Filesystem::ToUtf8(source->path.generic_u8string())));
    }
    if (!(settings.scale > 0.0f)) {

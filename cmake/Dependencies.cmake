@@ -128,10 +128,44 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(fastgltf)
 
-# stb_image: PNG and JPEG decoding.
+# ufbx: FBX parsing.
 #
-# glTF textures are PNG or JPEG files, which fastgltf hands over undecoded. stb_image is a
-# single public-domain header that decodes both, which is all the importer needs. It is
+# glTF is the engine's main format, but much of the character and animation content artists
+# use (Mixamo, most asset stores) ships only as FBX. FBX is a proprietary format with no
+# specification, and its scene model differs from glTF's in ways that are tedious to get
+# right: pivots and pre/post rotations, geometry transforms that apply to a node's mesh but
+# not its children, scale inheritance modes, Euler-angle animation curves with several
+# rotation orders, polygons rather than triangles, and a different unit and up axis per
+# exporter. ufbx handles all of these, is tested against the files the official FBX SDK
+# writes, and turns them into a plain scene of nodes, meshes, skins and animation. The
+# importer (Asset/FbxImporter.h) then converts that into ModelData, as GltfImporter does
+# for glTF.
+#
+# OpenFBX, the other common open-source choice, was considered: it is smaller, but leaves
+# pivots, unit and axis conversion, animation evaluation and material conversion to the
+# caller, which is exactly the FBX-specific work that is not worth reimplementing here.
+#
+# ufbx is a single C file and header, in the public domain (or MIT). The release archive
+# includes test data the build does not use; only ufbx.c is compiled, as a small static
+# library of its own because it is C, like MikkTSpace.
+FetchContent_Declare(
+   ufbx
+   URL "https://github.com/ufbx/ufbx/archive/refs/tags/v0.23.1.zip"
+   URL_HASH SHA256=3e5d8219f5b634fd374949808206eba1a1da49b2b2e3ee31ff0bd228c0abd469
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
+)
+FetchContent_MakeAvailable(ufbx)
+
+add_library(ufbx STATIC "${ufbx_SOURCE_DIR}/ufbx.c")
+add_library(ufbx::ufbx ALIAS ufbx)
+target_include_directories(ufbx SYSTEM PUBLIC "${ufbx_SOURCE_DIR}")
+
+# stb_image: PNG, JPEG and TGA decoding.
+#
+# glTF textures are PNG or JPEG files, which fastgltf hands over undecoded, and FBX files
+# commonly add TGA. stb_image is a single public-domain header that decodes all three,
+# which is all the importers need. It is
 # not a hardened decoder, so it should only be given trusted files, which is the case for
 # assets an engine imports from its own projects. (KTX-Software, the engine's intended
 # texture processing library, reads its own KTX format rather than PNG or JPEG.)
@@ -418,7 +452,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

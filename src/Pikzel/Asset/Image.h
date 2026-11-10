@@ -14,7 +14,7 @@ namespace Pikzel {
 // perceptually spaced, not proportional to light. Data images (normal maps, roughness,
 // occlusion) store values that are used directly in shading maths, so they are linear.
 // glTF does not label images either way; the importer decides from what each image is used
-// for (see GltfImporter.h). The distinction matters twice: when mip levels are generated
+// for (see GltfImporter.h and FbxImporter.h). The distinction matters twice: when mip levels are generated
 // (averaging must happen on linear values), and when the GPU texture format is chosen
 // (*Srgb formats decode sRGB to linear as shaders sample them).
 enum class ColorSpace : uint8_t {
@@ -40,8 +40,9 @@ struct ImageData {
    std::vector<std::byte> texels;
 };
 
-// Decodes a PNG or JPEG file held in memory into an RGBA8 image with a single mip level.
-// The format is detected from the data itself. colorSpace only labels the result: decoding
+// Decodes a PNG, JPEG or TGA file held in memory into an RGBA8 image with a single mip
+// level. The format is detected from the data itself (TGA, which has no signature, is tried
+// last). colorSpace only labels the result: decoding
 // does not change the values. Throws std::runtime_error if the data cannot be decoded.
 ImageData DecodeImage(std::span<const std::byte> fileData, ColorSpace colorSpace);
 

@@ -105,6 +105,8 @@ M[f] = M[f] then inverse(R[f])          the joint, relative to where the charact
 
 and writes the joint's new transform relative to its parent back into the clip. Measuring from the first frame leaves the first frame's pose untouched: hips that start a little forward of the character's origin stay there rather than being pulled back to it. Extracting in model space, rather than from the joint's own channels, means any joint can carry the motion, a root or hips below a rotated root, and "horizontal" means the model's horizontal rather than the joint's.
 
+**The mask's axes are the model's, not the skeleton's.** A skeleton's model space is that of the node its root joint hangs from (see [Skeletons](#skeletons)), and that node often carries an axis change: an FBX file's "Armature" lies z-up, with ufbx's conversion to y-up put on the scene's root nodes, above the skeleton; some glTF exporters leave a skeleton lying on its back too. Masking in the skeleton's own axes there would take its forwards for up, and turn yaw into a roll. So `SplitModel` measures the movement turned by U, the rotation from the skeleton's space to the model's (that node's rotation and its ancestors', combined), and turns the root track back, U then R then inverse(U), since the runtime plays the track in the skeleton's space (see below). The same settings then mean the same thing for an FBX file and a glTF one.
+
 **At runtime**, `GetRootMotion` turns a step of playback into how far the character moved in it. Between two times a and b of the clip, the movement is
 
 ```

@@ -1,28 +1,30 @@
 # Asset Import
 
-This document describes how source models get into the engine: the glTF importer, the model representation it produces, and how images are prepared for the GPU. [AssetSystem.md](AssetSystem.md) describes what happens next: compiling the result into assets, and loading them. `ModelViewer` is the example that uses all of it, through the [scene renderer](SceneRenderer.md).
+This document describes how source models get into the engine: the glTF and FBX importers, the model representation they produce, and how images are prepared for the GPU. [AssetSystem.md](AssetSystem.md) describes what happens next: compiling the result into assets, and loading them. `ModelViewer` is the example that uses all of it, through the [scene renderer](SceneRenderer.md).
 
 ## Pieces
 
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `ImportGltf` | `Asset/GltfImporter.h` | Reads a `.gltf` or `.glb` file into a `ModelData`. |
+| `ImportFbx` | `Asset/FbxImporter.h` | Reads an `.fbx` file into a `ModelData`. |
+| `GenerateTangents` | `Asset/Tangents.h` | MikkTSpace tangents for an indexed triangle list, shared by both importers. |
 | `ModelData`, `MeshData`, `SubmeshData`, `MeshVertex`, `MaterialData`, `NodeData` | `Asset/ModelData.h` | The engine's in-memory model: geometry, materials, images and node hierarchy. |
 | `ComputeWorldTransforms` | `Asset/ModelData.h` | Each node's transform into model space, from the hierarchy. |
 | `ImageData`, `ColorSpace` | `Asset/Image.h` | A decoded RGBA8 image with its mip chain. |
-| `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG decoding, and mip generation in the image's color space. |
+| `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG/TGA decoding, and mip generation in the image's color space. |
 
 ## Three representations, kept apart
 
 A model passes through three forms:
 
-1. **The source file** (glTF). Whatever the authoring tool wrote: JSON or binary, external or embedded buffers, many possible component types, PNG or JPEG images, node transforms as matrices or as components.
+1. **The source file** (glTF or FBX). Whatever the authoring tool wrote: JSON or binary, external or embedded buffers, many possible component types, PNG or JPEG images, node transforms as matrices or as components.
 2. **`ModelData`.** The engine's own description of a model, defined by the engine rather than by any file format. Every mesh is an indexed triangle list with one fixed vertex layout, every image is RGBA8 with a full mip chain, and every node transform is rotation, translation and scale.
 3. **Compiled assets.** `ModelData` split into a model, meshes, materials and textures, each saved in a binary file that loads without parsing (see [AssetSystem.md](AssetSystem.md)). The renderer creates GPU resources from these.
 
-The importer turns (1) into (2) and needs no GPU, so it runs in tests and in the command-line asset compiler. The renderer never sees glTF, and fastgltf and stb_image are linked to the engine `PRIVATE`, so no engine header exposes them.
+The importers turn (1) into (2) and need no GPU, so they run in tests and in the command-line asset compiler. The renderer never sees glTF or FBX, and fastgltf, ufbx and stb_image are linked to the engine `PRIVATE`, so no engine header exposes them.
 
-The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, and later texture compression and mesh optimisation), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF file without a project, still imports directly when it starts.
+The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, and later texture compression and mesh optimisation), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF or FBX file without a project, still imports directly when it starts.
 
 ## The glTF importer
 
@@ -75,11 +77,57 @@ Unsupported glTF content is either an error or skipped with a warning, never sil
 - A file that *requires* an extension the importer does not know (Draco or meshopt compression, KTX2/Basis textures, ...) fails to import, because it cannot be shown correctly. Extensions that are only *used*, not required, are skipped, as the glTF specification allows, but are listed in the warning below: they often change how a model looks (`KHR_materials_transmission` makes surfaces see-through, for example, and without it they are drawn opaque).
 - Content the importer understands but does not import yet (morph targets and their weight animations, cameras, vertex colors, extra texture coordinate sets, `KHR_texture_transform`, non-default samplers, points and lines) is collected while importing and reported in **one** warning at the end, so it is clear why a model may look different from other viewers.
 
+## The FBX importer
+
+Much character and animation content (Mixamo, most asset stores) is only available as FBX, so `ImportFbx` reads it into the same `ModelData`. Everything after the importer (splitting, compiling, the renderer, animation) is shared, and never knows which format a model came from.
+
+FBX is a proprietary format with no public specification, and its scene model is far richer than glTF's. [ufbx](https://github.com/ufbx/ufbx) does the parsing and, more importantly, the evening out: a single C file, tested against the files Autodesk's FBX SDK writes, that reads binary and ASCII FBX from version 6 on and turns them into a plain scene of nodes, meshes, skins and baked animation. OpenFBX, the other common open-source choice, is smaller but leaves pivots, unit and axis conversion, animation evaluation and material conversion to the caller, which is exactly the FBX-specific work that teaches little and is easy to get subtly wrong. The importer converts ufbx's scene into `ModelData`, much as the glTF importer converts fastgltf's.
+
+### Space and transforms
+
+Every FBX file declares its own up axis and unit: commonly Z up (3ds Max) and centimetres (Maya, Mixamo). ufbx is asked to convert everything to the engine's right-handed, Y-up space in metres, with the conversion folded into the nodes' transforms and the vertices (`UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY`) rather than left on the scene's root node, which the importer drops: its children become `ModelData::rootNodes`.
+
+An FBX node's transform has many more parts than translation, rotation and scale: rotation and scaling pivots and offsets, pre and post rotations, rotation orders, and a *geometry transform* that moves the node's mesh but not its children. ufbx combines all of them into one translation, rotation and scale per node, which is what `NodeData` holds. Geometry transforms are moved into the mesh's vertices, or onto a helper node between the node and its mesh when several nodes share the mesh. Nodes that do not inherit their parent's scale (Maya joints with *segment scale compensate*) are compensated for in their own transform, again with helper nodes where that cannot be done. A hierarchy whose world transforms are sheared (a rotated node under a non-uniformly scaled one) loses the shear, as it does from glTF (see `ComputeWorldTransforms`).
+
+### Geometry
+
+FBX meshes are polygons, and store attributes per *polygon corner*: a vertex can have a different normal or texture coordinate on each face it touches. Each material part of a mesh becomes a submesh. Its polygons are triangulated (`ufbx_triangulate_face`), each triangle corner gets a vertex of its own with all its attributes and skinning data, and identical corners are merged back into shared vertices (`ufbx_generate_indices`).
+
+- **Texture coordinates** are flipped vertically: FBX puts (0, 0) at the bottom-left of an image, the engine (like glTF) at the top-left.
+- **Normals** are generated by ufbx where the file has none, following the file's smoothing groups.
+- **Tangents** in the file are ignored, and MikkTSpace tangents generated for normal-mapped submeshes (with the same `GenerateTangents` the glTF importer uses). Exporters disagree about what FBX tangents mean, while normal map bakers agree on MikkTSpace.
+- **Instancing.** One FBX mesh can be placed by several nodes, and each node can give it different materials. Each different combination becomes a `MeshData` of its own, so instances that share materials share the mesh.
+
+### Materials and textures
+
+FBX has many shading models: the original Lambert and Phong, and the physically based ones of 3ds Max, Maya, Stingray and Blender. ufbx maps each to one set of metallic-roughness values (`ufbx_material::pbr`), which the importer copies into `MaterialData`. Phong's specular exponent becomes a roughness, for example, and Blender's principled materials, which Blender writes as Phong materials in a fixed way, are read back as PBR.
+
+- A connected texture **replaces** the color or value it is connected to, as it does in the tools that export FBX files, so a factor is 1 wherever there is a texture. glTF's factors instead multiply their textures; an FBX file's color under a texture is usually a leftover default.
+- **Roughness and metalness** usually come as two greyscale textures in FBX, while `MaterialData` (like glTF) wants one image with roughness in green and metalness in blue. The importer packs the two into one image after decoding them. A glossiness texture (used by some 3ds Max materials) is inverted as it is packed. If both maps use the same file, it is taken to be packed already.
+- **Opacity** below 1 makes a blended material. An opacity texture can only be used if it is the base color texture, whose alpha the renderer reads, and is then a cut-out (`AlphaMode::Mask`), as such textures (foliage, hair cards, fences) almost always are.
+- **Texture files.** Embedded images are decoded from the file. External ones are looked for where the file says, and then by file name next to the FBX file and in a `Textures` folder beside it or above it: a file exported on another machine often holds only paths that existed there. A texture that cannot be found is left out with a warning rather than failing the import, so the model still appears, untextured. `ListFbxDependencies` finds the same files, for the asset database to watch.
+
+### Skins
+
+Each FBX skin deformer becomes a `SkinData`. Its clusters are its joints: each cluster's bone node is a joint, and its *geometry to bone* matrix (the mesh's space, as bound, into the bone's) is exactly the engine's inverse bind matrix. FBX vertices can have any number of weights; ufbx sorts them, largest first, and the importer keeps four, scaled to sum to 1. A mesh with more than one skin uses the first.
+
+### Animation
+
+Each FBX animation stack (a *take*) becomes an `AnimationData`. FBX animates properties rather than transforms, with a cubic curve per Euler angle, in any of six rotation orders, possibly through several blended layers. Keeping that form would mean evaluating FBX's transform rules at run time, so ufbx bakes each stack instead (`ufbx_bake_anim`): it evaluates the curves and writes linearly interpolated translation, rotation and scale keys for each animated node, in the same spaces as the nodes' transforms. Curves already keyed at least 19.5 times a second are kept at their keys; others are resampled at 60 frames a second, above the usual clip rate, so that the splitter's own resampling to the clip rate (see [AssetSystem.md](AssetSystem.md#clips)) starts from an accurate curve. Empty stacks, which files without animation often still contain, are left out.
+
+### What is not supported
+
+As for glTF, a file that cannot be read fails, and content that is skipped is listed in one warning at the end: lights (FBX light intensities have no physical unit to convert from, so they cannot become photometric `LightData`), cameras, blend shapes, vertex colors, texture coordinate sets other than the first, texture transforms and wrap modes, opacity textures other than the base color texture, layered textures (the first image is used), and transmission and clear coat in physically based materials. Problems ufbx worked around while reading (broken indices, invalid strings) are logged too, one line per kind.
+
+### Checking it
+
+The [ufbx repository's test files](https://github.com/ufbx/ufbx/tree/master/data), several hundred FBX files from 3ds Max, Maya, MotionBuilder, Blender, ZBrush and others across FBX versions, all import. Over them, every node's world transform and every joint's skinning matrix (inverse bind matrix times the joint's world transform) matched ufbx's own evaluation, except two files with sheared hierarchies (see above).
+
 ## Images
 
 ### Decoding
 
-glTF images are PNG or JPEG files, which fastgltf hands over undecoded. [stb_image](https://github.com/nothings/stb) decodes them, always to 8-bit RGBA: one format keeps the importer and renderer simple, at the cost of memory for images with fewer channels and of precision for 16-bit PNGs. GPU block-compressed formats (BC7 and friends, stored in KTX2 files) are where texture storage is heading, and will replace this choice when the asset compiler exists. stb_image is not a hardened decoder and should only be given trusted files, which assets in an engine's own projects are.
+glTF images are PNG or JPEG files, which fastgltf hands over undecoded; FBX files add TGA, common in game art. [stb_image](https://github.com/nothings/stb) decodes all three, always to 8-bit RGBA: one format keeps the importer and renderer simple, at the cost of memory for images with fewer channels and of precision for 16-bit PNGs. GPU block-compressed formats (BC7 and friends, stored in KTX2 files) are where texture storage is heading, and will replace this choice when the asset compiler exists. stb_image is not a hardened decoder and should only be given trusted files, which assets in an engine's own projects are.
 
 Images are independent of each other, and decoding plus mip generation dominates import time, so images are processed in parallel with `std::for_each(std::execution::par, ...)`. Image sizes vary a lot within a model, which dynamic scheduling handles well. An exception escaping a parallel algorithm terminates the program, so each image catches its own errors, and the first is rethrown once all are done.
 
@@ -144,3 +192,4 @@ The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Ass
 
 - `ImageTests.cpp`: mip counts and dimensions, linear-space averaging of sRGB images, fractional weighting for odd sizes, alpha-weighted color, and rejection of undecodable data.
 - `GltfImporterTests.cpp`: listing a `.gltf`'s external files (`ListGltfDependencies`); a small glTF file written by the test (with a separate `.bin` buffer) checks indexed and strip primitives, generated flat normals, materials, the node hierarchy and world transforms, and that quaternion and matrix rotations both turn the way glTF specifies; plus files that must fail (missing file, required unknown extension, out-of-range index).
+- `FbxImporterTests.cpp`: a small ASCII FBX file written by the test, Z up and in centimetres as 3ds Max writes them, checks the conversion to Y up and metres, triangulation and flipped texture coordinates, a Phong material whose texture (a TGA, given by a path from another machine) is found next to the file or left out when missing, a two-bone skin (inverse bind matrices that put the mesh back where its node is, and weights sorted and normalised), and a baked animation; plus files that must fail.

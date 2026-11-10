@@ -1,6 +1,6 @@
 # Asset System
 
-This document describes how a project's source files become assets that the engine loads: asset ids, `.meta` files, compiling sources into a cache of binary files, loading those files at run time, and how the scene, the renderer and the editor use them. [AssetImport.md](AssetImport.md) covers the step before: reading a glTF file into the engine's model representation.
+This document describes how a project's source files become assets that the engine loads: asset ids, `.meta` files, compiling sources into a cache of binary files, loading those files at run time, and how the scene, the renderer and the editor use them. [AssetImport.md](AssetImport.md) covers the step before: reading a glTF or FBX file into the engine's model representation.
 
 ## Pieces
 
@@ -119,6 +119,7 @@ const Pikzel::CompileResult result = database.CompileStale();
 Compiling a source runs its importer, chosen by the file's extension and named in its `.meta` (`"importer"`), so that a `.meta` copied beside the wrong kind of file is reported rather than misread:
 
 - **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to).
+- **fbx** (`.fbx`) runs `ImportFbx` and splits the result in the same way, with the same settings. FBX files are converted to metres on import, so the import scale is only needed for a file whose declared unit is wrong.
 - **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).
 
 Each asset's file is written into `Library/Assets`, followed by an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
@@ -129,7 +130,7 @@ Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG,
 
 A source needs compiling if anything that went into its last compile has changed. The import record (`Library/Imports/<source id>.json`) lists:
 
-- the size and modification time of the source and of every file it read: a `.gltf`'s `.bin` buffers and image files, found before importing with `ListGltfDependencies`;
+- the size and modification time of the source and of every file it read: a `.gltf`'s `.bin` buffers and image files, found before importing with `ListGltfDependencies`, or an `.fbx`'s external textures, found with `ListFbxDependencies`;
 - a hash of the `.meta` file's contents, so changing an import setting recompiles the source, but touching the `.meta` without changing it does not;
 - the importer's version and the compiled format's version, so a change to either recompiles everything;
 - the assets produced. If any of their files is missing, the source is compiled again.

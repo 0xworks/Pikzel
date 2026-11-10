@@ -1,19 +1,19 @@
-// ModelViewer: imports a glTF model and draws it, with a camera that orbits it.
+// ModelViewer: imports a glTF or FBX model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]
+//    ModelViewer <model.gltf | model.glb | model.fbx> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
 // The example shows the path from a source asset to the screen:
 //
 //  - the model is imported on the CPU into the engine's own representation (ModelData,
-//    see Asset/GltfImporter.h), which knows nothing about the GPU;
+//    see Asset/GltfImporter.h and Asset/FbxImporter.h), which knows nothing about the GPU;
 //  - it is split into assets (SplitModel, see Asset/ModelSplitter.h): a model asset for
 //    its node hierarchy, and mesh, material, texture, skeleton and clip assets, which refer to
 //    each other by asset id. These go straight to an AssetManager (AssetManager::Add). A game would
 //    instead load assets compiled ahead of time by the asset compiler, and the editor
 //    compiles a project's sources itself (see Asset/AssetDatabase.h); this example skips
-//    that step, so it can show any glTF file without a project;
+//    that step, so it can show any glTF or FBX file without a project;
 //  - the model's node hierarchy becomes entities in a Scene (InstantiateModel): each node
 //    an entity with a Transform, the nodes with meshes holding a MeshInstance that names
 //    the mesh by asset id, and the nodes with lights a Light. A skeleton's joints become
@@ -54,6 +54,7 @@
 // the engine is built with PKZL_ENABLE_D3D12).
 
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
@@ -79,6 +80,7 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -112,7 +114,7 @@ constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb | model.fbx> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]";
 
 
 struct Options {
@@ -388,7 +390,11 @@ void ChooseClips(pk::Scene& scene, const pk::ModelAsset& model, const std::vecto
 
 
 void Run(const Options& options) {
-   pk::ModelData model = pk::ImportGltf(options.modelPath);
+   std::string extension = options.modelPath.extension().string();
+   std::ranges::transform(extension, extension.begin(), [](const unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+   });
+   pk::ModelData model = extension == ".fbx" ? pk::ImportFbx(options.modelPath) : pk::ImportGltf(options.modelPath);
    if (model.vertices.empty()) {
       PKZL_LOG_WARN("The model has no triangles to draw");
    }

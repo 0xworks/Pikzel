@@ -72,7 +72,8 @@ The project is built around the following technologies.
 | .NET / C# | Managed scripting |
 | miniaudio | Audio backend |
 | fastgltf | glTF asset importing |
-| stb_image | PNG and JPEG decoding |
+| ufbx | FBX asset importing |
+| stb_image | PNG, JPEG and TGA decoding |
 | MikkTSpace | Tangent generation for normal maps |
 | meshoptimizer | Mesh optimisation |
 | KTX-Software | Texture processing |
@@ -120,7 +121,7 @@ A separate asset-processing pipeline converts source assets into runtime-ready r
 build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
 ```
 
-glTF models are supported today. Texture compression, mesh optimisation and animation processing are planned.
+glTF and FBX models are supported today. Texture compression, mesh optimisation and animation processing are planned.
 
 ## Animation and IK
 
