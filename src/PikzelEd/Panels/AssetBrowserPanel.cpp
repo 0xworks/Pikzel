@@ -305,7 +305,7 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       if (ImGui::BeginChild("Tree")) {
          if (m_Database.GetSources().empty() && m_GraphFiles.empty()) {
             const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-            ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb) and HDR panoramas (.hdr) in the project's Assets folder.");
+            ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb), FBX models (.fbx) and HDR panoramas (.hdr) in the project's Assets folder.");
          }
          DrawFolder(BuildFolderTree(m_Database.GetSources(), m_GraphFiles));
       }
@@ -547,7 +547,7 @@ void AssetBrowserPanel::DrawDetails() {
    }
    ImGui::Spacing();
 
-   if (source->importer != AssetImporter::Gltf) {
+   if (!IsModelImporter(source->importer)) {
       ImGui::TextDisabled("No import settings");
       if (ImGui::Button("Reimport")) {
          m_ReimportRequest = source->id;

@@ -18,6 +18,7 @@ target_sources(
       Asset/AssetDatabaseTests.cpp
       Asset/AssetFileTests.cpp
       Asset/AssetManagerTests.cpp
+      Asset/FbxImporterTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Asset/ModelSplitterTests.cpp

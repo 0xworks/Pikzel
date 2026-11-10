@@ -30,6 +30,8 @@ target_sources(
       Asset/AssetManager.cpp
       Asset/AssetTypes.h
       Asset/AssetTypes.cpp
+      Asset/FbxImporter.h
+      Asset/FbxImporter.cpp
       Asset/GltfImporter.h
       Asset/GltfImporter.cpp
       Asset/Image.h
@@ -41,6 +43,8 @@ target_sources(
       Asset/ModelSplitter.cpp
       Asset/ProjectSettings.h
       Asset/ProjectSettings.cpp
+      Asset/Tangents.h
+      Asset/Tangents.cpp
 
       Core/BinaryStream.h
       Core/BinaryStream.cpp
@@ -167,7 +171,7 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # engine interface exposes EnTT types (see Scene/Scene.h).
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
-# fastgltf, stb_image and MikkTSpace are details of the asset importers, which produce
+# fastgltf, ufbx, stb_image and MikkTSpace are details of the asset importers, which produce
 # engine types, and nlohmann/json is a detail of the serializers (see
 # Core/FieldSerialization.h).
 target_link_libraries(
@@ -180,6 +184,7 @@ target_link_libraries(
       NRI
       glfw
       fastgltf::fastgltf
+      ufbx::ufbx
       stb::stb
       mikktspace::mikktspace
       nlohmann_json::nlohmann_json

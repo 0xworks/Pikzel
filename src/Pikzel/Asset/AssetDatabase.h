@@ -18,7 +18,7 @@
 //
 // A project is a directory with two folders:
 //
-//    Assets/    source files (glTF models, HDR panoramas), each with a .meta file beside
+//    Assets/    source files (glTF and FBX models, HDR panoramas), each with a .meta file beside
 //               it. Kept in version control.
 //    Library/   everything generated from them: compiled assets (Library/Assets, see
 //               AssetFile.h) and a record of each source's last import (Library/Imports).
@@ -54,15 +54,16 @@
 // misread:
 //
 //    gltf   .gltf, .glb   a ModelAsset, with the meshes, materials, textures and skeletons it uses
+//    fbx    .fbx          the same as gltf: both importers produce ModelData, split the same way
 //    hdr    .hdr          an EnvironmentAsset: the panorama, scaled down if it is very wide
 //
-// Only glTF sources have import settings so far; an HDR source's .meta holds only its id.
+// Only model sources have import settings so far; an HDR source's .meta holds only its id.
 //
 // Staleness
 // ---------
 // After compiling a source, the database writes an import record to
 // Library/Imports/<source id>.json: the size and modification time of the source and of
-// every file it reads (a .gltf's .bin and image files), a hash of the .meta's contents, the
+// every file it reads (a .gltf's .bin and image files, an .fbx's external textures), a hash of the .meta's contents, the
 // importer's and compiled format's versions, and the assets produced. A source is stale,
 // and needs compiling, if any of those differ from what is on disk now, or a produced
 // asset's file is missing. Sizes and times are cheap to check, so checking a large project
@@ -78,8 +79,15 @@ namespace Pikzel {
 // What compiles a source, chosen by its file's extension.
 enum class AssetImporter : uint8_t {
    Gltf,
+   Fbx,
    Hdr,
 };
+
+// Whether the importer produces a model (with ModelImportSettings), rather than a single
+// asset with no settings.
+constexpr bool IsModelImporter(const AssetImporter importer) {
+   return importer == AssetImporter::Gltf || importer == AssetImporter::Fbx;
+}
 
 enum class AssetSourceState {
    // Compiled, and nothing has changed since.
@@ -106,7 +114,7 @@ struct AssetSource {
    // Relative to the Assets folder.
    std::filesystem::path path;
    AssetImporter importer = AssetImporter::Gltf;
-   // Only used by the glTF importer.
+   // Only used by the model importers (see IsModelImporter).
    ModelImportSettings settings;
    AssetSourceState state = AssetSourceState::Stale;
    // Why the last compile failed, when state is Failed.
@@ -163,7 +171,7 @@ public:
    // .meta files found by the last Refresh whose source file does not exist.
    const std::vector<std::filesystem::path>& GetOrphanedMetaFiles() const;
 
-   // Saves new import settings for a glTF source to its .meta file. The source is then
+   // Saves new import settings for a model source to its .meta file. The source is then
    // stale, and the next CompileStale compiles it with them. Throws std::runtime_error for a
    // source of another kind, which has no settings.
    void SetImportSettings(AssetId sourceId, const ModelImportSettings& settings);

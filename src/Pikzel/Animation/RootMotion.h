@@ -41,6 +41,10 @@ enum class RootMotionRotation : uint8_t {
 };
 
 // Which parts of the root joint's movement become root motion. The rest stays in the pose.
+//
+// The axes are those of the space ExtractRootMotion is given. The importer gives it the
+// model's axes (y up) even when the skeleton hangs from a node that turns it, such as an FBX
+// "Armature" lying z-up (see ExtractClipRootMotion in Asset/ModelSplitter.cpp).
 struct RootMotionMask {
    // The x, y and z of the joint's translation, in model space. The default takes horizontal
    // movement (x and z) and leaves the vertical in the pose, so that a walk's bob and a jump's

@@ -305,6 +305,48 @@ TEST_CASE("Root motion is taken out of the joint the settings name", "[asset][sp
 }
 
 
+TEST_CASE("Root motion's axes are the model's, even when the skeleton hangs from a turned node", "[asset][split][animation]") {
+   // The skeleton hangs from a root node turned a quarter turn back about x, as an FBX file's
+   // z-up "Armature" is once converted to y up: the skeleton's +z is the model's up (+y), and
+   // its +y the model's -z.
+   pk::ModelData model = MakeSkinnedModel({1, 2});
+   model.nodes[0].localTransform.rotation = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), -std::numbers::pi_v<float> / 2.0f);
+   model.nodes[1].localTransform = Translation(0.0f, 0.0f, 1.0f);
+
+   // In the skeleton's axes, the hip walks two metres along y, bobbing along z, and turns a
+   // quarter turn about z: across the model's ground, and about its up axis.
+   const float quarterTurn = std::sqrt(0.5f);
+   pk::AnimationData walk{.name = "Walk"};
+   walk.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 0.5f, 1.0f}, .values = {rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_set(0.0f, 1.0f, 0.9f), rtm::vector_set(0.0f, 2.0f, 1.0f)}});
+   walk.channels.push_back({.node = 1, .path = pk::AnimationPath::Rotation, .times = {0.0f, 1.0f}, .values = {rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f), rtm::vector_set(0.0f, 0.0f, quarterTurn, quarterTurn)}});
+   model.animations.push_back(std::move(walk));
+
+   // The default mask: the model's x and z, and yaw about its y.
+   pk::ModelImportSettings settings{.clipSampleRate = 2.0f};
+   settings.rootMotion.joint = "Hip";
+   const pk::ImportedModel imported = pk::SplitModel(std::move(model), s_SourceId, "Leg", settings);
+
+   // The root track is in the skeleton's space, where the runtime plays it: the walk along y
+   // and the turn about z, without the bob.
+   const pk::Clip& clip = imported.clips[0].asset.clip;
+   REQUIRE(clip.GetRootMotion().size() == 3);
+   const rtm::vqvf& end = clip.GetRootMotion()[2];
+   CHECK(rtm::vector_get_x(end.translation) == Catch::Approx(0.0f).margin(1e-5));
+   CHECK(rtm::vector_get_y(end.translation) == Catch::Approx(2.0f));
+   CHECK(rtm::vector_get_z(end.translation) == Catch::Approx(0.0f).margin(1e-5));
+   CHECK(std::abs(rtm::quat_get_z(end.rotation)) == Catch::Approx(quarterTurn));
+
+   // The hip keeps its bob, and neither moves along y nor turns.
+   const pk::ClipJoint& hip = clip.GetJoints()[0];
+   REQUIRE(hip.translation.count == 3);
+   const rtm::vector4f middle = clip.GetTranslations()[hip.translation.first + 1];
+   CHECK(rtm::vector_get_y(middle) == Catch::Approx(0.0f).margin(1e-5));
+   CHECK(rtm::vector_get_z(middle) == Catch::Approx(0.9f));
+   const rtm::quatf hipEnd = clip.GetRotations()[hip.rotation.first + hip.rotation.count - 1];
+   CHECK(std::abs(rtm::quat_get_w(hipEnd)) == Catch::Approx(1.0f));
+}
+
+
 TEST_CASE("A clip's own settings override the model's root motion, and give it events", "[asset][split][animation]") {
    pk::ModelImportSettings settings{.clipSampleRate = 2.0f};
    settings.rootMotion.joint = "Hip";

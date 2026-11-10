@@ -279,11 +279,34 @@ std::vector<JointFrames> ResampleJoints(const std::span<const JointChannels> joi
 }
 
 
+// The rotation from a skeleton's model space, the space of the node its root joint hangs from,
+// to the model's: the rotations of that node and each of its ancestors, combined. Importers
+// often put an axis change there, on an "Armature" node (ufbx's conversion from an FBX file's
+// z-up to y-up goes on the scene's root nodes, and some glTF exporters leave a skeleton lying
+// on its back), so the skeleton's own axes need not be the model's.
+rtm::quatf GetSkeletonOrientation(const ModelData& model, const uint32_t rootJointNode) {
+   const std::vector<uint32_t> ancestry = GetAncestry(model, rootJointNode);
+   rtm::quatf orientation = rtm::quat_identity();
+   // Up the hierarchy from the root joint's parent, each ancestor applied after the ones below it.
+   for (const uint32_t node : ancestry | std::views::drop(1)) {
+      orientation = rtm::quat_mul(orientation, model.nodes[node].localTransform.rotation);
+   }
+   return rtm::quat_normalize(orientation);
+}
+
+
 // Takes root motion out of one joint of a skeleton's frames (see ExtractRootMotion), and
 // returns the root track. The joint's movement is measured in model space, so its ancestors'
 // frames are needed too; parts of a joint no channel drives are at rest. The joint's rotation
 // and translation are rewritten for every frame, and its scale left alone.
-std::vector<rtm::vqvf> ExtractClipRootMotion(std::vector<JointFrames>& frames, const Skeleton& skeleton, const uint16_t joint, const RootMotionMask& mask, const uint32_t frameCount) {
+//
+// The mask's axes and yaw are the model's (y up), but the track is in the skeleton's model
+// space, where the runtime plays it, and the two can be turned from one another (see
+// GetSkeletonOrientation). So the movement is measured turned by orientation, the rotation
+// from the skeleton's space to the model's, and the track turned back. With U that rotation, a
+// motion R measured in the model's orientation moves a point p of the skeleton to
+// p U R inverse(U), so the skeleton's track is U then R then inverse(U).
+std::vector<rtm::vqvf> ExtractClipRootMotion(std::vector<JointFrames>& frames, const Skeleton& skeleton, const uint16_t joint, const RootMotionMask& mask, const uint32_t frameCount, const rtm::quatf orientation) {
    const auto getLocal = [&](const uint16_t index, const uint32_t frame) {
       const rtm::vqvf& rest = skeleton.GetRestPose()[index];
       const auto& rotations = frames[index][static_cast<std::size_t>(AnimationPath::Rotation)];
@@ -296,18 +319,27 @@ std::vector<rtm::vqvf> ExtractClipRootMotion(std::vector<JointFrames>& frames, c
       );
    };
 
+   const rtm::vqvf toModel = rtm::vqv_set(orientation, rtm::vector_zero(), rtm::vector_set(1.0f));
    std::vector<rtm::vqvf> jointFrames(frameCount);
    std::vector<rtm::vqvf> parentFrames(frameCount, rtm::vqv_identity());
    const std::span<const uint16_t> parents = skeleton.GetParents();
    for (uint32_t frame = 0; frame < frameCount; ++frame) {
       jointFrames[frame] = getLocal(joint, frame);
-      // Up the hierarchy, each ancestor applied after the ones below it.
+      // Up the hierarchy, each ancestor applied after the ones below it, and then the turn to
+      // the model's axes.
       for (uint16_t ancestor = parents[joint]; ancestor != NoParent; ancestor = parents[ancestor]) {
          parentFrames[frame] = rtm::vqv_mul(parentFrames[frame], getLocal(ancestor, frame));
       }
+      parentFrames[frame] = rtm::vqv_mul(parentFrames[frame], toModel);
    }
 
+   // ExtractRootMotion writes each joint frame back relative to its parent frame, which
+   // includes the turn, so the joint frames come back in the skeleton's own space.
    std::vector<rtm::vqvf> track = ExtractRootMotion(jointFrames, parentFrames, mask);
+   const rtm::vqvf fromModel = rtm::vqv_inverse(toModel);
+   for (rtm::vqvf& root : track) {
+      root = rtm::vqv_normalize(rtm::vqv_mul(rtm::vqv_mul(toModel, root), fromModel));
+   }
 
    std::vector<rtm::vector4f>& rotations = frames[joint][static_cast<std::size_t>(AnimationPath::Rotation)];
    std::vector<rtm::vector4f>& translations = frames[joint][static_cast<std::size_t>(AnimationPath::Translation)];
@@ -455,7 +487,7 @@ void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId s
          std::vector<rtm::vqvf> rootTrack;
          if (!rootMotion.joint.empty()) {
             if (const std::optional<uint16_t> joint = skeletonAsset.skeleton.FindJoint(rootMotion.joint)) {
-               rootTrack = ExtractClipRootMotion(frames, skeletonAsset.skeleton, *joint, rootMotion.mask, frameCount);
+               rootTrack = ExtractClipRootMotion(frames, skeletonAsset.skeleton, *joint, rootMotion.mask, frameCount, GetSkeletonOrientation(model, rootNode));
                if (rootMotion.isDiscarded) {
                   rootTrack.clear();
                }

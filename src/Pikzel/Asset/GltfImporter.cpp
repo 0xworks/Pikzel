@@ -1,11 +1,10 @@
 #include "Pikzel/Asset/GltfImporter.h"
+#include "Pikzel/Asset/Tangents.h"
 #include "Pikzel/Core/Log.h"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
 #include <fastgltf/types.hpp>
-
-#include <mikktspace.h>
 
 #include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
@@ -26,7 +25,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -144,95 +142,6 @@ void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<SkinVert
    indices.resize(vertices.size());
    for (std::size_t i = 0; i < indices.size(); ++i) {
       indices[i] = static_cast<uint32_t>(i);
-   }
-}
-
-
-// Generates MikkTSpace tangents, which is what glTF requires when a file has none.
-//
-// A normal map holds normals relative to a tangent frame, and only decodes correctly in the
-// frame the baking tool used. MikkTSpace is the de facto standard for that frame, and it is
-// defined per triangle corner, not per vertex: corners that share a vertex can need
-// different tangents, for example on either side of a UV seam or of a mirrored texture.
-// So the triangles are first split into separate corners, MikkTSpace fills in each corner's
-// tangent, and corners that came out identical in every attribute are merged back into one
-// vertex.
-//
-// Texture coordinates are given to MikkTSpace with v flipped (1 - v). glTF puts (0, 0) at
-// the top-left of an image, while tangent-space normal maps (and the bakers that make them)
-// expect the bitangent to point up the image, the OpenGL convention.
-//
-// Skinning data, if there is any, travels with each corner, and corners are only merged if
-// it matches too.
-void GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
-   // A corner is a vertex and its skinning data (all zero for an unskinned mesh), kept
-   // together so that merging compares both.
-   struct Corner {
-      MeshVertex vertex;
-      SkinVertex skin;
-   };
-   std::vector<Corner> corners;
-   corners.reserve(indices.size());
-   for (const uint32_t index : indices) {
-      corners.push_back({vertices[index], skinVertices.empty() ? SkinVertex{} : skinVertices[index]});
-   }
-
-   // MikkTSpace is a C library: it asks for mesh data through function pointers, passing
-   // back the user data pointer. Captureless lambdas convert to plain function pointers.
-   SMikkTSpaceInterface callbacks = {};
-   callbacks.m_getNumFaces = [](const SMikkTSpaceContext* context) {
-      return static_cast<int>(static_cast<std::vector<Corner>*>(context->m_pUserData)->size() / 3);
-   };
-   callbacks.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) {
-      return 3;
-   };
-   callbacks.m_getPosition = [](const SMikkTSpaceContext* context, float position[], const int face, const int corner) {
-      const MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
-      std::ranges::copy(vertex.position, position);
-   };
-   callbacks.m_getNormal = [](const SMikkTSpaceContext* context, float normal[], const int face, const int corner) {
-      const MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
-      std::ranges::copy(vertex.normal, normal);
-   };
-   callbacks.m_getTexCoord = [](const SMikkTSpaceContext* context, float uv[], const int face, const int corner) {
-      const MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
-      uv[0] = vertex.uv[0];
-      uv[1] = 1.0f - vertex.uv[1];
-   };
-   callbacks.m_setTSpaceBasic = [](const SMikkTSpaceContext* context, const float tangent[], const float sign, const int face, const int corner) {
-      MeshVertex& vertex = (*static_cast<std::vector<Corner>*>(context->m_pUserData))[face * 3 + corner].vertex;
-      vertex.tangent = {tangent[0], tangent[1], tangent[2], sign};
-   };
-
-   SMikkTSpaceContext mikkContext = {};
-   mikkContext.m_pInterface = &callbacks;
-   mikkContext.m_pUserData = &corners;
-   if (!genTangSpaceDefault(&mikkContext)) {
-      throw std::runtime_error("Tangent generation failed");
-   }
-
-   // Merge identical corners. MeshVertex is all floats and SkinVertex four 16-bit joints and
-   // four floats, so a Corner has no padding and comparing bytes compares values. (0.0 and
-   // -0.0 differ as bytes, which only means two such corners stay separate: harmless.) The
-   // keys view into corners, which no longer changes size.
-   static_assert(sizeof(Corner) == sizeof(MeshVertex) + sizeof(SkinVertex), "Corner must have no padding");
-   const auto bytes = [](const Corner& corner) {
-      return std::string_view(reinterpret_cast<const char*>(&corner), sizeof(Corner));
-   };
-   const bool isSkinned = !skinVertices.empty();
-   std::unordered_map<std::string_view, uint32_t> merged;
-   merged.reserve(corners.size());
-   vertices.clear();
-   skinVertices.clear();
-   for (std::size_t i = 0; i < corners.size(); ++i) {
-      const auto [it, isNew] = merged.try_emplace(bytes(corners[i]), static_cast<uint32_t>(vertices.size()));
-      if (isNew) {
-         vertices.push_back(corners[i].vertex);
-         if (isSkinned) {
-            skinVertices.push_back(corners[i].skin);
-         }
-      }
-      indices[i] = it->second;
    }
 }
 

@@ -4,11 +4,12 @@
 
 // stb_image is a single-header library: exactly one source file defines
 // STB_IMAGE_IMPLEMENTATION before including it, which compiles the implementation there.
-// Only the decoders the engine needs are built (PNG and JPEG for glTF, Radiance HDR for
-// environment maps), and only decoding from memory.
+// Only the decoders the engine needs are built (PNG and JPEG for glTF, TGA as well for FBX,
+// Radiance HDR for environment maps), and only decoding from memory.
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_TGA
 #define STBI_ONLY_HDR
 #define STBI_NO_STDIO
 #include <stb_image.h>
