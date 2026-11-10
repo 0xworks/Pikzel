@@ -442,7 +442,7 @@ void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId s
          const uint32_t rootNode = plan.jointNodes[skeleton].front();
          const float rootScale = std::ranges::contains(modelAsset.rootNodes, rootNode) ? settings.scale : 1.0f;
          const SkeletonAsset& skeletonAsset = result.skeletons[skeleton].asset;
-         const std::string clipName = skeletonChannels.size() > 1 ? std::format("{} ({})", name, skeletonAsset.name) : name;
+         const std::string clipName = skeletonChannels.size() > 1 ? std::format("{} ({})", name, skeletonAsset.skeleton.GetJointNames().front()) : name;
          clipNames.insert(clipName);
 
          // The clip's own settings, if it has any, and the root motion settings that apply to it.
@@ -593,7 +593,11 @@ ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string na
          parents.push_back(node == jointNodes.front() ? NoParent : skeletonPlan.joints[*modelNode.parent]->second);
          restPose.push_back(modelNode.localTransform);
       }
-      std::string skeletonName = names.front();
+      // Named after the model, as that is how it is looked for among the assets of several
+      // characters, whose root joints are all called "root" or "Hips". A model with more than
+      // one skeleton tells them apart by their root joints. The name is only for showing: the
+      // id comes from the key, so renaming the model changes no references.
+      std::string skeletonName = skeletonPlan.jointNodes.size() == 1 ? modelAsset.name : std::format("{} ({})", modelAsset.name, names.front());
       SkeletonAsset skeleton{.name = std::move(skeletonName), .skeleton = Skeleton(std::move(names), std::move(parents), std::move(restPose))};
       result.skeletons.push_back({.id = skeletonIds[i], .key = std::move(skeletonKeys[i]), .asset = std::move(skeleton)});
       modelAsset.skeletons.push_back({.skeleton = skeletonIds[i], .jointNodes = jointNodes});

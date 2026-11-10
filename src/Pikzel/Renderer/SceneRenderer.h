@@ -79,7 +79,7 @@ struct SceneView {
 //
 // Each frame it renders:
 //
-//  0. skinned meshes, posed by their Animators, into the frame's skinned vertex buffer, in a
+//  0. skinned meshes, posed by their skeletons (SkeletonPose), into the frame's skinned vertex buffer, in a
 //     compute pass that every pass below then reads vertices from (see "Skinning" in
 //     docs/Animation.md);
 //  1. cascaded shadow maps for the brightest directional light, fitted to the camera's view
@@ -143,7 +143,7 @@ public:
 
    // Records the frame's rendering into frame.commandList, into its back buffer and depth
    // buffer. WorldTransforms must be up to date (Scene::UpdateWorldTransforms), and so must
-   // Animators' poses (AnimationSystem::Update). Call it at most once per frame: the frame's
+   // skeletons' poses (AnimationSystem::Update). Call it at most once per frame: the frame's
    // skinned vertices are made here, into buffers that the frame's draws read later.
    void Render(const Scene& scene, const SceneView& view, Frame& frame);
 
@@ -184,7 +184,7 @@ private:
       // Where its vertices start in the frame's skinned vertex buffer.
       uint32_t firstVertex = 0;
       // Its vertices are in its skeleton's model space, the space of the entity the
-      // skeleton hangs from (Animator::SkeletonEntity); this places that in the world.
+      // skeleton hangs from (its SkeletonPose's); this places that in the world.
       rtm::matrix3x4f world = rtm::matrix_identity();
       // The box around its vertices, in the same space.
       BoundingBox bounds;
@@ -232,7 +232,7 @@ private:
    // lists the entity ids (handles plus one) to draw; empty means draw everything.
    void DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, std::span<const uint32_t> ids, uint32_t inFlightIndex);
 
-   // Skins every skinned mesh instance whose Animator has a pose, into the frame's skinned
+   // Skins every skinned mesh instance whose skeleton has a pose, into the frame's skinned
    // vertex buffer, and records where each went in m_SkinnedDraws.
    void SkinMeshes(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
 

@@ -5,6 +5,7 @@
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -68,10 +69,12 @@ AssetHandle<ClipAsset>& AnimationSystem::RequestClip(const AssetId id) {
 
 
 void AnimationSystem::LoadAssets(const Scene& scene) {
-   scene.Each<const Animator>([&](Entity, const Animator& animator) {
-      if (!animator.Skeleton.IsNull()) {
-         Wait(RequestSkeleton(animator.Skeleton));
+   scene.Each<const SkeletonPose>([&](Entity, const SkeletonPose& pose) {
+      if (!pose.Skeleton.IsNull()) {
+         Wait(RequestSkeleton(pose.Skeleton));
       }
+   });
+   scene.Each<const Animator>([&](Entity, const Animator& animator) {
       if (!animator.Clip.IsNull()) {
          Wait(RequestClip(animator.Clip));
       }
@@ -92,7 +95,7 @@ void AnimationSystem::ReleaseAssets() {
    m_Skeletons.clear();
    m_Clips.clear();
    m_MismatchedClips.clear();
-   m_InvalidSkeletonEntities.clear();
+   m_AnimatorsWithoutSkeleton.clear();
 }
 
 
@@ -102,69 +105,83 @@ const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
 
 
 void AnimationSystem::Update(Scene& scene, const float deltaTime) {
+   // Every skeleton starts the update in its rest pose, and Animators play their clips over
+   // it. A skeleton that nothing animates, because its Animator was removed or it never had
+   // one, then stands at rest rather than frozen in whatever pose it was last given. Copying
+   // the precomputed model space rest pose is cheap next to sampling a clip.
+   scene.Each<SkeletonPose>([&](Entity, SkeletonPose& pose) {
+      const SkeletonAsset* skeletonAsset = pose.Skeleton.IsNull() ? nullptr : RequestSkeleton(pose.Skeleton).Get();
+      if (skeletonAsset == nullptr) {
+         // No skeleton, or one still loading or that failed to: no pose.
+         pose.ModelPose.clear();
+         pose.PoseSkeleton = {};
+         return;
+      }
+      // The vector keeps its memory from one update to the next, so this allocates only the
+      // first time, or for a bigger skeleton.
+      const std::span<const rtm::vqvf> restPose = skeletonAsset->skeleton.GetModelRestPose();
+      pose.ModelPose.assign(restPose.begin(), restPose.end());
+      pose.PoseSkeleton = pose.Skeleton;
+   });
+
    scene.Each<Animator>([&](const Entity entity, Animator& animator) {
       animator.RootMotion = rtm::vqv_identity();
       animator.Events.clear();
 
-      if (FindSkeletonEntity(scene, entity, animator).IsNull()) {
-         if (const Id id = scene.Get<const Id>(entity); m_InvalidSkeletonEntities.insert(id).second) {
-            PKZL_CORE_LOG_WARN("Animator of entity {}: its skeleton entity {} is not the entity or one below it, so its pose is placed relative to the Animator's own entity", id, animator.SkeletonEntity);
+      const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
+      if (skeletonEntity.IsNull()) {
+         if (const Id id = scene.Get<const Id>(entity); m_AnimatorsWithoutSkeleton.insert(id).second) {
+            PKZL_CORE_LOG_WARN("Animator of entity {} has no skeleton to play: there is no SkeletonPose on its entity or below it", id);
          }
-      }
-
-      const SkeletonAsset* skeletonAsset = animator.Skeleton.IsNull() ? nullptr : RequestSkeleton(animator.Skeleton).Get();
-      if (skeletonAsset == nullptr) {
-         // No skeleton, or one still loading or that failed to: no pose.
-         animator.ModelPose.clear();
-         animator.PoseSkeleton = {};
          return;
       }
+      SkeletonPose& pose = scene.Get<SkeletonPose>(skeletonEntity);
+      // Not loaded yet: the clip waits for it, rather than playing on unseen.
+      if (pose.ModelPose.empty()) {
+         return;
+      }
+      const SkeletonAsset* skeletonAsset = RequestSkeleton(pose.Skeleton).Get();
       const Skeleton& skeleton = skeletonAsset->skeleton;
 
       // A clip made for another skeleton would move the wrong joints, or read past the end of
-      // the pose. Until retargeting exists, it is not played.
+      // the pose. Until retargeting exists, it is not played, and the skeleton stays at rest.
       const ClipAsset* clipAsset = FindClip(animator.Clip);
-      if (clipAsset != nullptr && (clipAsset->skeleton != animator.Skeleton || clipAsset->clip.GetJointCount() != skeleton.GetJointCount())) {
+      if (clipAsset == nullptr) {
+         return;
+      }
+      if (clipAsset->skeleton != pose.Skeleton || clipAsset->clip.GetJointCount() != skeleton.GetJointCount()) {
          if (m_MismatchedClips.insert(animator.Clip).second) {
             PKZL_CORE_LOG_WARN("Clip '{}' was made for another skeleton than '{}', and cannot be played on it", clipAsset->name, skeletonAsset->name);
          }
-         clipAsset = nullptr;
+         return;
       }
 
-      // The vectors keep their memory from one update to the next, so this allocates only the
-      // first time, or for a bigger skeleton.
+      const Clip& clip = clipAsset->clip;
+      // The span starts where the time is now, so a time set directly (by scrubbing) since the
+      // last update moves nothing and fires nothing.
+      const float speed = animator.Speed * animator.PlaybackRate;
+      const float startTime = ClampNormalizedTime(animator.Time);
+      const PlaybackStep step = AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, speed, animator.IsLooping);
+      const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
+
+      animator.RootMotion = GetRootMotion(clip, span);
+      m_CrossedEvents.clear();
+      FindCrossedEvents(clip, span, m_CrossedEvents);
+      for (const uint32_t event : m_CrossedEvents) {
+         animator.Events.push_back({.name = clip.GetEvents()[event].name, .clip = animator.Clip});
+      }
+
       const uint32_t jointCount = skeleton.GetJointCount();
-      animator.ModelPose.resize(jointCount);
-      if (clipAsset == nullptr) {
-         LocalToModel(skeleton, skeleton.GetRestPose(), animator.ModelPose);
-      } else {
-         const Clip& clip = clipAsset->clip;
-         // The span starts where the time is now, so a time set directly (by scrubbing) since
-         // the last update moves nothing and fires nothing.
-         const float speed = animator.Speed * animator.PlaybackRate;
-         const float startTime = ClampNormalizedTime(animator.Time);
-         const PlaybackStep step = AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, speed, animator.IsLooping);
-         const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
-
-         animator.RootMotion = GetRootMotion(clip, span);
-         m_CrossedEvents.clear();
-         FindCrossedEvents(clip, span, m_CrossedEvents);
-         for (const uint32_t event : m_CrossedEvents) {
-            animator.Events.push_back({.name = clip.GetEvents()[event].name, .clip = animator.Clip});
-         }
-
-         m_LocalPose.resize(jointCount);
-         const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
-         SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
-         LocalToModel(skeleton, localPose, animator.ModelPose);
-      }
-      animator.PoseSkeleton = animator.Skeleton;
+      m_LocalPose.resize(jointCount);
+      const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
+      SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
+      LocalToModel(skeleton, localPose, pose.ModelPose);
    });
 }
 
 
 // Root motion is measured in the skeleton's model space, the space of the entity the
-// skeleton hangs from, and the Animator's entity is the one to move. Say R is the transform
+// skeleton hangs from (its SkeletonPose's), and the Animator's entity is the one to move. Say R is the transform
 // from the skeleton entity's space to the Animator entity's (the Transforms between them,
 // combined), and M the motion. Applied to the skeleton entity's own Transform, M would move a
 // point p of the skeleton to p M R in the Animator entity's space (row vectors, as everywhere
@@ -187,9 +204,8 @@ void AnimationSystem::ApplyRootMotion(Scene& scene) const {
       }
       Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
 
-      // A missing or misplaced skeleton entity is reported by Update; the pose is then taken
-      // to be in the Animator entity's own space, as the renderer takes it.
-      const Entity skeletonEntity = FindSkeletonEntity(scene, entity, animator);
+      // The skeleton is the Animator's entity or one below it (see FindAnimatedSkeleton).
+      const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
       if (!skeletonEntity.IsNull() && skeletonEntity != entity) {
          const Transform toAnimator = FindTransformToAncestor(scene, skeletonEntity, entity);
          const Transform fromAnimator = RelativeTransform(Transform{}, toAnimator, Transform{});

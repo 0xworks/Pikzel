@@ -57,7 +57,7 @@ struct ModelImportSettings {
    // exported together usually share one rig, and so one root joint.
    RootMotionSettings rootMotion;
    // Settings for particular clips, by clip name: the name of the animation it is made from,
-   // followed by its skeleton's in brackets when the animation moves several ("Walk (Hips)").
+   // followed by its skeleton's root joint in brackets when the animation moves several skeletons ("Walk (Hips)").
    std::map<std::string, ClipImportSettings, std::less<>> clips;
 
    bool operator==(const ModelImportSettings&) const = default;
@@ -110,14 +110,15 @@ struct ImportedModel {
 // left as it is. Clips are given the events their settings list.
 //
 // Sub-asset ids are derived from sourceId and a key made of the kind and name of each
-// part, "Mesh/Body", "Material/Visor", "Texture/BaseColor", "Skeleton/Hips" (a skeleton is
-// named after its root joint), "Clip/Walk". Parts with no name use their
+// part, "Mesh/Body", "Material/Visor", "Texture/BaseColor", "Skeleton/Hips" (a skeleton's key
+// uses its root joint), "Clip/Walk". Parts with no name use their
 // index, "Mesh/#3", and a name used more than once gets the number of its earlier uses
 // added, "Mesh/Body#1". So reimporting the source, even after it has been re-exported with
 // its parts in a different order, gives each part the id it had before, and everything
 // that refers to it keeps working, as long as the parts keep their names.
 //
-// name names the model (normally the source file's name without its extension).
+// name names the model (normally the source file's name without its extension), and its
+// skeleton: several skeletons are named "<name> (<root joint>)".
 ImportedModel SplitModel(ModelData model, AssetId sourceId, std::string name, const ModelImportSettings& settings);
 
 }

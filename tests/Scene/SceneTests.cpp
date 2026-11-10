@@ -4,6 +4,7 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -608,29 +609,29 @@ TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
    // The joints become no entities.
    CHECK(scene.GetEntityCount() == 4); // the model root, Root, Prop and Body
    const std::vector<pk::Entity> roots = GetChildren(scene, modelRoot);
-   REQUIRE(roots.size() == 2);
+   REQUIRE(roots.size() == 1);
    const pk::Entity root = roots[0];
-   const pk::Entity body = roots[1];
    CHECK(scene.Get<pk::Name>(root).Value == "Root");
-   CHECK(scene.Get<pk::Name>(body).Value == "Body");
 
-   // The model's root entity is the character, so it has the Animator, playing the skeleton's
-   // first clip. The skeleton hangs from Root, whose space its pose is in.
+   // The skeleton hangs from Root, so its pose is there. The model's root entity is the
+   // character, so it has the Animator, playing the skeleton's first clip, and finds the
+   // skeleton below it.
+   REQUIRE(scene.Has<pk::SkeletonPose>(root));
+   CHECK(scene.Get<pk::SkeletonPose>(root).Skeleton == imported.skeletons[0].id);
+   CHECK_FALSE(scene.Has<pk::SkeletonPose>(modelRoot));
    REQUIRE(scene.Has<pk::Animator>(modelRoot));
-   const pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
-   CHECK(animator.Skeleton == imported.skeletons[0].id);
-   CHECK(animator.Clip == imported.clips[0].id);
-   CHECK(animator.SkeletonEntity == scene.Get<const pk::Id>(root));
-   CHECK(pk::FindSkeletonEntity(scene, modelRoot, animator) == root);
+   CHECK(scene.Get<pk::Animator>(modelRoot).Clip == imported.clips[0].id);
    CHECK_FALSE(scene.Has<pk::Animator>(root));
+   CHECK(pk::FindAnimatedSkeleton(scene, modelRoot) == root);
 
    // The prop is placed where the joints' rest pose puts it, under the entity the skeleton
-   // hangs from. The skinned body, beside the skeleton, is already below the Animator, so it
-   // stays where it is.
+   // hangs from. The skinned body, beside the skeleton in the model, is moved below it.
    const std::vector<pk::Entity> children = GetChildren(scene, root);
-   REQUIRE(children.size() == 1);
+   REQUIRE(children.size() == 2);
    const pk::Entity prop = children[0];
+   const pk::Entity body = children[1];
    CHECK(scene.Get<pk::Name>(prop).Value == "Prop");
+   CHECK(scene.Get<pk::Name>(body).Value == "Body");
    CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 0.1f, 0.5f, 0.0f);
    CHECK(scene.Has<pk::MeshInstance>(prop));
    CHECK(scene.Has<pk::MeshInstance>(body));
@@ -643,13 +644,11 @@ TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(imported.clips[0].id, std::move(imported.clips[0].asset));
    pk::Scene scene;
-   pk::InstantiateModel(scene, imported.model.asset);
-   pk::Entity root;
-   scene.Each<pk::Animator>([&](const pk::Entity entity, pk::Animator&) {
-      root = entity;
-   });
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
    REQUIRE_FALSE(root.IsNull());
-   pk::Animator& animator = scene.Get<pk::Animator>(root);
+   pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
+   const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
 
    pk::AnimationSystem animation(assets);
    animation.LoadAssets(scene);
@@ -658,9 +657,10 @@ TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]
    // the knee 0.5 below it.
    animation.Update(scene, 0.5f);
    CHECK_THAT(animator.Time, WithinAbs(0.25f, 1e-5f));
-   REQUIRE(animator.ModelPose.size() == 2);
-   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.5f, 1e-5f));
-   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[1].translation), WithinAbs(1.0f, 1e-5f));
+   REQUIRE(pose.ModelPose.size() == 2);
+   CHECK(pose.PoseSkeleton == pose.Skeleton);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.5f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[1].translation), WithinAbs(1.0f, 1e-5f));
 
    // Paused, time stands still; backwards, it wraps round to the end.
    animator.PlaybackRate = 0.0f;
@@ -669,12 +669,24 @@ TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]
    animator.PlaybackRate = -1.0f;
    animation.Update(scene, 1.0f);
    CHECK_THAT(animator.Time, WithinAbs(0.75f, 1e-5f));
-   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(2.5f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(2.5f, 1e-5f));
 
    // Without a clip, the skeleton holds its rest pose.
+   const pk::AssetId clip = animator.Clip;
    animator.Clip = {};
    animation.Update(scene, 0.5f);
-   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+
+   // Without an Animator at all, too: the skeleton is still posed, so its meshes are drawn.
+   // (Still playing backwards, from 0.75 to 0.5, and with the clip back, the hip is at 2.)
+   animator.Clip = clip;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(2.0f, 1e-5f));
+   scene.Remove<pk::Animator>(modelRoot);
+   animation.Update(scene, 0.5f);
+   REQUIRE(pose.ModelPose.size() == 2);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[1].translation), WithinAbs(0.5f, 1e-5f));
 }
 
 
@@ -693,8 +705,9 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
    REQUIRE(scene.Has<pk::Animator>(modelRoot));
    pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
    // The skeleton hangs from Root, below the model's root entity, which root motion moves.
-   const pk::Entity root = scene.FindEntity(animator.SkeletonEntity);
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
    REQUIRE_FALSE(root.IsNull());
+   const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
    pk::AnimationSystem animation(assets);
    animation.LoadAssets(scene);
 
@@ -702,7 +715,7 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
    // taking the skeleton with it.
    animation.Update(scene, 0.5f);
    CHECK_THAT(rtm::vector_get_y(animator.RootMotion.translation), WithinAbs(0.5f, 1e-5f));
-   CHECK_THAT(rtm::vector_get_y(animator.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
    CHECK(animator.Events.empty());
    animation.ApplyRootMotion(scene);
    CHECK_THAT(rtm::vector_get_y(scene.Get<pk::Transform>(modelRoot).Translation), WithinAbs(0.5f, 1e-5f));
@@ -738,7 +751,8 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
 TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[Scene][animation]") {
    // Character     the Animator
    //  └ Mount      turned 90 degrees about y, 1 m along x
-   //     └ Armature  lying on its back (-90 degrees about x), in centimetres, 2 m along z
+   //     └ Armature  the SkeletonPose: lying on its back (-90 degrees about x), in
+   //                 centimetres, 2 m along z
    //
    // The skeleton hangs from the Armature, so its root motion is in the Armature's space,
    // where -y is the Mount's +z (and so the Character's +x) and z is up.
@@ -750,19 +764,13 @@ TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[
    const pk::Entity armature = scene.CreateEntity("Armature", mount);
    const pk::Transform armatureTransform{.Translation = rtm::vector_set(0.0f, 0.0f, 2.0f), .Rotation = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), -std::numbers::pi_v<float> / 2.0f), .Scale = rtm::vector_set(0.01f)};
    scene.Get<pk::Transform>(armature) = armatureTransform;
-   const pk::Entity bystander = scene.CreateEntity("Bystander");
+   scene.Add<pk::SkeletonPose>(armature);
 
-   scene.Add<pk::Animator>(character, pk::Animator{.SkeletonEntity = scene.Get<const pk::Id>(armature)});
+   scene.Add<pk::Animator>(character);
    pk::Animator& animator = scene.Get<pk::Animator>(character);
    pk::AssetManager assets({});
    pk::AnimationSystem animation(assets);
-
-   // The skeleton entity is the Animator's entity or one below it, or there is none.
-   CHECK(pk::FindSkeletonEntity(scene, character, animator) == armature);
-   CHECK(pk::FindSkeletonEntity(scene, character, pk::Animator{}) == character);
-   CHECK(pk::FindSkeletonEntity(scene, character, pk::Animator{.SkeletonEntity = scene.Get<const pk::Id>(bystander)}).IsNull());
-   CHECK(pk::FindSkeletonEntity(scene, armature, pk::Animator{.SkeletonEntity = scene.Get<const pk::Id>(character)}).IsNull());
-   CHECK(pk::FindSkeletonEntity(scene, character, pk::Animator{.SkeletonEntity = {.Value = 12345}}).IsNull());
+   CHECK(pk::FindAnimatedSkeleton(scene, character) == armature);
 
    // Moving the Character must put every point of the skeleton where moving the Armature by
    // the motion itself would have, while the Armature stays where it is relative to it.
@@ -797,12 +805,38 @@ TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[
    const rtm::vector4f characterUp = rtm::quat_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f), scene.Get<pk::Transform>(character).Rotation);
    CHECK_THAT(rtm::vector_get_y(characterUp), WithinAbs(1.0f, 1e-5f));
 
-   // With a skeleton entity that is not below the Animator, the pose is taken to be in the
-   // Animator entity's own space, and the motion is applied to it unchanged.
-   animator.SkeletonEntity = scene.Get<const pk::Id>(bystander);
+   // Without a skeleton below it, the motion is applied to the Animator's entity unchanged.
+   scene.Remove<pk::SkeletonPose>(armature);
    scene.Get<pk::Transform>(character) = {};
    animator.RootMotion = rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 0.0f, 100.0f), rtm::vector_set(1.0f));
    animation.ApplyRootMotion(scene);
-   CHECK(rtm::vector_all_equal3(scene.Get<pk::Transform>(bystander).Translation, rtm::vector_zero()));
    CHECK_THAT(rtm::vector_get_z(scene.Get<pk::Transform>(character).Translation), WithinAbs(100.0f, 1e-4f));
+}
+
+
+TEST_CASE("An Animator plays the nearest skeleton at or below it that no other Animator plays", "[Scene][animation]") {
+   // Rider          Animator
+   //  ├ Saddle
+   //  │  └ Horse    Animator
+   //  │     └ HorseArmature  SkeletonPose
+   //  └ RiderArmature        SkeletonPose
+   pk::Scene scene;
+   const pk::Entity rider = scene.CreateEntity("Rider");
+   const pk::Entity saddle = scene.CreateEntity("Saddle", rider);
+   const pk::Entity horse = scene.CreateEntity("Horse", saddle);
+   const pk::Entity horseArmature = scene.CreateEntity("HorseArmature", horse);
+   const pk::Entity riderArmature = scene.CreateEntity("RiderArmature", rider);
+   scene.Add<pk::Animator>(rider);
+   scene.Add<pk::Animator>(horse);
+   scene.Add<pk::SkeletonPose>(horseArmature);
+   scene.Add<pk::SkeletonPose>(riderArmature);
+
+   // The search goes depth-first, but not below the horse, which has its own Animator.
+   CHECK(pk::FindAnimatedSkeleton(scene, rider) == riderArmature);
+   CHECK(pk::FindAnimatedSkeleton(scene, horse) == horseArmature);
+   // A skeleton on the Animator's own entity comes first.
+   scene.Add<pk::SkeletonPose>(rider);
+   CHECK(pk::FindAnimatedSkeleton(scene, rider) == rider);
+   // With none, there is nothing to play.
+   CHECK(pk::FindAnimatedSkeleton(scene, saddle).IsNull());
 }

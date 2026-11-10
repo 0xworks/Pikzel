@@ -29,7 +29,7 @@
 // hierarchy of transforms means.
 //
 // "Model space" for a skeleton is the space of its root joint's parent: the space of the
-// entity that holds the Animator playing it (see Scene/Components/Animator.h). The skeleton
+// entity that holds its SkeletonPose (see Scene/Components/SkeletonPose.h). The skeleton
 // itself does not know where that is.
 //
 // The skeleton does not change once made. Data derived from the rest pose, which retargeting,

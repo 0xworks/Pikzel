@@ -124,11 +124,11 @@ ModelViewer adds the environment entity after loading the model's assets, becaus
 
 ## Skinned meshes
 
-A mesh asset with a skin is drawn posed by the nearest `Animator` at or above its entity that holds a pose of its skeleton (see [Animation.md](Animation.md)). Each `Render` first skins every such mesh instance in a compute pass (`Skinning.slang`), then draws it like any other mesh, from the skinned vertices:
+A mesh asset with a skin is drawn posed by the nearest `SkeletonPose` at or above its entity that holds a pose of its skeleton (see [Animation.md](Animation.md)). Each `Render` first skins every such mesh instance in a compute pass (`Skinning.slang`), then draws it like any other mesh, from the skinned vertices:
 
 - On the CPU, each instance's joint matrices (inverse bind × the joint's transform in the pose) are written one after another into the frame's joint buffer.
 - One dispatch per instance reads the mesh's vertices and its joints and weights, blends each vertex's joint matrices, and writes the result into the frame's skinned vertex buffer, each instance into a range of its own. A buffer barrier then makes the writes visible to the draws.
-- Every pass (shadows, main, entity ids) draws the instance from that buffer, with its range's start added to each submesh's base vertex. The vertices are in the skeleton's model space, the space of the entity the skeleton hangs from (`Animator::SkeletonEntity`), so they are drawn with that entity's world transform; the mesh entity's own transform plays no part.
+- Every pass (shadows, main, entity ids) draws the instance from that buffer, with its range's start added to each submesh's base vertex. The vertices are in the skeleton's model space, the space of the entity the skeleton hangs from (the `SkeletonPose`'s), so they are drawn with that entity's world transform; the mesh entity's own transform plays no part.
 - The bounds come from the pose too: at upload, each joint gets the box around the vertices it moves, in its own space, and each frame those boxes are moved with their joints. That is exact enough for culling and shadow fitting without touching the vertices on the CPU.
 
 The joint and skinned vertex buffers are kept once per frame in flight, made when first needed and replaced by bigger ones when the scene outgrows them. Since everything the skinning pass binds changes with each instance, it is bound directly to the pipeline as **root descriptors** (push descriptors on Vulkan) and push constants rather than descriptor sets, which cannot be freed one at a time (see `RootDescriptor` in `Pipeline.h`). The mesh's own vertex buffer doubles as a structured buffer for the pass to read.

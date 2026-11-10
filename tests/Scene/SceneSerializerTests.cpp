@@ -3,6 +3,7 @@
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
@@ -14,6 +15,7 @@
 #include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <array>
 #include <filesystem>
@@ -188,22 +190,24 @@ TEST_CASE("Environments are saved with their panorama and sky", "[Scene][Seriali
 }
 
 
-TEST_CASE("Animators are saved with the Id of their skeleton entity", "[Scene][Serialization]") {
+TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Scene][Serialization]") {
    pk::Scene original;
    const pk::Entity character = original.CreateEntity("Character");
    const pk::Entity armature = original.CreateEntity("Armature", character);
-   original.Add<pk::Animator>(character, pk::Animator{.Skeleton = s_RobotMesh, .SkeletonEntity = original.Get<const pk::Id>(armature)});
-   const pk::Entity prop = original.CreateEntity("Prop");
-   original.Add<pk::Animator>(prop, pk::Animator{.Skeleton = s_RobotMesh});
+   original.Add<pk::SkeletonPose>(armature, pk::SkeletonPose{.Skeleton = s_RobotMesh, .ModelPose = {rtm::vqv_identity()}, .PoseSkeleton = s_RobotMesh});
+   original.Add<pk::Animator>(character, pk::Animator{.Speed = 2.0f, .IsLooping = false, .Time = 0.5f});
 
    const std::string text = pk::SerializeScene(original, GetComponents(), s_SceneDirectory);
-   CHECK_THAT(text, ContainsSubstring(std::format(R"("skeletonEntity": "{}")", original.Get<const pk::Id>(armature))));
-   // None, meaning the Animator's own entity, is saved as an empty string.
-   CHECK_THAT(text, ContainsSubstring(R"("skeletonEntity": "")"));
-
    const pk::Scene loaded = pk::DeserializeScene(text, GetComponents(), s_SceneDirectory);
-   CHECK(loaded.Get<pk::Animator>(FindByName(loaded, "Character")).SkeletonEntity == loaded.Get<pk::Id>(FindByName(loaded, "Armature")));
-   CHECK(loaded.Get<pk::Animator>(FindByName(loaded, "Prop")).SkeletonEntity.Value == 0);
+   const pk::SkeletonPose& pose = loaded.Get<pk::SkeletonPose>(FindByName(loaded, "Armature"));
+   CHECK(pose.Skeleton == s_RobotMesh);
+   CHECK(pose.ModelPose.empty());
+   CHECK(pose.PoseSkeleton.IsNull());
+   const pk::Animator& animator = loaded.Get<pk::Animator>(FindByName(loaded, "Character"));
+   CHECK(animator.Clip.IsNull());
+   CHECK(animator.Speed == 2.0f);
+   CHECK_FALSE(animator.IsLooping);
+   CHECK(animator.Time == 0.0f);
 }
 
 
