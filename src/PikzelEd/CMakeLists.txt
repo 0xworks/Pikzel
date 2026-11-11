@@ -33,6 +33,8 @@ target_sources(
 
       Panels/AssetBrowserPanel.h
       Panels/AssetBrowserPanel.cpp
+      Panels/ClipViewerPanel.h
+      Panels/ClipViewerPanel.cpp
       Panels/ConsolePanel.h
       Panels/ConsolePanel.cpp
       Panels/GraphPanel.h
@@ -41,29 +43,16 @@ target_sources(
       Panels/HierarchyPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
-      Panels/TimelinePanel.h
-      Panels/TimelinePanel.cpp
       Panels/Panel.h
       Panels/Panel.cpp
       Panels/ViewportPanel.h
       Panels/ViewportPanel.cpp
 )
 
-# Until the first domain (animation) registers graph nodes, the editor registers the NodeGraph
-# example's, so that graphs can be made and edited here too. Only their registration is needed:
-# the editor does not run graphs.
-target_sources(
-   PikzelEd
-   PRIVATE
-      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.h"
-      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.cpp"
-      "${PROJECT_SOURCE_DIR}/examples/NodeGraph/TestNodes.h"
-)
-
 pikzel_add_shader(PikzelEd SelectionOutline.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(PikzelEd ViewportGrid.slang ENTRY_POINTS VertexMain FragmentMain)
 
-target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/examples/NodeGraph")
+target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 
 # PikzelImGui is the ImGui integration, theme and widgets the editor shares with other tools
 # (see src/PikzelImGui/CMakeLists.txt); it brings the engine and ImGui with it.

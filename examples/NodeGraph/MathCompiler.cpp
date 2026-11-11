@@ -80,11 +80,11 @@ void ExecuteNode(const CompiledNode& node, const std::span<float> values) {
 
 
 // While compiling, values are numbered within their own range: the slots' final numbers depend
-// on how many constants and parameters there are, which is only known at the end.
+// on how many constants and graph inputs there are, which is only known at the end.
 struct ValueRef {
    enum class Range {
       Constant,
-      Parameter,
+      Input,
       Output,
    };
    Range range = Range::Constant;
@@ -111,12 +111,12 @@ bool CompiledMathGraph::SetConstant(const Pikzel::NodeId node, const std::string
 }
 
 
-std::optional<Slot> CompiledMathGraph::FindParameter(const std::string_view name) const {
-   const auto parameter = std::ranges::find(m_ParameterNames, name);
-   if (parameter == m_ParameterNames.end()) {
+std::optional<Slot> CompiledMathGraph::FindInput(const std::string_view name) const {
+   const auto input = std::ranges::find(m_InputNames, name);
+   if (input == m_InputNames.end()) {
       return std::nullopt;
    }
-   return static_cast<Slot>(m_Constants.size() + static_cast<std::size_t>(parameter - m_ParameterNames.begin()));
+   return static_cast<Slot>(m_Constants.size() + static_cast<std::size_t>(input - m_InputNames.begin()));
 }
 
 
@@ -139,13 +139,13 @@ std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, co
 
    CompiledMathGraph compiled;
 
-   // Every Float parameter gets a slot. Others cannot reach a Float input without a type error,
+   // Every Float graph input gets a slot. Others cannot reach a Float input without a type error,
    // which validation would have reported.
-   for (const Pikzel::GraphParameter& parameter : graph.GetParameters()) {
-      if (parameter.type == "Float") {
-         compiled.m_ParameterNames.push_back(parameter.name);
-         const float* defaultValue = std::any_cast<float>(&parameter.defaultValue);
-         compiled.m_ParameterDefaults.push_back(defaultValue != nullptr ? *defaultValue : 0.0f);
+   for (const Pikzel::GraphInput& input : graph.GetInputs()) {
+      if (input.type == "Float") {
+         compiled.m_InputNames.push_back(input.name);
+         const float* defaultValue = std::any_cast<float>(&input.defaultValue);
+         compiled.m_InputDefaults.push_back(defaultValue != nullptr ? *defaultValue : 0.0f);
       }
    }
 
@@ -189,12 +189,12 @@ std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, co
          // A constant is not a runtime node: nodes it is linked into read its slot directly.
          const auto& constant = std::any_cast<const ConstantNode&>(node.properties);
          nodeOutputs[id] = addConstant(id, "value", constant.Value);
-      } else if (node.type == Pikzel::GraphParameterNodeType) {
-         // Nor is a parameter node: it names a parameter's slot.
-         const auto& parameter = std::any_cast<const Pikzel::GraphParameterNode&>(node.properties);
-         const auto name = std::ranges::find(compiled.m_ParameterNames, parameter.Parameter);
-         if (name != compiled.m_ParameterNames.end()) {
-            nodeOutputs[id] = ValueRef{.range = ValueRef::Range::Parameter, .index = static_cast<uint32_t>(name - compiled.m_ParameterNames.begin())};
+      } else if (node.type == Pikzel::GraphInputNodeType) {
+         // Nor is a graph input node: it names a graph input's slot.
+         const auto& input = std::any_cast<const Pikzel::GraphInputNode&>(node.properties);
+         const auto name = std::ranges::find(compiled.m_InputNames, input.Input);
+         if (name != compiled.m_InputNames.end()) {
+            nodeOutputs[id] = ValueRef{.range = ValueRef::Range::Input, .index = static_cast<uint32_t>(name - compiled.m_InputNames.begin())};
          }
       } else if (node.type == "math.add" || node.type == "math.multiply") {
          PendingNode compiledNode{
@@ -221,16 +221,16 @@ std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, co
       return std::nullopt;
    }
 
-   // Now that the number of constants and parameters is known, turn the value references into
-   // slots in the layout [constants | parameters | node outputs].
-   const auto parameterBase = static_cast<Slot>(compiled.m_Constants.size());
-   const auto outputBase = static_cast<Slot>(parameterBase + compiled.m_ParameterNames.size());
+   // Now that the number of constants and graph inputs is known, turn the value references into
+   // slots in the layout [constants | graph inputs | node outputs].
+   const auto inputBase = static_cast<Slot>(compiled.m_Constants.size());
+   const auto outputBase = static_cast<Slot>(inputBase + compiled.m_InputNames.size());
    const auto toSlot = [&](const ValueRef& value) -> Slot {
       switch (value.range) {
          case ValueRef::Range::Constant:
             return value.index;
-         case ValueRef::Range::Parameter:
-            return parameterBase + value.index;
+         case ValueRef::Range::Input:
+            return inputBase + value.index;
          case ValueRef::Range::Output:
             return outputBase + value.index;
       }
@@ -252,12 +252,12 @@ std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, co
 MathGraphInstance::MathGraphInstance(const CompiledMathGraph& graph)
 : m_Graph(&graph)
 , m_Values(graph.m_SlotCount, 0.0f) {
-   std::ranges::copy(graph.m_ParameterDefaults, m_Values.begin() + static_cast<std::ptrdiff_t>(graph.m_Constants.size()));
+   std::ranges::copy(graph.m_InputDefaults, m_Values.begin() + static_cast<std::ptrdiff_t>(graph.m_Constants.size()));
 }
 
 
-bool MathGraphInstance::SetParameter(const std::string_view name, const float value) {
-   const std::optional<Slot> slot = m_Graph->FindParameter(name);
+bool MathGraphInstance::SetInput(const std::string_view name, const float value) {
+   const std::optional<Slot> slot = m_Graph->FindInput(name);
    if (!slot) {
       return false;
    }

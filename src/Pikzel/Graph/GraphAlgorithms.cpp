@@ -176,15 +176,15 @@ InputSource ResolveInput(const Graph& graph, const NodeId node, const NodeDescri
 
 
 std::string_view ResolvePinType(const Graph& root, const Node& node, const PinDescription& pin) {
-   if (node.type != GraphParameterNodeType || pin.name != GraphParameterNodePin) {
+   if (node.type != GraphInputNodeType || pin.name != GraphInputNodePin) {
       return pin.type;
    }
-   const auto* properties = std::any_cast<GraphParameterNode>(&node.properties);
+   const auto* properties = std::any_cast<GraphInputNode>(&node.properties);
    if (properties == nullptr) {
       return {};
    }
-   const GraphParameter* parameter = root.FindParameter(properties->Parameter);
-   return parameter != nullptr ? std::string_view(parameter->type) : std::string_view();
+   const GraphInput* input = root.FindInput(properties->Input);
+   return input != nullptr ? std::string_view(input->type) : std::string_view();
 }
 
 

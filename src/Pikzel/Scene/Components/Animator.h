@@ -7,6 +7,7 @@
 #include <rtm/types.h>
 #include <rtm/vector4f.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -28,9 +29,10 @@ struct AnimationEvent {
 // When a model is placed in a scene (InstantiateModel), the Animator goes on the model's root
 // entity, and its SkeletonPose on the entity the skeleton hangs from, below it.
 //
-// For now an Animator plays one clip, or leaves the skeleton in its rest pose if it has none.
-// Animation graphs, which blend and choose between clips, come later (see
-// docs/AnimationBrief.md).
+// An Animator plays an animation graph (see Animation/AnimationNodes.h), or, for something as
+// simple as a prop that only ever plays one clip, a single clip, with no graph to make. The graph
+// takes precedence: with a Graph set, Clip, IsLooping and Time are not used, as the graph's own
+// nodes say what plays and how. With neither, the skeleton stands in its rest pose.
 //
 // A clip with root motion plays in place, and the Animator's entity is moved by how far the
 // clip moved instead: RootMotion, which AnimationSystem::ApplyRootMotion adds to its
@@ -38,19 +40,28 @@ struct AnimationEvent {
 //
 // Clip starts as the model's first clip for the skeleton, and can be changed.
 struct Animator {
-   // A clip made for the skeleton. Null for the rest pose.
+   // An animation graph whose clips were made for the skeleton. Null to play Clip instead.
+   AssetId Graph;
+   // A clip made for the skeleton, played when there is no Graph. Null for the rest pose.
    AssetId Clip;
-   // 1 plays the clip as authored, 2 twice as fast, and a negative speed backwards.
+   // 1 plays the clip as authored, 2 twice as fast, and a negative speed backwards. With a
+   // graph, it scales the graph's time: every clip in it plays at its own speed times this.
    float Speed = 1.0f;
    bool IsLooping = true;
+   // Values for the graph's inputs, by name, set by the editor (and saved) or by gameplay. An
+   // input not named here has the graph's default. Names the graph does not have, because an
+   // input was renamed or removed, are kept, so that nothing is lost if the change is undone,
+   // and ignored. Every graph input is a Float for now (see RegisterAnimationNodes).
+   std::map<std::string, float> Inputs;
 
    // Runtime state, written by AnimationSystem::Update and not saved.
 
    // How far through the clip it is, from 0 (its start) to 1 (its end). Setting it moves the
-   // clip there, as scrubbing a timeline does, without counting as playback.
+   // clip there, as scrubbing a timeline does, without counting as playback. Not used with a
+   // graph, whose clips each keep their own time.
    float Time = 0.0f;
    // Multiplies Speed, for tools to pause (0) or reverse (-1) playback without changing the
-   // saved speed, as the editor's timeline does.
+   // saved speed, as the editor's clip viewer does.
    float PlaybackRate = 1.0f;
 
    // How far the clip's root motion moved the character in the last update, in the space of

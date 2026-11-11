@@ -20,6 +20,7 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -195,7 +196,7 @@ TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Sce
    const pk::Entity character = original.CreateEntity("Character");
    const pk::Entity armature = original.CreateEntity("Armature", character);
    original.Add<pk::SkeletonPose>(armature, pk::SkeletonPose{.Skeleton = s_RobotMesh, .ModelPose = {rtm::vqv_identity()}, .PoseSkeleton = s_RobotMesh});
-   original.Add<pk::Animator>(character, pk::Animator{.Speed = 2.0f, .IsLooping = false, .Time = 0.5f});
+   original.Add<pk::Animator>(character, pk::Animator{.Speed = 2.0f, .IsLooping = false, .Inputs = {{"speed", 1.5f}, {"lean", -0.25f}}, .Time = 0.5f});
 
    const std::string text = pk::SerializeScene(original, GetComponents(), s_SceneDirectory);
    const pk::Scene loaded = pk::DeserializeScene(text, GetComponents(), s_SceneDirectory);
@@ -208,6 +209,12 @@ TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Sce
    CHECK(animator.Speed == 2.0f);
    CHECK_FALSE(animator.IsLooping);
    CHECK(animator.Time == 0.0f);
+   // Graph input values are saved by name, sorted, so the file does not depend on the order
+   // they were set in.
+   CHECK(animator.Inputs == std::map<std::string, float>{{"lean", -0.25f}, {"speed", 1.5f}});
+   CHECK_THAT(text, ContainsSubstring(R"("inputs": {
+)"));
+   CHECK(text.find(R"("lean": -0.25)") < text.find(R"("speed": 1.5)"));
 }
 
 
@@ -290,6 +297,8 @@ TEST_CASE("Loading rejects invalid scene files", "[Scene][Serialization]") {
    check(MakeSceneFile(R"([{"id": "1", "components": {"Light": {"type": "Laser"}}}])"), "Light.type");
    check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {}}}])"), "MeshInstance.mesh");
    check(MakeSceneFile(R"([{"id": "1", "components": {"MeshInstance": {"mesh": "not an id"}}}])"), "MeshInstance.mesh");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"Animator": {"inputs": [1, 2]}}}])"), "Animator.inputs");
+   check(MakeSceneFile(R"([{"id": "1", "components": {"Animator": {"inputs": {"speed": "fast"}}}}])"), "Animator.inputs.speed");
 
    // Errors say which entity they are in.
    check(MakeSceneFile(R"([{"id": "1"}, {"id": "2", "components": {"Light": {"intensity": "bright"}}}])"), "entity 1 (id 2)");

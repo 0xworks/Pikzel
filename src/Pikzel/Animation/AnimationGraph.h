@@ -1,0 +1,127 @@
+#pragma once
+
+#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Graph/Diagnostic.h"
+#include "Pikzel/Graph/Graph.h"
+
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Compiled animation graphs: the runtime form of an authored animation graph (see
+// AnimationNodes.h), and the compiler that makes it.
+//
+// An authored graph is made for editing: nodes held as type names and type-erased properties,
+// links found by searching, values that may come from a link or from the node. The compiled
+// graph is made for playing: a flat array of nodes, each a small struct of indices, with every
+// question about where a value comes from answered once, by the compiler.
+//
+// Unlike the math graph (examples/NodeGraph/MathCompiler.h), an animation graph is not
+// evaluated as a loop over every node. Only what reaches the output pose is compiled, and it is
+// evaluated by following the tree of poses down from its root, so that parts of it that are not
+// in use (the clips of states not active, the inputs of a blend at no weight, once there are
+// such things) cost nothing, and a Play Clip that is not in use keeps its time rather than
+// running on unseen.
+//
+// The compiled graph is never changed by playing it. Everything that changes (playback times,
+// graph input values) belongs to an AnimationGraphInstance, one per character, so that a crowd of
+// characters shares one compiled graph. It refers to clips by AssetId and to no skeleton:
+// loading the clips, and checking they suit a character's skeleton, is the AnimationSystem's
+// job, and the same graph plays on any skeleton its clips were made for.
+namespace Pikzel {
+
+class NodeRegistry;
+
+// No node: the root of an empty graph, which leaves the skeleton in its rest pose.
+inline constexpr uint32_t NoAnimationNode = std::numeric_limits<uint32_t>::max();
+
+enum class AnimationNodeKind : uint8_t {
+   PlayClip,
+   SampleClip,
+};
+
+// One node of a compiled graph.
+//
+// The nodes so far are all leaves: each makes a pose from a clip and takes no pose as an input.
+// The nodes that combine poses, such as blends, will add their inputs here, as indices of other
+// nodes.
+struct AnimationGraphNode {
+   AnimationNodeKind kind = AnimationNodeKind::PlayClip;
+   // Its clip: an index into the graph's clips.
+   uint32_t clip = 0;
+   // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, or a
+   // Sample Clip's normalized time.
+   uint32_t value = 0;
+   // A Play Clip's playback time is kept in the instance, at this index. Unused by Sample Clip.
+   uint32_t state = 0;
+   bool isLooping = true;
+   // The authored node it was compiled from, so that tools can show what a node is doing in the
+   // graph they edit.
+   NodeId source = NodeId::Invalid;
+
+   bool operator==(const AnimationGraphNode&) const = default;
+};
+
+// A value supplied by gameplay, by name, such as a character's speed.
+struct AnimationGraphInput {
+   std::string name;
+   float defaultValue = 0.0f;
+
+   bool operator==(const AnimationGraphInput&) const = default;
+};
+
+// The compiled graph.
+//
+// The numbers nodes read are slots in one array of floats per instance, laid out as
+//
+//    [graph inputs | constants]
+//
+// Graph inputs are set on each instance. Constants are the values written on nodes for inputs
+// that are not linked; they are copied into an instance once, when it is made, as they never
+// change without the graph being compiled again.
+class CompiledAnimationGraph {
+public:
+   // A graph with no nodes, which leaves the skeleton in its rest pose.
+   CompiledAnimationGraph() = default;
+
+   // root is the node whose pose is the graph's result, or NoAnimationNode for a graph with no
+   // nodes. Throws std::invalid_argument if root is not a node (or is NoAnimationNode when
+   // there are nodes), a node's clip is not one of clips, or its value is not a slot.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants);
+
+   std::span<const AnimationGraphNode> GetNodes() const;
+   uint32_t GetRoot() const;
+   // Every clip the graph plays, each once.
+   std::span<const AssetId> GetClips() const;
+   std::span<const AnimationGraphInput> GetInputs() const;
+   std::span<const float> GetConstants() const;
+
+   // The index of the graph input with the name, which is also its value slot.
+   std::optional<uint32_t> FindInput(std::string_view name) const;
+
+   // How many value slots, and playback states, an instance needs.
+   uint32_t GetValueCount() const;
+   uint32_t GetStateCount() const;
+
+   bool operator==(const CompiledAnimationGraph&) const = default;
+
+private:
+   std::vector<AnimationGraphNode> m_Nodes;
+   uint32_t m_Root = NoAnimationNode;
+   std::vector<AssetId> m_Clips;
+   std::vector<AnimationGraphInput> m_Inputs;
+   std::vector<float> m_Constants;
+   // Derived from the nodes.
+   uint32_t m_StateCount = 0;
+};
+
+// Compiles an animation graph (see AnimationNodes.h). Validates it first; returns nothing, with
+// diagnostics saying why, if it has errors. Nodes that do not lead to the output pose are left
+// out, with a warning, as they could not affect it.
+std::optional<CompiledAnimationGraph> CompileAnimationGraph(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics);
+
+}

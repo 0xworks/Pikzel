@@ -14,6 +14,7 @@
 #include <rtm/vqvf.h>
 
 #include <cassert>
+#include <cstddef>
 #include <exception>
 #include <span>
 
@@ -68,6 +69,15 @@ AssetHandle<ClipAsset>& AnimationSystem::RequestClip(const AssetId id) {
 }
 
 
+AssetHandle<AnimationGraphAsset>& AnimationSystem::RequestGraph(const AssetId id) {
+   const auto [slot, isNew] = m_Graphs.try_emplace(id);
+   if (isNew) {
+      slot->second = m_Assets.Load<AnimationGraphAsset>(id);
+   }
+   return slot->second;
+}
+
+
 void AnimationSystem::LoadAssets(const Scene& scene) {
    scene.Each<const SkeletonPose>([&](Entity, const SkeletonPose& pose) {
       if (!pose.Skeleton.IsNull()) {
@@ -78,6 +88,15 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
       if (!animator.Clip.IsNull()) {
          Wait(RequestClip(animator.Clip));
       }
+      if (!animator.Graph.IsNull()) {
+         AssetHandle<AnimationGraphAsset>& graph = RequestGraph(animator.Graph);
+         Wait(graph);
+         if (const AnimationGraphAsset* asset = graph.Get()) {
+            for (const AssetId clip : asset->graph.GetClips()) {
+               Wait(RequestClip(clip));
+            }
+         }
+      }
    });
 }
 
@@ -86,7 +105,11 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
    for (const AssetId id : ids) {
       m_Skeletons.erase(id);
       m_Clips.erase(id);
+      m_Graphs.erase(id);
       m_MismatchedClips.erase(id);
+      std::erase_if(m_GraphPlayers, [&](const auto& player) {
+         return player.second.graph.GetId() == id;
+      });
    }
 }
 
@@ -94,6 +117,8 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
 void AnimationSystem::ReleaseAssets() {
    m_Skeletons.clear();
    m_Clips.clear();
+   m_Graphs.clear();
+   m_GraphPlayers.clear();
    m_MismatchedClips.clear();
    m_AnimatorsWithoutSkeleton.clear();
 }
@@ -104,7 +129,103 @@ const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
 }
 
 
+AnimationGraphInstance* AnimationSystem::FindGraphInstance(const Scene& scene, const Entity entity) {
+   if (!scene.Has<Animator>(entity) || scene.Get<const Animator>(entity).Graph.IsNull()) {
+      return nullptr;
+   }
+   const auto player = m_GraphPlayers.find(scene.Get<const Id>(entity));
+   return player == m_GraphPlayers.end() ? nullptr : player->second.instance.get();
+}
+
+
+// A clip made for another skeleton would move the wrong joints, or read past the end of the
+// pose. Until retargeting exists, it is not played.
+const Clip* AnimationSystem::FindPlayableClip(const AssetId clipId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+   const ClipAsset* clipAsset = FindClip(clipId);
+   if (clipAsset == nullptr) {
+      return nullptr;
+   }
+   if (clipAsset->skeleton != skeletonId || clipAsset->clip.GetJointCount() != skeleton.skeleton.GetJointCount()) {
+      if (m_MismatchedClips.insert(clipId).second) {
+         PKZL_CORE_LOG_WARN("Clip '{}' was made for another skeleton than '{}', and cannot be played on it", clipAsset->name, skeleton.name);
+      }
+      return nullptr;
+   }
+   return &clipAsset->clip;
+}
+
+
+bool AnimationSystem::PlayClip(Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const std::span<rtm::vqvf> localPose) {
+   const Clip* clip = FindPlayableClip(animator.Clip, skeletonId, skeleton);
+   if (clip == nullptr) {
+      return false;
+   }
+
+   // The span starts where the time is now, so a time set directly (by scrubbing) since the
+   // last update moves nothing and fires nothing.
+   const float speed = animator.Speed * animator.PlaybackRate;
+   const float startTime = ClampNormalizedTime(animator.Time);
+   const PlaybackStep step = AdvancePlayback(animator.Time, clip->GetDuration(), deltaTime, speed, animator.IsLooping);
+   const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
+
+   animator.RootMotion = GetRootMotion(*clip, span);
+   m_CrossedEvents.clear();
+   FindCrossedEvents(*clip, span, m_CrossedEvents);
+   for (const uint32_t event : m_CrossedEvents) {
+      animator.Events.push_back({.name = clip->GetEvents()[event].name, .clip = animator.Clip});
+   }
+
+   SampleClip(*clip, skeleton.skeleton, animator.Time * clip->GetDuration(), localPose);
+   return true;
+}
+
+
+bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const std::span<rtm::vqvf> localPose) {
+   GraphPlayer& player = m_GraphPlayers[id];
+   player.lastUpdate = m_UpdateCount;
+   if (player.graph.GetId() != animator.Graph || player.instance == nullptr) {
+      // Another graph was chosen, or this one is still loading: start it from the beginning once
+      // it has loaded.
+      player.graph = RequestGraph(animator.Graph);
+      player.instance.reset();
+      const AnimationGraphAsset* graph = player.graph.Get();
+      if (graph == nullptr) {
+         return false;
+      }
+      player.instance = std::make_unique<AnimationGraphInstance>(graph->graph);
+   }
+
+   // Clips are looked up afresh each update, rather than held by the instance, so that a clip
+   // recompiled (and so reloaded) is picked up with nothing left pointing at the old one.
+   const CompiledAnimationGraph& graph = player.instance->GetGraph();
+   m_GraphClips.clear();
+   for (const AssetId clip : graph.GetClips()) {
+      m_GraphClips.push_back(FindPlayableClip(clip, skeletonId, skeleton));
+   }
+
+   // The Animator's inputs are the source of truth: each update, every graph input takes the
+   // Animator's value for it, or the graph's default if the Animator has none. Inputs the
+   // Animator names that the graph does not have (renamed, or removed) are ignored.
+   const std::span<const AnimationGraphInput> inputs = graph.GetInputs();
+   const std::span<float> inputValues = player.instance->GetInputValues();
+   for (std::size_t i = 0; i < inputs.size(); ++i) {
+      const auto value = animator.Inputs.find(inputs[i].name);
+      inputValues[i] = value != animator.Inputs.end() ? value->second : inputs[i].defaultValue;
+   }
+
+   // The Animator's speed scales the graph's time, as it scales its clip's.
+   player.instance->Update(m_GraphClips, deltaTime * animator.Speed * animator.PlaybackRate);
+   animator.RootMotion = player.instance->GetRootMotion();
+   for (const AnimationGraphEvent& event : player.instance->GetEvents()) {
+      animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = graph.GetClips()[event.clip]});
+   }
+   player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose);
+   return true;
+}
+
+
 void AnimationSystem::Update(Scene& scene, const float deltaTime) {
+   ++m_UpdateCount;
    // Every skeleton starts the update in its rest pose, and Animators play their clips over
    // it. A skeleton that nothing animates, because its Animator was removed or it never had
    // one, then stands at rest rather than frozen in whatever pose it was last given. Copying
@@ -140,42 +261,22 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime) {
       if (pose.ModelPose.empty()) {
          return;
       }
-      const SkeletonAsset* skeletonAsset = RequestSkeleton(pose.Skeleton).Get();
-      const Skeleton& skeleton = skeletonAsset->skeleton;
+      const SkeletonAsset& skeleton = *RequestSkeleton(pose.Skeleton).Get();
 
-      // A clip made for another skeleton would move the wrong joints, or read past the end of
-      // the pose. Until retargeting exists, it is not played, and the skeleton stays at rest.
-      const ClipAsset* clipAsset = FindClip(animator.Clip);
-      if (clipAsset == nullptr) {
-         return;
-      }
-      if (clipAsset->skeleton != pose.Skeleton || clipAsset->clip.GetJointCount() != skeleton.GetJointCount()) {
-         if (m_MismatchedClips.insert(animator.Clip).second) {
-            PKZL_CORE_LOG_WARN("Clip '{}' was made for another skeleton than '{}', and cannot be played on it", clipAsset->name, skeletonAsset->name);
-         }
-         return;
-      }
-
-      const Clip& clip = clipAsset->clip;
-      // The span starts where the time is now, so a time set directly (by scrubbing) since the
-      // last update moves nothing and fires nothing.
-      const float speed = animator.Speed * animator.PlaybackRate;
-      const float startTime = ClampNormalizedTime(animator.Time);
-      const PlaybackStep step = AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, speed, animator.IsLooping);
-      const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
-
-      animator.RootMotion = GetRootMotion(clip, span);
-      m_CrossedEvents.clear();
-      FindCrossedEvents(clip, span, m_CrossedEvents);
-      for (const uint32_t event : m_CrossedEvents) {
-         animator.Events.push_back({.name = clip.GetEvents()[event].name, .clip = animator.Clip});
-      }
-
-      const uint32_t jointCount = skeleton.GetJointCount();
+      const uint32_t jointCount = skeleton.skeleton.GetJointCount();
       m_LocalPose.resize(jointCount);
       const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
-      SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
-      LocalToModel(skeleton, localPose, pose.ModelPose);
+      // With nothing to play yet, the skeleton stays at rest.
+      const bool isPlaying = animator.Graph.IsNull() ? PlayClip(animator, pose.Skeleton, skeleton, deltaTime, localPose) : PlayGraph(scene.Get<const Id>(entity), animator, pose.Skeleton, skeleton, deltaTime, localPose);
+      if (isPlaying) {
+         LocalToModel(skeleton.skeleton, localPose, pose.ModelPose);
+      }
+   });
+
+   // Instances no Animator played in this update belong to Animators, or entities, that are
+   // gone, or that no longer play a graph.
+   std::erase_if(m_GraphPlayers, [&](const auto& player) {
+      return player.second.lastUpdate != m_UpdateCount;
    });
 }
 

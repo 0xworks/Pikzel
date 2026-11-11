@@ -4,6 +4,7 @@
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelImGui/AssetDragDrop.h"
 
 #include <filesystem>
 #include <functional>
@@ -17,14 +18,6 @@ namespace Pikzel {
 class AssetDatabase;
 struct AssetSource;
 struct CompileResult;
-
-// The type of an asset being dragged from the asset browser. The payload is its AssetId.
-inline constexpr const char* AssetPayloadType = "PKZL_ASSET";
-
-// Call between BeginDragDropTarget and EndDragDropTarget. Returns the id of an asset of the
-// given type dropped on the target, once the mouse is released. Other assets are not
-// accepted.
-std::optional<AssetId> AcceptAssetDrop(const AssetDatabase& database, AssetType type);
 
 // Shows the project's source assets, and the assets compiled from them.
 //
@@ -43,13 +36,15 @@ std::optional<AssetId> AcceptAssetDrop(const AssetDatabase& database, AssetType 
 // reloading the changed assets, involves the asset manager and the renderer, which the panel
 // knows nothing about. It reports each compile to onCompiled, which the editor gives it.
 //
-// The tree also lists the graph files (.pkgraph) in the Assets folder. They are not sources:
-// nothing compiles them yet, so the database does not know them, and the panel finds them
-// itself (see RefreshGraphFiles). Double-clicking one reports it to onOpenGraph.
+// Graph files (.pkgraph) are sources like any other, compiled into animation graph assets, but
+// edited in the editor rather than in another program: double-clicking one reports it to
+// onOpenGraph. Double-clicking a clip reports it to onOpenClip, for the clip viewer, which is
+// also where a clip's events are edited.
 class AssetBrowserPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(const CompileResult&)>;
    using OpenGraphCallback = std::function<void(const std::filesystem::path&)>;
+   using OpenClipCallback = std::function<void(AssetId)>;
 
    // A folder in the tree. Defined with the panel's implementation.
    struct Folder;
@@ -60,12 +55,7 @@ public:
       uint32_t depth = 0;
    };
 
-   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph);
-
-   // Looks for graph files in the Assets folder again. The panel does so when it is created and
-   // when Refresh is pressed; the editor calls it when the database is refreshed for other
-   // reasons, and after a graph is saved.
-   void RefreshGraphFiles();
+   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip);
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -73,7 +63,6 @@ protected:
 private:
    void DrawFolder(const Folder& folder);
    void DrawSource(const AssetSource& source);
-   void DrawGraphFile(const std::filesystem::path& path);
    void DrawDetails();
    void DrawClipSettings(const AssetSource& source);
    // Reads the joints of the source's skeletons into m_Joints, unless they are already there.
@@ -82,8 +71,7 @@ private:
    AssetDatabase& m_Database;
    CompileCallback m_OnCompiled;
    OpenGraphCallback m_OnOpenGraph;
-   // The graph files in the Assets folder, relative to it, in path order.
-   std::vector<std::filesystem::path> m_GraphFiles;
+   OpenClipCallback m_OnOpenClip;
 
    // The selected source, by id, which survives the database refreshing its list.
    AssetId m_SelectedSource;

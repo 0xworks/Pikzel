@@ -73,20 +73,20 @@ TEST_CASE("Links join pins of nodes in the graph", "[Graph]") {
 }
 
 
-TEST_CASE("Parameters are declared once by name", "[Graph]") {
+TEST_CASE("Graph inputs are declared once by name", "[Graph]") {
    pk::Graph graph("test.outer");
-   CHECK(graph.AddParameter({.name = "speed", .type = "Float", .defaultValue = 2.0f, .max = 10.0f, .unit = "m/s"}));
-   CHECK_FALSE(graph.AddParameter({.name = "speed", .type = "Bool"}));
+   CHECK(graph.AddInput({.name = "speed", .type = "Float", .defaultValue = 2.0f, .max = 10.0f, .unit = "m/s"}));
+   CHECK_FALSE(graph.AddInput({.name = "speed", .type = "Bool"}));
 
-   const pk::GraphParameter* speed = graph.FindParameter("speed");
+   const pk::GraphInput* speed = graph.FindInput("speed");
    REQUIRE(speed != nullptr);
    CHECK(speed->type == "Float");
    CHECK(std::any_cast<float>(speed->defaultValue) == 2.0f);
    CHECK(speed->unit == "m/s");
 
-   CHECK(graph.RemoveParameter("speed"));
-   CHECK_FALSE(graph.RemoveParameter("speed"));
-   CHECK(graph.GetParameters().empty());
+   CHECK(graph.RemoveInput("speed"));
+   CHECK_FALSE(graph.RemoveInput("speed"));
+   CHECK(graph.GetInputs().empty());
 }
 
 

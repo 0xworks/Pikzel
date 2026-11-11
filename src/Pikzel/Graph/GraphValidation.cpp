@@ -40,7 +40,7 @@ public:
          Report(NodeId::Invalid, {}, std::format("The graph kind '{}' is not registered", graph.GetKind()));
       }
       if (visit.path.empty()) {
-         ValidateParameters(graph);
+         ValidateGraphInputs(graph, kind);
       }
       for (const Node& node : graph.GetNodes()) {
          ValidateNode(node, kind);
@@ -69,10 +69,12 @@ private:
       return !m_Visit->path.empty();
    }
 
-   void ValidateParameters(const Graph& graph) {
-      for (const GraphParameter& parameter : graph.GetParameters()) {
-         if (m_Registry.FindPinType(parameter.type) == nullptr) {
-            Report(NodeId::Invalid, {}, std::format("The parameter '{}' has the type '{}', which is not registered", parameter.name, parameter.type));
+   void ValidateGraphInputs(const Graph& graph, const GraphKindDescription* kind) {
+      for (const GraphInput& input : graph.GetInputs()) {
+         if (m_Registry.FindPinType(input.type) == nullptr) {
+            Report(NodeId::Invalid, {}, std::format("The graph input '{}' has the type '{}', which is not registered", input.name, input.type));
+         } else if (kind != nullptr && !kind->IsInputTypeAllowed(input.type)) {
+            Report(NodeId::Invalid, {}, std::format("The graph input '{}' has the type '{}', which {} graphs cannot use", input.name, input.type, kind->label));
          }
       }
    }
@@ -91,10 +93,10 @@ private:
          Report(node.id, {}, std::format("'{}' nodes are not allowed in graphs of kind '{}'", node.type, kind->name));
       }
 
-      if (node.type == GraphInputNodeType || node.type == GraphOutputNodeType) {
+      if (node.type == InterfaceInputNodeType || node.type == InterfaceOutputNodeType) {
          ValidateInterfaceNode(node);
-      } else if (node.type == GraphParameterNodeType) {
-         ValidateParameterNode(node);
+      } else if (node.type == GraphInputNodeType) {
+         ValidateGraphInputNode(node);
       }
       ValidateChildGraphs(node, *description);
       ValidateInputs(node, *description);
@@ -109,7 +111,7 @@ private:
       if (slot == nullptr) {
          return; // The owner's type or slot is unknown, which is reported on the owner.
       }
-      const bool isInput = node.type == GraphInputNodeType;
+      const bool isInput = node.type == InterfaceInputNodeType;
       if (isInput && slot->inputs.empty()) {
          Report(node.id, {}, std::format("The slot '{}' passes no values into its graph, so the graph has no use for a '{}' node", slot->name, node.type));
       } else if (!isInput && slot->outputs.empty()) {
@@ -117,12 +119,12 @@ private:
       }
    }
 
-   void ValidateParameterNode(const Node& node) {
-      const auto* properties = std::any_cast<GraphParameterNode>(&node.properties);
-      if (properties == nullptr || properties->Parameter.empty()) {
-         Report(node.id, {}, "No parameter is chosen");
-      } else if (m_Root.FindParameter(properties->Parameter) == nullptr) {
-         Report(node.id, {}, std::format("The parameter '{}' is not declared", properties->Parameter));
+   void ValidateGraphInputNode(const Node& node) {
+      const auto* properties = std::any_cast<GraphInputNode>(&node.properties);
+      if (properties == nullptr || properties->Input.empty()) {
+         Report(node.id, {}, "No graph input is chosen");
+      } else if (m_Root.FindInput(properties->Input) == nullptr) {
+         Report(node.id, {}, std::format("The graph input '{}' is not declared", properties->Input));
       }
    }
 
@@ -165,8 +167,8 @@ private:
       bool hasInput = false;
       bool hasOutput = false;
       for (const Node& node : graph.GetNodes()) {
-         const bool isInput = node.type == GraphInputNodeType;
-         if (!isInput && node.type != GraphOutputNodeType) {
+         const bool isInput = node.type == InterfaceInputNodeType;
+         if (!isInput && node.type != InterfaceOutputNodeType) {
             continue;
          }
          bool& hasOne = isInput ? hasInput : hasOutput;
@@ -179,7 +181,7 @@ private:
       // noise to that.
       const ChildGraphSlot* slot = m_Visit->slot;
       if (slot != nullptr && slot->kind == graph.GetKind() && !slot->outputs.empty() && !hasOutput) {
-         Report(NodeId::Invalid, {}, std::format("The child graph '{}' has no '{}' node, so it passes nothing back", slot->name, GraphOutputNodeType));
+         Report(NodeId::Invalid, {}, std::format("The child graph '{}' has no '{}' node, so it passes nothing back", slot->name, InterfaceOutputNodeType));
       }
    }
 
@@ -207,8 +209,8 @@ private:
          toPin = nullptr;
       }
 
-      // Pin types must match exactly. A parameter node's type is unknown when its parameter is
-      // not declared, which is reported on the parameter node.
+      // Pin types must match exactly. A graph input node's type is unknown when its graph input is
+      // not declared, which is reported on the graph input node.
       if (fromPin != nullptr && toPin != nullptr) {
          const std::string_view fromType = ResolvePinType(m_Root, from, *fromPin);
          const std::string_view toType = ResolvePinType(m_Root, to, *toPin);
@@ -295,7 +297,7 @@ std::optional<std::string> CheckNewLink(const Graph& root, const Graph& graph, c
    const std::string_view fromType = ResolvePinType(root, *fromNode, *fromPin);
    const std::string_view toType = ResolvePinType(root, *toNode, *toPin);
    if (fromType.empty() || toType.empty()) {
-      return "Choose the parameter node's parameter first";
+      return "Choose the graph input node's input first";
    }
    if (fromType != toType) {
       return std::format("A '{}' output cannot be linked to a '{}' input", fromType, toType);

@@ -76,8 +76,8 @@ struct PinDescription {
    std::string_view name;
    std::string label;
    PinDirection direction = PinDirection::Input;
-   // A registered pin type. Empty for the output of a "graph.parameter" node, whose type is the
-   // type of the parameter it reads.
+   // A registered pin type. Empty for the output of a "graph.input" node, whose type is the
+   // type of the graph input it reads.
    std::string_view type;
    // For an input bound to a field: the index of the field in NodeDescription::fields.
    std::optional<std::size_t> field;
@@ -100,7 +100,7 @@ struct PinSettings {
 //
 // A slot can declare an interface: values passed into the child graph and values it passes back.
 // Inside the child graph these are the pins of two built-in nodes. Values passed in come out of
-// the "graph.input" node's output pins, and values passed back go into the "graph.output" node's
+// the "graph.interfaceInput" node's output pins, and values passed back go into the "graph.interfaceOutput" node's
 // input pins. The framework declares and checks the interface; what passing values in and out
 // means (run once, run once per iteration, run while a state is active) is up to the domain's
 // compiler.
@@ -108,9 +108,9 @@ struct ChildGraphSlot {
    std::string_view name;
    // The kind of the child graph.
    std::string_view kind;
-   // The pins of the graph.input node inside the child graph: outputs.
+   // The pins of the graph.interfaceInput node inside the child graph: outputs.
    std::vector<PinDescription> inputs;
-   // The pins of the graph.output node inside the child graph: inputs.
+   // The pins of the graph.interfaceOutput node inside the child graph: inputs.
    std::vector<PinDescription> outputs;
 };
 
@@ -170,12 +170,20 @@ struct GraphKindSettings {
    // Whether links may form cycles. Dataflow graphs, which compute each value from the values
    // before it, may not; state machines, whose links are transitions, may.
    bool allowsCycles = false;
+   // The pin types a graph of this kind may have graph inputs of, by name. Empty means any pin
+   // type with a value. A kind whose nodes, or whose compiler, take only some types lists
+   // them, so that tools offer only graph inputs that can be used.
+   std::vector<std::string_view> inputTypes;
 };
 
 struct GraphKindDescription {
    std::string_view name;
    std::string label;
    bool allowsCycles = false;
+   std::vector<std::string_view> inputTypes;
+
+   // Whether a graph of this kind may have a graph input of the pin type named.
+   bool IsInputTypeAllowed(std::string_view pinType) const;
    // The fields of the struct carried by each link in graphs of this kind, such as a state
    // machine transition's duration. Empty when links carry nothing.
    std::vector<FieldDescription> linkFields;
@@ -195,16 +203,16 @@ struct GraphKindDescription {
 //
 // The interface nodes of a child graph (see ChildGraphSlot). Their pins come from the slot that
 // owns the graph, so their descriptions have none.
+inline constexpr std::string_view InterfaceInputNodeType = "graph.interfaceInput";
+inline constexpr std::string_view InterfaceOutputNodeType = "graph.interfaceOutput";
+// Reads a graph input of the root graph by name. Its one output pin, "value", has the type of the
+// graph input, and so the only pin type not fixed by a node's description.
 inline constexpr std::string_view GraphInputNodeType = "graph.input";
-inline constexpr std::string_view GraphOutputNodeType = "graph.output";
-// Reads a parameter of the root graph by name. Its one output pin, "value", has the type of the
-// parameter, and so the only pin type not fixed by a node's description.
-inline constexpr std::string_view GraphParameterNodeType = "graph.parameter";
-inline constexpr std::string_view GraphParameterNodePin = "value";
+inline constexpr std::string_view GraphInputNodePin = "value";
 
-// The properties of a "graph.parameter" node.
-struct GraphParameterNode {
-   std::string Parameter;
+// The properties of a "graph.input" node.
+struct GraphInputNode {
+   std::string Input;
 };
 
 // Adds fields and pins to a node type as it is registered (see NodeRegistry::RegisterNode).
@@ -265,7 +273,7 @@ public:
       return *this;
    }
 
-   // A value passed into the child graph declared last: an output of its graph.input node.
+   // A value passed into the child graph declared last: an output of its graph.interfaceInput node.
    NodeBuilder& ChildGraphInput(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
       ChildGraphSlot& slot = GetLastChildGraph();
       assert(FindInterfacePin(slot.inputs, name) == nullptr && "Two inputs of a child graph have the same name");
@@ -273,7 +281,7 @@ public:
       return *this;
    }
 
-   // A value passed back from the child graph declared last: an input of its graph.output node.
+   // A value passed back from the child graph declared last: an input of its graph.interfaceOutput node.
    NodeBuilder& ChildGraphOutput(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
       ChildGraphSlot& slot = GetLastChildGraph();
       assert(FindInterfacePin(slot.outputs, name) == nullptr && "Two outputs of a child graph have the same name");
@@ -419,13 +427,13 @@ private:
 };
 
 // The pins of a node as it appears in a graph: its description's pins, except for the interface
-// nodes (graph.input and graph.output), whose pins are given by the slot that owns the graph.
+// nodes (graph.interfaceInput and graph.interfaceOutput), whose pins are given by the slot that owns the graph.
 // slot is null for a root graph, where interface nodes have no pins.
 std::span<const PinDescription> GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot);
 
 // Adds a node of a registered type to graph, with default properties, and with an empty child
 // graph for each of its type's child graph slots. A child graph whose slot declares an interface
-// starts with its graph.input and graph.output nodes. Returns the new node's id.
+// starts with its graph.interfaceInput and graph.interfaceOutput nodes. Returns the new node's id.
 //
 // The type must be registered. Whether it is allowed in the graph's kind is not checked here;
 // the editor offers only the types that are, and validation reports any others.
@@ -435,19 +443,19 @@ NodeId CreateNode(Graph& graph, const NodeRegistry& registry, std::string_view t
 // whether it was added (see Graph::AddLink).
 bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef to);
 
-// A description of a parameter's default value as a field, so that the code written for fields
+// A description of a graph input's default value as a field, so that the code written for fields
 // (serialization, the editor's field widgets) handles it too. The field's object is the
-// parameter's defaultValue: pass &parameter.defaultValue (a std::any*) to its Get functions.
-// Limits and unit come from the parameter, and are views of its strings, so the description is
-// only valid while the parameter is unchanged.
+// graph input's defaultValue: pass &input.defaultValue (a std::any*) to its Get functions.
+// Limits and unit come from the graph input, and are views of its strings, so the description is
+// only valid while the graph input is unchanged.
 //
-// Returns nothing if the parameter's type has no FieldType, is an Enum, or its default value
+// Returns nothing if the graph input's type has no FieldType, is an Enum, or its default value
 // does not hold the FieldType's C++ type.
-std::optional<FieldDescription> MakeParameterField(const NodeRegistry& registry, const GraphParameter& parameter);
+std::optional<FieldDescription> MakeGraphInputField(const NodeRegistry& registry, const GraphInput& input);
 
-// A parameter of the given registered pin type, with the default value of the pin type's
+// A graph input of the given registered pin type, with the default value of the pin type's
 // FieldType (zero, false, empty), or none if it has no FieldType. Enum pin types have no default
 // either, since the enum is unknown.
-GraphParameter CreateParameter(const NodeRegistry& registry, std::string name, std::string_view type);
+GraphInput CreateGraphInput(const NodeRegistry& registry, std::string name, std::string_view type);
 
 }

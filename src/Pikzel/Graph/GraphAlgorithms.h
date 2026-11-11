@@ -56,8 +56,8 @@ struct InputSource {
 InputSource ResolveInput(const Graph& graph, NodeId node, const NodeDescription& description, const PinDescription& pin);
 
 // The type of a pin of node. That is the pin's own type, except for the output of a
-// "graph.parameter" node, whose type is that of the parameter it reads, declared on root (the
-// root graph). Empty if the parameter is not declared.
+// "graph.input" node, whose type is that of the graph input it reads, declared on root (the
+// root graph). Empty if the graph input is not declared.
 std::string_view ResolvePinType(const Graph& root, const Node& node, const PinDescription& pin);
 
 // A graph reached by ForEachGraph.

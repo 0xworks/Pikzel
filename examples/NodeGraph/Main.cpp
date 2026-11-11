@@ -6,7 +6,7 @@
 // a widget any tool can host (see src/PikzelImGui/GraphEditor.h).
 //
 // Two sets of node types are registered:
-//  - The math nodes (MathNodes.h): constants and parameters flowing through add and multiply
+//  - The math nodes (MathNodes.h): constants and graph inputs flowing through add and multiply
 //    nodes into an output. Math graphs are compiled (MathCompiler.h) and evaluated every frame.
 //  - The test nodes (TestNodes.h): a state machine whose states own blend graphs, and a loop
 //    with a body graph, for editing nested graphs and link properties. They have no compiler, so
@@ -62,28 +62,28 @@ using pk::operator""_lp;
 
 namespace {
 
-// (speed x 2) + 3, with speed a parameter: what the program starts with when given no file.
+// (speed x 2) + 3, with speed a graph input: what the program starts with when given no file.
 pk::Graph CreateMathGraph(const pk::NodeRegistry& registry) {
    pk::Graph graph{std::string(MathGraph::Kind)};
-   pk::GraphParameter speed = pk::CreateParameter(registry, "speed", "Float");
+   pk::GraphInput speed = pk::CreateGraphInput(registry, "speed", "Float");
    speed.defaultValue = 1.5f;
    speed.max = 10.0f;
-   graph.AddParameter(std::move(speed));
+   graph.AddInput(std::move(speed));
 
-   const pk::NodeId parameter = pk::CreateNode(graph, registry, pk::GraphParameterNodeType);
-   std::any_cast<pk::GraphParameterNode&>(graph.FindNode(parameter)->properties).Parameter = "speed";
+   const pk::NodeId input = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
+   std::any_cast<pk::GraphInputNode&>(graph.FindNode(input)->properties).Input = "speed";
    const pk::NodeId multiply = pk::CreateNode(graph, registry, "math.multiply");
    std::any_cast<MathGraph::MultiplyNode&>(graph.FindNode(multiply)->properties).B = 2.0f;
    const pk::NodeId add = pk::CreateNode(graph, registry, "math.add");
    std::any_cast<MathGraph::AddNode&>(graph.FindNode(add)->properties).B = 3.0f;
    const pk::NodeId output = pk::CreateNode(graph, registry, "math.output");
 
-   pk::CreateLink(graph, registry, {parameter, std::string(pk::GraphParameterNodePin)}, {multiply, "a"});
+   pk::CreateLink(graph, registry, {input, std::string(pk::GraphInputNodePin)}, {multiply, "a"});
    pk::CreateLink(graph, registry, {multiply, "result"}, {add, "a"});
    pk::CreateLink(graph, registry, {add, "result"}, {output, "value"});
 
    auto& positions = graph.GetLayout().positions;
-   positions[parameter] = {0.0f, 0.0f};
+   positions[input] = {0.0f, 0.0f};
    positions[multiply] = {140.0f, 0.0f};
    positions[add] = {380.0f, 0.0f};
    positions[output] = {620.0f, 0.0f};
@@ -112,7 +112,7 @@ pk::Graph CreateNestedGraph(const pk::NodeRegistry& registry) {
       pk::Graph& blend = *states.FindNode(state)->FindChild("blend");
       const pk::NodeId value = pk::CreateNode(blend, registry, "test.value");
       for (const pk::Node& node : blend.GetNodes()) {
-         if (node.type == pk::GraphOutputNodeType) {
+         if (node.type == pk::InterfaceOutputNodeType) {
             pk::CreateLink(blend, registry, {value, "result"}, {node.id, "result"});
             blend.GetLayout().positions[node.id] = {250.0f, 0.0f};
          }

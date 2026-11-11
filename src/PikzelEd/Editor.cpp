@@ -1,5 +1,5 @@
 #include "PikzelEd/Editor.h"
-#include "MathNodes.h"
+#include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -10,16 +10,15 @@
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelEd/Panels/ClipViewerPanel.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
-#include "PikzelEd/Panels/TimelinePanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
-#include "TestNodes.h"
 
 // The dock builder, which lays out the default arrangement of panels, is part of ImGui's
 // internal API: stable in practice, and the documented way to do this, but not covered by
@@ -46,8 +45,7 @@ namespace {
 
 // The graphs the graph panel's New menu makes.
 constexpr std::array s_NewGraphKinds = {
-   NewGraphKind{.label = "Math Graph", .kind = MathGraph::Kind},
-   NewGraphKind{.label = "Nested Test Graph", .kind = GraphTest::OuterKind},
+   NewGraphKind{.label = "Animation Graph", .kind = AnimationGraphKind},
 };
 
 
@@ -131,23 +129,25 @@ Editor::Editor(const EditorSettings& settings)
 , m_Context{.scene = m_Scene, .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
-   // No domain registers graph nodes yet: animation will be the first. Until then the editor
-   // registers the nodes of the NodeGraph example, so that graphs can be made and edited here
-   // as they are there (see examples/NodeGraph/MathNodes.h and TestNodes.h).
-   MathGraph::RegisterMathNodes(m_GraphNodes);
-   GraphTest::RegisterTestNodes(m_GraphNodes);
+   // The graphs edited here are those the engine runs: animation graphs, so far.
+   RegisterAnimationNodes(m_GraphNodes);
 
    auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());
-   m_Panels.push_back(std::make_unique<PropertiesPanel>());
+   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_AnimationSystem));
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
+   // A saved graph is a changed source: compiling it reloads it into the scene.
    auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_FileDialogs, [this] {
-      m_AssetBrowser->RefreshGraphFiles();
+      CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
+   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const CompileResult& result) {
+      ReloadCompiledAssets(result);
+   });
+   m_ClipViewer = clipViewer.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
       m_AssetDatabase,
       [this](const CompileResult& result) {
@@ -155,12 +155,14 @@ Editor::Editor(const EditorSettings& settings)
       },
       [graphs](const std::filesystem::path& path) {
          graphs->Open(path);
+      },
+      [this](const AssetId clip) {
+         m_ClipViewer->Open(clip);
       }
    );
-   m_AssetBrowser = assetBrowser.get();
    m_Panels.push_back(std::move(assetBrowser));
    m_Panels.push_back(std::move(graphPanel));
-   m_Panels.push_back(std::make_unique<TimelinePanel>(m_AnimationSystem));
+   m_Panels.push_back(std::move(clipViewer));
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it.
@@ -229,6 +231,7 @@ EditorExit Editor::Run() {
          continue;
       }
       m_Viewport->Render(m_Scene, frame->commandList, frame->inFlightIndex);
+      m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
    }
@@ -327,9 +330,6 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
 
 void Editor::CompileChangedAssets() {
    m_AssetDatabase.Refresh();
-   if (m_AssetBrowser != nullptr) {
-      m_AssetBrowser->RefreshGraphFiles();
-   }
    ReloadCompiledAssets(m_AssetDatabase.CompileStale());
 }
 
@@ -350,6 +350,7 @@ void Editor::ReloadCompiledAssets(const CompileResult& result) {
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
    m_AnimationSystem.InvalidateAssets(result.changedAssets);
+   m_ClipViewer->InvalidateAssets(result.changedAssets);
 }
 
 
@@ -423,6 +424,8 @@ void Editor::UpdateScene(const float deltaTime) {
       m_AnimationSystem.ApplyRootMotion(m_Scene);
    }
    m_Scene.UpdateWorldTransforms();
+   // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
+   m_ClipViewer->Update(deltaTime);
 }
 
 
@@ -433,15 +436,17 @@ void Editor::UpdateTitle() {
 
 
 // A panel added to the editor after the user's layout was saved has no place in it, and ImGui
-// would show it as a small floating window. It joins the console's tabs instead, as it would
-// in the default layout, and from then on the layout remembers it like any other.
+// would show it as a small floating window. It joins the tabs it would share in the default
+// layout instead (the viewport's, for the clip viewer, which needs the room, and the console's
+// for the rest), and from then on the layout remembers it like any other.
 void Editor::DockNewPanel(const Panel& panel) {
    const std::string& name = panel.GetName();
    if (ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
       return;
    }
-   if (const ImGuiWindow* console = ImGui::FindWindowByName("Console"); console != nullptr && console->DockId != 0) {
-      ImGui::SetNextWindowDockID(console->DockId);
+   const char* neighbour = &panel == m_ClipViewer ? "Viewport" : "Console";
+   if (const ImGuiWindow* window = ImGui::FindWindowByName(neighbour); window != nullptr && window->DockId != 0) {
+      ImGui::SetNextWindowDockID(window->DockId);
    }
 }
 
@@ -713,10 +718,10 @@ void Editor::DrawDockSpace() {
       m_IsLayoutResetRequested = false;
       // Removing the dock space's node tree undocks every window in it, and the default layout
       // below is then built afresh. Panels that were closed are reopened, as the default layout
-      // shows them all.
+      // shows them all, except the clip viewer, which opens when there is a clip to view.
       ImGui::DockBuilderRemoveNode(dockSpaceId);
       for (const std::unique_ptr<Panel>& panel : m_Panels) {
-         panel->SetOpen(true);
+         panel->SetOpen(panel.get() != m_ClipViewer);
       }
    }
 
@@ -724,8 +729,8 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderAddNode(dockSpaceId, ImGuiDockNodeFlags_DockSpace);
       ImGui::DockBuilderSetNodeSize(dockSpaceId, viewport->WorkSize);
 
-      // Hierarchy above properties on the left, the asset browser, console and timeline along
-      // the bottom of the rest, and the viewport filling what remains.
+      // Hierarchy above properties on the left, the asset browser and console along the bottom
+      // of the rest, and the viewport filling what remains.
       ImGuiID center = dockSpaceId;
       ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
       const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.5f, nullptr, &left);
@@ -734,9 +739,9 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("Properties", leftBottom);
       ImGui::DockBuilderDockWindow("Assets", bottom);
       ImGui::DockBuilderDockWindow("Console", bottom);
-      ImGui::DockBuilderDockWindow("Timeline", bottom);
-      // The graph panel shares the centre with the viewport, as a tab behind it.
+      // The graph panel and clip viewer share the centre with the viewport, as tabs behind it.
       ImGui::DockBuilderDockWindow("Graph", center);
+      ImGui::DockBuilderDockWindow("Clip Viewer", center);
       ImGui::DockBuilderDockWindow("Viewport", center);
 
       // A node holding a single panel does not need a tab bar, so it starts hidden, which

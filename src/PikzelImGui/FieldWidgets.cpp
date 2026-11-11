@@ -1,6 +1,7 @@
 #include "PikzelImGui/FieldWidgets.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Reflection.h"
+#include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <format>
 #include <numbers>
 #include <optional>
@@ -167,10 +169,13 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
 
       // An asset reference (FieldHint::Asset) shows the asset's name, with its id in a tooltip.
       // One the project has no compiled asset for (its source was deleted, or failed to
-      // compile) is shown as missing. Any other Guid is shown as it is. Choosing a different
-      // asset is not supported yet.
+      // compile) is shown as missing. Any other Guid is shown as it is.
+      //
+      // An editable asset reference takes any asset dropped on it: the field does not say which
+      // type of asset it wants (Core knows nothing of asset types), so whatever reads it checks,
+      // as the animation graph compiler and the animation system check a clip.
       case FieldType::Guid: {
-         const Guid id = field.Get<Guid>(object);
+         Guid& id = field.Get<Guid>(object);
          if (id.IsNull()) {
             Widgets::Text(label, "None");
          } else if (settings.hint != FieldHint::Asset || assets == nullptr) {
@@ -181,6 +186,25 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          } else {
             const ScopedColor color(ImGuiCol_Text, Theme::Warning);
             Widgets::Text(label, std::format("Missing {}", id));
+         }
+         if (settings.hint == FieldHint::Asset && assets != nullptr && settings.isEditable) {
+            bool isChanged = false;
+            if (ImGui::BeginDragDropTarget()) {
+               if (const std::optional<AssetId> dropped = AcceptAssetDrop(*assets, std::nullopt)) {
+                  id = *dropped;
+                  isChanged = true;
+               }
+               ImGui::EndDragDropTarget();
+            }
+            if (ImGui::BeginPopupContextItem("Asset")) {
+               if (ImGui::MenuItem("Clear", nullptr, false, !id.IsNull())) {
+                  id = {};
+                  isChanged = true;
+               }
+               ImGui::EndPopup();
+            }
+            // A drop or a click is a whole edit at once.
+            result = {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
          }
          break;
       }
@@ -225,6 +249,21 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
       case FieldType::Quaternion:
          result = rotations.Edit(label, field.Get<rtm::quatf>(object));
          break;
+
+      // A row per name. Names are neither added nor removed here: what they may be depends on
+      // something these widgets know nothing of (a graph's inputs, say), so a tool that knows
+      // draws its own rows, as the editor's properties panel does for an Animator's inputs.
+      case FieldType::FloatMap: {
+         auto& numbers = field.Get<std::map<std::string, float>>(object);
+         if (numbers.empty()) {
+            Widgets::Text(label, std::string("None"));
+         }
+         for (auto& [name, number] : numbers) {
+            const ScopedId id(name.c_str());
+            result |= Widgets::Float(std::format("{}: {}", label, name).c_str(), number, floatSettings);
+         }
+         break;
+      }
 
       case FieldType::Enum: {
          // The combo box lists the enum's values by name, in the order they were described.

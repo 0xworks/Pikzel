@@ -12,6 +12,12 @@ add_library(Pikzel::Pikzel ALIAS Pikzel)
 target_sources(
    Pikzel
    PRIVATE
+      Animation/AnimationGraph.h
+      Animation/AnimationGraph.cpp
+      Animation/AnimationGraphInstance.h
+      Animation/AnimationGraphInstance.cpp
+      Animation/AnimationNodes.h
+      Animation/AnimationNodes.cpp
       Animation/Clip.h
       Animation/Clip.cpp
       Animation/Playback.h

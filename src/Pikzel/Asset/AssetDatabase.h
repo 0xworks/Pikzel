@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Graph/NodeRegistry.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -56,8 +57,13 @@
 //    gltf   .gltf, .glb   a ModelAsset, with the meshes, materials, textures and skeletons it uses
 //    fbx    .fbx          the same as gltf: both importers produce ModelData, split the same way
 //    hdr    .hdr          an EnvironmentAsset: the panorama, scaled down if it is very wide
+//    graph  .pkgraph      an AnimationGraphAsset: the graph, compiled (see Animation/AnimationGraph.h)
 //
-// Only model sources have import settings so far; an HDR source's .meta holds only its id.
+// Only model sources have import settings so far; an HDR or graph source's .meta holds only
+// its id.
+//
+// A graph file fails to compile if it has errors, or is not an animation graph: the only kind
+// of graph the engine runs so far. Its errors are those the graph editor shows on its nodes.
 //
 // Staleness
 // ---------
@@ -81,6 +87,7 @@ enum class AssetImporter : uint8_t {
    Gltf,
    Fbx,
    Hdr,
+   Graph,
 };
 
 // Whether the importer produces a model (with ModelImportSettings), rather than a single
@@ -209,6 +216,8 @@ private:
    std::vector<std::filesystem::path> m_OrphanedMetaFiles;
    // Every compiled asset, by id: an index into m_Sources and into its assets.
    std::unordered_map<AssetId, std::pair<std::size_t, std::size_t>> m_AssetIndex;
+   // The node types graph sources are compiled with.
+   NodeRegistry m_GraphNodes;
 };
 
 }

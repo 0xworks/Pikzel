@@ -1,12 +1,15 @@
 #pragma once
 
+#include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Id.h"
+#include "Pikzel/Scene/Entity.h"
 
 #include <rtm/types.h>
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -14,19 +17,30 @@
 
 namespace Pikzel {
 
+class Clip;
 class Scene;
+class Skeleton;
+struct Animator;
+struct SkeletonPose;
 
 // Poses every skeleton in a scene (each SkeletonPose), for the renderer and anything else that
-// reads the pose: first in its rest pose, then with the clip of the Animator that plays it,
-// if it has one. Each Animator also gets how far its clip's root motion moved the character
-// and which of its events it passed.
+// reads the pose: first in its rest pose, then with the graph or clip of the Animator that
+// plays it, if it has one. Each Animator also gets how far root motion moved the character
+// and which clip events it passed.
 //
-// The system finds skeletons and clips through the AssetManager, loading them in the
+// The system finds skeletons, clips and graphs through the AssetManager, loading them in the
 // background the first time they are asked for. A skeleton that is not loaded yet has no pose
-// (and its skinned meshes are not drawn) until it is; one whose Animator's clip is not loaded
-// yet, or was made for another skeleton, stands in its rest pose. The Animation
-// subsystem itself (Animation/) knows nothing of scenes or assets; this is where the two
-// meet.
+// (and its skinned meshes are not drawn) until it is; one whose Animator's clip or graph is not
+// loaded yet stands in its rest pose, and a clip made for another skeleton is not played. The
+// Animation subsystem itself (Animation/) loads nothing and knows nothing of scenes; this is
+// where the two meet.
+//
+// An Animator that plays a graph has an AnimationGraphInstance, which the system owns, keyed by
+// the Animator's entity: the instance holds the graph's playback times, which are runtime state,
+// not part of the scene, and its input values, which each update copies from the Animator's
+// Inputs (falling back to the graph's defaults), so that the Animator is where they are set. It is made the first time the Animator plays
+// its graph, made again when the graph changes (another graph chosen, or the graph recompiled),
+// and dropped when the Animator, or its entity, is gone.
 //
 // Characters are independent of each other, so this loop is the natural first job for a job
 // system once there is one.
@@ -39,11 +53,13 @@ public:
    // (or failed), so that the next Update poses every character. For when a scene is opened.
    void LoadAssets(const Scene& scene);
 
-   // Forgets the given skeletons and clips, so that they are loaded again when next needed:
-   // for after they have been recompiled. Call AssetManager::Invalidate as well.
+   // Forgets the given skeletons, clips and graphs, so that they are loaded again when next
+   // needed: for after they have been recompiled. Instances of a graph that changed are made
+   // again, from its start. Call AssetManager::Invalidate as well.
    void InvalidateAssets(std::span<const AssetId> ids);
 
-   // Forgets every skeleton and clip, for when the scene is replaced.
+   // Forgets every skeleton, clip and graph, and every graph instance, for when the scene is
+   // replaced.
    void ReleaseAssets();
 
    // Poses every skeleton that has loaded in its rest pose, then advances every Animator's
@@ -65,16 +81,45 @@ public:
 
    // The clip, if it has loaded; null while it loads, or if it failed to. Starts loading it
    // the first time it is asked for. For tools that show a clip's length and frames, such as
-   // the editor's timeline.
+   // the editor's clip viewer.
    const ClipAsset* FindClip(AssetId id);
 
+   // The graph instance the Animator on entity plays, if it plays a graph that has loaded; null
+   // otherwise. For tools that show its state, such as the editor's properties panel, which
+   // lists its graph's inputs. Set inputs on the Animator, not here: each update overwrites the
+   // instance's from it. Valid until the next Update.
+   AnimationGraphInstance* FindGraphInstance(const Scene& scene, Entity entity);
+
 private:
+   // An Animator's graph instance, and the graph asset it is an instance of, which the handle
+   // keeps loaded for as long as the instance refers to it.
+   struct GraphPlayer {
+      AssetHandle<AnimationGraphAsset> graph;
+      std::unique_ptr<AnimationGraphInstance> instance;
+      // The Update that last played it, to drop those no Animator plays any more.
+      uint64_t lastUpdate = 0;
+   };
+
    AssetHandle<SkeletonAsset>& RequestSkeleton(AssetId id);
    AssetHandle<ClipAsset>& RequestClip(AssetId id);
+   AssetHandle<AnimationGraphAsset>& RequestGraph(AssetId id);
+
+   // The clip, if it has loaded and was made for the skeleton; null otherwise, reporting once
+   // a clip made for another skeleton.
+   const Clip* FindPlayableClip(AssetId clipId, AssetId skeletonId, const SkeletonAsset& skeleton);
+
+   // Plays the Animator's clip, or its graph, for deltaTime seconds, into the joint-local pose.
+   // Returns false, leaving the pose as it is, if there is nothing to play yet.
+   bool PlayClip(Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, std::span<rtm::vqvf> localPose);
+   bool PlayGraph(Id id, Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, std::span<rtm::vqvf> localPose);
 
    AssetManager& m_Assets;
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
    std::unordered_map<AssetId, AssetHandle<ClipAsset>> m_Clips;
+   std::unordered_map<AssetId, AssetHandle<AnimationGraphAsset>> m_Graphs;
+   // Each Animator's graph instance, by its entity's Id.
+   std::unordered_map<Id, GraphPlayer> m_GraphPlayers;
+   uint64_t m_UpdateCount = 0;
    // Clips an Animator has asked to play on a skeleton they were not made for, each reported
    // once.
    std::unordered_set<AssetId> m_MismatchedClips;
@@ -86,6 +131,9 @@ private:
    // The events an Animator's clip passed, as indices into the clip's events. Kept between
    // updates for the same reason.
    std::vector<uint32_t> m_CrossedEvents;
+   // The clips of the graph being played, one per graph clip, for the instance. Kept for the
+   // same reason.
+   std::vector<const Clip*> m_GraphClips;
 };
 
 }

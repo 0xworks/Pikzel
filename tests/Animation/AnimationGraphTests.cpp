@@ -1,0 +1,323 @@
+#include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/AnimationGraphInstance.h"
+#include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Graph/Graph.h"
+#include "Pikzel/Graph/NodeRegistry.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
+
+#include <any>
+#include <array>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace pk = Pikzel;
+
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr float s_Tolerance = 1e-5f;
+
+const pk::AssetId s_WalkId{.High = 1, .Low = 1};
+const pk::AssetId s_WaveId{.High = 1, .Low = 2};
+
+
+rtm::vqvf Translation(const float x, const float y, const float z) {
+   return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
+}
+
+
+// One joint, at rest at (0, 1, 0).
+pk::Skeleton MakeSkeleton() {
+   return pk::Skeleton({"Root"}, {pk::NoParent}, {Translation(0.0f, 1.0f, 0.0f)});
+}
+
+
+// A clip of two seconds, in three frames, whose joint moves from x = 0 to x = 4 and whose root
+// track moves from z = 0 to z = 2, with an event at 1 second.
+pk::Clip MakeClip() {
+   std::vector<pk::ClipJoint> joints(1);
+   joints[0].translation = {.first = 0, .count = 3};
+   return pk::Clip(
+      2.0f,
+      3,
+      std::move(joints),
+      {},
+      {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(2.0f, 1.0f, 0.0f), rtm::vector_set(4.0f, 1.0f, 0.0f)},
+      {},
+      {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 0.0f, 1.0f), Translation(0.0f, 0.0f, 2.0f)},
+      {pk::ClipEvent{.name = "Step", .time = 1.0f}}
+   );
+}
+
+
+float GetX(const rtm::vqvf& transform) {
+   return rtm::vector_get_x(transform.translation);
+}
+
+
+struct AnimationGraphFixture {
+   pk::NodeRegistry registry;
+   pk::Graph graph{std::string(pk::AnimationGraphKind)};
+   pk::NodeId output = pk::NodeId::Invalid;
+
+   AnimationGraphFixture() {
+      pk::RegisterAnimationNodes(registry);
+      output = pk::CreateNode(graph, registry, pk::OutputPoseNodeType);
+   }
+
+   pk::NodeId AddPlayClip(const pk::AssetId clip, const float speed = 1.0f, const bool isLooping = true) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::PlayClipNodeType);
+      auto& properties = std::any_cast<pk::PlayClipNode&>(graph.FindNode(node)->properties);
+      properties = {.Clip = clip, .Speed = speed, .IsLooping = isLooping};
+      return node;
+   }
+
+   pk::NodeId AddSampleClip(const pk::AssetId clip, const float time) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::SampleClipNodeType);
+      std::any_cast<pk::SampleClipNode&>(graph.FindNode(node)->properties) = {.Clip = clip, .Time = time};
+      return node;
+   }
+
+   pk::NodeId AddInput(const std::string& name, const float defaultValue) {
+      pk::GraphInput input = pk::CreateGraphInput(registry, name, "Float");
+      input.defaultValue = defaultValue;
+      graph.AddInput(std::move(input));
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
+      std::any_cast<pk::GraphInputNode&>(graph.FindNode(node)->properties).Input = name;
+      return node;
+   }
+
+   void LinkToOutput(const pk::NodeId node) {
+      REQUIRE(pk::CreateLink(graph, registry, {node, "pose"}, {output, "pose"}));
+   }
+
+   std::optional<pk::CompiledAnimationGraph> Compile(std::vector<pk::Diagnostic>& diagnostics) const {
+      return pk::CompileAnimationGraph(graph, registry, diagnostics);
+   }
+};
+
+
+bool HasDiagnosticAt(const std::vector<pk::Diagnostic>& diagnostics, const pk::DiagnosticSeverity severity, const pk::NodeId node) {
+   for (const pk::Diagnostic& diagnostic : diagnostics) {
+      if (diagnostic.severity == severity && diagnostic.path == std::vector{node}) {
+         return true;
+      }
+   }
+   return false;
+}
+
+}
+
+
+TEST_CASE("A Play Clip into the output compiles to one node reading a constant speed", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddPlayClip(s_WalkId, 1.5f, false));
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(diagnostics.empty());
+
+   REQUIRE(compiled->GetNodes().size() == 1);
+   const pk::AnimationGraphNode& node = compiled->GetNodes()[0];
+   CHECK(node.kind == pk::AnimationNodeKind::PlayClip);
+   CHECK_FALSE(node.isLooping);
+   CHECK(compiled->GetRoot() == 0);
+   CHECK(compiled->GetClips().size() == 1);
+   CHECK(compiled->GetClips()[0] == s_WalkId);
+   CHECK(compiled->GetStateCount() == 1);
+   // No graph inputs, so the speed is the first constant.
+   REQUIRE(compiled->GetConstants().size() == 1);
+   CHECK(node.value == 0);
+   CHECK(compiled->GetConstants()[0] == 1.5f);
+}
+
+
+TEST_CASE("Animation graphs without an output pose, or with a node missing its clip, do not compile", "[animation][graph]") {
+   SECTION("No output") {
+      pk::NodeRegistry registry;
+      pk::RegisterAnimationNodes(registry);
+      pk::Graph graph{std::string(pk::AnimationGraphKind)};
+      pk::CreateNode(graph, registry, pk::PlayClipNodeType);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(pk::CompileAnimationGraph(graph, registry, diagnostics).has_value());
+      CHECK(pk::HasErrors(diagnostics));
+   }
+
+   SECTION("Output not linked") {
+      const AnimationGraphFixture fixture;
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, fixture.output));
+   }
+
+   SECTION("No clip") {
+      AnimationGraphFixture fixture;
+      const pk::NodeId play = fixture.AddPlayClip({});
+      fixture.LinkToOutput(play);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, play));
+   }
+}
+
+
+TEST_CASE("Animation graphs allow only Float graph inputs", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   const pk::GraphKindDescription* kind = fixture.registry.FindGraphKind(pk::AnimationGraphKind);
+   REQUIRE(kind != nullptr);
+   CHECK(kind->IsInputTypeAllowed("Float"));
+   CHECK_FALSE(kind->IsInputTypeAllowed("Float3"));
+   CHECK_FALSE(kind->IsInputTypeAllowed("Vector3"));
+
+   // A graph input of another type, as a hand-edited file might have, is an error.
+   fixture.graph.AddInput(pk::CreateGraphInput(fixture.registry, "target", "Vector3"));
+   std::vector<pk::Diagnostic> diagnostics;
+   CHECK_FALSE(fixture.Compile(diagnostics));
+   CHECK(pk::HasErrors(diagnostics));
+}
+
+
+TEST_CASE("Nodes that do not lead to the output are left out, with a warning", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddPlayClip(s_WalkId));
+   const pk::NodeId unused = fixture.AddPlayClip(s_WaveId);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetNodes().size() == 1);
+   CHECK(compiled->GetClips().size() == 1);
+   CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Warning, unused));
+}
+
+
+TEST_CASE("A Play Clip advances its time, loops, and reports root motion and events", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddPlayClip(s_WalkId));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip clip = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&clip};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // Half a second of a two-second clip: a quarter of the way, before the event.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+   CHECK(instance.GetEvents().empty());
+
+   // A whole second more passes the event at 1 s.
+   instance.Update(clips, 1.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(3.0f, s_Tolerance));
+   REQUIRE(instance.GetEvents().size() == 1);
+   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.clip = 0, .event = 0});
+
+   // A second more loops back to a quarter of the way, still moving forwards.
+   instance.Update(clips, 1.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(1.0f, s_Tolerance));
+}
+
+
+TEST_CASE("A Sample Clip shows its clip at a graph input's time, and moves nothing", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId sample = fixture.AddSampleClip(s_WalkId, 0.0f);
+   const pk::NodeId time = fixture.AddInput("time", 0.25f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {time, std::string(pk::GraphInputNodePin)}, {sample, "time"}));
+   fixture.LinkToOutput(sample);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetStateCount() == 0);
+   CHECK(compiled->FindInput("time") == 0u);
+   CHECK(compiled->GetNodes()[0].value == 0);
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip clip = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&clip};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   instance.Update(clips, 1.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+   CHECK(rtm::vector_all_equal3(instance.GetRootMotion().translation, rtm::vector_zero()));
+
+   CHECK(instance.SetInput("time", 0.75f));
+   CHECK_FALSE(instance.SetInput("speed", 1.0f));
+   CHECK(instance.GetInputValues()[0] == 0.75f);
+   instance.Update(clips, 1.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(3.0f, s_Tolerance));
+   CHECK(instance.GetEvents().empty());
+}
+
+
+TEST_CASE("A node whose clip is missing gives the rest pose and keeps its time", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddPlayClip(s_WalkId));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip clip = MakeClip();
+   std::array<const pk::Clip*, 1> clips = {nullptr};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK(GetX(pose[0]) == 0.0f);
+   CHECK(rtm::vector_get_y(pose[0].translation) == 1.0f);
+
+   // Once the clip is there, it plays from its start.
+   clips[0] = &clip;
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK(GetX(pose[0]) == 0.0f);
+
+   // The wrong number of clips is refused.
+   CHECK_THROWS_AS(instance.Update({}, 0.5f), std::invalid_argument);
+}
+
+
+TEST_CASE("An empty compiled graph gives the rest pose", "[animation][graph]") {
+   const pk::CompiledAnimationGraph empty;
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(empty);
+   instance.Update({}, 1.0f);
+   instance.EvaluatePose({}, skeleton, pose);
+   CHECK(rtm::vector_get_y(pose[0].translation) == 1.0f);
+}
+
+
+TEST_CASE("Compiled animation graphs check their indices", "[animation][graph]") {
+   const pk::AnimationGraphNode node{.clip = 0, .value = 0};
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {1.0f}));
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, pk::NoAnimationNode, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 0, {}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {}), std::invalid_argument);
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({}, pk::NoAnimationNode, {}, {}, {}));
+}

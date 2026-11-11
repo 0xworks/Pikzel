@@ -10,6 +10,7 @@ target_sources(
    PRIVATE
       LogListener.cpp
       TemporaryDirectory.h
+      Animation/AnimationGraphTests.cpp
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RootMotionTests.cpp

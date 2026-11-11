@@ -354,3 +354,24 @@ TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file]
    CHECK_NOTHROW(pk::DeserializeAsset<pk::ClipAsset>(good, s_Id));
    CHECK_THROWS_AS(pk::DeserializeAsset<pk::ClipAsset>(bad, s_Id), std::runtime_error);
 }
+
+
+TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
+   const pk::AnimationGraphAsset graph{
+      .name = "Locomotion",
+      .graph = pk::CompiledAnimationGraph(
+         {
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 1, .value = 0, .source = pk::NodeId{7}},
+            {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0, .isLooping = false, .source = pk::NodeId{3}},
+         },
+         1,
+         {s_OtherId, s_Id},
+         {{.name = "time", .defaultValue = 0.25f}},
+         {1.5f}
+      ),
+   };
+   const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
+   CHECK(loaded.name == "Locomotion");
+   CHECK(loaded.graph == graph.graph);
+   CHECK(loaded.graph.GetStateCount() == 1);
+}

@@ -64,16 +64,16 @@ TEST_CASE("Every registry has pin types for FieldTypes and the built-in nodes", 
    CHECK(registry.FindPinType("Guid") != nullptr);
    CHECK(registry.FindPinType("anim.Pose") == nullptr);
 
-   const pk::NodeDescription* parameter = registry.FindNode(pk::GraphParameterNodeType);
-   REQUIRE(parameter != nullptr);
-   CHECK(parameter->IsAllowedIn("anything"));
-   REQUIRE(parameter->FindPin(pk::GraphParameterNodePin) != nullptr);
-   // Its type comes from the parameter it reads.
-   CHECK(parameter->FindPin(pk::GraphParameterNodePin)->type.empty());
-   CHECK(parameter->FindField("parameter") != nullptr);
+   const pk::NodeDescription* input = registry.FindNode(pk::GraphInputNodeType);
+   REQUIRE(input != nullptr);
+   CHECK(input->IsAllowedIn("anything"));
+   REQUIRE(input->FindPin(pk::GraphInputNodePin) != nullptr);
+   // Its type comes from the graph input it reads.
+   CHECK(input->FindPin(pk::GraphInputNodePin)->type.empty());
+   CHECK(input->FindField("input") != nullptr);
 
-   CHECK(registry.FindNode(pk::GraphInputNodeType) != nullptr);
-   CHECK(registry.FindNode(pk::GraphOutputNodeType) != nullptr);
+   CHECK(registry.FindNode(pk::InterfaceInputNodeType) != nullptr);
+   CHECK(registry.FindNode(pk::InterfaceOutputNodeType) != nullptr);
 }
 
 
@@ -178,11 +178,11 @@ TEST_CASE("Nested graphs are created with their interface nodes", "[Graph]") {
       CHECK(body.GetKind() == GraphTest::BodyKind);
       REQUIRE(body.GetNodes().size() == 2);
 
-      // Inside the body, the values passed in are outputs of graph.input, and the value passed
-      // back is an input of graph.output.
+      // Inside the body, the values passed in are outputs of graph.interfaceInput, and the value passed
+      // back is an input of graph.interfaceOutput.
       const pk::ChildGraphSlot* slot = registry.FindNode("test.loop")->FindChildGraph("body");
-      const pk::NodeDescription& input = *registry.FindNode(pk::GraphInputNodeType);
-      const pk::NodeDescription& output = *registry.FindNode(pk::GraphOutputNodeType);
+      const pk::NodeDescription& input = *registry.FindNode(pk::InterfaceInputNodeType);
+      const pk::NodeDescription& output = *registry.FindNode(pk::InterfaceOutputNodeType);
       const std::span<const pk::PinDescription> inputPins = pk::GetNodePins(input, slot);
       const std::span<const pk::PinDescription> outputPins = pk::GetNodePins(output, slot);
       REQUIRE(inputPins.size() == 2);
@@ -195,8 +195,8 @@ TEST_CASE("Nested graphs are created with their interface nodes", "[Graph]") {
 
       // carried + 1, passed back as next.
       pk::Graph& editableBody = GetChild(graph, loop, "body");
-      const pk::NodeId graphInput = FindOnly(editableBody, pk::GraphInputNodeType);
-      const pk::NodeId graphOutput = FindOnly(editableBody, pk::GraphOutputNodeType);
+      const pk::NodeId graphInput = FindOnly(editableBody, pk::InterfaceInputNodeType);
+      const pk::NodeId graphOutput = FindOnly(editableBody, pk::InterfaceOutputNodeType);
       const pk::NodeId add = pk::CreateNode(editableBody, registry, "test.value");
       CHECK(pk::CreateLink(editableBody, registry, {graphInput, "carried"}, {add, "value"}));
       CHECK(pk::CreateLink(editableBody, registry, {add, "result"}, {graphOutput, "next"}));
@@ -226,38 +226,38 @@ TEST_CASE("Nested graphs are created with their interface nodes", "[Graph]") {
       pk::Graph& blend = GetChild(states, walk, "blend");
       CHECK(blend.GetKind() == GraphTest::BlendKind);
       REQUIRE(blend.GetNodes().size() == 1);
-      const pk::NodeId blendOutput = FindOnly(blend, pk::GraphOutputNodeType);
+      const pk::NodeId blendOutput = FindOnly(blend, pk::InterfaceOutputNodeType);
 
-      // A parameter of the root graph, read two levels down.
-      graph.AddParameter(pk::CreateParameter(registry, "speed", "Float"));
-      const pk::NodeId speed = pk::CreateNode(blend, registry, pk::GraphParameterNodeType);
-      std::any_cast<pk::GraphParameterNode&>(blend.FindNode(speed)->properties).Parameter = "speed";
-      CHECK(pk::CreateLink(blend, registry, {speed, std::string(pk::GraphParameterNodePin)}, {blendOutput, "result"}));
+      // A graph input of the root graph, read two levels down.
+      graph.AddInput(pk::CreateGraphInput(registry, "speed", "Float"));
+      const pk::NodeId speed = pk::CreateNode(blend, registry, pk::GraphInputNodeType);
+      std::any_cast<pk::GraphInputNode&>(blend.FindNode(speed)->properties).Input = "speed";
+      CHECK(pk::CreateLink(blend, registry, {speed, std::string(pk::GraphInputNodePin)}, {blendOutput, "result"}));
 
       // Copying the root copies everything below it.
       const pk::Graph copy = graph;
       const pk::Graph& copiedBlend = GetChild(GetChild(copy, machine, "states"), walk, "blend");
       CHECK(copiedBlend.GetLinks().size() == 1);
-      CHECK(std::any_cast<const pk::GraphParameterNode&>(copiedBlend.FindNode(speed)->properties).Parameter == "speed");
+      CHECK(std::any_cast<const pk::GraphInputNode&>(copiedBlend.FindNode(speed)->properties).Input == "speed");
    }
 }
 
 
-TEST_CASE("Parameters are created with their pin type's default value", "[Graph]") {
+TEST_CASE("Graph inputs are created with their pin type's default value", "[Graph]") {
    const pk::NodeRegistry registry = CreateRegistry();
 
-   const pk::GraphParameter speed = pk::CreateParameter(registry, "speed", "Float");
+   const pk::GraphInput speed = pk::CreateGraphInput(registry, "speed", "Float");
    CHECK(speed.type == "Float");
    CHECK(std::any_cast<float>(speed.defaultValue) == 0.0f);
-   CHECK(std::any_cast<bool>(pk::CreateParameter(registry, "jump", "Bool").defaultValue) == false);
-   CHECK(std::any_cast<uint32_t>(pk::CreateParameter(registry, "seed", "Uint32").defaultValue) == 0);
+   CHECK(std::any_cast<bool>(pk::CreateGraphInput(registry, "jump", "Bool").defaultValue) == false);
+   CHECK(std::any_cast<uint32_t>(pk::CreateGraphInput(registry, "seed", "Uint32").defaultValue) == 0);
 
    // A pin type with no FieldType has no value that can be written down.
-   CHECK_FALSE(pk::CreateParameter(registry, "flow", "test.Flow").defaultValue.has_value());
+   CHECK_FALSE(pk::CreateGraphInput(registry, "flow", "test.Flow").defaultValue.has_value());
 }
 
 
-TEST_CASE("Every value pin type's parameter can be edited as a field", "[Graph]") {
+TEST_CASE("Every value pin type's graph input can be edited as a field", "[Graph]") {
    const pk::NodeRegistry registry = CreateRegistry();
    for (const pk::PinTypeDescription& type : registry.GetPinTypes()) {
       if (!type.fieldType || type.fieldType == pk::FieldType::Enum) {
@@ -267,9 +267,9 @@ TEST_CASE("Every value pin type's parameter can be edited as a field", "[Graph]"
       // The default value must be held as the field type's own C++ type, which the field's
       // access casts to: a std::any holding something that only converts to it (as RTM's
       // vector_zero() does) is not found.
-      pk::GraphParameter parameter = pk::CreateParameter(registry, "value", type.name);
-      const std::optional<pk::FieldDescription> field = pk::MakeParameterField(registry, parameter);
+      pk::GraphInput input = pk::CreateGraphInput(registry, "value", type.name);
+      const std::optional<pk::FieldDescription> field = pk::MakeGraphInputField(registry, input);
       REQUIRE(field);
-      CHECK(field->access(&parameter.defaultValue) != nullptr);
+      CHECK(field->access(&input.defaultValue) != nullptr);
    }
 }

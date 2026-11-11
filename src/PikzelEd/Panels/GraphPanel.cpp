@@ -1,4 +1,6 @@
 #include "PikzelEd/Panels/GraphPanel.h"
+#include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
@@ -214,7 +216,7 @@ void GraphPanel::DrawDocument(Document& document) {
 
       ImGui::TableNextColumn();
       if (ImGui::BeginChild("Properties")) {
-         result |= document.editor.DrawProperties(document.graph, m_Registry);
+         result |= document.editor.DrawProperties(document.graph, m_Registry, &m_Database);
          if (!document.diagnostics.empty()) {
             ImGui::SeparatorText("Problems");
             for (const Diagnostic& diagnostic : document.diagnostics) {
@@ -230,16 +232,23 @@ void GraphPanel::DrawDocument(Document& document) {
    if (!result.finishedEdit.empty()) {
       document.history.Record(result.finishedEdit, document.graph);
    }
-   // There is no compiled form to update in place yet, so every change that is not just layout
-   // is validated afresh.
+   // Every change that is not just layout is checked afresh. Compiling a hand-made graph takes
+   // microseconds, so there is nothing to gain from updating the result in place.
    if (result.change >= GraphChange::Values) {
       Validate(document);
    }
 }
 
 
+// An animation graph is checked by compiling it, which validates it and then finds what only
+// its compiler knows to be wrong (a node with no clip, nodes that do nothing), so that the
+// problems shown are the ones compiling the saved file would report.
 void GraphPanel::Validate(Document& document) const {
    document.diagnostics = document.loadDiagnostics;
+   if (document.graph.GetKind() == AnimationGraphKind) {
+      CompileAnimationGraph(document.graph, m_Registry, document.diagnostics);
+      return;
+   }
    const std::vector<Diagnostic> problems = ValidateGraph(document.graph, m_Registry);
    document.diagnostics.insert(document.diagnostics.end(), problems.begin(), problems.end());
 }

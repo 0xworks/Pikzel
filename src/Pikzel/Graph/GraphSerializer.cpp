@@ -27,11 +27,71 @@ namespace {
 constexpr std::string_view s_FormatName = "Pikzel Graph";
 
 // Increment when a change to the file's structure means older versions of the engine can no
-// longer read files correctly. Changes to a node type's saved form are versioned per node type
-// instead (NodeDescription::version), and migrated.
-constexpr int64_t s_FormatVersion = 1;
+// longer read files correctly, and add a step to MigrateDocument that brings older files up to
+// date. Changes to a node type's saved form are versioned per node type instead
+// (NodeDescription::version), and migrated.
+//
+//  1: the first version.
+//  2: parameters renamed graph inputs: the root's "parameters" became "inputs", and the
+//     "graph.parameter" node, whose property "parameter" became "input", became "graph.input".
+//     The child graph interface nodes, which had been "graph.input" and "graph.output", became
+//     "graph.interfaceInput" and "graph.interfaceOutput".
+constexpr int64_t s_FormatVersion = 2;
 
 using PinRenames = std::vector<std::pair<std::string, std::string>>;
+
+
+// --- Migrating ---
+
+// Brings a version 1 graph, and the graphs nested in it, to version 2 (see s_FormatVersion).
+// Works on the JSON before it is read, so that the reader only ever sees the current form.
+void MigrateFromVersion1(Json& graph, const bool isRoot) {
+   if (!graph.is_object()) {
+      return;
+   }
+   if (isRoot) {
+      if (const auto parameters = graph.find("parameters"); parameters != graph.end()) {
+         graph["inputs"] = std::move(*parameters);
+         graph.erase("parameters");
+      }
+   }
+   const auto nodes = graph.find("nodes");
+   if (nodes == graph.end() || !nodes->is_array()) {
+      return;
+   }
+   for (Json& node : *nodes) {
+      if (!node.is_object()) {
+         continue;
+      }
+      if (const auto type = node.find("type"); type != node.end() && type->is_string()) {
+         const std::string name = type->get<std::string>();
+         if (name == "graph.input") {
+            *type = "graph.interfaceInput";
+         } else if (name == "graph.output") {
+            *type = "graph.interfaceOutput";
+         } else if (name == "graph.parameter") {
+            *type = "graph.input";
+            if (const auto properties = node.find("properties"); properties != node.end() && properties->is_object() && properties->contains("parameter")) {
+               (*properties)["input"] = std::move((*properties)["parameter"]);
+               properties->erase("parameter");
+            }
+         }
+      }
+      if (const auto children = node.find("children"); children != node.end() && children->is_object()) {
+         for (Json& child : *children) {
+            MigrateFromVersion1(child, false);
+         }
+      }
+   }
+}
+
+
+// Brings a document of an older format version to the current one, a version at a time.
+void MigrateDocument(Json& document, const int64_t version) {
+   if (version < 2) {
+      MigrateFromVersion1(document, true);
+   }
+}
 
 
 // --- Writing ---
@@ -58,18 +118,18 @@ Json WritePinRef(const PinRef& pin) {
 }
 
 
-Json WriteParameter(const GraphParameter& parameter, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
-   Json json = {{"name", parameter.name}, {"type", parameter.type}};
-   if (const std::optional<FieldDescription> field = MakeParameterField(registry, parameter)) {
-      json["default"] = WriteField(*field, &parameter.defaultValue, baseDirectory);
+Json WriteGraphInput(const GraphInput& input, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
+   Json json = {{"name", input.name}, {"type", input.type}};
+   if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
+      json["default"] = WriteField(*field, &input.defaultValue, baseDirectory);
    }
-   // Hints are written only when set, as most parameters have none.
-   if (parameter.min != 0.0f || parameter.max != 0.0f) {
-      json["min"] = parameter.min;
-      json["max"] = parameter.max;
+   // Hints are written only when set, as most graph inputs have none.
+   if (input.min != 0.0f || input.max != 0.0f) {
+      json["min"] = input.min;
+      json["max"] = input.max;
    }
-   if (!parameter.unit.empty()) {
-      json["unit"] = parameter.unit;
+   if (!input.unit.empty()) {
+      json["unit"] = input.unit;
    }
    return json;
 }
@@ -109,16 +169,16 @@ Json WriteNode(const Node& node, const NodeRegistry& registry, const std::filesy
 
 
 // A child graph has the same form as the root, without the file's format and version, and
-// without parameters, which only the root declares.
+// without graph inputs, which only the root declares.
 Json WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory, const bool isRoot) {
    Json json = {{"kind", graph.GetKind()}};
 
-   if (isRoot && !graph.GetParameters().empty()) {
-      Json parameters = Json::array();
-      for (const GraphParameter& parameter : graph.GetParameters()) {
-         parameters.push_back(WriteParameter(parameter, registry, baseDirectory));
+   if (isRoot && !graph.GetInputs().empty()) {
+      Json inputs = Json::array();
+      for (const GraphInput& input : graph.GetInputs()) {
+         inputs.push_back(WriteGraphInput(input, registry, baseDirectory));
       }
-      json["parameters"] = std::move(parameters);
+      json["inputs"] = std::move(inputs);
    }
 
    Json nodes = Json::array();
@@ -196,8 +256,8 @@ public:
          if (key == "kind" || key == "nodes" || key == "links" || key == "layout") {
             continue;
          }
-         if (isRoot && key == "parameters") {
-            ReadParameters(graph, value);
+         if (isRoot && key == "inputs") {
+            ReadGraphInputs(graph, value);
          } else if (!(isRoot && (key == "format" || key == "version"))) {
             Warn(NodeId::Invalid, std::format("Skipped the unknown field '{}' of a graph", key));
          }
@@ -230,45 +290,45 @@ private:
       m_Diagnostics.push_back(std::move(diagnostic));
    }
 
-   void ReadParameters(Graph& graph, const Json& json) {
+   void ReadGraphInputs(Graph& graph, const Json& json) {
       if (!json.is_array()) {
-         throw std::runtime_error("'parameters' must be an array");
+         throw std::runtime_error("'inputs' must be an array");
       }
-      for (const Json& parameterJson : json) {
-         RequireObject(parameterJson, "parameter");
-         const auto name = parameterJson.find("name");
-         const auto type = parameterJson.find("type");
-         if (name == parameterJson.end() || type == parameterJson.end()) {
-            throw std::runtime_error("a parameter needs a 'name' and a 'type'");
+      for (const Json& inputJson : json) {
+         RequireObject(inputJson, "input");
+         const auto name = inputJson.find("name");
+         const auto type = inputJson.find("type");
+         if (name == inputJson.end() || type == inputJson.end()) {
+            throw std::runtime_error("a graph input needs a 'name' and a 'type'");
          }
          // Made with the default value of its type, which the saved default then replaces.
-         GraphParameter parameter = CreateParameter(m_Registry, ReadString(*name, "name"), ReadString(*type, "type"));
-         const std::string what = std::format("parameter '{}'", parameter.name);
-         for (const auto& [key, value] : parameterJson.items()) {
+         GraphInput input = CreateGraphInput(m_Registry, ReadString(*name, "name"), ReadString(*type, "type"));
+         const std::string what = std::format("graph input '{}'", input.name);
+         for (const auto& [key, value] : inputJson.items()) {
             if (key == "name" || key == "type") {
                continue;
             }
             if (key == "min") {
-               parameter.min = ReadFloat(value, what + ".min");
+               input.min = ReadFloat(value, what + ".min");
             } else if (key == "max") {
-               parameter.max = ReadFloat(value, what + ".max");
+               input.max = ReadFloat(value, what + ".max");
             } else if (key == "unit") {
-               parameter.unit = ReadString(value, what + ".unit");
+               input.unit = ReadString(value, what + ".unit");
             } else if (key != "default") {
-               Warn(NodeId::Invalid, std::format("Skipped the unknown field '{}' of the parameter '{}'", key, parameter.name));
+               Warn(NodeId::Invalid, std::format("Skipped the unknown field '{}' of the graph input '{}'", key, input.name));
             }
          }
-         // After the hints, which MakeParameterField reads.
-         if (const auto defaultValue = parameterJson.find("default"); defaultValue != parameterJson.end()) {
-            if (const std::optional<FieldDescription> field = MakeParameterField(m_Registry, parameter)) {
-               ReadField(*field, *defaultValue, &parameter.defaultValue, what + ".default", m_BaseDirectory);
+         // After the hints, which MakeGraphInputField reads.
+         if (const auto defaultValue = inputJson.find("default"); defaultValue != inputJson.end()) {
+            if (const std::optional<FieldDescription> field = MakeGraphInputField(m_Registry, input)) {
+               ReadField(*field, *defaultValue, &input.defaultValue, what + ".default", m_BaseDirectory);
             } else {
-               Warn(NodeId::Invalid, std::format("Skipped the default value of the parameter '{}', whose type '{}' has no value that can be saved", parameter.name, parameter.type));
+               Warn(NodeId::Invalid, std::format("Skipped the default value of the graph input '{}', whose type '{}' has no value that can be saved", input.name, input.type));
             }
          }
-         const std::string parameterName = parameter.name;
-         if (!graph.AddParameter(std::move(parameter))) {
-            throw std::runtime_error(std::format("the parameter '{}' is declared more than once", parameterName));
+         const std::string inputName = input.name;
+         if (!graph.AddInput(std::move(input))) {
+            throw std::runtime_error(std::format("the graph input '{}' is declared more than once", inputName));
          }
       }
    }
@@ -502,6 +562,8 @@ Graph DeserializeGraph(const std::string_view text, const NodeRegistry& registry
    if (version->get<int64_t>() > s_FormatVersion) {
       throw std::runtime_error(std::format("the file is version {}, but this version of the engine reads graph files up to version {}", version->get<int64_t>(), s_FormatVersion));
    }
+
+   MigrateDocument(document, version->get<int64_t>());
 
    // Built locally and returned only if everything succeeds, so that an invalid file leaves
    // nothing half-loaded behind.

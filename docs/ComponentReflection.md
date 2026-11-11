@@ -46,7 +46,9 @@ A chain of member pointers describes a field of a nested struct: `Field<&Camera:
 
 ## A closed set of field types
 
-`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `Guid`, `Id`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion` and `Enum`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
+`FieldType` lists the types fields can have: `Bool`, `Float`, `Uint32`, `String`, `Path`, `Guid`, `Id`, `Float3`, `OptionalFloat`, `Vector3`, `Quaternion`, `Enum` and `FloatMap`. Every tool has a case for each, so the set is deliberately small, and grows when a component needs a new type, not in advance.
+
+`FloatMap` (`std::map<std::string, float>`) is the one collection, added for an Animator's values for its graph's inputs, whose names come from whichever graph it plays. It is saved as a JSON object, and `std::map` keeps the names sorted, so the same values always give the same file. The generic widgets edit the numbers it holds but add and remove none, since which names make sense is known only to something outside the field (the graph); the editor's Animator section draws its own rows. A general list type, of structs or of any field type, would be more flexible, and would touch every tool far more deeply; one specific type covers the need that exists. When graph inputs other than Float arrive, the values will need a type of their own, such as a map to a variant.
 
 Two cases need more than the C++ type:
 

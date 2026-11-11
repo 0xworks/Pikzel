@@ -6,12 +6,12 @@ Several engine features are naturally authored as graphs of connected nodes: ani
 
 | Type / function | Header | Responsibility |
 |---|---|---|
-| `Graph`, `Node`, `Link`, `PinRef`, `NodeId` | `Graph/Graph.h` | The authored graph: nodes, links between their pins, nested graphs, parameters, editor layout. |
-| `GraphParameter` | `Graph/Graph.h` | A value the graph reads but does not compute, declared on the root graph. |
+| `Graph`, `Node`, `Link`, `PinRef`, `NodeId` | `Graph/Graph.h` | The authored graph: nodes, links between their pins, nested graphs, graph inputs, editor layout. |
+| `GraphInput` | `Graph/Graph.h` | A value the graph reads but does not compute, set from outside it, declared on the root graph. |
 | `NodeRegistry` | `Graph/NodeRegistry.h` | The registered pin types, graph kinds and node types. |
 | `NodeDescription`, `PinDescription`, `ChildGraphSlot` | `Graph/NodeRegistry.h` | What a node type looks like: its properties' fields, its pins and its child graphs. |
 | `PinTypeDescription`, `GraphKindDescription` | `Graph/NodeRegistry.h` | The types of value that flow along links; the kinds of graph and their rules. |
-| `CreateNode`, `CreateLink`, `CreateParameter` | `Graph/NodeRegistry.h` | Add a node, link or parameter with everything the registry says it needs. |
+| `CreateNode`, `CreateLink`, `CreateGraphInput` | `Graph/NodeRegistry.h` | Add a node, link or graph input with everything the registry says it needs. |
 | `GetNodePins` | `Graph/NodeRegistry.h` | A node's pins as it appears in a graph, including the interface nodes' pins. |
 | `Diagnostic`, `FormatDiagnostic` | `Graph/Diagnostic.h` | A problem found in a graph, as data, from validation or a compiler. |
 | `ValidateGraph` | `Graph/GraphValidation.h` | Checks a graph, and every graph nested in it, against the registry. |
@@ -22,6 +22,7 @@ Several engine features are naturally authored as graphs of connected nodes: ani
 | `GraphEditor`, `GraphEditResult` | `PikzelImGui/GraphEditor.h` | The graph editor widget, built on imgui-node-editor, and what each frame changed. |
 | `GraphHistory` | `PikzelImGui/GraphHistory.h` | Undo and redo for one graph document, as snapshots of the graph. |
 | `CompileMathGraph`, `MathGraphInstance` | `examples/NodeGraph/MathCompiler.h` | The math nodes' compiler and runtime, the reference for dataflow compilers. |
+| `CompileAnimationGraph`, `AnimationGraphInstance` | `Animation/AnimationGraph.h` | The first engine domain: animation graphs (see [Animation.md](Animation.md#animation-graphs)). |
 
 `Pikzel/Graph` depends only on `Core` (reflection) and the standard library. It knows nothing of the scene, the renderer, ImGui or any domain, so graphs can be built, loaded and compiled headlessly, in the asset compiler as well as the runtime.
 
@@ -44,7 +45,7 @@ A `Graph` is a **value type**: plain data that can be copied and compared by eye
 - **Node ids** come from a per-graph counter, are never reused while the graph exists, and are saved in files. A counter rather than random ids keeps files deterministic and diffs readable. Each nested graph has its own ids, so a node deep in a hierarchy is identified by the path of ids leading to it.
 - **Links** join an output pin to an input pin, each named by the pin's name in its node's description, never by label or position. A link can carry properties, such as a state machine transition's duration, when its graph's kind declares a link properties struct.
 - **Nested graphs** are part of the model from the start, because animation state machines need them and so does every later client. A node type declares named child graph slots, each with a graph kind, and each node holds a `ChildGraph` per slot.
-- **Parameters** are declared on the root graph and read anywhere below it by built-in `graph.parameter` nodes.
+- **Graph inputs** are declared on the root graph and read anywhere below it by built-in `graph.input` nodes.
 - **Layout** (node positions) is saved with the graph for the editor; compilers never read it.
 
 Methods change the data directly, with no observer or command layer. They keep the graph *structurally* sound (links join nodes that exist, ids are unique, a pair of pins is linked once), but do not check that it makes sense: linking a pin that does not exist, or pins of different types, is allowed, and validation reports it. A graph being edited, or one loaded from a file written with different node types, is often invalid for a while, and refusing every intermediate state would make editing and loading needlessly fragile.
@@ -74,7 +75,7 @@ Enum fields cannot yet be bound to inputs (it is a compile error). Every enum wo
 
 ## Pin types and graph kinds
 
-**Pin types** are the types of value that flow along links: `Float`, and later `anim.Pose` or `pcg.PointSet`. Unlike `FieldType`, which is a deliberately closed set because every tool needs a case for each, pin types are an open set: each domain registers its own, and only that domain knows what its values are. A pin type may map to a `FieldType`; one that does can hold a value written on the node, and one that does not (a pose) can only be linked. Every registry has a pin type for each `FieldType`, named as it is (`GetFieldTypeName`).
+**Pin types** are the types of value that flow along links: `Float`, and later `anim.Pose` or `pcg.PointSet`. Unlike `FieldType`, which is a deliberately closed set because every tool needs a case for each, pin types are an open set: each domain registers its own, and only that domain knows what its values are. A pin type may map to a `FieldType`; one that does can hold a value written on the node, and one that does not (a pose) can only be linked. Every registry has a pin type for each `FieldType` that holds a single value, named as it is (`GetFieldTypeName`); `FloatMap`, a collection, is not one.
 
 **Graph kinds** say which rules a graph follows. Node types list the kinds they may appear in. A kind says whether its links may form cycles (a dataflow graph may not, a state machine may) and, optionally, the struct its links carry:
 
@@ -82,6 +83,8 @@ Enum fields cannot yet be bound to inputs (it is a compile error). Every enum wo
 registry.RegisterGraphKind<Transition>("test.states", {.allowsCycles = true})
    .Field<&Transition::Duration>("duration", {.min = 0.0f, .unit = "s"});
 ```
+
+A kind may also list the pin types its graphs may have graph inputs of (`inputTypes`), when its nodes or its compiler can use only some: an animation graph's are Float, since its nodes take only Float inputs and its compiled graph holds its inputs as floats. With no list, any pin type that has a value may be a graph input's. The editor offers only the types allowed, and validation reports a graph input of any other, as a hand-edited file might have.
 
 A kind does not say how a graph runs. That is the compiler's business.
 
@@ -97,15 +100,15 @@ registry.RegisterNode<LoopNode>("test.loop")
    .ChildGraphOutput("next", "Float");
 ```
 
-Inside the child graph, the interface appears as the pins of two built-in nodes. The values passed in are **outputs** of the `graph.input` node, since inside the graph they are sources, and the values passed back are **inputs** of the `graph.output` node. The slot stores its interface pins with those directions, so `GetNodePins` can return the slot's pins for the interface nodes, and a node's description's pins for everything else, without building anything. `CreateNode` gives each new child graph the interface nodes its slot needs.
+Inside the child graph, the interface appears as the pins of two built-in nodes. The values passed in are **outputs** of the `graph.interfaceInput` node, since inside the graph they are sources, and the values passed back are **inputs** of the `graph.interfaceOutput` node. These are not graph inputs (below): a graph's inputs come from outside the whole graph, set by whoever runs it, while an interface carries values between a node and the graph nested in it. The slot stores its interface pins with those directions, so `GetNodePins` can return the slot's pins for the interface nodes, and a node's description's pins for everything else, without building anything. `CreateNode` gives each new child graph the interface nodes its slot needs.
 
 The framework defines the interface and validation checks it. What crossing it means (run once, run once per iteration, run while a state is active) is the domain compiler's decision. Interfaces chosen per node by the author, such as a user-defined subgraph with its own inputs, need dynamic pins, and will come later.
 
-## Parameters
+## Graph inputs
 
-Every planned client needs values supplied from outside at run time, so parameters are part of the shared model rather than reinvented per domain. A `GraphParameter` has a name, a registered pin type, a default value (a value of the pin type's `FieldType`, or none for pin types without one), and editing hints. The hints are owned strings and numbers, unlike `FieldSettings`' views, because they come from the graph file rather than from code. `CreateParameter` makes one with the right kind of default value.
+Every planned client needs values supplied from outside at run time (a character's speed, a material's tint), so graph inputs are part of the shared model rather than reinvented per domain. Other engines call them parameters, variables or blackboard values; *input* says which way the value flows, and matches how they appear in a graph, as the sources its nodes read. A `GraphInput` has a name, a registered pin type, a default value (a value of the pin type's `FieldType`, or none for pin types without one), and editing hints. The hints are owned strings and numbers, unlike `FieldSettings`' views, because they come from the graph file rather than from code. `CreateGraphInput` makes one with the right kind of default value.
 
-A `graph.parameter` node reads a parameter by name, in the root graph or any graph nested in it. Its one output's type is that of the parameter, so its `PinDescription::type` is empty: it is the one pin whose type is not fixed by its node's description, and validation and the editor handle it as a special case rather than through a general mechanism for pins of changing type.
+A `graph.input` node reads a graph input by name, in the root graph or any graph nested in it. Its one output's type is that of the graph input, so its `PinDescription::type` is empty: it is the one pin whose type is not fixed by its node's description, and validation and the editor handle it as a special case rather than through a general mechanism for pins of changing type.
 
 ## The registry
 
@@ -116,7 +119,7 @@ A `graph.parameter` node reads a parameter by name, in the root graph or any gra
 `ValidateGraph(graph, registry)` checks a graph, and every graph nested in it, against the registry, and returns a list of `Diagnostic`s. It reports:
 
 - node types and graph kinds that are not registered, and nodes not allowed in their graph's kind
-- parameters whose type is not registered, and parameter nodes that read no parameter, or one that is not declared
+- graph inputs whose type is not registered or not allowed by the graph's kind, and graph input nodes that read no graph input, or one that is not declared
 - links to pins that do not exist, links that run from an input or to an output, and links between pins of different types
 - more than one link into an input that accepts one, and required inputs that are not linked
 - cycles, in graph kinds that do not allow them, on every node of the cycle
@@ -133,7 +136,7 @@ Each domain compiles graphs into its own runtime form. `Graph/GraphAlgorithms.h`
 - **`SortTopologically`** orders nodes so that each comes after the nodes linked into it, using Kahn's algorithm: repeatedly take a node whose incoming links all come from nodes already taken. Nodes that do not depend on each other keep their order in the graph, so compiling the same graph always gives the same result.
 - **`FindCycle`** returns the nodes of one cycle, in link order, by depth-first search: a link back to a node on the current search path closes a cycle. The path is kept on an explicit stack, so a long chain of nodes cannot overflow the call stack.
 - **`ResolveInput`** says where an input gets its value: a link, the field it is bound to, or nowhere.
-- **`ResolvePinType`** gives a pin's type, following a parameter node to its parameter's declaration.
+- **`ResolvePinType`** gives a pin's type, following a graph input node to its graph input's declaration.
 - **`ForEachGraph`** visits a graph and every graph nested in it, with the path to each and the slot it fills.
 
 ### The math compiler: a pattern for dataflow compilers
@@ -152,13 +155,13 @@ struct MultiplyOperation {
 };
 ```
 
-The compiler walks the graph once, in topological order, and gives every value a **slot** in one array of floats. It binds each input of each node to a slot: the output slot of the node linked into it, or a new constant slot holding the value of the field the input is bound to. Constant and parameter nodes become no runtime node at all; they only name a slot. Each remaining node is recorded as its slots plus a pointer to `ExecuteNode<MultiplyOperation>`, a function template instantiated once per operation, which copies the input slots into an `Inputs`, calls `Execute`, and copies the `Outputs` back. That instantiated pointer is the one place the operation's type is erased, as `ComponentRegistry` erases component types. Evaluation is then a loop over the compiled nodes, calling their pointers.
+The compiler walks the graph once, in topological order, and gives every value a **slot** in one array of floats. It binds each input of each node to a slot: the output slot of the node linked into it, or a new constant slot holding the value of the field the input is bound to. Constant and graph input nodes become no runtime node at all; they only name a slot. Each remaining node is recorded as its slots plus a pointer to `ExecuteNode<MultiplyOperation>`, a function template instantiated once per operation, which copies the input slots into an `Inputs`, calls `Execute`, and copies the `Outputs` back. That instantiated pointer is the one place the operation's type is erased, as `ComponentRegistry` erases component types. Evaluation is then a loop over the compiled nodes, calling their pointers.
 
 **Value storage.** Math has one value type, so one array. A domain with several value types starts with one array per type, which keeps every access typed. Packing every value into one byte buffer at computed offsets is faster, but needs casts from raw bytes, and is worth it only if profiling says so. Large values (poses, point sets) would be held by reference or handle rather than copied into `Inputs`, and memory needed only during one evaluation would come from a per-evaluator `std::pmr::monotonic_buffer_resource`; math needs neither.
 
-**Value edits without recompiling.** The slots are laid out as `[constants | parameters | node outputs]`. Constants (inline input values, constant nodes) live in the compiled graph and are copied into the slots at the start of each evaluation, so `CompiledMathGraph::SetConstant(node, field, value)` changes the next result at once. The `NodeGraph` example uses this when a value is dragged, recompiling only when the structure changes (a link, or a node added or removed). Compiling records which node and field each constant came from, so that the editor can find it.
+**Value edits without recompiling.** The slots are laid out as `[constants | graph inputs | node outputs]`. Constants (inline input values, constant nodes) live in the compiled graph and are copied into the slots at the start of each evaluation, so `CompiledMathGraph::SetConstant(node, field, value)` changes the next result at once. The `NodeGraph` example uses this when a value is dragged, recompiling only when the structure changes (a link, or a node added or removed). Compiling records which node and field each constant came from, so that the editor can find it.
 
-**State belongs to the instance.** A `MathGraphInstance` holds the slots and its own parameter values. Evaluating does not change the compiled graph, so one compiled graph serves any number of instances, on any number of threads, each with its own parameters. Domains whose nodes keep state between evaluations (playback times, the active state of a state machine) keep it in the instance in the same way, laid out by their compiler, rather than in the nodes.
+**State belongs to the instance.** A `MathGraphInstance` holds the slots and its own values of the graph's inputs. Evaluating does not change the compiled graph, so one compiled graph serves any number of instances, on any number of threads, each with its own inputs. Domains whose nodes keep state between evaluations (playback times, the active state of a state machine) keep it in the instance in the same way, laid out by their compiler, rather than in the nodes.
 
 ## Saving and loading
 
@@ -167,16 +170,16 @@ The compiler walks the graph once, in topological order, and gives every value a
 ```json
 {
    "format": "Pikzel Graph",
-   "version": 1,
+   "version": 2,
    "kind": "test.outer",
-   "parameters": [
+   "inputs": [
       {"name": "speed", "type": "Float", "default": 1.5, "min": 0, "max": 10, "unit": "m/s"}
    ],
    "nodes": [
       {"id": 1, "type": "test.machine", "version": 1,
        "children": {"states": {"kind": "test.states", "nodes": [...], "links": [...]}}},
       {"id": 2, "type": "test.loop", "version": 1, "properties": {"iterations": 7}, "children": {...}},
-      {"id": 3, "type": "graph.parameter", "version": 1, "properties": {"parameter": "speed"}}
+      {"id": 3, "type": "graph.input", "version": 1, "properties": {"input": "speed"}}
    ],
    "links": [
       {"from": [3, "value"], "to": [2, "initial"]}
@@ -189,7 +192,7 @@ The compiler walks the graph once, in topological order, and gives every value a
 
 **Everything is saved by name**: node types, pins, properties, enum values and graph kinds. Nothing depends on the order node types were registered in, so registering domains in a different order, or adding a domain, never changes how an existing graph loads or saves. Node ids are saved as numbers, because they are the graph's own identifiers rather than an index into anything; a loaded graph's counter resumes after the highest id, so new nodes never reuse one. Editor state (selection, imgui-node-editor's ids) is never saved, and layout has a section of its own, written in node order so the file depends only on the graph, that compilers never read.
 
-Properties, link properties and parameter defaults are all described fields, and are written by the same code as scene components (`Core/FieldSerialization.h`): a Float is saved the same way whether it is a light's intensity or a blend weight. A parameter's default value has no struct of its own, so `MakeParameterField` describes it as a field whose object is the `std::any`, and the same code reads and writes it. Optional values are left out when absent, as in scene files, and an empty properties object is not written.
+Properties, link properties and graph inputs' defaults are all described fields, and are written by the same code as scene components (`Core/FieldSerialization.h`): a Float is saved the same way whether it is a light's intensity or a blend weight. A graph input's default value has no struct of its own, so `MakeGraphInputField` describes it as a field whose object is the `std::any`, and the same code reads and writes it. Optional values are left out when absent, as in scene files, and an empty properties object is not written.
 
 ### What this program does not know
 
@@ -214,6 +217,8 @@ const auto graph = Pikzel::LoadGraph(path, registry, diagnostics, &migrations);
 ```
 
 Migrations run as nodes are loaded, before their properties are read, one version at a time (a node saved at version 1 of a type now at version 3 goes through the migrations from 1 and from 2), and the loader renames the pins of the node's links as the migration says. The loaded graph is then entirely in the current form, and saving it writes the current versions. The alternative, keeping old forms alive in loaded graphs through compatibility nodes or versioned descriptions, would make every compiler and the editor handle every old form forever; migrating once at the boundary confines old forms to the migrations.
+
+The file as a whole has a version too, for changes to its own structure rather than to a node type's. Those are migrated in the same spirit, on the JSON before it is read (`MigrateDocument` in `GraphSerializer.cpp`), so the reader only knows the current form. Version 2 renamed parameters graph inputs: the root's `"parameters"` became `"inputs"`, the `graph.parameter` node became `graph.input`, with its property renamed to match, and the child graph interface nodes, which had been `graph.input` and `graph.output`, became `graph.interfaceInput` and `graph.interfaceOutput`. As that renaming shows, a version 1 file cannot be read by name alone, which is why the file's version is checked before anything in it is.
 
 Migrations work on the saved JSON, the only place an old form still exists, because the old properties struct is gone. That makes `GraphMigration.h` the one public header that includes `FieldSerialization.h`, and code that registers migrations links `nlohmann_json` itself. A node saved at an older version with no migration registered is read as it is, with a warning, which works when the change was only an addition.
 
@@ -240,12 +245,12 @@ imgui-node-editor draws nodes, pins and links, and handles panning, zooming, sel
 - **Ids.** A node's imgui-node-editor id is its `NodeId`. A pin's is made from its node's id and its index among the node's pins (`node << 16 | (index + 1)`), so it can be turned back into a `PinRef` without a lookup table. Links have no id in the model, so the editor numbers them as it first sees them, keyed by their two ends. None of these ids are saved.
 - **One context per graph.** Each graph shown (the root, and each child graph opened) has its own imgui-node-editor context, so each keeps its own pan, zoom and selection. Contexts are created with no settings file (`SettingsName = nullptr`): node positions belong to the graph's layout, not to an editor settings file, and nothing else imgui-node-editor would save is worth keeping.
 - **Positions.** The graph's layout stores each node's top-left corner in logical pixels; the editor multiplies by the UI scale when placing nodes and divides when reading them back, so a graph laid out on one display looks the same on another. Nodes are placed only when they first appear or the graph's layout changes (by undo, say), not every frame, which would fight imgui-node-editor's own dragging. A finished drag, reported by imgui-node-editor's `QueryEdit`, writes the new positions into the layout as one undoable edit.
-- **Creating links.** While a link is dragged, `CheckNewLink` (`Graph/GraphValidation.h`) decides whether it may be made, applying the same rules validation does: direction, pin types (including a parameter node's output, typed by its parameter), a single link into an input, and cycles where the graph's kind forbids them. A refused link shows the reason beside the cursor. A link into an input that already has one replaces it, and says so before the mouse is released.
+- **Creating links.** While a link is dragged, `CheckNewLink` (`Graph/GraphValidation.h`) decides whether it may be made, applying the same rules validation does: direction, pin types (including a graph input node's output, typed by its graph input), a single link into an input, and cycles where the graph's kind forbids them. A refused link shows the reason beside the cursor. A link into an input that already has one replaces it, and says so before the mouse is released.
 - **Deleting.** imgui-node-editor reports deleted nodes and links, and the editor removes them from the graph, nodes first, since deleting a node deletes its links too.
 
 Dragging a link into empty space, or right-clicking the background, opens the **node palette**: the node types the registry allows in this graph's kind, searchable by name, and when a link was being dragged, only those with a pin it can connect to. The new node is placed where the palette was opened and linked to the dragged pin.
 
-**Inline values.** An unlinked input bound to a property field shows an editor for the value inside the node, for the field types that fit (numbers, booleans, strings); others are edited in the properties. **Properties** shows the selected node's fields through the same `DrawField` widgets the scene properties panel uses, the selected link's properties, or, with nothing selected, the graph's parameters, which can be added, renamed (renaming updates the parameter nodes that read them) and removed there.
+**Inline values.** An unlinked input bound to a property field shows an editor for the value inside the node, for the field types that fit (numbers, booleans, strings); others are edited in the properties. **Properties** shows the selected node's fields through the same `DrawField` widgets the scene properties panel uses, the selected link's properties, or, with nothing selected, the graph's inputs, under *Graph Inputs*, which can be added, renamed (renaming updates the graph input nodes that read them) and removed there.
 
 **Child graphs.** Double-clicking a node with child graphs opens its first, and its context menu opens any of them; breadcrumbs above the canvas lead back up. The editor remembers the path of node ids and slot names it followed, not pointers into the graph, so undo replacing the graph does no harm: if a node on the path is gone, the editor goes back up to the deepest graph still there.
 
@@ -257,7 +262,7 @@ Each document keeps a `GraphHistory` (`PikzelImGui/GraphHistory.h`): a list of s
 
 `Draw` and `DrawProperties` report what they changed as a `GraphEditResult`:
 
-- `change` is how much changed: nothing, only `Layout` (positions, which no compiler reads), `Values`, or `Structure` (nodes, links or parameters added or removed).
+- `change` is how much changed: nothing, only `Layout` (positions, which no compiler reads), `Values`, or `Structure` (nodes, links or graph inputs added or removed).
 - `node` and `field` name the one value changed, when that is all that changed.
 - `finishedEdit` names the edit for the undo history ("Add Multiply"), and is set only on the frame an edit finishes. A value being dragged changes the graph every frame, but becomes one undo step when the mouse is released.
 
@@ -267,4 +272,4 @@ This is what lets a host with a compiled graph avoid recompiling while a value i
 
 `examples/NodeGraph` registers the math and test nodes, opens a graph file named on the command line (or `NodeGraph.pkgraph`), and shows the graph, its properties, and the result of compiling and evaluating it with any problems found. *File* creates a new math graph or a nested test graph and saves; *Edit* undoes and redoes.
 
-In `PikzelEd`, the graph panel (`PikzelEd/Panels/GraphPanel.h`) opens graph files from the asset browser, which lists the project's `.pkgraph` files beside its sources (double-click one to open it). Each document has its own tab, undo history and `GraphEditor`, and is validated as it changes; *New* creates a graph of a kind the panel was given, and closing a tab with unsaved changes asks first. Graphs are not compiled assets yet, so saving one changes nothing in the scene; and until animation registers the first real domain, the editor registers the example's math and test nodes, so there is something to edit.
+In `PikzelEd`, the graph panel (`PikzelEd/Panels/GraphPanel.h`) opens graph files from the asset browser, where `.pkgraph` files are sources like any other (double-click one to open it). Each document has its own tab, undo history and `GraphEditor`, and is checked as it changes: an animation graph by compiling it, so that the compiler's problems show on the nodes too. *New* creates an animation graph, and closing a tab with unsaved changes asks first. Saving a graph compiles it as an asset, and characters playing it pick up the change. The editor registers only the engine's animation nodes; the math and test nodes stay with the example and the tests. `DrawProperties` takes the asset database, so that a node's asset property (a Play Clip's clip) shows the asset's name and takes an asset dragged onto it.

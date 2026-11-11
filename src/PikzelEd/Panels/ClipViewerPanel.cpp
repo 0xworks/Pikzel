@@ -1,0 +1,793 @@
+#include "PikzelEd/Panels/ClipViewerPanel.h"
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Renderer/Exposure.h"
+#include "Pikzel/Renderer/GraphicsDevice.h"
+#include "Pikzel/Renderer/SceneRenderer.h"
+#include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/ModelInstantiation.h"
+#include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
+
+#include <imgui.h>
+#include <imgui_stdlib.h>
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <exception>
+#include <format>
+#include <numbers>
+#include <ranges>
+#include <utility>
+
+namespace Pikzel {
+
+namespace {
+
+// The textures start small; the first frame resizes them to the panel.
+constexpr uint32_t s_InitialSize = 64;
+
+// The preview's sun, as bright as the editor's default scene's, and exposed for it.
+constexpr float s_SunIlluminance = 100'000.0f;
+
+
+Color ToColor(const ImVec4& color, const float alpha) {
+   return Color::FromSrgb(color.x, color.y, color.z, alpha);
+}
+
+
+// As the viewport's grid (see ViewportPanel).
+ViewportGrid::Colors GetGridColors() {
+   return {
+      .minor = ToColor(Theme::GridLine, 0.25f),
+      .major = ToColor(Theme::GridLine, 0.5f),
+      .axisX = ToColor(Theme::AxisX, 0.9f),
+      .axisZ = ToColor(Theme::AxisZ, 0.9f),
+   };
+}
+
+
+// A sun coming from behind the camera's usual position, over the character's shoulder, so that
+// the side of it seen first is lit, and a sky to go with it.
+void AddLighting(Scene& scene) {
+   const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
+   const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f));
+   const rtm::vector4f axis = rtm::vector_cross3(from, to);
+   const float w = 1.0f + rtm::vector_dot3(from, to);
+   const Entity sun = scene.CreateEntity("Sun");
+   scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
+   scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
+   scene.Add<Environment>(scene.CreateEntity("Environment"));
+}
+
+
+// The events of the clip named clipName in a model's import settings.
+std::vector<ClipEvent> GetSavedEvents(const AssetSource& source, const std::string& clipName) {
+   const auto found = source.settings.clips.find(clipName);
+   return found != source.settings.clips.end() ? found->second.events : std::vector<ClipEvent>{};
+}
+
+
+// A button drawn highlighted while what it starts is going on, such as playing forwards.
+bool StateButton(const char* label, const bool isActive) {
+   std::optional<ScopedColor> color;
+   if (isActive) {
+      color.emplace(ImGuiCol_Button, Theme::Accent);
+   }
+   return ImGui::Button(label);
+}
+
+
+// The clip's last frame index: frames are numbered from 0, at its start, to this, at its end.
+int64_t GetLastFrame(const Clip& clip) {
+   return std::max<int64_t>(static_cast<int64_t>(clip.GetFrameCount()) - 1, 0);
+}
+
+
+// The time of the frame nearest to seconds.
+float SnapToFrame(const Clip& clip, const float seconds) {
+   const int64_t lastFrame = GetLastFrame(clip);
+   const float duration = clip.GetDuration();
+   if (lastFrame == 0 || !(duration > 0.0f)) {
+      return 0.0f;
+   }
+   const float frameTime = duration / static_cast<float>(lastFrame);
+   return std::clamp(std::round(seconds / frameTime) * frameTime, 0.0f, duration);
+}
+
+}
+
+
+ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompiled)
+: Panel("Clip Viewer", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+, m_Device(device)
+, m_Assets(assets)
+, m_Database(database)
+, m_OnCompiled(std::move(onCompiled))
+, m_FramesInFlight(framesInFlight)
+, m_Animation(assets)
+, m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
+, m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
+, m_Image(imGuiRenderer, m_ColorTexture)
+, m_Grid(device, ViewportPanel::ColorFormat, ViewportPanel::DepthFormat)
+, m_Ev100(ComputeMeteredEv100(s_SunIlluminance)) {
+   // Opened by choosing a clip to view.
+   SetOpen(false);
+}
+
+
+// The renderer's GPU resources may still be in use by frames in flight.
+ClipViewerPanel::~ClipViewerPanel() {
+   m_Device.WaitIdle();
+}
+
+
+void ClipViewerPanel::Open(const AssetId clip) {
+   if (clip != m_Clip) {
+      m_Clip = clip;
+      m_EditedEvents.clear();
+      m_SavedEvents.clear();
+      m_SelectedEvent.reset();
+      m_LastEvent.clear();
+      // A different model may be shown: let go of the last one's assets.
+      m_Animation.ReleaseAssets();
+      if (m_Renderer) {
+         m_Renderer->ReleaseAssets();
+      }
+      BuildPreview();
+      m_IsFramingRequested = true;
+      if (const AssetSource* source = m_Database.FindSource(m_Source)) {
+         m_SavedEvents = GetSavedEvents(*source, m_ClipName);
+         m_EditedEvents = m_SavedEvents;
+      }
+   }
+   SetOpen(true);
+   ImGui::SetWindowFocus(GetName().c_str());
+}
+
+
+void ClipViewerPanel::BuildPreview() {
+   m_Scene = Scene();
+   m_Character = {};
+   m_Problem.clear();
+
+   const AssetInfo* clipInfo = m_Database.FindAsset(m_Clip);
+   if (clipInfo == nullptr) {
+      m_Problem = "The clip no longer exists. Its model may have been reimported without it.";
+      return;
+   }
+   m_ClipName = clipInfo->name;
+   m_Source = clipInfo->sourceId;
+   const AssetSource* source = m_Database.FindSource(m_Source);
+   if (source == nullptr) {
+      m_Problem = "The clip's source no longer exists.";
+      return;
+   }
+   const auto model = std::ranges::find(source->assets, AssetType::Model, &AssetInfo::type);
+   if (model == source->assets.end()) {
+      m_Problem = std::format("'{}' has no model to play its clip on.", source->path.generic_string());
+      return;
+   }
+   m_Model = model->id;
+
+   // Waited for, as opening a scene waits for its assets: a preview that appears complete is
+   // worth the moment's pause after a double-click.
+   try {
+      // The handles are kept while the assets are used: the manager caches assets only while
+      // a handle to them exists, so Wait on a temporary handle would leave a dangling reference.
+      const AssetHandle<ModelAsset> modelHandle = m_Assets.Load<ModelAsset>(m_Model);
+      const AssetHandle<ClipAsset> clipHandle = m_Assets.Load<ClipAsset>(m_Clip);
+      const ModelAsset& modelAsset = modelHandle.Wait();
+      const ClipAsset& clipAsset = clipHandle.Wait();
+
+      AddLighting(m_Scene);
+      InstantiateModel(m_Scene, modelAsset);
+      // A model with several skeletons has an Animator for each. Only the one for the clip's
+      // skeleton plays it; the others stand in their rest poses.
+      m_Scene.Each<Animator>([&](const Entity entity, Animator& animator) {
+         const Entity skeleton = FindAnimatedSkeleton(m_Scene, entity);
+         if (m_Character.IsNull() && !skeleton.IsNull() && m_Scene.Get<SkeletonPose>(skeleton).Skeleton == clipAsset.skeleton) {
+            animator.Clip = m_Clip;
+            m_Character = entity;
+         } else {
+            animator.Clip = {};
+         }
+      });
+   } catch (const std::exception& e) {
+      m_Problem = std::format("The clip or its model failed to load: {}", e.what());
+      return;
+   }
+   if (m_Character.IsNull()) {
+      m_Problem = "The clip's model has no skeleton the clip was made for.";
+      return;
+   }
+
+   if (!m_Renderer) {
+      m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
+   }
+   m_Animation.LoadAssets(m_Scene);
+   m_Animation.Update(m_Scene, 0.0f);
+   m_Scene.UpdateWorldTransforms();
+   m_Renderer->LoadAssets(m_Scene);
+}
+
+
+void ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
+   m_Animation.InvalidateAssets(ids);
+   if (m_Renderer) {
+      m_Renderer->InvalidateAssets(ids);
+   }
+   if (m_Clip.IsNull() || !(std::ranges::contains(ids, m_Clip) || std::ranges::contains(ids, m_Model))) {
+      return;
+   }
+   // The model's hierarchy may have changed, so the preview is built again, carrying on from
+   // where the clip was.
+   std::optional<Animator> previous;
+   if (const Animator* animator = FindAnimator()) {
+      previous = *animator;
+   }
+   BuildPreview();
+   if (Animator* animator = FindAnimator(); animator && previous) {
+      animator->Time = previous->Time;
+      animator->PlaybackRate = previous->PlaybackRate;
+      animator->Speed = previous->Speed;
+      animator->IsLooping = previous->IsLooping;
+   }
+}
+
+
+void ClipViewerPanel::Update(const float deltaTime) {
+   if (!IsOpen() || m_Character.IsNull()) {
+      return;
+   }
+   // The character stays where it stands: root motion is shown, not applied, as in the editor's
+   // scene while it is being edited.
+   m_Animation.Update(m_Scene, deltaTime);
+   if (const Animator* animator = FindAnimator(); animator && !animator->Events.empty()) {
+      m_LastEvent = animator->Events.back().name;
+   }
+   m_Scene.UpdateWorldTransforms();
+
+   if (m_IsFramingRequested && m_Renderer) {
+      if (const std::optional<BoundingBox> bounds = m_Renderer->ComputeBounds(m_Scene)) {
+         m_IsFramingRequested = false;
+         const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds->min, bounds->max), 0.5f);
+         const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds->max, bounds->min))), 1e-3f);
+         m_Camera.FrameSphere(center, radius);
+         m_NearDistance = radius * 1e-3f;
+      }
+   }
+}
+
+
+void ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+   if (!m_IsImagePlaced || !m_Renderer) {
+      return;
+   }
+   m_IsImagePlaced = false;
+
+   // As the viewport renders the scene (see ViewportPanel::Render).
+   commandList.TransitionTexture(m_ColorTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
+   commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
+   m_AreTexturesNew = false;
+
+   const SceneView view = GetSceneView();
+   m_Renderer->Render(m_Scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
+   if (m_IsGridVisible) {
+      commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
+      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), GetGridColors());
+   }
+   commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+}
+
+
+SceneView ClipViewerPanel::GetSceneView() const {
+   return {
+      .viewMatrix = m_Camera.GetViewMatrix(),
+      .position = m_Camera.GetPosition(),
+      .forward = m_Camera.GetForward(),
+      .verticalFov = m_Camera.GetVerticalFov(),
+      .nearDistance = m_NearDistance,
+      .ev100 = m_Ev100,
+      .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
+   };
+}
+
+
+Animator* ClipViewerPanel::FindAnimator() {
+   return m_Scene.IsValid(m_Character) ? m_Scene.TryGet<Animator>(m_Character) : nullptr;
+}
+
+
+const ClipAsset* ClipViewerPanel::FindClipAsset() {
+   return m_Clip.IsNull() ? nullptr : m_Animation.FindClip(m_Clip);
+}
+
+
+void ClipViewerPanel::OnImGui(EditorContext&) {
+   const auto showMessage = [](const char* message) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextWrapped("%s", message);
+   };
+   if (m_Clip.IsNull()) {
+      showMessage("Double-click a clip in the asset browser to view it here.");
+      return;
+   }
+   if (!m_Problem.empty()) {
+      showMessage(m_Problem.c_str());
+      return;
+   }
+   const ClipAsset* clipAsset = FindClipAsset();
+   if (clipAsset == nullptr || FindAnimator() == nullptr) {
+      showMessage("The clip is loading, or failed to load (see the console).");
+      return;
+   }
+   SyncEvents();
+
+   const Clip& clip = clipAsset->clip;
+   HandleShortcuts(clip);
+   DrawToolbar(clip);
+
+   // The preview takes what is left once the timeline and the event list have their room.
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const float timelineHeight = ImGui::GetFrameHeight() * 2.0f + style.ItemSpacing.y;
+   const float eventsHeight = ImGui::GetFrameHeightWithSpacing() * 7.0f;
+   DrawPreview(std::max(ImGui::GetContentRegionAvail().y - timelineHeight - eventsHeight, 64_lp));
+   DrawTimeline(clip);
+   DrawEvents(clip);
+
+   if (std::exchange(m_IsApplyRequested, false)) {
+      ApplyEvents();
+   }
+}
+
+
+// Space plays and pauses, the left and right arrows step a frame, and Home and End jump to the
+// ends, while the panel has the focus and no text is being typed.
+void ClipViewerPanel::HandleShortcuts(const Clip& clip) {
+   if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || ImGui::GetIO().WantTextInput) {
+      return;
+   }
+   Animator& animator = *FindAnimator();
+   const auto currentFrame = static_cast<int64_t>(std::lround(animator.Time * static_cast<float>(GetLastFrame(clip))));
+   if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+      if (animator.PlaybackRate == 0.0f) {
+         Play(1.0f);
+      } else {
+         animator.PlaybackRate = 0.0f;
+      }
+   } else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+      PauseAtFrame(clip, currentFrame - 1);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+      PauseAtFrame(clip, currentFrame + 1);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) {
+      PauseAtFrame(clip, 0);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_End, false)) {
+      PauseAtFrame(clip, GetLastFrame(clip));
+   }
+}
+
+
+// Stepping and jumping pause on a frame, so that it can be looked at. Stepping past an end of a
+// looping clip comes round to the other end.
+void ClipViewerPanel::PauseAtFrame(const Clip& clip, int64_t frame) {
+   Animator& animator = *FindAnimator();
+   const int64_t lastFrame = GetLastFrame(clip);
+   if (animator.IsLooping && lastFrame > 0) {
+      frame = (frame % (lastFrame + 1) + lastFrame + 1) % (lastFrame + 1);
+   }
+   frame = std::clamp<int64_t>(frame, 0, lastFrame);
+   animator.PlaybackRate = 0.0f;
+   animator.Time = lastFrame == 0 ? 0.0f : static_cast<float>(frame) / static_cast<float>(lastFrame);
+}
+
+
+// A clip that does not loop, and has stopped at the end it is asked to play towards, starts again
+// from the other end.
+void ClipViewerPanel::Play(const float direction) {
+   Animator& animator = *FindAnimator();
+   if (!animator.IsLooping && (direction > 0.0f ? animator.Time >= 1.0f : animator.Time <= 0.0f)) {
+      animator.Time = direction > 0.0f ? 0.0f : 1.0f;
+   }
+   animator.PlaybackRate = direction;
+}
+
+
+void ClipViewerPanel::DrawToolbar(const Clip& clip) {
+   Animator& animator = *FindAnimator();
+   const int64_t lastFrame = GetLastFrame(clip);
+   const auto currentFrame = static_cast<int64_t>(std::lround(animator.Time * static_cast<float>(lastFrame)));
+
+   if (ImGui::Button("|<")) {
+      PauseAtFrame(clip, 0);
+   }
+   ImGui::SetItemTooltip("First frame (Home)");
+   ImGui::SameLine();
+   if (ImGui::Button("<")) {
+      PauseAtFrame(clip, currentFrame - 1);
+   }
+   ImGui::SetItemTooltip("Previous frame (Left)");
+   ImGui::SameLine();
+   if (StateButton("Reverse", animator.PlaybackRate < 0.0f)) {
+      Play(-1.0f);
+   }
+   ImGui::SetItemTooltip("Play backwards");
+   ImGui::SameLine();
+   if (StateButton("Pause", animator.PlaybackRate == 0.0f)) {
+      animator.PlaybackRate = 0.0f;
+   }
+   ImGui::SetItemTooltip("Pause (Space)");
+   ImGui::SameLine();
+   if (StateButton("Play", animator.PlaybackRate > 0.0f)) {
+      Play(1.0f);
+   }
+   ImGui::SetItemTooltip("Play (Space)");
+   ImGui::SameLine();
+   if (ImGui::Button(">")) {
+      PauseAtFrame(clip, currentFrame + 1);
+   }
+   ImGui::SetItemTooltip("Next frame (Right)");
+   ImGui::SameLine();
+   if (ImGui::Button(">|")) {
+      PauseAtFrame(clip, lastFrame);
+   }
+   ImGui::SetItemTooltip("Last frame (End)");
+
+   ImGui::SameLine();
+   ImGui::Checkbox("Loop", &animator.IsLooping);
+   ImGui::SameLine();
+   ImGui::SetNextItemWidth(70_lp);
+   ImGui::DragFloat("##Speed", &animator.Speed, 0.01f, 0.0f, 10.0f, "%.2fx");
+   ImGui::SetItemTooltip("How fast the preview plays. Only the preview's: the clip itself has no speed.");
+
+   ImGui::SameLine();
+   const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+   ImGui::AlignTextToFramePadding();
+   const float duration = clip.GetDuration();
+   std::string status = std::format("Frame {} of {}, {:.2f} of {:.2f} s", currentFrame, lastFrame, animator.Time * duration, duration);
+   if (clip.HasRootMotion()) {
+      // The root track's last frame is how far one play of the clip moves the character.
+      const rtm::vqvf& end = clip.GetRootMotion().back();
+      const float distance = rtm::vector_length3(end.translation);
+      const float degrees = 2.0f * std::acos(std::min(std::abs(rtm::quat_get_w(end.rotation)), 1.0f)) * 180.0f / std::numbers::pi_v<float>;
+      status += std::format(". Root motion: {:.2f} m and {:.0f} degrees per play", distance, degrees);
+   }
+   if (!m_LastEvent.empty()) {
+      status += std::format(". Last event: {}", m_LastEvent);
+   }
+   ImGui::TextUnformatted(status.c_str());
+}
+
+
+void ClipViewerPanel::DrawPreview(const float height) {
+   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+   if (!ImGui::BeginChild("Preview", {0.0f, height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+      ImGui::EndChild();
+      return;
+   }
+   const ImVec2 size = ImGui::GetContentRegionAvail();
+   if (size.x >= 1.0f && size.y >= 1.0f) {
+      // As in the viewport: one texel per pixel, the image placed for Render to fill.
+      const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
+      const auto width = static_cast<uint32_t>(std::lround(size.x * framebufferScale.x));
+      const auto pixelHeight = static_cast<uint32_t>(std::lround(size.y * framebufferScale.y));
+      if (width != m_ColorTexture.GetWidth() || pixelHeight != m_ColorTexture.GetHeight()) {
+         Resize(width, pixelHeight);
+      }
+      const ImVec2 position = ImGui::GetCursorScreenPos();
+      ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
+      m_IsImagePlaced = true;
+
+      // Left drag orbits, middle drag pans, and the wheel zooms, as in the viewport. There is
+      // nothing to fly around in a preview of one character.
+      ImGui::InvisibleButton("##Preview", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+      const bool isActive = ImGui::IsItemActive();
+      const ImGuiIO& io = ImGui::GetIO();
+      m_Camera.Update({
+         .deltaX = isActive ? io.MouseDelta.x : 0.0f,
+         .deltaY = isActive ? io.MouseDelta.y : 0.0f,
+         .scroll = ImGui::IsItemHovered() ? io.MouseWheel : 0.0f,
+         .isOrbiting = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
+         .isPanning = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
+         .deltaTime = io.DeltaTime,
+         .viewportHeight = size.y,
+      });
+
+      // Preview settings, floating over the top-left corner, as the viewport's.
+      ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
+      const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
+      const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
+      const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
+      if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
+         if (ImGui::Button("Frame")) {
+            m_IsFramingRequested = true;
+         }
+         ImGui::SetItemTooltip("Point the camera at the character.");
+         ImGui::SameLine();
+         ImGui::AlignTextToFramePadding();
+         ImGui::TextUnformatted("EV100");
+         ImGui::SameLine();
+         ImGui::SetNextItemWidth(60_lp);
+         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
+         ImGui::SetItemTooltip("Exposure value at ISO 100. Higher is darker.");
+         ImGui::SameLine();
+         ImGui::Checkbox("Grid", &m_IsGridVisible);
+         ImGui::SameLine();
+         ImGui::Checkbox("Skeleton", &m_IsSkeletonViewEnabled);
+         ImGui::SetItemTooltip("Draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
+      }
+      ImGui::EndChild();
+   }
+   ImGui::EndChild();
+}
+
+
+void ClipViewerPanel::Resize(const uint32_t width, const uint32_t height) {
+   // As the viewport: the old textures may be in use by frames in flight.
+   m_Device.WaitIdle();
+   m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
+   m_DepthTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
+   m_Image.SetTexture(m_ColorTexture);
+   m_AreTexturesNew = true;
+}
+
+
+// The timeline is two lanes: events above, marked by flags that can be dragged to move them, and
+// the clip's frames below, with the playhead across both. Clicking or dragging anywhere but on a
+// flag scrubs: the clip pauses, and shows the frame under the mouse. Both snap to frames, as a
+// clip has nothing between them but interpolation; holding Alt lets go of the snapping.
+// Double-clicking adds an event where it was clicked.
+void ClipViewerPanel::DrawTimeline(const Clip& clip) {
+   Animator& animator = *FindAnimator();
+   const float duration = clip.GetDuration();
+   const int64_t lastFrame = GetLastFrame(clip);
+   const float laneHeight = ImGui::GetFrameHeight();
+   const float width = ImGui::GetContentRegionAvail().x;
+   const ImVec2 min = ImGui::GetCursorScreenPos();
+   const ImVec2 max = {min.x + width, min.y + 2.0f * laneHeight};
+   // Keeps the ends of the clip clear of the edges, so that a flag there can still be grabbed.
+   const float inset = ImGui::GetFontSize() * 0.5f;
+   const float trackWidth = std::max(width - 2.0f * inset, 1.0f);
+   const auto toX = [&](const float seconds) {
+      return min.x + inset + (duration > 0.0f ? seconds / duration : 0.0f) * trackWidth;
+   };
+   const auto toSeconds = [&](const float x) {
+      const float seconds = std::clamp((x - min.x - inset) / trackWidth, 0.0f, 1.0f) * duration;
+      return ImGui::GetIO().KeyAlt ? seconds : SnapToFrame(clip, seconds);
+   };
+
+   ImGui::InvisibleButton("##Timeline", {width, max.y - min.y}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+   const bool isHovered = ImGui::IsItemHovered();
+   const ImVec2 mouse = ImGui::GetMousePos();
+   const float flagHalfWidth = laneHeight * 0.3f;
+
+   // The flag under the mouse, the last drawn winning, as it is drawn on top.
+   std::optional<std::size_t> hoveredEvent;
+   if (isHovered) {
+      for (std::size_t i = 0; i < m_EditedEvents.size(); ++i) {
+         if (std::abs(mouse.x - toX(m_EditedEvents[i].time)) <= flagHalfWidth + 2.0f) {
+            hoveredEvent = i;
+         }
+      }
+   }
+
+   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      if (hoveredEvent) {
+         m_DraggedEvent = hoveredEvent;
+         m_SelectedEvent = hoveredEvent;
+      }
+   }
+   if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      if (m_DraggedEvent && *m_DraggedEvent < m_EditedEvents.size()) {
+         m_EditedEvents[*m_DraggedEvent].time = toSeconds(mouse.x);
+      } else {
+         animator.PlaybackRate = 0.0f;
+         animator.Time = duration > 0.0f ? toSeconds(mouse.x) / duration : 0.0f;
+      }
+   }
+   if (!ImGui::IsItemActive()) {
+      m_DraggedEvent.reset();
+   }
+   if (isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !hoveredEvent) {
+      m_EditedEvents.push_back({.name = std::format("Event {}", m_EditedEvents.size() + 1), .time = toSeconds(mouse.x)});
+      m_SelectedEvent = m_EditedEvents.size() - 1;
+   }
+   if (hoveredEvent && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      m_SelectedEvent = hoveredEvent;
+      ImGui::OpenPopup("EventMenu");
+   }
+   if (ImGui::BeginPopup("EventMenu")) {
+      if (ImGui::MenuItem("Delete Event") && m_SelectedEvent && *m_SelectedEvent < m_EditedEvents.size()) {
+         m_EditedEvents.erase(m_EditedEvents.begin() + static_cast<std::ptrdiff_t>(*m_SelectedEvent));
+         m_SelectedEvent.reset();
+      }
+      ImGui::EndPopup();
+   }
+   if (hoveredEvent && !m_DraggedEvent) {
+      ImGui::SetTooltip("%s at %.2f s\nDrag to move it; right-click to delete it.", m_EditedEvents[*hoveredEvent].name.c_str(), m_EditedEvents[*hoveredEvent].time);
+   } else if (isHovered && !ImGui::IsItemActive()) {
+      ImGui::SetTooltip("Click or drag to scrub; double-click to add an event. Hold Alt to go between frames.");
+   }
+
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   const float trackTop = min.y + laneHeight;
+   drawList.AddRectFilled({min.x, trackTop}, max, ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
+
+   // A tick for every frame, where there is room for them, and a taller one, labelled, at every
+   // whole second.
+   const ImU32 tickColor = ImGui::GetColorU32(Theme::TextMuted);
+   if (lastFrame > 0 && trackWidth / static_cast<float>(lastFrame) >= 4.0f) {
+      for (int64_t frame = 0; frame <= lastFrame; ++frame) {
+         const float x = min.x + inset + trackWidth * static_cast<float>(frame) / static_cast<float>(lastFrame);
+         drawList.AddLine({x, max.y - laneHeight * 0.25f}, {x, max.y}, tickColor);
+      }
+   }
+   for (int second = 0; static_cast<float>(second) <= duration; ++second) {
+      const float x = toX(static_cast<float>(second));
+      drawList.AddLine({x, trackTop}, {x, max.y}, tickColor);
+      const std::string label = std::format("{}s", second);
+      drawList.AddText({x + 3.0f, trackTop + 1.0f}, tickColor, label.c_str());
+   }
+
+   // The playhead stays in the frame lane, under the event flags, so that it never hides one.
+   const float playheadX = toX(animator.Time * duration);
+   drawList.AddLine({playheadX, trackTop}, {playheadX, max.y}, ImGui::GetColorU32(Theme::Accent), 2.0f);
+
+   // Flags hang from the top of the event lane, with a line down across the track. They are
+   // grey, lighter when hovered; only the selected one is coloured, and drawn last, on top.
+   const auto drawFlag = [&](const std::size_t i) {
+      const float x = toX(m_EditedEvents[i].time);
+      const bool isSelected = i == m_SelectedEvent;
+      const ImU32 color = ImGui::GetColorU32(isSelected ? Theme::Accent : (i == hoveredEvent ? Theme::Text : Theme::TextMuted));
+      drawList.AddTriangleFilled({x - flagHalfWidth, min.y + 2.0f}, {x + flagHalfWidth, min.y + 2.0f}, {x, trackTop - 2.0f}, color);
+      drawList.AddLine({x, trackTop - 2.0f}, {x, max.y}, color, isSelected ? 2.0f : 1.0f);
+   };
+   for (std::size_t i = 0; i < m_EditedEvents.size(); ++i) {
+      if (i != m_SelectedEvent) {
+         drawFlag(i);
+      }
+   }
+   if (m_SelectedEvent && *m_SelectedEvent < m_EditedEvents.size()) {
+      drawFlag(*m_SelectedEvent);
+   }
+}
+
+
+void ClipViewerPanel::DrawEvents(const Clip& clip) {
+   Animator& animator = *FindAnimator();
+   const float duration = clip.GetDuration();
+
+   if (ImGui::Button("Add Event")) {
+      m_EditedEvents.push_back({.name = std::format("Event {}", m_EditedEvents.size() + 1), .time = SnapToFrame(clip, animator.Time * duration)});
+      m_SelectedEvent = m_EditedEvents.size() - 1;
+   }
+   ImGui::SetItemTooltip("Add an event at the playhead.");
+   ImGui::SameLine();
+   if (m_EditedEvents != m_SavedEvents) {
+      if (ImGui::Button("Apply & Reimport")) {
+         m_IsApplyRequested = true;
+      }
+      ImGui::SetItemTooltip("Save the events to the model's .meta file, and reimport it with them.");
+      ImGui::SameLine();
+      if (ImGui::Button("Revert")) {
+         m_EditedEvents = m_SavedEvents;
+         m_SelectedEvent.reset();
+      }
+      ImGui::SameLine();
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Not applied");
+   } else {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%zu event%s", m_EditedEvents.size(), m_EditedEvents.size() == 1 ? "" : "s");
+   }
+
+   const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+   if (!ImGui::BeginTable("Events", 3, flags, ImGui::GetContentRegionAvail())) {
+      return;
+   }
+   ImGui::TableSetupScrollFreeze(0, 1);
+   ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+   ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+   ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed);
+   ImGui::TableHeadersRow();
+
+   std::optional<std::size_t> removed;
+   for (std::size_t i = 0; i < m_EditedEvents.size(); ++i) {
+      const ScopedId id(static_cast<int>(i));
+      ClipEvent& event = m_EditedEvents[i];
+      ImGui::TableNextRow();
+      // The selected row is solid blue. Its fields' frames are made clear so the colour shows
+      // through them, rather than only in the gaps around them.
+      const bool isSelected = i == m_SelectedEvent;
+      std::optional<ScopedColor> frame;
+      std::optional<ScopedColor> frameHovered;
+      if (isSelected) {
+         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(Theme::Accent));
+         frame.emplace(ImGuiCol_FrameBg, Theme::WithAlpha(Theme::Accent, 0.0f));
+         frameHovered.emplace(ImGuiCol_FrameBgHovered, Theme::AccentHovered);
+      }
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      ImGui::InputTextWithHint("##Name", "Event name", &event.name);
+      if (ImGui::IsItemActivated()) {
+         m_SelectedEvent = i;
+      }
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if (ImGui::DragFloat("##Time", &event.time, 0.01f, 0.0f, duration, "%.2f s")) {
+         event.time = std::clamp(event.time, 0.0f, duration);
+      }
+      if (ImGui::IsItemActivated()) {
+         m_SelectedEvent = i;
+      }
+      ImGui::TableNextColumn();
+      if (ImGui::SmallButton("Go to")) {
+         m_SelectedEvent = i;
+         animator.PlaybackRate = 0.0f;
+         animator.Time = duration > 0.0f ? event.time / duration : 0.0f;
+      }
+      ImGui::SetItemTooltip("Pause the clip at the event.");
+      ImGui::SameLine();
+      if (ImGui::SmallButton("X")) {
+         removed = i;
+      }
+      ImGui::SetItemTooltip("Remove the event");
+   }
+   ImGui::EndTable();
+   if (removed) {
+      m_EditedEvents.erase(m_EditedEvents.begin() + static_cast<std::ptrdiff_t>(*removed));
+      m_SelectedEvent.reset();
+   }
+}
+
+
+void ClipViewerPanel::SyncEvents() {
+   const AssetSource* source = m_Database.FindSource(m_Source);
+   if (source == nullptr) {
+      return;
+   }
+   std::vector<ClipEvent> saved = GetSavedEvents(*source, m_ClipName);
+   if (saved == m_SavedEvents) {
+      return;
+   }
+   // Edits not yet applied are kept; with none, the new saved events are shown.
+   if (m_EditedEvents == m_SavedEvents) {
+      m_EditedEvents = saved;
+      m_SelectedEvent.reset();
+   }
+   m_SavedEvents = std::move(saved);
+}
+
+
+// The rest of the model's import settings are left as they are saved: only the clip's events
+// change, so that applying here never applies, or loses, settings being edited elsewhere.
+void ClipViewerPanel::ApplyEvents() {
+   const AssetSource* source = m_Database.FindSource(m_Source);
+   if (source == nullptr) {
+      return;
+   }
+   ModelImportSettings settings = source->settings;
+   ClipImportSettings& clipSettings = settings.clips[m_ClipName];
+   clipSettings.events = m_EditedEvents;
+   // A clip's settings are kept only while there is something in them (see the asset browser).
+   if (clipSettings == ClipImportSettings{}) {
+      settings.clips.erase(m_ClipName);
+   }
+   m_Database.SetImportSettings(m_Source, settings);
+   m_OnCompiled(m_Database.Compile(m_Source));
+}
+
+}

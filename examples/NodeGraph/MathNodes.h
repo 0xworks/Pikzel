@@ -12,7 +12,7 @@ class NodeRegistry;
 // library ships no domain nodes. The NodeGraph example edits and evaluates graphs of them, and
 // the unit tests compile the same files.
 //
-// The math graph kind, "math", computes one number: constants and parameters flow through add
+// The math graph kind, "math", computes one number: constants and graph inputs flow through add
 // and multiply nodes into a single output node.
 namespace MathGraph {
 

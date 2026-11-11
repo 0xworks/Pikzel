@@ -28,7 +28,7 @@
 
 namespace Pikzel {
 
-class AssetBrowserPanel;
+class ClipViewerPanel;
 class ViewportPanel;
 
 // How the editor was left: quitting ends the program, closing the project goes back to the
@@ -197,9 +197,8 @@ private:
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.
    ViewportPanel* m_Viewport = nullptr;
-   // Also in m_Panels. Told to look for graph files again when the project's files may have
-   // changed.
-   AssetBrowserPanel* m_AssetBrowser = nullptr;
+   // Also in m_Panels. Updated and rendered each frame, as its preview is a scene of its own.
+   ClipViewerPanel* m_ClipViewer = nullptr;
 
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;

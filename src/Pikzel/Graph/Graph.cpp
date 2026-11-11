@@ -103,36 +103,36 @@ std::span<const Link> Graph::GetLinks() const {
 }
 
 
-bool Graph::AddParameter(GraphParameter parameter) {
-   assert(!parameter.name.empty() && "A parameter needs a name");
-   if (FindParameter(parameter.name) != nullptr) {
+bool Graph::AddInput(GraphInput input) {
+   assert(!input.name.empty() && "A graph input needs a name");
+   if (FindInput(input.name) != nullptr) {
       return false;
    }
-   m_Parameters.push_back(std::move(parameter));
+   m_Inputs.push_back(std::move(input));
    return true;
 }
 
 
-bool Graph::RemoveParameter(const std::string_view name) {
-   return std::erase_if(m_Parameters, [name](const GraphParameter& parameter) {
-             return parameter.name == name;
+bool Graph::RemoveInput(const std::string_view name) {
+   return std::erase_if(m_Inputs, [name](const GraphInput& input) {
+             return input.name == name;
           }) > 0;
 }
 
 
-const GraphParameter* Graph::FindParameter(const std::string_view name) const {
-   const auto parameter = std::ranges::find(m_Parameters, name, &GraphParameter::name);
-   return parameter != m_Parameters.end() ? &*parameter : nullptr;
+const GraphInput* Graph::FindInput(const std::string_view name) const {
+   const auto input = std::ranges::find(m_Inputs, name, &GraphInput::name);
+   return input != m_Inputs.end() ? &*input : nullptr;
 }
 
 
-GraphParameter* Graph::FindParameter(const std::string_view name) {
-   return const_cast<GraphParameter*>(std::as_const(*this).FindParameter(name));
+GraphInput* Graph::FindInput(const std::string_view name) {
+   return const_cast<GraphInput*>(std::as_const(*this).FindInput(name));
 }
 
 
-std::span<const GraphParameter> Graph::GetParameters() const {
-   return m_Parameters;
+std::span<const GraphInput> Graph::GetInputs() const {
+   return m_Inputs;
 }
 
 

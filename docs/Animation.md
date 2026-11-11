@@ -1,6 +1,6 @@
 # Animation
 
-This document describes Pikzel's skeletal animation as it stands: skeletons, skins and animations imported from glTF, clips and their playback, the `Animator` that plays a clip on a skeleton in a scene, and skinning on the GPU. The design it is heading towards (blending, animation graphs, root motion, IK, retargeting) is set out in [AnimationBrief.md](AnimationBrief.md), whose sections move here as they are built. So far that is the first three steps of its build order: a character can be imported and drawn playing one of its clips, looping or not, at any speed, forwards or backwards, with the editor's timeline to pause, step and scrub it; a clip's root motion can be taken out of it on import and moves the character instead; and a clip's events are reported as playback passes them.
+This document describes Pikzel's skeletal animation as it stands: skeletons, skins and animations imported from glTF, clips and their playback, animation graphs and their compiler, the `Animator` that plays a graph or a clip on a skeleton in a scene, and skinning on the GPU. The design it is heading towards (blending, state machines, IK, retargeting) is set out in [AnimationBrief.md](AnimationBrief.md), whose sections move here as they are built. So far that is the first three steps of its build order and the start of the fourth: a character can be imported and drawn playing one of its clips, looping or not, at any speed, forwards or backwards, with the editor's clip viewer to pause, step and scrub it and to place its events; a clip's root motion can be taken out of it on import and moves the character instead; a clip's events are reported as playback passes them; and an animation graph, so far of clip players only, can be authored in the editor, compiled as an asset, and played by a character.
 
 ## Pieces
 
@@ -10,15 +10,18 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | `Clip`, `ClipJoint`, `ClipTrack`, `ClipEvent`, `SampleClip`, `SampleRootMotion` | `Animation/Clip.h` | A clip's frames, root track and events, and sampling it into a pose at any time. |
 | `AdvancePlayback`, `PlaybackStep`, `PlaybackSpan`, `FindCrossedEvents` | `Animation/Playback.h` | Moving a clip's normalized time along: speed, direction, looping and finishing; and which events a step of it passes. |
 | `ExtractRootMotion`, `GetRootMotion`, `RootMotionMask` | `Animation/RootMotion.h` | Taking root motion out of a joint at import, and how far a step of playback moves the character. |
+| `RegisterAnimationNodes`, `PlayClipNode`, `SampleClipNode`, `OutputPoseNode` | `Animation/AnimationNodes.h` | The animation graph kind and its node types, as authored. |
+| `CompileAnimationGraph`, `CompiledAnimationGraph`, `AnimationGraphNode` | `Animation/AnimationGraph.h` | Turns an authored graph into a flat runtime form, shared by every character that plays it. |
+| `AnimationGraphInstance`, `AnimationGraphEvent` | `Animation/AnimationGraphInstance.h` | One character's playing of a compiled graph: its times and graph inputs, updated and posed in two passes. |
 | `SkinVertex`, `SkinData`, `AnimationData`, `SampleAnimationChannel` | `Asset/ModelData.h` | A vertex's joints and weights, a glTF skin, and a glTF animation's channels, as the importer reads them. |
-| `SkeletonAsset`, `ClipAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton and clip assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
+| `SkeletonAsset`, `ClipAsset`, `AnimationGraphAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton, clip and graph assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
 | `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion and events as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
-| `Animator`, `AnimationEvent` | `Scene/Components/Animator.h` | Plays a clip on a skeleton, and poses the skinned meshes bound to it, in a scene; and what the clip did in the last update. |
-| `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s clip and works out its pose, root motion and events every frame; moves characters by their root motion. |
+| `Animator`, `AnimationEvent` | `Scene/Components/Animator.h` | Plays a graph or a clip on a skeleton, and poses the skinned meshes bound to it, in a scene; and what it did in the last update. |
+| `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s graph or clip and works out its pose, root motion and events every frame; owns the graph instances; moves characters by their root motion. |
 | `SceneRenderer` | `Renderer/SceneRenderer.h` | Skins meshes in a compute pass, and draws skeletons (see [SceneRenderer.md](SceneRenderer.md#skinned-meshes)). |
-| `TimelinePanel` | `PikzelEd/Panels/TimelinePanel.h` | The editor's controls for the selected character's clip. |
+| `ClipViewerPanel` | `PikzelEd/Panels/ClipViewerPanel.h` | The editor's preview of one clip on its model: playing, scrubbing, stepping, and authoring its events. |
 
-`Animation/` depends on RTM and nothing else in the engine: no scene, renderer or asset manager. `AnimationSystem` in `Scene/` is where it meets them.
+`Animation/` depends on RTM, and on the node graph framework (`Graph/`) for authoring graphs, and nothing else in the engine: no scene, renderer or asset manager. A compiled graph names its clips by `AssetId`, an alias of Core's `Guid`, but never loads them. `AnimationSystem` in `Scene/` is where it meets the scene and the asset manager.
 
 ## Data flow
 
@@ -138,14 +141,14 @@ This is M seen from the character: its translation turned and scaled into the ch
 
 An **event** is a named moment in a clip, a footstep or a weapon release, for gameplay, audio and effects to react to. glTF has no way to carry them, so they are authored in the model's import settings, by clip, as a name and a time in seconds (an event outside its clip is moved to its nearest end, and reported). A clip keeps its events sorted by time.
 
-Each update, the animation system finds the events the step of playback passed (`FindCrossedEvents`) and lists them, in the order they were passed, in `Animator::Events`, which is cleared at the start of the next update. Scripts and audio, when they exist, will read the list after the update; for now ModelViewer logs it and the editor's timeline shows it.
+Each update, the animation system finds the events the step of playback passed (`FindCrossedEvents`) and lists them, in the order they were passed, in `Animator::Events`, which is cleared at the start of the next update. Scripts and audio, when they exist, will read the list after the update; for now ModelViewer logs it and the editor's clip viewer shows the last one passed.
 
 A step's stretch of the clip is a `PlaybackSpan`: the normalized time it started from, the one it ended at, how many times it wrapped and in which direction. Finding the events it passes is easiest on an unwrapped time line, on which loop n of the clip covers [n, n + 1]: playing forwards from 0.75, looping twice, to 0.25 covers (0.75, 2.25], and an event at normalized time e happens at e + n for every n. An event fires for each of its times in the stretch, which counts every loop, as `AdvancePlayback` does. Two rules decide the ends:
 
 - **The stretch is open at its start and closed at its end** (forwards; mirrored backwards). An event at the time a step starts from fired on the step that arrived there, and one at the time a step stops at fires now, so a non-looping clip that reaches its end fires an event placed there.
 - **The two ends of a looping clip are the same moment**, so an event at its start or its end fires once at each wrap.
 
-Scrubbing passes no events, for the same reason it produces no root motion. When the editor's timeline sets the time, the next step starts from the time set, not from where the clip was before: the span covers only the playback after the scrub.
+Scrubbing passes no events, for the same reason it produces no root motion. When the editor's clip viewer sets the time, the next step starts from the time set, not from where the clip was before: the span covers only the playback after the scrub.
 
 Graph events (players looping and finishing, states entered and exited) and filtering events of clips blended in at low weight come with blending and graphs.
 
@@ -170,7 +173,7 @@ Until sockets exist, nodes below a joint that are not joints themselves (a prop 
 
 A skinned mesh is drawn by the nearest `SkeletonPose` at or above its entity that has a pose of the mesh's skeleton. glTF often places a skinned mesh beside its skeleton rather than below it, so `InstantiateModel` moves such meshes below their skeleton's entity. That costs nothing in where the mesh is drawn: glTF ignores a skinned mesh node's own transform, since its joints place every vertex, and so does the engine.
 
-A `SkeletonPose` saves its `Skeleton`, which is set from the model rather than chosen by hand, and kept so that a character goes on working if its meshes are swapped for others bound to the same skeleton; `ModelPose` and `PoseSkeleton` are runtime state. An Animator saves its `Clip`, its `Speed` and whether it loops (`IsLooping`). The clip starts as the skeleton's first, so that an animated model moves as soon as it is placed, and can be changed for another made for the same skeleton, or for none, which leaves the rest pose. `Time` (normalized), `PlaybackRate`, `RootMotion` and `Events` are runtime state. `PlaybackRate` multiplies the speed, for tools to pause (0) or reverse (−1) playback without touching the saved speed, as the editor's timeline does.
+A `SkeletonPose` saves its `Skeleton`, which is set from the model rather than chosen by hand, and kept so that a character goes on working if its meshes are swapped for others bound to the same skeleton; `ModelPose` and `PoseSkeleton` are runtime state. An Animator saves its `Graph` (see [Animation graphs](#animation-graphs)), its `Clip`, its `Speed` and whether it loops (`IsLooping`). The clip starts as the skeleton's first, so that an animated model moves as soon as it is placed, and can be changed for another made for the same skeleton, or for none, which leaves the rest pose. `Time` (normalized), `PlaybackRate`, `RootMotion` and `Events` are runtime state. `PlaybackRate` multiplies the speed, for tools to pause (0) or reverse (−1) playback without touching the saved speed, as the editor's clip viewer does.
 
 ## The animation system
 
@@ -180,6 +183,51 @@ A skeleton that has not loaded has no pose, and its meshes are not drawn until i
 
 Call `Update` once a frame, then `ApplyRootMotion` if characters should move, before `Scene::UpdateWorldTransforms` and before rendering. `LoadAssets` waits for a scene's skeletons and clips, for when a scene is opened, and `InvalidateAssets` and `ReleaseAssets` work as the renderer's do. `FindClip` gives tools a loaded clip, for its length and frames. ModelViewer and the editor both own one, and pass the time since the last frame, capped at a tenth of a second so that a long frame (a window being dragged, assets compiling) does not jump characters far ahead.
 
+## Animation graphs
+
+An **animation graph** says what a character plays. It is authored with the node graph framework (see [NodeGraph.md](NodeGraph.md)) as a graph of kind `anim`, saved as a `.pkgraph` file in the project's Assets folder, and compiled by the asset compiler into an `AnimationGraphAsset`, like any other source. A character plays it through its `Animator`. This first version has the structure that everything later builds on (authored nodes, a compiler, a compiled form shared by every character, an instance per character, two passes per update) and only two nodes that make poses:
+
+| Node | Inputs | What it does |
+|---|---|---|
+| Play Clip (`anim.playClip`) | clip; speed; loop | Plays the clip from its start, at the speed, looping or stopping at the end, as an Animator plays its clip. Gives the graph root motion and clip events. |
+| Sample Clip (`anim.sampleClip`) | clip; time | Shows the clip at a normalized time, 0 its start and 1 its end. Has no time of its own, so, like scrubbing, moves nothing and fires nothing. |
+| Output Pose (`anim.output`) | pose | The graph's result: one per graph, its pose input linked. |
+
+Poses flow along links of the pin type `anim.Pose`, which has no value of its own: a pose input can only be linked. Speed and time are `Float` inputs bound to the node's fields, so each is either a value written on the node or linked from a `graph.input` node, reading one of the graph's inputs, which gameplay (for now, the editor's properties panel) sets on each character. A node's clip is a property, not an input: which clips a graph plays is fixed when it is compiled, so that they can all be loaded before it first plays. Blending, the first nodes that take poses as inputs, comes next.
+
+### Compiling
+
+`CompileAnimationGraph` validates the graph, then follows the tree of poses down from the output, compiling each node it reaches into an `AnimationGraphNode`: a small struct of indices, its clip's index in the graph's list of clips and the slot of the number it reads. Nodes that do not lead to the output are left out, with a warning on each, since they cannot affect it. A node with no clip is an error.
+
+Every number a node reads is resolved here to a slot in one array of floats per instance, laid out as `[graph inputs | constants]`: a linked input reads its graph input's slot, an unlinked one a constant holding the value written on the node. The number of graph inputs is known before any node is compiled, so a constant's slot is final as soon as it is made, with no renumbering pass. Playing the graph then never asks where a value comes from, looks anything up by name, or touches a type-erased value.
+
+Unlike the math compiler (see [NodeGraph.md](NodeGraph.md#the-math-compiler-a-pattern-for-dataflow-compilers)), which evaluates every node in topological order, an animation graph is evaluated by recursion from its root. Large parts of a graph will be idle at any time (the states not active, the inputs of a blend at no weight), and evaluating them would waste work and, for a Play Clip, be wrong: its time would run on unseen. Compiling only what reaches the output, and walking down from the root, means only the nodes in use cost anything.
+
+The compiled graph refers to clips by `AssetId` and to no skeleton, so one graph plays on any skeleton its clips were made for, and is never changed by playing it, so one copy serves every character. Its constructor checks its indices, so a damaged asset file is rejected when it is read rather than read out of bounds.
+
+**Compiled as an asset.** The asset database compiles each `.pkgraph` source (importer `graph`) into an `AnimationGraphAsset` whose id is the source's own. A graph with errors fails to compile, listing every error, as a broken model does, and the last good version stays in use. Compiling at import, rather than when a character first plays the graph, means a broken graph is reported once, where it was made, instead of by every character that plays it, and the runtime never needs the node registry or the authored graph.
+
+### Playing
+
+An `AnimationGraphInstance` holds what changes as a graph plays: each Play Clip's normalized time (at the index the compiler gave it) and the graph input values, which start at the graph's defaults. Each update runs two passes from the root:
+
+1. `Update` advances time: each Play Clip moves on by the step, as `AdvancePlayback` moves an Animator's clip, and adds the root motion and events of the stretch it passed over to the instance's results.
+2. `EvaluatePose` samples each clip at its node's time into the joint-local pose.
+
+Separating the passes keeps the cheap, branchy decisions apart from the heavy, uniform pose work. Blending will need it: a synchronised blend must work out its inputs' shared time before any of them is sampled. And a character no one can see can skip the second pass while its time goes on.
+
+The instance never loads anything, and holds no clip. The clips are handed to each pass, one per graph clip, by whoever owns them: a null clip (still loading, or made for another skeleton) gives the rest pose and keeps its node's time where it is. Holding pointers to clips would leave them dangling when a clip is recompiled and reloaded, which the editor does whenever a model is re-exported.
+
+### In the scene
+
+An `Animator` with a `Graph` plays it, and its `Clip`, `IsLooping` and `Time` are not used: the graph's nodes say what plays and how. Its `Speed` and `PlaybackRate` still apply, scaling the graph's time, so a tool can pause a graph as it pauses a clip. Without a graph, an Animator plays its clip as before, which suits a prop that only ever plays one.
+
+The graph instances are runtime state, not part of the scene, so the `AnimationSystem` owns them, by the Animator's entity's `Id`. An instance is made the first time an Animator plays its graph once the graph has loaded, made again from the start when the Animator's graph changes or the graph is recompiled (`InvalidateAssets`), and dropped by the first update in which no Animator played it, because the Animator was removed, its entity destroyed, or its graph cleared. Each update, the system looks the graph's clips up afresh, checks each was made for the skeleton (reporting one that was not, once), and gives them to the instance. `FindGraphInstance` gives tools the instance, to show its state.
+
+**Graph input values** are set on the Animator (`Animator::Inputs`, a map from input name to value), not on the instance: each update, the system gives every input of the graph the Animator's value for it, or the graph's default if the Animator has none. The Animator is part of the scene, so the values the editor sets are saved and undone with it, and gameplay sets them in the same place; play mode works on a copy of the scene, so nothing gameplay sets leaks back into it. Values are kept by name, so they survive the graph being recompiled, and only an Animator's own values are stored, so a graph's changed default reaches every Animator that has not set a value of its own. A value for an input the graph does not have (renamed, or removed) is kept, and ignored, so that undoing the change in the graph brings it back into use. Copying every input each update costs a map lookup per input, which is nothing beside evaluating the graph; a dirty flag would save it at the cost of something to keep in step.
+
+**In the editor**, *New > Animation Graph* in the graph panel makes a graph, and saving it in the Assets folder compiles it. The graph panel shows the compiler's problems on the nodes they concern, not only validation's, so a Play Clip with no clip is marked before the file is saved. A node's clip is chosen by dragging a clip from the asset browser onto it in the node's properties, and cleared from its context menu. A graph source in the asset browser opens in the graph panel on a double-click, and is dragged onto an Animator's Graph row, or chosen there from the project's graphs, to play it. The properties panel lists the graph's inputs below the Animator section, and edits the Animator's values for them.
+
 ## On the GPU
 
 The renderer skins each mesh instance in a compute pass into a vertex buffer of its own range, which every pass that draws the mesh then reads like any other vertices. See [SceneRenderer.md](SceneRenderer.md#skinned-meshes) for how.
@@ -188,7 +236,7 @@ Joint matrices go to the GPU as a 3×4 row-major matrix, 48 bytes each (`JointMa
 
 ## Seeing it
 
-ModelViewer plays a model's first clip, looping, and lists the model's clips in its log. `--clip <name>` plays another (Fox has `Survey`, `Walk` and `Run`), and `--speed <factor>` plays it faster, slower or, negative, backwards. `--root-motion <joint>` extracts root motion from the joint named, and applies it: Quaternius' Universal Animation Library 2 (its root motion version) has a joint named `root` that carries its clips' movement, so `--clip Walk_Fwd_Loop --root-motion root` walks the character steadily forwards and away from the camera (pan to follow), and `Turn180_L` turns it on the spot, where without the option the walk snaps back at every loop. `--event <name>@<seconds>` adds an event to the clip, which the log reports each time it is passed. None of the Khronos samples has root motion: their walks are authored in place. In the editor, the properties panel's Animator section chooses the clip, speed and looping, and the **Timeline** panel plays, pauses, steps and scrubs the selected character's clip (see [Editor.md](Editor.md#panels-and-shared-state)).
+ModelViewer plays a model's first clip, looping, and lists the model's clips in its log. `--clip <name>` plays another (Fox has `Survey`, `Walk` and `Run`), and `--speed <factor>` plays it faster, slower or, negative, backwards. `--root-motion <joint>` extracts root motion from the joint named, and applies it: Quaternius' Universal Animation Library 2 (its root motion version) has a joint named `root` that carries its clips' movement, so `--clip Walk_Fwd_Loop --root-motion root` walks the character steadily forwards and away from the camera (pan to follow), and `Turn180_L` turns it on the spot, where without the option the walk snaps back at every loop. `--event <name>@<seconds>` adds an event to the clip, which the log reports each time it is passed. None of the Khronos samples has root motion: their walks are authored in place. In the editor, the properties panel's Animator section chooses the clip, speed and looping, and double-clicking a clip in the asset browser opens it in the **Clip Viewer**, which plays, pauses, steps and scrubs it on its model, and edits its events (see [Editor.md](Editor.md#panels-and-shared-state)).
 
 `ModelViewer --show-skeleton` and the editor viewport's **Skeletons** checkbox draw every posed skeleton over the scene: a line from each joint to its parent, and each joint's axes (x red, y green, z blue) a quarter of its length long. The glTF samples BrainStem, CesiumMan and Fox are skinned and animated.
 
@@ -201,13 +249,19 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 - `tests/Asset/AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation.
 - `tests/Asset/GltfImporterTests.cpp`: skins, inverse bind matrices, and joints and weights per vertex (normalised, with unweighted joints cleared); vertices bound to joints their skin lacks are rejected; animations keep their keys.
 - `tests/Asset/ModelSplitterTests.cpp`: skins become skeletons, parents first, with the mesh's joints remapped; nodes between joints become joints; animations become clips at the sample rate, with constant tracks collapsed, a root joint scaled with the model, and channels on other nodes skipped.
-- `tests/Asset/AssetFileTests.cpp`: skeletons, clips, mesh skins and model skeletons with their clips round-trip; skins that disagree with their mesh, and clips with tracks out of range, are rejected.
-- `tests/Scene/SceneTests.cpp`: instantiating a skinned model creates no joint entities, puts the skeleton's pose where it hangs, moves the skinned mesh below it, and puts the Animator on the model's root entity, playing its first clip; the animation system plays, pauses and reverses a clip, and leaves the skeleton at rest without a clip, or without an Animator at all; it reports root motion and events, moves the model's root entity by the root motion when asked, carries on across a loop, and reports neither after scrubbing. Root motion from a skeleton hanging from a rotated, centimetre-scaled armature moves the skeleton exactly as applying it to the armature would, turns it about the skeleton's origin, and is applied unchanged without a skeleton. An Animator plays the skeleton on its own entity first, then the first below it, but not one below another Animator.
-- `tests/Scene/SceneSerializerTests.cpp`: a `SkeletonPose` saves its skeleton and an Animator its clip, speed and looping, without their runtime state.
+- `tests/Animation/AnimationGraphTests.cpp`: a Play Clip into the output compiles to one node reading a constant; graphs with no output, an unlinked output, or a node without a clip do not compile; nodes that do not lead to the output are left out with a warning. A Play Clip advances, loops and reports root motion and events; a Sample Clip follows a graph input and moves nothing; animation graphs allow only Float graph inputs; a missing clip gives the rest pose and keeps its time; an empty graph gives the rest pose; compiled graphs check their indices.
+- `tests/Asset/AssetFileTests.cpp`: skeletons, clips, animation graphs, mesh skins and model skeletons with their clips round-trip; skins that disagree with their mesh, and clips with tracks out of range, are rejected.
+- `tests/Asset/AssetDatabaseTests.cpp`: a graph file with errors fails to compile, saying why, and compiles into an animation graph asset once fixed.
+- `tests/Scene/SceneTests.cpp`: instantiating a skinned model creates no joint entities, puts the skeleton's pose where it hangs, moves the skinned mesh below it, and puts the Animator on the model's root entity, playing its first clip; the animation system plays, pauses and reverses a clip, and leaves the skeleton at rest without a clip, or without an Animator at all; it reports root motion and events, moves the model's root entity by the root motion when asked, carries on across a loop, and reports neither after scrubbing. Root motion from a skeleton hanging from a rotated, centimetre-scaled armature moves the skeleton exactly as applying it to the armature would, turns it about the skeleton's origin, and is applied unchanged without a skeleton. An Animator plays the skeleton on its own entity first, then the first below it, but not one below another Animator. An Animator with a graph plays the graph rather than its clip, at the Animator's speed, gives tools its instance, gives the graph's inputs the Animator's values or the graph's defaults, drops the instance when the graph is cleared, and leaves the skeleton at rest when the graph's clip is missing.
+- `tests/Scene/SceneSerializerTests.cpp`: a `SkeletonPose` saves its skeleton and an Animator its clip, speed, looping and graph input values (sorted by name), without their runtime state; graph input values that are not an object of numbers are rejected.
 
 ## Not yet
 
-The rest of the brief's build order, starting with blending and the graph compiler, then blend spaces, state machines, IK and retargeting. Closer to what exists:
+The rest of the brief's build order, starting with blending (pose buffers, Blend, Additive and Layered Blend nodes, bone masks) and graph debugging, then blend spaces, state machines, IK and retargeting. Closer to what exists:
+
+- **Nodes that compute numbers.** A value input takes a graph input or a value written on the node; arithmetic between them (scaling a speed, say) needs math nodes in animation graphs.
+- **Graph input hints at run time.** A compiled graph keeps its inputs' names and defaults, but not their limits and units, so the properties panel edits them as plain numbers.
+- **Carrying state over** when a graph is recompiled while it plays (graph input values by name), which the brief plans with state machines.
 
 - **Root motion in the editor.** Characters play in place while a scene is edited (see [Root motion](#root-motion)). A play mode, which runs a copy of the scene, is where they will move.
 - **A character controller** to hand root motion to, once there is physics, rather than writing it straight to the Transform. The animation system should go on producing the motion in the target's space; the physics subsystem, not animation, should decide how a target with a controller takes it.

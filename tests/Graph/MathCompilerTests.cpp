@@ -81,13 +81,13 @@ TEST_CASE("Values change without recompiling", "[Graph]") {
 }
 
 
-TEST_CASE("Parameters are set per instance", "[Graph]") {
+TEST_CASE("Graph inputs are set per instance", "[Graph]") {
    MathGraphFixture math;
    // (2 x scale) + 4, with scale defaulting to 3.
-   math.graph.AddParameter({.name = "scale", .type = "Float", .defaultValue = 3.0f});
-   const pk::NodeId scale = pk::CreateNode(math.graph, math.registry, pk::GraphParameterNodeType);
-   std::any_cast<pk::GraphParameterNode&>(math.graph.FindNode(scale)->properties).Parameter = "scale";
-   pk::CreateLink(math.graph, math.registry, {scale, std::string(pk::GraphParameterNodePin)}, {math.multiply, "b"});
+   math.graph.AddInput({.name = "scale", .type = "Float", .defaultValue = 3.0f});
+   const pk::NodeId scale = pk::CreateNode(math.graph, math.registry, pk::GraphInputNodeType);
+   std::any_cast<pk::GraphInputNode&>(math.graph.FindNode(scale)->properties).Input = "scale";
+   pk::CreateLink(math.graph, math.registry, {scale, std::string(pk::GraphInputNodePin)}, {math.multiply, "b"});
 
    std::vector<pk::Diagnostic> diagnostics;
    const std::optional<MathGraph::CompiledMathGraph> compiled = MathGraph::CompileMathGraph(math.graph, math.registry, diagnostics);
@@ -97,8 +97,8 @@ TEST_CASE("Parameters are set per instance", "[Graph]") {
    MathGraph::MathGraphInstance second(*compiled);
    CHECK(first.Evaluate() == 10.0f);
 
-   CHECK(first.SetParameter("scale", 10.0f));
-   CHECK_FALSE(first.SetParameter("noSuchParameter", 1.0f));
+   CHECK(first.SetInput("scale", 10.0f));
+   CHECK_FALSE(first.SetInput("noSuchInput", 1.0f));
    CHECK(first.Evaluate() == 24.0f);
    // One compiled graph, shared: the other instance keeps its own value.
    CHECK(second.Evaluate() == 10.0f);

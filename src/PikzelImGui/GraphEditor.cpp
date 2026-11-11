@@ -74,7 +74,7 @@ std::array<float, 2> FromCanvas(const ImVec2& position) {
 
 
 bool IsInterfaceNode(const Node& node) {
-   return node.type == GraphInputNodeType || node.type == GraphOutputNodeType;
+   return node.type == InterfaceInputNodeType || node.type == InterfaceOutputNodeType;
 }
 
 
@@ -245,26 +245,26 @@ GraphEditResult MakeStructureEdit(std::string description) {
 }
 
 
-// Renames the parameter that parameter nodes read, in graph and every graph nested in it.
-void RenameParameterReferences(Graph& graph, const std::string_view from, const std::string& to) {
+// Renames the graph input that graph input nodes read, in graph and every graph nested in it.
+void RenameInputReferences(Graph& graph, const std::string_view from, const std::string& to) {
    for (const Node& constNode : graph.GetNodes()) {
       Node& node = *graph.FindNode(constNode.id);
-      if (node.type == GraphParameterNodeType && !node.unknownData) {
-         if (auto* properties = std::any_cast<GraphParameterNode>(&node.properties); properties != nullptr && properties->Parameter == from) {
-            properties->Parameter = to;
+      if (node.type == GraphInputNodeType && !node.unknownData) {
+         if (auto* properties = std::any_cast<GraphInputNode>(&node.properties); properties != nullptr && properties->Input == from) {
+            properties->Input = to;
          }
       }
       for (ChildGraph& child : node.children) {
-         RenameParameterReferences(child.graph, from, to);
+         RenameInputReferences(child.graph, from, to);
       }
    }
 }
 
 
-std::string MakeUniqueParameterName(const Graph& graph) {
+std::string MakeUniqueInputName(const Graph& graph) {
    for (int i = 1;; ++i) {
-      std::string name = i == 1 ? std::string("parameter") : std::format("parameter{}", i);
-      if (graph.FindParameter(name) == nullptr) {
+      std::string name = i == 1 ? std::string("input") : std::format("input{}", i);
+      if (graph.FindInput(name) == nullptr) {
          return name;
       }
    }
@@ -611,10 +611,10 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       ImGui::SameLine();
       ImGui::TextDisabled("[open]");
    }
-   if (node.type == GraphParameterNodeType && description != nullptr) {
-      const std::string& parameter = std::any_cast<const GraphParameterNode&>(node.properties).Parameter;
+   if (node.type == GraphInputNodeType && description != nullptr) {
+      const std::string& input = std::any_cast<const GraphInputNode&>(node.properties).Input;
       const ScopedColor color(ImGuiCol_Text, Theme::Accent);
-      ImGui::TextUnformatted(parameter.empty() ? "(no parameter)" : parameter.c_str());
+      ImGui::TextUnformatted(input.empty() ? "(no graph input)" : input.c_str());
    }
 
    // Which pins are linked: linked inputs show no value, and linked pins are drawn filled.
@@ -664,9 +664,9 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    }
    ImGui::EndGroup();
 
-   // Properties that are not inputs. The parameter node's parameter is chosen in the properties,
-   // from the graph's parameters, and is shown above instead.
-   if (description != nullptr && node.type != GraphParameterNodeType) {
+   // Properties that are not inputs. The graph input node's input is chosen in the properties,
+   // from the graph's inputs, and is shown above instead.
+   if (description != nullptr && node.type != GraphInputNodeType) {
       for (std::size_t i = 0; i < description->fields.size(); ++i) {
          const FieldDescription& field = description->fields[i];
          if (std::ranges::any_of(description->pins, [i](const PinDescription& pin) {
@@ -908,7 +908,7 @@ GraphEditResult GraphEditor::DrawPalette(Graph& root, Graph& graph, const ChildG
 
    std::vector<const NodeDescription*> candidates;
    for (const NodeDescription& description : registry.GetNodes()) {
-      if (description.type == GraphInputNodeType || description.type == GraphOutputNodeType || !description.IsAllowedIn(graph.GetKind())) {
+      if (description.type == InterfaceInputNodeType || description.type == InterfaceOutputNodeType || !description.IsAllowedIn(graph.GetKind())) {
          continue;
       }
       if (!ContainsCaseless(description.label, palette.search) && !ContainsCaseless(description.category, palette.search)) {
@@ -1023,19 +1023,19 @@ void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& reg
 }
 
 
-GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry) {
+GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
    const ChildGraphSlot* slot = nullptr;
    Graph& graph = FindCurrentGraph(root, registry, slot);
    if (m_SelectedNodes.size() == 1) {
       if (Node* node = graph.FindNode(m_SelectedNodes.front())) {
-         return DrawNodeProperties(root, graph, *node, registry);
+         return DrawNodeProperties(root, graph, *node, registry, assets);
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.size() == 1) {
       if (Link* link = graph.FindLink(m_SelectedLinks.front().first, m_SelectedLinks.front().second)) {
          return DrawLinkProperties(graph, *link, registry);
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.empty()) {
-      return DrawParameters(root, registry);
+      return DrawGraphInputs(root, registry);
    } else {
       ImGui::TextDisabled("%zu items selected", m_SelectedNodes.size() + m_SelectedLinks.size());
    }
@@ -1043,7 +1043,7 @@ GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& reg
 }
 
 
-GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry) {
+GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets) {
    GraphEditResult result;
    const NodeDescription* description = FindDescription(registry, node);
    if (description == nullptr) {
@@ -1067,22 +1067,22 @@ GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node&
       for (const FieldDescription& field : description->fields) {
          const ScopedId id(field.name.data());
 
-         // The parameter node's parameter is chosen from those the graph declares.
-         if (node.type == GraphParameterNodeType && field.name == "parameter") {
-            std::string& parameter = field.Get<std::string>(properties);
+         // The graph input node's input is chosen from those the graph declares.
+         if (node.type == GraphInputNodeType && field.name == "input") {
+            std::string& input = field.Get<std::string>(properties);
             std::vector<const char*> names;
             int index = -1;
-            for (const GraphParameter& declared : root.GetParameters()) {
-               if (declared.name == parameter) {
+            for (const GraphInput& declared : root.GetInputs()) {
+               if (declared.name == input) {
                   index = static_cast<int>(names.size());
                }
                names.push_back(declared.name.c_str());
             }
             if (Widgets::Combo(field.label.c_str(), index, names) && index >= 0) {
-               parameter = names[static_cast<std::size_t>(index)];
-               // A parameter node's output type follows its parameter, so this may change which
+               input = names[static_cast<std::size_t>(index)];
+               // A graph input node's output type follows its graph input, so this may change which
                // links are valid: a change of structure.
-               result |= MakeStructureEdit("Choose Parameter");
+               result |= MakeStructureEdit("Choose Graph Input");
             }
             continue;
          }
@@ -1093,7 +1093,7 @@ GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node&
          });
          const bool isLinked = pin != description->pins.end() && !FindLinksTo(graph, {.node = node.id, .pin = std::string(pin->name)}).empty();
          const ScopedDisabled disabled(isLinked);
-         result |= MakeValueEdit(DrawField(field, properties, m_RotationEditor), MakeNodePath(node.id), field);
+         result |= MakeValueEdit(DrawField(field, properties, m_RotationEditor, assets), MakeNodePath(node.id), field);
          if (isLinked) {
             ImGui::SetItemTooltip("Linked: the value comes from the link.");
          }
@@ -1126,73 +1126,75 @@ GraphEditResult GraphEditor::DrawLinkProperties(Graph& graph, Link& link, const 
 }
 
 
-// The parameters of the root graph: shown when nothing is selected, as they belong to the whole
-// graph. Renaming a parameter renames it in the parameter nodes that read it.
-GraphEditResult GraphEditor::DrawParameters(Graph& root, const NodeRegistry& registry) {
+// The graph inputs of the root graph: shown when nothing is selected, as they belong to the whole
+// graph. Renaming a graph input renames it in the graph input nodes that read it.
+GraphEditResult GraphEditor::DrawGraphInputs(Graph& root, const NodeRegistry& registry) {
    GraphEditResult result;
-   ImGui::SeparatorText("Parameters");
+   ImGui::SeparatorText("Graph Inputs");
    std::optional<std::string> removeRequest;
 
-   for (const GraphParameter& constParameter : root.GetParameters()) {
-      GraphParameter& parameter = *root.FindParameter(constParameter.name);
-      const ScopedId id(&constParameter);
-      if (!Widgets::Section(std::format("{}###Section", parameter.name).c_str())) {
+   for (const GraphInput& constInput : root.GetInputs()) {
+      GraphInput& input = *root.FindInput(constInput.name);
+      const ScopedId id(&constInput);
+      if (!Widgets::Section(std::format("{}###Section", input.name).c_str())) {
          continue;
       }
-      if (const PropertyTable table("Parameter"); table) {
-         std::string name = parameter.name;
+      if (const PropertyTable table("Input"); table) {
+         std::string name = input.name;
          const EditResult nameEdit = Widgets::InputText("Name", name);
-         if (nameEdit && !name.empty() && root.FindParameter(name) == nullptr) {
-            RenameParameterReferences(root, parameter.name, name);
-            parameter.name = name;
+         if (nameEdit && !name.empty() && root.FindInput(name) == nullptr) {
+            RenameInputReferences(root, input.name, name);
+            input.name = name;
             result |= {.change = GraphChange::Structure};
          }
          if (nameEdit.isFinished) {
-            result |= {.finishedEdit = "Rename Parameter"};
+            result |= {.finishedEdit = "Rename Graph Input"};
          }
-         Widgets::Text("Type", parameter.type);
+         Widgets::Text("Type", input.type);
 
          GraphEditResult valueEdit;
-         if (const std::optional<FieldDescription> field = MakeParameterField(registry, parameter)) {
-            valueEdit |= MakeValueEdit(DrawField(*field, &parameter.defaultValue, m_RotationEditor), {}, *field);
+         if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
+            valueEdit |= MakeValueEdit(DrawField(*field, &input.defaultValue, m_RotationEditor), {}, *field);
          }
-         // Limits and unit, the hints tools use to edit the parameter's values, for numbers.
-         if (const PinTypeDescription* type = registry.FindPinType(parameter.type); type != nullptr && type->fieldType == FieldType::Float) {
-            EditResult hints = Widgets::Float("Min", parameter.min, {.speed = 0.1f});
-            hints |= Widgets::Float("Max", parameter.max, {.speed = 0.1f});
-            hints |= Widgets::InputText("Unit", parameter.unit);
+         // Limits and unit, the hints tools use to edit the graph input's values, for numbers.
+         if (const PinTypeDescription* type = registry.FindPinType(input.type); type != nullptr && type->fieldType == FieldType::Float) {
+            EditResult hints = Widgets::Float("Min", input.min, {.speed = 0.1f});
+            hints |= Widgets::Float("Max", input.max, {.speed = 0.1f});
+            hints |= Widgets::InputText("Unit", input.unit);
             if (hints) {
                valueEdit |= {.change = GraphChange::Values};
             }
             if (hints.isFinished) {
-               valueEdit |= {.finishedEdit = "Edit Parameter Limits"};
+               valueEdit |= {.finishedEdit = "Edit Graph Input Limits"};
             }
          }
-         // Parameters are not node values, so hosts treat the change as a change to anything.
+         // Graph inputs are not node values, so hosts treat the change as a change to anything.
          valueEdit.node.clear();
          valueEdit.field.clear();
          result |= valueEdit;
       }
       if (ImGui::SmallButton("Remove")) {
-         removeRequest = parameter.name;
+         removeRequest = input.name;
       }
    }
 
    if (removeRequest) {
-      root.RemoveParameter(*removeRequest);
-      result |= MakeStructureEdit("Remove Parameter");
+      root.RemoveInput(*removeRequest);
+      result |= MakeStructureEdit("Remove Graph Input");
    }
 
-   // New parameters of any pin type that has a value to give them.
+   // New graph inputs of any pin type that has a value to give them, and that the graph's kind
+   // can use.
+   const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
    ImGui::Spacing();
-   if (ImGui::BeginCombo("##AddParameter", "Add Parameter")) {
+   if (ImGui::BeginCombo("##AddInput", "Add Graph Input")) {
       for (const PinTypeDescription& type : registry.GetPinTypes()) {
-         if (!type.fieldType || type.fieldType == FieldType::Enum) {
+         if (!type.fieldType || type.fieldType == FieldType::Enum || (kind != nullptr && !kind->IsInputTypeAllowed(type.name))) {
             continue;
          }
          if (ImGui::Selectable(type.label.c_str())) {
-            root.AddParameter(CreateParameter(registry, MakeUniqueParameterName(root), type.name));
-            result |= MakeStructureEdit("Add Parameter");
+            root.AddInput(CreateGraphInput(registry, MakeUniqueInputName(root), type.name));
+            result |= MakeStructureEdit("Add Graph Input");
          }
       }
       ImGui::EndCombo();

@@ -57,9 +57,11 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
    // The clip starts as the model's first for the skeleton. The editor has a section of its
    // own for choosing a clip made for the skeleton the Animator plays.
    registry.Register<Animator>("Animator")
+      .Field<&Animator::Graph>("graph", {.hint = FieldHint::Asset})
       .Field<&Animator::Clip>("clip", {.hint = FieldHint::Asset})
       .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
-      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"});
+      .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"})
+      .Field<&Animator::Inputs>("inputs");
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.

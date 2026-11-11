@@ -12,6 +12,7 @@
 #include <concepts>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -63,6 +64,7 @@ enum class FieldType {
    Enum,          // any enum, with its values named by FieldSettings::enumValues
    Guid,          // Pikzel::Guid, saved as 32 hexadecimal digits; null means none
    Id,            // Pikzel::Id, saved as 16 hexadecimal digits; zero means none
+   FloatMap,      // std::map<std::string, float>, numbers by name, such as values for a graph's inputs
 };
 
 // The FieldType's name as written in its declaration, such as "Float3". Node graphs use these
@@ -229,6 +231,8 @@ consteval FieldType DeduceFieldType() {
       return FieldType::Guid;
    } else if constexpr (std::same_as<T, Id>) {
       return FieldType::Id;
+   } else if constexpr (std::same_as<T, std::map<std::string, float>>) {
+      return FieldType::FloatMap;
    } else {
       static_assert(sizeof(T) == 0, "This member's type has no FieldType. Add one if a component needs it.");
    }
@@ -262,6 +266,8 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, Guid>;
       case FieldType::Id:
          return std::same_as<T, Id>;
+      case FieldType::FloatMap:
+         return std::same_as<T, std::map<std::string, float>>;
    }
    return false;
 }
