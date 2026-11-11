@@ -103,7 +103,8 @@ struct MaterialConstants {
    // which then never discard.
    float alphaCutoff;
    // Scales the normal map's tilt away from the surface normal. 0 for materials without a
-   // normal map, which flattens the white placeholder texture to the surface normal.
+   // normal map, which makes the flat placeholder texture decode to exactly the surface
+   // normal (8-bit 0.5 is not quite 0.5).
    float normalScale;
 };
 
@@ -125,7 +126,8 @@ SamplerComparisonState g_ShadowSampler : register(s1, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
 // Materials without one of these textures get a white texture in its place, so every
-// factor is used as it is, without needing a separate code path.
+// factor is used as it is, without needing a separate code path. The normal map is the
+// exception: its placeholder is a flat normal, (0.5, 0.5, 1).
 Texture2D g_BaseColor : register(t0, space2);         // sRGB
 Texture2D g_MetallicRoughness : register(t1, space2); // linear: roughness in G, metalness in B
 Texture2D g_Occlusion : register(t2, space2);         // linear: occlusion in R
