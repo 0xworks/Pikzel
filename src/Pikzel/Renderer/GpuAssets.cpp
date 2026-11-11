@@ -151,7 +151,7 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
       .roughnessFactor = material.roughnessFactor,
       .occlusionStrength = material.occlusionTexture ? material.occlusionStrength : 0.0f,
       .alphaCutoff = material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.0f,
-      // Without a normal map, a scale of 0 makes the white placeholder decode to the
+      // Without a normal map, a scale of 0 makes the flat placeholder decode to exactly the
       // unperturbed surface normal (see Model.slang).
       .normalScale = material.normalTexture ? material.normalScale : 0.0f,
    };

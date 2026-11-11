@@ -84,7 +84,7 @@ struct GpuMesh {
 
 // The textures a material's descriptor set binds, one per slot of MaterialBinding. Slots
 // a material has no texture for are given a white texture, which leaves the matching
-// factor unchanged.
+// factor unchanged, except the normal slot, which is given a flat normal.
 struct MaterialTextures {
    const Texture& baseColor;
    const Texture& metallicRoughness;

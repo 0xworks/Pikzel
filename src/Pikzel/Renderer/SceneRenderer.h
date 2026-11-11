@@ -252,8 +252,11 @@ private:
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
 
-   // Bound in place of textures a material does not have.
+   // Bound in place of textures a material does not have: white for every slot but the
+   // normal map, which gets a flat normal (0.5, 0.5, 1). White would decode to the
+   // tangent-space vector (1, 1, 1), whose x and y leave nothing for z to be rebuilt from.
    Texture m_WhiteTexture;
+   Texture m_FlatNormalTexture;
    Sampler m_MaterialSampler;
    Sampler m_EnvironmentSampler;
    Sampler m_ShadowSampler;

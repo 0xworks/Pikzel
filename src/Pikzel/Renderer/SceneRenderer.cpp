@@ -771,6 +771,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 : m_Device(device)
 , m_Assets(assets)
 , m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}})
+, m_FlatNormalTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Unorm}, std::array{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}})
 , m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16})
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
@@ -831,7 +832,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    m_SkinnedDraws.resize(settings.framesInFlight);
    m_LineVertexBuffers.resize(settings.framesInFlight);
 
-   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
+   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture}, m_MaterialSampler));
 
    // Every layer of every shadow map is cleared before anything else happens. The main pass
    // has them all bound, including layers no light uses this frame, and D3D12 does not
@@ -967,21 +968,21 @@ bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration
       if (!areTexturesReady) {
          return false;
       }
-      // A texture that failed to load is replaced by white, as a missing one is.
-      const auto textureOrWhite = [&](const std::optional<AssetId>& texture) -> const Texture& {
+      // A texture that failed to load is replaced by a placeholder, as a missing one is.
+      const auto textureOr = [&](const std::optional<AssetId>& texture, const Texture& placeholder) -> const Texture& {
          if (texture) {
             if (const TextureSlot& textureSlot = m_Textures.at(*texture); textureSlot.resource) {
                return *textureSlot.resource;
             }
          }
-         return m_WhiteTexture;
+         return placeholder;
       };
       const MaterialTextures textures = {
-         .baseColor = textureOrWhite(material.baseColorTexture),
-         .metallicRoughness = textureOrWhite(material.metallicRoughnessTexture),
-         .occlusion = textureOrWhite(material.occlusionTexture),
-         .emissive = textureOrWhite(material.emissiveTexture),
-         .normal = textureOrWhite(material.normalTexture),
+         .baseColor = textureOr(material.baseColorTexture, m_WhiteTexture),
+         .metallicRoughness = textureOr(material.metallicRoughnessTexture, m_WhiteTexture),
+         .occlusion = textureOr(material.occlusionTexture, m_WhiteTexture),
+         .emissive = textureOr(material.emissiveTexture, m_WhiteTexture),
+         .normal = textureOr(material.normalTexture, m_FlatNormalTexture),
       };
       slot.resource.emplace(CreateMaterial(m_Device, m_Pipelines.front(), s_MaterialSetIndex, material, textures, m_MaterialSampler));
       slot.asset = {};
