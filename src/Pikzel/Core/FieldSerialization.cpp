@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <format>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -193,6 +194,15 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
             return std::format("{}", id);
          }
          return "";
+      case FieldType::FloatMap: {
+         // As a JSON object, name to number. std::map keeps the names sorted, so the same
+         // values are always written in the same order, and files diff cleanly.
+         Json json = Json::object();
+         for (const auto& [name, number] : field.Get<std::map<std::string, float>>(object)) {
+            json[name] = number;
+         }
+         return json;
+      }
    }
    return nullptr;
 }
@@ -264,6 +274,17 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
             throw std::runtime_error(std::format("'{}' must be an id of hexadecimal digits, or empty for none, not \"{}\"", what, text));
          }
          field.Get<Id>(object) = id;
+         return;
+      }
+      case FieldType::FloatMap: {
+         if (!value.is_object()) {
+            throw std::runtime_error(std::format("'{}' must be an object of names and numbers", what));
+         }
+         std::map<std::string, float> numbers;
+         for (const auto& [name, number] : value.items()) {
+            numbers[name] = ReadFloat(number, std::format("{}.{}", what, name));
+         }
+         field.Get<std::map<std::string, float>>(object) = std::move(numbers);
          return;
       }
    }

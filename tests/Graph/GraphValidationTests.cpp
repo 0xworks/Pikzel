@@ -116,10 +116,10 @@ TEST_CASE("Validation reports problems with links", "[Graph]") {
    }
 
    SECTION("Links between pins of different types") {
-      math.graph.AddParameter(pk::CreateParameter(math.registry, "isOn", "Bool"));
-      const pk::NodeId parameter = pk::CreateNode(math.graph, math.registry, pk::GraphParameterNodeType);
-      std::any_cast<pk::GraphParameterNode&>(math.graph.FindNode(parameter)->properties).Parameter = "isOn";
-      pk::CreateLink(math.graph, math.registry, {parameter, std::string(pk::GraphParameterNodePin)}, {math.add, "b"});
+      math.graph.AddInput(pk::CreateGraphInput(math.registry, "isOn", "Bool"));
+      const pk::NodeId input = pk::CreateNode(math.graph, math.registry, pk::GraphInputNodeType);
+      std::any_cast<pk::GraphInputNode&>(math.graph.FindNode(input)->properties).Input = "isOn";
+      pk::CreateLink(math.graph, math.registry, {input, std::string(pk::GraphInputNodePin)}, {math.add, "b"});
       const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {math.add}, "b");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("A 'Bool' output cannot be linked to the 'Float' input 'b'"));
@@ -179,26 +179,26 @@ TEST_CASE("State machines may have cycles", "[Graph]") {
 }
 
 
-TEST_CASE("Validation reports parameter problems", "[Graph]") {
+TEST_CASE("Validation reports graph input problems", "[Graph]") {
    MathGraphFixture math;
-   const pk::NodeId parameter = pk::CreateNode(math.graph, math.registry, pk::GraphParameterNodeType);
+   const pk::NodeId input = pk::CreateNode(math.graph, math.registry, pk::GraphInputNodeType);
 
-   SECTION("A parameter node with no parameter chosen") {
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {parameter});
+   SECTION("A graph input node with no graph input chosen") {
+      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {input});
       REQUIRE(found.size() == 1);
-      CHECK_THAT(found[0], ContainsSubstring("No parameter is chosen"));
+      CHECK_THAT(found[0], ContainsSubstring("No graph input is chosen"));
    }
 
-   SECTION("A parameter node naming a parameter that is not declared") {
-      std::any_cast<pk::GraphParameterNode&>(math.graph.FindNode(parameter)->properties).Parameter = "speed";
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {parameter});
+   SECTION("A graph input node naming a graph input that is not declared") {
+      std::any_cast<pk::GraphInputNode&>(math.graph.FindNode(input)->properties).Input = "speed";
+      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {input});
       REQUIRE(found.size() == 1);
-      CHECK_THAT(found[0], ContainsSubstring("The parameter 'speed' is not declared"));
+      CHECK_THAT(found[0], ContainsSubstring("The graph input 'speed' is not declared"));
    }
 
-   SECTION("A parameter of a type that is not registered") {
-      math.graph.RemoveNode(parameter);
-      math.graph.AddParameter({.name = "pose", .type = "anim.Pose"});
+   SECTION("A graph input of a type that is not registered") {
+      math.graph.RemoveNode(input);
+      math.graph.AddInput({.name = "pose", .type = "anim.Pose"});
       const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("'anim.Pose', which is not registered"));
@@ -221,25 +221,25 @@ TEST_CASE("Validation reports child graphs that do not match their slots", "[Gra
       body.RemoveNode(graphOutput);
       const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop});
       REQUIRE(found.size() == 1);
-      CHECK_THAT(found[0], ContainsSubstring("has no 'graph.output' node"));
+      CHECK_THAT(found[0], ContainsSubstring("has no 'graph.interfaceOutput' node"));
    }
 
    SECTION("A second input node") {
-      const pk::NodeId second = pk::CreateNode(body, registry, pk::GraphInputNodeType);
+      const pk::NodeId second = pk::CreateNode(body, registry, pk::InterfaceInputNodeType);
       const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop, second});
       REQUIRE(found.size() == 1);
-      CHECK_THAT(found[0], ContainsSubstring("at most one 'graph.input' node"));
+      CHECK_THAT(found[0], ContainsSubstring("at most one 'graph.interfaceInput' node"));
    }
 
    SECTION("Interface pins that the slot does not have") {
       body.AddLink({.from = {graphInput, "seed"}, .to = {graphOutput, "next"}});
       const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop, graphInput}, "seed");
       REQUIRE(found.size() == 1);
-      CHECK_THAT(found[0], ContainsSubstring("'seed', which 'graph.input' nodes do not have"));
+      CHECK_THAT(found[0], ContainsSubstring("'seed', which 'graph.interfaceInput' nodes do not have"));
    }
 
    SECTION("Interface nodes in the root graph") {
-      const pk::NodeId stray = pk::CreateNode(graph, registry, pk::GraphOutputNodeType);
+      const pk::NodeId stray = pk::CreateNode(graph, registry, pk::InterfaceOutputNodeType);
       const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {stray});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("belong only in graphs owned by another node"));
@@ -248,7 +248,7 @@ TEST_CASE("Validation reports child graphs that do not match their slots", "[Gra
    SECTION("An interface node the slot has no use for") {
       const pk::NodeId machine = pk::CreateNode(graph, registry, "test.machine");
       pk::Graph& states = *graph.FindNode(machine)->FindChild("states");
-      const pk::NodeId stray = pk::CreateNode(states, registry, pk::GraphInputNodeType);
+      const pk::NodeId stray = pk::CreateNode(states, registry, pk::InterfaceInputNodeType);
       const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {machine, stray});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("passes no values into its graph"));

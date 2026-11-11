@@ -46,7 +46,7 @@ bool HasDiagnostic(const std::vector<pk::Diagnostic>& diagnostics, const std::st
 }
 
 
-// A graph using everything a graph file holds: parameters with hints, a parameter node, node
+// A graph using everything a graph file holds: graph inputs with hints, a graph input node, node
 // properties, two levels of child graphs with interfaces, a cycle of links carrying properties,
 // a loop body with inputs, and layout.
 struct NestedGraphFixture {
@@ -54,21 +54,21 @@ struct NestedGraphFixture {
    pk::Graph graph{std::string(GraphTest::OuterKind)};
    pk::NodeId machine = pk::CreateNode(graph, registry, "test.machine");
    pk::NodeId loop = pk::CreateNode(graph, registry, "test.loop");
-   pk::NodeId speed = pk::CreateNode(graph, registry, pk::GraphParameterNodeType);
+   pk::NodeId speed = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
    pk::NodeId idle = pk::NodeId::Invalid;
    pk::NodeId walk = pk::NodeId::Invalid;
 
    NestedGraphFixture() {
-      pk::GraphParameter parameter = pk::CreateParameter(registry, "speed", "Float");
-      parameter.defaultValue = 1.5f;
-      parameter.min = 0.0f;
-      parameter.max = 10.0f;
-      parameter.unit = "m/s";
-      graph.AddParameter(std::move(parameter));
-      graph.AddParameter(pk::CreateParameter(registry, "isRunning", "Bool"));
+      pk::GraphInput input = pk::CreateGraphInput(registry, "speed", "Float");
+      input.defaultValue = 1.5f;
+      input.min = 0.0f;
+      input.max = 10.0f;
+      input.unit = "m/s";
+      graph.AddInput(std::move(input));
+      graph.AddInput(pk::CreateGraphInput(registry, "isRunning", "Bool"));
 
-      std::any_cast<pk::GraphParameterNode&>(graph.FindNode(speed)->properties).Parameter = "speed";
-      pk::CreateLink(graph, registry, {speed, std::string(pk::GraphParameterNodePin)}, {loop, "initial"});
+      std::any_cast<pk::GraphInputNode&>(graph.FindNode(speed)->properties).Input = "speed";
+      pk::CreateLink(graph, registry, {speed, std::string(pk::GraphInputNodePin)}, {loop, "initial"});
       std::any_cast<GraphTest::LoopNode&>(graph.FindNode(loop)->properties).Iterations = 7;
 
       pk::Graph& states = *graph.FindNode(machine)->FindChild("states");
@@ -82,15 +82,15 @@ struct NestedGraphFixture {
       pk::Graph& blend = *states.FindNode(walk)->FindChild("blend");
       const pk::NodeId value = pk::CreateNode(blend, registry, "test.value");
       std::any_cast<GraphTest::ValueNode&>(blend.FindNode(value)->properties).Value = 0.75f;
-      pk::CreateLink(blend, registry, {value, "result"}, {FindNodeOfType(blend, pk::GraphOutputNodeType), "result"});
+      pk::CreateLink(blend, registry, {value, "result"}, {FindNodeOfType(blend, pk::InterfaceOutputNodeType), "result"});
       blend.GetLayout().positions[value] = {-40.0f, 12.5f};
 
       pk::Graph& idleBlend = *states.FindNode(idle)->FindChild("blend");
       const pk::NodeId idleValue = pk::CreateNode(idleBlend, registry, "test.value");
-      pk::CreateLink(idleBlend, registry, {idleValue, "result"}, {FindNodeOfType(idleBlend, pk::GraphOutputNodeType), "result"});
+      pk::CreateLink(idleBlend, registry, {idleValue, "result"}, {FindNodeOfType(idleBlend, pk::InterfaceOutputNodeType), "result"});
 
       pk::Graph& body = *graph.FindNode(loop)->FindChild("body");
-      pk::CreateLink(body, registry, {FindNodeOfType(body, pk::GraphInputNodeType), "carried"}, {FindNodeOfType(body, pk::GraphOutputNodeType), "next"});
+      pk::CreateLink(body, registry, {FindNodeOfType(body, pk::InterfaceInputNodeType), "carried"}, {FindNodeOfType(body, pk::InterfaceOutputNodeType), "next"});
 
       graph.GetLayout().positions[loop] = {320.0f, 40.0f};
       graph.GetLayout().positions[machine] = {120.0f, 40.0f};
@@ -112,14 +112,14 @@ TEST_CASE("A graph survives a round trip unchanged", "[Graph]") {
       FAIL_CHECK(pk::FormatDiagnostic(diagnostic));
    }
 
-   SECTION("Parameters keep their defaults and hints") {
-      REQUIRE(loaded.GetParameters().size() == 2);
-      const pk::GraphParameter& speed = loaded.GetParameters()[0];
+   SECTION("Graph inputs keep their defaults and hints") {
+      REQUIRE(loaded.GetInputs().size() == 2);
+      const pk::GraphInput& speed = loaded.GetInputs()[0];
       CHECK(speed.name == "speed");
       CHECK(std::any_cast<float>(speed.defaultValue) == 1.5f);
       CHECK(speed.max == 10.0f);
       CHECK(speed.unit == "m/s");
-      CHECK(std::any_cast<bool>(loaded.GetParameters()[1].defaultValue) == false);
+      CHECK(std::any_cast<bool>(loaded.GetInputs()[1].defaultValue) == false);
    }
 
    SECTION("Child graphs keep their properties, link properties and layout") {
@@ -181,7 +181,7 @@ TEST_CASE("Nodes of unregistered types load with a diagnostic and save back with
    CHECK(diagnostics[0].path == std::vector{fixture.machine});
    CHECK_THAT(diagnostics[0].message, ContainsSubstring("'test.machine' is not registered"));
    CHECK(loaded.FindNode(fixture.machine)->unknownData.has_value());
-   // The parameter node is built in, so it is read, and its link to the unknown loop kept.
+   // The graph input node is built in, so it is read, and its link to the unknown loop kept.
    CHECK_FALSE(loaded.FindNode(fixture.speed)->unknownData.has_value());
    CHECK(loaded.GetLinks().size() == 1);
 
@@ -192,11 +192,39 @@ TEST_CASE("Nodes of unregistered types load with a diagnostic and save back with
 }
 
 
+TEST_CASE("Version 1 files, from before parameters were called graph inputs, are migrated", "[Graph]") {
+   const NestedGraphFixture fixture;
+   const std::string current = pk::SerializeGraph(fixture.graph, fixture.registry);
+
+   // The fixture's graph as version 1 wrote it: its graph inputs as "parameters", read by
+   // "graph.parameter" nodes, and the child graphs' interface nodes as "graph.input" and
+   // "graph.output".
+   std::string old = current;
+   const auto replaceAll = [&old](const std::string_view from, const std::string_view to) {
+      for (std::size_t at = old.find(from); at != std::string::npos; at = old.find(from, at + to.size())) {
+         old.replace(at, from.size(), to);
+      }
+   };
+   replaceAll(R"("version": 2)", R"("version": 1)");
+   replaceAll(R"("graph.input")", R"("graph.parameter")");
+   replaceAll(R"("graph.interfaceInput")", R"("graph.input")");
+   replaceAll(R"("graph.interfaceOutput")", R"("graph.output")");
+   replaceAll(R"("input": "speed")", R"("parameter": "speed")");
+   replaceAll(R"("inputs": [)", R"("parameters": [)");
+   REQUIRE(old != current);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const pk::Graph loaded = pk::DeserializeGraph(old, fixture.registry, diagnostics);
+   CHECK(diagnostics.empty());
+   CHECK(pk::SerializeGraph(loaded, fixture.registry) == current);
+}
+
+
 TEST_CASE("Nodes saved by a newer version of their type are kept as saved", "[Graph]") {
    const pk::NodeRegistry registry = CreateRegistry();
    const std::string text = R"({
    "format": "Pikzel Graph",
-   "version": 1,
+   "version": 2,
    "kind": "test.outer",
    "nodes": [
       {
@@ -299,7 +327,7 @@ TEST_CASE("Malformed graph files are rejected or loaded with warnings", "[Graph]
 
    CHECK_THROWS_WITH(pk::DeserializeGraph("{", registry, diagnostics), ContainsSubstring("not valid JSON"));
    CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Scene", "version": 1})", registry, diagnostics), ContainsSubstring("not a graph file"));
-   CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Graph", "version": 99, "kind": "test.outer"})", registry, diagnostics), ContainsSubstring("up to version 1"));
+   CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Graph", "version": 99, "kind": "test.outer"})", registry, diagnostics), ContainsSubstring("up to version 2"));
    CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value"}, {"id": 1, "type": "test.value"}])"), ContainsSubstring("node 1: the id 1 is used by more than one node"));
    CHECK_THROWS_WITH(load(R"("nodes": [{"type": "test.value"}])"), ContainsSubstring("node 0: a node needs an 'id'"));
    CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value", "properties": {"value": "fast"}}])"), ContainsSubstring("node 1:"));

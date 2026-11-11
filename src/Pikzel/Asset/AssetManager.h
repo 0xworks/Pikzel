@@ -145,13 +145,18 @@ public:
    // Blocks until the asset has loaded, and returns it. Throws std::runtime_error if it
    // failed to load. For assets needed right away, such as a model being placed in a scene
    // (small: a node hierarchy with references to its meshes).
-   const T& Wait() const {
+   //
+   // The asset lives only while a handle to it does (the manager's cache does not keep it
+   // alive), so Wait is not offered on a temporary handle: the reference it returned would
+   // dangle as soon as the handle was destroyed. Keep the handle while the asset is used.
+   const T& Wait() const& {
       m_Slot->status.wait(AssetStatus::Loading, std::memory_order_acquire);
       if (GetStatus() == AssetStatus::Failed) {
          throw std::runtime_error(m_Slot->error);
       }
       return *m_Slot->asset;
    }
+   const T& Wait() const&& = delete;
 
 private:
    friend class AssetManager;

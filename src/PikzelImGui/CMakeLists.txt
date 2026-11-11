@@ -16,6 +16,8 @@ add_library(Pikzel::PikzelImGui ALIAS PikzelImGui)
 target_sources(
    PikzelImGui
    PRIVATE
+      AssetDragDrop.h
+      AssetDragDrop.cpp
       FieldWidgets.h
       FieldWidgets.cpp
       GraphEditor.h

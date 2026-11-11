@@ -59,11 +59,15 @@ TEST_CASE("Requests for the same asset share one copy, which goes with the last 
 
    // While any handle remains, the same copy is returned; a rewritten file is not reread.
    pk::WriteAssetFile(directory.GetPath(), id, MakeMaterial("Copper"));
-   CHECK(manager.Load<pk::MaterialAsset>(id).Wait().name == "Steel");
+   {
+      const auto again = manager.Load<pk::MaterialAsset>(id);
+      CHECK(again.Wait().name == "Steel");
+   }
 
    // Once every handle has gone, the asset is freed, and loading it again reads the file.
    handles.clear();
-   CHECK(manager.Load<pk::MaterialAsset>(id).Wait().name == "Copper");
+   const auto reloaded = manager.Load<pk::MaterialAsset>(id);
+   CHECK(reloaded.Wait().name == "Copper");
 }
 
 
@@ -78,7 +82,8 @@ TEST_CASE("Invalidating an asset makes the next load read it again", "[asset][ma
 
    pk::WriteAssetFile(directory.GetPath(), id, MakeMaterial("Copper"));
    manager.Invalidate(id);
-   CHECK(manager.Load<pk::MaterialAsset>(id).Wait().name == "Copper");
+   const auto reloaded = manager.Load<pk::MaterialAsset>(id);
+   CHECK(reloaded.Wait().name == "Copper");
    CHECK(old.Get()->name == "Steel");
 }
 
@@ -121,5 +126,6 @@ TEST_CASE("Added assets need no files and stay until invalidated", "[asset][mana
    CHECK(handle.Get()->name == "Imported");
 
    // No directory, so anything not added fails.
-   CHECK_THROWS_AS(manager.Load<pk::MaterialAsset>(pk::GenerateGuid()).Wait(), std::runtime_error);
+   const auto missing = manager.Load<pk::MaterialAsset>(pk::GenerateGuid());
+   CHECK_THROWS_AS(missing.Wait(), std::runtime_error);
 }

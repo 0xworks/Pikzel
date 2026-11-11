@@ -7,6 +7,7 @@
 
 namespace Pikzel {
 
+class AnimationSystem;
 class AssetDatabase;
 class Scene;
 struct ComponentDescription;
@@ -30,9 +31,14 @@ struct Transform;
 //
 // Edits are written straight into the scene by the widgets, and recorded for undo as they
 // finish (see EntityEditRecorder in UndoHistory.h).
+//
+// The Animator's section also lists the inputs of the graph it plays, read from the graph's
+// instance, which the animation system owns, with the values the Animator gives them, which
+// are saved and undone like the rest of the Animator.
 class PropertiesPanel final : public Panel {
 public:
-   PropertiesPanel();
+   // animation is the system playing the scene's Animators, for the inputs of their graphs.
+   explicit PropertiesPanel(AnimationSystem& animation);
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -45,9 +51,11 @@ private:
    EditResult DrawLight(Light& light);
    EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
+   EditResult DrawGraphInputs(Animator& animator, const EditorContext& context);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 
+   AnimationSystem& m_Animation;
    // Edits Transform's rotation, and Quaternion fields, as Euler angles.
    RotationEditor m_RotationEditor;
 

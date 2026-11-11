@@ -225,8 +225,8 @@ Unlike the math graph, an animation graph cannot be evaluated as a flat topologi
 
 The compiled form is therefore a **tree of nodes in flat arrays**, evaluated by recursion from the output:
 
-- Each runtime node is a small struct of indices: its inputs' node indices, its parameter slots, and its state offset in the instance. Node types are an enum and evaluation is a `switch`, or a per-type function pointer as in the math compiler, not virtual calls on heap objects.
-- **Parameters and value inputs** (floats, bools) are resolved to slots in the instance, as in the math compiler, so evaluation does no lookups.
+- Each runtime node is a small struct of indices: its inputs' node indices, its value slots, and its state offset in the instance. Node types are an enum and evaluation is a `switch`, or a per-type function pointer as in the math compiler, not virtual calls on heap objects.
+- **Graph inputs and value inputs** (floats, bools) are resolved to slots in the instance, as in the math compiler, so evaluation does no lookups.
 - **Clips and joints** are resolved when the instance is created, not when compiling, so the compiled graph is independent of any skeleton. Clip asset handles are held by the instance, so evaluation never touches the asset manager, and joint names become indices against the character's skeleton, through the joint map from the graph's reference skeleton when the two differ. If a joint the graph names has no match in that skeleton, the instance is not created and the problem is reported as a diagnostic, as Hazel did: a graph silently missing an IK target or mask joint would not behave as authored, and the failure would be hard to trace.
 - **Pose buffers** are assigned by the compiler: it computes the maximum number of poses alive at once along any evaluation path and gives each pose output a buffer index, reusing buffers whose values are no longer needed. The instance allocates that many poses once.
 - **Per-node state** (clip times, the current state of a state machine, transition progress, smoothed blend-space positions) lives in the instance, at offsets the compiler assigns. The compiled graph is never written to during evaluation, so it can be shared across characters and threads.
@@ -244,7 +244,7 @@ A recorded list of pose operations from the update pass (sample this clip into b
 
 ### Hot reload
 
-When a graph asset is recompiled in the editor, instances are rebuilt from the new compiled graph and carry over what they can: parameter values by name, and the current state of state machines by state node id. Hazel did this (`Init(oldGraph)`), and it is what makes graph editing pleasant while a scene is playing.
+When a graph asset is recompiled in the editor, instances are rebuilt from the new compiled graph and carry over what they can: graph input values by name, and the current state of state machines by state node id. Hazel did this (`Init(oldGraph)`), and it is what makes graph editing pleasant while a scene is playing.
 
 ## Events
 
@@ -315,7 +315,7 @@ struct Animator {
 
 The `Skeleton` is set when a model is instantiated, from its skinned meshes' skeleton, rather than chosen by the user; it is stored so a character keeps working if its meshes are swapped for others on the same skeleton.
 
-The **animation system** (in `Scene`) updates every `Animator`: it writes parameters from gameplay, updates the graph instance, applies root motion to the entity's `Transform`, computes model-space joint transforms, and dispatches events. Characters are independent, so this loop is the first candidate for the job system.
+The **animation system** (in `Scene`) updates every `Animator`: it writes graph inputs from gameplay, updates the graph instance, applies root motion to the entity's `Transform`, computes model-space joint transforms, and dispatches events. Characters are independent, so this loop is the first candidate for the job system.
 
 ### Joints as entities, or not
 
@@ -336,7 +336,7 @@ The GPU layout of joint matrices (3×4, row-major, 48 bytes each) is defined exp
 - **Animation preview**: a viewport showing a skeleton or skinned mesh playing a clip or graph, independent of any scene.
 - **Timeline**: scrub, step frames, play backwards. Scrubbing sets time directly and so produces no root motion or events (see *Root motion during playback*).
 - **Skeleton debug draw**: joints drawn as bones scaled by their lengths, the selected joint highlighted, optional joint axes.
-- **Graph debugging**: in the graph editor, while a scene is running, highlight the active state and transition, show blend weights on links and the current value of parameters. The compiled graph records which authored node each runtime node came from, as the math compiler records constants' origins, so this is a lookup.
+- **Graph debugging**: in the graph editor, while a scene is running, highlight the active state and transition, show blend weights on links and the current value of graph inputs. The compiled graph records which authored node each runtime node came from, as the math compiler records constants' origins, so this is a lookup.
 - **Clip import settings**: root motion joint and masks, additive reference, events, with a preview of the extracted root motion path.
 - **Bone mask and retarget profile editors**: a joint tree with weights; a two-column joint mapping with suggestions.
 
@@ -361,7 +361,7 @@ Each step ends with something visible in the `ModelViewer` example or the editor
 1. **Skeleton and skin import; GPU skinning of the rest pose.** Joint indices and weights in the vertex format, compute skinning, skeleton debug draw.
 2. **Clips and playback.** Clip import with resampling, `SampleClip`, an `Animator` that plays one clip with loop and speed. Timeline in the editor.
 3. **Root motion and events.** Import extraction settings, root motion during playback, clip events.
-4. **Blending and the graph compiler.** Pose buffers, Clip Player, Blend, Additive, Layered Blend with bone masks, the compiled graph and instance, graph debugging.
+4. **Blending and the graph compiler.** Pose buffers, Clip Player, Blend, Additive, Layered Blend with bone masks, the compiled graph and instance, graph debugging. *The compiled graph and instance, with Play Clip and Sample Clip nodes, graphs as assets and the Animator playing them, are done (see [Animation.md](Animation.md#animation-graphs)); blending and debugging are next.*
 5. **Blend spaces and synchronisation.**
 6. **State machines.** States, Clip States, transitions with condition graphs, automatic transitions, hot reload of running instances.
 7. **IK.** Two-bone, Aim and Look At nodes backed by `Pikzel/IK`.
@@ -373,5 +373,5 @@ Later, when requirements exist: sync markers, transition interruption, a recorde
 ## Open questions
 
 - **Clip storage when uncompressed.** Per-frame transforms for every joint are simple but large; whether to quantise before ACL arrives depends on how many clips the samples use.
-- **Triggers.** Gameplay often wants a one-frame signal ("jump"). The simplest form is a Bool parameter the instance clears after the update that reads it; event pins in the graph are more expressive but add a second kind of link to the framework. Start with trigger parameters.
+- **Triggers.** Gameplay often wants a one-frame signal ("jump"). The simplest form is a Bool graph input the instance clears after the update that reads it; event pins in the graph are more expressive but add a second kind of link to the framework. Start with trigger inputs.
 - **Where retargeting happens by default.** Offline baking is free at runtime but multiplies clip assets; runtime retargeting is flexible. Probably runtime in the editor and offline in shipped builds, decided when packaging exists.

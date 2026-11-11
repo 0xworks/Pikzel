@@ -32,8 +32,8 @@ struct NewGraphKind {
 //
 // Each document has its own undo history, separate from the scene's: Ctrl+Z while the panel has
 // the focus undoes the last change to the graph shown, rather than to the scene. Graph files are
-// not compiled assets yet (that comes with the first domain that runs graphs), so a saved graph
-// changes nothing in the scene.
+// asset sources: saving one reports it to onSaved, and the editor compiles it, so that
+// characters playing it pick up the change.
 class GraphPanel final : public Panel {
 public:
    GraphPanel(const NodeRegistry& registry, std::span<const NewGraphKind> newKinds, const AssetDatabase& database, const FileDialogs& fileDialogs, std::function<void()> onSaved);

@@ -13,7 +13,8 @@ namespace Pikzel {
 
 namespace {
 
-// Every FieldType, for registering a pin type for each.
+// Every FieldType that holds a single value, for registering a pin type for each. FloatMap,
+// a collection of named numbers, is not something a link carries.
 constexpr std::array s_FieldTypes = {
    FieldType::Bool,
    FieldType::Float,
@@ -72,6 +73,8 @@ std::any MakeDefaultValue(const FieldType type) {
          return Guid{};
       case FieldType::Id:
          return Id{};
+      case FieldType::FloatMap:
+         return std::map<std::string, float>();
    }
    return {};
 }
@@ -110,6 +113,8 @@ FieldAccess GetAnyAccess(const FieldType type) {
          return &AccessAny<Guid>;
       case FieldType::Id:
          return &AccessAny<Id>;
+      case FieldType::FloatMap:
+         return &AccessAny<std::map<std::string, float>>;
       case FieldType::Enum:
          return nullptr;
    }
@@ -169,6 +174,11 @@ const FieldDescription* GraphKindDescription::FindLinkField(const std::string_vi
 }
 
 
+bool GraphKindDescription::IsInputTypeAllowed(const std::string_view pinType) const {
+   return inputTypes.empty() || std::ranges::contains(inputTypes, pinType);
+}
+
+
 NodeRegistry::NodeRegistry() {
    for (const FieldType type : s_FieldTypes) {
       const std::string_view name = GetFieldTypeName(type);
@@ -178,14 +188,14 @@ NodeRegistry::NodeRegistry() {
    // The interface nodes have no properties of their own, and their pins come from the slot
    // that owns their graph (see GetNodePins).
    struct InterfaceNode {};
-   RegisterNode<InterfaceNode>(GraphInputNodeType, {.label = "Graph Input", .description = "The values passed into this graph by the node that owns it."});
-   RegisterNode<InterfaceNode>(GraphOutputNodeType, {.label = "Graph Output", .description = "The values this graph passes back to the node that owns it."});
+   RegisterNode<InterfaceNode>(InterfaceInputNodeType, {.label = "Interface Input", .description = "The values passed into this graph by the node that owns it."});
+   RegisterNode<InterfaceNode>(InterfaceOutputNodeType, {.label = "Interface Output", .description = "The values this graph passes back to the node that owns it."});
 
-   // The parameter node's output has no type of its own (an empty type): it has the type of the
-   // parameter it reads, found through the root graph.
-   RegisterNode<GraphParameterNode>(GraphParameterNodeType, {.label = "Parameter", .description = "Reads a parameter of the graph."})
-      .Field<&GraphParameterNode::Parameter>("parameter")
-      .Output(GraphParameterNodePin, {});
+   // The graph input node's output has no type of its own (an empty type): it has the type of the
+   // graph input it reads, found through the root graph.
+   RegisterNode<GraphInputNode>(GraphInputNodeType, {.label = "Graph Input", .description = "Reads one of the graph's inputs, which are set from outside it."})
+      .Field<&GraphInputNode::Input>("input")
+      .Output(GraphInputNodePin, {});
 }
 
 
@@ -235,7 +245,7 @@ const std::deque<NodeDescription>& NodeRegistry::GetNodes() const {
 
 GraphKindDescription& NodeRegistry::AddGraphKind(const std::string_view name, const GraphKindSettings& settings) {
    assert(FindGraphKind(name) == nullptr && "A graph kind with this name is already registered");
-   return m_GraphKinds.emplace_back(GraphKindDescription{.name = name, .label = MakeLabel(settings.label, name), .allowsCycles = settings.allowsCycles});
+   return m_GraphKinds.emplace_back(GraphKindDescription{.name = name, .label = MakeLabel(settings.label, name), .allowsCycles = settings.allowsCycles, .inputTypes = settings.inputTypes});
 }
 
 
@@ -253,10 +263,10 @@ NodeDescription& NodeRegistry::AddNode(const std::string_view type, NodeSettings
 
 
 std::span<const PinDescription> GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot) {
-   if (description.type == GraphInputNodeType) {
+   if (description.type == InterfaceInputNodeType) {
       return slot != nullptr ? std::span<const PinDescription>(slot->inputs) : std::span<const PinDescription>();
    }
-   if (description.type == GraphOutputNodeType) {
+   if (description.type == InterfaceOutputNodeType) {
       return slot != nullptr ? std::span<const PinDescription>(slot->outputs) : std::span<const PinDescription>();
    }
    return description.pins;
@@ -275,10 +285,10 @@ NodeId CreateNode(Graph& graph, const NodeRegistry& registry, const std::string_
    for (const ChildGraphSlot& slot : description->childGraphs) {
       Graph child{std::string(slot.kind)};
       if (!slot.inputs.empty()) {
-         CreateNode(child, registry, GraphInputNodeType);
+         CreateNode(child, registry, InterfaceInputNodeType);
       }
       if (!slot.outputs.empty()) {
-         CreateNode(child, registry, GraphOutputNodeType);
+         CreateNode(child, registry, InterfaceOutputNodeType);
       }
       node.children.push_back(ChildGraph{.slot = std::string(slot.name), .graph = std::move(child)});
    }
@@ -295,31 +305,31 @@ bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef 
 }
 
 
-std::optional<FieldDescription> MakeParameterField(const NodeRegistry& registry, const GraphParameter& parameter) {
-   const PinTypeDescription* pinType = registry.FindPinType(parameter.type);
+std::optional<FieldDescription> MakeGraphInputField(const NodeRegistry& registry, const GraphInput& input) {
+   const PinTypeDescription* pinType = registry.FindPinType(input.type);
    if (pinType == nullptr || !pinType->fieldType || *pinType->fieldType == FieldType::Enum) {
       return std::nullopt;
    }
    const FieldType type = *pinType->fieldType;
-   if (!parameter.defaultValue.has_value() || parameter.defaultValue.type() != MakeDefaultValue(type).type()) {
+   if (!input.defaultValue.has_value() || input.defaultValue.type() != MakeDefaultValue(type).type()) {
       return std::nullopt;
    }
    FieldDescription field;
    field.name = "default";
    field.label = "Default";
    field.type = type;
-   field.settings = {.min = parameter.min, .max = parameter.max, .unit = parameter.unit};
+   field.settings = {.min = input.min, .max = input.max, .unit = input.unit};
    field.access = GetAnyAccess(type);
    return field;
 }
 
 
-GraphParameter CreateParameter(const NodeRegistry& registry, std::string name, const std::string_view type) {
-   GraphParameter parameter{.name = std::move(name), .type = std::string(type)};
+GraphInput CreateGraphInput(const NodeRegistry& registry, std::string name, const std::string_view type) {
+   GraphInput input{.name = std::move(name), .type = std::string(type)};
    if (const PinTypeDescription* pinType = registry.FindPinType(type); pinType != nullptr && pinType->fieldType) {
-      parameter.defaultValue = MakeDefaultValue(*pinType->fieldType);
+      input.defaultValue = MakeDefaultValue(*pinType->fieldType);
    }
-   return parameter;
+   return input;
 }
 
 }

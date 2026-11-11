@@ -300,7 +300,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Hierarchy editing
 - [x] Project launcher and project settings
 - [x] Import settings editing and reimport
-- [x] Animation timeline
+- [x] Clip viewer: scrubbing, frame stepping and event editing
 - [ ] Unsaved-change tracking
 - [ ] Viewport icons for lights and other mesh-less entities
 - [ ] Asset thumbnails, moving and renaming assets

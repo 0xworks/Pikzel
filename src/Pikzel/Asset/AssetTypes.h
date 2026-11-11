@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetId.h"
@@ -37,6 +38,7 @@ enum class AssetType : uint8_t {
    Environment,
    Skeleton,
    Clip,
+   AnimationGraph,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -166,6 +168,14 @@ struct ClipAsset {
    Clip clip;
 };
 
+// An animation graph (see Animation/AnimationGraph.h) as an asset: compiled from a graph file
+// (.pkgraph) by the asset compiler, so that a graph with errors is reported when it is
+// compiled, rather than by every character that plays it. Its id is its graph file's.
+struct AnimationGraphAsset {
+   std::string name;
+   CompiledAnimationGraph graph;
+};
+
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
 // prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
 // needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
@@ -214,6 +224,11 @@ struct AssetTraits<SkeletonAsset> {
 template<>
 struct AssetTraits<ClipAsset> {
    static constexpr AssetType Type = AssetType::Clip;
+};
+
+template<>
+struct AssetTraits<AnimationGraphAsset> {
+   static constexpr AssetType Type = AssetType::AnimationGraph;
 };
 
 }

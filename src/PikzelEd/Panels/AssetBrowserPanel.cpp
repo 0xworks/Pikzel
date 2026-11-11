@@ -3,7 +3,6 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Graph/GraphSerializer.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -14,7 +13,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstring>
 #include <exception>
 #include <format>
 #include <optional>
@@ -27,8 +25,8 @@
 
 namespace Pikzel {
 
-// A folder of the Assets folder, as the tree shows it: its subfolders, and the sources and graph
-// files directly in it, each in path order.
+// A folder of the Assets folder, as the tree shows it: its subfolders, and the sources directly
+// in it, each in path order.
 //
 // The tree is rebuilt from the database's list of sources every frame. That is cheap for the
 // few hundred sources of a typical project, and means the panel never holds on to a view of
@@ -38,7 +36,6 @@ struct AssetBrowserPanel::Folder {
    // A std::vector, rather than a map by name, because it may hold the incomplete type Folder.
    std::vector<Folder> folders;
    std::vector<const AssetSource*> sources;
-   std::vector<const std::filesystem::path*> graphs;
 };
 
 namespace {
@@ -58,16 +55,12 @@ AssetBrowserPanel::Folder& FindFolder(AssetBrowserPanel::Folder& root, const std
 }
 
 
-// Sources and graph files go into the folders of their paths. Both lists are ordered by path,
-// so folders are added in order, although a folder holding only graph files comes after those
-// holding sources.
-AssetBrowserPanel::Folder BuildFolderTree(const std::vector<AssetSource>& sources, const std::vector<std::filesystem::path>& graphs) {
+// Sources go into the folders of their paths. The list is ordered by path, so folders are added
+// in order.
+AssetBrowserPanel::Folder BuildFolderTree(const std::vector<AssetSource>& sources) {
    AssetBrowserPanel::Folder root;
    for (const AssetSource& source : sources) {
       FindFolder(root, source.path).sources.push_back(&source);
-   }
-   for (const std::filesystem::path& graph : graphs) {
-      FindFolder(root, graph).graphs.push_back(&graph);
    }
    return root;
 }
@@ -107,9 +100,10 @@ void DragAsset(const AssetId id, const std::string& label) {
 
 
 // Whether an asset of this type can be dragged anywhere: a model into the scene, an
-// environment or clip onto the component that uses it.
+// environment, clip or animation graph onto the component that uses it, and a clip onto an
+// animation graph's node.
 bool IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph;
 }
 
 
@@ -183,7 +177,8 @@ void DrawRootMotionRows(RootMotionSettings& settings, const std::span<const Asse
 }
 
 
-// One clip's settings: its own root motion, if it overrides the model's, and its events.
+// One clip's settings: its own root motion, if it overrides the model's. Its events are edited
+// in the clip viewer, where they can be placed while watching the clip.
 void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints) {
    if (const PropertyTable table("Clip"); table) {
       bool hasOwnRootMotion = settings.rootMotion.has_value();
@@ -195,80 +190,38 @@ void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings
          DrawRootMotionRows(*settings.rootMotion, joints);
       }
    }
+   if (!settings.events.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::Text("%zu event%s, edited in the clip viewer", settings.events.size(), settings.events.size() == 1 ? "" : "s");
+   }
+}
 
-   // Events: a name and a time each.
-   std::optional<std::size_t> removed;
-   for (std::size_t i = 0; i < settings.events.size(); ++i) {
-      const ScopedId id(static_cast<int>(i));
-      ClipEvent& event = settings.events[i];
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
-      ImGui::InputTextWithHint("##Name", "Event name", &event.name);
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-      ImGui::DragFloat("##Time", &event.time, 0.01f, 0.0f, 1000.0f, "%.2f s");
-      ImGui::SameLine();
-      if (ImGui::Button("X", {ImGui::GetFrameHeight(), 0.0f})) {
-         removed = i;
+
+// Gives the settings being edited the clips' events as saved. The clip viewer edits and saves
+// events itself, so the copy here follows the saved ones: applying it then neither applies nor
+// undoes changes made there.
+void SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
+   for (auto clip = edited.clips.begin(); clip != edited.clips.end();) {
+      const auto savedClip = saved.clips.find(clip->first);
+      clip->second.events = savedClip != saved.clips.end() ? savedClip->second.events : std::vector<ClipEvent>{};
+      // A clip's settings are kept only while there is something in them.
+      clip = clip->second == ClipImportSettings{} ? edited.clips.erase(clip) : std::next(clip);
+   }
+   for (const auto& [name, clip] : saved.clips) {
+      if (!clip.events.empty()) {
+         edited.clips[name].events = clip.events;
       }
-      ImGui::SetItemTooltip("Remove the event");
-   }
-   if (removed) {
-      settings.events.erase(settings.events.begin() + static_cast<std::ptrdiff_t>(*removed));
-   }
-   if (ImGui::Button("Add Event")) {
-      settings.events.push_back({.name = std::format("Event {}", settings.events.size() + 1)});
    }
 }
 }
 
 
-// A drop the target cannot take, an asset of another type or one that no longer exists, is
-// claimed without highlighting and shows a "not allowed" cursor, as an entity dropped
-// somewhere it cannot go does in the hierarchy.
-std::optional<AssetId> AcceptAssetDrop(const AssetDatabase& database, const AssetType type) {
-   const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(AssetPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
-   if (peek == nullptr) {
-      return {};
-   }
-   AssetId id;
-   std::memcpy(&id, peek->Data, sizeof(id));
-   const AssetInfo* asset = database.FindAsset(id);
-   if (asset == nullptr || asset->type != type) {
-      ImGui::AcceptDragDropPayload(AssetPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
-      ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
-      return {};
-   }
-   const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(AssetPayloadType);
-   if (payload != nullptr && payload->IsDelivery()) {
-      return id;
-   }
-   return {};
-}
-
-
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph)
+AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip)
 : Panel("Assets")
 , m_Database(database)
 , m_OnCompiled(std::move(onCompiled))
-, m_OnOpenGraph(std::move(onOpenGraph)) {
-   RefreshGraphFiles();
-}
-
-
-void AssetBrowserPanel::RefreshGraphFiles() {
-   m_GraphFiles.clear();
-   std::error_code error;
-   const std::filesystem::path& assets = m_Database.GetAssetsDirectory();
-   for (auto entry = std::filesystem::recursive_directory_iterator(assets, error); !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
-      if (entry->is_regular_file() && entry->path().extension() == GraphFileExtension) {
-         m_GraphFiles.push_back(entry->path().lexically_relative(assets));
-      }
-   }
-   if (error) {
-      PKZL_LOG_WARN("Could not look for graph files in '{}': {}", Filesystem::ToUtf8(assets), error.message());
-   }
-   std::ranges::sort(m_GraphFiles);
-}
+, m_OnOpenGraph(std::move(onOpenGraph))
+, m_OnOpenClip(std::move(onOpenClip)) {}
 
 
 // Compiling and refreshing change the database's list of sources, which the tree is drawn
@@ -303,11 +256,11 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
 
       ImGui::TableNextColumn();
       if (ImGui::BeginChild("Tree")) {
-         if (m_Database.GetSources().empty() && m_GraphFiles.empty()) {
+         if (m_Database.GetSources().empty()) {
             const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-            ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb), FBX models (.fbx) and HDR panoramas (.hdr) in the project's Assets folder.");
+            ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb), FBX models (.fbx) and HDR panoramas (.hdr) in the project's Assets folder, or make an animation graph in the graph panel.");
          }
-         DrawFolder(BuildFolderTree(m_Database.GetSources(), m_GraphFiles));
+         DrawFolder(BuildFolderTree(m_Database.GetSources()));
       }
       ImGui::EndChild();
 
@@ -321,7 +274,6 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
    }
 
    if (std::exchange(m_IsRefreshRequested, false)) {
-      RefreshGraphFiles();
       m_Database.Refresh();
       m_OnCompiled(m_Database.CompileStale());
       m_JointsSource = {};
@@ -354,34 +306,16 @@ void AssetBrowserPanel::DrawFolder(const Folder& folder) {
    for (const AssetSource* source : folder.sources) {
       DrawSource(*source);
    }
-   for (const std::filesystem::path* graph : folder.graphs) {
-      DrawGraphFile(*graph);
-   }
 }
 
 
-void AssetBrowserPanel::DrawGraphFile(const std::filesystem::path& path) {
-   const ScopedId id(&path);
-   const std::string label = Filesystem::ToUtf8(path.filename());
-   {
-      const ScopedTreeRowStyle rowStyle;
-      ImGui::TreeNodeEx("##Graph", s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", label.c_str());
-   }
-   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      m_OnOpenGraph(m_Database.GetAssetsDirectory() / path);
-   }
-   ImGui::SetItemTooltip("Double-click to open the graph");
-   const ScopedTreeRowStyle rowStyle;
-   ImGui::SameLine();
-   const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-   ImGui::TextUnformatted("Graph");
-}
-
-
+// A graph source is drawn as a leaf: its one asset is the graph itself, so there is nothing to
+// open, and a double-click opens the graph in the graph panel instead.
 void AssetBrowserPanel::DrawSource(const AssetSource& source) {
    const ScopedId id(&source);
+   const bool isGraph = source.importer == AssetImporter::Graph;
    ImGuiTreeNodeFlags flags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
-   if (source.assets.empty()) {
+   if (source.assets.empty() || isGraph) {
       flags |= ImGuiTreeNodeFlags_Leaf;
    }
    if (source.id == m_SelectedSource) {
@@ -395,6 +329,12 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
    }
    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
       m_SelectedSource = source.id;
+   }
+   if (isGraph) {
+      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+         m_OnOpenGraph(m_Database.GetAssetsDirectory() / source.path);
+      }
+      ImGui::SetItemTooltip("Double-click to open the graph; drag it onto an Animator to play it.");
    }
    if (const AssetInfo* asset = FindDraggableAsset(source)) {
       DragAsset(asset->id, label);
@@ -422,6 +362,10 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
    if (!isOpen) {
       return;
    }
+   if (isGraph) {
+      ImGui::TreePop();
+      return;
+   }
    for (const AssetInfo& asset : source.assets) {
       const ScopedId assetId(&asset);
       {
@@ -431,7 +375,14 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
       if (IsDraggable(asset.type)) {
          DragAsset(asset.id, asset.name);
       }
-      ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
+      if (asset.type == AssetType::Clip) {
+         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            m_OnOpenClip(asset.id);
+         }
+         ImGui::SetItemTooltip("%s %s\nDouble-click to view it, and edit its events.", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
+      } else {
+         ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
+      }
       const ScopedTreeRowStyle rowStyle;
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
@@ -528,6 +479,7 @@ void AssetBrowserPanel::DrawDetails() {
       m_EditedSettingsSource = source->id;
       m_EditedSettings = source->settings;
    }
+   SyncClipEvents(m_EditedSettings, source->settings);
 
    ImGui::TextUnformatted(Filesystem::ToUtf8(source->path.generic_u8string()).c_str());
    switch (source->state) {

@@ -107,16 +107,16 @@ TEST_CASE("Inputs resolve to a link, an inline value, or nothing", "[Graph]") {
 }
 
 
-TEST_CASE("A parameter node's pin has its parameter's type", "[Graph]") {
+TEST_CASE("A graph input node's pin has its graph input's type", "[Graph]") {
    const pk::NodeRegistry registry;
    pk::Graph graph("test.outer");
-   graph.AddParameter(pk::CreateParameter(registry, "jump", "Bool"));
-   const pk::NodeId parameter = pk::CreateNode(graph, registry, pk::GraphParameterNodeType);
-   const pk::Node& node = *graph.FindNode(parameter);
-   const pk::PinDescription& pin = *registry.FindNode(pk::GraphParameterNodeType)->FindPin(pk::GraphParameterNodePin);
+   graph.AddInput(pk::CreateGraphInput(registry, "jump", "Bool"));
+   const pk::NodeId input = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
+   const pk::Node& node = *graph.FindNode(input);
+   const pk::PinDescription& pin = *registry.FindNode(pk::GraphInputNodeType)->FindPin(pk::GraphInputNodePin);
 
    CHECK(pk::ResolvePinType(graph, node, pin).empty());
-   std::any_cast<pk::GraphParameterNode&>(graph.FindNode(parameter)->properties).Parameter = "jump";
+   std::any_cast<pk::GraphInputNode&>(graph.FindNode(input)->properties).Input = "jump";
    CHECK(pk::ResolvePinType(graph, node, pin) == "Bool");
 }
 

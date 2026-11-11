@@ -1,3 +1,5 @@
+#include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Scene/AnimationSystem.h"
@@ -687,6 +689,75 @@ TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]
    REQUIRE(pose.ModelPose.size() == 2);
    CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
    CHECK_THAT(rtm::vector_get_y(pose.ModelPose[1].translation), WithinAbs(0.5f, 1e-5f));
+}
+
+
+TEST_CASE("The animation system plays an Animator's graph, in place of its clip", "[Scene][animation]") {
+   pk::ImportedModel imported = ImportSkinnedLeg();
+   const pk::AssetId clipId = imported.clips[0].id;
+   const pk::AssetId graphId{.High = 9, .Low = 9};
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(clipId, std::move(imported.clips[0].asset));
+   // A Play Clip of the leg's clip at twice its speed, with the speed as a constant (slot 1,
+   // after the one graph input).
+   const pk::AnimationGraphNode play{.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0};
+   assets.Add(graphId, pk::AnimationGraphAsset{.name = "Graph", .graph = pk::CompiledAnimationGraph({play}, 0, {clipId}, {{.name = "unused", .defaultValue = 0.0f}}, {2.0f})});
+
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
+   REQUIRE_FALSE(root.IsNull());
+   pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
+   animator.Graph = graphId;
+   const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
+
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+
+   // Half a second of a two-second clip at double speed is halfway: the hip is at y = 2. The
+   // Animator's own time is not used.
+   animation.Update(scene, 0.5f);
+   REQUIRE(pose.ModelPose.size() == 2);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(2.0f, 1e-5f));
+   CHECK(animator.Time == 0.0f);
+   // The graph's input takes the Animator's value for it, or the graph's default without one.
+   // A value for an input the graph does not have is kept, and ignored.
+   const auto inputValue = [&] {
+      const pk::AnimationGraphInstance* instance = animation.FindGraphInstance(scene, modelRoot);
+      REQUIRE(instance != nullptr);
+      return instance->GetInputValues()[0];
+   };
+   CHECK(inputValue() == 0.0f);
+   animator.Inputs = {{"unused", 3.0f}, {"gone", 7.0f}};
+   animation.Update(scene, 0.0f);
+   CHECK(inputValue() == 3.0f);
+   animator.Inputs.erase("unused");
+   animation.Update(scene, 0.0f);
+   CHECK(inputValue() == 0.0f);
+   CHECK(animator.Inputs.contains("gone"));
+
+   // The Animator's speed scales the graph's time; paused, it stands still.
+   animator.Speed = 0.5f;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(2.5f, 1e-5f));
+   animator.PlaybackRate = 0.0f;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(2.5f, 1e-5f));
+
+   // Without the graph, the Animator plays its clip again, and the instance is gone.
+   animator.Graph = {};
+   animation.Update(scene, 0.0f);
+   CHECK(animation.FindGraphInstance(scene, modelRoot) == nullptr);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+
+   // A graph whose clip cannot be found leaves the skeleton at rest.
+   const pk::AssetId missingGraph{.High = 9, .Low = 10};
+   assets.Add(missingGraph, pk::AnimationGraphAsset{.name = "Missing", .graph = pk::CompiledAnimationGraph({play}, 0, {pk::AssetId{.High = 1, .Low = 1}}, {}, {1.0f, 2.0f})});
+   animator.Graph = missingGraph;
+   animator.PlaybackRate = 1.0f;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
 }
 
 

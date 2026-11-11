@@ -1,12 +1,16 @@
+#include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Graph/GraphSerializer.h"
+#include "Pikzel/Graph/NodeRegistry.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <rtm/vector4f.h>
 
+#include <any>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -378,6 +382,56 @@ TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") 
    // Compiled once, it is not compiled again.
    database.Refresh();
    CHECK(database.CompileStale().compiledCount == 0);
+}
+
+
+TEST_CASE("Animation graph files compile into animation graph assets, or report their errors", "[asset][database][animation]") {
+   const TestProject project("DatabaseGraph");
+   const std::filesystem::path graphs = project.directory.GetPath() / "Assets" / "Graphs";
+   std::filesystem::create_directories(graphs);
+
+   pk::NodeRegistry registry;
+   pk::RegisterAnimationNodes(registry);
+   pk::Graph graph{std::string(pk::AnimationGraphKind)};
+   const pk::NodeId play = pk::CreateNode(graph, registry, pk::PlayClipNodeType);
+   const pk::NodeId output = pk::CreateNode(graph, registry, pk::OutputPoseNodeType);
+   pk::CreateLink(graph, registry, {play, "pose"}, {output, "pose"});
+   // No clip chosen yet: an error.
+   pk::SaveGraph(graph, registry, graphs / "Walk.pkgraph");
+
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const auto findGraph = [&]() -> const pk::AssetSource* {
+      for (const pk::AssetSource& source : database.GetSources()) {
+         if (source.importer == pk::AssetImporter::Graph) {
+            return &source;
+         }
+      }
+      return nullptr;
+   };
+   REQUIRE(findGraph() != nullptr);
+   CHECK(database.CompileStale().failedCount == 1);
+   CHECK(findGraph()->state == pk::AssetSourceState::Failed);
+   CHECK(findGraph()->error.find("Choose a clip") != std::string::npos);
+
+   const pk::AssetId clip{.High = 5, .Low = 6};
+   std::any_cast<pk::PlayClipNode&>(graph.FindNode(play)->properties).Clip = clip;
+   pk::SaveGraph(graph, registry, graphs / "Walk.pkgraph");
+   Touch(graphs / "Walk.pkgraph");
+   database.Refresh();
+   CHECK(database.CompileStale().compiledCount == 1);
+   const pk::AssetSource& source = *findGraph();
+   CHECK(source.state == pk::AssetSourceState::Compiled);
+   REQUIRE(source.assets.size() == 1);
+   CHECK(source.assets[0].id == source.id);
+   CHECK(source.assets[0].type == pk::AssetType::AnimationGraph);
+   CHECK(source.assets[0].name == "Walk");
+
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   const auto handle = manager.Load<pk::AnimationGraphAsset>(source.id);
+   const pk::AnimationGraphAsset& asset = handle.Wait();
+   REQUIRE(asset.graph.GetClips().size() == 1);
+   CHECK(asset.graph.GetClips()[0] == clip);
 }
 
 

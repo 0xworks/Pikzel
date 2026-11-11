@@ -26,7 +26,8 @@ namespace {
 //  3: clips; clips on models' skeletons.
 //  4: clips' root tracks and events.
 //  5: textures' format (block-compressed textures).
-constexpr uint32_t s_AssetFileVersion = 5;
+//  6: animation graphs.
+constexpr uint32_t s_AssetFileVersion = 6;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -215,7 +216,7 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Clip, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::AnimationGraph, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -605,6 +606,69 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 }
 
 
+// A compiled graph's nodes, each written field by field (kind, clip, value slot, state index,
+// whether it loops, and the authored node it came from), then its root, its clips' ids, its
+// graph inputs (name and default value) and its constants. The graph checks its own indices when
+// it is read.
+void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
+   const CompiledAnimationGraph& graph = asset.graph;
+   writer.WriteString(asset.name);
+   writer.WriteCount(graph.GetNodes().size());
+   for (const AnimationGraphNode& node : graph.GetNodes()) {
+      writer.Write(node.kind);
+      writer.Write(node.clip);
+      writer.Write(node.value);
+      writer.Write(node.state);
+      writer.Write(static_cast<uint8_t>(node.isLooping));
+      writer.Write(static_cast<uint32_t>(node.source));
+   }
+   writer.Write(graph.GetRoot());
+   writer.WriteCount(graph.GetClips().size());
+   for (const AssetId clip : graph.GetClips()) {
+      WriteId(writer, clip);
+   }
+   writer.WriteCount(graph.GetInputs().size());
+   for (const AnimationGraphInput& input : graph.GetInputs()) {
+      writer.WriteString(input.name);
+      writer.Write(input.defaultValue);
+   }
+   writer.WriteVector(std::vector<float>(graph.GetConstants().begin(), graph.GetConstants().end()));
+}
+
+
+void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
+   asset.name = reader.ReadString();
+   // A node is a byte of kind, four uint32s and a flag.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(18));
+   for (AnimationGraphNode& node : nodes) {
+      node.kind = ReadEnum(reader, AnimationNodeKind::SampleClip, "An animation graph node's kind");
+      node.clip = reader.Read<uint32_t>();
+      node.value = reader.Read<uint32_t>();
+      node.state = reader.Read<uint32_t>();
+      node.isLooping = ReadFlag(reader);
+      node.source = static_cast<NodeId>(reader.Read<uint32_t>());
+   }
+   const auto root = reader.Read<uint32_t>();
+   std::vector<AssetId> clips(reader.ReadCount(2 * sizeof(uint64_t)));
+   for (AssetId& clip : clips) {
+      clip = ReadId(reader);
+   }
+   // A graph input is at least its name's length and its default value.
+   std::vector<AnimationGraphInput> inputs(reader.ReadCount(sizeof(uint32_t) + sizeof(float)));
+   for (AnimationGraphInput& input : inputs) {
+      input.name = reader.ReadString();
+      input.defaultValue = reader.Read<float>();
+   }
+   std::vector<float> constants = reader.ReadVector<float>();
+
+   try {
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants));
+   } catch (const std::invalid_argument& e) {
+      throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
+   }
+}
+
+
 template<typename T>
 std::vector<std::byte> Serialize(const AssetId id, const T& asset) {
    BinaryWriter writer;
@@ -662,6 +726,11 @@ std::vector<std::byte> SerializeAsset(const AssetId id, const SkeletonAsset& ass
 }
 
 
+std::vector<std::byte> SerializeAsset(const AssetId id, const AnimationGraphAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
    BinaryReader reader(data);
@@ -702,6 +771,7 @@ template ModelAsset DeserializeAsset<ModelAsset>(std::span<const std::byte>, Ass
 template EnvironmentAsset DeserializeAsset<EnvironmentAsset>(std::span<const std::byte>, AssetId);
 template SkeletonAsset DeserializeAsset<SkeletonAsset>(std::span<const std::byte>, AssetId);
 template ClipAsset DeserializeAsset<ClipAsset>(std::span<const std::byte>, AssetId);
+template AnimationGraphAsset DeserializeAsset<AnimationGraphAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -710,6 +780,7 @@ template void WriteAssetFile<ModelAsset>(const std::filesystem::path&, AssetId, 
 template void WriteAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId, const EnvironmentAsset&);
 template void WriteAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId, const SkeletonAsset&);
 template void WriteAssetFile<ClipAsset>(const std::filesystem::path&, AssetId, const ClipAsset&);
+template void WriteAssetFile<AnimationGraphAsset>(const std::filesystem::path&, AssetId, const AnimationGraphAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -718,5 +789,6 @@ template ModelAsset ReadAssetFile<ModelAsset>(const std::filesystem::path&, Asse
 template EnvironmentAsset ReadAssetFile<EnvironmentAsset>(const std::filesystem::path&, AssetId);
 template SkeletonAsset ReadAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId);
 template ClipAsset ReadAssetFile<ClipAsset>(const std::filesystem::path&, AssetId);
+template AnimationGraphAsset ReadAssetFile<AnimationGraphAsset>(const std::filesystem::path&, AssetId);
 
 }

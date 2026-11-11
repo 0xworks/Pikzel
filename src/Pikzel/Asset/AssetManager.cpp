@@ -33,6 +33,7 @@ template struct Slot<ModelAsset>;
 template struct Slot<EnvironmentAsset>;
 template struct Slot<SkeletonAsset>;
 template struct Slot<ClipAsset>;
+template struct Slot<AnimationGraphAsset>;
 
 }
 
@@ -106,7 +107,9 @@ void AssetManager::RunLoader(const std::stop_token stopToken) {
       {
          std::unique_lock lock(m_QueueMutex);
          // Returns false if stop was requested while waiting.
-         if (!m_QueueCondition.wait(lock, stopToken, [this] { return !m_Queue.empty(); })) {
+         if (!m_QueueCondition.wait(lock, stopToken, [this] {
+                return !m_Queue.empty();
+             })) {
             return;
          }
          slot = m_Queue.front().lock();

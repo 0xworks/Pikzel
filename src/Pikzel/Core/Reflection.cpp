@@ -45,6 +45,8 @@ std::string_view GetFieldTypeName(const FieldType type) {
          return "Guid";
       case FieldType::Id:
          return "Id";
+      case FieldType::FloatMap:
+         return "FloatMap";
    }
    return {};
 }

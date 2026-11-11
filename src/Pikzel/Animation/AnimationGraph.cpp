@@ -1,0 +1,275 @@
+#include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Graph/GraphAlgorithms.h"
+#include "Pikzel/Graph/GraphValidation.h"
+#include "Pikzel/Graph/NodeRegistry.h"
+
+#include <algorithm>
+#include <any>
+#include <cassert>
+#include <format>
+#include <stdexcept>
+#include <unordered_set>
+#include <utility>
+
+namespace Pikzel {
+
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants)
+: m_Nodes(std::move(nodes))
+, m_Root(root)
+, m_Clips(std::move(clips))
+, m_Inputs(std::move(inputs))
+, m_Constants(std::move(constants)) {
+   if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
+      throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
+   }
+   const uint32_t valueCount = GetValueCount();
+   for (std::size_t i = 0; i < m_Nodes.size(); ++i) {
+      const AnimationGraphNode& node = m_Nodes[i];
+      if (node.kind != AnimationNodeKind::PlayClip && node.kind != AnimationNodeKind::SampleClip) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph is of no known kind", i));
+      }
+      if (node.clip >= m_Clips.size()) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph plays clip {}, but there are only {}", i, node.clip, m_Clips.size()));
+      }
+      if (node.value >= valueCount) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph reads value {}, but there are only {}", i, node.value, valueCount));
+      }
+      if (node.kind == AnimationNodeKind::PlayClip) {
+         m_StateCount = std::max(m_StateCount, node.state + 1);
+      }
+   }
+}
+
+
+std::span<const AnimationGraphNode> CompiledAnimationGraph::GetNodes() const {
+   return m_Nodes;
+}
+
+
+uint32_t CompiledAnimationGraph::GetRoot() const {
+   return m_Root;
+}
+
+
+std::span<const AssetId> CompiledAnimationGraph::GetClips() const {
+   return m_Clips;
+}
+
+
+std::span<const AnimationGraphInput> CompiledAnimationGraph::GetInputs() const {
+   return m_Inputs;
+}
+
+
+std::span<const float> CompiledAnimationGraph::GetConstants() const {
+   return m_Constants;
+}
+
+
+std::optional<uint32_t> CompiledAnimationGraph::FindInput(const std::string_view name) const {
+   const auto input = std::ranges::find(m_Inputs, name, &AnimationGraphInput::name);
+   if (input == m_Inputs.end()) {
+      return std::nullopt;
+   }
+   return static_cast<uint32_t>(input - m_Inputs.begin());
+}
+
+
+uint32_t CompiledAnimationGraph::GetValueCount() const {
+   return static_cast<uint32_t>(m_Inputs.size() + m_Constants.size());
+}
+
+
+uint32_t CompiledAnimationGraph::GetStateCount() const {
+   return m_StateCount;
+}
+
+
+namespace {
+
+// Compiles one graph. The parts of the compiled graph are built up here, and put together at the
+// end, once everything has been checked.
+//
+// The constants' slots come after the graph inputs', and the number of graph inputs is known before
+// any node is compiled, so a constant's slot is final as soon as it is made: there is no second
+// pass to renumber slots, as the math compiler needs.
+class Compiler {
+public:
+   Compiler(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics)
+   : m_Graph(graph)
+   , m_Registry(registry)
+   , m_Diagnostics(diagnostics) {}
+
+   std::optional<CompiledAnimationGraph> Compile() {
+      // Every graph input gets a slot. Animation graphs allow only Float graph inputs (see
+      // RegisterAnimationNodes), and validation reports any other, so the check is a guard.
+      for (const GraphInput& input : m_Graph.GetInputs()) {
+         if (input.type == GetFieldTypeName(FieldType::Float)) {
+            const float* defaultValue = std::any_cast<float>(&input.defaultValue);
+            m_Inputs.push_back({.name = input.name, .defaultValue = defaultValue != nullptr ? *defaultValue : 0.0f});
+         }
+      }
+
+      std::optional<NodeId> output;
+      for (const Node& node : m_Graph.GetNodes()) {
+         if (node.type != OutputPoseNodeType) {
+            continue;
+         }
+         if (output) {
+            Error(node.id, {}, "An animation graph has one output pose");
+            return std::nullopt;
+         }
+         output = node.id;
+      }
+      if (!output) {
+         Error({}, {}, "An animation graph needs an Output Pose node");
+         return std::nullopt;
+      }
+
+      // Validation has checked that the output's pose is linked, since it is required.
+      const uint32_t root = CompilePose(*FindLinkedNode(*output, "pose"));
+      if (m_HasFailed) {
+         return std::nullopt;
+      }
+      WarnAboutUnusedNodes(*output);
+      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants));
+   }
+
+private:
+   void Report(const DiagnosticSeverity severity, const NodeId node, std::string pin, std::string message) {
+      m_Diagnostics.push_back({
+         .severity = severity,
+         .path = node == NodeId::Invalid ? std::vector<NodeId>{} : std::vector<NodeId>{node},
+         .pin = std::move(pin),
+         .message = std::move(message),
+      });
+   }
+
+   void Error(const NodeId node, std::string pin, std::string message) {
+      Report(DiagnosticSeverity::Error, node, std::move(pin), std::move(message));
+      m_HasFailed = true;
+   }
+
+   // The node linked into the input pin of node, if any.
+   const Node* FindLinkedNode(const NodeId node, const std::string_view pin) const {
+      for (const Link& link : m_Graph.GetLinks()) {
+         if (link.to.node == node && link.to.pin == pin) {
+            return m_Graph.FindNode(link.from.node);
+         }
+      }
+      return nullptr;
+   }
+
+   // Compiles the node that makes a pose, and returns its index among the compiled nodes.
+   //
+   // This is where the tree of poses is followed down from the output, so it is also where
+   // nodes that combine poses will compile their inputs, by calling this for each of them.
+   uint32_t CompilePose(const Node& node) {
+      m_Reached.insert(node.id);
+      const NodeDescription& description = *m_Registry.FindNode(node.type);
+
+      AnimationGraphNode compiled{.source = node.id};
+      std::string_view valuePin;
+      AssetId clip;
+      if (node.type == PlayClipNodeType) {
+         const auto& properties = std::any_cast<const PlayClipNode&>(node.properties);
+         compiled.kind = AnimationNodeKind::PlayClip;
+         compiled.isLooping = properties.IsLooping;
+         compiled.state = m_StateCount++;
+         valuePin = "speed";
+         clip = properties.Clip;
+      } else if (node.type == SampleClipNodeType) {
+         const auto& properties = std::any_cast<const SampleClipNode&>(node.properties);
+         compiled.kind = AnimationNodeKind::SampleClip;
+         valuePin = "time";
+         clip = properties.Clip;
+      } else {
+         Error(node.id, {}, std::format("The animation graph compiler does not know '{}' nodes", node.type));
+         return 0;
+      }
+
+      if (clip.IsNull()) {
+         Error(node.id, {}, "Choose a clip for the node to play: drag one onto it from the asset browser");
+      }
+      compiled.clip = AddClip(clip);
+      compiled.value = CompileValue(node, description, valuePin);
+
+      m_Nodes.push_back(compiled);
+      return static_cast<uint32_t>(m_Nodes.size() - 1);
+   }
+
+   uint32_t AddClip(const AssetId clip) {
+      const auto existing = std::ranges::find(m_Clips, clip);
+      if (existing != m_Clips.end()) {
+         return static_cast<uint32_t>(existing - m_Clips.begin());
+      }
+      m_Clips.push_back(clip);
+      return static_cast<uint32_t>(m_Clips.size() - 1);
+   }
+
+   // The slot an input reads its number from: a graph input's, if a graph input node is linked into
+   // it, or else a constant's, holding the value written on the node. Resolved here, once, so
+   // that playing the graph only ever reads slots.
+   uint32_t CompileValue(const Node& node, const NodeDescription& description, const std::string_view pinName) {
+      const PinDescription& pin = *description.FindPin(pinName);
+      const InputSource source = ResolveInput(m_Graph, node.id, description, pin);
+      if (source.IsLinked()) {
+         const Node& from = *m_Graph.FindNode(source.link->from.node);
+         m_Reached.insert(from.id);
+         if (from.type != GraphInputNodeType) {
+            // No node computes numbers yet; graph inputs are the only thing that can be linked.
+            Error(node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
+            return 0;
+         }
+         const auto& input = std::any_cast<const GraphInputNode&>(from.properties);
+         const auto index = std::ranges::find(m_Inputs, input.Input, &AnimationGraphInput::name);
+         // Validation has checked that the graph input exists and is a Float.
+         assert(index != m_Inputs.end());
+         return static_cast<uint32_t>(index - m_Inputs.begin());
+      }
+      // Every value input of the animation nodes is bound to a field.
+      assert(source.IsInline());
+      m_Constants.push_back(source.field->Get<float>(description.GetProperties(node.properties)));
+      return static_cast<uint32_t>(m_Inputs.size() + m_Constants.size() - 1);
+   }
+
+   void WarnAboutUnusedNodes(const NodeId output) {
+      for (const Node& node : m_Graph.GetNodes()) {
+         if (node.id != output && !m_Reached.contains(node.id)) {
+            Report(DiagnosticSeverity::Warning, node.id, {}, "Not connected to the output pose, so it does nothing");
+         }
+      }
+   }
+
+   const Graph& m_Graph;
+   const NodeRegistry& m_Registry;
+   std::vector<Diagnostic>& m_Diagnostics;
+   bool m_HasFailed = false;
+
+   std::vector<AnimationGraphNode> m_Nodes;
+   std::vector<AssetId> m_Clips;
+   std::vector<AnimationGraphInput> m_Inputs;
+   std::vector<float> m_Constants;
+   uint32_t m_StateCount = 0;
+   // The nodes that lead to the output, to warn about the rest.
+   std::unordered_set<NodeId> m_Reached;
+};
+
+}
+
+
+std::optional<CompiledAnimationGraph> CompileAnimationGraph(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics) {
+   const std::vector<Diagnostic> validation = ValidateGraph(graph, registry);
+   diagnostics.insert(diagnostics.end(), validation.begin(), validation.end());
+   if (HasErrors(validation)) {
+      return std::nullopt;
+   }
+   if (graph.GetKind() != AnimationGraphKind) {
+      diagnostics.push_back({.message = std::format("Only '{}' graphs can be compiled as animation graphs, not '{}'", AnimationGraphKind, graph.GetKind())});
+      return std::nullopt;
+   }
+   return Compiler(graph, registry, diagnostics).Compile();
+}
+
+}

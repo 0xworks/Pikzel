@@ -16,7 +16,7 @@
 //       "format": "Pikzel Graph",
 //       "version": 1,
 //       "kind": "animation",
-//       "parameters": [
+//       "inputs": [
 //          {"name": "speed", "type": "Float", "default": 0, "max": 10, "unit": "m/s"}
 //       ],
 //       "nodes": [
@@ -31,7 +31,7 @@
 //    }
 //
 // The file is the authored graph, and loading changes nothing about its structure: it does not
-// flatten child graphs, generate nodes for parameters or insert adapter nodes. What the editor
+// flatten child graphs, generate nodes for graph inputs or insert adapter nodes. What the editor
 // shows is always what is in the file. Anything like that happens in a compiler's own copy.
 //
 // Everything is saved by name: node types, pins, properties, enum values and graph kinds. Node

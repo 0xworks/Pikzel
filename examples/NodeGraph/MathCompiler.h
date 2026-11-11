@@ -21,11 +21,11 @@ class NodeRegistry;
 // This is the pattern the node graph framework recommends for dataflow compilers (see
 // docs/NodeGraph.md), at its smallest. The compiler walks the graph once, in topological order,
 // and gives every value a slot in one array of floats: inline input values and constants,
-// parameters, and the result of each node. Each runtime node records which slots it reads and
+// graph inputs, and the result of each node. Each runtime node records which slots it reads and
 // writes, and a function pointer that does its work. Evaluating is then a loop over the nodes.
 //
 // The compiled graph is shared, and is not changed by evaluating it: each user of it evaluates
-// through a MathGraphInstance, which holds the slots and its own parameter values.
+// through a MathGraphInstance, which holds the slots and its own graph input values.
 namespace MathGraph {
 
 class CompiledMathGraph;
@@ -55,20 +55,20 @@ public:
    // compiled graph, such as an input that is linked.
    bool SetConstant(Pikzel::NodeId node, std::string_view field, float value);
 
-   // The slot of the parameter with the given name, if the graph has it.
-   std::optional<Slot> FindParameter(std::string_view name) const;
+   // The slot of the graph input with the given name, if the graph has it.
+   std::optional<Slot> FindInput(std::string_view name) const;
 
 private:
    friend class MathGraphInstance;
    friend std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registry, std::vector<Pikzel::Diagnostic>& diagnostics);
 
-   // The values array is laid out as [constants | parameters | node outputs]. Constants are
+   // The values array is laid out as [constants | graph inputs | node outputs]. Constants are
    // copied in at the start of every evaluation, so that SetConstant takes effect at once;
-   // parameters are set on each instance; outputs are computed.
+   // graph inputs are set on each instance; outputs are computed.
    std::vector<float> m_Constants;
    std::vector<ConstantKey> m_ConstantKeys; // the authored value of each constant, by index
-   std::vector<std::string> m_ParameterNames;
-   std::vector<float> m_ParameterDefaults;
+   std::vector<std::string> m_InputNames;
+   std::vector<float> m_InputDefaults;
    Slot m_SlotCount = 0;
    // The nodes in evaluation order.
    std::vector<CompiledNode> m_Nodes;
@@ -79,15 +79,15 @@ private:
 // diagnostics saying why, if it has errors.
 std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registry, std::vector<Pikzel::Diagnostic>& diagnostics);
 
-// One user of a compiled graph, with its own parameter values. The compiled graph must outlive
+// One user of a compiled graph, with its own graph input values. The compiled graph must outlive
 // it. Not safe to use from several threads at once; separate instances of the same compiled
 // graph are.
 class MathGraphInstance {
 public:
    explicit MathGraphInstance(const CompiledMathGraph& graph);
 
-   // Returns false if the graph has no parameter of that name.
-   bool SetParameter(std::string_view name, float value);
+   // Returns false if the graph has no graph input of that name.
+   bool SetInput(std::string_view name, float value);
 
    float Evaluate();
 

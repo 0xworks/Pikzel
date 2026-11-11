@@ -12,7 +12,7 @@
 #include <vector>
 
 // The authored form of a node graph: nodes, the links between their pins, the graphs nested
-// inside nodes, the parameters a graph reads, and the editor's layout.
+// inside nodes, the graph inputs a graph reads, and the editor's layout.
 //
 // A Graph is a value type: plain data that can be copied and saved. Copying a whole graph is
 // how the graph editor records undo steps, and the model is easy to inspect in a debugger and
@@ -57,9 +57,9 @@ struct Node;
 
 // A value the graph reads but does not compute, supplied by whoever runs it: gameplay code for
 // an animation graph (speed, a jump trigger), the asset compiler for a procedural one (a seed),
-// an agent's blackboard for a behaviour tree. Parameters are declared on the root graph, and
-// read anywhere in it, including nested graphs, by "graph.parameter" nodes.
-struct GraphParameter {
+// an agent's blackboard for a behaviour tree. Graph inputs are declared on the root graph, and
+// read anywhere in it, including nested graphs, by "graph.input" nodes.
+struct GraphInput {
    std::string name;
    // A registered pin type, such as "Float".
    std::string type;
@@ -120,21 +120,21 @@ public:
    // In the order they were added.
    std::span<const Link> GetLinks() const;
 
-   // Adds the parameter, unless one with the same name exists; returns whether it was added.
-   // Parameters belong on the root graph, where every nested graph can read them.
-   bool AddParameter(GraphParameter parameter);
-   bool RemoveParameter(std::string_view name);
+   // Adds the graph input, unless one with the same name exists; returns whether it was added.
+   // Graph inputs belong on the root graph, where every nested graph can read them.
+   bool AddInput(GraphInput input);
+   bool RemoveInput(std::string_view name);
 
-   const GraphParameter* FindParameter(std::string_view name) const;
-   GraphParameter* FindParameter(std::string_view name);
-   std::span<const GraphParameter> GetParameters() const;
+   const GraphInput* FindInput(std::string_view name) const;
+   GraphInput* FindInput(std::string_view name);
+   std::span<const GraphInput> GetInputs() const;
 
    const GraphLayout& GetLayout() const;
    GraphLayout& GetLayout();
 
 private:
    std::string m_Kind;
-   std::vector<GraphParameter> m_Parameters;
+   std::vector<GraphInput> m_Inputs;
    std::vector<Node> m_Nodes;
    std::vector<Link> m_Links;
    GraphLayout m_Layout;

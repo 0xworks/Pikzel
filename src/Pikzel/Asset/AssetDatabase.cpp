@@ -1,4 +1,6 @@
 #include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
@@ -6,6 +8,7 @@
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Graph/GraphSerializer.h"
 
 #include <nlohmann/json.hpp>
 
@@ -45,6 +48,8 @@ constexpr std::string_view s_FbxImporter = "fbx";
 constexpr uint32_t s_FbxImporterVersion = 1;
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
+constexpr std::string_view s_GraphImporter = "graph";
+constexpr uint32_t s_GraphImporterVersion = 1;
 
 // The widest a panorama is kept. The renderer turns a panorama into a cube of 512 x 512
 // texels per face (see EnvironmentMaps.cpp), whose faces each span 90 degrees, so about
@@ -107,6 +112,9 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
    if (extension == ".hdr") {
       return AssetImporter::Hdr;
    }
+   if (extension == GraphFileExtension) {
+      return AssetImporter::Graph;
+   }
    return std::nullopt;
 }
 
@@ -119,6 +127,8 @@ std::string_view GetImporterName(const AssetImporter importer) {
          return s_FbxImporter;
       case AssetImporter::Hdr:
          return s_HdrImporter;
+      case AssetImporter::Graph:
+         return s_GraphImporter;
    }
    return s_GltfImporter;
 }
@@ -132,6 +142,8 @@ uint32_t GetImporterVersion(const AssetImporter importer) {
          return s_FbxImporterVersion;
       case AssetImporter::Hdr:
          return s_HdrImporterVersion;
+      case AssetImporter::Graph:
+         return s_GraphImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -342,6 +354,28 @@ MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImpor
 }
 
 
+// Loads and compiles an animation graph file. Throws std::runtime_error, listing every error,
+// if it cannot be read or has errors; warnings (nodes that do nothing, say) are logged.
+CompiledAnimationGraph CompileGraphFile(const std::filesystem::path& path, const NodeRegistry& registry, const std::string_view name) {
+   std::vector<Diagnostic> diagnostics;
+   const Graph graph = LoadGraph(path, registry, diagnostics);
+   std::optional<CompiledAnimationGraph> compiled = CompileAnimationGraph(graph, registry, diagnostics);
+   std::string errors;
+   for (const Diagnostic& diagnostic : diagnostics) {
+      if (diagnostic.severity == DiagnosticSeverity::Error) {
+         errors += errors.empty() ? "" : "; ";
+         errors += FormatDiagnostic(diagnostic);
+      } else {
+         PKZL_CORE_LOG_WARN("'{}': {}", name, FormatDiagnostic(diagnostic));
+      }
+   }
+   if (!compiled) {
+      throw std::runtime_error(errors.empty() ? std::string("it is not a valid animation graph") : errors);
+   }
+   return std::move(*compiled);
+}
+
+
 // --- Import records ---
 
 // A file's size and last modification time, which change whenever its contents do.
@@ -406,7 +440,7 @@ std::string WriteRecord(const ImportRecord& record) {
 
 
 std::optional<AssetType> ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -472,6 +506,7 @@ AssetDatabase::AssetDatabase(const std::filesystem::path& projectDirectory)
 , m_AssetsDirectory(m_ProjectDirectory / "Assets")
 , m_CompiledDirectory(m_ProjectDirectory / "Library" / "Assets")
 , m_ImportsDirectory(m_ProjectDirectory / "Library" / "Imports") {
+   RegisterAnimationNodes(m_GraphNodes);
    if (!std::filesystem::is_directory(m_AssetsDirectory)) {
       throw std::runtime_error(std::format("'{}' is not a project: it has no Assets folder", Filesystem::ToUtf8(m_ProjectDirectory)));
    }
@@ -710,6 +745,11 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
             WriteAssetFile(m_CompiledDirectory, clip.id, clip.asset);
             record.assets.push_back(Describe(clip, source.id));
          }
+      } else if (source.importer == AssetImporter::Graph) {
+         // A graph is a single asset, whose id is the source's own.
+         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .graph = CompileGraphFile(sourcePath, m_GraphNodes, name)}};
+         WriteAssetFile(m_CompiledDirectory, graph.id, graph.asset);
+         record.assets.push_back(Describe(graph, source.id));
       } else {
          // A panorama is a single asset, whose id is the source's own.
          ImportedAsset<EnvironmentAsset> environment{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(sourcePath))}};

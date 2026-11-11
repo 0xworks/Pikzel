@@ -40,6 +40,7 @@
 // uses a new GraphEditor, as each document keeps its own view of its graphs.
 namespace Pikzel {
 
+class AssetDatabase;
 class NodeRegistry;
 struct ChildGraphSlot;
 struct NodeDescription;
@@ -50,9 +51,9 @@ enum class GraphChange : uint8_t {
    None,
    // Node positions: nothing a compiler reads.
    Layout,
-   // Values: node properties, link properties or parameters.
+   // Values: node properties, link properties or graph inputs.
    Values,
-   // Nodes, links or parameters added or removed, or anything else.
+   // Nodes, links or graph inputs added or removed, or anything else.
    Structure,
 };
 
@@ -88,9 +89,10 @@ public:
    GraphEditResult Draw(const char* id, Graph& root, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
 
    // Draws the properties of what is selected in the last graph drawn: a node's properties, a
-   // link's properties, or, with nothing selected, the graph's parameters. Call after Draw, in
-   // the same frame.
-   GraphEditResult DrawProperties(Graph& root, const NodeRegistry& registry);
+   // link's properties, or, with nothing selected, the graph's inputs. Call after Draw, in
+   // the same frame. assets, if given, names the assets that properties refer to, and lets
+   // them be chosen by dragging an asset onto them (see DrawField).
+   GraphEditResult DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets = nullptr);
 
    // Whether an edit is under way (a value or nodes being dragged), during which the host should
    // not replace the graph (undo, say), as the edit is not in the history yet.
@@ -124,9 +126,9 @@ private:
    GraphEditResult DrawPalette(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry);
    void DrawHoveredTooltip(const Graph& graph, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
 
-   GraphEditResult DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry);
+   GraphEditResult DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets);
    GraphEditResult DrawLinkProperties(Graph& graph, Link& link, const NodeRegistry& registry);
-   GraphEditResult DrawParameters(Graph& root, const NodeRegistry& registry);
+   GraphEditResult DrawGraphInputs(Graph& root, const NodeRegistry& registry);
 
    // The diagnostics about the node with the given id in the current graph.
    std::vector<const Diagnostic*> FindNodeDiagnostics(std::span<const Diagnostic> diagnostics, NodeId node) const;
