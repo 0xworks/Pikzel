@@ -1,3 +1,4 @@
+#include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 
@@ -8,6 +9,7 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -178,4 +180,55 @@ TEST_CASE("Sampling a clip for a skeleton of another size is refused", "[animati
    const pk::Skeleton skeleton({"Joint"}, {pk::NoParent}, {Translation(0.0f, 0.0f, 0.0f)});
    std::vector<rtm::vqvf> pose(3);
    CHECK_THROWS_AS(pk::SampleClip(MakeClip(), skeleton, 0.0f, pose), std::invalid_argument);
+}
+
+
+TEST_CASE("An additive clip, added to its reference pose, gives the clip back", "[animation][clip][additive]") {
+   const float pi = std::numbers::pi_v<float>;
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip clip = MakeClip();
+   // A reference pose unlike the rest pose: the root moved, and the arm turned and scaled.
+   std::vector<rtm::vqvf> reference(skeleton.GetRestPose().begin(), skeleton.GetRestPose().end());
+   reference[0] = Translation(1.0f, 1.0f, 0.0f);
+   reference[1] = rtm::vqv_set(RotationZ(pi / 4.0f), rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(4.0f));
+
+   const pk::Clip additive = pk::MakeAdditiveClip(clip, reference);
+   CHECK(additive.IsAdditive());
+   CHECK_FALSE(clip.IsAdditive());
+   // The tracks keep their shape: the same ranges, the root track and events as they were.
+   CHECK(std::ranges::equal(additive.GetJoints(), clip.GetJoints()));
+   CHECK(additive.GetDuration() == clip.GetDuration());
+
+   // At its first frame: the root 1 back along x from the reference, the arm turned back an
+   // eighth of a turn and at half the reference's scale.
+   std::vector<rtm::vqvf> difference(3);
+   pk::SampleClip(additive, skeleton, 0.0f, difference);
+   CheckVector3(difference[0].translation, -1.0f, 0.0f, 0.0f);
+   CHECK_THAT(GetAngleZ(difference[1].rotation), WithinAbs(-pi / 4.0f, s_Tolerance));
+   CheckVector3(difference[1].scale, 0.5f, 0.5f, 0.5f);
+   // A part the clip does not animate holds no difference: identity, not the rest pose.
+   CheckVector3(difference[1].translation, 0.0f, 0.0f, 0.0f);
+   CheckVector3(difference[2].translation, 0.0f, 0.0f, 0.0f);
+   CHECK(rtm::quat_near_identity(difference[0].rotation));
+
+   // Added to the reference, every animated part is the clip's own.
+   for (const float time : {0.0f, 0.6f, 1.0f, 2.0f}) {
+      std::vector<rtm::vqvf> pose(3);
+      std::vector<rtm::vqvf> expected(3);
+      pk::SampleClip(additive, skeleton, time, difference);
+      pk::ApplyAdditive(reference, difference, 1.0f, {}, pose);
+      pk::SampleClip(clip, skeleton, time, expected);
+      CheckVector3(pose[0].translation, rtm::vector_get_x(expected[0].translation), rtm::vector_get_y(expected[0].translation), rtm::vector_get_z(expected[0].translation));
+      CHECK_THAT(GetAngleZ(pose[1].rotation), WithinAbs(GetAngleZ(expected[1].rotation), 1e-4f));
+      CheckVector3(pose[1].scale, 2.0f, 2.0f, 2.0f);
+   }
+}
+
+
+TEST_CASE("Making a clip additive is refused for an additive clip or a reference of another size", "[animation][clip][additive]") {
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip clip = MakeClip();
+   const pk::Clip additive = pk::MakeAdditiveClip(clip, skeleton.GetRestPose());
+   CHECK_THROWS_AS(pk::MakeAdditiveClip(additive, skeleton.GetRestPose()), std::invalid_argument);
+   CHECK_THROWS_AS(pk::MakeAdditiveClip(clip, skeleton.GetRestPose().first(2)), std::invalid_argument);
 }

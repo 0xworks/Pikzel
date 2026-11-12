@@ -100,17 +100,25 @@ void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, co
 }
 
 
-void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) {
+void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const std::span<const std::span<const float>> masks) {
    CheckClipCount(*m_Graph, clips);
    if (pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Evaluating an animation graph for a skeleton of {} joints into a pose of {}", skeleton.GetJointCount(), pose.size()));
+   }
+   if (masks.size() != m_Graph->GetMasks().size()) {
+      throw std::invalid_argument(std::format("An animation graph of {} bone masks was given {}", m_Graph->GetMasks().size(), masks.size()));
+   }
+   for (const std::span<const float> mask : masks) {
+      if (!mask.empty() && mask.size() != skeleton.GetJointCount()) {
+         throw std::invalid_argument(std::format("A bone mask of {} weights was given for a skeleton of {} joints", mask.size(), skeleton.GetJointCount()));
+      }
    }
    if (m_Graph->GetRoot() == NoAnimationNode) {
       std::ranges::copy(skeleton.GetRestPose(), pose.begin());
       return;
    }
    m_PoseBuffers.resize(static_cast<std::size_t>(m_Graph->GetPoseBufferCount()) * skeleton.GetJointCount());
-   EvaluateNode(m_Graph->GetRoot(), clips, skeleton, pose, 0);
+   EvaluateNode(m_Graph->GetRoot(), clips, masks, skeleton, pose, 0);
 }
 
 
@@ -136,6 +144,12 @@ bool AnimationGraphInstance::IsSynchronised(const AnimationGraphNode& node) cons
 }
 
 
+const Clip* AnimationGraphInstance::FindClip(const AnimationGraphNode& node, const std::span<const Clip* const> clips) {
+   const Clip* clip = clips[node.clip];
+   return clip != nullptr && clip->IsAdditive() == node.isAdditive ? clip : nullptr;
+}
+
+
 // The heavier input is followed, rather than always a, because it is the one that shows most:
 // when synchronisation is turned on, every clip beneath jumps to the leader's time, and the
 // leader itself does not move. At exactly half and half, b leads, as it does at weight 1.
@@ -149,6 +163,9 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
          const std::optional<float> heavier = GetLeaderTime(node.inputs[isBHeavier ? 1 : 0]);
          return heavier ? heavier : GetLeaderTime(node.inputs[isBHeavier ? 0 : 1]);
       }
+      case AnimationNodeKind::LayeredBlend:
+      case AnimationNodeKind::Additive:
+         return GetLeaderTime(node.inputs[0]);
       default:
          return std::nullopt;
    }
@@ -178,8 +195,19 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
 // group starts from where the character visibly is: the leader carries on smoothly, and only the
 // clips that were out of step with it jump. Turned off, each clip carries on from the group's
 // time on its own.
+//
+// A Layered Blend or Additive has the root motion of its base, which shares any sync group it
+// is in. Its second input is laid over the base rather than mixed with it, so it keeps time of
+// its own (or of a sync group within it), and its root motion is not used. Its events are.
 rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
+      const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+      if (GetBlendWeight(node) > NegligibleBlendWeight) {
+         UpdateNode(node.inputs[1], clips, deltaTime, nullptr);
+      }
+      return rootMotion;
+   }
    if (node.kind == AnimationNodeKind::Blend) {
       PlaybackSpan group;
       const bool isGroupStart = sync == nullptr && IsSynchronised(node);
@@ -215,7 +243,7 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
       return rootMotion;
    }
 
-   const Clip* clip = clips[node.clip];
+   const Clip* clip = FindClip(node, clips);
    if (node.kind != AnimationNodeKind::PlayClip || clip == nullptr) {
       return rtm::vqv_identity();
    }
@@ -238,7 +266,8 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
 // on its own: speed / duration for a Play Clip, so a two-second walk at speed 1 goes at 0.5 and
 // a one-second run at 1. A Blend goes at its inputs' rates blended by its weight, skipping an
 // input at a negligible weight as UpdateNode does. Nothing, for a node with no time to keep: a
-// Sample Clip, a clip not loaded or of no length, or a Blend of only those.
+// Sample Clip, a clip not loaded or of no length, or a Blend of only those. A Layered Blend or
+// Additive goes at its base's rate, as only its base shares the group's time.
 //
 // The brief (docs/AnimationBrief.md) blends durations rather than rates, as Hazel did: a group
 // of a 2 s walk and a 1 s run, half and half, lasts 1.5 s, a rate of 0.67, where blending rates
@@ -264,7 +293,10 @@ std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const
       // Only one input keeps time, so it sets the pace alone.
       return a ? a : b;
    }
-   const Clip* clip = clips[node.clip];
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
+      return GetRate(node.inputs[0], clips);
+   }
+   const Clip* clip = FindClip(node, clips);
    if (node.kind != AnimationNodeKind::PlayClip || clip == nullptr || !(clip->GetDuration() > 0.0f)) {
       return std::nullopt;
    }
@@ -283,35 +315,57 @@ rtm::vqvf AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const
 }
 
 
-// Writes the node's pose into pose. A Blend's inputs are evaluated depth first: a into pose
-// itself, then b into pose buffer poseBuffer, after which the two are blended into pose. b's own
-// blends use the buffers after poseBuffer, while a's, which are done with by the time b starts,
-// can use poseBuffer itself. So the buffers are a stack, as deep as blends are nested in b
-// inputs, and the compiled graph has counted how deep that is (GetPoseBufferCount).
-void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
+// Writes the node's pose into pose. A node that takes poses evaluates its inputs depth first:
+// the first into pose itself, then the second into pose buffer poseBuffer, after which the two
+// are combined into pose. The second input's own inputs use the buffers after poseBuffer, while
+// the first's, which are done with by the time the second starts, can use poseBuffer itself.
+// So the buffers are a stack, as deep as such nodes are nested in second inputs, and the
+// compiled graph has counted how deep that is (GetPoseBufferCount).
+void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
+      EvaluateNode(node.inputs[0], clips, masks, skeleton, pose, poseBuffer);
+      // The same choice as UpdateNode makes. A mask that cannot be used leaves the layer out.
+      const float weight = GetBlendWeight(node);
+      const std::span<const float> mask = node.mask == NoBoneMask ? std::span<const float>() : masks[node.mask];
+      if (weight <= NegligibleBlendWeight || (node.mask != NoBoneMask && mask.empty())) {
+         return;
+      }
+      const std::span<rtm::vqvf> over = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
+      EvaluateNode(node.inputs[1], clips, masks, skeleton, over, poseBuffer + 1);
+      if (node.kind == AnimationNodeKind::LayeredBlend) {
+         BlendPoses(pose, over, weight, mask, pose);
+      } else {
+         ApplyAdditive(pose, over, weight, mask, pose);
+      }
+      return;
+   }
    if (node.kind == AnimationNodeKind::Blend) {
       // The same choice of inputs as UpdateNode makes, so that an input whose time did not move
       // is not sampled either.
       const float weight = GetBlendWeight(node);
       if (weight <= NegligibleBlendWeight) {
-         EvaluateNode(node.inputs[0], clips, skeleton, pose, poseBuffer);
+         EvaluateNode(node.inputs[0], clips, masks, skeleton, pose, poseBuffer);
          return;
       }
       if (weight >= 1.0f - NegligibleBlendWeight) {
-         EvaluateNode(node.inputs[1], clips, skeleton, pose, poseBuffer);
+         EvaluateNode(node.inputs[1], clips, masks, skeleton, pose, poseBuffer);
          return;
       }
       const std::span<rtm::vqvf> b = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-      EvaluateNode(node.inputs[0], clips, skeleton, pose, poseBuffer);
-      EvaluateNode(node.inputs[1], clips, skeleton, b, poseBuffer + 1);
+      EvaluateNode(node.inputs[0], clips, masks, skeleton, pose, poseBuffer);
+      EvaluateNode(node.inputs[1], clips, masks, skeleton, b, poseBuffer + 1);
       BlendPoses(pose, b, weight, pose);
       return;
    }
 
-   const Clip* clip = clips[node.clip];
+   const Clip* clip = FindClip(node, clips);
    if (clip == nullptr) {
-      std::ranges::copy(skeleton.GetRestPose(), pose.begin());
+      if (node.isAdditive) {
+         std::ranges::fill(pose, rtm::vqv_identity());
+      } else {
+         std::ranges::copy(skeleton.GetRestPose(), pose.begin());
+      }
       return;
    }
    const float time = node.kind == AnimationNodeKind::PlayClip ? m_Times[node.state] : m_Values[node.value];

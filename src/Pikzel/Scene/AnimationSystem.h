@@ -9,10 +9,12 @@
 #include <rtm/types.h>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -28,10 +30,12 @@ struct SkeletonPose;
 // plays it, if it has one. Each Animator also gets how far root motion moved the character
 // and which clip events it passed.
 //
-// The system finds skeletons, clips and graphs through the AssetManager, loading them in the
-// background the first time they are asked for. A skeleton that is not loaded yet has no pose
-// (and its skinned meshes are not drawn) until it is; one whose Animator's clip or graph is not
-// loaded yet stands in its rest pose, and a clip made for another skeleton is not played. The
+// The system finds skeletons, clips, graphs and bone masks through the AssetManager, loading
+// them in the background the first time they are asked for. A skeleton that is not loaded yet
+// has no pose (and its skinned meshes are not drawn) until it is; one whose Animator's clip or
+// graph is not loaded yet stands in its rest pose, and a clip made for another skeleton is not
+// played. A graph's bone masks are resolved, from weights by joint name to a weight per joint,
+// once for each skeleton they are used on; a layer whose mask has not loaded yet is left out. The
 // Animation subsystem itself (Animation/) loads nothing and knows nothing of scenes; this is
 // where the two meet.
 //
@@ -50,17 +54,17 @@ public:
    // Skeletons are loaded through assets, which must outlive the system.
    explicit AnimationSystem(AssetManager& assets);
 
-   // Loads every skeleton and clip the scene uses, waiting until they have loaded
+   // Loads every skeleton, clip, graph and bone mask the scene uses, waiting until they have loaded
    // (or failed), so that the next Update poses every character. For when a scene is opened.
    void LoadAssets(const Scene& scene);
 
-   // Forgets the given skeletons, clips and graphs, so that they are loaded again when next
-   // needed: for after they have been recompiled. Instances of a graph that changed are made
+   // Forgets the given skeletons, clips, graphs and bone masks, so that they are loaded again
+   // when next needed: for after they have been recompiled. Instances of a graph that changed are made
    // again, from its start. Call AssetManager::Invalidate as well.
    void InvalidateAssets(std::span<const AssetId> ids);
 
-   // Forgets every skeleton, clip and graph, and every graph instance, for when the scene is
-   // replaced.
+   // Forgets every skeleton, clip, graph and bone mask, and every graph instance, for when the
+   // scene is replaced.
    void ReleaseAssets();
 
    // Poses every skeleton that has loaded in its rest pose, then advances every Animator's
@@ -108,10 +112,16 @@ private:
    AssetHandle<SkeletonAsset>& RequestSkeleton(AssetId id);
    AssetHandle<ClipAsset>& RequestClip(AssetId id);
    AssetHandle<AnimationGraphAsset>& RequestGraph(AssetId id);
+   AssetHandle<BoneMaskAsset>& RequestMask(AssetId id);
 
    // The clip, if it has loaded and was made for the skeleton; null otherwise, reporting once
    // a clip made for another skeleton.
    const Clip* FindPlayableClip(AssetId clipId, AssetId skeletonId, const SkeletonAsset& skeleton);
+
+   // The mask's weight for each joint of the skeleton, resolved the first time it is asked for
+   // (reporting joints it names that the skeleton does not have); empty if the mask has not
+   // loaded, or failed to.
+   std::span<const float> FindMaskWeights(AssetId maskId, AssetId skeletonId, const SkeletonAsset& skeleton);
 
    // Plays the Animator's clip, or its graph, for deltaTime seconds, into the joint-local pose.
    // Returns false, leaving the pose as it is, if there is nothing to play yet.
@@ -122,6 +132,9 @@ private:
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
    std::unordered_map<AssetId, AssetHandle<ClipAsset>> m_Clips;
    std::unordered_map<AssetId, AssetHandle<AnimationGraphAsset>> m_Graphs;
+   std::unordered_map<AssetId, AssetHandle<BoneMaskAsset>> m_Masks;
+   // Each mask's weights for each skeleton it is used on, by (mask, skeleton).
+   std::map<std::pair<AssetId, AssetId>, std::vector<float>> m_MaskWeights;
    // Each Animator's graph instance, by its entity's Id.
    std::unordered_map<Id, GraphPlayer> m_GraphPlayers;
    uint64_t m_UpdateCount = 0;
@@ -136,9 +149,10 @@ private:
    // The events an Animator's clip passed, as indices into the clip's events. Kept between
    // updates for the same reason.
    std::vector<uint32_t> m_CrossedEvents;
-   // The clips of the graph being played, one per clip slot, for the instance. Kept for the
-   // same reason.
+   // The clips of the graph being played, one per clip slot, and its masks, one per mask slot,
+   // for the instance. Kept for the same reason.
    std::vector<const Clip*> m_GraphClips;
+   std::vector<std::span<const float>> m_GraphMasks;
 };
 
 }

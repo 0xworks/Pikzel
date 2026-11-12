@@ -20,6 +20,8 @@ target_sources(
       Animation/AnimationNodes.cpp
       Animation/Blend.h
       Animation/Blend.cpp
+      Animation/BoneMask.h
+      Animation/BoneMask.cpp
       Animation/Clip.h
       Animation/Clip.cpp
       Animation/Playback.h
@@ -38,6 +40,8 @@ target_sources(
       Asset/AssetManager.cpp
       Asset/AssetTypes.h
       Asset/AssetTypes.cpp
+      Asset/BoneMaskFile.h
+      Asset/BoneMaskFile.cpp
       Asset/FbxImporter.h
       Asset/FbxImporter.cpp
       Asset/GltfImporter.h

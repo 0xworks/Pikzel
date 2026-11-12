@@ -128,3 +128,71 @@ TEST_CASE("Blending root motion blends turning, and gives no movement for moveme
    const rtm::vqvf backwards = Transform(rtm::quat_identity(), 0.0f, 0.0f, -1.0f);
    CHECK(IsNear(pk::BlendRootMotion(forwards, backwards, 0.5f), still));
 }
+
+
+TEST_CASE("Blending through a bone mask blends each joint by its weight", "[animation][blend][mask]") {
+   const std::array a = {Transform(RotationY(0.3f), 0.0f, 0.0f, 0.0f), Transform(rtm::quat_identity(), 0.0f, 0.0f, 0.0f), Transform(rtm::quat_identity(), 2.0f, 0.0f, 0.0f)};
+   const std::array b = {Transform(RotationY(-1.0f), 4.0f, 0.0f, 0.0f), Transform(rtm::quat_identity(), 4.0f, 0.0f, 0.0f), Transform(rtm::quat_identity(), 6.0f, 0.0f, 0.0f)};
+   const std::array mask = {0.0f, 0.5f, 1.0f};
+   std::array<rtm::vqvf, 3> result{};
+
+   pk::BlendPoses(a, b, 1.0f, mask, result);
+   // A joint at no weight is a's, exactly.
+   CHECK(rtm::quat_near_equal(result[0].rotation, a[0].rotation, 0.0f));
+   CHECK(IsNear(result[0], a[0]));
+   CHECK_THAT(rtm::vector_get_x(result[1].translation), WithinAbs(2.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(result[2].translation), WithinAbs(6.0f, s_Tolerance));
+
+   // The blend's weight scales the mask's.
+   pk::BlendPoses(a, b, 0.5f, mask, result);
+   CHECK_THAT(rtm::vector_get_x(result[1].translation), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(result[2].translation), WithinAbs(4.0f, s_Tolerance));
+
+   // An empty mask is every joint.
+   pk::BlendPoses(a, b, 0.5f, {}, result);
+   CHECK_THAT(rtm::vector_get_x(result[0].translation), WithinAbs(2.0f, s_Tolerance));
+
+   const std::array<float, 2> shortMask = {1.0f, 1.0f};
+   CHECK_THROWS_AS(pk::BlendPoses(a, b, 0.5f, shortMask, result), std::invalid_argument);
+}
+
+
+TEST_CASE("Adding an additive pose applies its difference, scaled by the weight", "[animation][blend][additive]") {
+   const std::array base = {Transform(RotationY(0.5f), 1.0f, 2.0f, 3.0f, 2.0f)};
+   // A difference of a turn of 0.4, a step of 1 along x, and twice the scale.
+   const std::array additive = {Transform(RotationY(0.4f), 1.0f, 0.0f, 0.0f, 2.0f)};
+   std::array<rtm::vqvf, 1> result{};
+
+   pk::ApplyAdditive(base, additive, 1.0f, {}, result);
+   CHECK(IsNear(result[0], Transform(RotationY(0.9f), 2.0f, 2.0f, 3.0f, 4.0f)));
+
+   pk::ApplyAdditive(base, additive, 0.5f, {}, result);
+   CHECK(IsNear(result[0], Transform(RotationY(0.7f), 1.5f, 2.0f, 3.0f, 3.0f)));
+
+   // No weight, or a joint the mask leaves out, is the base exactly.
+   pk::ApplyAdditive(base, additive, 0.0f, {}, result);
+   CHECK(IsNear(result[0], base[0]));
+   const std::array mask = {0.0f};
+   pk::ApplyAdditive(base, additive, 1.0f, mask, result);
+   CHECK(IsNear(result[0], base[0]));
+
+   // An identity difference adds nothing, at any weight.
+   const std::array<rtm::vqvf, 1> identity = {rtm::vqv_identity()};
+   pk::ApplyAdditive(base, identity, 0.7f, {}, result);
+   CHECK(IsNear(result[0], base[0]));
+}
+
+
+TEST_CASE("An additive rotation is applied in the joint's parent's space", "[animation][blend][additive]") {
+   // A base turned a quarter turn about y, and a difference of a quarter turn about x. Applied
+   // after the base (in the parent's space), the joint's own z axis, which the base turned to
+   // point along x, stays along x; applied before (in the joint's), it would be turned to -y.
+   const float quarter = std::numbers::pi_v<float> / 2.0f;
+   const std::array base = {Transform(RotationY(quarter), 0.0f, 0.0f, 0.0f)};
+   const std::array additive = {Transform(rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), quarter), 0.0f, 0.0f, 0.0f)};
+   std::array<rtm::vqvf, 1> result{};
+   pk::ApplyAdditive(base, additive, 1.0f, {}, result);
+   const rtm::vector4f z = rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f), result[0].rotation);
+   CHECK_THAT(rtm::vector_get_x(z), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(z), WithinAbs(0.0f, s_Tolerance));
+}

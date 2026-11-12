@@ -58,9 +58,10 @@
 //    fbx    .fbx          the same as gltf: both importers produce ModelData, split the same way
 //    hdr    .hdr          an EnvironmentAsset: the panorama, scaled down if it is very wide
 //    graph  .pkgraph      an AnimationGraphAsset: the graph, compiled (see Animation/AnimationGraph.h)
+//    mask   .pkmask       a BoneMaskAsset: the mask, checked (see BoneMaskFile.h)
 //
-// Only model sources have import settings so far; an HDR or graph source's .meta holds only
-// its id.
+// Only model sources have import settings so far; an HDR, graph or mask source's .meta holds
+// only its id.
 //
 // A graph file fails to compile if it has errors, or is not an animation graph: the only kind
 // of graph the engine runs so far. Its errors are those the graph editor shows on its nodes.
@@ -88,6 +89,7 @@ enum class AssetImporter : uint8_t {
    Fbx,
    Hdr,
    Graph,
+   Mask,
 };
 
 // Whether the importer produces a model (with ModelImportSettings), rather than a single

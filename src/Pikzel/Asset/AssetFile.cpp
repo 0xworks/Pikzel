@@ -33,7 +33,8 @@ namespace {
 // 10: animation graph nodes' synchronisation.
 // 11: animation graph Bool inputs; Blends' synchronisation as a value slot.
 // 12: animation graph clip inputs.
-constexpr uint32_t s_AssetFileVersion = 12;
+// 13: additive clips; bone masks; animation graph Layered Blend and Additive nodes.
+constexpr uint32_t s_AssetFileVersion = 13;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -222,7 +223,7 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::AnimationGraph, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::BoneMask, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -535,7 +536,7 @@ void ReadData(BinaryReader& reader, SkeletonAsset& asset) {
 
 // A clip's frames, as floats: four per rotation (x, y, z, w), three per translation and scale.
 // Then its root track, seven floats a frame (rotation, then translation: its scale is always
-// 1), and its events, each a name and a time. Its tracks' ranges, and its events' times, are
+// 1), its events, each a name and a time, and whether it is additive. Its tracks' ranges, and its events' times, are
 // checked by the clip itself when it is read.
 void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
    const Clip& clip = asset.clip;
@@ -575,6 +576,7 @@ void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
       writer.WriteString(event.name);
       writer.Write(event.time);
    }
+   writer.Write(static_cast<uint8_t>(clip.IsAdditive()));
 }
 
 
@@ -610,10 +612,11 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
       event.name = reader.ReadString();
       event.time = reader.Read<float>();
    }
+   const bool isAdditive = ReadFlag(reader);
 
    // The clip checks its own tracks and events.
    try {
-      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events));
+      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), isAdditive);
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }
@@ -621,9 +624,10 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
-// state index, whether it loops, its two input nodes, and the authored node it came from), then
-// its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit), its
-// constants and its clip inputs' names. The graph checks its own indices when it is read.
+// state index, whether it loops, its two input nodes, its mask slot, whether its pose is
+// additive, and the authored node it came from), then its root, its clip slots' ids, its graph
+// inputs (name, type, default value, limits and unit), its constants, its clip inputs' names
+// and its mask slots' ids. The graph checks its own indices when it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
    writer.WriteString(asset.name);
@@ -636,6 +640,8 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.state);
       writer.Write(static_cast<uint8_t>(node.isLooping));
       writer.Write(node.inputs);
+      writer.Write(node.mask);
+      writer.Write(static_cast<uint8_t>(node.isAdditive));
       writer.Write(static_cast<uint32_t>(node.source));
    }
    writer.Write(graph.GetRoot());
@@ -657,21 +663,27 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    for (const std::string& name : graph.GetClipInputs()) {
       writer.WriteString(name);
    }
+   writer.WriteCount(graph.GetMasks().size());
+   for (const AssetId mask : graph.GetMasks()) {
+      WriteId(writer, mask);
+   }
 }
 
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
-   // A node is a byte of kind, seven uint32s and a flag.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(30));
+   // A node is a byte of kind, eight uint32s and two flags.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(35));
    for (AnimationGraphNode& node : nodes) {
-      node.kind = ReadEnum(reader, AnimationNodeKind::Blend, "An animation graph node's kind");
+      node.kind = ReadEnum(reader, AnimationNodeKind::Additive, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.sync = reader.Read<uint32_t>();
       node.state = reader.Read<uint32_t>();
       node.isLooping = ReadFlag(reader);
       node.inputs = reader.Read<std::array<uint32_t, 2>>();
+      node.mask = reader.Read<uint32_t>();
+      node.isAdditive = ReadFlag(reader);
       node.source = static_cast<NodeId>(reader.Read<uint32_t>());
    }
    const auto root = reader.Read<uint32_t>();
@@ -696,11 +708,40 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    for (std::string& name : clipInputs) {
       name = reader.ReadString();
    }
+   std::vector<AssetId> masks(reader.ReadCount(2 * sizeof(uint64_t)));
+   for (AssetId& mask : masks) {
+      mask = ReadId(reader);
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
+   }
+}
+
+
+// A bone mask's skeleton, then its weights, each a joint's name and its weight, in the order of
+// their names.
+void WriteData(BinaryWriter& writer, const BoneMaskAsset& asset) {
+   writer.WriteString(asset.name);
+   WriteId(writer, asset.skeleton);
+   writer.WriteCount(asset.mask.weights.size());
+   for (const auto& [joint, weight] : asset.mask.weights) {
+      writer.WriteString(joint);
+      writer.Write(weight);
+   }
+}
+
+
+void ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
+   asset.name = reader.ReadString();
+   asset.skeleton = ReadId(reader);
+   // A weight is at least its name's length and its value.
+   const std::size_t count = reader.ReadCount(sizeof(uint32_t) + sizeof(float));
+   for (std::size_t i = 0; i < count; ++i) {
+      std::string joint = reader.ReadString();
+      asset.mask.weights[std::move(joint)] = reader.Read<float>();
    }
 }
 
@@ -767,6 +808,11 @@ std::vector<std::byte> SerializeAsset(const AssetId id, const AnimationGraphAsse
 }
 
 
+std::vector<std::byte> SerializeAsset(const AssetId id, const BoneMaskAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
    BinaryReader reader(data);
@@ -808,6 +854,7 @@ template EnvironmentAsset DeserializeAsset<EnvironmentAsset>(std::span<const std
 template SkeletonAsset DeserializeAsset<SkeletonAsset>(std::span<const std::byte>, AssetId);
 template ClipAsset DeserializeAsset<ClipAsset>(std::span<const std::byte>, AssetId);
 template AnimationGraphAsset DeserializeAsset<AnimationGraphAsset>(std::span<const std::byte>, AssetId);
+template BoneMaskAsset DeserializeAsset<BoneMaskAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -817,6 +864,7 @@ template void WriteAssetFile<EnvironmentAsset>(const std::filesystem::path&, Ass
 template void WriteAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId, const SkeletonAsset&);
 template void WriteAssetFile<ClipAsset>(const std::filesystem::path&, AssetId, const ClipAsset&);
 template void WriteAssetFile<AnimationGraphAsset>(const std::filesystem::path&, AssetId, const AnimationGraphAsset&);
+template void WriteAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetId, const BoneMaskAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -826,5 +874,6 @@ template EnvironmentAsset ReadAssetFile<EnvironmentAsset>(const std::filesystem:
 template SkeletonAsset ReadAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetId);
 template ClipAsset ReadAssetFile<ClipAsset>(const std::filesystem::path&, AssetId);
 template AnimationGraphAsset ReadAssetFile<AnimationGraphAsset>(const std::filesystem::path&, AssetId);
+template BoneMaskAsset ReadAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetId);
 
 }

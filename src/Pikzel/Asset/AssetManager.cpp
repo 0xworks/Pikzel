@@ -34,6 +34,7 @@ template struct Slot<EnvironmentAsset>;
 template struct Slot<SkeletonAsset>;
 template struct Slot<ClipAsset>;
 template struct Slot<AnimationGraphAsset>;
+template struct Slot<BoneMaskAsset>;
 
 }
 

@@ -29,10 +29,35 @@ struct RootMotionSettings {
    bool operator==(const RootMotionSettings&) const = default;
 };
 
+// What an additive clip's differences are taken from (see MakeAdditiveClip).
+enum class AdditiveReference : uint8_t {
+   // The skeleton's rest pose. Simple, and what a clip authored as a difference from the bind
+   // pose wants.
+   RestPose,
+   // A frame of a clip of the same skeleton: the clip itself (often its first frame), or
+   // another, such as the idle a lean was authored on top of.
+   ClipFrame,
+};
+
+// Makes a clip additive (see "Additive poses" in Animation/Blend.h).
+struct AdditiveSettings {
+   AdditiveReference reference = AdditiveReference::RestPose;
+   // For ClipFrame: the reference clip's name, as in ModelImportSettings::clips. Empty for the
+   // clip itself.
+   std::string clip;
+   // For ClipFrame: seconds from the reference clip's start. Clamped to the clip.
+   float time = 0.0f;
+
+   bool operator==(const AdditiveSettings&) const = default;
+};
+
 // Settings for one clip, which add to or override the model's.
 struct ClipImportSettings {
    // Replaces the model's root motion settings for this clip, if set.
    std::optional<RootMotionSettings> rootMotion;
+   // Makes the clip additive, if set: a difference from a reference pose, to be added to other
+   // poses by an animation graph's Additive node.
+   std::optional<AdditiveSettings> additive;
    // Times in seconds from the clip's start. Events outside the clip are moved to its nearest
    // end, and reported.
    std::vector<ClipEvent> events;
@@ -107,7 +132,10 @@ struct ImportedModel {
 //
 // Root motion is extracted from the joint the settings name (ExtractRootMotion), in each clip
 // whose skeleton has a joint of that name; a clip whose skeleton has none is reported and
-// left as it is. Clips are given the events their settings list.
+// left as it is. Clips are given the events their settings list. A clip whose settings make it
+// additive has its reference pose taken out of it (MakeAdditiveClip) once every clip has been
+// made, so that its reference can be a frame of any of them; a reference clip that does not
+// exist, or is of another skeleton, is reported, and the rest pose used instead.
 //
 // Sub-asset ids are derived from sourceId and a key made of the kind and name of each
 // part, "Mesh/Body", "Material/Visor", "Texture/BaseColor", "Skeleton/Hips" (a skeleton's key

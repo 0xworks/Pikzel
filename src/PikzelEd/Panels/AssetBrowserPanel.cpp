@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "PikzelImGui/Scoped.h"
@@ -13,8 +14,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <format>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -100,10 +103,30 @@ void DragAsset(const AssetId id, const std::string& label) {
 
 
 // Whether an asset of this type can be dragged anywhere: a model into the scene, an
-// environment, clip or animation graph onto the component that uses it, and a clip onto an
-// animation graph's node.
+// environment, clip or animation graph onto the component that uses it, a clip or bone mask
+// onto an animation graph's node, and a skeleton onto a bone mask.
 bool IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton;
+}
+
+
+// Whether a source compiles into a single asset that is edited in the editor (a graph or a bone
+// mask), and so is drawn as a leaf, with nothing to open.
+bool IsEditedSource(const AssetSource& source) {
+   return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask;
+}
+
+
+// A file name made from a name that may hold characters file names cannot (a skeleton named
+// after its root joint, "mixamorig:Hips").
+std::string MakeFileName(const std::string_view name) {
+   std::string fileName(name);
+   for (char& c : fileName) {
+      if (std::string_view(R"(<>:"/\|?*)").contains(c) || static_cast<unsigned char>(c) < 32) {
+         c = '_';
+      }
+   }
+   return fileName;
 }
 
 
@@ -177,9 +200,42 @@ void DrawRootMotionRows(RootMotionSettings& settings, const std::span<const Asse
 }
 
 
-// One clip's settings: its own root motion, if it overrides the model's. Its events are edited
-// in the clip viewer, where they can be placed while watching the clip.
-void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+// Rows for making a clip additive, in a PropertyTable. clips names the model's clips, to choose
+// a reference clip from.
+void DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::string> clips) {
+   static constexpr std::array<const char*, 2> references = {"Rest Pose", "Clip Frame"};
+   int reference = static_cast<int>(settings.reference);
+   if (Widgets::Combo("Reference", reference, references)) {
+      settings.reference = static_cast<AdditiveReference>(reference);
+   }
+   ImGui::SetItemTooltip("The pose the clip's movement is measured from: the skeleton's rest pose, or a frame of a clip, such as the idle a lean was made on top of.");
+   if (settings.reference != AdditiveReference::ClipFrame) {
+      return;
+   }
+
+   Widgets::Row("Reference Clip");
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   if (ImGui::BeginCombo("##ReferenceClip", settings.clip.empty() ? "(this clip)" : settings.clip.c_str(), ImGuiComboFlags_HeightLarge)) {
+      if (ImGui::Selectable("(this clip)", settings.clip.empty())) {
+         settings.clip.clear();
+      }
+      for (const std::string& clip : clips) {
+         if (ImGui::Selectable(clip.c_str(), clip == settings.clip)) {
+            settings.clip = clip;
+         }
+      }
+      ImGui::EndCombo();
+   }
+   ImGui::SetItemTooltip("The clip whose frame the movement is measured from. It must be of the same skeleton.");
+   Widgets::Float("Reference Time", settings.time, {.speed = 0.01f, .min = 0.0f, .max = 1000.0f, .format = "%.2f s"});
+   ImGui::SetItemTooltip("Which frame of the reference clip, in seconds from its start.");
+}
+
+
+// One clip's settings: its own root motion, if it overrides the model's, and whether it is
+// additive. Its events are edited in the clip viewer, where they can be placed while watching
+// the clip.
+void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints, const std::span<const std::string> clips) {
    if (const PropertyTable table("Clip"); table) {
       bool hasOwnRootMotion = settings.rootMotion.has_value();
       if (Widgets::Checkbox("Own Root Motion", hasOwnRootMotion)) {
@@ -188,6 +244,15 @@ void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings
       ImGui::SetItemTooltip("Root motion settings of its own, rather than the model's.");
       if (settings.rootMotion) {
          DrawRootMotionRows(*settings.rootMotion, joints);
+      }
+
+      bool isAdditive = settings.additive.has_value();
+      if (Widgets::Checkbox("Additive", isAdditive)) {
+         settings.additive = isAdditive ? std::optional(AdditiveSettings{}) : std::nullopt;
+      }
+      ImGui::SetItemTooltip("Store the clip as its movement away from a reference pose, to be added to other poses by an animation graph's Additive node.");
+      if (settings.additive) {
+         DrawAdditiveRows(*settings.additive, clips);
       }
    }
    if (!settings.events.empty()) {
@@ -273,10 +338,27 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       ImGui::EndTable();
    }
 
+   if (std::exchange(m_IsMaskSaveRequested, false)) {
+      if (const AssetSource* source = m_Database.FindSource(m_EditedMaskSource)) {
+         try {
+            SaveBoneMaskSource(m_Database.GetAssetsDirectory() / source->path, m_EditedMask);
+            m_SavedMask = m_EditedMask;
+            m_ReimportRequest = source->id;
+         } catch (const std::exception& e) {
+            PKZL_LOG_ERROR("{}", e.what());
+         }
+      }
+   }
    if (std::exchange(m_IsRefreshRequested, false)) {
       m_Database.Refresh();
       m_OnCompiled(m_Database.CompileStale());
       m_JointsSource = {};
+      if (const std::optional<std::filesystem::path> created = std::exchange(m_CreatedMask, std::nullopt)) {
+         const auto source = std::ranges::find(m_Database.GetSources(), *created, &AssetSource::path);
+         if (source != m_Database.GetSources().end()) {
+            m_SelectedSource = source->id;
+         }
+      }
    }
    if (std::exchange(m_IsApplyRequested, false)) {
       m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
@@ -315,7 +397,7 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
    const ScopedId id(&source);
    const bool isGraph = source.importer == AssetImporter::Graph;
    ImGuiTreeNodeFlags flags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
-   if (source.assets.empty() || isGraph) {
+   if (source.assets.empty() || IsEditedSource(source)) {
       flags |= ImGuiTreeNodeFlags_Leaf;
    }
    if (source.id == m_SelectedSource) {
@@ -335,6 +417,8 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
          m_OnOpenGraph(m_Database.GetAssetsDirectory() / source.path);
       }
       ImGui::SetItemTooltip("Double-click to open the graph; drag it onto an Animator to play it.");
+   } else if (source.importer == AssetImporter::Mask) {
+      ImGui::SetItemTooltip("Select to edit the mask's weights; drag it onto the Mask of a Layered Blend or Additive node.");
    }
    if (const AssetInfo* asset = FindDraggableAsset(source)) {
       DragAsset(asset->id, label);
@@ -362,7 +446,7 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
    if (!isOpen) {
       return;
    }
-   if (isGraph) {
+   if (IsEditedSource(source)) {
       ImGui::TreePop();
       return;
    }
@@ -382,6 +466,13 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
          ImGui::SetItemTooltip("%s %s\nDouble-click to view it, and edit its events.", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
       } else {
          ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
+      }
+      if (asset.type == AssetType::Skeleton && ImGui::BeginPopupContextItem("SkeletonMenu")) {
+         if (ImGui::MenuItem("New Bone Mask")) {
+            CreateMask(source, asset);
+         }
+         ImGui::SetItemTooltip("Start a bone mask for this skeleton, in a new file beside the model.");
+         ImGui::EndPopup();
       }
       const ScopedTreeRowStyle rowStyle;
       ImGui::SameLine();
@@ -442,6 +533,10 @@ void AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
    }
 
    if (ImGui::TreeNode("Clips")) {
+      std::vector<std::string> clipNames;
+      for (const AssetInfo& asset : source.assets | std::views::filter(isClip)) {
+         clipNames.push_back(asset.name);
+      }
       for (const AssetInfo& asset : source.assets | std::views::filter(isClip)) {
          // A clip's settings are kept only while there is something in them, so that the
          // .meta lists only the clips that have been set up.
@@ -451,7 +546,7 @@ void AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
          // A clip with settings of its own is marked; the ### keeps its id the same either way.
          const std::string label = std::format("{}{}###{}", asset.name, isSet ? " *" : "", asset.name);
          if (ImGui::TreeNode(label.c_str())) {
-            DrawClipSettingsRows(settings, m_EditedSettings.rootMotion, m_Joints);
+            DrawClipSettingsRows(settings, m_EditedSettings.rootMotion, m_Joints, clipNames);
             ImGui::TreePop();
          }
          if (settings != ClipImportSettings{}) {
@@ -499,6 +594,10 @@ void AssetBrowserPanel::DrawDetails() {
    }
    ImGui::Spacing();
 
+   if (source->importer == AssetImporter::Mask) {
+      DrawMaskDetails(*source);
+      return;
+   }
    if (!IsModelImporter(source->importer)) {
       ImGui::TextDisabled("No import settings");
       if (ImGui::Button("Reimport")) {
@@ -537,6 +636,200 @@ void AssetBrowserPanel::DrawDetails() {
          m_ReimportRequest = source->id;
       }
       ImGui::SetItemTooltip("Import the source again with its saved settings.");
+   }
+}
+
+
+void AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& skeleton) {
+   const std::filesystem::path folder = source.path.parent_path();
+   const std::string name = MakeFileName(std::format("{} Mask", skeleton.name));
+   std::filesystem::path path = folder / Filesystem::FromUtf8(name + std::string(BoneMaskFileExtension));
+   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
+      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", name, number, BoneMaskFileExtension));
+   }
+   try {
+      SaveBoneMaskSource(m_Database.GetAssetsDirectory() / path, {.skeleton = skeleton.id});
+      m_CreatedMask = path;
+      m_IsRefreshRequested = true;
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+   }
+}
+
+
+void AssetBrowserPanel::LoadMaskJoints(const AssetId skeleton) {
+   if (m_MaskJointsSkeleton == skeleton) {
+      return;
+   }
+   m_MaskJointsSkeleton = skeleton;
+   m_MaskJoints.clear();
+   if (skeleton.IsNull()) {
+      return;
+   }
+   try {
+      const SkeletonAsset skeletonAsset = ReadAssetFile<SkeletonAsset>(m_Database.GetCompiledDirectory(), skeleton);
+      const Skeleton& joints = skeletonAsset.skeleton;
+      for (uint32_t joint = 0; joint < joints.GetJointCount(); ++joint) {
+         const uint16_t parent = joints.GetParents()[joint];
+         // Parents come before their children, so a parent's depth is already known.
+         const bool isRoot = parent == NoParent;
+         m_MaskJoints.push_back({.name = joints.GetJointNames()[joint], .depth = isRoot ? 0 : m_MaskJoints[parent].depth + 1, .parent = isRoot ? -1 : static_cast<int32_t>(parent)});
+      }
+   } catch (const std::exception& e) {
+      PKZL_LOG_WARN("Cannot list the joints of skeleton {}: {}", skeleton, e.what());
+   }
+}
+
+
+// The mask being edited is a copy, saved to its file only when applied, as a model's import
+// settings are. Selecting a different mask starts the copy afresh from its file. Changes made
+// to the file elsewhere while it is selected are not picked up until it is selected again.
+void AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
+   if (m_EditedMaskSource != source.id) {
+      m_EditedMaskSource = source.id;
+      m_MaskError.clear();
+      try {
+         m_SavedMask = LoadBoneMaskSource(m_Database.GetAssetsDirectory() / source.path);
+      } catch (const std::exception& e) {
+         m_SavedMask = {};
+         m_MaskError = e.what();
+      }
+      m_EditedMask = m_SavedMask;
+   }
+   if (!m_MaskError.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::Error);
+      ImGui::TextWrapped("%s", m_MaskError.c_str());
+      return;
+   }
+
+   if (const PropertyTable table("Mask"); table) {
+      const AssetInfo* skeleton = m_EditedMask.skeleton.IsNull() ? nullptr : m_Database.FindAsset(m_EditedMask.skeleton);
+      Widgets::Text("Skeleton", m_EditedMask.skeleton.IsNull() ? "None" : skeleton != nullptr ? skeleton->name
+                                                                                              : std::format("Missing {}", m_EditedMask.skeleton));
+      if (ImGui::BeginDragDropTarget()) {
+         if (const std::optional<AssetId> dropped = AcceptAssetDrop(m_Database, AssetType::Skeleton)) {
+            m_EditedMask.skeleton = *dropped;
+         }
+         ImGui::EndDragDropTarget();
+      }
+      ImGui::SetItemTooltip("The skeleton whose joints are listed to give weights to. Drag another skeleton here to change it. The mask names its joints, so it works on any skeleton with joints of the same names.");
+   }
+
+   DrawMaskWeights();
+
+   ImGui::Spacing();
+   if (m_EditedMask != m_SavedMask) {
+      if (ImGui::Button("Apply")) {
+         m_IsMaskSaveRequested = true;
+      }
+      ImGui::SetItemTooltip("Save the mask to its file, and compile it.");
+      ImGui::SameLine();
+      if (ImGui::Button("Revert")) {
+         m_EditedMask = m_SavedMask;
+      }
+      ImGui::SetItemTooltip("Go back to the saved mask.");
+      ImGui::SameLine();
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextUnformatted("Not applied");
+   }
+}
+
+
+// The skeleton's joints as a tree, each with its weight. A joint with no weight is left out of
+// the mask altogether, so the file lists only the joints the mask covers. Most masks cover whole
+// branches (an arm, the upper body), so each joint's menu sets its whole branch at once.
+void AssetBrowserPanel::DrawMaskWeights() {
+   LoadMaskJoints(m_EditedMask.skeleton);
+   std::map<std::string, float, std::less<>>& weights = m_EditedMask.mask.weights;
+   if (m_MaskJoints.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextWrapped("Choose a skeleton, by dragging one here from a model, to give its joints weights.");
+      return;
+   }
+
+   const auto setWeight = [&](const std::string& joint, const float weight) {
+      if (weight > 0.0f) {
+         weights[joint] = std::min(weight, 1.0f);
+      } else {
+         weights.erase(joint);
+      }
+   };
+   // Sets a joint's weight, and every joint's below it. Parents come before their children, so
+   // one pass from the joint finds every joint whose parent is in the branch.
+   const auto setBranch = [&](const std::size_t root, const float weight) {
+      std::vector<bool> isInBranch(m_MaskJoints.size(), false);
+      for (std::size_t joint = root; joint < m_MaskJoints.size(); ++joint) {
+         const int32_t parent = m_MaskJoints[joint].parent;
+         isInBranch[joint] = joint == root || (parent >= 0 && isInBranch[static_cast<std::size_t>(parent)]);
+         if (isInBranch[joint]) {
+            setWeight(m_MaskJoints[joint].name, weight);
+         }
+      }
+   };
+
+   if (ImGui::Button("Clear")) {
+      weights.clear();
+   }
+   ImGui::SetItemTooltip("Give every joint a weight of 0.");
+   ImGui::SameLine();
+   if (ImGui::Button("All")) {
+      setBranch(0, 1.0f);
+      for (std::size_t joint = 1; joint < m_MaskJoints.size(); ++joint) {
+         if (m_MaskJoints[joint].parent < 0) {
+            setBranch(joint, 1.0f);
+         }
+      }
+   }
+   ImGui::SetItemTooltip("Give every joint a weight of 1.");
+   ImGui::SameLine();
+   ImGui::TextDisabled("Right-click a joint to set its whole branch.");
+
+   if (ImGui::BeginTable("MaskWeights", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Joint", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+      ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+      for (std::size_t joint = 0; joint < m_MaskJoints.size(); ++joint) {
+         const MaskJoint& maskJoint = m_MaskJoints[joint];
+         const ScopedId id(static_cast<int>(joint));
+         const auto found = weights.find(maskJoint.name);
+         float weight = found != weights.end() ? found->second : 0.0f;
+
+         ImGui::TableNextRow();
+         ImGui::TableNextColumn();
+         ImGui::AlignTextToFramePadding();
+         {
+            const ScopedColor color(ImGuiCol_Text, weight > 0.0f ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::TextMuted);
+            ImGui::Text("%*s%s", static_cast<int>(maskJoint.depth * 2), "", maskJoint.name.c_str());
+         }
+         if (ImGui::BeginPopupContextItem("JointMenu")) {
+            if (ImGui::MenuItem("Set Branch to 1")) {
+               setBranch(joint, 1.0f);
+            }
+            if (ImGui::MenuItem("Set Branch to 0")) {
+               setBranch(joint, 0.0f);
+            }
+            if (ImGui::MenuItem("Set Branch to This Weight", nullptr, false, weight > 0.0f)) {
+               setBranch(joint, weight);
+            }
+            ImGui::EndPopup();
+         }
+
+         ImGui::TableNextColumn();
+         ImGui::SetNextItemWidth(-FLT_MIN);
+         if (ImGui::SliderFloat("##Weight", &weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+            setWeight(maskJoint.name, weight);
+         }
+      }
+      ImGui::EndTable();
+   }
+
+   // Joints the mask names that the skeleton does not have are kept, as they may be meant for
+   // another skeleton of the rig, but said.
+   const std::size_t unknownCount = std::ranges::count_if(weights, [&](const auto& weight) {
+      return !std::ranges::contains(m_MaskJoints, weight.first, &MaskJoint::name);
+   });
+   if (unknownCount > 0) {
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextWrapped("%zu weighted joint%s not in this skeleton, kept as they are.", unknownCount, unknownCount == 1 ? " is" : "s are");
    }
 }
 

@@ -2,6 +2,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 #include "TemporaryDirectory.h"
@@ -10,6 +11,7 @@
 
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <any>
 #include <array>
 #include <chrono>
@@ -476,4 +478,61 @@ TEST_CASE("Creating a project makes an empty Assets folder, and only in an empty
    pk::AssetDatabase database(project);
    database.Refresh();
    CHECK(database.GetSources().empty());
+}
+
+
+TEST_CASE("Additive clip settings are saved in the .meta file", "[asset][database][animation]") {
+   const TestProject project("DatabaseAdditive");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const pk::AssetId id = database.GetSources()[0].id;
+
+   pk::ModelImportSettings settings;
+   settings.clips["Lean"].additive = pk::AdditiveSettings{.reference = pk::AdditiveReference::ClipFrame, .clip = "Idle", .time = 0.5f};
+   settings.clips["Breathe"].additive = pk::AdditiveSettings{};
+   database.SetImportSettings(id, settings);
+
+   const std::string meta = ReadText(project.GetModels() / "Triangle.gltf.meta");
+   CHECK(meta.find(R"("reference": "frame")") != std::string::npos);
+   CHECK(meta.find(R"("reference": "rest")") != std::string::npos);
+
+   pk::AssetDatabase reopened(project.directory.GetPath());
+   reopened.Refresh();
+   CHECK(reopened.GetSources()[0].settings == settings);
+}
+
+
+TEST_CASE("Bone mask files compile into bone mask assets, or report their errors", "[asset][database][animation]") {
+   const TestProject project("DatabaseMask");
+   const std::filesystem::path path = project.directory.GetPath() / "Assets" / "Upper Body.pkmask";
+   const pk::AssetId skeleton{.High = 7, .Low = 8};
+   pk::SaveBoneMaskSource(path, {.skeleton = skeleton, .mask = {.weights = {{"Spine", 0.5f}, {"LeftArm", 1.0f}}}});
+
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const auto findMask = [&]() -> const pk::AssetSource* {
+      const auto source = std::ranges::find(database.GetSources(), pk::AssetImporter::Mask, &pk::AssetSource::importer);
+      return source != database.GetSources().end() ? &*source : nullptr;
+   };
+   REQUIRE(findMask() != nullptr);
+   database.CompileStale();
+   const pk::AssetSource& source = *findMask();
+   CHECK(source.state == pk::AssetSourceState::Compiled);
+   REQUIRE(source.assets.size() == 1);
+   CHECK(source.assets[0].id == source.id);
+   CHECK(source.assets[0].type == pk::AssetType::BoneMask);
+
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   const auto handle = manager.Load<pk::BoneMaskAsset>(source.id);
+   const pk::BoneMaskAsset& asset = handle.Wait();
+   CHECK(asset.name == "Upper Body");
+   CHECK(asset.skeleton == skeleton);
+   CHECK(asset.mask.weights.at("Spine") == 0.5f);
+
+   // A weight out of range fails to compile.
+   WriteText(path, R"({"format": "Pikzel Bone Mask", "version": 1, "skeleton": "", "weights": {"Spine": 2}})");
+   Touch(path);
+   database.Refresh();
+   CHECK(database.CompileStale().failedCount == 1);
+   CHECK(findMask()->state == pk::AssetSourceState::Failed);
 }

@@ -62,7 +62,7 @@ void SampleTrack(const ClipTrack& track, const std::span<const T> values, const 
 }
 
 
-Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events)
+Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events, const bool isAdditive)
 : m_Duration(duration)
 , m_FrameCount(frameCount)
 , m_Joints(std::move(joints))
@@ -70,7 +70,8 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
 , m_Translations(std::move(translations))
 , m_Scales(std::move(scales))
 , m_RootMotion(std::move(rootMotion))
-, m_Events(std::move(events)) {
+, m_Events(std::move(events))
+, m_IsAdditive(isAdditive) {
    if (m_FrameCount == 0) {
       throw std::invalid_argument("A clip must have at least one frame");
    }
@@ -148,12 +149,21 @@ std::span<const ClipEvent> Clip::GetEvents() const {
 }
 
 
+bool Clip::IsAdditive() const {
+   return m_IsAdditive;
+}
+
+
 void SampleClip(const Clip& clip, const Skeleton& skeleton, const float time, const std::span<rtm::vqvf> pose) {
    if (clip.GetJointCount() != skeleton.GetJointCount() || pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Sampling a clip of {} joints for a skeleton of {} into a pose of {}; they must all be the same", clip.GetJointCount(), skeleton.GetJointCount(), pose.size()));
    }
 
-   std::ranges::copy(skeleton.GetRestPose(), pose.begin());
+   if (clip.IsAdditive()) {
+      std::ranges::fill(pose, rtm::vqv_identity());
+   } else {
+      std::ranges::copy(skeleton.GetRestPose(), pose.begin());
+   }
 
    const FramePosition position = FindFrames(clip, time);
    const auto lerpVector = [](const rtm::vector4f a, const rtm::vector4f b, const float alpha) {
@@ -182,6 +192,48 @@ rtm::vqvf SampleRootMotion(const Clip& clip, const float time) {
    const rtm::vqvf& before = track[position.before];
    const rtm::vqvf& after = track[position.after];
    return rtm::vqv_set(rtm::quat_lerp(before.rotation, after.rotation, position.alpha), rtm::vector_lerp(before.translation, after.translation, position.alpha), rtm::vector_set(1.0f));
+}
+
+
+// Each value of a track becomes its difference from the reference's value for that part of
+// that joint. The tracks keep their ranges, so a track that was constant stays constant.
+Clip MakeAdditiveClip(const Clip& clip, const std::span<const rtm::vqvf> reference) {
+   if (clip.IsAdditive()) {
+      throw std::invalid_argument("The clip is already additive");
+   }
+   if (reference.size() != clip.GetJointCount()) {
+      throw std::invalid_argument(std::format("Making a clip of {} joints additive against a reference pose of {}", clip.GetJointCount(), reference.size()));
+   }
+   std::vector<rtm::quatf> rotations(clip.GetRotations().begin(), clip.GetRotations().end());
+   std::vector<rtm::vector4f> translations(clip.GetTranslations().begin(), clip.GetTranslations().end());
+   std::vector<rtm::vector4f> scales(clip.GetScales().begin(), clip.GetScales().end());
+
+   const std::span<const ClipJoint> joints = clip.GetJoints();
+   for (std::size_t joint = 0; joint < joints.size(); ++joint) {
+      const rtm::vqvf& r = reference[joint];
+      // a * inverse(r): rtm::quat_mul(x, y) applies x, then y.
+      const rtm::quatf inverseRotation = rtm::quat_conjugate(rtm::quat_normalize(r.rotation));
+      for (uint32_t i = 0; i < joints[joint].rotation.count; ++i) {
+         rtm::quatf& value = rotations[joints[joint].rotation.first + i];
+         value = rtm::quat_normalize(rtm::quat_mul(inverseRotation, value));
+      }
+      for (uint32_t i = 0; i < joints[joint].translation.count; ++i) {
+         rtm::vector4f& value = translations[joints[joint].translation.first + i];
+         value = rtm::vector_sub(value, r.translation);
+      }
+      // A reference scale of 0 on an axis has no ratio to take: that axis is left unscaled.
+      const auto ratio = [](const float a, const float b) {
+         return b != 0.0f ? a / b : 1.0f;
+      };
+      for (uint32_t i = 0; i < joints[joint].scale.count; ++i) {
+         rtm::vector4f& value = scales[joints[joint].scale.first + i];
+         value = rtm::vector_set(ratio(rtm::vector_get_x(value), rtm::vector_get_x(r.scale)), ratio(rtm::vector_get_y(value), rtm::vector_get_y(r.scale)), ratio(rtm::vector_get_z(value), rtm::vector_get_z(r.scale)), 0.0f);
+      }
+   }
+
+   std::vector<rtm::vqvf> rootMotion(clip.GetRootMotion().begin(), clip.GetRootMotion().end());
+   std::vector<ClipEvent> events(clip.GetEvents().begin(), clip.GetEvents().end());
+   return Clip(clip.GetDuration(), clip.GetFrameCount(), std::vector<ClipJoint>(joints.begin(), joints.end()), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), true);
 }
 
 }

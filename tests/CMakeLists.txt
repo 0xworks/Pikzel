@@ -12,6 +12,7 @@ target_sources(
       TemporaryDirectory.h
       Animation/AnimationGraphTests.cpp
       Animation/BlendTests.cpp
+      Animation/BoneMaskTests.cpp
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RootMotionTests.cpp
@@ -20,6 +21,7 @@ target_sources(
       Asset/AssetDatabaseTests.cpp
       Asset/AssetFileTests.cpp
       Asset/AssetManagerTests.cpp
+      Asset/BoneMaskFileTests.cpp
       Asset/FbxImporterTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
