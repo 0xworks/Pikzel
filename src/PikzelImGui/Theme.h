@@ -74,6 +74,14 @@ inline constexpr ImVec4 AxisZActive = FromRgb(0x305AA8);
 // like a terminal. Warnings and errors use Warning and Error, and debug messages TextMuted.
 inline constexpr ImVec4 ConsoleText = FromRgb(0x5FD068);
 
+// Node title bars in the graph editor. Most nodes get a color worked out from their category
+// (see GraphEditor.cpp); these are for nodes with no category, the nodes that bring values into
+// a graph and take them out, and nodes of a type that is not known.
+inline constexpr ImVec4 NodeHeader = FromRgb(0x3E4046);
+inline constexpr ImVec4 NodeHeaderInput = FromRgb(0x3F5A2E);
+inline constexpr ImVec4 NodeHeaderOutput = FromRgb(0x6A3A3C);
+inline constexpr ImVec4 NodeHeaderUnknown = FromRgb(0x7A2A25);
+
 inline constexpr ImVec4 Warning = FromRgb(0xE6B43C);
 inline constexpr ImVec4 Error = FromRgb(0xE65046);
 

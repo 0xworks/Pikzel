@@ -135,7 +135,33 @@ ImVec4 GetPinTypeColor(const std::string_view type) {
 }
 
 
-// A pin's circle: filled when the pin is linked.
+// The color of a node's title bar. Nodes of one category share a color, worked out from the
+// category's name as pin colors are from their type's, but darker and less saturated, so that
+// the white title reads on it and the bars do not compete with the pins. The built-in nodes
+// that bring values into a graph, and take them out, have colors of their own, as does a node
+// whose type is not known.
+ImVec4 GetNodeHeaderColor(const Node& node, const NodeDescription* description) {
+   if (description == nullptr) {
+      return Theme::NodeHeaderUnknown;
+   }
+   if (node.type == GraphInputNodeType || node.type == InterfaceInputNodeType) {
+      return Theme::NodeHeaderInput;
+   }
+   if (node.type == InterfaceOutputNodeType) {
+      return Theme::NodeHeaderOutput;
+   }
+   if (description->category.empty()) {
+      return Theme::NodeHeader;
+   }
+   const std::size_t hash = std::hash<std::string_view>{}(description->category);
+   ImVec4 color(0.0f, 0.0f, 0.0f, 1.0f);
+   ImGui::ColorConvertHSVtoRGB(static_cast<float>(hash % 360) / 360.0f, 0.45f, 0.42f, color.x, color.y, color.z);
+   return color;
+}
+
+
+// A pin's icon: a circle, filled when the pin is linked, with a small arrowhead pointing right,
+// the way values flow, from outputs on the right of a node to inputs on the left of the next.
 // Every pin row is as tall as an inline value's frame, with its label aligned to the frame's text
 // (AlignTextToFramePadding), whether or not it has a value. Rows are then the same height in
 // both columns, so inputs and outputs line up across the node. The icon is as tall as the row,
@@ -143,16 +169,21 @@ ImVec4 GetPinTypeColor(const std::string_view type) {
 void DrawPinIcon(const ImVec4& color, const bool isLinked) {
    const float size = ImGui::GetTextLineHeight();
    const float height = ImGui::GetFrameHeight();
-   ImGui::Dummy(ImVec2(size, height));
+   const float width = size * 1.25f;
+   ImGui::Dummy(ImVec2(width, height));
    const ImVec2 min = ImGui::GetItemRectMin();
    const ImVec2 center(min.x + size * 0.5f, min.y + height * 0.5f);
    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   const ImU32 color32 = ImGui::GetColorU32(color);
    const float radius = size * 0.3f;
    if (isLinked) {
-      drawList.AddCircleFilled(center, radius, ImGui::GetColorU32(color));
+      drawList.AddCircleFilled(center, radius, color32);
    } else {
-      drawList.AddCircle(center, radius, ImGui::GetColorU32(color), 0, 1.5_lp);
+      drawList.AddCircle(center, radius, color32, 0, 1.5_lp);
    }
+   const float arrowLeft = center.x + radius + size * 0.12f;
+   const float arrowHalfHeight = size * 0.18f;
+   drawList.AddTriangleFilled(ImVec2(arrowLeft, center.y - arrowHalfHeight), ImVec2(min.x + width, center.y), ImVec2(arrowLeft, center.y + arrowHalfHeight), color32);
 }
 
 
@@ -611,7 +642,7 @@ std::vector<const Diagnostic*> GraphEditor::FindNodeDiagnostics(const std::span<
 }
 
 
-// A node is drawn as its label, then its inputs on the left and outputs on the right, each
+// A node is drawn as its label on a colored title bar, then its inputs on the left and outputs on the right, each
 // input with its value beside it while it is not linked, then its other properties. A node with
 // problems has a border in the color of the worst.
 GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics) {
@@ -630,20 +661,26 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    ed::BeginNode(ToEditorId(node.id));
    const ScopedId id(static_cast<int>(node.id));
 
+   // The title, on a colored bar drawn behind it once the node's size is known (below).
+   ImGui::BeginGroup();
    if (description != nullptr) {
       ImGui::TextUnformatted(description->label.c_str());
    } else {
-      const ScopedColor color(ImGuiCol_Text, Theme::Error);
       ImGui::Text("%s (unknown)", node.type.c_str());
    }
    if (!node.children.empty()) {
       ImGui::SameLine();
       ImGui::TextDisabled("[open]");
    }
+   ImGui::EndGroup();
+   const float headerBottom = ImGui::GetItemRectMax().y + ed::GetStyle().NodePadding.y;
+   ImGui::Dummy(ImVec2(0.0f, ed::GetStyle().NodePadding.y));
+
+   // A graph input node labels its one output with the name of the graph input it reads, rather
+   // than giving the name a row of its own.
+   const std::string* graphInputName = nullptr;
    if (node.type == GraphInputNodeType && description != nullptr) {
-      const std::string& input = std::any_cast<const GraphInputNode&>(node.properties).Input;
-      const ScopedColor color(ImGuiCol_Text, Theme::Accent);
-      ImGui::TextUnformatted(input.empty() ? "(no graph input)" : input.c_str());
+      graphInputName = &std::any_cast<const GraphInputNode&>(node.properties).Input;
    }
 
    // Which pins are linked: linked inputs show no value, and linked pins are drawn filled.
@@ -685,7 +722,11 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
          continue;
       }
       ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(pin.label.c_str());
+      if (graphInputName != nullptr && graphInputName->empty()) {
+         ImGui::TextDisabled("(no graph input)");
+      } else {
+         ImGui::TextUnformatted(graphInputName != nullptr ? graphInputName->c_str() : pin.label.c_str());
+      }
       ImGui::SameLine();
       ed::BeginPin(MakePinId(node.id, i), ed::PinKind::Output);
       DrawPinIcon(GetPinTypeColor(ResolvePinType(root, node, pin)), isLinked(pin));
@@ -711,6 +752,19 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
 
    ed::EndNode();
    ed::PopStyleColor(pushedColors);
+
+   // The title bar spans the node's full width, which is known only once the node has ended. It
+   // is drawn on the node's background draw list, above its background and below its border and
+   // contents, and inset by half the border so that the border is drawn over its edge.
+   if (ImDrawList* drawList = ed::GetNodeBackgroundDrawList(ToEditorId(node.id))) {
+      const ed::Style& style = ed::GetStyle();
+      const ImVec2 nodeMin = ed::GetNodePosition(ToEditorId(node.id));
+      const ImVec2 nodeSize = ed::GetNodeSize(ToEditorId(node.id));
+      const float inset = style.NodeBorderWidth * 0.5f;
+      const ImVec2 headerMin(nodeMin.x + inset, nodeMin.y + inset);
+      const ImVec2 headerMax(nodeMin.x + nodeSize.x - inset, headerBottom);
+      drawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(GetNodeHeaderColor(node, description)), style.NodeRounding, ImDrawFlags_RoundTop);
+   }
    return result;
 }
 
