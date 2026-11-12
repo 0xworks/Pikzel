@@ -114,6 +114,9 @@ TEST_CASE("Compiled materials round-trip", "[asset][file]") {
       .normalTexture = s_Id,
       .normalScale = 0.7f,
       .emissiveFactor = {1.0f, 2.0f, 3.0f},
+      .specularFactor = 0.8f,
+      .specularColorFactor = {0.9f, 0.5f, 0.25f},
+      .specularColorTexture = s_OtherId,
       .alphaMode = pk::AlphaMode::Mask,
       .alphaCutoff = 0.25f,
       .isDoubleSided = true,
@@ -128,6 +131,10 @@ TEST_CASE("Compiled materials round-trip", "[asset][file]") {
    CHECK(loaded.normalScale == 0.7f);
    CHECK_FALSE(loaded.occlusionTexture);
    CHECK(loaded.emissiveFactor == material.emissiveFactor);
+   CHECK(loaded.specularFactor == 0.8f);
+   CHECK_FALSE(loaded.specularTexture);
+   CHECK(loaded.specularColorFactor == material.specularColorFactor);
+   CHECK(loaded.specularColorTexture == s_OtherId);
    CHECK(loaded.alphaMode == pk::AlphaMode::Mask);
    CHECK(loaded.alphaCutoff == 0.25f);
    CHECK(loaded.isDoubleSided);

@@ -67,6 +67,11 @@ struct MaterialAsset {
    std::array<float, 3> emissiveFactor = {0.0f, 0.0f, 0.0f};
    std::optional<AssetId> emissiveTexture;
 
+   float specularFactor = 1.0f;
+   std::optional<AssetId> specularTexture;
+   std::array<float, 3> specularColorFactor = {1.0f, 1.0f, 1.0f};
+   std::optional<AssetId> specularColorTexture;
+
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
    bool isDoubleSided = false;

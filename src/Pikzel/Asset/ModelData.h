@@ -142,6 +142,16 @@ struct MaterialData {
    std::array<float, 3> emissiveFactor = {0.0f, 0.0f, 0.0f};
    std::optional<uint32_t> emissiveImage;
 
+   // KHR_materials_specular: how strongly a dielectric (non-metal) reflects specularly. The
+   // weight scales the whole specular lobe and is read from the alpha channel of its image;
+   // the color tints the reflectance seen head-on, and is read from the RGB channels of its
+   // (sRGB) image. The defaults leave glTF's standard dielectric unchanged. Neither affects
+   // metals.
+   float specularFactor = 1.0f;
+   std::optional<uint32_t> specularImage;
+   std::array<float, 3> specularColorFactor = {1.0f, 1.0f, 1.0f};
+   std::optional<uint32_t> specularColorImage;
+
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
 

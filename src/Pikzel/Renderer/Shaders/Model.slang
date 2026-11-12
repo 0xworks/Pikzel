@@ -7,7 +7,7 @@
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
 //   space1  descriptor set  (b0, t0-t5, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
-//   space2  descriptor set  (b0, t0-t4, s0)       per material: constants, textures, sampler
+//   space2  descriptor set  (b0, t0-t6, s0)       per material: constants, textures, sampler
 //
 // The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow map with
 // the same push constants and material set, but its frame set holds only b1, the cascade's
@@ -106,6 +106,10 @@ struct MaterialConstants {
    // normal map, which makes the flat placeholder texture decode to exactly the surface
    // normal (8-bit 0.5 is not quite 0.5).
    float normalScale;
+   // KHR_materials_specular. Linear color, multiplied with the specular color texture.
+   float3 specularColorFactor;
+   // KHR_materials_specular. Multiplied with the alpha channel of the specular texture.
+   float specularFactor;
 };
 
 [[vk::push_constant]] ConstantBuffer<DrawConstants> g_Draw : register(b0, space0);
@@ -133,6 +137,8 @@ Texture2D g_MetallicRoughness : register(t1, space2); // linear: roughness in G,
 Texture2D g_Occlusion : register(t2, space2);         // linear: occlusion in R
 Texture2D g_Emissive : register(t3, space2);          // sRGB
 Texture2D g_Normal : register(t4, space2);            // linear: tangent-space normal, x and y in RG
+Texture2D g_Specular : register(t5, space2);          // specular weight in A (alpha is linear even in sRGB formats)
+Texture2D g_SpecularColor : register(t6, space2);     // sRGB: specular color in RGB
 SamplerState g_Sampler : register(s0, space2);
 
 struct VertexInput {
@@ -446,6 +452,8 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    surface.metallic = saturate(g_Material.metallicFactor * metallicRoughness.b);
    surface.roughness = saturate(g_Material.roughnessFactor * metallicRoughness.g);
    surface.normal = normal;
+   surface.specularWeight = g_Material.specularFactor * g_Specular.Sample(g_Sampler, input.uv).a;
+   surface.specularColor = g_Material.specularColorFactor * g_SpecularColor.Sample(g_Sampler, input.uv).rgb;
 
    const float occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
 

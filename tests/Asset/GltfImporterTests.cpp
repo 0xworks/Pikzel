@@ -376,6 +376,44 @@ TEST_CASE("glTF punctual lights are imported and attached to nodes", "[asset][gl
 }
 
 
+TEST_CASE("glTF specular weight and color are imported", "[asset][gltf]") {
+   // "Cloth" takes its weight and color from one image (a 1x1 PNG), as exporters often
+   // write them. "Plain" does not use the extension, so keeps the standard dielectric.
+   const TemporaryDirectory directory("GltfSpecular");
+   WriteFile(directory.GetPath() / "Specular.gltf", R"({
+      "asset": {"version": "2.0"},
+      "extensionsUsed": ["KHR_materials_specular"],
+      "images": [{"name": "Spec", "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43+DQAAAGgQJAY6O3bwAAAABJRU5ErkJggg=="}],
+      "textures": [{"source": 0}],
+      "materials": [
+         {"name": "Cloth", "extensions": {"KHR_materials_specular": {
+            "specularFactor": 0.5, "specularTexture": {"index": 0},
+            "specularColorFactor": [1.0, 0.5, 0.25], "specularColorTexture": {"index": 0}
+         }}},
+         {"name": "Plain"}
+      ]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Specular.gltf");
+
+   REQUIRE(model.materials.size() == 2);
+   const pk::MaterialData& cloth = model.materials[0];
+   CHECK_THAT(cloth.specularFactor, WithinAbs(0.5f, s_Tolerance));
+   CheckFloat3(cloth.specularColorFactor, 1.0f, 0.5f, 0.25f);
+   CHECK(cloth.specularImage == 0u);
+   CHECK(cloth.specularColorImage == 0u);
+   // One image serves both, imported once, as sRGB for the color.
+   REQUIRE(model.images.size() == 1);
+   CHECK(model.images[0].colorSpace == pk::ColorSpace::Srgb);
+
+   const pk::MaterialData& plain = model.materials[1];
+   CHECK(plain.specularFactor == 1.0f);
+   CheckFloat3(plain.specularColorFactor, 1.0f, 1.0f, 1.0f);
+   CHECK_FALSE(plain.specularImage.has_value());
+   CHECK_FALSE(plain.specularColorImage.has_value());
+}
+
+
 TEST_CASE("Extensions a file uses but the importer does not support are reported", "[asset][gltf]") {
    // KHR_materials_transmission is used but not required, so the file imports, without it.
    // KHR_lights_punctual is supported, so it must not be reported.

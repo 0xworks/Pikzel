@@ -467,12 +467,33 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
 
    // Some shading models (3ds Max Physical, V-Ray) can give glossiness rather than roughness.
    // ufbx then moves the texture to the glossiness map, and inverts the value itself.
-   const bool isGlossiness = fbxMaterial.features.roughness_as_glossiness.enabled;
-   const ufbx_texture* roughnessTexture = GetFileTexture(context, isGlossiness ? pbr.glossiness : pbr.roughness);
+   //
+   // FBX's own Lambert and Phong models have no roughness at all, only a specular exponent
+   // (shininess). ufbx turns a shininess value into a roughness, but a texture connected to
+   // the exponent comes through unchanged as the roughness texture. Such textures are gloss
+   // maps (Mixamo's "_Gloss" images, for example): bright where the surface is shiny. Read
+   // as roughness, they would make matte skin and cloth glossy and glossy surfaces matte, so
+   // they are inverted. Blender writes its roughness texture to the same property, but ufbx
+   // gives its materials a shading model of their own, which this leaves alone.
+   const bool isLegacyShadingModel = fbxMaterial.shader_type == UFBX_SHADER_FBX_LAMBERT || fbxMaterial.shader_type == UFBX_SHADER_FBX_PHONG;
+   const bool isGlossMap = isLegacyShadingModel && pbr.roughness.texture != nullptr && pbr.roughness.texture == fbxMaterial.fbx.specular_exponent.texture;
+   const bool isGlossiness = fbxMaterial.features.roughness_as_glossiness.enabled || isGlossMap;
+   const ufbx_texture* roughnessTexture = GetFileTexture(context, fbxMaterial.features.roughness_as_glossiness.enabled ? pbr.glossiness : pbr.roughness);
    const ufbx_texture* metalnessTexture = GetFileTexture(context, pbr.metalness);
    material.metallicRoughnessImage = ImportRoughnessMetalness(context, roughnessTexture, metalnessTexture, isGlossiness);
    material.roughnessFactor = roughnessTexture && material.metallicRoughnessImage ? 1.0f : std::clamp(static_cast<float>(pbr.roughness.value_real), 0.0f, 1.0f);
    material.metallicFactor = metalnessTexture && material.metallicRoughnessImage ? 1.0f : std::clamp(static_cast<float>(pbr.metalness.value_real), 0.0f, 1.0f);
+
+   // A Phong material's specular color scales its highlight, which is the role
+   // KHR_materials_specular's color has. Only a connected texture is taken over, as a
+   // specular color map. The plain color is left out: tools write their own defaults there
+   // (white, or Maya's 50% grey), which say nothing about the surface, and taking them as
+   // tints of the 4% reflectance every dielectric already has would dim highlights for no
+   // reason. Physically based shading models are left alone too: their specular weights
+   // and colors mean different things in each.
+   if (isLegacyShadingModel) {
+      material.specularColorImage = ImportTexture(context, GetFileTexture(context, pbr.specular_color), ColorSpace::Srgb);
+   }
 
    material.normalImage = ImportTexture(context, GetFileTexture(context, pbr.normal_map), ColorSpace::Linear);
    material.occlusionImage = ImportTexture(context, GetFileTexture(context, pbr.ambient_occlusion), ColorSpace::Linear);
