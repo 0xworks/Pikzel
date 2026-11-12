@@ -1,4 +1,6 @@
 #include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Animation/Blend.h"
+#include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
@@ -78,6 +80,15 @@ AssetHandle<AnimationGraphAsset>& AnimationSystem::RequestGraph(const AssetId id
 }
 
 
+AssetHandle<BoneMaskAsset>& AnimationSystem::RequestMask(const AssetId id) {
+   const auto [slot, isNew] = m_Masks.try_emplace(id);
+   if (isNew) {
+      slot->second = m_Assets.Load<BoneMaskAsset>(id);
+   }
+   return slot->second;
+}
+
+
 void AnimationSystem::LoadAssets(const Scene& scene) {
    scene.Each<const SkeletonPose>([&](Entity, const SkeletonPose& pose) {
       if (!pose.Skeleton.IsNull()) {
@@ -105,6 +116,9 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
                   Wait(RequestClip(clip));
                }
             }
+            for (const AssetId mask : asset->graph.GetMasks()) {
+               Wait(RequestMask(mask));
+            }
          }
       }
    });
@@ -116,6 +130,12 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
       m_Skeletons.erase(id);
       m_Clips.erase(id);
       m_Graphs.erase(id);
+      m_Masks.erase(id);
+      // A mask's weights depend on the mask and on the skeleton's joints, so a change to either
+      // resolves them again.
+      std::erase_if(m_MaskWeights, [&](const auto& weights) {
+         return weights.first.first == id || weights.first.second == id;
+      });
       m_MismatchedClips.erase(id);
       std::erase_if(m_GraphPlayers, [&](const auto& player) {
          return player.second.graph.GetId() == id;
@@ -128,6 +148,8 @@ void AnimationSystem::ReleaseAssets() {
    m_Skeletons.clear();
    m_Clips.clear();
    m_Graphs.clear();
+   m_Masks.clear();
+   m_MaskWeights.clear();
    m_GraphPlayers.clear();
    m_MismatchedClips.clear();
    m_AnimatorsWithoutSkeleton.clear();
@@ -165,6 +187,25 @@ const Clip* AnimationSystem::FindPlayableClip(const AssetId clipId, const AssetI
 }
 
 
+std::span<const float> AnimationSystem::FindMaskWeights(const AssetId maskId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+   const auto key = std::pair(maskId, skeletonId);
+   if (const auto found = m_MaskWeights.find(key); found != m_MaskWeights.end()) {
+      return found->second;
+   }
+   const BoneMaskAsset* mask = RequestMask(maskId).Get();
+   if (mask == nullptr) {
+      return {};
+   }
+   std::vector<float>& weights = m_MaskWeights[key];
+   weights.resize(skeleton.skeleton.GetJointCount());
+   const std::vector<std::string> missing = ResolveBoneMask(mask->mask, skeleton.skeleton, weights);
+   if (!missing.empty()) {
+      PKZL_CORE_LOG_WARN("Bone mask '{}' names {} joint(s) that skeleton '{}' does not have, such as '{}'. They are left out.", mask->name, missing.size(), skeleton.name, missing.front());
+   }
+   return weights;
+}
+
+
 bool AnimationSystem::PlayClip(Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const std::span<rtm::vqvf> localPose) {
    const Clip* clip = FindPlayableClip(animator.Clip, skeletonId, skeleton);
    if (clip == nullptr) {
@@ -186,6 +227,11 @@ bool AnimationSystem::PlayClip(Animator& animator, const AssetId skeletonId, con
    }
 
    SampleClip(*clip, skeleton.skeleton, animator.Time * clip->GetDuration(), localPose);
+   // An additive clip holds differences rather than a pose. Played on its own, it is shown
+   // added to the rest pose, which is what a clip made additive against the rest pose was.
+   if (clip->IsAdditive()) {
+      ApplyAdditive(skeleton.skeleton.GetRestPose(), localPose, 1.0f, {}, localPose);
+   }
    return true;
 }
 
@@ -246,7 +292,11 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
    for (const AnimationGraphEvent& event : player.instance->GetEvents()) {
       animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
    }
-   player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose);
+   m_GraphMasks.clear();
+   for (const AssetId mask : graph.GetMasks()) {
+      m_GraphMasks.push_back(FindMaskWeights(mask, skeletonId, skeleton));
+   }
+   player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose, m_GraphMasks);
    return true;
 }
 

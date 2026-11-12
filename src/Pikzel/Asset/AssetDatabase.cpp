@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
@@ -43,13 +44,15 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 5; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular
+constexpr uint32_t s_GltfImporterVersion = 6; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips
 constexpr std::string_view s_FbxImporter = "fbx";
-constexpr uint32_t s_FbxImporterVersion = 2; // 2: Phong gloss maps inverted; specular color maps
+constexpr uint32_t s_FbxImporterVersion = 3; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 constexpr std::string_view s_GraphImporter = "graph";
 constexpr uint32_t s_GraphImporterVersion = 1;
+constexpr std::string_view s_MaskImporter = "mask";
+constexpr uint32_t s_MaskImporterVersion = 1;
 
 // The widest a panorama is kept. The renderer turns a panorama into a cube of 512 x 512
 // texels per face (see EnvironmentMaps.cpp), whose faces each span 90 degrees, so about
@@ -115,6 +118,9 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
    if (extension == GraphFileExtension) {
       return AssetImporter::Graph;
    }
+   if (extension == BoneMaskFileExtension) {
+      return AssetImporter::Mask;
+   }
    return std::nullopt;
 }
 
@@ -129,6 +135,8 @@ std::string_view GetImporterName(const AssetImporter importer) {
          return s_HdrImporter;
       case AssetImporter::Graph:
          return s_GraphImporter;
+      case AssetImporter::Mask:
+         return s_MaskImporter;
    }
    return s_GltfImporter;
 }
@@ -144,6 +152,8 @@ uint32_t GetImporterVersion(const AssetImporter importer) {
          return s_HdrImporterVersion;
       case AssetImporter::Graph:
          return s_GraphImporterVersion;
+      case AssetImporter::Mask:
+         return s_MaskImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -220,11 +230,48 @@ RootMotionSettings ReadRootMotion(const Json& json) {
 }
 
 
+constexpr std::array<std::string_view, 2> s_AdditiveReferenceNames = {"rest", "frame"};
+
+
+// The clip and time are written only for a reference that uses them.
+Json WriteAdditive(const AdditiveSettings& settings) {
+   Json json = {{"reference", s_AdditiveReferenceNames[static_cast<std::size_t>(settings.reference)]}};
+   if (settings.reference == AdditiveReference::ClipFrame) {
+      json["clip"] = settings.clip;
+      json["time"] = settings.time;
+   }
+   return json;
+}
+
+
+AdditiveSettings ReadAdditive(const std::string_view clip, const Json& json) {
+   if (!json.is_object()) {
+      throw std::runtime_error(std::format("the additive settings of clip '{}' must be an object", clip));
+   }
+   AdditiveSettings settings;
+   const auto name = GetOr<std::string>(json, "reference", std::string(s_AdditiveReferenceNames[0]));
+   const auto found = std::ranges::find(s_AdditiveReferenceNames, name);
+   if (found == s_AdditiveReferenceNames.end()) {
+      throw std::runtime_error(std::format("the additive reference of clip '{}' must be \"rest\" or \"frame\", not \"{}\"", clip, name));
+   }
+   settings.reference = static_cast<AdditiveReference>(found - s_AdditiveReferenceNames.begin());
+   settings.clip = GetOr<std::string>(json, "clip", settings.clip);
+   settings.time = GetOr<float>(json, "time", settings.time);
+   if (!std::isfinite(settings.time)) {
+      throw std::runtime_error(std::format("the additive reference time of clip '{}' is not a number", clip));
+   }
+   return settings;
+}
+
+
 // Only what is set is written: a clip with only events has no "rootMotion".
 Json WriteClipSettings(const ClipImportSettings& settings) {
    Json json = Json::object();
    if (settings.rootMotion) {
       json["rootMotion"] = WriteRootMotion(*settings.rootMotion);
+   }
+   if (settings.additive) {
+      json["additive"] = WriteAdditive(*settings.additive);
    }
    if (!settings.events.empty()) {
       Json events = Json::array();
@@ -244,6 +291,9 @@ ClipImportSettings ReadClipSettings(const std::string_view clip, const Json& jso
    ClipImportSettings settings;
    if (const auto rootMotion = json.find("rootMotion"); rootMotion != json.end()) {
       settings.rootMotion = ReadRootMotion(*rootMotion);
+   }
+   if (const auto additive = json.find("additive"); additive != json.end()) {
+      settings.additive = ReadAdditive(clip, *additive);
    }
    if (const auto events = json.find("events"); events != json.end()) {
       if (!events->is_array()) {
@@ -440,7 +490,7 @@ std::string WriteRecord(const ImportRecord& record) {
 
 
 std::optional<AssetType> ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -750,6 +800,13 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
          ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .graph = CompileGraphFile(sourcePath, m_GraphNodes, name)}};
          WriteAssetFile(m_CompiledDirectory, graph.id, graph.asset);
          record.assets.push_back(Describe(graph, source.id));
+      } else if (source.importer == AssetImporter::Mask) {
+         // A mask is a single asset, whose id is the source's own. Its file is already the
+         // mask: compiling checks it, and puts it in the form the runtime loads.
+         BoneMaskSource mask = LoadBoneMaskSource(sourcePath);
+         ImportedAsset<BoneMaskAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .skeleton = mask.skeleton, .mask = std::move(mask.mask)}};
+         WriteAssetFile(m_CompiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
       } else {
          // A panorama is a single asset, whose id is the source's own.
          ImportedAsset<EnvironmentAsset> environment{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(sourcePath))}};

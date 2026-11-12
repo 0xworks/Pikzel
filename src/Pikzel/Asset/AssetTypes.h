@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetId.h"
@@ -39,6 +40,7 @@ enum class AssetType : uint8_t {
    Skeleton,
    Clip,
    AnimationGraph,
+   BoneMask,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -181,6 +183,17 @@ struct AnimationGraphAsset {
    CompiledAnimationGraph graph;
 };
 
+// A bone mask (see Animation/BoneMask.h) as an asset: compiled from a bone mask file
+// (.pkmask, see BoneMaskFile.h), and used by the Layered Blend and Additive nodes of animation
+// graphs. Its id is its file's.
+struct BoneMaskAsset {
+   std::string name;
+   // The skeleton the mask was authored against, for tools. The mask names its joints, and can
+   // be used on any skeleton with joints of those names.
+   AssetId skeleton;
+   BoneMask mask;
+};
+
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
 // prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
 // needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
@@ -234,6 +247,11 @@ struct AssetTraits<ClipAsset> {
 template<>
 struct AssetTraits<AnimationGraphAsset> {
    static constexpr AssetType Type = AssetType::AnimationGraph;
+};
+
+template<>
+struct AssetTraits<BoneMaskAsset> {
+   static constexpr AssetType Type = AssetType::BoneMask;
 };
 
 }

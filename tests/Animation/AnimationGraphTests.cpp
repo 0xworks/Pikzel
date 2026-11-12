@@ -1,6 +1,7 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Graph/Graph.h"
@@ -16,6 +17,7 @@
 #include <any>
 #include <array>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -31,6 +33,10 @@ constexpr float s_Tolerance = 1e-5f;
 const pk::AssetId s_WalkId{.High = 1, .Low = 1};
 const pk::AssetId s_WaveId{.High = 1, .Low = 2};
 const pk::AssetId s_StrafeId{.High = 1, .Low = 3};
+const pk::AssetId s_BodyId{.High = 1, .Low = 4};
+const pk::AssetId s_ArmsId{.High = 1, .Low = 5};
+const pk::AssetId s_MaskId{.High = 2, .Low = 1};
+const pk::AssetId s_OtherMaskId{.High = 2, .Low = 2};
 
 
 rtm::vqvf Translation(const float x, const float y, const float z) {
@@ -73,6 +79,32 @@ pk::Clip MakeStrafeClip() {
 
 float GetX(const rtm::vqvf& transform) {
    return rtm::vector_get_x(transform.translation);
+}
+
+
+// Two joints: a root at rest at (0, 1, 0), and an arm below it at (1, 0, 0).
+pk::Skeleton MakeArmSkeleton() {
+   return pk::Skeleton({"Root", "Arm"}, {pk::NoParent, 0}, {Translation(0.0f, 1.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)});
+}
+
+
+// A clip of MakeArmSkeleton of two seconds, in three frames, whose root moves from x = 0 to
+// x = 4, and whose arm stays at x = 1. Its root track moves from z = 0 to z = 2.
+pk::Clip MakeBodyClip() {
+   std::vector<pk::ClipJoint> joints(2);
+   joints[0].translation = {.first = 0, .count = 3};
+   joints[1].translation = {.first = 3, .count = 1};
+   return pk::Clip(2.0f, 3, std::move(joints), {}, {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(2.0f, 1.0f, 0.0f), rtm::vector_set(4.0f, 1.0f, 0.0f), rtm::vector_set(1.0f, 0.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 0.0f, 1.0f), Translation(0.0f, 0.0f, 2.0f)});
+}
+
+
+// A clip of MakeArmSkeleton of one second, in two frames, holding the root at x = 10 and the
+// arm at x = 20. Its root track moves sideways, from x = 0 to x = 1.
+pk::Clip MakeArmsClip() {
+   std::vector<pk::ClipJoint> joints(2);
+   joints[0].translation = {.first = 0, .count = 1};
+   joints[1].translation = {.first = 1, .count = 1};
+   return pk::Clip(1.0f, 2, std::move(joints), {}, {rtm::vector_set(10.0f, 1.0f, 0.0f), rtm::vector_set(20.0f, 0.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)});
 }
 
 
@@ -122,6 +154,22 @@ struct AnimationGraphFixture {
       std::any_cast<pk::BlendNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .IsSynchronised = isSynchronised};
       REQUIRE(pk::CreateLink(graph, registry, {a, "pose"}, {node, "a"}));
       REQUIRE(pk::CreateLink(graph, registry, {b, "pose"}, {node, "b"}));
+      return node;
+   }
+
+   pk::NodeId AddLayeredBlend(const pk::NodeId base, const pk::NodeId layer, const float weight, const pk::AssetId mask = {}) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::LayeredBlendNodeType);
+      std::any_cast<pk::LayeredBlendNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .Mask = mask};
+      REQUIRE(pk::CreateLink(graph, registry, {base, "pose"}, {node, "base"}));
+      REQUIRE(pk::CreateLink(graph, registry, {layer, "pose"}, {node, "layer"}));
+      return node;
+   }
+
+   pk::NodeId AddAdditive(const pk::NodeId base, const pk::NodeId additive, const float weight, const pk::AssetId mask = {}) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::AdditiveNodeType);
+      std::any_cast<pk::AdditiveNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .Mask = mask};
+      REQUIRE(pk::CreateLink(graph, registry, {base, "pose"}, {node, "base"}));
+      REQUIRE(pk::CreateLink(graph, registry, {additive, "pose"}, {node, "additive"}));
       return node;
    }
 
@@ -858,4 +906,226 @@ TEST_CASE("A compiled animation graph checks its clip inputs", "[animation][grap
    const pk::AnimationGraphNode node{.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 0};
    CHECK_NOTHROW(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {1.0f}, {"walk"}));
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {1.0f}, {"walk", "run"}), std::invalid_argument);
+}
+
+
+TEST_CASE("Layered Blends and Additives compile their base, then what goes over it, sharing masks", "[animation][graph][layer]") {
+   AnimationGraphFixture fixture;
+   // An additive pose made of a blend, with a further Additive inside it, over a layered body.
+   const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_ArmsId), 1.0f, s_MaskId);
+   const pk::NodeId inner = fixture.AddAdditive(fixture.AddSampleClip(s_ArmsId, 0.0f), fixture.AddSampleClip(s_ArmsId, 1.0f), 1.0f);
+   const pk::NodeId additive = fixture.AddBlend(inner, fixture.AddSampleClip(s_ArmsId, 0.5f), 0.5f);
+   fixture.LinkToOutput(fixture.AddAdditive(layered, additive, 0.5f, s_MaskId));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   // Both nodes chose the same mask, which has one slot.
+   REQUIRE(compiled->GetMasks().size() == 1);
+   CHECK(compiled->GetMasks()[0] == s_MaskId);
+
+   const std::span<const pk::AnimationGraphNode> nodes = compiled->GetNodes();
+   REQUIRE(nodes.size() == 9);
+   const pk::AnimationGraphNode& root = nodes[compiled->GetRoot()];
+   CHECK(root.kind == pk::AnimationNodeKind::Additive);
+   CHECK(root.mask == 0);
+   CHECK_FALSE(root.isAdditive);
+   const pk::AnimationGraphNode& layer = nodes[root.inputs[0]];
+   CHECK(layer.kind == pk::AnimationNodeKind::LayeredBlend);
+   CHECK(layer.mask == 0);
+   CHECK_FALSE(nodes[layer.inputs[0]].isAdditive);
+   CHECK_FALSE(nodes[layer.inputs[1]].isAdditive);
+   // Everything that makes the additive pose is additive, the inner Additive's base included.
+   const pk::AnimationGraphNode& blend = nodes[root.inputs[1]];
+   CHECK(blend.isAdditive);
+   CHECK(nodes[blend.inputs[1]].isAdditive);
+   const pk::AnimationGraphNode& innerAdditive = nodes[blend.inputs[0]];
+   CHECK(innerAdditive.kind == pk::AnimationNodeKind::Additive);
+   CHECK(innerAdditive.mask == pk::NoBoneMask);
+   CHECK(nodes[innerAdditive.inputs[0]].isAdditive);
+   CHECK(nodes[innerAdditive.inputs[1]].isAdditive);
+   // The layered body is evaluated into the output pose, needing one buffer for its layer;
+   // the additive blend into a buffer, and its inner Additive into a second.
+   CHECK(compiled->GetPoseBufferCount() == 2);
+}
+
+
+TEST_CASE("A Layered Blend lays its layer over its base through its mask, with the base's root motion", "[animation][graph][layer]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_ArmsId), 0.0f, s_MaskId);
+   const pk::NodeId weight = fixture.AddInput("weight", 1.0f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {layered, "weight"}));
+   fixture.LinkToOutput(layered);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const pk::Clip body = MakeBodyClip();
+   const pk::Clip arms = MakeArmsClip();
+   const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+   // The arm only.
+   const std::array armMask = {0.0f, 1.0f};
+   std::array<std::span<const float>, 1> masks = {armMask};
+   std::array<rtm::vqvf, 2> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // The body's root a quarter through, at x = 1, and the arms' arm. The arms' sideways root
+   // motion is not used: the character moves as the body says.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose, masks);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(GetX(pose[1]), WithinAbs(20.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.0f, s_Tolerance));
+
+   // The weight scales the mask's.
+   CHECK(instance.SetInput("weight", 0.5f));
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose, masks);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(GetX(pose[1]), WithinAbs(10.5f, s_Tolerance));
+
+   // A mask that cannot be used (not loaded) leaves the layer out.
+   masks[0] = {};
+   instance.EvaluatePose(clips, skeleton, pose, masks);
+   CHECK_THAT(GetX(pose[1]), WithinAbs(1.0f, s_Tolerance));
+
+   // One of the wrong size, or the wrong number of masks, is refused.
+   const std::array tooShort = {1.0f};
+   masks[0] = tooShort;
+   CHECK_THROWS_AS(instance.EvaluatePose(clips, skeleton, pose, masks), std::invalid_argument);
+   CHECK_THROWS_AS(instance.EvaluatePose(clips, skeleton, pose), std::invalid_argument);
+}
+
+
+TEST_CASE("A Layered Blend with no mask blends every joint, and plays its layer only when it shows", "[animation][graph][layer]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_WalkId), 0.0f);
+   const pk::NodeId weight = fixture.AddInput("weight", 0.0f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {layered, "weight"}));
+   fixture.LinkToOutput(layered);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetMasks().empty());
+
+   // Both clip slots are given the body clip, so that the layer's own time shows in the pose.
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const pk::Clip body = MakeBodyClip();
+   const std::array<const pk::Clip*, 2> clips = {&body, &body};
+   std::array<rtm::vqvf, 2> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // At no weight, the layer is not played: it keeps its time at its start.
+   instance.Update(clips, 1.0f);
+   CHECK(instance.SetInput("weight", 1.0f));
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   // Every joint is the layer's, which is still at its start.
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.0f, s_Tolerance));
+   // Shown, it plays on from there: a quarter through, at x = 1.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+}
+
+
+TEST_CASE("An Additive adds its additive pose to its base, at its weight and through its mask", "[animation][graph][additive]") {
+   AnimationGraphFixture fixture;
+   // The body halfway (root at x = 2, arm at x = 1), and the arms' difference from rest (root
+   // +10 along x, arm +19).
+   const pk::NodeId additive = fixture.AddAdditive(fixture.AddSampleClip(s_BodyId, 0.5f), fixture.AddSampleClip(s_ArmsId, 0.0f), 0.5f);
+   fixture.LinkToOutput(additive);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const pk::Clip body = MakeBodyClip();
+   const pk::Clip arms = pk::MakeAdditiveClip(MakeArmsClip(), skeleton.GetRestPose());
+   std::array<rtm::vqvf, 2> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   SECTION("Half the difference is added") {
+      const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+      instance.EvaluatePose(clips, skeleton, pose);
+      CHECK_THAT(GetX(pose[0]), WithinAbs(7.0f, s_Tolerance));
+      CHECK_THAT(GetX(pose[1]), WithinAbs(10.5f, s_Tolerance));
+   }
+
+   SECTION("A full clip where an additive one is wanted adds nothing") {
+      const pk::Clip notAdditive = MakeArmsClip();
+      const std::array<const pk::Clip*, 2> clips = {&body, &notAdditive};
+      instance.EvaluatePose(clips, skeleton, pose);
+      CHECK_THAT(GetX(pose[0]), WithinAbs(2.0f, s_Tolerance));
+      CHECK_THAT(GetX(pose[1]), WithinAbs(1.0f, s_Tolerance));
+   }
+
+   SECTION("An additive clip where a full one is wanted gives the rest pose") {
+      const std::array<const pk::Clip*, 2> clips = {&arms, &arms};
+      instance.EvaluatePose(clips, skeleton, pose);
+      CHECK_THAT(GetX(pose[0]), WithinAbs(5.0f, s_Tolerance));
+      CHECK_THAT(GetX(pose[1]), WithinAbs(10.5f, s_Tolerance));
+   }
+}
+
+
+TEST_CASE("An Additive through a mask adds only to the joints the mask covers", "[animation][graph][additive]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddAdditive(fixture.AddSampleClip(s_BodyId, 0.5f), fixture.AddSampleClip(s_ArmsId, 0.0f), 1.0f, s_MaskId));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const pk::Clip body = MakeBodyClip();
+   const pk::Clip arms = pk::MakeAdditiveClip(MakeArmsClip(), skeleton.GetRestPose());
+   const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+   const std::array armMask = {0.0f, 1.0f};
+   const std::array<std::span<const float>, 1> masks = {armMask};
+   std::array<rtm::vqvf, 2> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+   instance.EvaluatePose(clips, skeleton, pose, masks);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(2.0f, s_Tolerance));
+   CHECK_THAT(GetX(pose[1]), WithinAbs(20.0f, s_Tolerance));
+}
+
+
+TEST_CASE("A synchronised Blend shares its time with a Layered Blend's base, not its layer", "[animation][graph][layer][sync]") {
+   AnimationGraphFixture fixture;
+   // The same walk as base and, at twice the speed, as the layer, which covers every joint. In
+   // the sync group, the layer would be at the base's time; on its own, it is twice as far on.
+   const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_WalkId, 2.0f, false), 1.0f);
+   fixture.LinkToOutput(fixture.AddBlend(layered, fixture.AddPlayClip(s_WalkId), 0.0f, true));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   // The layer's clip does not loop, but is not in the group, so the group still loops.
+   CHECK(compiled->GetNodes()[compiled->GetRoot()].isLooping);
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&walk};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   // The layer halfway (x = 2), not a quarter through with the group (x = 1).
+   CHECK_THAT(GetX(pose[0]), WithinAbs(2.0f, s_Tolerance));
+   // The root motion is the base's, a quarter through.
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+}
+
+
+TEST_CASE("Compiled animation graphs check their masks", "[animation][graph][layer]") {
+   const pk::AnimationGraphNode leaf{.clip = 0, .value = 0};
+   const auto layer = [](const uint32_t mask) {
+      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::LayeredBlend, .value = 0, .inputs = {0, 1}, .mask = mask};
+   };
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, layer(pk::NoBoneMask)}, 2, {s_WalkId}, {}, {1.0f}));
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, layer(0)}, 2, {s_WalkId}, {}, {1.0f}, {}, {s_MaskId}));
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, layer(1)}, 2, {s_WalkId}, {}, {1.0f}, {}, {s_MaskId}), std::invalid_argument);
+   // Its inputs are checked as a Blend's are.
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Additive, .value = 0, .inputs = {0, 0}}}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
 }

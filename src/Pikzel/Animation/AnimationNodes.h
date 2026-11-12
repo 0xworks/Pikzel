@@ -18,6 +18,17 @@
 //    at no weight is not used at all: a Play Clip there is neither sampled nor played, and keeps
 //    its time until the weight brings it back. A synchronised Blend plays every clip beneath it
 //    at one shared normalized time, so that a walk and a run keep their feet together.
+//  - Layered Blend lays one pose over another through a bone mask: the upper body waving over
+//    legs that walk.
+//  - Additive adds an additive pose (a difference, such as a lean or a breath) to another pose,
+//    optionally through a bone mask.
+//
+// A pose flowing through the graph is one of two kinds: a full pose, or an additive one (see
+// "Additive poses" in Blend.h). An Additive node's additive input takes an additive pose;
+// everything else, the graph's output included, a full one. A clip node gives whichever its
+// clip is, and the compiler works out which each clip node must give from where it is in the
+// tree, so that a clip of the wrong kind can be refused when the graph plays (see
+// AnimationGraphInstance).
 //
 // It is a tree, not merely a graph with no cycles: each pose is used once. A Play Clip whose pose
 // fed two blends would be asked to move its time on twice in one update.
@@ -48,6 +59,8 @@ inline constexpr std::string_view ClipPinType = "anim.Clip";
 inline constexpr std::string_view PlayClipNodeType = "anim.playClip";
 inline constexpr std::string_view SampleClipNodeType = "anim.sampleClip";
 inline constexpr std::string_view BlendNodeType = "anim.blend";
+inline constexpr std::string_view LayeredBlendNodeType = "anim.layeredBlend";
+inline constexpr std::string_view AdditiveNodeType = "anim.additive";
 inline constexpr std::string_view OutputPoseNodeType = "anim.output";
 
 struct PlayClipNode {
@@ -84,6 +97,37 @@ struct SampleClipNode {
 struct BlendNode {
    float Weight = 0.5f;
    bool IsSynchronised = false;
+};
+
+// Lays its "layer" pose over its "base" pose through a bone mask (see BoneMask.h): each joint
+// is blended from the base towards the layer by the weight times the joint's weight in the
+// mask, so a mask of the arms and shoulders, with the weight at 1, gives the layer's arms on
+// the base's body. With no mask, every joint is blended by the weight.
+//
+// The base is what the character is doing; the layer is laid over part of it. So the root
+// motion is the base's alone (an upper-body wave should not move the character), and a
+// synchronised Blend above shares its time with the base only: a layer keeps its own time. A
+// layer at a negligible weight is not played, and keeps its time, as a Blend's input is not.
+//
+// Blending is joint-local, as everywhere (see Blend.h): a layered arm keeps its angle to the
+// shoulder, not to the world, so a layered aim turns with a spine that leans. Blending the
+// layer's joints in model space, which Unreal offers as an option, is a later refinement.
+struct LayeredBlendNode {
+   float Weight = 1.0f;
+   // A bone mask asset; none for every joint.
+   AssetId Mask;
+};
+
+// Adds its "additive" pose, which must be additive (made from an additive clip), to its "base"
+// pose, at the weight, through an optional bone mask. 0 gives the base; 1 the base with the
+// whole difference added.
+//
+// As with Layered Blend, the root motion is the base's, a synchronised Blend above shares its
+// time with the base only, and the additive pose at a negligible weight is not played.
+struct AdditiveNode {
+   float Weight = 1.0f;
+   // A bone mask asset; none for every joint.
+   AssetId Mask;
 };
 
 // The graph's result: the pose linked into it is the character's.

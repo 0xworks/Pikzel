@@ -30,6 +30,10 @@
 // taken out of one of its joints when it was imported (see RootMotion.h), and events, named
 // moments such as a foot touching the ground (see FindCrossedEvents in Playback.h).
 //
+// A clip may be additive: its tracks hold differences from a reference pose rather than poses
+// (see "Additive poses" in Blend.h), made at import by MakeAdditiveClip. Such a clip means
+// nothing on its own; it is added to another pose by an Additive node in an animation graph.
+//
 // This is the uncompressed reference form: simple, and exact at its frames. The Animation
 // Compression Library is the planned next step once there are enough clips for size to
 // matter, behind the same SampleClip (see docs/AnimationBrief.md).
@@ -77,13 +81,14 @@ public:
    //
    // rootMotion is the root track, one transform per frame (see RootMotion.h), or empty for a
    // clip with no root motion. events are sorted by time here, so they can be given in any
-   // order.
+   // order. isAdditive says that the tracks hold differences from a reference pose (see
+   // MakeAdditiveClip).
    //
    // Throws std::invalid_argument if there are no frames, the duration is negative, not
    // finite or does not match the frame count (zero for one frame, more for several), a
    // track's count is not 0, 1 or frameCount, a track's range is outside its array, the root
    // track is neither empty nor one per frame, or an event's time is outside the clip.
-   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion = {}, std::vector<ClipEvent> events = {});
+   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion = {}, std::vector<ClipEvent> events = {}, bool isAdditive = false);
 
    float GetDuration() const;
    uint32_t GetFrameCount() const;
@@ -102,6 +107,10 @@ public:
    // Sorted by time.
    std::span<const ClipEvent> GetEvents() const;
 
+   // Whether the tracks hold differences from a reference pose, to be added to another pose,
+   // rather than a pose.
+   bool IsAdditive() const;
+
 private:
    float m_Duration = 0.0f;
    uint32_t m_FrameCount = 1;
@@ -111,6 +120,7 @@ private:
    std::vector<rtm::vector4f> m_Scales;
    std::vector<rtm::vqvf> m_RootMotion;
    std::vector<ClipEvent> m_Events;
+   bool m_IsAdditive = false;
 };
 
 // Writes the clip's pose at time seconds into pose, one joint-local transform per joint of
@@ -119,7 +129,9 @@ private:
 // The pose starts as the skeleton's rest pose, and the clip's tracks are written over it: a
 // part of a joint the clip does not animate keeps its rest value. Resetting is done here, in
 // the one place every clip is sampled, so that no caller can forget it and be left with
-// values from whatever the pose held before.
+// values from whatever the pose held before. An additive clip's pose starts at identity
+// instead, which adds nothing (see Blend.h), so a joint it does not animate is left as it is
+// by adding it.
 //
 // Between frames, translation and scale are interpolated linearly and rotation by normalized
 // linear interpolation along the shorter way round. Times outside the clip are clamped to
@@ -133,5 +145,19 @@ void SampleClip(const Clip& clip, const Skeleton& skeleton, float time, std::spa
 // at the clip's start, interpolated between frames as SampleClip does. Identity for a clip
 // with no root motion. Times outside the clip are clamped to it.
 rtm::vqvf SampleRootMotion(const Clip& clip, float time);
+
+// The additive clip that adds clip's movement away from reference: each value of each track
+// with the reference pose's taken out of it (see "Additive poses" in Blend.h), so that adding
+// the result to the reference pose gives clip back. reference holds one joint-local
+// transform per joint, such as a skeleton's rest pose, or a frame of the clip itself or of
+// another clip of the same skeleton (an idle, for a lean meant to be added to it).
+//
+// Only the tracks clip has are made differences: a part of a joint it does not animate stays
+// unanimated, adding nothing, rather than becoming the difference between the rest pose and
+// the reference. The root track and events are kept as they are.
+//
+// Throws std::invalid_argument if clip is already additive, or reference does not have one
+// transform per joint of clip.
+Clip MakeAdditiveClip(const Clip& clip, std::span<const rtm::vqvf> reference);
 
 }

@@ -379,3 +379,58 @@ TEST_CASE("A root motion joint the skeleton does not have leaves the clip as aut
    const pk::ClipJoint& hip = clip.GetJoints()[0];
    CHECK(rtm::vector_get_z(clip.GetTranslations()[hip.translation.first + 2]) == Catch::Approx(2.0f));
 }
+
+
+TEST_CASE("A clip's settings can make it additive, against the rest pose or a frame of a clip", "[asset][split][animation]") {
+   pk::ModelData model = MakeWalkingModel();
+   pk::AnimationData idle{.name = "Idle"};
+   idle.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 1.0f}, .values = {rtm::vector_set(0.0f, 0.8f, 0.0f), rtm::vector_set(0.0f, 0.8f, 0.0f)}});
+   model.animations.push_back(std::move(idle));
+   pk::ModelImportSettings settings{.clipSampleRate = 2.0f};
+
+   // The walk's hip frames are (0, 1, 0), (0, 0.9, 1) and (0, 1, 2): each is checked as the
+   // difference from the reference.
+   const auto checkHip = [](const pk::Clip& clip, const float y, const float z) {
+      REQUIRE(clip.IsAdditive());
+      const pk::ClipJoint& hip = clip.GetJoints()[0];
+      REQUIRE(hip.translation.count == 3);
+      const rtm::vector4f middle = clip.GetTranslations()[hip.translation.first + 1];
+      CHECK(rtm::vector_get_y(middle) == Catch::Approx(y).margin(1e-6));
+      CHECK(rtm::vector_get_z(middle) == Catch::Approx(z).margin(1e-6));
+   };
+
+   SECTION("The rest pose, with the hip at (0, 1, 0)") {
+      settings.clips["Walk"].additive = pk::AdditiveSettings{};
+      const pk::ImportedModel imported = pk::SplitModel(model, s_SourceId, "Leg", settings);
+      REQUIRE(imported.clips.size() == 2);
+      checkHip(imported.clips[0].asset.clip, -0.1f, 1.0f);
+      CHECK_FALSE(imported.clips[1].asset.clip.IsAdditive());
+   }
+
+   SECTION("A frame of another clip, which stays as it is") {
+      settings.clips["Walk"].additive = pk::AdditiveSettings{.reference = pk::AdditiveReference::ClipFrame, .clip = "Idle", .time = 0.5f};
+      const pk::ImportedModel imported = pk::SplitModel(model, s_SourceId, "Leg", settings);
+      checkHip(imported.clips[0].asset.clip, 0.1f, 1.0f);
+      CHECK_FALSE(imported.clips[1].asset.clip.IsAdditive());
+   }
+
+   SECTION("A frame of the clip itself, its first by default") {
+      settings.clips["Walk"].additive = pk::AdditiveSettings{.reference = pk::AdditiveReference::ClipFrame};
+      const pk::ImportedModel imported = pk::SplitModel(model, s_SourceId, "Leg", settings);
+      checkHip(imported.clips[0].asset.clip, -0.1f, 1.0f);
+   }
+
+   SECTION("A clip used as a reference while being made additive itself is sampled as imported") {
+      settings.clips["Walk"].additive = pk::AdditiveSettings{.reference = pk::AdditiveReference::ClipFrame, .clip = "Idle"};
+      settings.clips["Idle"].additive = pk::AdditiveSettings{};
+      const pk::ImportedModel imported = pk::SplitModel(model, s_SourceId, "Leg", settings);
+      checkHip(imported.clips[0].asset.clip, 0.1f, 1.0f);
+      CHECK(imported.clips[1].asset.clip.IsAdditive());
+   }
+
+   SECTION("A reference clip that does not exist falls back to the rest pose") {
+      settings.clips["Walk"].additive = pk::AdditiveSettings{.reference = pk::AdditiveReference::ClipFrame, .clip = "Run"};
+      const pk::ImportedModel imported = pk::SplitModel(model, s_SourceId, "Leg", settings);
+      checkHip(imported.clips[0].asset.clip, -0.1f, 1.0f);
+   }
+}

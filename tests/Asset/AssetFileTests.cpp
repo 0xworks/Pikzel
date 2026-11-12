@@ -342,6 +342,16 @@ TEST_CASE("Compiled clips round-trip", "[asset][file][animation]") {
    CHECK(rtm::vector_get_x(loaded.clip.GetRootMotion()[2].scale) == 1.0f);
    // Sorted by time.
    CHECK(std::vector(loaded.clip.GetEvents().begin(), loaded.clip.GetEvents().end()) == std::vector<pk::ClipEvent>{{.name = "Start", .time = 0.0f}, {.name = "FootDown", .time = 0.25f}});
+   CHECK_FALSE(loaded.clip.IsAdditive());
+}
+
+
+TEST_CASE("Compiled additive clips round-trip as additive", "[asset][file][animation]") {
+   const pk::ClipAsset clip = MakeClipAsset();
+   const std::vector<rtm::vqvf> reference(clip.clip.GetJointCount(), rtm::vqv_identity());
+   const pk::ClipAsset additive{.name = clip.name, .skeleton = clip.skeleton, .clip = pk::MakeAdditiveClip(clip.clip, reference)};
+   const pk::ClipAsset loaded = pk::DeserializeAsset<pk::ClipAsset>(pk::SerializeAsset(s_Id, additive), s_Id);
+   CHECK(loaded.clip.IsAdditive());
 }
 
 
@@ -385,4 +395,38 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
    CHECK(loaded.graph.GetStateCount() == 2);
    CHECK(loaded.graph.GetPoseBufferCount() == 1);
    CHECK(loaded.graph.FindClipInput("walk") == 0u);
+}
+
+
+TEST_CASE("Compiled animation graphs round-trip with their layers and masks", "[asset][file][animation]") {
+   const pk::AnimationGraphAsset graph{
+      .name = "Upper Body",
+      .graph = pk::CompiledAnimationGraph(
+         {
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{1}},
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 1, .value = 0, .isAdditive = true, .source = pk::NodeId{2}},
+            {.kind = pk::AnimationNodeKind::Additive, .value = 0, .inputs = {0, 1}, .source = pk::NodeId{3}},
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{4}},
+            {.kind = pk::AnimationNodeKind::LayeredBlend, .value = 0, .inputs = {2, 3}, .mask = 1, .source = pk::NodeId{5}},
+         },
+         4,
+         {s_OtherId, s_Id},
+         {},
+         {0.5f},
+         {},
+         {s_Id, s_OtherId}
+      ),
+   };
+   const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
+   CHECK(loaded.graph == graph.graph);
+   CHECK(loaded.graph.GetPoseBufferCount() == 1);
+}
+
+
+TEST_CASE("Compiled bone masks round-trip", "[asset][file][animation]") {
+   const pk::BoneMaskAsset mask{.name = "Upper Body", .skeleton = s_OtherId, .mask = {.weights = {{"Spine", 0.25f}, {"LeftArm", 1.0f}}}};
+   const pk::BoneMaskAsset loaded = pk::DeserializeAsset<pk::BoneMaskAsset>(pk::SerializeAsset(s_Id, mask), s_Id);
+   CHECK(loaded.name == "Upper Body");
+   CHECK(loaded.skeleton == s_OtherId);
+   CHECK(loaded.mask == mask.mask);
 }

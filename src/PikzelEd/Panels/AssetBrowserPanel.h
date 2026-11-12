@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelImGui/AssetDragDrop.h"
@@ -16,6 +17,7 @@
 namespace Pikzel {
 
 class AssetDatabase;
+struct AssetInfo;
 struct AssetSource;
 struct CompileResult;
 
@@ -40,6 +42,10 @@ struct CompileResult;
 // edited in the editor rather than in another program: double-clicking one reports it to
 // onOpenGraph. Double-clicking a clip reports it to onOpenClip, for the clip viewer, which is
 // also where a clip's events are edited.
+//
+// Bone mask files (.pkmask) are edited here, in the details of the selected mask: a weight for
+// each joint of the skeleton the mask is authored against, listed as a tree. A mask is started
+// from a skeleton, with New Bone Mask on the skeleton's menu.
 class AssetBrowserPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(const CompileResult&)>;
@@ -55,6 +61,14 @@ public:
       uint32_t depth = 0;
    };
 
+   // A joint of the skeleton a bone mask is edited against.
+   struct MaskJoint {
+      std::string name;
+      uint32_t depth = 0;
+      // The index of its parent among the mask's joints, or -1 for a root.
+      int32_t parent = -1;
+   };
+
    AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip);
 
 protected:
@@ -67,6 +81,13 @@ private:
    void DrawClipSettings(const AssetSource& source);
    // Reads the joints of the source's skeletons into m_Joints, unless they are already there.
    void LoadJoints(const AssetSource& source);
+   void DrawMaskDetails(const AssetSource& source);
+   void DrawMaskWeights();
+   // Reads the joints of the skeleton into m_MaskJoints, unless they are already there.
+   void LoadMaskJoints(AssetId skeleton);
+   // Starts a bone mask for the skeleton, in a new file beside the source it comes from, which
+   // is selected once the database has found it.
+   void CreateMask(const AssetSource& source, const AssetInfo& skeleton);
 
    AssetDatabase& m_Database;
    CompileCallback m_OnCompiled;
@@ -84,9 +105,23 @@ private:
    std::vector<JointChoice> m_Joints;
    AssetId m_JointsSource;
 
+   // The selected bone mask as being edited, and as saved, and which source they are of. The
+   // edited copy is only saved when applied, as import settings are.
+   BoneMaskSource m_EditedMask;
+   BoneMaskSource m_SavedMask;
+   AssetId m_EditedMaskSource;
+   // Why the selected mask could not be read, if it could not.
+   std::string m_MaskError;
+   // The joints of the skeleton the mask is edited against, and which skeleton they are of.
+   std::vector<MaskJoint> m_MaskJoints;
+   AssetId m_MaskJointsSkeleton;
+   // A mask just created, to select once a refresh has found it.
+   std::optional<std::filesystem::path> m_CreatedMask;
+
    // What was asked for while drawing, done once the panel has been drawn (see OnImGui).
    bool m_IsRefreshRequested = false;
    bool m_IsApplyRequested = false;
+   bool m_IsMaskSaveRequested = false;
    std::optional<AssetId> m_ReimportRequest;
 };
 

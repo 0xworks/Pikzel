@@ -14,13 +14,14 @@
 
 namespace Pikzel {
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs)
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
 , m_Inputs(std::move(inputs))
 , m_Constants(std::move(constants))
-, m_ClipInputs(std::move(clipInputs)) {
+, m_ClipInputs(std::move(clipInputs))
+, m_Masks(std::move(masks)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
@@ -56,8 +57,14 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             }
             break;
          case AnimationNodeKind::Blend:
-            checkSlot(i, node.sync, AnimationValueType::Bool);
-            m_StateCount = std::max(m_StateCount, node.state + 1);
+         case AnimationNodeKind::LayeredBlend:
+         case AnimationNodeKind::Additive:
+            if (node.kind == AnimationNodeKind::Blend) {
+               checkSlot(i, node.sync, AnimationValueType::Bool);
+               m_StateCount = std::max(m_StateCount, node.state + 1);
+            } else if (node.mask != NoBoneMask && node.mask >= m_Masks.size()) {
+               throw std::invalid_argument(std::format("Node {} of an animation graph uses bone mask {}, but there are only {}", i, node.mask, m_Masks.size()));
+            }
             for (const uint32_t input : node.inputs) {
                if (input >= i) {
                   throw std::invalid_argument(std::format("Node {} of an animation graph takes node {} as an input, but only nodes before it can be", i, input));
@@ -67,9 +74,10 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
                }
                isUsed[input] = true;
             }
-            // Input a is evaluated into the blend's own pose, and so needs only the buffers its
-            // own blends need. Input b is evaluated into a buffer of its own, which stays in use
-            // while it is blended, so it needs one more than its blends do.
+            // The first input is evaluated into the node's own pose, and so needs only the
+            // buffers its own inputs need. The second is evaluated into a buffer of its own,
+            // which stays in use while the two are combined, so it needs one more than its
+            // inputs do.
             poseBuffers[i] = std::max(poseBuffers[node.inputs[0]], poseBuffers[node.inputs[1]] + 1);
             break;
          default:
@@ -112,6 +120,11 @@ std::span<const float> CompiledAnimationGraph::GetConstants() const {
 
 std::span<const std::string> CompiledAnimationGraph::GetClipInputs() const {
    return m_ClipInputs;
+}
+
+
+std::span<const AssetId> CompiledAnimationGraph::GetMasks() const {
+   return m_Masks;
 }
 
 
@@ -200,13 +213,14 @@ public:
          return std::nullopt;
       }
 
-      // Validation has checked that the output's pose is linked, since it is required.
-      const uint32_t root = CompilePose(*FindLinkedNode(*output, "pose"));
+      // Validation has checked that the output's pose is linked, since it is required. The
+      // output is a full pose, not an additive one.
+      const uint32_t root = CompilePose(*FindLinkedNode(*output, "pose"), false);
       if (m_HasFailed) {
          return std::nullopt;
       }
       WarnAboutUnusedNodes(*output);
-      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs));
+      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks));
    }
 
 private:
@@ -235,11 +249,15 @@ private:
    }
 
    // Compiles the node that makes a pose, and returns its index among the compiled nodes.
+   // isAdditive says whether the pose it makes must be additive (see AnimationNodes.h).
    //
    // This is where the tree of poses is followed down from the output: a node that takes poses
    // compiles each of its inputs first, by calling this for it. A node is added only once its
-   // inputs have been, so inputs always come before the nodes that take them.
-   uint32_t CompilePose(const Node& node) {
+   // inputs have been, so inputs always come before the nodes that take them. Whether a pose is
+   // additive is passed down the same way: a Blend's and a Layered Blend's inputs are of the
+   // kind the node's own pose is, as is an Additive's base, and an Additive's additive input is
+   // additive.
+   uint32_t CompilePose(const Node& node, const bool isAdditive) {
       // A node reached a second time has its pose used twice, which the tree of poses does not
       // allow (see AnimationNodes.h).
       if (!m_CompiledPoses.insert(node.id).second) {
@@ -249,11 +267,11 @@ private:
       m_Reached.insert(node.id);
       const NodeDescription& description = *m_Registry.FindNode(node.type);
 
-      AnimationGraphNode compiled{.source = node.id};
+      AnimationGraphNode compiled{.isAdditive = isAdditive, .source = node.id};
       if (node.type == BlendNodeType) {
          compiled.kind = AnimationNodeKind::Blend;
          // Validation has checked that both inputs are linked, since they are required.
-         compiled.inputs = {CompilePose(*FindLinkedNode(node.id, "a")), CompilePose(*FindLinkedNode(node.id, "b"))};
+         compiled.inputs = {CompilePose(*FindLinkedNode(node.id, "a"), isAdditive), CompilePose(*FindLinkedNode(node.id, "b"), isAdditive)};
          compiled.value = CompileValue(node, description, "weight");
          compiled.sync = CompileValue(node, description, "isSynchronised");
          // Every Blend gets a shared time, even one never synchronised: a float per Blend is less
@@ -261,6 +279,18 @@ private:
          // linked.
          compiled.state = m_StateCount++;
          compiled.isLooping = !m_HasFailed && AllPlayClipsLoop(compiled.inputs[0]) && AllPlayClipsLoop(compiled.inputs[1]);
+         m_Nodes.push_back(compiled);
+         return static_cast<uint32_t>(m_Nodes.size() - 1);
+      }
+      if (node.type == LayeredBlendNodeType || node.type == AdditiveNodeType) {
+         const bool isLayer = node.type == LayeredBlendNodeType;
+         compiled.kind = isLayer ? AnimationNodeKind::LayeredBlend : AnimationNodeKind::Additive;
+         // Validation has checked that both inputs are linked, since they are required.
+         const uint32_t base = CompilePose(*FindLinkedNode(node.id, "base"), isAdditive);
+         const uint32_t over = isLayer ? CompilePose(*FindLinkedNode(node.id, "layer"), isAdditive) : CompilePose(*FindLinkedNode(node.id, "additive"), true);
+         compiled.inputs = {base, over};
+         compiled.value = CompileValue(node, description, "weight");
+         compiled.mask = CompileMask(node, description);
          m_Nodes.push_back(compiled);
          return static_cast<uint32_t>(m_Nodes.size() - 1);
       }
@@ -287,7 +317,9 @@ private:
       return static_cast<uint32_t>(m_Nodes.size() - 1);
    }
 
-   // Whether every Play Clip in the tree below a compiled node loops.
+   // Whether every Play Clip that would share a sync group's time below a compiled node loops:
+   // every one beneath a Blend, but only the base's beneath a Layered Blend or Additive, whose
+   // second input keeps its own time (see AnimationNodes.h).
    bool AllPlayClipsLoop(const uint32_t index) const {
       const AnimationGraphNode& node = m_Nodes[index];
       switch (node.kind) {
@@ -295,9 +327,29 @@ private:
             return node.isLooping;
          case AnimationNodeKind::Blend:
             return AllPlayClipsLoop(node.inputs[0]) && AllPlayClipsLoop(node.inputs[1]);
+         case AnimationNodeKind::LayeredBlend:
+         case AnimationNodeKind::Additive:
+            return AllPlayClipsLoop(node.inputs[0]);
          default:
             return true;
       }
+   }
+
+   // The mask slot of a Layered Blend's or Additive's bone mask, or NoBoneMask if it has none.
+   // Nodes that choose the same mask share a slot. Whether the asset is a bone mask at all is
+   // checked when it is loaded, as nothing here knows what type of asset an id names.
+   uint32_t CompileMask(const Node& node, const NodeDescription& description) {
+      const FieldDescription& field = *description.FindField("mask");
+      const AssetId mask = field.Get<AssetId>(description.GetProperties(node.properties));
+      if (mask.IsNull()) {
+         return NoBoneMask;
+      }
+      const auto existing = std::ranges::find(m_Masks, mask);
+      if (existing != m_Masks.end()) {
+         return static_cast<uint32_t>(existing - m_Masks.begin());
+      }
+      m_Masks.push_back(mask);
+      return static_cast<uint32_t>(m_Masks.size() - 1);
    }
 
    // The graph input whose node is linked into an input pin, given how the pin's value was
@@ -395,6 +447,7 @@ private:
    std::vector<AnimationGraphInput> m_Inputs;
    std::vector<float> m_Constants;
    std::vector<std::string> m_ClipInputs;
+   std::vector<AssetId> m_Masks;
    uint32_t m_StateCount = 0;
    // The nodes that lead to the output, to warn about the rest.
    std::unordered_set<NodeId> m_Reached;

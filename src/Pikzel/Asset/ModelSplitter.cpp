@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -423,6 +424,49 @@ std::vector<ClipEvent> MakeClipEvents(const ClipImportSettings* settings, const 
 }
 
 
+// The reference pose an additive clip's differences are taken from (see AdditiveSettings), one
+// joint-local transform per joint of its skeleton.
+std::vector<rtm::vqvf> FindAdditiveReference(const ImportedAsset<ClipAsset>& clip, const AdditiveSettings& settings, const ImportedModel& model) {
+   const auto skeleton = std::ranges::find(model.skeletons, clip.asset.skeleton, &ImportedAsset<SkeletonAsset>::id);
+   assert(skeleton != model.skeletons.end());
+   const Skeleton& joints = skeleton->asset.skeleton;
+   std::vector<rtm::vqvf> pose(joints.GetRestPose().begin(), joints.GetRestPose().end());
+   if (settings.reference == AdditiveReference::RestPose) {
+      return pose;
+   }
+
+   const std::string& name = settings.clip.empty() ? clip.asset.name : settings.clip;
+   const auto reference = std::ranges::find_if(model.clips, [&](const ImportedAsset<ClipAsset>& other) {
+      return other.asset.name == name && other.asset.skeleton == clip.asset.skeleton;
+   });
+   if (reference == model.clips.end()) {
+      PKZL_CORE_LOG_WARN("Clip '{}' is made additive against a frame of clip '{}', but there is no clip of that name for its skeleton. The rest pose is used instead.", clip.asset.name, name);
+      return pose;
+   }
+   const Clip& source = reference->asset.clip;
+   SampleClip(source, joints, std::clamp(settings.time, 0.0f, source.GetDuration()), pose);
+   return pose;
+}
+
+
+// Makes the clips whose settings say so additive. Every reference pose is found before any clip
+// is changed, so that a clip used as another's reference is sampled as it was imported, even if
+// it is made additive itself.
+void MakeAdditiveClips(const ModelImportSettings& settings, ImportedModel& result) {
+   std::vector<std::pair<std::size_t, std::vector<rtm::vqvf>>> references;
+   for (std::size_t i = 0; i < result.clips.size(); ++i) {
+      const auto clipSettings = settings.clips.find(result.clips[i].asset.name);
+      if (clipSettings != settings.clips.end() && clipSettings->second.additive) {
+         references.emplace_back(i, FindAdditiveReference(result.clips[i], *clipSettings->second.additive, result));
+      }
+   }
+   for (const auto& [index, reference] : references) {
+      Clip& clip = result.clips[index].asset.clip;
+      clip = MakeAdditiveClip(clip, reference);
+   }
+}
+
+
 // Turns the model's animations into clips (see SplitModel), adding each to its skeleton's
 // list in the model asset.
 void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId sourceId, const ModelImportSettings& settings, KeyMaker& keys, ImportedModel& result) {
@@ -505,6 +549,8 @@ void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId s
          modelAsset.skeletons[skeleton].clips.push_back(imported.id);
       }
    }
+
+   MakeAdditiveClips(settings, result);
 
    // Settings for a clip the model does not have are probably for one that was renamed.
    for (const auto& [name, clipSettings] : settings.clips) {

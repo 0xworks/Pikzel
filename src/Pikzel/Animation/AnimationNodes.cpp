@@ -50,6 +50,22 @@ void RegisterAnimationNodes(NodeRegistry& registry) {
       .Input<&BlendNode::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
       .Output("pose", PosePinType);
 
+   // The mask is a property rather than an input: which joints a layer covers is part of the
+   // graph's design, not something gameplay changes as it plays.
+   registry.RegisterNode<LayeredBlendNode>(LayeredBlendNodeType, {.label = "Layered Blend", .category = "Blend", .description = "Lays the Layer pose over the Base pose through a bone mask: each joint is blended towards the layer by the weight times its weight in the mask. With no mask, every joint is. The root motion is the base's.", .graphKinds = clips.graphKinds, .color = s_BlendColor})
+      .Input("base", PosePinType, {.isRequired = true})
+      .Input("layer", PosePinType, {.isRequired = true})
+      .Input<&LayeredBlendNode::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
+      .Field<&LayeredBlendNode::Mask>("mask", {.hint = FieldHint::Asset})
+      .Output("pose", PosePinType);
+
+   registry.RegisterNode<AdditiveNode>(AdditiveNodeType, {.label = "Additive", .category = "Blend", .description = "Adds the Additive pose, which must come from additive clips, to the Base pose at the weight, through an optional bone mask. The root motion is the base's.", .graphKinds = clips.graphKinds, .color = s_BlendColor})
+      .Input("base", PosePinType, {.isRequired = true})
+      .Input("additive", PosePinType, {.isRequired = true})
+      .Input<&AdditiveNode::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
+      .Field<&AdditiveNode::Mask>("mask", {.hint = FieldHint::Asset})
+      .Output("pose", PosePinType);
+
    registry.RegisterNode<OutputPoseNode>(OutputPoseNodeType, {.label = "Output Pose", .category = "Output", .description = "The graph's result: the character's pose.", .graphKinds = clips.graphKinds, .color = s_PoseColor})
       .Input("pose", PosePinType, {.isRequired = true});
 }

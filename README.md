@@ -301,6 +301,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Project launcher and project settings
 - [x] Import settings editing and reimport
 - [x] Clip viewer: scrubbing, frame stepping and event editing
+- [x] Bone mask editor
 - [ ] Unsaved-change tracking
 - [ ] Viewport icons for lights and other mesh-less entities
 - [ ] Asset thumbnails, moving and renaming assets
@@ -314,7 +315,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Serialization with versioned migrations
 - [x] Compiling graphs to a runtime form (math graph example)
 - [x] Graph editor (imgui-node-editor), with undo
-- [ ] Animation graph nodes and compiler
+- [x] Animation graph nodes and compiler
 - [ ] Further graph kinds (behaviour trees, materials, visual scripting)
 
 ### Animation
@@ -323,11 +324,11 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Animation clips and playback
 - [x] Root motion extraction
 - [x] Animation events
-- [ ] Blending and additive animation
-- [ ] Layers and masks
+- [x] Blending and additive animation
+- [x] Layers and masks
 - [ ] Blend spaces
 - [ ] State machines
-- [ ] Animation graphs
+- [x] Animation graphs
 - [ ] Sockets (objects following joints)
 - [ ] Animating non-joint nodes
 - [ ] Morph targets
