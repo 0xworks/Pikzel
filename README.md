@@ -174,7 +174,7 @@ Requirements:
 
 Third-party dependencies are fetched automatically by CMake during the first configure (see `cmake/Dependencies.cmake`).
 
-On Windows, run these from a Visual Studio x64 developer prompt (or just open the project root folder in Visual Studio or VS Code, which will pick up the presets automatically):
+On Windows, run these from a Visual Studio x64 developer prompt (or just open the project root folder in Visual Studio, VS Code, CLion, etc. The IDE should pick up the presets automatically):
 
 ```bash
 cmake --preset windows-x64-debug
