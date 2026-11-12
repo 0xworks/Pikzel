@@ -9,6 +9,7 @@
 #include "PikzelImGui/Widgets.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_node_editor.h>
 #include <imgui_stdlib.h>
 
@@ -37,6 +38,9 @@ namespace {
 // stored, and turned back into a node and pin name when imgui-node-editor reports one. Link ids
 // are handed out by the canvas (see Canvas::GetLinkId). None of them is ever saved.
 constexpr int s_PinIndexBits = 16;
+
+// The ImGui drag and drop payload of a graph input dragged from the inputs list to the canvas.
+constexpr const char* s_InputPayloadType = "PKZL_GRAPH_INPUT";
 
 
 ed::NodeId ToEditorId(const NodeId id) {
@@ -261,6 +265,20 @@ void RenameInputReferences(Graph& graph, const std::string_view from, const std:
 }
 
 
+// The pin types the graph's inputs may have: those that have a value to give a graph input, and
+// that the graph's kind can use.
+std::vector<const PinTypeDescription*> GetInputTypes(const Graph& root, const NodeRegistry& registry) {
+   const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
+   std::vector<const PinTypeDescription*> types;
+   for (const PinTypeDescription& type : registry.GetPinTypes()) {
+      if (type.fieldType && type.fieldType != FieldType::Enum && (kind == nullptr || kind->IsInputTypeAllowed(type.name))) {
+         types.push_back(&type);
+      }
+   }
+   return types;
+}
+
+
 std::string MakeUniqueInputName(const Graph& graph) {
    for (int i = 1;; ++i) {
       std::string name = i == 1 ? std::string("input") : std::format("input{}", i);
@@ -367,7 +385,13 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
 
    Canvas& canvas = GetCanvas();
    ed::SetCurrentEditor(canvas.context);
-   ed::Begin("Canvas", ImGui::GetContentRegionAvail());
+   const ImVec2 canvasMin = ImGui::GetCursorScreenPos();
+   const ImVec2 canvasSize = ImGui::GetContentRegionAvail();
+   ed::Begin("Canvas", canvasSize);
+   if (m_IsCanvasSelectionCleared) {
+      ed::ClearSelection();
+      m_IsCanvasSelectionCleared = false;
+   }
 
    PlaceNodes(canvas, graph);
    // Nodes are drawn from a copy of the ids, as drawing a node can edit the graph.
@@ -430,8 +454,13 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
          }
       }
    }
+   // Selecting on the canvas replaces a selected graph input.
+   if (!m_SelectedNodes.empty() || !m_SelectedLinks.empty()) {
+      m_SelectedInput.clear();
+   }
 
    ed::End();
+   result |= HandleInputDrop(root, graph, registry, canvasMin, ImVec2(canvasMin.x + canvasSize.x, canvasMin.y + canvasSize.y));
    ed::SetCurrentEditor(nullptr);
 
    if (openRequest) {
@@ -968,6 +997,37 @@ GraphEditResult GraphEditor::DrawPalette(Graph& root, Graph& graph, const ChildG
 }
 
 
+// A graph input dragged from the inputs list (DrawInputList) and dropped on the canvas becomes a
+// graph input node reading it, where it was dropped. ImGui's drag and drop targets are items,
+// and the canvas, drawn by imgui-node-editor, is not one, so its rectangle is made a target of
+// its own. This is called after imgui-node-editor has finished with the canvas, in screen
+// coordinates, so the drop position is turned into the canvas's with ScreenToCanvas.
+GraphEditResult GraphEditor::HandleInputDrop(Graph& root, Graph& graph, const NodeRegistry& registry, const ImVec2& canvasMin, const ImVec2& canvasMax) {
+   GraphEditResult result;
+   // Only this editor's inputs, and only in graphs that may hold graph input nodes. Anything
+   // else is not offered a target at all, so the canvas does not light up for it.
+   const ImGuiPayload* dragged = ImGui::GetDragDropPayload();
+   if (dragged == nullptr || !dragged->IsDataType(s_InputPayloadType) || *static_cast<const GraphEditor* const*>(dragged->Data) != this) {
+      return result;
+   }
+   const NodeDescription* description = registry.FindNode(GraphInputNodeType);
+   if (description == nullptr || !description->IsAllowedIn(graph.GetKind())) {
+      return result;
+   }
+   if (!ImGui::BeginDragDropTargetCustom(ImRect(canvasMin, canvasMax), ImGui::GetID("InputDrop"))) {
+      return result;
+   }
+   if (ImGui::AcceptDragDropPayload(s_InputPayloadType) != nullptr && root.FindInput(m_DraggedInput) != nullptr) {
+      const NodeId id = CreateNode(graph, registry, GraphInputNodeType);
+      std::any_cast<GraphInputNode&>(graph.FindNode(id)->properties).Input = m_DraggedInput;
+      graph.GetLayout().positions[id] = FromCanvas(ed::ScreenToCanvas(ImGui::GetMousePos()));
+      result = MakeStructureEdit(std::format("Add Graph Input Node '{}'", m_DraggedInput));
+   }
+   ImGui::EndDragDropTarget();
+   return result;
+}
+
+
 // A node's description, and its problems, while the mouse is over it; a pin's type while it is
 // over a pin.
 void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics) {
@@ -1024,6 +1084,9 @@ void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& reg
 
 
 GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
+   if (GraphInput* input = m_SelectedInput.empty() ? nullptr : root.FindInput(m_SelectedInput)) {
+      return DrawInputProperties(root, *input, registry);
+   }
    const ChildGraphSlot* slot = nullptr;
    Graph& graph = FindCurrentGraph(root, registry, slot);
    if (m_SelectedNodes.size() == 1) {
@@ -1035,7 +1098,7 @@ GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& reg
          return DrawLinkProperties(graph, *link, registry);
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.empty()) {
-      return DrawGraphInputs(root, registry);
+      ImGui::TextDisabled("Select a node, link or graph input to see its properties.");
    } else {
       ImGui::TextDisabled("%zu items selected", m_SelectedNodes.size() + m_SelectedLinks.size());
    }
@@ -1126,79 +1189,176 @@ GraphEditResult GraphEditor::DrawLinkProperties(Graph& graph, Link& link, const 
 }
 
 
-// The graph inputs of the root graph: shown when nothing is selected, as they belong to the whole
-// graph. Renaming a graph input renames it in the graph input nodes that read it.
-GraphEditResult GraphEditor::DrawGraphInputs(Graph& root, const NodeRegistry& registry) {
+void GraphEditor::SelectInput(std::string name) {
+   m_SelectedInput = std::move(name);
+   m_IsCanvasSelectionCleared = true;
+   m_SelectedNodes.clear();
+   m_SelectedLinks.clear();
+}
+
+
+// The graph inputs belong to the root graph, wherever in it the editor is, so they have a list
+// of their own rather than being found on the canvas. Each graph input's name is drawn in its
+// type's color, as on the pins that carry it, with a button to remove it. Clicking one selects
+// it, for DrawProperties to show, and dragging one onto the canvas makes a node reading it (see
+// HandleInputDrop).
+GraphEditResult GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registry) {
+   const ScopedId id("Inputs");
    GraphEditResult result;
-   ImGui::SeparatorText("Graph Inputs");
-   std::optional<std::string> removeRequest;
 
-   for (const GraphInput& constInput : root.GetInputs()) {
-      GraphInput& input = *root.FindInput(constInput.name);
-      const ScopedId id(&constInput);
-      if (!Widgets::Section(std::format("{}###Section", input.name).c_str())) {
-         continue;
-      }
-      if (const PropertyTable table("Input"); table) {
-         std::string name = input.name;
-         const EditResult nameEdit = Widgets::InputText("Name", name);
-         if (nameEdit && !name.empty() && root.FindInput(name) == nullptr) {
-            RenameInputReferences(root, input.name, name);
-            input.name = name;
-            result |= {.change = GraphChange::Structure};
-         }
-         if (nameEdit.isFinished) {
-            result |= {.finishedEdit = "Rename Graph Input"};
-         }
-         Widgets::Text("Type", input.type);
-
-         GraphEditResult valueEdit;
-         if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
-            valueEdit |= MakeValueEdit(DrawField(*field, &input.defaultValue, m_RotationEditor), {}, *field);
-         }
-         // Limits and unit, the hints tools use to edit the graph input's values, for numbers.
-         if (const PinTypeDescription* type = registry.FindPinType(input.type); type != nullptr && type->fieldType == FieldType::Float) {
-            EditResult hints = Widgets::Float("Min", input.min, {.speed = 0.1f});
-            hints |= Widgets::Float("Max", input.max, {.speed = 0.1f});
-            hints |= Widgets::InputText("Unit", input.unit);
-            if (hints) {
-               valueEdit |= {.change = GraphChange::Values};
-            }
-            if (hints.isFinished) {
-               valueEdit |= {.finishedEdit = "Edit Graph Input Limits"};
-            }
-         }
-         // Graph inputs are not node values, so hosts treat the change as a change to anything.
-         valueEdit.node.clear();
-         valueEdit.field.clear();
-         result |= valueEdit;
-      }
-      if (ImGui::SmallButton("Remove")) {
-         removeRequest = input.name;
-      }
+   ImGui::AlignTextToFramePadding();
+   ImGui::TextUnformatted("Graph Inputs");
+   const char* addLabel = "Add";
+   const float addWidth = ImGui::CalcTextSize(addLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+   ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - addWidth));
+   if (ImGui::Button(addLabel)) {
+      ImGui::OpenPopup("AddInput");
    }
-
-   if (removeRequest) {
-      root.RemoveInput(*removeRequest);
-      result |= MakeStructureEdit("Remove Graph Input");
-   }
-
-   // New graph inputs of any pin type that has a value to give them, and that the graph's kind
-   // can use.
-   const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
-   ImGui::Spacing();
-   if (ImGui::BeginCombo("##AddInput", "Add Graph Input")) {
-      for (const PinTypeDescription& type : registry.GetPinTypes()) {
-         if (!type.fieldType || type.fieldType == FieldType::Enum || (kind != nullptr && !kind->IsInputTypeAllowed(type.name))) {
-            continue;
-         }
-         if (ImGui::Selectable(type.label.c_str())) {
-            root.AddInput(CreateGraphInput(registry, MakeUniqueInputName(root), type.name));
+   ImGui::SetItemTooltip("Add a graph input");
+   if (ImGui::BeginPopup("AddInput")) {
+      for (const PinTypeDescription* type : GetInputTypes(root, registry)) {
+         const ScopedColor color(ImGuiCol_Text, GetPinTypeColor(type->name));
+         if (ImGui::Selectable(type->label.c_str())) {
+            std::string name = MakeUniqueInputName(root);
+            root.AddInput(CreateGraphInput(registry, name, type->name));
+            SelectInput(std::move(name));
             result |= MakeStructureEdit("Add Graph Input");
          }
       }
-      ImGui::EndCombo();
+      ImGui::EndPopup();
    }
+
+   // The list keeps the height it was first given, or was resized to, leaving the rest of the
+   // space for the details.
+   std::optional<std::string> removeRequest;
+   const float initialHeight = std::max(ImGui::GetFrameHeightWithSpacing() * 4.0f, ImGui::GetContentRegionAvail().y * 0.4f);
+   if (ImGui::BeginChild("List", ImVec2(0.0f, initialHeight), ImGuiChildFlags_FrameStyle | ImGuiChildFlags_ResizeY)) {
+      if (root.GetInputs().empty()) {
+         ImGui::TextDisabled("No graph inputs");
+      }
+      if (ImGui::BeginTable("Inputs", 2)) {
+         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+         ImGui::TableSetupColumn("Remove", ImGuiTableColumnFlags_WidthFixed);
+         for (const GraphInput& input : root.GetInputs()) {
+            const ScopedId inputId(input.name.c_str());
+            const ImVec4 typeColor = GetPinTypeColor(input.type);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            {
+               // The names are in their types' colors, which the accent used for selection
+               // elsewhere would clash with, so the selection is a muted grey here.
+               const ScopedColor text(ImGuiCol_Text, typeColor);
+               const ScopedColor header(ImGuiCol_Header, Theme::Background4);
+               const ScopedColor hovered(ImGuiCol_HeaderHovered, Theme::Background3);
+               const ScopedColor active(ImGuiCol_HeaderActive, Theme::Background4);
+               if (ImGui::Selectable(input.name.c_str(), input.name == m_SelectedInput)) {
+                  SelectInput(input.name);
+               }
+            }
+            // The payload names this editor; the input is remembered here, as a name is not a
+            // fixed size, and a drop elsewhere must not find one by the same name.
+            if (ImGui::BeginDragDropSource()) {
+               const GraphEditor* source = this;
+               ImGui::SetDragDropPayload(s_InputPayloadType, &source, sizeof(source));
+               m_DraggedInput = input.name;
+               ImGui::TextColored(typeColor, "%s", input.name.c_str());
+               ImGui::EndDragDropSource();
+            } else if (const PinTypeDescription* type = registry.FindPinType(input.type)) {
+               ImGui::SetItemTooltip("%s. Drag onto the graph to read it.", type->label.c_str());
+            }
+
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("x")) {
+               removeRequest = input.name;
+            }
+            ImGui::SetItemTooltip("Remove");
+         }
+         ImGui::EndTable();
+      }
+   }
+   ImGui::EndChild();
+
+   // Graph input nodes reading a removed input are kept, and validation reports them, so that
+   // adding the input back, or undoing, makes them work again.
+   if (removeRequest) {
+      root.RemoveInput(*removeRequest);
+      if (m_SelectedInput == *removeRequest) {
+         m_SelectedInput.clear();
+      }
+      result |= MakeStructureEdit("Remove Graph Input");
+   }
+   return result;
+}
+
+
+// The selected graph input's name, type, default value and, for numbers, the hints for editing
+// its values. Renaming a graph input renames it in the graph input nodes that read it. Changing
+// its type resets its default value to the new type's, and leaves the links from the nodes that
+// read it, which validation reports where they no longer fit.
+GraphEditResult GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry) {
+   GraphEditResult result;
+   ImGui::SeparatorText(std::format("Graph Input {}", input.name).c_str());
+   const ScopedId id("Input");
+   const PropertyTable table("Input");
+   if (!table) {
+      return result;
+   }
+
+   std::string name = input.name;
+   const EditResult nameEdit = Widgets::InputText("Name", name);
+   if (nameEdit && !name.empty() && root.FindInput(name) == nullptr) {
+      RenameInputReferences(root, input.name, name);
+      input.name = name;
+      m_SelectedInput = name;
+      result |= {.change = GraphChange::Structure};
+   }
+   if (nameEdit.isFinished) {
+      result |= {.finishedEdit = "Rename Graph Input"};
+   }
+
+   // A graph loaded from a file may have an input of a type the graph's kind does not allow:
+   // it is listed too, so that the combo shows it, and can be changed from it.
+   const std::vector<const PinTypeDescription*> types = GetInputTypes(root, registry);
+   std::vector<const char*> typeLabels;
+   int typeIndex = -1;
+   for (const PinTypeDescription* type : types) {
+      if (type->name == input.type) {
+         typeIndex = static_cast<int>(typeLabels.size());
+      }
+      typeLabels.push_back(type->label.c_str());
+   }
+   if (typeIndex < 0) {
+      typeIndex = static_cast<int>(typeLabels.size());
+      typeLabels.push_back(input.type.c_str());
+   }
+   if (Widgets::Combo("Type", typeIndex, typeLabels) && static_cast<std::size_t>(typeIndex) < types.size() && types[static_cast<std::size_t>(typeIndex)]->name != input.type) {
+      input.type = std::string(types[static_cast<std::size_t>(typeIndex)]->name);
+      input.defaultValue = CreateGraphInput(registry, input.name, input.type).defaultValue;
+      // The graph input nodes reading it now output the new type, which may change which links
+      // are valid: a change of structure.
+      result |= MakeStructureEdit("Change Graph Input Type");
+   }
+
+   GraphEditResult valueEdit;
+   if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
+      valueEdit |= MakeValueEdit(DrawField(*field, &input.defaultValue, m_RotationEditor), {}, *field);
+   }
+   // Limits and unit, the hints tools use to edit the graph input's values, for numbers.
+   if (const PinTypeDescription* type = registry.FindPinType(input.type); type != nullptr && type->fieldType == FieldType::Float) {
+      EditResult hints = Widgets::Float("Min", input.min, {.speed = 0.1f});
+      hints |= Widgets::Float("Max", input.max, {.speed = 0.1f});
+      hints |= Widgets::InputText("Unit", input.unit);
+      if (hints) {
+         valueEdit |= {.change = GraphChange::Values};
+      }
+      if (hints.isFinished) {
+         valueEdit |= {.finishedEdit = "Edit Graph Input Limits"};
+      }
+   }
+   // Graph inputs are not node values, so hosts treat the change as a change to anything.
+   valueEdit.node.clear();
+   valueEdit.field.clear();
+   result |= valueEdit;
    return result;
 }
 

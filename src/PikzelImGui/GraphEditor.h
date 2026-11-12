@@ -26,9 +26,11 @@
 // The widget edits a graph it does not own. The host (the NodeGraph example, or the editor's
 // graph panel) owns the document, meaning the graph, its file and its undo history, and the
 // registry of node types, and decides where the widget appears. Each frame the host calls
-// Draw, and DrawProperties wherever it shows properties, and looks at what they report:
+// Draw, DrawInputs wherever it lists the graph's inputs, and DrawProperties wherever it shows
+// the details of what is selected, and looks at what they report:
 //
 //    GraphEditResult result = editor.Draw("Graph", graph, registry, diagnostics);
+//    result |= editor.DrawInputs(graph, registry);
 //    result |= editor.DrawProperties(graph, registry);
 //    if (!result.finishedEdit.empty()) {
 //       history.Record(result.finishedEdit, graph);
@@ -88,9 +90,15 @@ public:
    // concern.
    GraphEditResult Draw(const char* id, Graph& root, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
 
-   // Draws the properties of what is selected in the last graph drawn: a node's properties, a
-   // link's properties, or, with nothing selected, the graph's inputs. Call after Draw, in
-   // the same frame. assets, if given, names the assets that properties refer to, and lets
+   // Draws the list of root's graph inputs, colored by type, which inputs can be added to,
+   // removed from, selected in, and dragged from onto the canvas to make a graph input node
+   // reading them.
+   GraphEditResult DrawInputs(Graph& root, const NodeRegistry& registry);
+
+   // Draws the details of what is selected: a graph input chosen in DrawInputs' list, or, in
+   // the last graph drawn, a node's properties or a link's. One thing is selected at a time:
+   // selecting a graph input clears the canvas's selection, and selecting on the canvas clears
+   // the graph input's. Call after Draw, in the same frame. assets, if given, names the assets that properties refer to, and lets
    // them be chosen by dragging an asset onto them (see DrawField).
    GraphEditResult DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets = nullptr);
 
@@ -124,11 +132,13 @@ private:
    GraphEditResult HandleEdits(Graph& graph);
    GraphEditResult DrawPopups(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry);
    GraphEditResult DrawPalette(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry);
+   GraphEditResult HandleInputDrop(Graph& root, Graph& graph, const NodeRegistry& registry, const ImVec2& canvasMin, const ImVec2& canvasMax);
    void DrawHoveredTooltip(const Graph& graph, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
 
    GraphEditResult DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets);
    GraphEditResult DrawLinkProperties(Graph& graph, Link& link, const NodeRegistry& registry);
-   GraphEditResult DrawGraphInputs(Graph& root, const NodeRegistry& registry);
+   GraphEditResult DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry);
+   void SelectInput(std::string name);
 
    // The diagnostics about the node with the given id in the current graph.
    std::vector<const Diagnostic*> FindNodeDiagnostics(std::span<const Diagnostic> diagnostics, NodeId node) const;
@@ -144,6 +154,17 @@ private:
    // The selection of the graph last drawn, read at the end of Draw for DrawProperties.
    std::vector<NodeId> m_SelectedNodes;
    std::vector<std::pair<PinRef, PinRef>> m_SelectedLinks;
+
+   // The graph input selected in DrawInputs' list, by name, or empty. Only the name is kept, so
+   // that an input that is gone (undone, say) is simply no longer selected.
+   std::string m_SelectedInput;
+   // Set when a graph input is selected, for Draw to clear the canvas's selection, which can be
+   // done only while imgui-node-editor's context is current.
+   bool m_IsCanvasSelectionCleared = false;
+   // The graph input being dragged from the list, while a drag is under way. The drag's payload
+   // names this editor rather than the input, so that dropping it on another document's
+   // canvas, whose graph has inputs of its own, does nothing.
+   std::string m_DraggedInput;
 
    RotationEditor m_RotationEditor;
 };

@@ -232,6 +232,7 @@ Migrations work on the saved JSON, the only place an old form still exists, beca
 
 ```cpp
 GraphEditResult result = editor.Draw("Graph", graph, registry, diagnostics);
+result |= editor.DrawInputs(graph, registry);
 result |= editor.DrawProperties(graph, registry);
 if (!result.finishedEdit.empty()) {
    history.Record(result.finishedEdit, graph);
@@ -250,7 +251,9 @@ imgui-node-editor draws nodes, pins and links, and handles panning, zooming, sel
 
 Dragging a link into empty space, or right-clicking the background, opens the **node palette**: the node types the registry allows in this graph's kind, searchable by name, and when a link was being dragged, only those with a pin it can connect to. The new node is placed where the palette was opened and linked to the dragged pin.
 
-**Inline values.** An unlinked input bound to a property field shows an editor for the value inside the node, for the field types that fit (numbers, booleans, strings); others are edited in the properties. **Properties** shows the selected node's fields through the same `DrawField` widgets the scene properties panel uses, the selected link's properties, or, with nothing selected, the graph's inputs, under *Graph Inputs*, which can be added, renamed (renaming updates the graph input nodes that read them) and removed there.
+**Inline values.** An unlinked input bound to a property field shows an editor for the value inside the node, for the field types that fit (numbers, booleans, strings); others are edited in the properties. **Properties** shows what is selected: the selected node's fields through the same `DrawField` widgets the scene properties panel uses, the selected link's properties, or the selected graph input. One thing is selected at a time, a graph input or what is selected on the canvas: choosing one clears the other.
+
+**Graph inputs** have a list of their own (`DrawInputs`), since they belong to the root graph rather than to any graph shown on the canvas. It shows each input's name in its pin type's color (selected with a muted grey rather than the accent, which would clash with them), with buttons to add and remove inputs. The input selected there is edited in the properties, which both hosts draw below the list: its name (renaming updates the graph input nodes that read it), its type, its default value and, for numbers, its limits and unit. Changing an input's type resets its default value and keeps the links from the nodes reading it, which validation reports where they no longer fit, so the change can be undone or the input changed back without losing them. Dragging an input from the list onto the canvas creates a graph input node reading it where it is dropped. The canvas is not an ImGui item, so its rectangle is made a drop target with `BeginDragDropTargetCustom`; the payload names the editor rather than the input, so that an input dragged onto another document's canvas does nothing.
 
 **Child graphs.** Double-clicking a node with child graphs opens its first, and its context menu opens any of them; breadcrumbs above the canvas lead back up. The editor remembers the path of node ids and slot names it followed, not pointers into the graph, so undo replacing the graph does no harm: if a node on the path is gone, the editor goes back up to the deepest graph still there.
 
@@ -270,6 +273,6 @@ This is what lets a host with a compiled graph avoid recompiling while a value i
 
 ### The hosts
 
-`examples/NodeGraph` registers the math and test nodes, opens a graph file named on the command line (or `NodeGraph.pkgraph`), and shows the graph, its properties, and the result of compiling and evaluating it with any problems found. *File* creates a new math graph or a nested test graph and saves; *Edit* undoes and redoes.
+`examples/NodeGraph` registers the math and test nodes, opens a graph file named on the command line (or `NodeGraph.pkgraph`), and shows the graph, its inputs, its properties, and the result of compiling and evaluating it with any problems found. *File* creates a new math graph or a nested test graph and saves; *Edit* undoes and redoes.
 
 In `PikzelEd`, the graph panel (`PikzelEd/Panels/GraphPanel.h`) opens graph files from the asset browser, where `.pkgraph` files are sources like any other (double-click one to open it). Each document has its own tab, undo history and `GraphEditor`, and is checked as it changes: an animation graph by compiling it, so that the compiler's problems show on the nodes too. *New* creates an animation graph, and closing a tab with unsaved changes asks first. Saving a graph compiles it as an asset, and characters playing it pick up the change. The editor registers only the engine's animation nodes; the math and test nodes stay with the example and the tests. `DrawProperties` takes the asset database, so that a node's asset property (a Play Clip's clip) shows the asset's name and takes an asset dragged onto it.

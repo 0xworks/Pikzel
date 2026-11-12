@@ -202,23 +202,28 @@ void GraphPanel::DrawToolbar() {
 }
 
 
-// The graph on the left, and the selection's properties and the graph's problems on the right.
+// On the left, the graph's inputs, then the selection's properties and the graph's problems
+// below them; the graph on the right.
 void GraphPanel::DrawDocument(Document& document) {
    GraphEditResult result;
    const ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
    if (ImGui::BeginTable("Document", 2, tableFlags, ImGui::GetContentRegionAvail())) {
-      ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch, 0.72f);
-      ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+      ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 0.25f);
+      ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch, 0.75f);
       ImGui::TableNextRow();
 
-      ImGui::TableNextColumn();
+      // The graph is drawn first, though it is on the right: DrawProperties shows what Draw
+      // left selected this frame.
+      ImGui::TableSetColumnIndex(1);
       if (ImGui::BeginChild("Graph")) {
          result |= document.editor.Draw("Editor", document.graph, m_Registry, document.diagnostics);
       }
       ImGui::EndChild();
 
-      ImGui::TableNextColumn();
-      if (ImGui::BeginChild("Properties")) {
+      ImGui::TableSetColumnIndex(0);
+      if (ImGui::BeginChild("Details")) {
+         result |= document.editor.DrawInputs(document.graph, m_Registry);
+         ImGui::Spacing();
          result |= document.editor.DrawProperties(document.graph, m_Registry, &m_Database);
          if (!document.diagnostics.empty()) {
             ImGui::SeparatorText("Problems");
