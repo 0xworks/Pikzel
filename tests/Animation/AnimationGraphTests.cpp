@@ -189,6 +189,30 @@ TEST_CASE("Animation graphs allow only Float graph inputs", "[animation][graph]"
 }
 
 
+TEST_CASE("Graph inputs keep their limits and unit when compiled", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId sample = fixture.AddSampleClip(s_WalkId, 0.0f);
+   const pk::NodeId time = fixture.AddInput("time", 0.25f);
+   pk::GraphInput* input = fixture.graph.FindInput("time");
+   REQUIRE(input != nullptr);
+   input->min = 0.0f;
+   input->max = 1.0f;
+   input->unit = "s";
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {time, std::string(pk::GraphInputNodePin)}, {sample, "time"}));
+   fixture.LinkToOutput(sample);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetInputs().size() == 1);
+   const pk::AnimationGraphInput& compiledInput = compiled->GetInputs()[0];
+   CHECK(compiledInput.defaultValue == 0.25f);
+   CHECK(compiledInput.min == 0.0f);
+   CHECK(compiledInput.max == 1.0f);
+   CHECK(compiledInput.unit == "s");
+}
+
+
 TEST_CASE("Nodes that do not lead to the output are left out, with a warning", "[animation][graph]") {
    AnimationGraphFixture fixture;
    fixture.LinkToOutput(fixture.AddPlayClip(s_WalkId));

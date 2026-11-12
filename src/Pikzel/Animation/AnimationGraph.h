@@ -70,6 +70,13 @@ struct AnimationGraphNode {
 struct AnimationGraphInput {
    std::string name;
    float defaultValue = 0.0f;
+   // Hints for tools that set the input's value, copied from the source graph's input (see
+   // GraphInput): limits (min == max means none) and a unit to show after the value. They are
+   // kept in the compiled graph because tools such as the Animator's inspector only see that,
+   // not the source. Nothing enforces the limits: gameplay may set any value.
+   float min = 0.0f;
+   float max = 0.0f;
+   std::string unit;
 
    bool operator==(const AnimationGraphInput&) const = default;
 };

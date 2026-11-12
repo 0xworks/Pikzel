@@ -107,7 +107,7 @@ public:
       for (const GraphInput& input : m_Graph.GetInputs()) {
          if (input.type == GetFieldTypeName(FieldType::Float)) {
             const float* defaultValue = std::any_cast<float>(&input.defaultValue);
-            m_Inputs.push_back({.name = input.name, .defaultValue = defaultValue != nullptr ? *defaultValue : 0.0f});
+            m_Inputs.push_back({.name = input.name, .defaultValue = defaultValue != nullptr ? *defaultValue : 0.0f, .min = input.min, .max = input.max, .unit = input.unit});
          }
       }
 

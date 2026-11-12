@@ -373,7 +373,7 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
          },
          1,
          {s_OtherId, s_Id},
-         {{.name = "time", .defaultValue = 0.25f}},
+         {{.name = "time", .defaultValue = 0.25f}, {.name = "speed", .defaultValue = 1.0f, .min = 0.0f, .max = 8.0f, .unit = "m/s"}},
          {1.5f}
       ),
    };

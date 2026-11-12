@@ -75,7 +75,14 @@ std::array<float, 3> ToArray(const rtm::vector4f& vector) {
 }
 
 
-// The ImGui format string for a float field: three decimals, then the unit if it has one.
+std::string ToUtf8(const std::filesystem::path& path) {
+   const std::u8string text = path.generic_u8string();
+   return {text.begin(), text.end()};
+}
+
+}
+
+
 // ImGui formats are printf formats, so a % in the unit is doubled to print as itself.
 std::string MakeFloatFormat(const std::string_view unit) {
    std::string format = "%.3f";
@@ -89,14 +96,6 @@ std::string MakeFloatFormat(const std::string_view unit) {
       }
    }
    return format;
-}
-
-
-std::string ToUtf8(const std::filesystem::path& path) {
-   const std::u8string text = path.generic_u8string();
-   return {text.begin(), text.end()};
-}
-
 }
 
 

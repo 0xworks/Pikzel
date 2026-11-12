@@ -28,7 +28,8 @@ namespace {
 //  5: textures' format (block-compressed textures).
 //  6: animation graphs.
 //  7: materials' specular weight and color (KHR_materials_specular).
-constexpr uint32_t s_AssetFileVersion = 7;
+//  8: animation graph inputs' limits and unit.
+constexpr uint32_t s_AssetFileVersion = 8;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -640,6 +641,9 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    for (const AnimationGraphInput& input : graph.GetInputs()) {
       writer.WriteString(input.name);
       writer.Write(input.defaultValue);
+      writer.Write(input.min);
+      writer.Write(input.max);
+      writer.WriteString(input.unit);
    }
    writer.WriteVector(std::vector<float>(graph.GetConstants().begin(), graph.GetConstants().end()));
 }
@@ -662,11 +666,15 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    for (AssetId& clip : clips) {
       clip = ReadId(reader);
    }
-   // A graph input is at least its name's length and its default value.
-   std::vector<AnimationGraphInput> inputs(reader.ReadCount(sizeof(uint32_t) + sizeof(float)));
+   // A graph input is at least its name's length, its default value, its limits and its unit's
+   // length.
+   std::vector<AnimationGraphInput> inputs(reader.ReadCount(2 * sizeof(uint32_t) + 3 * sizeof(float)));
    for (AnimationGraphInput& input : inputs) {
       input.name = reader.ReadString();
       input.defaultValue = reader.Read<float>();
+      input.min = reader.Read<float>();
+      input.max = reader.Read<float>();
+      input.unit = reader.ReadString();
    }
    std::vector<float> constants = reader.ReadVector<float>();
 
