@@ -24,6 +24,12 @@ void RegisterAnimationNodes(NodeRegistry& registry) {
       .Input<&SampleClipNode::Time>("time", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
       .Output("pose", PosePinType);
 
+   registry.RegisterNode<BlendNode>(BlendNodeType, {.label = "Blend", .category = "Blend", .description = "Mixes two poses by a weight: 0 gives A, 1 gives B. An input at no weight is not played, and keeps its time.", .graphKinds = clips.graphKinds})
+      .Input("a", PosePinType, {.label = "A", .isRequired = true})
+      .Input("b", PosePinType, {.label = "B", .isRequired = true})
+      .Input<&BlendNode::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
+      .Output("pose", PosePinType);
+
    registry.RegisterNode<OutputPoseNode>(OutputPoseNodeType, {.label = "Output Pose", .category = "Output", .description = "The graph's result: the character's pose.", .graphKinds = clips.graphKinds})
       .Input("pose", PosePinType, {.isRequired = true});
 }

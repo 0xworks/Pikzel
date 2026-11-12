@@ -11,6 +11,7 @@ target_sources(
       LogListener.cpp
       TemporaryDirectory.h
       Animation/AnimationGraphTests.cpp
+      Animation/BlendTests.cpp
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RootMotionTests.cpp

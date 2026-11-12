@@ -4,6 +4,7 @@
 #include "Pikzel/Graph/Diagnostic.h"
 #include "Pikzel/Graph/Graph.h"
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -23,8 +24,7 @@
 // Unlike the math graph (examples/NodeGraph/MathCompiler.h), an animation graph is not
 // evaluated as a loop over every node. Only what reaches the output pose is compiled, and it is
 // evaluated by following the tree of poses down from its root, so that parts of it that are not
-// in use (the clips of states not active, the inputs of a blend at no weight, once there are
-// such things) cost nothing, and a Play Clip that is not in use keeps its time rather than
+// in use (the clips of states not active, the inputs of a blend at no weight) cost nothing, and a Play Clip that is not in use keeps its time rather than
 // running on unseen.
 //
 // The compiled graph is never changed by playing it. Everything that changes (playback times,
@@ -42,20 +42,23 @@ inline constexpr uint32_t NoAnimationNode = std::numeric_limits<uint32_t>::max()
 enum class AnimationNodeKind : uint8_t {
    PlayClip,
    SampleClip,
+   Blend,
 };
 
 // One node of a compiled graph.
 //
-// The nodes so far are all leaves: each makes a pose from a clip and takes no pose as an input.
-// The nodes that combine poses, such as blends, will add their inputs here, as indices of other
-// nodes.
+// Play Clip and Sample Clip are leaves, making a pose from a clip. Blend takes the poses of two
+// other nodes as its inputs.
 struct AnimationGraphNode {
    AnimationNodeKind kind = AnimationNodeKind::PlayClip;
-   // Its clip: an index into the graph's clips.
+   // A Play Clip's or Sample Clip's clip: an index into the graph's clips. Unused by Blend.
    uint32_t clip = 0;
-   // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, or a
-   // Sample Clip's normalized time.
+   // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, a
+   // Sample Clip's normalized time, or a Blend's weight.
    uint32_t value = 0;
+   // A Blend's two input poses (a, then b), as indices of nodes, which always come before it.
+   // Unused by the leaves.
+   std::array<uint32_t, 2> inputs = {NoAnimationNode, NoAnimationNode};
    // A Play Clip's playback time is kept in the instance, at this index. Unused by Sample Clip.
    uint32_t state = 0;
    bool isLooping = true;
@@ -90,6 +93,11 @@ struct AnimationGraphInput {
 // Graph inputs are set on each instance. Constants are the values written on nodes for inputs
 // that are not linked; they are copied into an instance once, when it is made, as they never
 // change without the graph being compiled again.
+//
+// The nodes are in the order the compiler finished them, inputs before the nodes that take them,
+// as a skeleton's joints come parents first. The constructor checks this, and that each node is
+// the input of at most one other, which is what makes the nodes a tree: following inputs from
+// the root can neither loop nor reach a node twice.
 class CompiledAnimationGraph {
 public:
    // A graph with no nodes, which leaves the skeleton in its rest pose.
@@ -97,7 +105,9 @@ public:
 
    // root is the node whose pose is the graph's result, or NoAnimationNode for a graph with no
    // nodes. Throws std::invalid_argument if root is not a node (or is NoAnimationNode when
-   // there are nodes), a node's clip is not one of clips, or its value is not a slot.
+   // there are nodes), a node is of no known kind, a leaf's clip is not one of clips, a node's
+   // value is not a slot, or a Blend's input is not a node before it or is another node's input
+   // too.
    CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants);
 
    std::span<const AnimationGraphNode> GetNodes() const;
@@ -114,6 +124,10 @@ public:
    uint32_t GetValueCount() const;
    uint32_t GetStateCount() const;
 
+   // How many poses an instance must hold, besides the one it evaluates into, to blend: one per
+   // level of blends nested in their b inputs (see AnimationGraphInstance::EvaluatePose).
+   uint32_t GetPoseBufferCount() const;
+
    bool operator==(const CompiledAnimationGraph&) const = default;
 
 private:
@@ -124,6 +138,7 @@ private:
    std::vector<float> m_Constants;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
+   uint32_t m_PoseBufferCount = 0;
 };
 
 // Compiles an animation graph (see AnimationNodes.h). Validates it first; returns nothing, with

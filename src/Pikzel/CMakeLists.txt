@@ -18,6 +18,8 @@ target_sources(
       Animation/AnimationGraphInstance.cpp
       Animation/AnimationNodes.h
       Animation/AnimationNodes.cpp
+      Animation/Blend.h
+      Animation/Blend.cpp
       Animation/Clip.h
       Animation/Clip.cpp
       Animation/Playback.h

@@ -1,4 +1,5 @@
 #include "Pikzel/Animation/AnimationGraphInstance.h"
+#include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
@@ -68,7 +69,7 @@ void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, co
 }
 
 
-void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) const {
+void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) {
    CheckClipCount(*m_Graph, clips);
    if (pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Evaluating an animation graph for a skeleton of {} joints into a pose of {}", skeleton.GetJointCount(), pose.size()));
@@ -77,7 +78,8 @@ void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> cli
       std::ranges::copy(skeleton.GetRestPose(), pose.begin());
       return;
    }
-   EvaluateNode(m_Graph->GetRoot(), clips, skeleton, pose);
+   m_PoseBuffers.resize(static_cast<std::size_t>(m_Graph->GetPoseBufferCount()) * skeleton.GetJointCount());
+   EvaluateNode(m_Graph->GetRoot(), clips, skeleton, pose, 0);
 }
 
 
@@ -91,10 +93,36 @@ std::span<const AnimationGraphEvent> AnimationGraphInstance::GetEvents() const {
 }
 
 
-// Returns the root motion of the node's pose in this update. Only a Play Clip has any: a Sample
-// Clip's time is set rather than played, which moves nothing, as scrubbing moves nothing.
+float AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) const {
+   // Written out rather than std::clamp, which would let a NaN through: here it becomes 0.
+   const float weight = m_Values[node.value];
+   return weight > 0.0f ? std::min(weight, 1.0f) : 0.0f;
+}
+
+
+// Returns the root motion of the node's pose in this update. A Play Clip has its clip's: a Sample
+// Clip's time is set rather than played, which moves nothing, as scrubbing moves nothing. A Blend
+// blends its inputs', keeping the character's speed (see BlendRootMotion).
+//
+// A Blend moves on the time of only the inputs it uses. One at a negligible weight is left where
+// it is, as if it were not in the graph, so a Play Clip blended out and back in carries on from
+// where it was rather than from wherever it would have got to unseen. The events of both inputs
+// in use are reported, whatever their weights.
 rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::Blend) {
+      const float weight = GetBlendWeight(node);
+      if (weight <= NegligibleBlendWeight) {
+         return UpdateNode(node.inputs[0], clips, deltaTime);
+      }
+      if (weight >= 1.0f - NegligibleBlendWeight) {
+         return UpdateNode(node.inputs[1], clips, deltaTime);
+      }
+      const rtm::vqvf a = UpdateNode(node.inputs[0], clips, deltaTime);
+      const rtm::vqvf b = UpdateNode(node.inputs[1], clips, deltaTime);
+      return BlendRootMotion(a, b, weight);
+   }
+
    const Clip* clip = clips[node.clip];
    if (node.kind != AnimationNodeKind::PlayClip || clip == nullptr) {
       return rtm::vqv_identity();
@@ -117,8 +145,32 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
 }
 
 
-void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) const {
+// Writes the node's pose into pose. A Blend's inputs are evaluated depth first: a into pose
+// itself, then b into pose buffer poseBuffer, after which the two are blended into pose. b's own
+// blends use the buffers after poseBuffer, while a's, which are done with by the time b starts,
+// can use poseBuffer itself. So the buffers are a stack, as deep as blends are nested in b
+// inputs, and the compiled graph has counted how deep that is (GetPoseBufferCount).
+void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::Blend) {
+      // The same choice of inputs as UpdateNode makes, so that an input whose time did not move
+      // is not sampled either.
+      const float weight = GetBlendWeight(node);
+      if (weight <= NegligibleBlendWeight) {
+         EvaluateNode(node.inputs[0], clips, skeleton, pose, poseBuffer);
+         return;
+      }
+      if (weight >= 1.0f - NegligibleBlendWeight) {
+         EvaluateNode(node.inputs[1], clips, skeleton, pose, poseBuffer);
+         return;
+      }
+      const std::span<rtm::vqvf> b = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
+      EvaluateNode(node.inputs[0], clips, skeleton, pose, poseBuffer);
+      EvaluateNode(node.inputs[1], clips, skeleton, b, poseBuffer + 1);
+      BlendPoses(pose, b, weight, pose);
+      return;
+   }
+
    const Clip* clip = clips[node.clip];
    if (clip == nullptr) {
       std::ranges::copy(skeleton.GetRestPose(), pose.begin());

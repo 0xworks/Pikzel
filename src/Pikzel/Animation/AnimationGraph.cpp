@@ -24,20 +24,49 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
    const uint32_t valueCount = GetValueCount();
-   for (std::size_t i = 0; i < m_Nodes.size(); ++i) {
+   // Whether each node is already some other node's input, and how many pose buffers evaluating
+   // it takes.
+   std::vector<bool> isUsed(m_Nodes.size(), false);
+   std::vector<uint32_t> poseBuffers(m_Nodes.size(), 0);
+   for (uint32_t i = 0; i < m_Nodes.size(); ++i) {
       const AnimationGraphNode& node = m_Nodes[i];
-      if (node.kind != AnimationNodeKind::PlayClip && node.kind != AnimationNodeKind::SampleClip) {
-         throw std::invalid_argument(std::format("Node {} of an animation graph is of no known kind", i));
-      }
-      if (node.clip >= m_Clips.size()) {
-         throw std::invalid_argument(std::format("Node {} of an animation graph plays clip {}, but there are only {}", i, node.clip, m_Clips.size()));
-      }
       if (node.value >= valueCount) {
          throw std::invalid_argument(std::format("Node {} of an animation graph reads value {}, but there are only {}", i, node.value, valueCount));
       }
-      if (node.kind == AnimationNodeKind::PlayClip) {
-         m_StateCount = std::max(m_StateCount, node.state + 1);
+      switch (node.kind) {
+         case AnimationNodeKind::PlayClip:
+         case AnimationNodeKind::SampleClip:
+            if (node.clip >= m_Clips.size()) {
+               throw std::invalid_argument(std::format("Node {} of an animation graph plays clip {}, but there are only {}", i, node.clip, m_Clips.size()));
+            }
+            if (node.kind == AnimationNodeKind::PlayClip) {
+               m_StateCount = std::max(m_StateCount, node.state + 1);
+            }
+            break;
+         case AnimationNodeKind::Blend:
+            for (const uint32_t input : node.inputs) {
+               if (input >= i) {
+                  throw std::invalid_argument(std::format("Node {} of an animation graph takes node {} as an input, but only nodes before it can be", i, input));
+               }
+               if (isUsed[input]) {
+                  throw std::invalid_argument(std::format("Node {} of an animation graph is the input of more than one node", input));
+               }
+               isUsed[input] = true;
+            }
+            // Input a is evaluated into the blend's own pose, and so needs only the buffers its
+            // own blends need. Input b is evaluated into a buffer of its own, which stays in use
+            // while it is blended, so it needs one more than its blends do.
+            poseBuffers[i] = std::max(poseBuffers[node.inputs[0]], poseBuffers[node.inputs[1]] + 1);
+            break;
+         default:
+            throw std::invalid_argument(std::format("Node {} of an animation graph is of no known kind", i));
       }
+   }
+   if (m_Root != NoAnimationNode) {
+      if (isUsed[m_Root]) {
+         throw std::invalid_argument(std::format("Node {}, the root of an animation graph, is also another node's input", m_Root));
+      }
+      m_PoseBufferCount = poseBuffers[m_Root];
    }
 }
 
@@ -86,6 +115,11 @@ uint32_t CompiledAnimationGraph::GetStateCount() const {
 }
 
 
+uint32_t CompiledAnimationGraph::GetPoseBufferCount() const {
+   return m_PoseBufferCount;
+}
+
+
 namespace {
 
 // Compiles one graph. The parts of the compiled graph are built up here, and put together at the
@@ -117,7 +151,7 @@ public:
             continue;
          }
          if (output) {
-            Error(node.id, {}, "An animation graph has one output pose");
+            Error(node.id, {}, "An animation graph can have only one Output Pose node");
             return std::nullopt;
          }
          output = node.id;
@@ -163,13 +197,29 @@ private:
 
    // Compiles the node that makes a pose, and returns its index among the compiled nodes.
    //
-   // This is where the tree of poses is followed down from the output, so it is also where
-   // nodes that combine poses will compile their inputs, by calling this for each of them.
+   // This is where the tree of poses is followed down from the output: a node that takes poses
+   // compiles each of its inputs first, by calling this for it. A node is added only once its
+   // inputs have been, so inputs always come before the nodes that take them.
    uint32_t CompilePose(const Node& node) {
+      // A node reached a second time has its pose used twice, which the tree of poses does not
+      // allow (see AnimationNodes.h).
+      if (!m_CompiledPoses.insert(node.id).second) {
+         Error(node.id, "pose", "A pose can be used only once: add another node to use the same clip again");
+         return 0;
+      }
       m_Reached.insert(node.id);
       const NodeDescription& description = *m_Registry.FindNode(node.type);
 
       AnimationGraphNode compiled{.source = node.id};
+      if (node.type == BlendNodeType) {
+         compiled.kind = AnimationNodeKind::Blend;
+         // Validation has checked that both inputs are linked, since they are required.
+         compiled.inputs = {CompilePose(*FindLinkedNode(node.id, "a")), CompilePose(*FindLinkedNode(node.id, "b"))};
+         compiled.value = CompileValue(node, description, "weight");
+         m_Nodes.push_back(compiled);
+         return static_cast<uint32_t>(m_Nodes.size() - 1);
+      }
+
       std::string_view valuePin;
       AssetId clip;
       if (node.type == PlayClipNodeType) {
@@ -254,6 +304,8 @@ private:
    uint32_t m_StateCount = 0;
    // The nodes that lead to the output, to warn about the rest.
    std::unordered_set<NodeId> m_Reached;
+   // The nodes compiled as poses, to report a pose used twice.
+   std::unordered_set<NodeId> m_CompiledPoses;
 };
 
 }

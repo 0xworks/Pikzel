@@ -12,8 +12,8 @@
 // Playing a compiled animation graph (AnimationGraph.h) for one character.
 //
 // An instance holds everything about the graph that changes as it plays: its graph input values,
-// and the playback time of each Play Clip node. The compiled graph holds everything else, and
-// is shared by every instance of it.
+// the playback time of each Play Clip node, and the poses it blends in. The compiled graph holds
+// everything else, and is shared by every instance of it.
 //
 // An update runs in two passes, each following the tree of poses down from the graph's root:
 //
@@ -22,10 +22,15 @@
 //  2. EvaluatePose makes the pose, sampling each clip at its node's time.
 //
 // Keeping them apart keeps the decisions (cheap and branchy) apart from the pose work (heavy,
-// and the same for every joint). It is also what blending will need: a blend of synchronised
-// clips must work out their shared time before any of them is sampled. And a character that
-// cannot be seen can skip the second pass while its time goes on, so that it is in the right
-// place when it is seen again.
+// and the same for every joint). It is also what synchronised blending will need: a blend of
+// synchronised clips must work out their shared time before any of them is sampled. And a
+// character that cannot be seen can skip the second pass while its time goes on, so that it is
+// in the right place when it is seen again.
+//
+// Both passes make the same choice at a Blend: an input at a negligible weight (see
+// NegligibleBlendWeight) is skipped, neither moving its time on nor being sampled. This relies
+// on the weight not changing between the passes, which holds as long as graph inputs are set
+// before Update rather than between it and EvaluatePose.
 //
 // The instance never loads anything. The clips are handed to each pass by whoever owns them (the
 // AnimationSystem), one for each of the graph's clips, so that the instance holds no pointer
@@ -69,7 +74,10 @@ public:
    // The second pass: writes the graph's pose, one joint-local transform per joint of skeleton,
    // into pose. clips is as for Update, and every clip in it must have been made for skeleton. A
    // node whose clip is null gives the rest pose, as does a graph with no nodes.
-   void EvaluatePose(std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose) const;
+   //
+   // Not const: blending needs poses to hold its inputs in, which the instance keeps so that it
+   // allocates them only once (or again, for a skeleton with more joints).
+   void EvaluatePose(std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose);
 
    // How far the graph's root motion moved the character in the last update, in the skeleton's
    // model space (see RootMotion.h).
@@ -80,13 +88,18 @@ public:
 
 private:
    rtm::vqvf UpdateNode(uint32_t index, std::span<const Clip* const> clips, float deltaTime);
-   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose) const;
+   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   // A Blend node's weight, clamped to [0, 1].
+   float GetBlendWeight(const AnimationGraphNode& node) const;
 
    const CompiledAnimationGraph* m_Graph;
    // [graph inputs | constants], as the compiled graph lays them out.
    std::vector<float> m_Values;
    // Each Play Clip's normalized time, at its node's state index.
    std::vector<float> m_Times;
+   // The poses blends hold their b inputs in: GetPoseBufferCount() of them, one after another,
+   // each of the skeleton's joint count.
+   std::vector<rtm::vqvf> m_PoseBuffers;
 
    rtm::vqvf m_RootMotion;
    std::vector<AnimationGraphEvent> m_Events;
