@@ -164,7 +164,7 @@ ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& im
 , m_Grid(device, ViewportPanel::ColorFormat, ViewportPanel::DepthFormat)
 , m_Ev100(ComputeMeteredEv100(s_SunIlluminance)) {
    // Opened by choosing a clip to view.
-   SetOpen(false);
+   SetOpenByDefault(false);
 }
 
 

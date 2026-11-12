@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -156,6 +157,8 @@ private:
    void UpdateTitle();
    void DrawUi();
    void DockNewPanel(const Panel& panel);
+   void AddPanelSettingsHandler();
+   void SavePanelStates();
    void DrawMenuBar();
    // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
    void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested);
@@ -165,6 +168,10 @@ private:
    Window m_Window;
    GraphicsDevice m_Device;
    SwapChain m_SwapChain;
+   // Whether each panel is open, by name, as saved in the editor's settings file (see
+   // AddPanelSettingsHandler). Before m_ImGui, which saves the file once more when it is
+   // destroyed, after the panels have gone.
+   std::map<std::string, bool, std::less<>> m_SavedPanelStates;
    ImGuiLayer m_ImGui;
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.

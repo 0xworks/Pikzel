@@ -63,8 +63,15 @@ public:
    const std::string& GetName() const;
    bool IsOpen() const;
    void SetOpen(bool isOpen);
+   // Whether the panel is open in the default layout: when the editor first runs, and after
+   // View > Reset Layout. Panels are, unless they call SetOpenByDefault(false).
+   bool IsOpenByDefault() const;
 
 protected:
+   // For a panel's constructor: sets whether it is open by default, and opens or closes it
+   // to match. The editor's saved settings may then reopen or close it.
+   void SetOpenByDefault(bool isOpen);
+
    // Draws the window's contents. Called between ImGui::Begin and ImGui::End, only while the
    // window is visible.
    virtual void OnImGui(EditorContext& context) = 0;
@@ -74,6 +81,7 @@ private:
    ImGuiWindowFlags m_WindowFlags = ImGuiWindowFlags_None;
    bool m_IsPadded = true;
    bool m_IsOpen = true;
+   bool m_IsOpenByDefault = true;
 };
 
 }
