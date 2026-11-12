@@ -5,6 +5,8 @@
 #include <rtm/quatf.h>
 
 #include <array>
+#include <string>
+#include <string_view>
 
 // Widgets for described fields (see Pikzel/Core/Reflection.h): one property row for a field of
 // any struct, chosen by the field's FieldType and hints.
@@ -16,6 +18,10 @@ namespace Pikzel {
 
 class AssetDatabase;
 struct FieldDescription;
+
+// The ImGui format string for a float value: three decimals, then the unit if it has one, as
+// float fields are shown.
+std::string MakeFloatFormat(std::string_view unit);
 
 // Edits a rotation as three Euler angles, in degrees.
 //

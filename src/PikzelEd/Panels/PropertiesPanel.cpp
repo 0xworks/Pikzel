@@ -24,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace Pikzel {
 
@@ -453,8 +454,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    }
 
    // Draws one value with a button after it, and reports the edit. The button is a single click,
-   // so it is a whole edit at once.
-   const auto drawRow = [&](const std::string& name, float& value, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+   // so it is a whole edit at once. The value is limited and shown with a unit as the graph's
+   // input asks (none for a value the graph has no input for), as the graph editor shows its
+   // default.
+   const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       Widgets::Row(name.c_str());
       const float buttonWidth = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -464,7 +467,13 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
          if (isMuted) {
             muted.emplace(ImGuiCol_Text, Theme::TextMuted);
          }
-         const bool isChanged = ImGui::DragFloat("##Value", &value, 0.01f);
+         const float min = input != nullptr ? input->min : 0.0f;
+         const float max = input != nullptr ? input->max : 0.0f;
+         const std::string format = MakeFloatFormat(input != nullptr ? std::string_view(input->unit) : std::string_view());
+         // Clamp only with limits: AlwaysClamp includes ClampZeroRange, so with none (min == max
+         // == 0) it would clamp every value to zero.
+         const ImGuiSliderFlags flags = min < max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+         const bool isChanged = ImGui::DragFloat("##Value", &value, 0.01f, min, max, format.c_str(), flags);
          result |= EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
       }
       ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
@@ -480,7 +489,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const bool isSet = saved != animator.Inputs.end();
       float value = isSet ? saved->second : input.defaultValue;
       const float before = value;
-      const bool isReset = drawRow(input.name, value, !isSet, "Reset", isSet);
+      const bool isReset = drawRow(input.name, value, &input, !isSet, "Reset", isSet);
       ImGui::SetItemTooltip("Use the graph's default (%g) again.", input.defaultValue);
       if (isReset) {
          animator.Inputs.erase(input.name);
@@ -494,7 +503,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       if (std::ranges::contains(inputs, name, &AnimationGraphInput::name)) {
          continue;
       }
-      if (drawRow(name, value, true, "Remove", true)) {
+      if (drawRow(name, value, nullptr, true, "Remove", true)) {
          removed = name;
       }
       ImGui::SetItemTooltip(instance != nullptr ? "The graph has no input of this name, so the value is not used. Remove it." : "Not used until the graph has loaded, and only if it has an input of this name.");
