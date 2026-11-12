@@ -456,27 +456,39 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    // Draws one value with a button after it, and reports the edit. The button is a single click,
    // so it is a whole edit at once. The value is limited and shown with a unit as the graph's
    // input asks (none for a value the graph has no input for), as the graph editor shows its
-   // default.
+   // default. A Bool input's value, held as 1 or 0, is shown as a checkbox.
    const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       Widgets::Row(name.c_str());
       const float buttonWidth = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+      // The button goes at the right of the cell, whatever the width of the value before it.
+      const float buttonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth;
       ImGui::SetNextItemWidth(-(buttonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
       {
          std::optional<ScopedColor> muted;
          if (isMuted) {
             muted.emplace(ImGuiCol_Text, Theme::TextMuted);
          }
-         const float min = input != nullptr ? input->min : 0.0f;
-         const float max = input != nullptr ? input->max : 0.0f;
-         const std::string format = MakeFloatFormat(input != nullptr ? std::string_view(input->unit) : std::string_view());
-         // Clamp only with limits: AlwaysClamp includes ClampZeroRange, so with none (min == max
-         // == 0) it would clamp every value to zero.
-         const ImGuiSliderFlags flags = min < max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
-         const bool isChanged = ImGui::DragFloat("##Value", &value, 0.01f, min, max, format.c_str(), flags);
-         result |= EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
+         if (input != nullptr && input->type == AnimationValueType::Bool) {
+            bool isOn = value != 0.0f;
+            const bool isChanged = ImGui::Checkbox("##Value", &isOn);
+            if (isChanged) {
+               value = isOn ? 1.0f : 0.0f;
+            }
+            result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+         } else {
+            const float min = input != nullptr ? input->min : 0.0f;
+            const float max = input != nullptr ? input->max : 0.0f;
+            const std::string format = MakeFloatFormat(input != nullptr ? std::string_view(input->unit) : std::string_view());
+            // Clamp only with limits: AlwaysClamp includes ClampZeroRange, so with none (min ==
+            // max == 0) it would clamp every value to zero.
+            const ImGuiSliderFlags flags = min < max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+            const bool isChanged = ImGui::DragFloat("##Value", &value, 0.01f, min, max, format.c_str(), flags);
+            result |= EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
+         }
       }
-      ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+      ImGui::SameLine();
+      ImGui::SetCursorPosX(buttonX);
       ImGui::BeginDisabled(!isButtonEnabled);
       const bool isClicked = ImGui::Button(buttonLabel, {buttonWidth, 0.0f});
       ImGui::EndDisabled();
@@ -490,7 +502,11 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       float value = isSet ? saved->second : input.defaultValue;
       const float before = value;
       const bool isReset = drawRow(input.name, value, &input, !isSet, "Reset", isSet);
-      ImGui::SetItemTooltip("Use the graph's default (%g) again.", input.defaultValue);
+      if (input.type == AnimationValueType::Bool) {
+         ImGui::SetItemTooltip("Use the graph's default (%s) again.", input.defaultValue != 0.0f ? "on" : "off");
+      } else {
+         ImGui::SetItemTooltip("Use the graph's default (%g) again.", input.defaultValue);
+      }
       if (isReset) {
          animator.Inputs.erase(input.name);
       } else if (value != before) {

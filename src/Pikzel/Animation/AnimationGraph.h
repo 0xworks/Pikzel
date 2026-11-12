@@ -56,17 +56,19 @@ struct AnimationGraphNode {
    // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, a
    // Sample Clip's normalized time, or a Blend's weight.
    uint32_t value = 0;
+   // The value slot of a Blend's Synchronise flag, which is on while the slot is not zero. A
+   // slot rather than a flag, so that gameplay can turn synchronisation on and off through a Bool
+   // graph input. Unused by the leaves.
+   uint32_t sync = 0;
    // A Blend's two input poses (a, then b), as indices of nodes, which always come before it.
    // Unused by the leaves.
    std::array<uint32_t, 2> inputs = {NoAnimationNode, NoAnimationNode};
-   // A Play Clip's playback time, or a synchronised Blend's shared time, is kept in the instance,
-   // at this index. Unused by Sample Clip and unsynchronised Blend.
+   // A Play Clip's playback time, or a Blend's shared time (used while it is synchronised), is
+   // kept in the instance, at this index. Unused by Sample Clip.
    uint32_t state = 0;
-   // Whether a Play Clip loops. A synchronised Blend's shared time loops only if every Play Clip
-   // beneath it does, so that a one-shot in the group stops at its end rather than going round.
+   // Whether a Play Clip loops. A Blend's shared time loops only if every Play Clip beneath it
+   // does, so that a one-shot in a sync group stops at its end rather than going round.
    bool isLooping = true;
-   // Whether a Blend is synchronised (see BlendNode). Unused by the leaves.
-   bool isSynchronised = false;
    // The authored node it was compiled from, so that tools can show what a node is doing in the
    // graph they edit.
    NodeId source = NodeId::Invalid;
@@ -74,14 +76,29 @@ struct AnimationGraphNode {
    bool operator==(const AnimationGraphNode&) const = default;
 };
 
+// The types of value an animation graph input can have.
+//
+// Both are held as floats, in the one array of value slots (see CompiledAnimationGraph): a Bool
+// as 1 (true) or 0 (false), and read as true when not zero. One array keeps slots, constants and
+// the Animator's saved values (a map of name to float) simple, at the cost of the slots not
+// carrying their type: the compiler, which links only Bool inputs to Bool pins, and the
+// constructor's checks of graph inputs' types, are what keep a node reading the right kind of
+// value. The type is kept so that tools can show a Bool as a checkbox rather than a number.
+enum class AnimationValueType : uint8_t {
+   Float,
+   Bool,
+};
+
 // A value supplied by gameplay, by name, such as a character's speed.
 struct AnimationGraphInput {
    std::string name;
+   AnimationValueType type = AnimationValueType::Float;
+   // For a Bool, 1 or 0.
    float defaultValue = 0.0f;
    // Hints for tools that set the input's value, copied from the source graph's input (see
    // GraphInput): limits (min == max means none) and a unit to show after the value. They are
    // kept in the compiled graph because tools such as the Animator's inspector only see that,
-   // not the source. Nothing enforces the limits: gameplay may set any value.
+   // not the source. Nothing enforces the limits: gameplay may set any value. Unused by Bools.
    float min = 0.0f;
    float max = 0.0f;
    std::string unit;
@@ -91,7 +108,7 @@ struct AnimationGraphInput {
 
 // The compiled graph.
 //
-// The numbers nodes read are slots in one array of floats per instance, laid out as
+// The values nodes read are slots in one array of floats per instance, laid out as
 //
 //    [graph inputs | constants]
 //
@@ -111,8 +128,8 @@ public:
    // root is the node whose pose is the graph's result, or NoAnimationNode for a graph with no
    // nodes. Throws std::invalid_argument if root is not a node (or is NoAnimationNode when
    // there are nodes), a node is of no known kind, a leaf's clip is not one of clips, a node's
-   // value is not a slot, or a Blend's input is not a node before it or is another node's input
-   // too.
+   // value (or a Blend's sync) is not a slot, or is a graph input of the wrong type, or a Blend's
+   // input is not a node before it or is another node's input too.
    CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants);
 
    std::span<const AnimationGraphNode> GetNodes() const;

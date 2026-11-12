@@ -24,15 +24,23 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
    const uint32_t valueCount = GetValueCount();
+   // A node reads a value from a slot that must exist and, if it is a graph input's, be of the
+   // type the node expects. Constants carry no type: the compiler writes them for the pin.
+   const auto checkSlot = [&](const uint32_t node, const uint32_t slot, const AnimationValueType type) {
+      if (slot >= valueCount) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph reads value {}, but there are only {}", node, slot, valueCount));
+      }
+      if (slot < m_Inputs.size() && m_Inputs[slot].type != type) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph reads graph input '{}', which is of the wrong type", node, m_Inputs[slot].name));
+      }
+   };
    // Whether each node is already some other node's input, and how many pose buffers evaluating
    // it takes.
    std::vector<bool> isUsed(m_Nodes.size(), false);
    std::vector<uint32_t> poseBuffers(m_Nodes.size(), 0);
    for (uint32_t i = 0; i < m_Nodes.size(); ++i) {
       const AnimationGraphNode& node = m_Nodes[i];
-      if (node.value >= valueCount) {
-         throw std::invalid_argument(std::format("Node {} of an animation graph reads value {}, but there are only {}", i, node.value, valueCount));
-      }
+      checkSlot(i, node.value, AnimationValueType::Float);
       switch (node.kind) {
          case AnimationNodeKind::PlayClip:
          case AnimationNodeKind::SampleClip:
@@ -44,9 +52,8 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             }
             break;
          case AnimationNodeKind::Blend:
-            if (node.isSynchronised) {
-               m_StateCount = std::max(m_StateCount, node.state + 1);
-            }
+            checkSlot(i, node.sync, AnimationValueType::Bool);
+            m_StateCount = std::max(m_StateCount, node.state + 1);
             for (const uint32_t input : node.inputs) {
                if (input >= i) {
                   throw std::invalid_argument(std::format("Node {} of an animation graph takes node {} as an input, but only nodes before it can be", i, input));
@@ -139,12 +146,15 @@ public:
    , m_Diagnostics(diagnostics) {}
 
    std::optional<CompiledAnimationGraph> Compile() {
-      // Every graph input gets a slot. Animation graphs allow only Float graph inputs (see
-      // RegisterAnimationNodes), and validation reports any other, so the check is a guard.
+      // Every graph input gets a slot. Animation graphs allow only Float and Bool graph inputs
+      // (see RegisterAnimationNodes), and validation reports any other, so the check is a guard.
       for (const GraphInput& input : m_Graph.GetInputs()) {
          if (input.type == GetFieldTypeName(FieldType::Float)) {
             const float* defaultValue = std::any_cast<float>(&input.defaultValue);
             m_Inputs.push_back({.name = input.name, .defaultValue = defaultValue != nullptr ? *defaultValue : 0.0f, .min = input.min, .max = input.max, .unit = input.unit});
+         } else if (input.type == GetFieldTypeName(FieldType::Bool)) {
+            const bool* defaultValue = std::any_cast<bool>(&input.defaultValue);
+            m_Inputs.push_back({.name = input.name, .type = AnimationValueType::Bool, .defaultValue = defaultValue != nullptr && *defaultValue ? 1.0f : 0.0f});
          }
       }
 
@@ -219,11 +229,12 @@ private:
          // Validation has checked that both inputs are linked, since they are required.
          compiled.inputs = {CompilePose(*FindLinkedNode(node.id, "a")), CompilePose(*FindLinkedNode(node.id, "b"))};
          compiled.value = CompileValue(node, description, "weight");
-         compiled.isSynchronised = std::any_cast<const BlendNode&>(node.properties).IsSynchronised;
-         if (compiled.isSynchronised) {
-            compiled.state = m_StateCount++;
-            compiled.isLooping = !m_HasFailed && AllPlayClipsLoop(compiled.inputs[0]) && AllPlayClipsLoop(compiled.inputs[1]);
-         }
+         compiled.sync = CompileValue(node, description, "isSynchronised");
+         // Every Blend gets a shared time, even one never synchronised: a float per Blend is less
+         // to explain than a slot that may or may not be there, depending on whether the flag is
+         // linked.
+         compiled.state = m_StateCount++;
+         compiled.isLooping = !m_HasFailed && AllPlayClipsLoop(compiled.inputs[0]) && AllPlayClipsLoop(compiled.inputs[1]);
          m_Nodes.push_back(compiled);
          return static_cast<uint32_t>(m_Nodes.size() - 1);
       }
@@ -279,9 +290,9 @@ private:
       return static_cast<uint32_t>(m_Clips.size() - 1);
    }
 
-   // The slot an input reads its number from: a graph input's, if a graph input node is linked into
-   // it, or else a constant's, holding the value written on the node. Resolved here, once, so
-   // that playing the graph only ever reads slots.
+   // The slot an input reads its value from: a graph input's, if a graph input node is linked into
+   // it, or else a constant's, holding the value written on the node (a Bool as 1 or 0).
+   // Resolved here, once, so that playing the graph only ever reads slots.
    uint32_t CompileValue(const Node& node, const NodeDescription& description, const std::string_view pinName) {
       const PinDescription& pin = *description.FindPin(pinName);
       const InputSource source = ResolveInput(m_Graph, node.id, description, pin);
@@ -295,13 +306,18 @@ private:
          }
          const auto& input = std::any_cast<const GraphInputNode&>(from.properties);
          const auto index = std::ranges::find(m_Inputs, input.Input, &AnimationGraphInput::name);
-         // Validation has checked that the graph input exists and is a Float.
+         // Validation has checked that the graph input exists and is of the pin's type.
          assert(index != m_Inputs.end());
          return static_cast<uint32_t>(index - m_Inputs.begin());
       }
-      // Every value input of the animation nodes is bound to a field.
+      // Every value input of the animation nodes is bound to a Float or Bool field.
       assert(source.IsInline());
-      m_Constants.push_back(source.field->Get<float>(description.GetProperties(node.properties)));
+      const void* properties = description.GetProperties(node.properties);
+      if (source.field->type == FieldType::Bool) {
+         m_Constants.push_back(source.field->Get<bool>(properties) ? 1.0f : 0.0f);
+      } else {
+         m_Constants.push_back(source.field->Get<float>(properties));
+      }
       return static_cast<uint32_t>(m_Inputs.size() + m_Constants.size() - 1);
    }
 

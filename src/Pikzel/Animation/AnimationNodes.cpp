@@ -5,9 +5,9 @@ namespace Pikzel {
 
 void RegisterAnimationNodes(NodeRegistry& registry) {
    registry.RegisterPinType(PosePinType, "Pose");
-   // The nodes so far take only Float inputs, and the compiled graph holds graph inputs as floats,
-   // so Float is the one graph input type an animation graph can use.
-   registry.RegisterGraphKind(AnimationGraphKind, {.inputTypes = {GetFieldTypeName(FieldType::Float)}});
+   // The nodes take Float and Bool inputs, which the compiled graph holds as floats (see
+   // AnimationValueType), so those are the graph input types an animation graph can use.
+   registry.RegisterGraphKind(AnimationGraphKind, {.inputTypes = {GetFieldTypeName(FieldType::Float), GetFieldTypeName(FieldType::Bool)}});
 
    const NodeSettings clips = {.category = "Clips", .graphKinds = {AnimationGraphKind}};
 
@@ -28,7 +28,7 @@ void RegisterAnimationNodes(NodeRegistry& registry) {
       .Input("a", PosePinType, {.label = "A", .isRequired = true})
       .Input("b", PosePinType, {.label = "B", .isRequired = true})
       .Input<&BlendNode::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
-      .Field<&BlendNode::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
+      .Input<&BlendNode::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
       .Output("pose", PosePinType);
 
    registry.RegisterNode<OutputPoseNode>(OutputPoseNodeType, {.label = "Output Pose", .category = "Output", .description = "The graph's result: the character's pose.", .graphKinds = clips.graphKinds})
