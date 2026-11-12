@@ -66,10 +66,12 @@ A BRDF (bidirectional reflectance distribution function) says how much of the li
 - **Base color** is the albedo of a dielectric, or the specular color of a metal.
 - **Metallic** is 0 for dielectrics (plastics, wood, stone, skin) and 1 for metals. Values in between are only for blending at boundaries, such as rust on iron.
 - **Roughness** is perceptual roughness, from 0 (a mirror) to 1 (fully rough).
+- **Specular weight and specular color** (`KHR_materials_specular`) adjust a dielectric's specular reflection. They default to 1 and white, which is the core specification's dielectric. Metals ignore them.
 
 These map onto the physical properties the BRDF needs:
 
-- **F0**, the reflectance when looking straight at the surface, is 0.04 for every dielectric and the base color for metals. Nearly all dielectrics reflect around 4% head on, which is why the specification fixes the value.
+- **F0**, the reflectance when looking straight at the surface, is the base color for metals. For dielectrics it is 0.04 × specular color (at most 1) × specular weight. Nearly all dielectrics reflect around 4% head on: that is the reflectance of an index of refraction of 1.5, which the core specification takes for all of them.
+- **F90**, the reflectance at grazing angles, is 1 for metals and the specular weight for dielectrics.
 - The **diffuse color** is the base color for dielectrics and black for metals. Light that enters a metal is absorbed, never scattered back out.
 - **α = roughness²**. Squaring makes the slider perceptually linear. Roughness is clamped to at least 0.045, because a point light reflected in a perfect mirror is an infinitely small, infinitely bright dot that flickers as it falls between pixels.
 
@@ -83,13 +85,19 @@ f_specular = D(H) × G(L, V) × F(V, H) / (4 (N·L) (N·V))
 
 - **D, the normal distribution**, is how many facets face *H*. The engine uses **GGX**. Its long tail gives highlights the soft glow around a bright core that real materials have. Blinn-Phong's distribution falls off too quickly to show it.
 - **G, the masking-shadowing term**, is the fraction of those facets that other facets hide neither from the light nor from the eye. The engine uses Smith's **height-correlated** form (Heitz 2014), which accounts for a high facet being likely to be visible from both directions. The simpler separable form ignores this and darkens rough surfaces slightly.
-- **F, the Fresnel term**, is how much light a facet reflects rather than lets in. Schlick's approximation rises from F0 head on to 1 at grazing angles. This is why even rough, dark surfaces look shiny when seen nearly edge-on.
+- **F, the Fresnel term**, is how much light a facet reflects rather than lets in. Schlick's approximation rises from F0 head on to F90 (1, unless a specular weight lowers it) at grazing angles. This is why even rough, dark surfaces look shiny when seen nearly edge-on.
 
 *G* and the denominator are combined into a single **visibility** term, *V = G / (4 (N·L) (N·V))*. It is cheaper, and its closed form avoids the division by zero at grazing angles.
 
 ### Diffuse reflection
 
-The engine uses Lambertian diffuse, *diffuse color / π*. The 1/π makes it conserve energy: integrated over the hemisphere, a white surface reflects exactly the light it receives. Following the glTF reference, diffuse is weighted by *(1 − F)*, so light the Fresnel term reflects specularly is not also scattered diffusely.
+The engine uses Lambertian diffuse, *diffuse color / π*. The 1/π makes it conserve energy: integrated over the hemisphere, a white surface reflects exactly the light it receives. Following the glTF reference, diffuse is weighted by *(1 − max(F))*, the largest channel of the dielectric's Fresnel term, so light reflected specularly is not also scattered diffusely. Taking the largest channel, rather than each channel separately, is `KHR_materials_specular`'s rule: a tinted specular color would otherwise tint the diffuse light with its complement.
+
+### Specular weight and color
+
+`KHR_materials_specular` exists for dielectrics that one index of refraction does not describe: cloth and skin whose shine an artist has painted, and materials converted from older specular workflows, where a *specular map* said how strongly each part of a surface reflects. The weight scales the dielectric's whole specular lobe, at every angle, so a weight of 0 leaves a purely diffuse surface. The color tints its reflectance head on, but not at grazing angles, where every surface reflects white. Both come from textures as well as factors: the weight from the alpha channel of one texture, the color from the RGB channels of another (often the same image). The renderer binds them as two texture slots rather than packing them into one image at import, which would need an image-combining step in the glTF importer for a saving of one descriptor.
+
+FBX Phong materials' specular color maps (`SpecularColor`) are imported as specular color textures; see [AssetImport](AssetImport.md#materials-and-textures).
 
 Burley's "Disney" diffuse adds retro-reflection on rough surfaces. It is a small visual difference for more cost, and is not what glTF specifies.
 
@@ -264,7 +272,7 @@ Spherical harmonics are the other common way to store irradiance: nine coefficie
 `ShadeEnvironment()` in `Pbr.slang` does three texture reads per pixel:
 
 - **diffuse** = diffuse color × irradiance cube(*n*);
-- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + B*), with *A* and *B* from the lookup table at (*N·V*, roughness);
+- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + F90 × B*), with *A* and *B* from the lookup table at (*N·V*, roughness). The table was integrated with F90 = 1, and *B* is the part of the integral that F90 scales, so a specular weight below 1 scales it in proportion;
 - both are multiplied by the environment's intensity, and by the material's ambient occlusion.
 
 The cube lookups use *n* and the reflection direction turned into the environment's space: multiplied by the transpose of the environment entity's rotation, which for a rotation is its inverse. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.

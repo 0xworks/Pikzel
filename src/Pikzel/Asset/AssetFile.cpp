@@ -27,7 +27,8 @@ namespace {
 //  4: clips' root tracks and events.
 //  5: textures' format (block-compressed textures).
 //  6: animation graphs.
-constexpr uint32_t s_AssetFileVersion = 6;
+//  7: materials' specular weight and color (KHR_materials_specular).
+constexpr uint32_t s_AssetFileVersion = 7;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -277,6 +278,10 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.Write(material.occlusionStrength);
    writer.Write(material.emissiveFactor);
    WriteOptionalId(writer, material.emissiveTexture);
+   writer.Write(material.specularFactor);
+   WriteOptionalId(writer, material.specularTexture);
+   writer.Write(material.specularColorFactor);
+   WriteOptionalId(writer, material.specularColorTexture);
    writer.Write(material.alphaMode);
    writer.Write(material.alphaCutoff);
    writer.Write(static_cast<uint8_t>(material.isDoubleSided));
@@ -296,6 +301,10 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.occlusionStrength = reader.Read<float>();
    material.emissiveFactor = reader.Read<std::array<float, 3>>();
    material.emissiveTexture = ReadOptionalId(reader);
+   material.specularFactor = reader.Read<float>();
+   material.specularTexture = ReadOptionalId(reader);
+   material.specularColorFactor = reader.Read<std::array<float, 3>>();
+   material.specularColorTexture = ReadOptionalId(reader);
    material.alphaMode = ReadEnum(reader, AlphaMode::Blend, "A material's alpha mode");
    material.alphaCutoff = reader.Read<float>();
    material.isDoubleSided = ReadFlag(reader);

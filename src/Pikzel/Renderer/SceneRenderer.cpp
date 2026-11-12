@@ -832,7 +832,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    m_SkinnedDraws.resize(settings.framesInFlight);
    m_LineVertexBuffers.resize(settings.framesInFlight);
 
-   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture}, m_MaterialSampler));
+   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
 
    // Every layer of every shadow map is cleared before anything else happens. The main pass
    // has them all bound, including layers no light uses this frame, and D3D12 does not
@@ -959,7 +959,7 @@ bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration
    processLoaded(m_LoadingMaterials, m_Materials, [&](MaterialSlot& slot) {
       const MaterialAsset& material = *slot.asset.Get();
       bool areTexturesReady = true;
-      for (const std::optional<AssetId>& texture : {material.baseColorTexture, material.metallicRoughnessTexture, material.occlusionTexture, material.emissiveTexture, material.normalTexture}) {
+      for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
          if (texture) {
             const TextureSlot& textureSlot = RequestTexture(*texture);
             areTexturesReady = areTexturesReady && (textureSlot.resource || textureSlot.isFailed);
@@ -983,6 +983,8 @@ bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration
          .occlusion = textureOr(material.occlusionTexture, m_WhiteTexture),
          .emissive = textureOr(material.emissiveTexture, m_WhiteTexture),
          .normal = textureOr(material.normalTexture, m_FlatNormalTexture),
+         .specular = textureOr(material.specularTexture, m_WhiteTexture),
+         .specularColor = textureOr(material.specularColorTexture, m_WhiteTexture),
       };
       slot.resource.emplace(CreateMaterial(m_Device, m_Pipelines.front(), s_MaterialSetIndex, material, textures, m_MaterialSampler));
       slot.asset = {};

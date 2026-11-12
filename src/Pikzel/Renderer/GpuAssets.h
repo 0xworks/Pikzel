@@ -9,6 +9,7 @@
 
 #include <rtm/types.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -91,6 +92,8 @@ struct MaterialTextures {
    const Texture& occlusion;
    const Texture& emissive;
    const Texture& normal;
+   const Texture& specular;
+   const Texture& specularColor;
 };
 
 // Positions of the material descriptor set's ranges (see GetMaterialSetLayout), which is how
@@ -102,10 +105,16 @@ enum MaterialBinding : uint32_t {
    MaterialBindingOcclusion,
    MaterialBindingEmissive,
    MaterialBindingNormal,
+   MaterialBindingSpecular,
+   MaterialBindingSpecularColor,
    MaterialBindingSampler,
 };
 
-// The material descriptor set: constants b0, textures t0-t4 and sampler s0, in space2, in
+// The textures a material refers to, in the order of MaterialBinding's texture slots, empty
+// where it has none.
+std::array<std::optional<AssetId>, 7> GetMaterialTextureIds(const MaterialAsset& material);
+
+// The material descriptor set: constants b0, textures t0-t6 and sampler s0, in space2, in
 // the order of MaterialBinding. The main and shadow pipelines both use this layout, so one
 // descriptor set per material serves both.
 DescriptorSetLayout GetMaterialSetLayout();

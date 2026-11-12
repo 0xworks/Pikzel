@@ -27,14 +27,43 @@ struct Surface {
    float roughness;
    // The surface normal, pointing out of the surface. Normalised.
    float3 normal;
+   // KHR_materials_specular, for the dielectric part only. The weight scales its whole
+   // specular reflection, at every angle; the color tints its reflectance head-on (see
+   // GetDielectricF0). 1 and white for glTF's standard dielectric.
+   float specularWeight;
+   float3 specularColor;
 };
 
-// Reflectance at normal incidence (looking straight at the surface). Nearly every
-// dielectric reflects about 4% of light head-on, which glTF fixes as the value for all of
-// them. Metals reflect much more, tinted by their color, and have no diffuse reflection at
-// all: light that enters a metal is absorbed.
+// Reflectance at normal incidence (looking straight at the surface) of a dielectric, before
+// its specular weight. Nearly every dielectric reflects about 4% of light head-on: this is
+// the reflectance of a material with an index of refraction of 1.5, ((1.5 - 1) / (1.5 + 1))^2,
+// which glTF takes for all of them. KHR_materials_specular lets an artist tint and scale it,
+// for surfaces whose highlights a single index of refraction does not describe (cloth, skin
+// with painted oiliness, materials converted from older specular workflows). It cannot rise
+// above 1, which would reflect more light than arrives.
+static const float DIELECTRIC_F0 = 0.04;
+
+float3 GetDielectricF0(Surface surface) {
+   return min(DIELECTRIC_F0 * surface.specularColor, 1.0);
+}
+
+// Reflectance at normal incidence, dielectric and metal blended by metalness. Metals
+// reflect much more than dielectrics, tinted by their color, and have no diffuse reflection
+// at all: light that enters a metal is absorbed.
 float3 GetF0(Surface surface) {
-   return lerp(float3(0.04), surface.baseColor, surface.metallic);
+   return lerp(GetDielectricF0(surface) * surface.specularWeight, surface.baseColor, surface.metallic);
+}
+
+// Reflectance at grazing angles, where every surface becomes a mirror (see FresnelSchlick).
+// The specular weight scales a dielectric's reflection at every angle, so this too; metals
+// keep 1.
+float GetF90(Surface surface) {
+   return lerp(surface.specularWeight, 1.0, surface.metallic);
+}
+
+// The largest of a color's channels.
+float MaxComponent(float3 v) {
+   return max(v.x, max(v.y, v.z));
 }
 
 // The color of diffuse (Lambertian) reflection: the base color for dielectrics, black for
@@ -95,18 +124,28 @@ float VisibilitySmithGgxCorrelated(float nDotV, float nDotL, float alpha) {
    return 0.5 / (lambdaV + lambdaL);
 }
 
-// Schlick's approximation of Fresnel reflectance: F0 head on, rising to 1 (a perfect
-// mirror) at grazing angles. This is why even rough, dark surfaces look shiny when seen
-// nearly edge-on.
-float3 FresnelSchlick(float3 f0, float vDotH) {
+// Schlick's approximation of Fresnel reflectance: f0 head on, rising to f90 at grazing
+// angles. f90 is 1 (a perfect mirror) for every real material, which is why even rough,
+// dark surfaces look shiny when seen nearly edge-on; only a specular weight below 1 lowers
+// it (see GetF90).
+float3 FresnelSchlick(float3 f0, float f90, float vDotH) {
    const float f = pow(1.0 - vDotH, 5.0);
-   return f0 + (1.0 - f0) * f;
+   return f0 + (f90 - f0) * f;
 }
 
 // The full BRDF for light arriving from direction l (towards the light) and leaving
 // towards v (towards the eye), following glTF's reference implementation (glTF 2.0
-// specification, appendix B): light that the Fresnel term does not reflect specularly is
-// available for diffuse reflection.
+// specification, appendix B, with KHR_materials_specular's changes).
+//
+// The material is a blend, by metalness, of two:
+//  - a dielectric: a diffuse base under a specular layer. The layer reflects a fraction F
+//    of the light, its Fresnel term scaled by the specular weight, and the base diffusely
+//    reflects what the layer lets through. KHR_materials_specular takes "what is let
+//    through" as 1 minus the largest channel of F, so that a tinted specular color cannot
+//    tint the diffuse light with its complement;
+//  - a metal: a specular layer alone, with the base color as its Fresnel reflectance.
+// Since diffuse color is already zero for metals (GetDiffuseColor), only the specular
+// Fresnel terms need blending.
 float3 EvaluateBrdf(Surface surface, float3 v, float3 l) {
    const float3 n = surface.normal;
    const float3 h = normalize(v + l);
@@ -119,12 +158,14 @@ float3 EvaluateBrdf(Surface surface, float3 v, float3 l) {
    const float vDotH = saturate(dot(v, h));
 
    const float alpha = GetAlpha(surface);
-   const float3 f = FresnelSchlick(GetF0(surface), vDotH);
+   const float3 dielectricFresnel = surface.specularWeight * FresnelSchlick(GetDielectricF0(surface), 1.0, vDotH);
+   const float3 metalFresnel = FresnelSchlick(surface.baseColor, 1.0, vDotH);
+   const float3 f = lerp(dielectricFresnel, metalFresnel, surface.metallic);
    const float3 specular = f * DistributionGgx(nDotH, alpha) * VisibilitySmithGgxCorrelated(nDotV, nDotL, alpha);
 
    // Lambertian diffuse reflects equally in all directions. The 1 / pi makes it conserve
    // energy: a white surface reflects exactly the light it receives.
-   const float3 diffuse = (1.0 - f) * GetDiffuseColor(surface) / PI;
+   const float3 diffuse = (1.0 - MaxComponent(dielectricFresnel)) * GetDiffuseColor(surface) / PI;
 
    return diffuse + specular;
 }
@@ -260,11 +301,15 @@ float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float o
    // through a lobe of this roughness, times the BRDF's integral for this F0, N.V and
    // roughness. Roughness picks the prefiltered level; levels in between are interpolated,
    // since the sampler filters between mip levels too.
+   //
+   // The lookup table was integrated with Schlick's Fresnel, f0 + (1 - f0) * f, split into
+   // a part that scales f0 (red) and a part that does not (green). The green part is the
+   // f90 = 1 term, so a lower f90 (a specular weight below 1) scales it in proportion.
    const float3 r = mul(reflect(-v, n), maps.worldToEnvironment).xyz;
    const float level = surface.roughness * float(maps.specularMipCount - 1);
    const float3 prefiltered = maps.specular.SampleLevel(maps.linearSampler, r, level).rgb;
    const float2 scaleBias = maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(nDotV, surface.roughness), 0.0).rg;
-   const float3 specular = prefiltered * (GetF0(surface) * scaleBias.x + scaleBias.y);
+   const float3 specular = prefiltered * (GetF0(surface) * scaleBias.x + GetF90(surface) * scaleBias.y);
 
    // Ambient occlusion only darkens environment light: it says how much of the environment
    // a point can see, and says nothing about a punctual light, which shadows will handle.

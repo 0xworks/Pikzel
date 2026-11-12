@@ -24,6 +24,8 @@ struct MaterialConstants {
    float occlusionStrength;
    float alphaCutoff;
    float normalScale;
+   std::array<float, 3> specularColorFactor;
+   float specularFactor;
 };
 
 static_assert(offsetof(MaterialConstants, baseColorFactor) == 0);
@@ -33,8 +35,15 @@ static_assert(offsetof(MaterialConstants, roughnessFactor) == 32);
 static_assert(offsetof(MaterialConstants, occlusionStrength) == 36);
 static_assert(offsetof(MaterialConstants, alphaCutoff) == 40);
 static_assert(offsetof(MaterialConstants, normalScale) == 44);
-static_assert(sizeof(MaterialConstants) == 48);
+static_assert(offsetof(MaterialConstants, specularColorFactor) == 48);
+static_assert(offsetof(MaterialConstants, specularFactor) == 60);
+static_assert(sizeof(MaterialConstants) == 64);
 
+}
+
+
+std::array<std::optional<AssetId>, 7> GetMaterialTextureIds(const MaterialAsset& material) {
+   return {material.baseColorTexture, material.metallicRoughnessTexture, material.occlusionTexture, material.emissiveTexture, material.normalTexture, material.specularTexture, material.specularColorTexture};
 }
 
 
@@ -48,6 +57,8 @@ DescriptorSetLayout GetMaterialSetLayout() {
          {.type = DescriptorType::Texture, .baseRegister = 2},
          {.type = DescriptorType::Texture, .baseRegister = 3},
          {.type = DescriptorType::Texture, .baseRegister = 4},
+         {.type = DescriptorType::Texture, .baseRegister = 5},
+         {.type = DescriptorType::Texture, .baseRegister = 6},
          {.type = DescriptorType::Sampler, .baseRegister = 0},
       },
    };
@@ -154,6 +165,8 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
       // Without a normal map, a scale of 0 makes the flat placeholder decode to exactly the
       // unperturbed surface normal (see Model.slang).
       .normalScale = material.normalTexture ? material.normalScale : 0.0f,
+      .specularColorFactor = material.specularColorFactor,
+      .specularFactor = material.specularFactor,
    };
 
    GpuMaterial gpuMaterial{
@@ -163,7 +176,7 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
       .isAlphaTested = material.alphaMode == AlphaMode::Mask,
       .isDoubleSided = material.isDoubleSided,
    };
-   for (const std::optional<AssetId>& texture : {material.baseColorTexture, material.metallicRoughnessTexture, material.occlusionTexture, material.emissiveTexture, material.normalTexture}) {
+   for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
       if (texture) {
          gpuMaterial.textures.push_back(*texture);
       }
@@ -176,6 +189,8 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
    set.SetTexture(MaterialBindingOcclusion, textures.occlusion);
    set.SetTexture(MaterialBindingEmissive, textures.emissive);
    set.SetTexture(MaterialBindingNormal, textures.normal);
+   set.SetTexture(MaterialBindingSpecular, textures.specular);
+   set.SetTexture(MaterialBindingSpecularColor, textures.specularColor);
    set.SetSampler(MaterialBindingSampler, sampler);
    return gpuMaterial;
 }

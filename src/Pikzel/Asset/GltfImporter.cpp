@@ -41,8 +41,9 @@ namespace {
 //  - KHR_texture_transform is parsed only so that its use can be reported more precisely
 //    (see ImportTexture).
 //  - KHR_materials_emissive_strength scales emission (see ImportMaterial).
+//  - KHR_materials_specular sets a dielectric's specular weight and color (see ImportMaterial).
 //  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
-constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_lights_punctual;
+constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_lights_punctual;
 
 
 // State shared by the steps of one import.
@@ -435,6 +436,23 @@ MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gl
    material.emissiveFactor = {gltfMaterial.emissiveFactor.x() * emissiveStrength, gltfMaterial.emissiveFactor.y() * emissiveStrength, gltfMaterial.emissiveFactor.z() * emissiveStrength};
    if (gltfMaterial.emissiveTexture) {
       material.emissiveImage = ImportTexture(context, *gltfMaterial.emissiveTexture, ColorSpace::Srgb);
+   }
+
+   // KHR_materials_specular. The weight is read from the alpha channel of its texture and
+   // the color from the RGB channels of its own, and the two are often one image. Both are
+   // imported as sRGB: the color must be, and sRGB formats leave alpha linear, so the weight
+   // reads the same either way. Importing them alike avoids warning about one image used
+   // in two color spaces.
+   if (gltfMaterial.specular) {
+      const fastgltf::MaterialSpecular& specular = *gltfMaterial.specular;
+      material.specularFactor = specular.specularFactor;
+      material.specularColorFactor = {specular.specularColorFactor.x(), specular.specularColorFactor.y(), specular.specularColorFactor.z()};
+      if (specular.specularTexture) {
+         material.specularImage = ImportTexture(context, *specular.specularTexture, ColorSpace::Srgb);
+      }
+      if (specular.specularColorTexture) {
+         material.specularColorImage = ImportTexture(context, *specular.specularColorTexture, ColorSpace::Srgb);
+      }
    }
 
    switch (gltfMaterial.alphaMode) {

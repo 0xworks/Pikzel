@@ -369,6 +369,31 @@ TEST_CASE("FBX materials and textures are imported", "[asset][fbx]") {
       CHECK(std::filesystem::equivalent(dependencies[0], directory.GetPath() / "checker.tga"));
    }
 
+   SECTION("A Phong material's gloss map is inverted, and its specular color map kept") {
+      // The checker (pure red) is also connected to the specular exponent, as a gloss map,
+      // and to the specular color, as Mixamo characters' materials are.
+      std::string fbx(s_Fbx);
+      const std::string_view diffuseConnection = R"(C: "OP",1003,1002, "DiffuseColor")";
+      const std::size_t at = fbx.find(diffuseConnection);
+      REQUIRE(at != std::string::npos);
+      fbx.insert(at + diffuseConnection.size(), "\n\tC: \"OP\",1003,1002, \"ShininessExponent\"\n\tC: \"OP\",1003,1002, \"SpecularColor\"");
+      WriteFile(directory.GetPath() / "Test.fbx", fbx);
+      const pk::ModelData model = pk::ImportFbx(directory.GetPath() / "Test.fbx");
+
+      REQUIRE(model.materials.size() == 1);
+      const pk::MaterialData& material = model.materials[0];
+      CHECK(material.specularColorImage == material.baseColorImage);
+      CHECK_FALSE(material.specularImage);
+
+      // Gloss is read from the red channel, which is full, so the surface is fully glossy:
+      // roughness (green) 0. Read as roughness without inverting, it would be 255.
+      REQUIRE(material.metallicRoughnessImage);
+      CHECK(material.roughnessFactor == 1.0f);
+      const pk::ImageData& packed = model.images[*material.metallicRoughnessImage];
+      CHECK(packed.colorSpace == pk::ColorSpace::Linear);
+      CHECK(packed.texels[1] == std::byte{0});
+   }
+
    SECTION("A texture that cannot be found is left out, and the color used instead") {
       std::string fbx(s_Fbx);
       for (std::size_t at = fbx.find("checker.tga"); at != std::string::npos; at = fbx.find("checker.tga")) {
