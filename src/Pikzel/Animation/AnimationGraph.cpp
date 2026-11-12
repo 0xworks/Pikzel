@@ -44,6 +44,9 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             }
             break;
          case AnimationNodeKind::Blend:
+            if (node.isSynchronised) {
+               m_StateCount = std::max(m_StateCount, node.state + 1);
+            }
             for (const uint32_t input : node.inputs) {
                if (input >= i) {
                   throw std::invalid_argument(std::format("Node {} of an animation graph takes node {} as an input, but only nodes before it can be", i, input));
@@ -216,6 +219,11 @@ private:
          // Validation has checked that both inputs are linked, since they are required.
          compiled.inputs = {CompilePose(*FindLinkedNode(node.id, "a")), CompilePose(*FindLinkedNode(node.id, "b"))};
          compiled.value = CompileValue(node, description, "weight");
+         compiled.isSynchronised = std::any_cast<const BlendNode&>(node.properties).IsSynchronised;
+         if (compiled.isSynchronised) {
+            compiled.state = m_StateCount++;
+            compiled.isLooping = !m_HasFailed && AllPlayClipsLoop(compiled.inputs[0]) && AllPlayClipsLoop(compiled.inputs[1]);
+         }
          m_Nodes.push_back(compiled);
          return static_cast<uint32_t>(m_Nodes.size() - 1);
       }
@@ -247,6 +255,19 @@ private:
 
       m_Nodes.push_back(compiled);
       return static_cast<uint32_t>(m_Nodes.size() - 1);
+   }
+
+   // Whether every Play Clip in the tree below a compiled node loops.
+   bool AllPlayClipsLoop(const uint32_t index) const {
+      const AnimationGraphNode& node = m_Nodes[index];
+      switch (node.kind) {
+         case AnimationNodeKind::PlayClip:
+            return node.isLooping;
+         case AnimationNodeKind::Blend:
+            return AllPlayClipsLoop(node.inputs[0]) && AllPlayClipsLoop(node.inputs[1]);
+         default:
+            return true;
+      }
    }
 
    uint32_t AddClip(const AssetId clip) {

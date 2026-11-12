@@ -59,9 +59,14 @@ struct AnimationGraphNode {
    // A Blend's two input poses (a, then b), as indices of nodes, which always come before it.
    // Unused by the leaves.
    std::array<uint32_t, 2> inputs = {NoAnimationNode, NoAnimationNode};
-   // A Play Clip's playback time is kept in the instance, at this index. Unused by Sample Clip.
+   // A Play Clip's playback time, or a synchronised Blend's shared time, is kept in the instance,
+   // at this index. Unused by Sample Clip and unsynchronised Blend.
    uint32_t state = 0;
+   // Whether a Play Clip loops. A synchronised Blend's shared time loops only if every Play Clip
+   // beneath it does, so that a one-shot in the group stops at its end rather than going round.
    bool isLooping = true;
+   // Whether a Blend is synchronised (see BlendNode). Unused by the leaves.
+   bool isSynchronised = false;
    // The authored node it was compiled from, so that tools can show what a node is doing in the
    // graph they edit.
    NodeId source = NodeId::Invalid;

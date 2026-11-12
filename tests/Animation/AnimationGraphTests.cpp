@@ -108,9 +108,9 @@ struct AnimationGraphFixture {
       return node;
    }
 
-   pk::NodeId AddBlend(const pk::NodeId a, const pk::NodeId b, const float weight) {
+   pk::NodeId AddBlend(const pk::NodeId a, const pk::NodeId b, const float weight, const bool isSynchronised = false) {
       const pk::NodeId node = pk::CreateNode(graph, registry, pk::BlendNodeType);
-      std::any_cast<pk::BlendNode&>(graph.FindNode(node)->properties).Weight = weight;
+      std::any_cast<pk::BlendNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .IsSynchronised = isSynchronised};
       REQUIRE(pk::CreateLink(graph, registry, {a, "pose"}, {node, "a"}));
       REQUIRE(pk::CreateLink(graph, registry, {b, "pose"}, {node, "b"}));
       return node;
@@ -515,4 +515,129 @@ TEST_CASE("Compiled animation graphs check their blends' inputs", "[animation][g
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1)}, 0, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
    // A blend plays no clip, so needs none to be valid, but its weight must be a slot.
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = 1, .inputs = {0, 1}}}, 2, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+}
+
+
+TEST_CASE("A synchronised Blend keeps a time of its own, which loops only if all its clips do", "[animation][graph][blend][sync]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId once = fixture.AddPlayClip(s_WalkId, 1.0f, false);
+   const pk::NodeId inner = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddSampleClip(s_WaveId, 0.0f), 0.5f, true);
+
+   SECTION("Every clip loops") {
+      fixture.LinkToOutput(fixture.AddBlend(fixture.AddPlayClip(s_StrafeId), inner, 0.5f, true));
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
+      CHECK(root.isSynchronised);
+      CHECK(root.isLooping);
+      // Two Play Clips and two synchronised Blends.
+      CHECK(compiled->GetStateCount() == 4);
+   }
+
+   SECTION("One clip plays once") {
+      fixture.LinkToOutput(fixture.AddBlend(once, inner, 0.5f, true));
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
+      CHECK(root.isSynchronised);
+      CHECK_FALSE(root.isLooping);
+      // The inner Blend's own clips all loop.
+      CHECK(compiled->GetNodes()[root.inputs[1]].isLooping);
+   }
+}
+
+
+TEST_CASE("A synchronised Blend plays its clips at one shared time, at a blend of their rates", "[animation][graph][blend][sync]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.0f, true);
+   const pk::NodeId weight = fixture.AddInput("weight", 0.5f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "weight"}));
+   fixture.LinkToOutput(blend);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // The two-second walk goes at 0.5 clips a second and the one-second strafe at 1, so half and
+   // half goes at 0.75: half a second brings both to 0.375. The walk's joint is then at x = 1.5
+   // (unsynchronised, it would be at 1) and it has moved 0.75 forwards; the strafe 0.375 sideways.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 1.5f + 0.5f * 10.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_length3(instance.GetRootMotion().translation), WithinAbs(0.5f * 0.75f + 0.5f * 0.375f, s_Tolerance));
+
+   // At weight 1, the strafe alone sets the pace, and the walk, blended out, keeps its time.
+   CHECK(instance.SetInput("weight", 1.0f));
+   instance.Update(clips, 0.25f);
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.25f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.0f, s_Tolerance));
+
+   // Back to the walk alone, with no time passing: it rejoins at the shared time, 0.625 (x = 2.5),
+   // without jumping the character there.
+   CHECK(instance.SetInput("weight", 0.0f));
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(2.5f, s_Tolerance));
+   CHECK(rtm::vector_all_near_equal3(instance.GetRootMotion().translation, rtm::vector_zero(), s_Tolerance));
+
+   // On at the walk's pace, from there: 0.75 s more is 0.375 of the walk, to 1.0, which wraps to
+   // the start. The walk's event, at 0.5, does not fire: the shared time passed it while the walk
+   // was blended out.
+   instance.Update(clips, 0.75f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.75f, s_Tolerance));
+   CHECK(instance.GetEvents().empty());
+
+   // Half a second more, to 0.25, then another, to 0.5: the event fires on the step that reaches it.
+   instance.Update(clips, 0.5f);
+   CHECK(instance.GetEvents().empty());
+   instance.Update(clips, 0.5f);
+   REQUIRE(instance.GetEvents().size() == 1);
+   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.clip = 0, .event = 0});
+}
+
+
+TEST_CASE("A synchronised Blend uses its clips' speeds, and keeps still with no clip to keep time", "[animation][graph][blend][sync]") {
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   std::array<rtm::vqvf, 1> pose{};
+
+   SECTION("Speed") {
+      AnimationGraphFixture fixture;
+      // The walk at speed 2 goes at a clip a second, as fast as the strafe: the pair, at 1.
+      fixture.LinkToOutput(fixture.AddBlend(fixture.AddPlayClip(s_WalkId, 2.0f), fixture.AddPlayClip(s_StrafeId), 0.5f, true));
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      const pk::Clip strafe = MakeStrafeClip();
+      const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+      pk::AnimationGraphInstance instance(*compiled);
+      instance.Update(clips, 0.25f);
+      instance.EvaluatePose(clips, skeleton, pose);
+      CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 1.0f + 0.5f * 10.0f, s_Tolerance));
+   }
+
+   SECTION("Sample Clips only, or a missing clip") {
+      AnimationGraphFixture fixture;
+      fixture.LinkToOutput(fixture.AddBlend(fixture.AddSampleClip(s_WalkId, 0.5f), fixture.AddPlayClip(s_StrafeId), 0.5f, true));
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      // The strafe is not loaded: nothing beneath the Blend keeps time, so nothing moves.
+      const std::array<const pk::Clip*, 2> clips = {&walk, nullptr};
+      pk::AnimationGraphInstance instance(*compiled);
+      instance.Update(clips, 0.5f);
+      instance.EvaluatePose(clips, skeleton, pose);
+      CHECK(rtm::vector_all_near_equal3(instance.GetRootMotion().translation, rtm::vector_zero(), s_Tolerance));
+      CHECK(instance.GetEvents().empty());
+   }
 }
