@@ -143,7 +143,6 @@ ImGuiLayer::ImGuiLayer(Window& window, GraphicsDevice& device, const SwapChain& 
 
    Theme::LoadFonts();
    Theme::ApplyStyle(m_ContentScale);
-   LoadSettings();
 }
 
 
@@ -153,6 +152,14 @@ ImGuiLayer::~ImGuiLayer() {
 
 
 void ImGuiLayer::BeginFrame() {
+   // Loaded here rather than in the constructor, so that a client can add settings handlers
+   // of its own (ImGui::AddSettingsHandler) between constructing the layer and its first frame,
+   // and have them read from the file too.
+   if (!m_IsSettingsLoaded) {
+      m_IsSettingsLoaded = true;
+      LoadSettings();
+   }
+
    // Between frames, so the layout being saved is a finished one.
    if (ImGui::GetIO().WantSaveIniSettings) {
       SaveSettings();
@@ -190,7 +197,7 @@ const ImGuiRenderer& ImGuiLayer::GetRenderer() const {
 }
 
 
-// Must run before the first frame: ImGui applies saved settings to windows and dock nodes as
+// Must run before the first ImGui::NewFrame: ImGui applies saved settings to windows and dock nodes as
 // they are created.
 void ImGuiLayer::LoadSettings() {
    if (m_SettingsPath.empty() || !std::filesystem::exists(m_SettingsPath)) {
@@ -203,7 +210,9 @@ void ImGuiLayer::LoadSettings() {
 
 
 void ImGuiLayer::SaveSettings() {
-   if (m_SettingsPath.empty()) {
+   // Never loaded, so nothing was shown: saving now would replace the user's layout with
+   // ImGui's empty one.
+   if (m_SettingsPath.empty() || !m_IsSettingsLoaded) {
       ImGui::GetIO().WantSaveIniSettings = false;
       return;
    }

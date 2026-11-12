@@ -63,7 +63,10 @@ GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGr
 , m_NewKinds(newKinds)
 , m_Database(database)
 , m_FileDialogs(fileDialogs)
-, m_OnSaved(std::move(onSaved)) {}
+, m_OnSaved(std::move(onSaved)) {
+   // Opened by double-clicking a graph in the asset browser (see Open), or from the View menu.
+   SetOpenByDefault(false);
+}
 
 
 GraphPanel::~GraphPanel() = default;

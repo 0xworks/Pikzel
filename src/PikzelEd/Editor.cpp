@@ -163,6 +163,7 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::move(assetBrowser));
    m_Panels.push_back(std::move(graphPanel));
    m_Panels.push_back(std::move(clipViewer));
+   AddPanelSettingsHandler();
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it.
@@ -451,6 +452,66 @@ void Editor::DockNewPanel(const Panel& panel) {
 }
 
 
+// ImGui saves where each panel is docked, but not whether it is open: a closed window keeps
+// its place in the layout, ready to come back to, and its owner decides whether to draw it.
+// The editor saves that itself, in a section of ImGui's settings file of its own, so that it
+// opens with the panels it was closed with:
+//
+//    [Panel][Graph]
+//    Open=0
+//
+// The handler is added before the first frame, which is when ImGuiLayer reads the file. A
+// panel the file does not mention (one new to the editor) keeps the state it was created with.
+void Editor::AddPanelSettingsHandler() {
+   ImGuiSettingsHandler handler;
+   handler.TypeName = "Panel";
+   handler.TypeHash = ImHashStr(handler.TypeName);
+   handler.UserData = this;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char* name) -> void* {
+      Editor& editor = *static_cast<Editor*>(handler->UserData);
+      return &editor.m_SavedPanelStates.try_emplace(name, true).first->second;
+   };
+   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+      const std::string_view setting = line;
+      if (setting == "Open=0" || setting == "Open=1") {
+         *static_cast<bool*>(entry) = setting.back() == '1';
+      }
+   };
+   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler) {
+      const Editor& editor = *static_cast<Editor*>(handler->UserData);
+      for (const std::unique_ptr<Panel>& panel : editor.m_Panels) {
+         if (const auto saved = editor.m_SavedPanelStates.find(panel->GetName()); saved != editor.m_SavedPanelStates.end()) {
+            panel->SetOpen(saved->second);
+         }
+      }
+   };
+   // Writes from m_SavedPanelStates alone, not the panels: the last save happens as m_ImGui is
+   // destroyed, when the panels already have been.
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
+      const Editor& editor = *static_cast<Editor*>(handler->UserData);
+      for (const auto& [name, isOpen] : editor.m_SavedPanelStates) {
+         out->appendf("[%s][%s]\nOpen=%d\n\n", handler->TypeName, name.c_str(), isOpen ? 1 : 0);
+      }
+   };
+   ImGui::AddSettingsHandler(&handler);
+}
+
+
+// Records which panels are open, after they have drawn: closing one from its tab or the View
+// menu, or a panel opening itself to show something, all change it. A change marks ImGui's
+// settings as needing saving, as moving a panel does.
+void Editor::SavePanelStates() {
+   for (const std::unique_ptr<Panel>& panel : m_Panels) {
+      const bool isOpen = panel->IsOpen();
+      const auto [saved, isNew] = m_SavedPanelStates.try_emplace(panel->GetName(), isOpen);
+      if (isNew || saved->second != isOpen) {
+         saved->second = isOpen;
+         ImGui::MarkIniSettingsDirty();
+      }
+   }
+}
+
+
 void Editor::DrawUi() {
    // ImGuizmo keeps per-frame state of its own, reset here before any panel draws a gizmo.
    TransformGizmo::BeginFrame();
@@ -475,6 +536,8 @@ void Editor::DrawUi() {
    if (m_IsDemoWindowOpen) {
       ImGui::ShowDemoWindow(&m_IsDemoWindowOpen);
    }
+
+   SavePanelStates();
 }
 
 
@@ -717,11 +780,11 @@ void Editor::DrawDockSpace() {
    if (m_IsLayoutResetRequested) {
       m_IsLayoutResetRequested = false;
       // Removing the dock space's node tree undocks every window in it, and the default layout
-      // below is then built afresh. Panels that were closed are reopened, as the default layout
-      // shows them all, except the clip viewer, which opens when there is a clip to view.
+      // below is then built afresh. Each panel goes back to being open or closed as it is by
+      // default: the graph panel and clip viewer start closed, until there is something to show.
       ImGui::DockBuilderRemoveNode(dockSpaceId);
       for (const std::unique_ptr<Panel>& panel : m_Panels) {
-         panel->SetOpen(panel.get() != m_ClipViewer);
+         panel->SetOpen(panel->IsOpenByDefault());
       }
    }
 

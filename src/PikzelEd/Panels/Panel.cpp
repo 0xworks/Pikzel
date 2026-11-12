@@ -58,4 +58,15 @@ void Panel::SetOpen(const bool isOpen) {
    m_IsOpen = isOpen;
 }
 
+
+bool Panel::IsOpenByDefault() const {
+   return m_IsOpenByDefault;
+}
+
+
+void Panel::SetOpenByDefault(const bool isOpen) {
+   m_IsOpenByDefault = isOpen;
+   m_IsOpen = isOpen;
+}
+
 }

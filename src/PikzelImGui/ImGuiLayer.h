@@ -28,12 +28,16 @@ struct Frame;
 // The window must outlive the layer: the platform backend installs GLFW callbacks on it
 // (chaining to the ones the Window already installed), and removes them on destruction.
 //
-// The layer also loads and saves ImGui's settings (the window layout: which panels are open,
-// where they are docked, how big they are) in the file it is given, if any. The editor keeps
+// The layer also loads and saves ImGui's settings (the window layout: where panels are
+// docked, how big they are) in the file it is given, if any. The editor keeps
 // them in PikzelEd.ini next to the executable; the project launcher, whose layout is fixed,
 // keeps none, so it cannot overwrite the editor's. ImGui writes sizes and positions in
 // physical pixels; the layer converts them to logical pixels in the file, so a layout saved at
 // one display scale comes back in the same proportions at another.
+//
+// ImGui saves only what it knows about. A client with state of its own to keep in the same
+// file adds an ImGuiSettingsHandler before the first frame, which is when the file is read. The
+// handler's data must outlive the layer, which saves the file once more when it is destroyed.
 class ImGuiLayer {
 public:
    // settingsPath is where ImGui's settings are loaded from and saved to. Empty for none.
@@ -88,6 +92,8 @@ private:
    float m_LayoutScale = 1.0f;
 
    std::filesystem::path m_SettingsPath;
+   // Settings are loaded at the start of the first frame (see BeginFrame).
+   bool m_IsSettingsLoaded = false;
    Context m_Context;
    PlatformBackend m_PlatformBackend;
    ImGuiRenderer m_Renderer;
