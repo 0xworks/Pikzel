@@ -108,6 +108,15 @@ struct AnimationGraphFixture {
       return node;
    }
 
+   pk::NodeId AddBoolInput(const std::string& name, const bool defaultValue) {
+      pk::GraphInput input = pk::CreateGraphInput(registry, name, "Bool");
+      input.defaultValue = defaultValue;
+      graph.AddInput(std::move(input));
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
+      std::any_cast<pk::GraphInputNode&>(graph.FindNode(node)->properties).Input = name;
+      return node;
+   }
+
    pk::NodeId AddBlend(const pk::NodeId a, const pk::NodeId b, const float weight, const bool isSynchronised = false) {
       const pk::NodeId node = pk::CreateNode(graph, registry, pk::BlendNodeType);
       std::any_cast<pk::BlendNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .IsSynchronised = isSynchronised};
@@ -191,11 +200,12 @@ TEST_CASE("Animation graphs without an output pose, or with a node missing its c
 }
 
 
-TEST_CASE("Animation graphs allow only Float graph inputs", "[animation][graph]") {
+TEST_CASE("Animation graphs allow only Float and Bool graph inputs", "[animation][graph]") {
    AnimationGraphFixture fixture;
    const pk::GraphKindDescription* kind = fixture.registry.FindGraphKind(pk::AnimationGraphKind);
    REQUIRE(kind != nullptr);
    CHECK(kind->IsInputTypeAllowed("Float"));
+   CHECK(kind->IsInputTypeAllowed("Bool"));
    CHECK_FALSE(kind->IsInputTypeAllowed("Float3"));
    CHECK_FALSE(kind->IsInputTypeAllowed("Vector3"));
 
@@ -529,9 +539,9 @@ TEST_CASE("A synchronised Blend keeps a time of its own, which loops only if all
       const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
       REQUIRE(compiled.has_value());
       const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
-      CHECK(root.isSynchronised);
+      CHECK(compiled->GetConstants()[root.sync - compiled->GetInputs().size()] == 1.0f);
       CHECK(root.isLooping);
-      // Two Play Clips and two synchronised Blends.
+      // Two Play Clips and two Blends.
       CHECK(compiled->GetStateCount() == 4);
    }
 
@@ -541,7 +551,7 @@ TEST_CASE("A synchronised Blend keeps a time of its own, which loops only if all
       const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
       REQUIRE(compiled.has_value());
       const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
-      CHECK(root.isSynchronised);
+      CHECK(compiled->GetConstants()[root.sync - compiled->GetInputs().size()] == 1.0f);
       CHECK_FALSE(root.isLooping);
       // The inner Blend's own clips all loop.
       CHECK(compiled->GetNodes()[root.inputs[1]].isLooping);
@@ -640,4 +650,91 @@ TEST_CASE("A synchronised Blend uses its clips' speeds, and keeps still with no 
       CHECK(rtm::vector_all_near_equal3(instance.GetRootMotion().translation, rtm::vector_zero(), s_Tolerance));
       CHECK(instance.GetEvents().empty());
    }
+}
+
+
+TEST_CASE("Bool graph inputs compile as 1 or 0, and only where a Bool is read", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.5f);
+   const pk::NodeId sync = fixture.AddBoolInput("sync", true);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {sync, std::string(pk::GraphInputNodePin)}, {blend, "isSynchronised"}));
+   fixture.LinkToOutput(blend);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetInputs().size() == 1);
+   CHECK(compiled->GetInputs()[0].type == pk::AnimationValueType::Bool);
+   CHECK(compiled->GetInputs()[0].defaultValue == 1.0f);
+   CHECK(compiled->GetNodes()[compiled->GetRoot()].sync == 0);
+
+   pk::AnimationGraphInstance instance(*compiled);
+   CHECK(instance.GetInputValues()[0] == 1.0f);
+   CHECK(instance.SetInput("sync", false));
+   CHECK(instance.GetInputValues()[0] == 0.0f);
+
+   // A Float graph input linked to the Bool pin does not compile.
+   fixture.graph.RemoveLinksTo({blend, "isSynchronised"});
+   const pk::NodeId weight = fixture.AddInput("weight", 0.5f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "isSynchronised"}));
+   diagnostics.clear();
+   CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+   CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, blend));
+
+   // A compiled graph checks that slots of graph inputs are of the type read.
+   const pk::AnimationGraphNode leaf{.clip = 0, .value = 0};
+   const std::vector<pk::AnimationGraphInput> inputs = {{.name = "speed"}, {.name = "sync", .type = pk::AnimationValueType::Bool}};
+   const auto blendReading = [](const uint32_t value, const uint32_t sync) {
+      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = value, .sync = sync, .inputs = {0, 1}};
+   };
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 1)}, 2, {s_WalkId}, inputs, {}));
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 2)}, 2, {s_WalkId}, inputs, {1.0f}));
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 0)}, 2, {s_WalkId}, inputs, {}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blendReading(1, 1)}, 2, {s_WalkId}, inputs, {}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 2)}, 2, {s_WalkId}, inputs, {}), std::invalid_argument);
+}
+
+
+TEST_CASE("A Bool graph input turns a Blend's synchronisation on and off as it plays", "[animation][graph][blend][sync]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.5f);
+   const pk::NodeId sync = fixture.AddBoolInput("sync", false);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {sync, std::string(pk::GraphInputNodePin)}, {blend, "isSynchronised"}));
+   fixture.LinkToOutput(blend);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // Off: each clip keeps its own time. Half a second is 0.25 of the walk (x = 1) and 0.5 of the
+   // strafe (whose joint stays at x = 10).
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 1.0f + 0.5f * 10.0f, s_Tolerance));
+
+   // On: the group starts from the leader's time. At half and half, b (the strafe) leads, at 0.5,
+   // and the walk is put there too (x = 2), as scrubbing would, without moving the character.
+   CHECK(instance.SetInput("sync", true));
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 2.0f + 0.5f * 10.0f, s_Tolerance));
+   CHECK(rtm::vector_all_near_equal3(instance.GetRootMotion().translation, rtm::vector_zero(), s_Tolerance));
+
+   // Together, at 0.75 clips a second: half a second more brings both to 0.875 (the walk to x = 3.5).
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 3.5f + 0.5f * 10.0f, s_Tolerance));
+
+   // Off again: each carries on from the shared time at its own rate. Half a second more takes
+   // the walk round to 0.125 (x = 0.5).
+   CHECK(instance.SetInput("sync", false));
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 0.5f + 0.5f * 10.0f, s_Tolerance));
 }

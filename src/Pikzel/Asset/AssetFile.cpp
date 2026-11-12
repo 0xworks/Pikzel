@@ -31,7 +31,8 @@ namespace {
 //  8: animation graph inputs' limits and unit.
 //  9: animation graph nodes' inputs (blending).
 // 10: animation graph nodes' synchronisation.
-constexpr uint32_t s_AssetFileVersion = 10;
+// 11: animation graph Bool inputs; Blends' synchronisation as a value slot.
+constexpr uint32_t s_AssetFileVersion = 11;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -618,10 +619,10 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 }
 
 
-// A compiled graph's nodes, each written field by field (kind, clip, value slot, state index,
-// whether it loops, whether it is synchronised, its two input nodes, and the authored node it
-// came from), then its root, its clips' ids, its
-// graph inputs (name and default value) and its constants. The graph checks its own indices when
+// A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
+// state index, whether it loops, its two input nodes, and the authored node it came from), then
+// its root, its clips' ids, its graph inputs (name, type, default value, limits and unit) and its
+// constants. The graph checks its own indices when
 // it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
@@ -631,9 +632,9 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.kind);
       writer.Write(node.clip);
       writer.Write(node.value);
+      writer.Write(node.sync);
       writer.Write(node.state);
       writer.Write(static_cast<uint8_t>(node.isLooping));
-      writer.Write(static_cast<uint8_t>(node.isSynchronised));
       writer.Write(node.inputs);
       writer.Write(static_cast<uint32_t>(node.source));
    }
@@ -645,6 +646,7 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    writer.WriteCount(graph.GetInputs().size());
    for (const AnimationGraphInput& input : graph.GetInputs()) {
       writer.WriteString(input.name);
+      writer.Write(input.type);
       writer.Write(input.defaultValue);
       writer.Write(input.min);
       writer.Write(input.max);
@@ -656,15 +658,15 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
-   // A node is a byte of kind, six uint32s and two flags.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(27));
+   // A node is a byte of kind, seven uint32s and a flag.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(30));
    for (AnimationGraphNode& node : nodes) {
       node.kind = ReadEnum(reader, AnimationNodeKind::Blend, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
+      node.sync = reader.Read<uint32_t>();
       node.state = reader.Read<uint32_t>();
       node.isLooping = ReadFlag(reader);
-      node.isSynchronised = ReadFlag(reader);
       node.inputs = reader.Read<std::array<uint32_t, 2>>();
       node.source = static_cast<NodeId>(reader.Read<uint32_t>());
    }
@@ -673,11 +675,12 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    for (AssetId& clip : clips) {
       clip = ReadId(reader);
    }
-   // A graph input is at least its name's length, its default value, its limits and its unit's
-   // length.
-   std::vector<AnimationGraphInput> inputs(reader.ReadCount(2 * sizeof(uint32_t) + 3 * sizeof(float)));
+   // A graph input is at least its name's length, its type, its default value, its limits and
+   // its unit's length.
+   std::vector<AnimationGraphInput> inputs(reader.ReadCount(2 * sizeof(uint32_t) + 1 + 3 * sizeof(float)));
    for (AnimationGraphInput& input : inputs) {
       input.name = reader.ReadString();
+      input.type = ReadEnum(reader, AnimationValueType::Bool, "An animation graph input's type");
       input.defaultValue = reader.Read<float>();
       input.min = reader.Read<float>();
       input.max = reader.Read<float>();

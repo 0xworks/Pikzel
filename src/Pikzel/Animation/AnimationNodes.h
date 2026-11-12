@@ -68,6 +68,8 @@ struct SampleClipNode {
 // so the result slides from the walk's pace to the run's as the weight moves. This relies on the
 // clips being authored with their contacts at the same fractions of their cycles, as locomotion
 // cycles normally are; matching named sync markers, which lifts that, is a later step.
+//
+// Synchronise is an input, so a Bool graph input can turn it on and off as the graph plays.
 struct BlendNode {
    float Weight = 0.5f;
    bool IsSynchronised = false;

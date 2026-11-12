@@ -37,6 +37,8 @@
 // A synchronised Blend is where the first pass earns its keep. Before any clip beneath it moves,
 // it works out how fast their shared time goes (GetRate), moves that time on, and then has every
 // Play Clip beneath it play exactly that stretch of normalized time, rather than its own.
+// Whether a Blend is synchronised is a value like its weight, so it too must not change between
+// the passes.
 //
 // The instance never loads anything. The clips are handed to each pass by whoever owns them (the
 // AnimationSystem), one for each of the graph's clips, so that the instance holds no pointer
@@ -63,8 +65,10 @@ public:
 
    const CompiledAnimationGraph& GetGraph() const;
 
-   // Returns false if the graph has no graph input of that name.
+   // Returns false if the graph has no graph input of that name. A Bool input is stored as 1 or
+   // 0 (see AnimationValueType), and the float overload sets any input, a Bool to the value as given.
    bool SetInput(std::string_view name, float value);
+   bool SetInput(std::string_view name, bool value);
    // One per graph input (CompiledAnimationGraph::GetInputs), in the same order.
    std::span<float> GetInputValues();
    std::span<const float> GetInputValues() const;
@@ -102,11 +106,15 @@ private:
    void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
    // A Blend node's weight, clamped to [0, 1].
    float GetBlendWeight(const AnimationGraphNode& node) const;
+   bool IsSynchronised(const AnimationGraphNode& node) const;
+   // The normalized time of the Play Clip that leads the node's pose: the clip itself, or for a
+   // Blend, the leader of its heavier input. Nothing if no Play Clip is beneath it.
+   std::optional<float> GetLeaderTime(uint32_t index) const;
 
    const CompiledAnimationGraph* m_Graph;
    // [graph inputs | constants], as the compiled graph lays them out.
    std::vector<float> m_Values;
-   // Each Play Clip's normalized time, at its node's state index.
+   // Each Play Clip's normalized time, and each Blend's shared time, at its node's state index.
    std::vector<float> m_Times;
    // The poses blends hold their b inputs in: GetPoseBufferCount() of them, one after another,
    // each of the skeleton's joint count.

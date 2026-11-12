@@ -52,6 +52,11 @@ bool AnimationGraphInstance::SetInput(const std::string_view name, const float v
 }
 
 
+bool AnimationGraphInstance::SetInput(const std::string_view name, const bool value) {
+   return SetInput(name, value ? 1.0f : 0.0f);
+}
+
+
 std::span<float> AnimationGraphInstance::GetInputValues() {
    return std::span(m_Values).first(m_Graph->GetInputs().size());
 }
@@ -100,6 +105,30 @@ float AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) con
 }
 
 
+bool AnimationGraphInstance::IsSynchronised(const AnimationGraphNode& node) const {
+   return m_Values[node.sync] != 0.0f;
+}
+
+
+// The heavier input is followed, rather than always a, because it is the one that shows most:
+// when synchronisation is turned on, every clip beneath jumps to the leader's time, and the
+// leader itself does not move. At exactly half and half, b leads, as it does at weight 1.
+std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index) const {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   switch (node.kind) {
+      case AnimationNodeKind::PlayClip:
+         return m_Times[node.state];
+      case AnimationNodeKind::Blend: {
+         const bool isBHeavier = GetBlendWeight(node) >= 0.5f;
+         const std::optional<float> heavier = GetLeaderTime(node.inputs[isBHeavier ? 1 : 0]);
+         return heavier ? heavier : GetLeaderTime(node.inputs[isBHeavier ? 0 : 1]);
+      }
+      default:
+         return std::nullopt;
+   }
+}
+
+
 // Returns the root motion of the node's pose in this update. A Play Clip has its clip's: a Sample
 // Clip's time is set rather than played, which moves nothing, as scrubbing moves nothing. A Blend
 // blends its inputs', keeping the character's speed (see BlendRootMotion).
@@ -116,11 +145,19 @@ float AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) con
 // and then played to its end. So a clip that was blended out, and kept its old time, rejoins the
 // group in step with it rather than jumping and dragging the character along. A synchronised
 // Blend inside a group is simply part of it: the outermost one keeps the time for all.
+//
+// Synchronisation can be turned on and off as the graph plays (by a Bool graph input). A Blend
+// that does not start a group, being unsynchronised or inside another's group, keeps its shared
+// time following the clip that leads its pose (GetLeaderTime), so that when it is turned on, the
+// group starts from where the character visibly is: the leader carries on smoothly, and only the
+// clips that were out of step with it jump. Turned off, each clip carries on from the group's
+// time on its own.
 rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::Blend) {
       PlaybackSpan group;
-      if (node.isSynchronised && sync == nullptr) {
+      const bool isGroupStart = sync == nullptr && IsSynchronised(node);
+      if (isGroupStart) {
          // The shared time is normalized, so it advances as a clip of one second played at the
          // group's rate would.
          float& time = m_Times[node.state];
@@ -134,15 +171,22 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
       }
 
       const float weight = GetBlendWeight(node);
+      rtm::vqvf rootMotion;
       if (weight <= NegligibleBlendWeight) {
-         return UpdateNode(node.inputs[0], clips, deltaTime, sync);
+         rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+      } else if (weight >= 1.0f - NegligibleBlendWeight) {
+         rootMotion = UpdateNode(node.inputs[1], clips, deltaTime, sync);
+      } else {
+         const rtm::vqvf a = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+         const rtm::vqvf b = UpdateNode(node.inputs[1], clips, deltaTime, sync);
+         rootMotion = BlendRootMotion(a, b, weight);
       }
-      if (weight >= 1.0f - NegligibleBlendWeight) {
-         return UpdateNode(node.inputs[1], clips, deltaTime, sync);
+      if (!isGroupStart) {
+         if (const std::optional<float> leaderTime = GetLeaderTime(index)) {
+            m_Times[node.state] = *leaderTime;
+         }
       }
-      const rtm::vqvf a = UpdateNode(node.inputs[0], clips, deltaTime, sync);
-      const rtm::vqvf b = UpdateNode(node.inputs[1], clips, deltaTime, sync);
-      return BlendRootMotion(a, b, weight);
+      return rootMotion;
    }
 
    const Clip* clip = clips[node.clip];
