@@ -30,6 +30,7 @@ constexpr float s_Tolerance = 1e-5f;
 
 const pk::AssetId s_WalkId{.High = 1, .Low = 1};
 const pk::AssetId s_WaveId{.High = 1, .Low = 2};
+const pk::AssetId s_StrafeId{.High = 1, .Low = 3};
 
 
 rtm::vqvf Translation(const float x, const float y, const float z) {
@@ -58,6 +59,15 @@ pk::Clip MakeClip() {
       {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 0.0f, 1.0f), Translation(0.0f, 0.0f, 2.0f)},
       {pk::ClipEvent{.name = "Step", .time = 1.0f}}
    );
+}
+
+
+// A clip of one second, in two frames, that holds its joint at x = 10 and whose root track
+// moves sideways, from x = 0 to x = 1.
+pk::Clip MakeStrafeClip() {
+   std::vector<pk::ClipJoint> joints(1);
+   joints[0].translation = {.first = 0, .count = 1};
+   return pk::Clip(1.0f, 2, std::move(joints), {}, {rtm::vector_set(10.0f, 1.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)});
 }
 
 
@@ -95,6 +105,14 @@ struct AnimationGraphFixture {
       graph.AddInput(std::move(input));
       const pk::NodeId node = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
       std::any_cast<pk::GraphInputNode&>(graph.FindNode(node)->properties).Input = name;
+      return node;
+   }
+
+   pk::NodeId AddBlend(const pk::NodeId a, const pk::NodeId b, const float weight) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::BlendNodeType);
+      std::any_cast<pk::BlendNode&>(graph.FindNode(node)->properties).Weight = weight;
+      REQUIRE(pk::CreateLink(graph, registry, {a, "pose"}, {node, "a"}));
+      REQUIRE(pk::CreateLink(graph, registry, {b, "pose"}, {node, "b"}));
       return node;
    }
 
@@ -344,4 +362,157 @@ TEST_CASE("Compiled animation graphs check their indices", "[animation][graph]")
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 0, {}, {}, {1.0f}), std::invalid_argument);
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {}), std::invalid_argument);
    CHECK_NOTHROW(pk::CompiledAnimationGraph({}, pk::NoAnimationNode, {}, {}, {}));
+}
+
+
+TEST_CASE("A Blend compiles its inputs before itself", "[animation][graph][blend]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId play = fixture.AddPlayClip(s_WalkId);
+   const pk::NodeId sample = fixture.AddSampleClip(s_WaveId, 0.5f);
+   const pk::NodeId blend = fixture.AddBlend(play, sample, 0.0f);
+   const pk::NodeId weight = fixture.AddInput("weight", 0.25f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "weight"}));
+   fixture.LinkToOutput(blend);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(diagnostics.empty());
+
+   REQUIRE(compiled->GetNodes().size() == 3);
+   CHECK(compiled->GetNodes()[0].source == play);
+   CHECK(compiled->GetNodes()[1].source == sample);
+   const pk::AnimationGraphNode& node = compiled->GetNodes()[2];
+   CHECK(node.kind == pk::AnimationNodeKind::Blend);
+   CHECK(node.source == blend);
+   CHECK(node.inputs == std::array<uint32_t, 2>{0, 1});
+   CHECK(node.value == 0);
+   CHECK(compiled->GetRoot() == 2);
+   CHECK(compiled->GetClips().size() == 2);
+   CHECK(compiled->GetPoseBufferCount() == 1);
+}
+
+
+TEST_CASE("A pose used twice does not compile", "[animation][graph][blend]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId play = fixture.AddPlayClip(s_WalkId);
+   fixture.LinkToOutput(fixture.AddBlend(play, play, 0.5f));
+
+   std::vector<pk::Diagnostic> diagnostics;
+   CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+   CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, play));
+}
+
+
+TEST_CASE("A Blend mixes its inputs' poses and root motion, and plays only the inputs it uses", "[animation][graph][blend]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.0f);
+   const pk::NodeId weight = fixture.AddInput("weight", 0.5f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "weight"}));
+   fixture.LinkToOutput(blend);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetClips()[0] == s_WalkId);
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // Half a second, half and half: the walk a quarter through (x = 1, moved 0.5 forwards) and the
+   // strafe halfway (x = 10, moved 0.5 sideways). The movements blend to 0.5 along the diagonal,
+   // not the 0.35 interpolating them would give.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(5.5f, s_Tolerance));
+   CHECK_THAT(rtm::vector_length3(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(rtm::vector_get_z(instance.GetRootMotion().translation), s_Tolerance));
+
+   // At weight 0, only the walk plays: halfway now, passing its event.
+   CHECK(instance.SetInput("weight", 0.0f));
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(2.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.0f, s_Tolerance));
+   REQUIRE(instance.GetEvents().size() == 1);
+   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.clip = 0, .event = 0});
+
+   // A weight beyond 1 counts as 1: only the strafe plays, from where it was left.
+   CHECK(instance.SetInput("weight", 3.0f));
+   instance.Update(clips, 0.25f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(10.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.25f, s_Tolerance));
+   CHECK(instance.GetEvents().empty());
+
+   // Back to half and half, with no time passing: the walk is still halfway, where weight 0 left it.
+   CHECK(instance.SetInput("weight", 0.5f));
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(6.0f, s_Tolerance));
+}
+
+
+TEST_CASE("Nested blends each get a pose to blend in", "[animation][graph][blend]") {
+   AnimationGraphFixture fixture;
+   // The walk's joint is at x = 0, 2 and 4 at times 0, 0.5 and 1.
+   const pk::NodeId inner = fixture.AddBlend(fixture.AddSampleClip(s_WalkId, 1.0f), fixture.AddSampleClip(s_WalkId, 0.5f), 0.5f);
+
+   SECTION("In b, a blend needs a pose of its own besides its parent's") {
+      fixture.LinkToOutput(fixture.AddBlend(fixture.AddSampleClip(s_WalkId, 0.0f), inner, 0.5f));
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      CHECK(compiled->GetPoseBufferCount() == 2);
+
+      const pk::Skeleton skeleton = MakeSkeleton();
+      const pk::Clip walk = MakeClip();
+      const std::array<const pk::Clip*, 1> clips = {&walk};
+      std::array<rtm::vqvf, 1> pose{};
+      pk::AnimationGraphInstance instance(*compiled);
+      instance.Update(clips, 0.0f);
+      instance.EvaluatePose(clips, skeleton, pose);
+      // Half of 0, and half of the inner blend's 3.
+      CHECK_THAT(GetX(pose[0]), WithinAbs(1.5f, s_Tolerance));
+   }
+
+   SECTION("In a, a blend shares its parent's") {
+      fixture.LinkToOutput(fixture.AddBlend(inner, fixture.AddSampleClip(s_WalkId, 0.0f), 0.5f));
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      CHECK(compiled->GetPoseBufferCount() == 1);
+
+      const pk::Skeleton skeleton = MakeSkeleton();
+      const pk::Clip walk = MakeClip();
+      const std::array<const pk::Clip*, 1> clips = {&walk};
+      std::array<rtm::vqvf, 1> pose{};
+      pk::AnimationGraphInstance instance(*compiled);
+      instance.Update(clips, 0.0f);
+      instance.EvaluatePose(clips, skeleton, pose);
+      CHECK_THAT(GetX(pose[0]), WithinAbs(1.5f, s_Tolerance));
+   }
+}
+
+
+TEST_CASE("Compiled animation graphs check their blends' inputs", "[animation][graph][blend]") {
+   const pk::AnimationGraphNode leaf{.clip = 0, .value = 0};
+   const auto blend = [](const uint32_t a, const uint32_t b) {
+      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = 0, .inputs = {a, b}};
+   };
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1)}, 2, {s_WalkId}, {}, {1.0f}));
+   // An input that is not before the blend: itself, a later node, or no node.
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 2)}, 2, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, blend(0, 2), leaf}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, pk::NoAnimationNode)}, 2, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   // A node that is the input of two nodes, or of a node and the root.
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, blend(0, 0)}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1), blend(0, 2)}, 3, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1)}, 0, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   // A blend plays no clip, so needs none to be valid, but its weight must be a slot.
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = 1, .inputs = {0, 1}}}, 2, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
 }

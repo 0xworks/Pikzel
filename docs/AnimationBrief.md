@@ -361,7 +361,7 @@ Each step ends with something visible in the `ModelViewer` example or the editor
 1. **Skeleton and skin import; GPU skinning of the rest pose.** Joint indices and weights in the vertex format, compute skinning, skeleton debug draw.
 2. **Clips and playback.** Clip import with resampling, `SampleClip`, an `Animator` that plays one clip with loop and speed. Timeline in the editor.
 3. **Root motion and events.** Import extraction settings, root motion during playback, clip events.
-4. **Blending and the graph compiler.** Pose buffers, Clip Player, Blend, Additive, Layered Blend with bone masks, the compiled graph and instance, graph debugging. *The compiled graph and instance, with Play Clip and Sample Clip nodes, graphs as assets and the Animator playing them, are done (see [Animation.md](Animation.md#animation-graphs)); blending and debugging are next.*
+4. **Blending and the graph compiler.** Pose buffers, Clip Player, Blend, Additive, Layered Blend with bone masks, the compiled graph and instance, graph debugging. *The compiled graph and instance, with Play Clip and Sample Clip nodes, graphs as assets and the Animator playing them, are done (see [Animation.md](Animation.md#animation-graphs)); so is the Blend node, with speed-preserving root motion blending and skipping of inputs at no weight (see [Animation.md](Animation.md#blending)); Additive, Layered Blend, bone masks and debugging are next.*
 5. **Blend spaces and synchronisation.**
 6. **State machines.** States, Clip States, transitions with condition graphs, automatic transitions, hot reload of running instances.
 7. **IK.** Two-bone, Aim and Look At nodes backed by `Pikzel/IK`.

@@ -370,15 +370,17 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
          {
             {.kind = pk::AnimationNodeKind::SampleClip, .clip = 1, .value = 0, .source = pk::NodeId{7}},
             {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0, .isLooping = false, .source = pk::NodeId{3}},
+            {.kind = pk::AnimationNodeKind::Blend, .value = 2, .inputs = {0, 1}, .source = pk::NodeId{9}},
          },
-         1,
+         2,
          {s_OtherId, s_Id},
          {{.name = "time", .defaultValue = 0.25f}, {.name = "speed", .defaultValue = 1.0f, .min = 0.0f, .max = 8.0f, .unit = "m/s"}},
-         {1.5f}
+         {1.5f, 0.5f}
       ),
    };
    const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
    CHECK(loaded.name == "Locomotion");
    CHECK(loaded.graph == graph.graph);
    CHECK(loaded.graph.GetStateCount() == 1);
+   CHECK(loaded.graph.GetPoseBufferCount() == 1);
 }
