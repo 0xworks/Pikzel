@@ -375,7 +375,8 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
          2,
          {s_OtherId, s_Id},
          {{.name = "time", .defaultValue = 0.25f}, {.name = "speed", .defaultValue = 1.0f, .min = 0.0f, .max = 8.0f, .unit = "m/s"}, {.name = "sync", .type = pk::AnimationValueType::Bool, .defaultValue = 1.0f}},
-         {1.5f, 0.5f}
+         {1.5f, 0.5f},
+         {"walk"}
       ),
    };
    const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
@@ -383,4 +384,5 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
    CHECK(loaded.graph == graph.graph);
    CHECK(loaded.graph.GetStateCount() == 2);
    CHECK(loaded.graph.GetPoseBufferCount() == 1);
+   CHECK(loaded.graph.FindClipInput("walk") == 0u);
 }

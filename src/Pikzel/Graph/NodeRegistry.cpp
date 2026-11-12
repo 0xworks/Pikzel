@@ -13,8 +13,8 @@ namespace Pikzel {
 
 namespace {
 
-// Every FieldType that holds a single value, for registering a pin type for each. FloatMap,
-// a collection of named numbers, is not something a link carries.
+// Every FieldType that holds a single value, for registering a pin type for each. FloatMap and
+// GuidMap, collections of named values, are not something a link carries.
 constexpr std::array s_FieldTypes = {
    FieldType::Bool,
    FieldType::Float,
@@ -28,6 +28,45 @@ constexpr std::array s_FieldTypes = {
    FieldType::Enum,
    FieldType::Guid,
 };
+
+
+// The colors of the FieldTypes' pin types: those of the matching Blueprint pin types in Unreal
+// (UGraphEditorSettings), as linear RGB, so that pins look as people coming from Unreal expect.
+// Types Unreal draws as structs (a Guid, a path, three floats such as a color) share its struct
+// blue, and one it has no match for gets its color for pins of no particular type.
+std::array<float, 3> GetFieldTypeColor(const FieldType type) {
+   constexpr std::array s_Struct = {0.0f, 0.1f, 0.6f};
+   switch (type) {
+      case FieldType::Bool:
+         // Not Unreal's maroon, which is too dark to read on the editor's dark background: a
+         // pink, apart from String's magenta.
+         return {1.0f, 0.25f, 0.45f};
+      case FieldType::Float:
+         return {0.357667f, 1.0f, 0.06f};
+      case FieldType::Uint32:
+         return {0.013575f, 0.77f, 0.429609f};
+      case FieldType::String:
+         return {1.0f, 0.0f, 0.660537f};
+      case FieldType::Vector3:
+         return {1.0f, 0.591255f, 0.016512f};
+      case FieldType::Quaternion:
+         // Unreal's rotator.
+         return {0.353393f, 0.454175f, 1.0f};
+      case FieldType::Enum:
+         // Unreal's byte, which its enums are.
+         return {0.0f, 0.160f, 0.131f};
+      case FieldType::Path:
+      case FieldType::Float3:
+      case FieldType::Guid:
+      case FieldType::Id:
+         return s_Struct;
+      case FieldType::OptionalFloat:
+      case FieldType::FloatMap:
+      case FieldType::GuidMap:
+         return {0.75f, 0.6f, 0.4f};
+   }
+   return {0.75f, 0.6f, 0.4f};
+}
 
 
 // A label made from the last part of a dotted name: "anim.blend2" is shown as "Blend2", and
@@ -75,6 +114,8 @@ std::any MakeDefaultValue(const FieldType type) {
          return Id{};
       case FieldType::FloatMap:
          return std::map<std::string, float>();
+      case FieldType::GuidMap:
+         return std::map<std::string, Guid>();
    }
    return {};
 }
@@ -115,12 +156,20 @@ FieldAccess GetAnyAccess(const FieldType type) {
          return &AccessAny<Id>;
       case FieldType::FloatMap:
          return &AccessAny<std::map<std::string, float>>;
+      case FieldType::GuidMap:
+         return &AccessAny<std::map<std::string, Guid>>;
       case FieldType::Enum:
          return nullptr;
    }
    return nullptr;
 }
 
+}
+
+
+bool Detail::IsPinTypeOf(const NodeRegistry& registry, const std::string_view type, const FieldType fieldType) {
+   const PinTypeDescription* pinType = registry.FindPinType(type);
+   return pinType != nullptr && pinType->fieldType == fieldType;
 }
 
 
@@ -182,7 +231,7 @@ bool GraphKindDescription::IsInputTypeAllowed(const std::string_view pinType) co
 NodeRegistry::NodeRegistry() {
    for (const FieldType type : s_FieldTypes) {
       const std::string_view name = GetFieldTypeName(type);
-      m_PinTypes.push_back(PinTypeDescription{.name = name, .label = std::string(name), .fieldType = type});
+      m_PinTypes.push_back(PinTypeDescription{.name = name, .label = std::string(name), .fieldType = type, .color = GetFieldTypeColor(type)});
    }
 
    // The interface nodes have no properties of their own, and their pins come from the slot
@@ -200,8 +249,14 @@ NodeRegistry::NodeRegistry() {
 
 
 void NodeRegistry::RegisterPinType(const std::string_view name, const std::string_view label) {
+   RegisterPinType(name, PinTypeSettings{.label = label});
+}
+
+
+void NodeRegistry::RegisterPinType(const std::string_view name, const PinTypeSettings& settings) {
    assert(FindPinType(name) == nullptr && "A pin type with this name is already registered");
-   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(label, name)});
+   assert((settings.hint != FieldHint::Asset || settings.fieldType == FieldType::Guid) && "FieldHint::Asset is for Guid pin types");
+   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(settings.label, name), .fieldType = settings.fieldType, .hint = settings.hint, .color = settings.color});
 }
 
 
@@ -257,6 +312,7 @@ NodeDescription& NodeRegistry::AddNode(const std::string_view type, NodeSettings
       .category = settings.category,
       .description = settings.description,
       .graphKinds = std::move(settings.graphKinds),
+      .color = settings.color,
       .version = settings.version,
    });
 }
@@ -318,7 +374,7 @@ std::optional<FieldDescription> MakeGraphInputField(const NodeRegistry& registry
    field.name = "default";
    field.label = "Default";
    field.type = type;
-   field.settings = {.min = input.min, .max = input.max, .unit = input.unit};
+   field.settings = {.hint = pinType->hint, .min = input.min, .max = input.max, .unit = input.unit};
    field.access = GetAnyAccess(type);
    return field;
 }

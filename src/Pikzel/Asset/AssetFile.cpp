@@ -32,7 +32,8 @@ namespace {
 //  9: animation graph nodes' inputs (blending).
 // 10: animation graph nodes' synchronisation.
 // 11: animation graph Bool inputs; Blends' synchronisation as a value slot.
-constexpr uint32_t s_AssetFileVersion = 11;
+// 12: animation graph clip inputs.
+constexpr uint32_t s_AssetFileVersion = 12;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -621,9 +622,8 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
 // state index, whether it loops, its two input nodes, and the authored node it came from), then
-// its root, its clips' ids, its graph inputs (name, type, default value, limits and unit) and its
-// constants. The graph checks its own indices when
-// it is read.
+// its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit), its
+// constants and its clip inputs' names. The graph checks its own indices when it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
    writer.WriteString(asset.name);
@@ -653,6 +653,10 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.WriteString(input.unit);
    }
    writer.WriteVector(std::vector<float>(graph.GetConstants().begin(), graph.GetConstants().end()));
+   writer.WriteCount(graph.GetClipInputs().size());
+   for (const std::string& name : graph.GetClipInputs()) {
+      writer.WriteString(name);
+   }
 }
 
 
@@ -687,9 +691,14 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       input.unit = reader.ReadString();
    }
    std::vector<float> constants = reader.ReadVector<float>();
+   // A clip input is at least its name's length.
+   std::vector<std::string> clipInputs(reader.ReadCount(sizeof(uint32_t)));
+   for (std::string& name : clipInputs) {
+      name = reader.ReadString();
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

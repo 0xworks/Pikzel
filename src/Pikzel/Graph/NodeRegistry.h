@@ -4,6 +4,7 @@
 #include "Pikzel/Graph/Graph.h"
 
 #include <any>
+#include <array>
 #include <cassert>
 #include <concepts>
 #include <cstddef>
@@ -64,11 +65,33 @@ enum class PinDirection {
 // does not, such as a pose, can only be linked.
 //
 // The registry creates one pin type for each FieldType, named as the FieldType ("Float",
-// "Bool", ...; see GetFieldTypeName).
+// "Bool", ...; see GetFieldTypeName). A domain can register more pin types with a FieldType, to
+// keep values that are held alike apart: an animation clip and a mesh are both Guids, but a
+// link that carries a clip must not be connected to a pin that wants a mesh.
 struct PinTypeDescription {
    std::string_view name;
    std::string label;
    std::optional<FieldType> fieldType;
+   // How tools should present a value of the type, as for a field: FieldHint::Asset for a Guid
+   // naming an asset, so that a graph input's default is chosen from the assets.
+   FieldHint hint = FieldHint::None;
+   // The color tools draw the type's pins, links and graph inputs in, as linear RGB (the values
+   // Unreal's FLinearColor holds; tools convert them to sRGB to draw them). Like the label, a hint
+   // for presenting the type. None means one worked out from the type's name.
+   std::optional<std::array<float, 3>> color;
+};
+
+// Optional settings for a pin type.
+struct PinTypeSettings {
+   // Empty means one made from the type's name.
+   std::string_view label;
+   // The FieldType of the type's values, if they can be written on a node, or set as a graph
+   // input's default.
+   std::optional<FieldType> fieldType;
+   FieldHint hint = FieldHint::None;
+   // Give a type a color of its own when the one made from its name is too like another type's
+   // that it will be seen beside.
+   std::optional<std::array<float, 3>> color;
 };
 
 struct PinDescription {
@@ -125,6 +148,10 @@ struct NodeSettings {
    std::string_view description;
    // The graph kinds the node may appear in. Empty means any kind.
    std::vector<std::string_view> graphKinds;
+   // The color of the node's title bar, as linear RGB, normally that of the pin type the node is
+   // about (a clip node's is the clip's), which tools darken so that the title reads on it. None
+   // means the category's, worked out from its name.
+   std::optional<std::array<float, 3>> color;
    // Incremented when the node's saved form changes, so that older files can be migrated as
    // they are loaded.
    uint32_t version = 1;
@@ -137,6 +164,7 @@ struct NodeDescription {
    std::string_view category;
    std::string_view description;
    std::vector<std::string_view> graphKinds;
+   std::optional<std::array<float, 3>> color;
    uint32_t version = 1;
    // The fields of the node's properties struct, in the order described. Bound inputs' fields
    // are among them.
@@ -215,13 +243,24 @@ struct GraphInputNode {
    std::string Input;
 };
 
+class NodeRegistry;
+
+namespace Detail {
+
+// Whether type is a registered pin type whose values are of fieldType. A function rather than a
+// call in NodeBuilder, which is defined before NodeRegistry is complete.
+bool IsPinTypeOf(const NodeRegistry& registry, std::string_view type, FieldType fieldType);
+
+}
+
 // Adds fields and pins to a node type as it is registered (see NodeRegistry::RegisterNode).
 // Each function that names a member checks, at compile time, that it belongs to T.
 template<typename T>
 class NodeBuilder {
 public:
-   explicit NodeBuilder(NodeDescription& description)
-   : m_Description(description) {}
+   NodeBuilder(NodeDescription& description, const NodeRegistry& registry)
+   : m_Description(description)
+   , m_Registry(registry) {}
 
    // An input of the given pin type that can only be linked.
    NodeBuilder& Input(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
@@ -235,10 +274,17 @@ public:
       CheckOwner<Members...>();
       static_assert(!std::is_enum_v<Detail::FieldValueType<Members...>>, "Enum inputs are not supported yet: every enum would share the pin type \"Enum\". Use Field for an enum property.");
       FieldDescription field = MakeField<Members...>(name, settings);
-      PinDescription pin = MakePin(name, PinDirection::Input, GetFieldTypeName(field.type), {.label = settings.label});
-      pin.field = m_Description.fields.size();
-      AddField(std::move(field));
-      return AddPin(std::move(pin));
+      return AddBoundInput(name, GetFieldTypeName(field.type), std::move(field));
+   }
+
+   // An input bound to a field, of a pin type of the domain's own, such as "anim.Clip" for a
+   // Guid naming a clip. The pin type must already be registered, with the field's FieldType
+   // (see PinTypeSettings).
+   template<auto... Members>
+   NodeBuilder& Input(const std::string_view name, const std::string_view type, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      static_assert(!std::is_enum_v<Detail::FieldValueType<Members...>>, "Enum inputs are not supported yet. Use Field for an enum property.");
+      return AddBoundInput(name, type, MakeField<Members...>(name, settings));
    }
 
    NodeBuilder& Output(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
@@ -315,6 +361,14 @@ private:
       return nullptr;
    }
 
+   NodeBuilder& AddBoundInput(const std::string_view name, const std::string_view type, FieldDescription field) {
+      assert(Detail::IsPinTypeOf(m_Registry, type, field.type) && "A bound input's pin type must be registered, with the field's FieldType");
+      PinDescription pin = MakePin(name, PinDirection::Input, type, {.label = field.settings.label});
+      pin.field = m_Description.fields.size();
+      AddField(std::move(field));
+      return AddPin(std::move(pin));
+   }
+
    NodeBuilder& AddField(FieldDescription field) {
       assert(m_Description.FindField(field.name) == nullptr && "Two fields of a node have the same name");
       m_Description.fields.push_back(std::move(field));
@@ -333,6 +387,7 @@ private:
    }
 
    NodeDescription& m_Description;
+   const NodeRegistry& m_Registry;
 };
 
 // Adds fields to the struct carried by the links of a graph kind (see
@@ -367,6 +422,7 @@ public:
 
    // A pin type with no FieldType: its values can only be passed along links.
    void RegisterPinType(std::string_view name, std::string_view label = {});
+   void RegisterPinType(std::string_view name, const PinTypeSettings& settings);
 
    // A graph kind whose links carry nothing.
    void RegisterGraphKind(std::string_view name, const GraphKindSettings& settings = {});
@@ -396,7 +452,7 @@ public:
       description.access = [](std::any& properties) -> void* {
          return std::any_cast<T>(&properties);
       };
-      return NodeBuilder<T>(description);
+      return NodeBuilder<T>(description, *this);
    }
 
    const PinTypeDescription* FindPinType(std::string_view name) const;
@@ -448,6 +504,8 @@ bool CreateLink(Graph& graph, const NodeRegistry& registry, PinRef from, PinRef 
 // graph input's defaultValue: pass &input.defaultValue (a std::any*) to its Get functions.
 // Limits and unit come from the graph input, and are views of its strings, so the description is
 // only valid while the graph input is unchanged.
+//
+// The field has the pin type's hint, so that a clip input's default is chosen as an asset.
 //
 // Returns nothing if the graph input's type has no FieldType, is an Enum, or its default value
 // does not hold the FieldType's C++ type.

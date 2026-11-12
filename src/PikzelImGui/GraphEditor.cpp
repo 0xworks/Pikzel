@@ -3,6 +3,7 @@
 #include "Pikzel/Graph/GraphAlgorithms.h"
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "Pikzel/Renderer/Color.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -122,11 +123,21 @@ std::optional<std::size_t> FindPinIndex(const std::span<const PinDescription> pi
 }
 
 
-// A color for each pin type, so that which pins fit together can be seen at a glance. Worked
-// out from the type's name, so that a domain's types get colors without registering any.
-ImVec4 GetPinTypeColor(const std::string_view type) {
+// A registered color, which is linear RGB, as ImGui takes colors: sRGB.
+ImVec4 ToImGuiColor(const std::array<float, 3>& linear) {
+   return {LinearToSrgb(linear[0]), LinearToSrgb(linear[1]), LinearToSrgb(linear[2]), 1.0f};
+}
+
+
+// A color for each pin type, so that which pins fit together can be seen at a glance. The color
+// the type was registered with, if any, or else one worked out from the type's name, so that a
+// domain's types get colors without registering any.
+ImVec4 GetPinTypeColor(const NodeRegistry& registry, const std::string_view type) {
    if (type.empty()) {
       return Theme::TextMuted;
+   }
+   if (const PinTypeDescription* description = registry.FindPinType(type); description != nullptr && description->color) {
+      return ToImGuiColor(*description->color);
    }
    const std::size_t hash = std::hash<std::string_view>{}(type);
    ImVec4 color(0.0f, 0.0f, 0.0f, 1.0f);
@@ -135,11 +146,13 @@ ImVec4 GetPinTypeColor(const std::string_view type) {
 }
 
 
-// The color of a node's title bar. Nodes of one category share a color, worked out from the
-// category's name as pin colors are from their type's, but darker and less saturated, so that
-// the white title reads on it and the bars do not compete with the pins. The built-in nodes
-// that bring values into a graph, and take them out, have colors of their own, as does a node
-// whose type is not known.
+// The color of a node's title bar: the color its type was registered with, normally that of the
+// pin type it is about, or else one shared by the nodes of its category, worked out from the
+// category's name as pin colors are from their type's. Either is made darker and less saturated,
+// so that the white title reads on it and the bars do not compete with the pins. A registered
+// color keeps its brightness relative to others, so that a white and a light grey give two
+// greys. The built-in nodes that bring values into a graph, and take them out, have colors of
+// their own, as does a node whose type is not known.
 ImVec4 GetNodeHeaderColor(const Node& node, const NodeDescription* description) {
    if (description == nullptr) {
       return Theme::NodeHeaderUnknown;
@@ -149,6 +162,16 @@ ImVec4 GetNodeHeaderColor(const Node& node, const NodeDescription* description) 
    }
    if (node.type == InterfaceOutputNodeType) {
       return Theme::NodeHeaderOutput;
+   }
+   if (description->color) {
+      const ImVec4 bright = ToImGuiColor(*description->color);
+      float hue = 0.0f;
+      float saturation = 0.0f;
+      float value = 0.0f;
+      ImGui::ColorConvertRGBtoHSV(bright.x, bright.y, bright.z, hue, saturation, value);
+      ImVec4 color(0.0f, 0.0f, 0.0f, 1.0f);
+      ImGui::ColorConvertHSVtoRGB(hue, std::min(saturation, 0.55f), value * 0.42f, color.x, color.y, color.z);
+      return color;
    }
    if (description->category.empty()) {
       return Theme::NodeHeader;
@@ -449,7 +472,7 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
       }
       const ed::LinkId linkId = canvas.GetLinkId(link.from, link.to);
       canvas.drawnLinks[linkId.Get()] = {link.from, link.to};
-      const ImVec4 color = GetPinTypeColor(ResolvePinType(root, *from, fromPins[*fromIndex]));
+      const ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex]));
       ed::Link(linkId, MakePinId(from->id, *fromIndex), MakePinId(to->id, *toIndex), color, 2.0f);
    }
 
@@ -702,7 +725,7 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       const bool linked = isLinked(pin);
       ImGui::AlignTextToFramePadding();
       ed::BeginPin(MakePinId(node.id, i), ed::PinKind::Input);
-      DrawPinIcon(GetPinTypeColor(ResolvePinType(root, node, pin)), linked);
+      DrawPinIcon(GetPinTypeColor(registry, ResolvePinType(root, node, pin)), linked);
       ed::EndPin();
       ImGui::SameLine();
       ImGui::TextUnformatted(pin.label.c_str());
@@ -729,7 +752,7 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       }
       ImGui::SameLine();
       ed::BeginPin(MakePinId(node.id, i), ed::PinKind::Output);
-      DrawPinIcon(GetPinTypeColor(ResolvePinType(root, node, pin)), isLinked(pin));
+      DrawPinIcon(GetPinTypeColor(registry, ResolvePinType(root, node, pin)), isLinked(pin));
       ed::EndPin();
    }
    ImGui::EndGroup();
@@ -1139,7 +1162,7 @@ void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& reg
 
 GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
    if (GraphInput* input = m_SelectedInput.empty() ? nullptr : root.FindInput(m_SelectedInput)) {
-      return DrawInputProperties(root, *input, registry);
+      return DrawInputProperties(root, *input, registry, assets);
    }
    const ChildGraphSlot* slot = nullptr;
    Graph& graph = FindCurrentGraph(root, registry, slot);
@@ -1271,7 +1294,7 @@ GraphEditResult GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registr
    ImGui::SetItemTooltip("Add a graph input");
    if (ImGui::BeginPopup("AddInput")) {
       for (const PinTypeDescription* type : GetInputTypes(root, registry)) {
-         const ScopedColor color(ImGuiCol_Text, GetPinTypeColor(type->name));
+         const ScopedColor color(ImGuiCol_Text, GetPinTypeColor(registry, type->name));
          if (ImGui::Selectable(type->label.c_str())) {
             std::string name = MakeUniqueInputName(root);
             root.AddInput(CreateGraphInput(registry, name, type->name));
@@ -1295,7 +1318,7 @@ GraphEditResult GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registr
          ImGui::TableSetupColumn("Remove", ImGuiTableColumnFlags_WidthFixed);
          for (const GraphInput& input : root.GetInputs()) {
             const ScopedId inputId(input.name.c_str());
-            const ImVec4 typeColor = GetPinTypeColor(input.type);
+            const ImVec4 typeColor = GetPinTypeColor(registry, input.type);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             {
@@ -1349,7 +1372,7 @@ GraphEditResult GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registr
 // its values. Renaming a graph input renames it in the graph input nodes that read it. Changing
 // its type resets its default value to the new type's, and leaves the links from the nodes that
 // read it, which validation reports where they no longer fit.
-GraphEditResult GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry) {
+GraphEditResult GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets) {
    GraphEditResult result;
    ImGui::SeparatorText(std::format("Graph Input {}", input.name).c_str());
    const ScopedId id("Input");
@@ -1395,7 +1418,7 @@ GraphEditResult GraphEditor::DrawInputProperties(Graph& root, GraphInput& input,
 
    GraphEditResult valueEdit;
    if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
-      valueEdit |= MakeValueEdit(DrawField(*field, &input.defaultValue, m_RotationEditor), {}, *field);
+      valueEdit |= MakeValueEdit(DrawField(*field, &input.defaultValue, m_RotationEditor, assets), {}, *field);
    }
    // Limits and unit, the hints tools use to edit the graph input's values, for numbers.
    if (const PinTypeDescription* type = registry.FindPinType(input.type); type != nullptr && type->fieldType == FieldType::Float) {

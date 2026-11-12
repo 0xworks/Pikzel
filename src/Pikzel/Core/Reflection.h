@@ -65,6 +65,7 @@ enum class FieldType {
    Guid,          // Pikzel::Guid, saved as 32 hexadecimal digits; null means none
    Id,            // Pikzel::Id, saved as 16 hexadecimal digits; zero means none
    FloatMap,      // std::map<std::string, float>, numbers by name, such as values for a graph's inputs
+   GuidMap,       // std::map<std::string, Guid>, ids by name, such as clips for a graph's clip inputs
 };
 
 // The FieldType's name as written in its declaration, such as "Float3". Node graphs use these
@@ -76,7 +77,7 @@ enum class FieldHint {
    None,
    Color,  // a Float3 holding a linear RGB color
    Angle,  // a Float holding an angle in radians, shown in degrees
-   Asset,  // a Guid naming an asset (see Asset/AssetId.h)
+   Asset,  // a Guid naming an asset (see Asset/AssetId.h), or a GuidMap of them
    Entity, // an Id naming an entity in the same scene
 };
 
@@ -233,6 +234,8 @@ consteval FieldType DeduceFieldType() {
       return FieldType::Id;
    } else if constexpr (std::same_as<T, std::map<std::string, float>>) {
       return FieldType::FloatMap;
+   } else if constexpr (std::same_as<T, std::map<std::string, Guid>>) {
+      return FieldType::GuidMap;
    } else {
       static_assert(sizeof(T) == 0, "This member's type has no FieldType. Add one if a component needs it.");
    }
@@ -268,6 +271,8 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, Id>;
       case FieldType::FloatMap:
          return std::same_as<T, std::map<std::string, float>>;
+      case FieldType::GuidMap:
+         return std::same_as<T, std::map<std::string, Guid>>;
    }
    return false;
 }
@@ -281,7 +286,7 @@ FieldDescription MakeFieldDescription(const std::string_view name, const FieldTy
    field.type = type;
    field.settings = settings;
    field.access = &AccessField<Members...>;
-   assert((settings.hint != FieldHint::Asset || type == FieldType::Guid) && "FieldHint::Asset is for Guid fields");
+   assert((settings.hint != FieldHint::Asset || type == FieldType::Guid || type == FieldType::GuidMap) && "FieldHint::Asset is for Guid and GuidMap fields");
    assert((settings.hint != FieldHint::Entity || type == FieldType::Id) && "FieldHint::Entity is for Id fields");
    if constexpr (std::is_enum_v<Value>) {
       assert(!settings.enumValues.empty() && "An Enum field needs its values' names in FieldSettings::enumValues");

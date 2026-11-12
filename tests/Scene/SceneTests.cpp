@@ -761,6 +761,49 @@ TEST_CASE("The animation system plays an Animator's graph, in place of its clip"
 }
 
 
+TEST_CASE("The animation system gives a graph's clip inputs the Animator's clips", "[Scene][animation]") {
+   pk::ImportedModel imported = ImportSkinnedLeg();
+   const pk::AssetId clipId = imported.clips[0].id;
+   const pk::AssetId graphId{.High = 9, .Low = 9};
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(clipId, std::move(imported.clips[0].asset));
+   // A Play Clip of the clip input "lift", which has no default, at twice its speed.
+   const pk::AnimationGraphNode play{.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 0, .state = 0};
+   assets.Add(graphId, pk::AnimationGraphAsset{.name = "Graph", .graph = pk::CompiledAnimationGraph({play}, 0, {pk::AssetId{}}, {}, {2.0f}, {"lift"})});
+
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
+   REQUIRE_FALSE(root.IsNull());
+   pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
+   animator.Graph = graphId;
+   const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+
+   // With no clip for the input, the skeleton stands at rest (the hip at y = 1).
+   animation.Update(scene, 0.5f);
+   REQUIRE(pose.ModelPose.size() == 2);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+
+   // Given the leg's clip, half a second of it at double speed is halfway: the hip is at y = 2.
+   animator.ClipInputs = {{"lift", clipId}, {"gone", clipId}};
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(2.0f, 1e-5f));
+   const pk::AnimationGraphInstance* instance = animation.FindGraphInstance(scene, modelRoot);
+   REQUIRE(instance != nullptr);
+   CHECK(instance->GetClips()[0] == clipId);
+
+   // A clip that cannot be loaded leaves it at rest again, once the load has failed (until then,
+   // the clip it had keeps playing). LoadAssets waits for the Animator's clips.
+   animator.ClipInputs["lift"] = pk::AssetId{.High = 1, .Low = 1};
+   animation.LoadAssets(scene);
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(pose.ModelPose[0].translation), WithinAbs(1.0f, 1e-5f));
+}
+
+
 TEST_CASE("The animation system reports root motion and events, and can move entities by it", "[Scene][animation]") {
    // The hip's rise becomes root motion, a metre a second, and the clip has an event halfway.
    pk::ModelImportSettings settings;

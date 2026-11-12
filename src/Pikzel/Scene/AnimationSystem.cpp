@@ -92,8 +92,18 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
          AssetHandle<AnimationGraphAsset>& graph = RequestGraph(animator.Graph);
          Wait(graph);
          if (const AnimationGraphAsset* asset = graph.Get()) {
+            // The graph's own clips, and the Animator's for its clip inputs. A clip input's
+            // default that the Animator replaces is loaded too: it costs little, and it is what
+            // plays if the Animator's clip is removed.
             for (const AssetId clip : asset->graph.GetClips()) {
-               Wait(RequestClip(clip));
+               if (!clip.IsNull()) {
+                  Wait(RequestClip(clip));
+               }
+            }
+            for (const auto& [name, clip] : animator.ClipInputs) {
+               if (!clip.IsNull() && asset->graph.FindClipInput(name)) {
+                  Wait(RequestClip(clip));
+               }
             }
          }
       }
@@ -193,31 +203,48 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
          return false;
       }
       player.instance = std::make_unique<AnimationGraphInstance>(graph->graph);
-   }
-
-   // Clips are looked up afresh each update, rather than held by the instance, so that a clip
-   // recompiled (and so reloaded) is picked up with nothing left pointing at the old one.
-   const CompiledAnimationGraph& graph = player.instance->GetGraph();
-   m_GraphClips.clear();
-   for (const AssetId clip : graph.GetClips()) {
-      m_GraphClips.push_back(FindPlayableClip(clip, skeletonId, skeleton));
+      player.shownClips.assign(graph->graph.GetClips().size(), AssetId{});
    }
 
    // The Animator's inputs are the source of truth: each update, every graph input takes the
    // Animator's value for it, or the graph's default if the Animator has none. Inputs the
    // Animator names that the graph does not have (renamed, or removed) are ignored.
+   const CompiledAnimationGraph& graph = player.instance->GetGraph();
    const std::span<const AnimationGraphInput> inputs = graph.GetInputs();
    const std::span<float> inputValues = player.instance->GetInputValues();
    for (std::size_t i = 0; i < inputs.size(); ++i) {
       const auto value = animator.Inputs.find(inputs[i].name);
       inputValues[i] = value != animator.Inputs.end() ? value->second : inputs[i].defaultValue;
    }
+   const std::span<const std::string> clipInputs = graph.GetClipInputs();
+   const std::span<AssetId> clipInputValues = player.instance->GetClipInputValues();
+   for (std::size_t i = 0; i < clipInputs.size(); ++i) {
+      const auto clip = animator.ClipInputs.find(clipInputs[i]);
+      clipInputValues[i] = clip != animator.ClipInputs.end() ? clip->second : graph.GetClips()[i];
+   }
+
+   // Clips are looked up afresh each update, rather than held by the instance, so that a clip
+   // recompiled (and so reloaded) is picked up with nothing left pointing at the old one.
+   //
+   // A slot whose clip has changed (a clip input given another) moves to the new clip once it has
+   // loaded, or failed to, and plays the one it showed before until then. A clip that loads in
+   // the background takes a few frames, and a character dropping to its rest pose for those
+   // frames, then snapping back, looks far worse than one carrying on a moment longer.
+   const std::span<const AssetId> clips = player.instance->GetClips();
+   m_GraphClips.clear();
+   for (std::size_t i = 0; i < clips.size(); ++i) {
+      AssetId& shown = player.shownClips[i];
+      if (clips[i] != shown && (clips[i].IsNull() || RequestClip(clips[i]).GetStatus() != AssetStatus::Loading || shown.IsNull())) {
+         shown = clips[i];
+      }
+      m_GraphClips.push_back(shown.IsNull() ? nullptr : FindPlayableClip(shown, skeletonId, skeleton));
+   }
 
    // The Animator's speed scales the graph's time, as it scales its clip's.
    player.instance->Update(m_GraphClips, deltaTime * animator.Speed * animator.PlaybackRate);
    animator.RootMotion = player.instance->GetRootMotion();
    for (const AnimationGraphEvent& event : player.instance->GetEvents()) {
-      animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = graph.GetClips()[event.clip]});
+      animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
    }
    player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose);
    return true;

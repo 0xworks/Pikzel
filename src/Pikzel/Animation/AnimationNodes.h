@@ -22,6 +22,13 @@
 // It is a tree, not merely a graph with no cycles: each pose is used once. A Play Clip whose pose
 // fed two blends would be asked to move its time on twice in one update.
 //
+// Which clip a Play Clip or Sample Clip plays is an input too, of the pin type "anim.Clip". Left
+// unlinked, it is a clip chosen on the node, fixed when the graph is compiled. Linked to a clip
+// graph input, it is whichever clip gameplay (or the Animator) gives that input, so that one
+// graph can serve characters that move alike but have clips of their own: a locomotion graph
+// whose walk is a "Walk" input, given a soldier's walk on one character and a zombie's on
+// another.
+//
 // These are the authored properties only. How the nodes run is the animation graph compiler's
 // business (AnimationGraph.h).
 namespace Pikzel {
@@ -33,6 +40,10 @@ inline constexpr std::string_view AnimationGraphKind = "anim";
 // The pin type of a pose: one transform per joint of the character's skeleton. It has no
 // FieldType, so a pose input cannot hold a value written on the node, only be linked.
 inline constexpr std::string_view PosePinType = "anim.Pose";
+
+// The pin type of a clip: a Guid naming a clip asset. A pin type of its own, rather than "Guid",
+// so that a clip input can be linked only to a clip, not to a Guid naming some other asset.
+inline constexpr std::string_view ClipPinType = "anim.Clip";
 
 inline constexpr std::string_view PlayClipNodeType = "anim.playClip";
 inline constexpr std::string_view SampleClipNodeType = "anim.sampleClip";

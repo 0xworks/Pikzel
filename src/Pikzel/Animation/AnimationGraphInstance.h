@@ -13,9 +13,9 @@
 
 // Playing a compiled animation graph (AnimationGraph.h) for one character.
 //
-// An instance holds everything about the graph that changes as it plays: its graph input values,
-// the playback time of each Play Clip node, and the poses it blends in. The compiled graph holds
-// everything else, and is shared by every instance of it.
+// An instance holds everything about the graph that changes as it plays: its graph input values
+// (clip inputs among them), the playback time of each Play Clip node, and the poses it blends in.
+// The compiled graph holds everything else, and is shared by every instance of it.
 //
 // An update runs in two passes, each following the tree of poses down from the graph's root:
 //
@@ -40,16 +40,20 @@
 // Whether a Blend is synchronised is a value like its weight, so it too must not change between
 // the passes.
 //
-// The instance never loads anything. The clips are handed to each pass by whoever owns them (the
-// AnimationSystem), one for each of the graph's clips, so that the instance holds no pointer
-// that could be left dangling when a clip is reloaded.
+// The instance never loads anything. It says which clip each clip slot plays (GetClips), and the
+// clips are handed to each pass by whoever owns them (the AnimationSystem), one for each slot,
+// so that the instance holds no pointer that could be left dangling when a clip is reloaded.
+//
+// A clip input given another clip as the graph plays changes what its nodes play, not where
+// they are: a Play Clip keeps its normalized time, so a walk swapped for another walk carries on
+// from the same point in its cycle.
 namespace Pikzel {
 
 class Clip;
 class Skeleton;
 
-// A clip event a Play Clip passed in an update: the clip, as an index into the graph's clips,
-// and the event, as an index into that clip's events.
+// A clip event a Play Clip passed in an update: the clip, as a clip slot (whose clip is the
+// instance's GetClips()[clip]), and the event, as an index into that clip's events.
 struct AnimationGraphEvent {
    uint32_t clip = 0;
    uint32_t event = 0;
@@ -73,10 +77,20 @@ public:
    std::span<float> GetInputValues();
    std::span<const float> GetInputValues() const;
 
+   // Returns false if the graph has no clip input of that name. A null clip leaves the nodes
+   // playing the input in the rest pose.
+   bool SetClipInput(std::string_view name, AssetId clip);
+   // One per clip input (CompiledAnimationGraph::GetClipInputs), in the same order.
+   std::span<AssetId> GetClipInputValues();
+   std::span<const AssetId> GetClipInputValues() const;
+   // The clip of every clip slot: the clip inputs' current clips, then the clips chosen on
+   // nodes. What Update and EvaluatePose must be given clips for.
+   std::span<const AssetId> GetClips() const;
+
    // The first pass: moves the graph's time on by deltaTime seconds. clips holds one clip per
-   // graph clip (CompiledAnimationGraph::GetClips), in the same order, or null for one that
-   // cannot be played (not loaded, or made for another skeleton): nodes playing it keep their
-   // time where it is and move nothing.
+   // clip slot (GetClips), in the same order, or null for one that cannot be played (none, not
+   // loaded, or made for another skeleton): nodes playing it keep their time where it is and
+   // move nothing.
    //
    // GetRootMotion and GetEvents then say what happened in this update.
    void Update(std::span<const Clip* const> clips, float deltaTime);
@@ -114,6 +128,8 @@ private:
    const CompiledAnimationGraph* m_Graph;
    // [graph inputs | constants], as the compiled graph lays them out.
    std::vector<float> m_Values;
+   // [clip inputs | clips chosen on nodes], likewise.
+   std::vector<AssetId> m_Clips;
    // Each Play Clip's normalized time, and each Blend's shared time, at its node's state index.
    std::vector<float> m_Times;
    // The poses blends hold their b inputs in: GetPoseBufferCount() of them, one after another,

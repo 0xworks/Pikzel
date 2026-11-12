@@ -14,14 +14,18 @@
 
 namespace Pikzel {
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants)
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
 , m_Inputs(std::move(inputs))
-, m_Constants(std::move(constants)) {
+, m_Constants(std::move(constants))
+, m_ClipInputs(std::move(clipInputs)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
+   }
+   if (m_ClipInputs.size() > m_Clips.size()) {
+      throw std::invalid_argument(std::format("An animation graph of {} clips cannot have {} clip inputs", m_Clips.size(), m_ClipInputs.size()));
    }
    const uint32_t valueCount = GetValueCount();
    // A node reads a value from a slot that must exist and, if it is a graph input's, be of the
@@ -106,12 +110,26 @@ std::span<const float> CompiledAnimationGraph::GetConstants() const {
 }
 
 
+std::span<const std::string> CompiledAnimationGraph::GetClipInputs() const {
+   return m_ClipInputs;
+}
+
+
 std::optional<uint32_t> CompiledAnimationGraph::FindInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_Inputs, name, &AnimationGraphInput::name);
    if (input == m_Inputs.end()) {
       return std::nullopt;
    }
    return static_cast<uint32_t>(input - m_Inputs.begin());
+}
+
+
+std::optional<uint32_t> CompiledAnimationGraph::FindClipInput(const std::string_view name) const {
+   const auto input = std::ranges::find(m_ClipInputs, name);
+   if (input == m_ClipInputs.end()) {
+      return std::nullopt;
+   }
+   return static_cast<uint32_t>(input - m_ClipInputs.begin());
 }
 
 
@@ -137,7 +155,8 @@ namespace {
 //
 // The constants' slots come after the graph inputs', and the number of graph inputs is known before
 // any node is compiled, so a constant's slot is final as soon as it is made: there is no second
-// pass to renumber slots, as the math compiler needs.
+// pass to renumber slots, as the math compiler needs. Clip slots work the same way: the clip
+// inputs' first, then the clips chosen on nodes.
 class Compiler {
 public:
    Compiler(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics)
@@ -146,8 +165,9 @@ public:
    , m_Diagnostics(diagnostics) {}
 
    std::optional<CompiledAnimationGraph> Compile() {
-      // Every graph input gets a slot. Animation graphs allow only Float and Bool graph inputs
-      // (see RegisterAnimationNodes), and validation reports any other, so the check is a guard.
+      // Every graph input gets a slot: a value slot for a Float or Bool, a clip slot for a clip.
+      // Animation graphs allow no other types (see RegisterAnimationNodes), and validation
+      // reports any other, so the checks are guards.
       for (const GraphInput& input : m_Graph.GetInputs()) {
          if (input.type == GetFieldTypeName(FieldType::Float)) {
             const float* defaultValue = std::any_cast<float>(&input.defaultValue);
@@ -155,6 +175,12 @@ public:
          } else if (input.type == GetFieldTypeName(FieldType::Bool)) {
             const bool* defaultValue = std::any_cast<bool>(&input.defaultValue);
             m_Inputs.push_back({.name = input.name, .type = AnimationValueType::Bool, .defaultValue = defaultValue != nullptr && *defaultValue ? 1.0f : 0.0f});
+         } else if (input.type == ClipPinType) {
+            // A clip input may have no default: gameplay is then expected to give it one, and
+            // until it does, the nodes playing it show the rest pose.
+            const AssetId* defaultClip = std::any_cast<AssetId>(&input.defaultValue);
+            m_ClipInputs.push_back(input.name);
+            m_Clips.push_back(defaultClip != nullptr ? *defaultClip : AssetId{});
          }
       }
 
@@ -180,7 +206,7 @@ public:
          return std::nullopt;
       }
       WarnAboutUnusedNodes(*output);
-      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants));
+      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs));
    }
 
 private:
@@ -240,28 +266,21 @@ private:
       }
 
       std::string_view valuePin;
-      AssetId clip;
       if (node.type == PlayClipNodeType) {
          const auto& properties = std::any_cast<const PlayClipNode&>(node.properties);
          compiled.kind = AnimationNodeKind::PlayClip;
          compiled.isLooping = properties.IsLooping;
          compiled.state = m_StateCount++;
          valuePin = "speed";
-         clip = properties.Clip;
       } else if (node.type == SampleClipNodeType) {
-         const auto& properties = std::any_cast<const SampleClipNode&>(node.properties);
          compiled.kind = AnimationNodeKind::SampleClip;
          valuePin = "time";
-         clip = properties.Clip;
       } else {
          Error(node.id, {}, std::format("The animation graph compiler does not know '{}' nodes", node.type));
          return 0;
       }
 
-      if (clip.IsNull()) {
-         Error(node.id, {}, "Choose a clip for the node to play: drag one onto it from the asset browser");
-      }
-      compiled.clip = AddClip(clip);
+      compiled.clip = CompileClip(node, description);
       compiled.value = CompileValue(node, description, valuePin);
 
       m_Nodes.push_back(compiled);
@@ -281,8 +300,49 @@ private:
       }
    }
 
-   uint32_t AddClip(const AssetId clip) {
-      const auto existing = std::ranges::find(m_Clips, clip);
+   // The graph input whose node is linked into an input pin, given how the pin's value was
+   // resolved. Null if the pin is not linked, or, reporting an error, if it is linked to
+   // something else.
+   const GraphInputNode* FindLinkedGraphInput(const Node& node, const InputSource& source, const std::string_view pinName) {
+      if (!source.IsLinked()) {
+         return nullptr;
+      }
+      const Node& from = *m_Graph.FindNode(source.link->from.node);
+      m_Reached.insert(from.id);
+      if (from.type != GraphInputNodeType) {
+         // No node computes values yet; graph inputs are the only thing that can be linked.
+         Error(node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
+         return nullptr;
+      }
+      return &std::any_cast<const GraphInputNode&>(from.properties);
+   }
+
+   // The clip slot a Play Clip or Sample Clip plays: a clip input's, if one is linked into its
+   // clip, or else that of the clip chosen on the node. Nodes that choose the same clip share a
+   // slot.
+   uint32_t CompileClip(const Node& node, const NodeDescription& description) {
+      const InputSource source = ResolveInput(m_Graph, node.id, description, *description.FindPin("clip"));
+      if (source.IsLinked()) {
+         const GraphInputNode* input = FindLinkedGraphInput(node, source, "clip");
+         if (input == nullptr) {
+            return 0;
+         }
+         const auto index = std::ranges::find(m_ClipInputs, input->Input);
+         // Validation has checked that the graph input exists and is of the pin's type.
+         assert(index != m_ClipInputs.end());
+         return static_cast<uint32_t>(index - m_ClipInputs.begin());
+      }
+
+      assert(source.IsInline());
+      const AssetId clip = source.field->Get<AssetId>(description.GetProperties(node.properties));
+      if (clip.IsNull()) {
+         Error(node.id, "clip", "Choose a clip for the node to play: drag one onto it from the asset browser, or link a clip graph input to it");
+         return 0;
+      }
+      // Only clips chosen on nodes share slots. A clip input's slot is its own, even if its
+      // default is the same clip, since the input may be given another.
+      const auto chosen = m_Clips.begin() + static_cast<std::ptrdiff_t>(m_ClipInputs.size());
+      const auto existing = std::find(chosen, m_Clips.end(), clip);
       if (existing != m_Clips.end()) {
          return static_cast<uint32_t>(existing - m_Clips.begin());
       }
@@ -297,15 +357,11 @@ private:
       const PinDescription& pin = *description.FindPin(pinName);
       const InputSource source = ResolveInput(m_Graph, node.id, description, pin);
       if (source.IsLinked()) {
-         const Node& from = *m_Graph.FindNode(source.link->from.node);
-         m_Reached.insert(from.id);
-         if (from.type != GraphInputNodeType) {
-            // No node computes numbers yet; graph inputs are the only thing that can be linked.
-            Error(node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
+         const GraphInputNode* input = FindLinkedGraphInput(node, source, pinName);
+         if (input == nullptr) {
             return 0;
          }
-         const auto& input = std::any_cast<const GraphInputNode&>(from.properties);
-         const auto index = std::ranges::find(m_Inputs, input.Input, &AnimationGraphInput::name);
+         const auto index = std::ranges::find(m_Inputs, input->Input, &AnimationGraphInput::name);
          // Validation has checked that the graph input exists and is of the pin's type.
          assert(index != m_Inputs.end());
          return static_cast<uint32_t>(index - m_Inputs.begin());
@@ -338,6 +394,7 @@ private:
    std::vector<AssetId> m_Clips;
    std::vector<AnimationGraphInput> m_Inputs;
    std::vector<float> m_Constants;
+   std::vector<std::string> m_ClipInputs;
    uint32_t m_StateCount = 0;
    // The nodes that lead to the output, to warn about the rest.
    std::unordered_set<NodeId> m_Reached;

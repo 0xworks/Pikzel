@@ -137,7 +137,7 @@ private:
 
    GraphEditResult DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets);
    GraphEditResult DrawLinkProperties(Graph& graph, Link& link, const NodeRegistry& registry);
-   GraphEditResult DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry);
+   GraphEditResult DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets);
    void SelectInput(std::string name);
 
    // The diagnostics about the node with the given id in the current graph.

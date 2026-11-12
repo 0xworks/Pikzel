@@ -139,6 +139,20 @@ const std::string& ReadString(const Json& value, const std::string_view what) {
 }
 
 
+// A Guid written as 32 hexadecimal digits, or as an empty string for none.
+Guid ReadGuid(const Json& value, const std::string_view what) {
+   const std::string& text = ReadString(value, what);
+   if (text.empty()) {
+      return {};
+   }
+   const std::optional<Guid> guid = ParseGuid(text);
+   if (!guid) {
+      throw std::runtime_error(std::format("'{}' must be an id of 32 hexadecimal digits, not \"{}\"", what, text));
+   }
+   return *guid;
+}
+
+
 void RequireObject(const Json& value, const std::string_view what) {
    if (!value.is_object()) {
       throw std::runtime_error(std::format("'{}' must be an object", what));
@@ -203,6 +217,14 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
          }
          return json;
       }
+      case FieldType::GuidMap: {
+         // As a JSON object, name to id, each id written as a Guid field's is.
+         Json json = Json::object();
+         for (const auto& [name, guid] : field.Get<std::map<std::string, Guid>>(object)) {
+            json[name] = guid.IsNull() ? std::string() : std::format("{}", guid);
+         }
+         return json;
+      }
    }
    return nullptr;
 }
@@ -253,19 +275,9 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
          field.SetEnum(object, *enumValue);
          return;
       }
-      case FieldType::Guid: {
-         const std::string& text = ReadString(value, what);
-         if (text.empty()) {
-            field.Get<Guid>(object) = {};
-            return;
-         }
-         const std::optional<Guid> guid = ParseGuid(text);
-         if (!guid) {
-            throw std::runtime_error(std::format("'{}' must be an id of 32 hexadecimal digits, not \"{}\"", what, text));
-         }
-         field.Get<Guid>(object) = *guid;
+      case FieldType::Guid:
+         field.Get<Guid>(object) = ReadGuid(value, what);
          return;
-      }
       case FieldType::Id: {
          const std::string& text = ReadString(value, what);
          Id id;
@@ -285,6 +297,17 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
             numbers[name] = ReadFloat(number, std::format("{}.{}", what, name));
          }
          field.Get<std::map<std::string, float>>(object) = std::move(numbers);
+         return;
+      }
+      case FieldType::GuidMap: {
+         if (!value.is_object()) {
+            throw std::runtime_error(std::format("'{}' must be an object of names and ids", what));
+         }
+         std::map<std::string, Guid> ids;
+         for (const auto& [name, id] : value.items()) {
+            ids[name] = ReadGuid(id, std::format("{}.{}", what, name));
+         }
+         field.Get<std::map<std::string, Guid>>(object) = std::move(ids);
          return;
       }
    }
