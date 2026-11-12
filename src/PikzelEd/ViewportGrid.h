@@ -4,6 +4,9 @@
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Pipeline.h"
 
+#include <rtm/matrix3x4f.h>
+#include <rtm/types.h>
+
 #include <cstdint>
 
 namespace Pikzel {
@@ -37,7 +40,12 @@ public:
    // Records drawing the grid over colorTarget, which must be in the ColorAttachment state,
    // tested against depthTarget, which must be in the DepthAttachment state and hold the
    // scene's depth. Both are left in their states.
-   void Render(const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Colors& colors);
+   //
+   // placement is where the grid lies: the transform from the grid's own space, in which its
+   // lines are drawn on the plane y = 0, to the world's. Identity lays it on the world's ground,
+   // as the viewport does. The clip viewer moves it to show root motion with the character kept
+   // still (see ClipViewerPanel).
+   void Render(const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Colors& colors, const rtm::matrix3x4f& placement = rtm::matrix_identity());
 
 private:
    Pipeline m_Pipeline;

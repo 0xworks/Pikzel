@@ -32,7 +32,8 @@
 //   space0  push constants  (b0)   the inverse view-projection and the colors
 
 struct GridConstants {
-   // From clip space to world space.
+   // From clip space to the grid's space: world space, unless the grid has been moved (see
+   // ViewportGrid::Render). Everything below calls the grid's space "world".
    float4x4 inverseViewProjection;
    // Linear, with alpha; the target is sRGB, so the GPU encodes it on output.
    float4 minorColor;
