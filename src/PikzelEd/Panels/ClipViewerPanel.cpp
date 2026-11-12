@@ -2,6 +2,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
@@ -19,8 +20,11 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include <rtm/matrix3x4f.h>
+#include <rtm/matrix4x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -40,6 +44,11 @@ constexpr uint32_t s_InitialSize = 64;
 
 // The preview's sun, as bright as the editor's default scene's, and exposed for it.
 constexpr float s_SunIlluminance = 100'000.0f;
+
+// Breadcrumbs are dropped this often, in seconds of the editor's time, while the character
+// moves, and fade away over s_BreadcrumbLifetime.
+constexpr float s_BreadcrumbInterval = 1.0f / 15.0f;
+constexpr float s_BreadcrumbLifetime = 3.0f;
 
 
 Color ToColor(const ImVec4& color, const float alpha) {
@@ -92,6 +101,38 @@ bool StateButton(const char* label, const bool isActive) {
 // The clip's last frame index: frames are numbered from 0, at its start, to this, at its end.
 int64_t GetLastFrame(const Clip& clip) {
    return std::max<int64_t>(static_cast<int64_t>(clip.GetFrameCount()) - 1, 0);
+}
+
+
+// The root motion of a clip whose normalized time is set directly from `from` to `to`, as
+// scrubbing and stepping do: the root track at `to`, relative to where it was at `from` (see
+// GetRootMotion in Animation/RootMotion.h for the same calculation over playback).
+//
+// A clip that does not loop goes straight there. A looping clip goes the shorter way round the
+// loop, so that stepping forwards from its last frame to its first moves the character a frame
+// on, as playing would, rather than all the way back to where the clip started. The two ways
+// end in the same pose, and differ only in how many strides the character has taken.
+rtm::vqvf GetScrubMotion(const Clip& clip, const float from, const float to, const bool isLooping) {
+   const float duration = clip.GetDuration();
+   const auto between = [&](const float a, const float b) {
+      return rtm::vqv_mul(SampleRootMotion(clip, b * duration), rtm::vqv_inverse(SampleRootMotion(clip, a * duration)));
+   };
+   if (!isLooping || std::abs(to - from) <= 0.5f) {
+      return between(from, to);
+   }
+   // Round the loop: on to the end and from the start, or back to the start and from the end.
+   // vqv_mul applies its left transform first, so the later stretch goes on the left.
+   return to < from ? rtm::vqv_mul(between(0.0f, to), between(from, 1.0f)) : rtm::vqv_mul(between(1.0f, to), between(from, 0.0f));
+}
+
+
+bool IsIdentity(const rtm::vqvf& motion) {
+   return rtm::vector_all_equal3(motion.translation, rtm::vector_zero()) && rtm::quat_get_w(motion.rotation) == 1.0f;
+}
+
+
+Transform Inverse(const Transform& transform) {
+   return RelativeTransform(Transform{}, transform, Transform{});
 }
 
 
@@ -161,6 +202,7 @@ void ClipViewerPanel::BuildPreview() {
    m_Scene = Scene();
    m_Character = {};
    m_Problem.clear();
+   ResetRootMotion();
 
    const AssetInfo* clipInfo = m_Database.FindAsset(m_Clip);
    if (clipInfo == nullptr) {
@@ -243,6 +285,7 @@ void ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
       animator->PlaybackRate = previous->PlaybackRate;
       animator->Speed = previous->Speed;
       animator->IsLooping = previous->IsLooping;
+      m_LastTime = animator->Time;
    }
 }
 
@@ -251,13 +294,30 @@ void ClipViewerPanel::Update(const float deltaTime) {
    if (!IsOpen() || m_Character.IsNull()) {
       return;
    }
-   // The character stays where it stands: root motion is shown, not applied, as in the editor's
-   // scene while it is being edited.
+   // The character stays where it stands: root motion is shown by moving the ground under it,
+   // not applied (see the class comment). A time set since the last update, by scrubbing or
+   // stepping, moves the ground too; the Animator's update does not count it.
+   const ClipAsset* clipAsset = FindClipAsset();
+   const bool hasRootMotion = clipAsset && clipAsset->clip.HasRootMotion();
+   if (const Animator* animator = FindAnimator(); animator && hasRootMotion && animator->Time != m_LastTime) {
+      MoveRoot(GetScrubMotion(clipAsset->clip, m_LastTime, animator->Time, animator->IsLooping));
+   }
    m_Animation.Update(m_Scene, deltaTime);
-   if (const Animator* animator = FindAnimator(); animator && !animator->Events.empty()) {
-      m_LastEvent = animator->Events.back().name;
+   if (const Animator* animator = FindAnimator()) {
+      if (!animator->Events.empty()) {
+         m_LastEvent = animator->Events.back().name;
+      }
+      if (hasRootMotion) {
+         MoveRoot(animator->RootMotion);
+      }
+      m_LastTime = animator->Time;
    }
    m_Scene.UpdateWorldTransforms();
+   if (hasRootMotion && m_IsRootMotionVisible) {
+      UpdateTrail(deltaTime);
+   } else {
+      m_Trail.clear();
+   }
 
    if (m_IsFramingRequested && m_Renderer) {
       if (const std::optional<BoundingBox> bounds = m_Renderer->ComputeBounds(m_Scene)) {
@@ -286,7 +346,10 @@ void ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIn
    m_Renderer->Render(m_Scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
    if (m_IsGridVisible) {
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
-      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), GetGridColors());
+      // The ground, and the grid on it, is placed by the inverse of how far the character has
+      // walked: the grid moves back as the character would move forwards.
+      const rtm::matrix3x4f placement = m_IsRootMotionVisible ? MatrixFromTransform(Inverse(m_RootPlacement)) : rtm::matrix3x4f(rtm::matrix_identity());
+      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), GetGridColors(), placement);
    }
    commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
 }
@@ -302,6 +365,120 @@ SceneView ClipViewerPanel::GetSceneView() const {
       .ev100 = m_Ev100,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
    };
+}
+
+
+// Root motion is in the space of the skeleton's model, the entity its SkeletonPose is on, which
+// may be turned or scaled within the character (a centimetre "Armature" lying on its back, say).
+// With S the skeleton's world transform and M the motion, the motion in world space is
+//
+//    W = S^-1 M S
+//
+// (row vectors: into the skeleton's space, move, and back out), as AnimationSystem::
+// ApplyRootMotion works it out for the Animator's entity. Root motion is relative to where the
+// character faces, so each step is applied before the placement so far, as an entity's motion
+// is applied before its Transform.
+void ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
+   if (IsIdentity(motion) || !m_Scene.IsValid(m_Character)) {
+      return;
+   }
+   const Entity skeleton = FindAnimatedSkeleton(m_Scene, m_Character);
+   if (skeleton.IsNull()) {
+      return;
+   }
+   const Transform skeletonWorld = m_Scene.ComputeWorldTransform(skeleton);
+   const Transform worldMotion = CombineTransforms(CombineTransforms(Inverse(skeletonWorld), Transform{.Translation = motion.translation, .Rotation = motion.rotation}), skeletonWorld);
+   m_RootPlacement = CombineTransforms(worldMotion, m_RootPlacement);
+   // Many small rotations multiplied together drift from unit length, and the scales, which
+   // root motion never has, from 1.
+   m_RootPlacement.Rotation = rtm::quat_normalize(m_RootPlacement.Rotation);
+   m_RootPlacement.Scale = rtm::vector_set(1.0f);
+}
+
+
+void ClipViewerPanel::ResetRootMotion() {
+   m_RootPlacement = {};
+   m_LastTime = 0.0f;
+   m_Trail.clear();
+   m_SinceLastBreadcrumb = 0.0f;
+}
+
+
+rtm::vector4f ClipViewerPanel::GetRootPosition() const {
+   const Entity skeleton = m_Scene.IsValid(m_Character) ? FindAnimatedSkeleton(m_Scene, m_Character) : Entity{};
+   return skeleton.IsNull() ? rtm::vector_zero() : m_Scene.ComputeWorldTransform(skeleton).Translation;
+}
+
+
+void ClipViewerPanel::UpdateTrail(const float deltaTime) {
+   for (Breadcrumb& breadcrumb : m_Trail) {
+      breadcrumb.Age += deltaTime;
+   }
+   while (!m_Trail.empty() && m_Trail.front().Age >= s_BreadcrumbLifetime) {
+      m_Trail.pop_front();
+   }
+
+   m_SinceLastBreadcrumb += deltaTime;
+   if (m_SinceLastBreadcrumb < s_BreadcrumbInterval) {
+      return;
+   }
+   m_SinceLastBreadcrumb = 0.0f;
+   // The point under the character, which stays still in the world, taken onto the ground that
+   // has slid beneath it.
+   const rtm::vector4f position = rtm::matrix_mul_point3(GetRootPosition(), MatrixFromTransform(m_RootPlacement));
+   // None while the character stands still, so a paused clip's trail fades away rather than
+   // piling up where it stopped.
+   constexpr float minimumSpacing = 1e-3f;
+   if (!m_Trail.empty() && rtm::vector_length3(rtm::vector_sub(position, m_Trail.back().Position)) < minimumSpacing) {
+      return;
+   }
+   m_Trail.push_back({.Position = position});
+}
+
+
+// The breadcrumbs are drawn over the image with ImGui rather than rendered into the scene: they
+// are an editor overlay, not part of what is previewed, and a few dots need no pipeline of their
+// own. The cost is that the character never hides them, which for marks on the ground behind it
+// hardly matters. Each is projected as the renderer projects the scene (see Camera.h).
+void ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) const {
+   if (m_Trail.empty()) {
+      return;
+   }
+   const SceneView view = GetSceneView();
+   const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, CreatePerspectiveMatrix(view.verticalFov, size.x / size.y, view.nearDistance));
+   // From the ground, which has slid under the character, to the world the preview shows.
+   const rtm::matrix3x4f groundToWorld = MatrixFromTransform(Inverse(m_RootPlacement));
+   const auto toScreen = [&](const rtm::vector4f ground) -> std::optional<ImVec2> {
+      const rtm::vector4f world = rtm::matrix_mul_point3(ground, groundToWorld);
+      const rtm::vector4f clip = rtm::matrix_mul_vector(rtm::vector_set(rtm::vector_get_x(world), rtm::vector_get_y(world), rtm::vector_get_z(world), 1.0f), viewProjection);
+      // w is the distance in front of the camera. Points behind it, or nearer than the near
+      // plane, are not drawn.
+      const float w = rtm::vector_get_w(clip);
+      if (!(w > view.nearDistance)) {
+         return std::nullopt;
+      }
+      return ImVec2(position.x + (0.5f + 0.5f * rtm::vector_get_x(clip) / w) * size.x, position.y + (0.5f - 0.5f * rtm::vector_get_y(clip) / w) * size.y);
+   };
+
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   drawList.PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
+   const float radius = 3_lp;
+   std::optional<ImVec2> previous;
+   for (const Breadcrumb& breadcrumb : m_Trail) {
+      const std::optional<ImVec2> point = toScreen(breadcrumb.Position);
+      // In the selection outline's orange, which stands out against the grid and the sky, fading
+      // out over the breadcrumb's lifetime, faster towards the end.
+      const float life = 1.0f - breadcrumb.Age / s_BreadcrumbLifetime;
+      const ImU32 color = ImGui::GetColorU32(Theme::WithAlpha(Theme::SelectionOutline, life * life));
+      if (point && previous) {
+         drawList.AddLine(*previous, *point, color, 1.5f);
+      }
+      if (point) {
+         drawList.AddCircleFilled(*point, radius, color);
+      }
+      previous = point;
+   }
+   drawList.PopClipRect();
 }
 
 
@@ -343,7 +520,7 @@ void ClipViewerPanel::OnImGui(EditorContext&) {
    const ImGuiStyle& style = ImGui::GetStyle();
    const float timelineHeight = ImGui::GetFrameHeight() * 2.0f + style.ItemSpacing.y;
    const float eventsHeight = ImGui::GetFrameHeightWithSpacing() * 7.0f;
-   DrawPreview(std::max(ImGui::GetContentRegionAvail().y - timelineHeight - eventsHeight, 64_lp));
+   DrawPreview(clip, std::max(ImGui::GetContentRegionAvail().y - timelineHeight - eventsHeight, 64_lp));
    DrawTimeline(clip);
    DrawEvents(clip);
 
@@ -470,7 +647,7 @@ void ClipViewerPanel::DrawToolbar(const Clip& clip) {
 }
 
 
-void ClipViewerPanel::DrawPreview(const float height) {
+void ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
    if (!ImGui::BeginChild("Preview", {0.0f, height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
       ImGui::EndChild();
@@ -488,6 +665,9 @@ void ClipViewerPanel::DrawPreview(const float height) {
       const ImVec2 position = ImGui::GetCursorScreenPos();
       ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
       m_IsImagePlaced = true;
+      if (m_IsRootMotionVisible) {
+         DrawTrail(position, size);
+      }
 
       // Left drag orbits, middle drag pans, and the wheel zooms, as in the viewport. There is
       // nothing to fly around in a preview of one character.
@@ -526,6 +706,17 @@ void ClipViewerPanel::DrawPreview(const float height) {
          ImGui::SameLine();
          ImGui::Checkbox("Skeleton", &m_IsSkeletonViewEnabled);
          ImGui::SetItemTooltip("Draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
+         if (clip.HasRootMotion()) {
+            ImGui::SameLine();
+            ImGui::Checkbox("Root Motion", &m_IsRootMotionVisible);
+            ImGui::SetItemTooltip("Keep the character in place and move the grid under it by the clip's root motion, leaving a trail where the root has been.");
+            ImGui::SameLine();
+            if (ImGui::Button("Reset")) {
+               m_RootPlacement = {};
+               m_Trail.clear();
+            }
+            ImGui::SetItemTooltip("Put the grid back where it started.");
+         }
       }
       ImGui::EndChild();
    }

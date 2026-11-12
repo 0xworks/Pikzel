@@ -61,14 +61,19 @@ ViewportGrid::ViewportGrid(GraphicsDevice& device, const Format colorFormat, con
 }
 
 
-void ViewportGrid::Render(const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Colors& colors) {
+void ViewportGrid::Render(const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Colors& colors, const rtm::matrix3x4f& placement) {
    // The same projection the scene renderer uses, so the grid's depths agree with the scene's.
    const float aspectRatio = static_cast<float>(colorTarget.GetWidth()) / static_cast<float>(colorTarget.GetHeight());
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
    const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
+   // The shader takes clip space back to the grid's own space, where the plane is y = 0: to the
+   // world, then from the world into the grid. Moving the grid this way changes nothing else in
+   // the shader. A pixel's depth is still where its ray meets the plane, whichever space the
+   // plane is found in, as the depth is the clip-space coordinate both spaces start from.
+   const rtm::matrix4x4f worldToGrid = rtm::matrix_cast(rtm::matrix_inverse(placement));
 
    const GridConstants constants = {
-      .inverseViewProjection = ToFloat4x4(rtm::matrix_inverse(viewProjection)),
+      .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(viewProjection), worldToGrid)),
       .minorColor = ToFloat4(colors.minor),
       .majorColor = ToFloat4(colors.major),
       .axisXColor = ToFloat4(colors.axisX),
