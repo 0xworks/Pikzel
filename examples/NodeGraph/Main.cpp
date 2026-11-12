@@ -312,9 +312,12 @@ private:
       }
       ImGui::End();
 
+      // The graph's inputs, and below them the properties of what is selected.
       ImGui::SetNextWindowPos(ImVec2(1060_lp, menuHeight), ImGuiCond_FirstUseEver);
-      ImGui::SetNextWindowSize(ImVec2(420_lp, 480_lp), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowSize(ImVec2(420_lp, 610_lp), ImGuiCond_FirstUseEver);
       if (ImGui::Begin("Properties")) {
+         result |= m_Document->editor.DrawInputs(m_Document->graph, m_Registry);
+         ImGui::Spacing();
          result |= m_Document->editor.DrawProperties(m_Document->graph, m_Registry);
       }
       ImGui::End();
@@ -355,7 +358,7 @@ private:
 
    // The file, the value the graph evaluates to, and its problems.
    void DrawResult(const float menuHeight) {
-      ImGui::SetNextWindowPos(ImVec2(1060_lp, menuHeight + 490_lp), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowPos(ImVec2(1060_lp, menuHeight + 620_lp), ImGuiCond_FirstUseEver);
       ImGui::SetNextWindowSize(ImVec2(420_lp, 290_lp), ImGuiCond_FirstUseEver);
       if (ImGui::Begin("Result")) {
          // The example has no file dialogs: files are named here, relative to the working
