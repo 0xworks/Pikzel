@@ -48,11 +48,15 @@ struct Animator {
    // graph, it scales the graph's time: every clip in it plays at its own speed times this.
    float Speed = 1.0f;
    bool IsLooping = true;
-   // Values for the graph's inputs, by name, set by the editor (and saved) or by gameplay. An
-   // input not named here has the graph's default. Names the graph does not have, because an
-   // input was renamed or removed, are kept, so that nothing is lost if the change is undone,
-   // and ignored. Every graph input is a Float for now (see RegisterAnimationNodes).
+   // Values for the graph's Float and Bool inputs, by name, set by the editor (and saved) or by
+   // gameplay; a Bool as 1 or 0. An input not named here has the graph's default. Names the graph
+   // does not have, because an input was renamed or removed, are kept, so that nothing is lost if
+   // the change is undone, and ignored.
    std::map<std::string, float> Inputs;
+   // Clips for the graph's clip inputs, by name, in the same way: this character's walk, say,
+   // for a locomotion graph that many characters share. A clip input not named here plays the
+   // graph's default clip.
+   std::map<std::string, AssetId> ClipInputs;
 
    // Runtime state, written by AnimationSystem::Update and not saved.
 

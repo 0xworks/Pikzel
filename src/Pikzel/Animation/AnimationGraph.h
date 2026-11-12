@@ -31,7 +31,9 @@
 // graph input values) belongs to an AnimationGraphInstance, one per character, so that a crowd of
 // characters shares one compiled graph. It refers to clips by AssetId and to no skeleton:
 // loading the clips, and checking they suit a character's skeleton, is the AnimationSystem's
-// job, and the same graph plays on any skeleton its clips were made for.
+// job, and the same graph plays on any skeleton its clips were made for. Clips chosen through
+// clip graph inputs are part of an instance too, so that characters sharing a graph can play
+// clips of their own in it.
 namespace Pikzel {
 
 class NodeRegistry;
@@ -51,7 +53,8 @@ enum class AnimationNodeKind : uint8_t {
 // other nodes as its inputs.
 struct AnimationGraphNode {
    AnimationNodeKind kind = AnimationNodeKind::PlayClip;
-   // A Play Clip's or Sample Clip's clip: an index into the graph's clips. Unused by Blend.
+   // A Play Clip's or Sample Clip's clip: its clip slot (see CompiledAnimationGraph). Unused by
+   // Blend.
    uint32_t clip = 0;
    // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, a
    // Sample Clip's normalized time, or a Blend's weight.
@@ -116,6 +119,17 @@ struct AnimationGraphInput {
 // that are not linked; they are copied into an instance once, when it is made, as they never
 // change without the graph being compiled again.
 //
+// The clips nodes play are slots of their own, in a second array, of AssetIds, laid out the
+// same way:
+//
+//    [clip graph inputs | clips chosen on nodes]
+//
+// Clips are kept apart from the numbers because an AssetId does not fit in a float, and because
+// they are used differently: numbers are read as the graph plays, while clips must be found and
+// loaded by whoever plays the graph before it can play them. GetClips holds the clip of every
+// slot as the graph was authored (a clip input's default, which may be none), and an instance
+// starts with these.
+//
 // The nodes are in the order the compiler finished them, inputs before the nodes that take them,
 // as a skeleton's joints come parents first. The constructor checks this, and that each node is
 // the input of at most one other, which is what makes the nodes a tree: following inputs from
@@ -126,21 +140,28 @@ public:
    CompiledAnimationGraph() = default;
 
    // root is the node whose pose is the graph's result, or NoAnimationNode for a graph with no
-   // nodes. Throws std::invalid_argument if root is not a node (or is NoAnimationNode when
-   // there are nodes), a node is of no known kind, a leaf's clip is not one of clips, a node's
-   // value (or a Blend's sync) is not a slot, or is a graph input of the wrong type, or a Blend's
-   // input is not a node before it or is another node's input too.
-   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants);
+   // nodes. clips holds a clip for each clip slot, the first clipInputs.size() of them the
+   // defaults of the clip inputs named in clipInputs. Throws std::invalid_argument if root is not
+   // a node (or is NoAnimationNode when there are nodes), a node is of no known kind, a leaf's
+   // clip is not a clip slot, a node's value (or a Blend's sync) is not a slot, or is a graph
+   // input of the wrong type, a Blend's input is not a node before it or is another node's input
+   // too, or there are more clip inputs than clips.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {});
 
    std::span<const AnimationGraphNode> GetNodes() const;
    uint32_t GetRoot() const;
-   // Every clip the graph plays, each once.
+   // The clip of each clip slot as authored: the defaults of the clip inputs (null for one
+   // with no default), then the clips chosen on nodes, each once.
    std::span<const AssetId> GetClips() const;
    std::span<const AnimationGraphInput> GetInputs() const;
    std::span<const float> GetConstants() const;
+   // The names of the clip graph inputs, in the order of their clip slots, which are the first.
+   std::span<const std::string> GetClipInputs() const;
 
-   // The index of the graph input with the name, which is also its value slot.
+   // The index of the Float or Bool graph input with the name, which is also its value slot.
    std::optional<uint32_t> FindInput(std::string_view name) const;
+   // The index of the clip graph input with the name, which is also its clip slot.
+   std::optional<uint32_t> FindClipInput(std::string_view name) const;
 
    // How many value slots, and playback states, an instance needs.
    uint32_t GetValueCount() const;
@@ -158,6 +179,7 @@ private:
    std::vector<AssetId> m_Clips;
    std::vector<AnimationGraphInput> m_Inputs;
    std::vector<float> m_Constants;
+   std::vector<std::string> m_ClipInputs;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
    uint32_t m_PoseBufferCount = 0;

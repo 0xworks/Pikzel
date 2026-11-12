@@ -61,7 +61,8 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Animator::Clip>("clip", {.hint = FieldHint::Asset})
       .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
       .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"})
-      .Field<&Animator::Inputs>("inputs");
+      .Field<&Animator::Inputs>("inputs")
+      .Field<&Animator::ClipInputs>("clipInputs", {.hint = FieldHint::Asset});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.

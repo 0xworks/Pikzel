@@ -196,7 +196,7 @@ TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Sce
    const pk::Entity character = original.CreateEntity("Character");
    const pk::Entity armature = original.CreateEntity("Armature", character);
    original.Add<pk::SkeletonPose>(armature, pk::SkeletonPose{.Skeleton = s_RobotMesh, .ModelPose = {rtm::vqv_identity()}, .PoseSkeleton = s_RobotMesh});
-   original.Add<pk::Animator>(character, pk::Animator{.Speed = 2.0f, .IsLooping = false, .Inputs = {{"speed", 1.5f}, {"lean", -0.25f}}, .Time = 0.5f});
+   original.Add<pk::Animator>(character, pk::Animator{.Speed = 2.0f, .IsLooping = false, .Inputs = {{"speed", 1.5f}, {"lean", -0.25f}}, .ClipInputs = {{"walk", s_RobotMesh}, {"none", pk::AssetId{}}}, .Time = 0.5f});
 
    const std::string text = pk::SerializeScene(original, GetComponents(), s_SceneDirectory);
    const pk::Scene loaded = pk::DeserializeScene(text, GetComponents(), s_SceneDirectory);
@@ -212,6 +212,7 @@ TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Sce
    // Graph input values are saved by name, sorted, so the file does not depend on the order
    // they were set in.
    CHECK(animator.Inputs == std::map<std::string, float>{{"lean", -0.25f}, {"speed", 1.5f}});
+   CHECK(animator.ClipInputs == std::map<std::string, pk::AssetId>{{"none", pk::AssetId{}}, {"walk", s_RobotMesh}});
    CHECK_THAT(text, ContainsSubstring(R"("inputs": {
 )"));
    CHECK(text.find(R"("lean": -0.25)") < text.find(R"("speed": 1.5)"));

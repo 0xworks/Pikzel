@@ -114,6 +114,52 @@ EditResult RotationEditor::Edit(const char* label, rtm::quatf& rotation) {
 }
 
 
+namespace {
+
+// An asset reference (FieldHint::Asset) shows the asset's name, with its id in a tooltip. One
+// the project has no compiled asset for (its source was deleted, or failed to compile) is shown
+// as missing. Any other Guid is shown as it is.
+//
+// An editable asset reference takes any asset dropped on it: the field does not say which type
+// of asset it wants (Core knows nothing of asset types), so whatever reads it checks, as the
+// animation graph compiler and the animation system check a clip.
+EditResult DrawGuid(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase* assets) {
+   if (id.IsNull()) {
+      Widgets::Text(label, "None");
+   } else if (settings.hint != FieldHint::Asset || assets == nullptr) {
+      Widgets::Text(label, std::format("{}", id));
+   } else if (const AssetInfo* asset = assets->FindAsset(id)) {
+      Widgets::Text(label, asset->name);
+      ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset->type).data(), std::format("{}", id).c_str());
+   } else {
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      Widgets::Text(label, std::format("Missing {}", id));
+   }
+   if (settings.hint != FieldHint::Asset || assets == nullptr || !settings.isEditable) {
+      return {};
+   }
+   bool isChanged = false;
+   if (ImGui::BeginDragDropTarget()) {
+      if (const std::optional<AssetId> dropped = AcceptAssetDrop(*assets, std::nullopt)) {
+         id = *dropped;
+         isChanged = true;
+      }
+      ImGui::EndDragDropTarget();
+   }
+   if (ImGui::BeginPopupContextItem("Asset")) {
+      if (ImGui::MenuItem("Clear", nullptr, false, !id.IsNull())) {
+         id = {};
+         isChanged = true;
+      }
+      ImGui::EndPopup();
+   }
+   // A drop or a click is a whole edit at once.
+   return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+}
+
+}
+
+
 EditResult DrawField(const FieldDescription& field, void* object, RotationEditor& rotations, const AssetDatabase* assets) {
    const FieldSettings& settings = field.settings;
    const char* label = field.label.c_str();
@@ -166,47 +212,9 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          break;
       }
 
-      // An asset reference (FieldHint::Asset) shows the asset's name, with its id in a tooltip.
-      // One the project has no compiled asset for (its source was deleted, or failed to
-      // compile) is shown as missing. Any other Guid is shown as it is.
-      //
-      // An editable asset reference takes any asset dropped on it: the field does not say which
-      // type of asset it wants (Core knows nothing of asset types), so whatever reads it checks,
-      // as the animation graph compiler and the animation system check a clip.
-      case FieldType::Guid: {
-         Guid& id = field.Get<Guid>(object);
-         if (id.IsNull()) {
-            Widgets::Text(label, "None");
-         } else if (settings.hint != FieldHint::Asset || assets == nullptr) {
-            Widgets::Text(label, std::format("{}", id));
-         } else if (const AssetInfo* asset = assets->FindAsset(id)) {
-            Widgets::Text(label, asset->name);
-            ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset->type).data(), std::format("{}", id).c_str());
-         } else {
-            const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-            Widgets::Text(label, std::format("Missing {}", id));
-         }
-         if (settings.hint == FieldHint::Asset && assets != nullptr && settings.isEditable) {
-            bool isChanged = false;
-            if (ImGui::BeginDragDropTarget()) {
-               if (const std::optional<AssetId> dropped = AcceptAssetDrop(*assets, std::nullopt)) {
-                  id = *dropped;
-                  isChanged = true;
-               }
-               ImGui::EndDragDropTarget();
-            }
-            if (ImGui::BeginPopupContextItem("Asset")) {
-               if (ImGui::MenuItem("Clear", nullptr, false, !id.IsNull())) {
-                  id = {};
-                  isChanged = true;
-               }
-               ImGui::EndPopup();
-            }
-            // A drop or a click is a whole edit at once.
-            result = {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
-         }
+      case FieldType::Guid:
+         result = DrawGuid(label, field.Get<Guid>(object), settings, assets);
          break;
-      }
 
       // These widgets know nothing of scenes, so an Id, even an entity reference
       // (FieldHint::Entity), is shown as it is. A tool that has the scene, such as the
@@ -260,6 +268,18 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          for (auto& [name, number] : numbers) {
             const ScopedId id(name.c_str());
             result |= Widgets::Float(std::format("{}: {}", label, name).c_str(), number, floatSettings);
+         }
+         break;
+      }
+
+      case FieldType::GuidMap: {
+         auto& ids = field.Get<std::map<std::string, Guid>>(object);
+         if (ids.empty()) {
+            Widgets::Text(label, std::string("None"));
+         }
+         for (auto& [name, guid] : ids) {
+            const ScopedId id(name.c_str());
+            result |= DrawGuid(std::format("{}: {}", label, name).c_str(), guid, settings, assets);
          }
          break;
       }

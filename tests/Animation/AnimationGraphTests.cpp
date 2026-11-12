@@ -738,3 +738,124 @@ TEST_CASE("A Bool graph input turns a Blend's synchronisation on and off as it p
    instance.EvaluatePose(clips, skeleton, pose);
    CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 0.5f + 0.5f * 10.0f, s_Tolerance));
 }
+
+
+TEST_CASE("A clip graph input chooses the clip of the nodes linked to it", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   pk::GraphInput input = pk::CreateGraphInput(fixture.registry, "walk", pk::ClipPinType);
+   REQUIRE(input.defaultValue.type() == typeid(pk::AssetId));
+   input.defaultValue = s_WalkId;
+   fixture.graph.AddInput(std::move(input));
+   const pk::NodeId walk = pk::CreateNode(fixture.graph, fixture.registry, pk::GraphInputNodeType);
+   std::any_cast<pk::GraphInputNode&>(fixture.graph.FindNode(walk)->properties).Input = "walk";
+
+   // A Play Clip of the input, and two Sample Clips choosing the same clip on the node, which is
+   // also the input's default: the two share a slot, but not the input's.
+   const pk::NodeId play = fixture.AddPlayClip({});
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {walk, std::string(pk::GraphInputNodePin)}, {play, "clip"}));
+   const pk::NodeId sampleA = fixture.AddSampleClip(s_WalkId, 0.0f);
+   const pk::NodeId sampleB = fixture.AddSampleClip(s_WalkId, 0.5f);
+   fixture.LinkToOutput(fixture.AddBlend(play, fixture.AddBlend(sampleA, sampleB, 0.5f), 0.0f));
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetClipInputs().size() == 1);
+   CHECK(compiled->GetClipInputs()[0] == "walk");
+   CHECK(compiled->FindClipInput("walk") == 0u);
+   CHECK_FALSE(compiled->FindClipInput("run").has_value());
+   REQUIRE(compiled->GetClips().size() == 2);
+   CHECK(compiled->GetClips()[0] == s_WalkId);
+   CHECK(compiled->GetClips()[1] == s_WalkId);
+   for (const pk::AnimationGraphNode& node : compiled->GetNodes()) {
+      if (node.kind == pk::AnimationNodeKind::PlayClip) {
+         CHECK(node.clip == 0);
+      } else if (node.kind == pk::AnimationNodeKind::SampleClip) {
+         CHECK(node.clip == 1);
+      }
+   }
+
+   // An instance starts with the defaults, and a clip input can be given another clip.
+   pk::AnimationGraphInstance instance(*compiled);
+   CHECK(instance.GetClips()[0] == s_WalkId);
+   CHECK(instance.SetClipInput("walk", s_StrafeId));
+   CHECK_FALSE(instance.SetClipInput("run", s_StrafeId));
+   CHECK(instance.GetClipInputValues().size() == 1);
+   CHECK(instance.GetClips()[0] == s_StrafeId);
+   CHECK(instance.GetClips()[1] == s_WalkId);
+}
+
+
+TEST_CASE("A clip given to a clip input is what its Play Clip plays, from the same normalized time", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   fixture.graph.AddInput(pk::CreateGraphInput(fixture.registry, "clip", pk::ClipPinType));
+   const pk::NodeId clipInput = pk::CreateNode(fixture.graph, fixture.registry, pk::GraphInputNodeType);
+   std::any_cast<pk::GraphInputNode&>(fixture.graph.FindNode(clipInput)->properties).Input = "clip";
+   const pk::NodeId play = fixture.AddPlayClip({});
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {clipInput, std::string(pk::GraphInputNodePin)}, {play, "clip"}));
+   fixture.LinkToOutput(play);
+
+   // A clip input with no default compiles: the graph shows the rest pose until it is given one.
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetClips().size() == 1);
+   CHECK(compiled->GetClips()[0].IsNull());
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   const std::array<const pk::Clip*, 1> none = {nullptr};
+   instance.Update(none, 0.5f);
+   instance.EvaluatePose(none, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.0f, s_Tolerance));
+
+   // Given the walk, half a second is a quarter of the way through it.
+   instance.SetClipInput("clip", s_WalkId);
+   const std::array<const pk::Clip*, 1> walking = {&walk};
+   instance.Update(walking, 0.5f);
+   instance.EvaluatePose(walking, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+
+   // Given the strafe, it carries on from a quarter, at the strafe's rate: a quarter of a second
+   // more is half way through it.
+   instance.SetClipInput("clip", s_StrafeId);
+   const std::array<const pk::Clip*, 1> strafing = {&strafe};
+   instance.Update(strafing, 0.25f);
+   instance.EvaluatePose(strafing, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(10.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.25f, s_Tolerance));
+}
+
+
+TEST_CASE("A Play Clip with no clip chosen and none linked does not compile", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId play = fixture.AddPlayClip({});
+   fixture.LinkToOutput(play);
+   std::vector<pk::Diagnostic> diagnostics;
+   CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+   CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, play));
+}
+
+
+TEST_CASE("A clip input cannot be linked to a pin of another type", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   fixture.graph.AddInput(pk::CreateGraphInput(fixture.registry, "clip", pk::ClipPinType));
+   const pk::NodeId clipInput = pk::CreateNode(fixture.graph, fixture.registry, pk::GraphInputNodeType);
+   std::any_cast<pk::GraphInputNode&>(fixture.graph.FindNode(clipInput)->properties).Input = "clip";
+   const pk::NodeId play = fixture.AddPlayClip(s_WalkId);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {clipInput, std::string(pk::GraphInputNodePin)}, {play, "speed"}));
+   fixture.LinkToOutput(play);
+   std::vector<pk::Diagnostic> diagnostics;
+   CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+}
+
+
+TEST_CASE("A compiled animation graph checks its clip inputs", "[animation][graph]") {
+   const pk::AnimationGraphNode node{.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 0};
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {1.0f}, {"walk"}));
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({node}, 0, {s_WalkId}, {}, {1.0f}, {"walk", "run"}), std::invalid_argument);
+}

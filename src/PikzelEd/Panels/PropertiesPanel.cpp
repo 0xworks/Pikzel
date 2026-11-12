@@ -47,6 +47,65 @@ std::string ToUtf8(const std::filesystem::path& path) {
    return {text.begin(), text.end()};
 }
 
+
+// An asset as a combo box shows it: its name, none if the id is null, or as missing if the project
+// has no asset with the id.
+std::string DescribeAsset(const AssetDatabase& assets, const AssetId id, const char* none) {
+   if (id.IsNull()) {
+      return std::string(none);
+   }
+   const AssetInfo* asset = assets.FindAsset(id);
+   return asset ? asset->name : std::format("Missing {}", id);
+}
+
+
+// The skeleton asset the Animator on entity plays, if it has one the project knows.
+const AssetInfo* FindAnimatedSkeletonAsset(const Scene& scene, const AssetDatabase& assets, const Entity entity) {
+   const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
+   return skeletonEntity.IsNull() ? nullptr : assets.FindAsset(scene.Get<SkeletonPose>(skeletonEntity).Skeleton);
+}
+
+
+// A combo box, in the current row's value cell, choosing a clip made for skeleton (the clips
+// imported from the same model, until retargeting lets one skeleton's clips play on another), or
+// none. A clip dropped from the asset browser is taken whatever it was made for, and the animation
+// system reports it if it does not fit. Returns whether the clip changed.
+bool ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, const AssetDatabase& assets) {
+   bool isChanged = false;
+   if (ImGui::BeginCombo("##Value", DescribeAsset(assets, clip, none).c_str())) {
+      if (ImGui::Selectable(none, clip.IsNull())) {
+         clip = {};
+         isChanged = true;
+      }
+      if (skeleton != nullptr) {
+         for (const AssetSource& source : assets.GetSources()) {
+            if (source.id != skeleton->sourceId) {
+               continue;
+            }
+            for (const AssetInfo& asset : source.assets) {
+               if (asset.type != AssetType::Clip) {
+                  continue;
+               }
+               const ScopedId assetId(&asset);
+               if (ImGui::Selectable(asset.name.c_str(), asset.id == clip)) {
+                  clip = asset.id;
+                  isChanged = true;
+               }
+            }
+         }
+      }
+      ImGui::EndCombo();
+   }
+   if (ImGui::BeginDragDropTarget()) {
+      if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Clip)) {
+         clip = *dropped;
+         isChanged = true;
+      }
+      ImGui::EndDragDropTarget();
+   }
+   return isChanged;
+}
+
 }
 
 
@@ -318,11 +377,7 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
 
    const AssetDatabase& assets = context.assetDatabase;
    const auto describe = [&](const AssetId id, const char* none) {
-      if (id.IsNull()) {
-         return std::string(none);
-      }
-      const AssetInfo* asset = assets.FindAsset(id);
-      return asset ? asset->name : std::format("Missing {}", id);
+      return DescribeAsset(assets, id, none);
    };
    const Scene& scene = context.scene;
    const Entity skeletonEntity = FindAnimatedSkeleton(scene, context.selection);
@@ -377,38 +432,7 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
    {
       const ScopedId id("Clip");
       Widgets::Row("Clip");
-      bool isChanged = false;
-      if (ImGui::BeginCombo("##Value", describe(animator.Clip, "None (rest pose)").c_str())) {
-         if (ImGui::Selectable("None (rest pose)", animator.Clip.IsNull())) {
-            animator.Clip = {};
-            isChanged = true;
-         }
-         if (skeleton != nullptr) {
-            for (const AssetSource& source : assets.GetSources()) {
-               if (source.id != skeleton->sourceId) {
-                  continue;
-               }
-               for (const AssetInfo& asset : source.assets) {
-                  if (asset.type != AssetType::Clip) {
-                     continue;
-                  }
-                  const ScopedId assetId(&asset);
-                  if (ImGui::Selectable(asset.name.c_str(), asset.id == animator.Clip)) {
-                     animator.Clip = asset.id;
-                     isChanged = true;
-                  }
-               }
-            }
-         }
-         ImGui::EndCombo();
-      }
-      if (ImGui::BeginDragDropTarget()) {
-         if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Clip)) {
-            animator.Clip = *dropped;
-            isChanged = true;
-         }
-         ImGui::EndDragDropTarget();
-      }
+      const bool isChanged = ChooseClip(animator.Clip, "None (rest pose)", skeleton, assets);
       ImGui::SetItemTooltip("A clip made for the skeleton, or none for its rest pose. Double-click a clip in the asset browser to look at it closely in the clip viewer.");
       // Choosing is a single click, so it is a whole edit at once.
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
@@ -428,7 +452,8 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
 // (they come from the compiled graph, through the character's instance of it), each showing the
 // Animator's value, or the graph's default, muted, if the Animator has none. Editing a default
 // gives the Animator a value of its own; Reset removes it, so the input follows the graph's
-// default again, even if the default later changes.
+// default again, even if the default later changes. Clip inputs are listed after the numbers,
+// each choosing a clip as the Animator's own Clip does.
 //
 // Values the Animator has for inputs the graph does not (renamed or removed since, or the graph
 // is not loaded yet) are listed after them, to be removed, rather than dropped quietly: undoing
@@ -441,8 +466,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       return result;
    }
    const AnimationGraphInstance* instance = m_Animation.FindGraphInstance(context.scene, context.selection);
-   const std::span<const AnimationGraphInput> inputs = instance != nullptr ? instance->GetGraph().GetInputs() : std::span<const AnimationGraphInput>();
-   if (inputs.empty() && animator.Inputs.empty()) {
+   const CompiledAnimationGraph* graph = instance != nullptr ? &instance->GetGraph() : nullptr;
+   const std::span<const AnimationGraphInput> inputs = graph != nullptr ? graph->GetInputs() : std::span<const AnimationGraphInput>();
+   const std::span<const std::string> clipInputs = graph != nullptr ? graph->GetClipInputs() : std::span<const std::string>();
+   if (inputs.empty() && clipInputs.empty() && animator.Inputs.empty() && animator.ClipInputs.empty()) {
       return result;
    }
    // A heading of their own, as the graph names its inputs, and one called "Speed" must not be
@@ -453,17 +480,32 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       return result;
    }
 
-   // Draws one value with a button after it, and reports the edit. The button is a single click,
-   // so it is a whole edit at once. The value is limited and shown with a unit as the graph's
-   // input asks (none for a value the graph has no input for), as the graph editor shows its
-   // default. A Bool input's value, held as 1 or 0, is shown as a checkbox.
-   const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
-      const ScopedId id(name.c_str());
+   // Every row is a value with a button after it, at the right of the cell, whatever the width
+   // of the value before it. beginRow starts the row and sizes the value to leave room for the
+   // button; drawButton draws the button, a single click and so a whole edit at once.
+   const float buttonWidth = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+   const auto beginRow = [&](const std::string& name) {
       Widgets::Row(name.c_str());
-      const float buttonWidth = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-      // The button goes at the right of the cell, whatever the width of the value before it.
       const float buttonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth;
       ImGui::SetNextItemWidth(-(buttonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
+      return buttonX;
+   };
+   const auto drawButton = [&](const float buttonX, const char* label, const bool isEnabled) {
+      ImGui::SameLine();
+      ImGui::SetCursorPosX(buttonX);
+      ImGui::BeginDisabled(!isEnabled);
+      const bool isClicked = ImGui::Button(label, {buttonWidth, 0.0f});
+      ImGui::EndDisabled();
+      result |= EditResult{.isChanged = isClicked, .isStarted = isClicked, .isFinished = isClicked};
+      return isClicked;
+   };
+
+   // Draws one number and reports the edit. The value is limited and shown with a unit as the
+   // graph's input asks (none for a value the graph has no input for), as the graph editor shows
+   // its default. A Bool input's value, held as 1 or 0, is shown as a checkbox.
+   const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+      const ScopedId id(name.c_str());
+      const float buttonX = beginRow(name);
       {
          std::optional<ScopedColor> muted;
          if (isMuted) {
@@ -487,13 +529,24 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
             result |= EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
          }
       }
-      ImGui::SameLine();
-      ImGui::SetCursorPosX(buttonX);
-      ImGui::BeginDisabled(!isButtonEnabled);
-      const bool isClicked = ImGui::Button(buttonLabel, {buttonWidth, 0.0f});
-      ImGui::EndDisabled();
-      result |= EditResult{.isChanged = isClicked, .isStarted = isClicked, .isFinished = isClicked};
-      return isClicked;
+      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+   };
+
+   // Draws one clip, chosen from those made for the skeleton the Animator plays, and reports the
+   // edit.
+   const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection);
+   const auto drawClipRow = [&](const std::string& name, AssetId& clip, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+      const ScopedId id(name.c_str());
+      const float buttonX = beginRow(name);
+      {
+         std::optional<ScopedColor> muted;
+         if (isMuted) {
+            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         }
+         const bool isChanged = ChooseClip(clip, "None (rest pose)", skeleton, context.assetDatabase);
+         result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+      }
+      return drawButton(buttonX, buttonLabel, isButtonEnabled);
    };
 
    for (const AnimationGraphInput& input : inputs) {
@@ -514,6 +567,23 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       }
    }
 
+   for (std::size_t i = 0; i < clipInputs.size(); ++i) {
+      const std::string& name = clipInputs[i];
+      const AssetId defaultClip = graph->GetClips()[i];
+      const auto saved = animator.ClipInputs.find(name);
+      const bool isSet = saved != animator.ClipInputs.end();
+      AssetId clip = isSet ? saved->second : defaultClip;
+      const AssetId before = clip;
+      const bool isReset = drawClipRow(name, clip, !isSet, "Reset", isSet);
+      ImGui::SetItemTooltip("Use the graph's default (%s) again.", DescribeAsset(context.assetDatabase, defaultClip, "none").c_str());
+      if (isReset) {
+         animator.ClipInputs.erase(name);
+      } else if (clip != before) {
+         animator.ClipInputs[name] = clip;
+      }
+   }
+
+   const char* unusedTooltip = instance != nullptr ? "The graph has no input of this name, so the value is not used. Remove it." : "Not used until the graph has loaded, and only if it has an input of this name.";
    std::optional<std::string> removed;
    for (auto& [name, value] : animator.Inputs) {
       if (std::ranges::contains(inputs, name, &AnimationGraphInput::name)) {
@@ -522,10 +592,24 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       if (drawRow(name, value, nullptr, true, "Remove", true)) {
          removed = name;
       }
-      ImGui::SetItemTooltip(instance != nullptr ? "The graph has no input of this name, so the value is not used. Remove it." : "Not used until the graph has loaded, and only if it has an input of this name.");
+      ImGui::SetItemTooltip("%s", unusedTooltip);
    }
    if (removed) {
       animator.Inputs.erase(*removed);
+   }
+
+   std::optional<std::string> removedClip;
+   for (auto& [name, clip] : animator.ClipInputs) {
+      if (std::ranges::contains(clipInputs, name)) {
+         continue;
+      }
+      if (drawClipRow(name, clip, true, "Remove", true)) {
+         removedClip = name;
+      }
+      ImGui::SetItemTooltip("%s", unusedTooltip);
+   }
+   if (removedClip) {
+      animator.ClipInputs.erase(*removedClip);
    }
    return result;
 }

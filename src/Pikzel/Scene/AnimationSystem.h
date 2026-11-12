@@ -38,7 +38,8 @@ struct SkeletonPose;
 // An Animator that plays a graph has an AnimationGraphInstance, which the system owns, keyed by
 // the Animator's entity: the instance holds the graph's playback times, which are runtime state,
 // not part of the scene, and its input values, which each update copies from the Animator's
-// Inputs (falling back to the graph's defaults), so that the Animator is where they are set. It is made the first time the Animator plays
+// Inputs and ClipInputs (falling back to the graph's defaults), so that the Animator is where
+// they are set. It is made the first time the Animator plays
 // its graph, made again when the graph changes (another graph chosen, or the graph recompiled),
 // and dropped when the Animator, or its entity, is gone.
 //
@@ -96,6 +97,10 @@ private:
    struct GraphPlayer {
       AssetHandle<AnimationGraphAsset> graph;
       std::unique_ptr<AnimationGraphInstance> instance;
+      // The clip each of the instance's clip slots last played. A clip input given a clip that
+      // is still loading keeps playing this one until it has loaded, rather than dropping to the
+      // rest pose for the frames in between.
+      std::vector<AssetId> shownClips;
       // The Update that last played it, to drop those no Animator plays any more.
       uint64_t lastUpdate = 0;
    };
@@ -131,7 +136,7 @@ private:
    // The events an Animator's clip passed, as indices into the clip's events. Kept between
    // updates for the same reason.
    std::vector<uint32_t> m_CrossedEvents;
-   // The clips of the graph being played, one per graph clip, for the instance. Kept for the
+   // The clips of the graph being played, one per clip slot, for the instance. Kept for the
    // same reason.
    std::vector<const Clip*> m_GraphClips;
 };

@@ -18,7 +18,7 @@ namespace {
 
 void CheckClipCount(const CompiledAnimationGraph& graph, const std::span<const Clip* const> clips) {
    if (clips.size() != graph.GetClips().size()) {
-      throw std::invalid_argument(std::format("An animation graph of {} clips was given {}", graph.GetClips().size(), clips.size()));
+      throw std::invalid_argument(std::format("An animation graph of {} clip slots was given {} clips", graph.GetClips().size(), clips.size()));
    }
 }
 
@@ -27,6 +27,7 @@ void CheckClipCount(const CompiledAnimationGraph& graph, const std::span<const C
 
 AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& graph)
 : m_Graph(&graph)
+, m_Clips(graph.GetClips().begin(), graph.GetClips().end())
 , m_Times(graph.GetStateCount(), 0.0f)
 , m_RootMotion(rtm::vqv_identity()) {
    m_Values.reserve(graph.GetValueCount());
@@ -64,6 +65,31 @@ std::span<float> AnimationGraphInstance::GetInputValues() {
 
 std::span<const float> AnimationGraphInstance::GetInputValues() const {
    return std::span(m_Values).first(m_Graph->GetInputs().size());
+}
+
+
+bool AnimationGraphInstance::SetClipInput(const std::string_view name, const AssetId clip) {
+   const std::optional<uint32_t> slot = m_Graph->FindClipInput(name);
+   if (!slot) {
+      return false;
+   }
+   m_Clips[*slot] = clip;
+   return true;
+}
+
+
+std::span<AssetId> AnimationGraphInstance::GetClipInputValues() {
+   return std::span(m_Clips).first(m_Graph->GetClipInputs().size());
+}
+
+
+std::span<const AssetId> AnimationGraphInstance::GetClipInputValues() const {
+   return std::span(m_Clips).first(m_Graph->GetClipInputs().size());
+}
+
+
+std::span<const AssetId> AnimationGraphInstance::GetClips() const {
+   return m_Clips;
 }
 
 
