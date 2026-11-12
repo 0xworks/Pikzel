@@ -30,7 +30,8 @@ namespace {
 //  7: materials' specular weight and color (KHR_materials_specular).
 //  8: animation graph inputs' limits and unit.
 //  9: animation graph nodes' inputs (blending).
-constexpr uint32_t s_AssetFileVersion = 9;
+// 10: animation graph nodes' synchronisation.
+constexpr uint32_t s_AssetFileVersion = 10;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -618,7 +619,8 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, state index,
-// whether it loops, its two input nodes, and the authored node it came from), then its root, its clips' ids, its
+// whether it loops, whether it is synchronised, its two input nodes, and the authored node it
+// came from), then its root, its clips' ids, its
 // graph inputs (name and default value) and its constants. The graph checks its own indices when
 // it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
@@ -631,6 +633,7 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.value);
       writer.Write(node.state);
       writer.Write(static_cast<uint8_t>(node.isLooping));
+      writer.Write(static_cast<uint8_t>(node.isSynchronised));
       writer.Write(node.inputs);
       writer.Write(static_cast<uint32_t>(node.source));
    }
@@ -653,14 +656,15 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
-   // A node is a byte of kind, six uint32s and a flag.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(26));
+   // A node is a byte of kind, six uint32s and two flags.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(27));
    for (AnimationGraphNode& node : nodes) {
       node.kind = ReadEnum(reader, AnimationNodeKind::Blend, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.state = reader.Read<uint32_t>();
       node.isLooping = ReadFlag(reader);
+      node.isSynchronised = ReadFlag(reader);
       node.inputs = reader.Read<std::array<uint32_t, 2>>();
       node.source = static_cast<NodeId>(reader.Read<uint32_t>());
    }

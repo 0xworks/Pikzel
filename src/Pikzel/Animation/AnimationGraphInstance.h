@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/Playback.h"
 
 #include <rtm/types.h>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -31,6 +33,10 @@
 // NegligibleBlendWeight) is skipped, neither moving its time on nor being sampled. This relies
 // on the weight not changing between the passes, which holds as long as graph inputs are set
 // before Update rather than between it and EvaluatePose.
+//
+// A synchronised Blend is where the first pass earns its keep. Before any clip beneath it moves,
+// it works out how fast their shared time goes (GetRate), moves that time on, and then has every
+// Play Clip beneath it play exactly that stretch of normalized time, rather than its own.
 //
 // The instance never loads anything. The clips are handed to each pass by whoever owns them (the
 // AnimationSystem), one for each of the graph's clips, so that the instance holds no pointer
@@ -87,7 +93,12 @@ public:
    std::span<const AnimationGraphEvent> GetEvents() const;
 
 private:
-   rtm::vqvf UpdateNode(uint32_t index, std::span<const Clip* const> clips, float deltaTime);
+   // sync is the stretch of shared time a synchronised Blend above the node played in this update,
+   // or null when the node is in no synchronised Blend.
+   rtm::vqvf UpdateNode(uint32_t index, std::span<const Clip* const> clips, float deltaTime, const PlaybackSpan* sync);
+   std::optional<float> GetRate(uint32_t index, std::span<const Clip* const> clips) const;
+   // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
+   rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
    void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
    // A Blend node's weight, clamped to [0, 1].
    float GetBlendWeight(const AnimationGraphNode& node) const;

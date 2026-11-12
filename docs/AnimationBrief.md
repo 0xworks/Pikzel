@@ -154,6 +154,8 @@ Transitions in state machines can also synchronise: the destination state starts
 
 This is Hazel's model, and is enough for locomotion between similar cycles. Its limitation is that cycles must be authored with their contacts at the same normalized times. **Sync markers** (named events such as left-foot-down, matched between clips) lift that limitation and are the documented next step, not part of the first version.
 
+*Done, as a Synchronise option on the Blend node, with one change: a group's time advances at the weighted average of its clips' rates (speed / duration) rather than the inverse of their averaged durations, which copes with paused and reversed clips (see [Animation.md](Animation.md#synchronised-blending)).*
+
 ## Animation graphs
 
 Animation graphs are authored with the node graph framework (`docs/NodeGraph.md`) and compiled by an animation compiler, following the math compiler's pattern: a **compiled graph** shared by every character using it, and a **graph instance** per character holding all mutable state.
@@ -362,7 +364,7 @@ Each step ends with something visible in the `ModelViewer` example or the editor
 2. **Clips and playback.** Clip import with resampling, `SampleClip`, an `Animator` that plays one clip with loop and speed. Timeline in the editor.
 3. **Root motion and events.** Import extraction settings, root motion during playback, clip events.
 4. **Blending and the graph compiler.** Pose buffers, Clip Player, Blend, Additive, Layered Blend with bone masks, the compiled graph and instance, graph debugging. *The compiled graph and instance, with Play Clip and Sample Clip nodes, graphs as assets and the Animator playing them, are done (see [Animation.md](Animation.md#animation-graphs)); so is the Blend node, with speed-preserving root motion blending and skipping of inputs at no weight (see [Animation.md](Animation.md#blending)); Additive, Layered Blend, bone masks and debugging are next.*
-5. **Blend spaces and synchronisation.**
+5. **Blend spaces and synchronisation.** *Synchronisation is done (see [Animation.md](Animation.md#synchronised-blending)).*
 6. **State machines.** States, Clip States, transitions with condition graphs, automatic transitions, hot reload of running instances.
 7. **IK.** Two-bone, Aim and Look At nodes backed by `Pikzel/IK`.
 8. **Retargeting.** Shared joint maps, retarget profiles, runtime retargeting of clips and graph joint references, root motion scaling, and offline baking.

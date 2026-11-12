@@ -65,7 +65,7 @@ std::span<const float> AnimationGraphInstance::GetInputValues() const {
 void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, const float deltaTime) {
    CheckClipCount(*m_Graph, clips);
    m_Events.clear();
-   m_RootMotion = m_Graph->GetRoot() == NoAnimationNode ? rtm::vqv_identity() : UpdateNode(m_Graph->GetRoot(), clips, deltaTime);
+   m_RootMotion = m_Graph->GetRoot() == NoAnimationNode ? rtm::vqv_identity() : UpdateNode(m_Graph->GetRoot(), clips, deltaTime, nullptr);
 }
 
 
@@ -108,18 +108,40 @@ float AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) con
 // it is, as if it were not in the graph, so a Play Clip blended out and back in carries on from
 // where it was rather than from wherever it would have got to unseen. The events of both inputs
 // in use are reported, whatever their weights.
-rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime) {
+//
+// A synchronised Blend with no synchronised Blend above it starts a sync group: it moves its own
+// shared time on, at the rate GetRate gives, and hands the stretch it played down to everything
+// beneath it. A Play Clip in the group plays that stretch instead of moving its own time: its
+// time is set to the stretch's start, which, like scrubbing, moves nothing and fires nothing,
+// and then played to its end. So a clip that was blended out, and kept its old time, rejoins the
+// group in step with it rather than jumping and dragging the character along. A synchronised
+// Blend inside a group is simply part of it: the outermost one keeps the time for all.
+rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::Blend) {
+      PlaybackSpan group;
+      if (node.isSynchronised && sync == nullptr) {
+         // The shared time is normalized, so it advances as a clip of one second played at the
+         // group's rate would.
+         float& time = m_Times[node.state];
+         const float rate = GetRate(index, clips).value_or(0.0f);
+         group.startTime = ClampNormalizedTime(time);
+         const PlaybackStep step = AdvancePlayback(time, 1.0f, deltaTime, rate, node.isLooping);
+         group.endTime = time;
+         group.loopCount = step.loopCount;
+         group.isBackwards = rate * deltaTime < 0.0f;
+         sync = &group;
+      }
+
       const float weight = GetBlendWeight(node);
       if (weight <= NegligibleBlendWeight) {
-         return UpdateNode(node.inputs[0], clips, deltaTime);
+         return UpdateNode(node.inputs[0], clips, deltaTime, sync);
       }
       if (weight >= 1.0f - NegligibleBlendWeight) {
-         return UpdateNode(node.inputs[1], clips, deltaTime);
+         return UpdateNode(node.inputs[1], clips, deltaTime, sync);
       }
-      const rtm::vqvf a = UpdateNode(node.inputs[0], clips, deltaTime);
-      const rtm::vqvf b = UpdateNode(node.inputs[1], clips, deltaTime);
+      const rtm::vqvf a = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+      const rtm::vqvf b = UpdateNode(node.inputs[1], clips, deltaTime, sync);
       return BlendRootMotion(a, b, weight);
    }
 
@@ -128,20 +150,66 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
       return rtm::vqv_identity();
    }
 
-   // As the AnimationSystem plays an Animator's clip (see AnimationSystem::Update).
    float& time = m_Times[node.state];
+   if (sync != nullptr) {
+      time = sync->endTime;
+      return PlaySpan(node, *clip, *sync);
+   }
+
+   // As the AnimationSystem plays an Animator's clip (see AnimationSystem::Update).
    const float speed = m_Values[node.value];
    const float startTime = ClampNormalizedTime(time);
    const PlaybackStep step = AdvancePlayback(time, clip->GetDuration(), deltaTime, speed, node.isLooping);
-   const PlaybackSpan span{.startTime = startTime, .endTime = time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
+   return PlaySpan(node, *clip, {.startTime = startTime, .endTime = time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f});
+}
 
+
+// How fast the node's normalized time would go, in clip lengths per second, if it were played
+// on its own: speed / duration for a Play Clip, so a two-second walk at speed 1 goes at 0.5 and
+// a one-second run at 1. A Blend goes at its inputs' rates blended by its weight, skipping an
+// input at a negligible weight as UpdateNode does. Nothing, for a node with no time to keep: a
+// Sample Clip, a clip not loaded or of no length, or a Blend of only those.
+//
+// The brief (docs/AnimationBrief.md) blends durations rather than rates, as Hazel did: a group
+// of a 2 s walk and a 1 s run, half and half, lasts 1.5 s, a rate of 0.67, where blending rates
+// gives 0.75. Both agree at weights 0 and 1, and neither is more correct in between, since
+// neither knows how the character's stride really changes. Rates were chosen because they cope
+// with every speed: a paused clip (speed 0) has a rate of 0 but an infinite duration, and one
+// playing backwards a negative rate, which blends sensibly, where negative durations would not.
+std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const std::span<const Clip* const> clips) const {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::Blend) {
+      const float weight = GetBlendWeight(node);
+      if (weight <= NegligibleBlendWeight) {
+         return GetRate(node.inputs[0], clips);
+      }
+      if (weight >= 1.0f - NegligibleBlendWeight) {
+         return GetRate(node.inputs[1], clips);
+      }
+      const std::optional<float> a = GetRate(node.inputs[0], clips);
+      const std::optional<float> b = GetRate(node.inputs[1], clips);
+      if (a && b) {
+         return (1.0f - weight) * *a + weight * *b;
+      }
+      // Only one input keeps time, so it sets the pace alone.
+      return a ? a : b;
+   }
+   const Clip* clip = clips[node.clip];
+   if (node.kind != AnimationNodeKind::PlayClip || clip == nullptr || !(clip->GetDuration() > 0.0f)) {
+      return std::nullopt;
+   }
+   return m_Values[node.value] / clip->GetDuration();
+}
+
+
+rtm::vqvf AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span) {
    m_CrossedEvents.clear();
-   FindCrossedEvents(*clip, span, m_CrossedEvents);
+   FindCrossedEvents(clip, span, m_CrossedEvents);
    for (const uint32_t event : m_CrossedEvents) {
       m_Events.push_back({.clip = node.clip, .event = event});
    }
    // Qualified, as the member GetRootMotion would otherwise hide the free function.
-   return Pikzel::GetRootMotion(*clip, span);
+   return Pikzel::GetRootMotion(clip, span);
 }
 
 

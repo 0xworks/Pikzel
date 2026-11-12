@@ -16,7 +16,8 @@
 //    has no time of its own, so, like scrubbing a clip in the clip viewer, it moves nothing and fires nothing.
 //  - Blend mixes two poses by a weight, and their root motion with them (see Blend.h). An input
 //    at no weight is not used at all: a Play Clip there is neither sampled nor played, and keeps
-//    its time until the weight brings it back.
+//    its time until the weight brings it back. A synchronised Blend plays every clip beneath it
+//    at one shared normalized time, so that a walk and a run keep their feet together.
 //
 // It is a tree, not merely a graph with no cycles: each pose is used once. A Play Clip whose pose
 // fed two blends would be asked to move its time on twice in one update.
@@ -57,11 +58,19 @@ struct SampleClipNode {
 // Blends its "a" and "b" poses: 0 gives a, 1 gives b. The weight is clamped to [0, 1] when the
 // graph plays, so a graph input that overshoots does not extrapolate the pose.
 //
-// The two inputs are not synchronised: each Play Clip keeps its own time. Blending a walk with a
-// run of a different length lets their feet drift apart; synchronised blending, which plays both
-// at one shared normalized time, is the next step (see docs/AnimationBrief.md).
+// Unsynchronised, each Play Clip beneath keeps its own time, which suits poses that have nothing
+// to do with each other (an idle and a wave). Blending a walk with a run of another length that
+// way lets their feet drift apart, the walk's left foot landing while the run's right one does.
+//
+// Synchronised, the Blend keeps one normalized time for everything beneath it, and every Play
+// Clip there plays at that time, so a contact at the same fraction of each cycle happens at the
+// same moment. The shared time moves at a blend of the clips' rates (see AnimationGraphInstance),
+// so the result slides from the walk's pace to the run's as the weight moves. This relies on the
+// clips being authored with their contacts at the same fractions of their cycles, as locomotion
+// cycles normally are; matching named sync markers, which lifts that, is a later step.
 struct BlendNode {
    float Weight = 0.5f;
+   bool IsSynchronised = false;
 };
 
 // The graph's result: the pose linked into it is the character's.
