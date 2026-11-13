@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -34 394 184" role="img" aria-label="Pikzel">
+  <polygon points="0,10.35 14,18.4 14,150 0,141.95" fill="#F97066"/>
+  <polygon points="62,0 102,23 62,46 22,23" fill="#A5B4FC"/>
+  <polygon points="22,23 62,46 62,98 22,75" fill="#6366F1"/>
+  <polygon points="62,46 102,23 102,75 62,98" fill="#4F46E5"/>
+  <polygon points="125,-24.1 134,-18.9 125,-13.7 116,-18.9" fill="#A5B4FC"/>
+  <polygon points="116,-18.9 125,-13.7 125,-2 116,-7.2" fill="#6366F1"/>
+  <polygon points="125,-13.7 134,-18.9 134,-7.2 125,-2" fill="#4F46E5"/>
+  <g fill="#F3F4F6">
+    <polygon points="118,6 132,14.05 132,94 118,94"/>
+    <polygon points="146,-34 160,-25.95 160,94 146,94"/>
+    <polygon points="160,46.5 194,6 212,6 160,68"/>
+    <polygon points="167.1,59.5 176.1,48.8 214,94 196,94"/>
+    <path d="M228,6H290V20L246,80H290V94H228V80L272,20H228Z"/>
+    <path fill-rule="evenodd" d="M304,6H366V58H318V80H366V94H304ZM318,20H352V44H318Z"/>
+    <polygon points="380,-34 394,-25.95 394,94 380,94"/>
+  </g>
+</svg>
