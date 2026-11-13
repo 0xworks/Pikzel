@@ -1,20 +1,28 @@
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Id.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/GraphValidation.h"
+#include "Pikzel/Graph/NodeRegistry.h"
+#include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelImGui/GraphEditor.h"
 #include "PikzelImGui/GraphHistory.h"
+#include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <exception>
 #include <format>
@@ -37,6 +45,17 @@ struct GraphPanel::Document {
    // Those, and validation's, from the last time the graph changed.
    std::vector<Diagnostic> diagnostics;
 
+   // Whose graph instance is shown on the nodes: the selected character, if it plays the graph,
+   // or else the first that does (Follow); nobody's (Off); or one character, chosen from the
+   // list (Character), by its Id, which survives play mode copying the scene.
+   enum class DebugMode : uint8_t {
+      Follow,
+      Off,
+      Character,
+   };
+   DebugMode debugMode = DebugMode::Follow;
+   Id debugCharacter;
+
    Document(const uint32_t documentId, std::filesystem::path filePath, Graph documentGraph, std::vector<Diagnostic> warnings)
    : id(documentId)
    , path(std::move(filePath))
@@ -57,11 +76,12 @@ constexpr std::array s_GraphFilters = {FileFilter{.name = "Pikzel graph", .exten
 }
 
 
-GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGraphKind> newKinds, const AssetDatabase& database, const FileDialogs& fileDialogs, std::function<void()> onSaved)
+GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, std::function<void()> onSaved)
 : Panel("Graph")
 , m_Registry(registry)
 , m_NewKinds(newKinds)
 , m_Database(database)
+, m_Animation(animation)
 , m_FileDialogs(fileDialogs)
 , m_OnSaved(std::move(onSaved)) {
    // Opened by double-clicking a graph in the asset browser (see Open), or from the View menu.
@@ -94,7 +114,7 @@ void GraphPanel::Open(const std::filesystem::path& path) {
 }
 
 
-void GraphPanel::OnImGui(EditorContext&) {
+void GraphPanel::OnImGui(EditorContext& context) {
    DrawToolbar();
 
    if (m_Documents.empty()) {
@@ -114,7 +134,7 @@ void GraphPanel::OnImGui(EditorContext&) {
          const std::string label = std::format("{}###Document{}", document->GetName(), document->id);
          if (ImGui::BeginTabItem(label.c_str(), &isOpen, flags)) {
             m_Active = document.get();
-            DrawDocument(*document);
+            DrawDocument(*document, context);
             ImGui::EndTabItem();
          }
          if (!isOpen) {
@@ -204,7 +224,7 @@ void GraphPanel::DrawToolbar() {
 
 // On the left, the graph's inputs, then the selection's properties and the graph's problems
 // below them; the graph on the right.
-void GraphPanel::DrawDocument(Document& document) {
+void GraphPanel::DrawDocument(Document& document, EditorContext& context) {
    GraphEditResult result;
    const ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
    if (ImGui::BeginTable("Document", 2, tableFlags, ImGui::GetContentRegionAvail())) {
@@ -216,7 +236,13 @@ void GraphPanel::DrawDocument(Document& document) {
       // left selected this frame.
       ImGui::TableSetColumnIndex(1);
       if (ImGui::BeginChild("Graph")) {
-         result |= document.editor.Draw("Editor", document.graph, m_Registry, document.diagnostics);
+         std::vector<NodeDebugState> debug;
+         if (document.graph.GetKind() == AnimationGraphKind) {
+            if (const AnimationGraphInstance* instance = DrawDebugTarget(document, context)) {
+               debug = MakeDebugStates(document, *instance);
+            }
+         }
+         result |= document.editor.Draw("Editor", document.graph, m_Registry, document.diagnostics, debug);
       }
       ImGui::EndChild();
 
@@ -245,6 +271,157 @@ void GraphPanel::DrawDocument(Document& document) {
    if (result.change >= GraphChange::Values) {
       Validate(document);
    }
+}
+
+
+// The characters that can be watched are those whose Animator plays the document's graph: the
+// compiled asset of the document's file, which has the source's id. They are listed by Id, so
+// that the list, and which is first, stays put from frame to frame.
+//
+// What plays is the graph as last compiled, which is the saved file, or, if that failed to
+// compile, the last version that did. Shown over a document with changes not saved, or with
+// errors, its state would be laid over nodes it was not compiled from (a node added since showing
+// nothing, a relinked one showing its old share), which misleads more than it helps. So watching
+// pauses until the document matches what plays: saved, and compiling.
+const AnimationGraphInstance* GraphPanel::DrawDebugTarget(Document& document, const EditorContext& context) {
+   AssetId graphId;
+   if (const std::optional<std::filesystem::path> relative = document.path.empty() ? std::nullopt : m_Database.GetAssetsRelativePath(document.path)) {
+      const auto source = std::ranges::find(m_Database.GetSources(), *relative, &AssetSource::path);
+      if (source != m_Database.GetSources().end()) {
+         graphId = source->id;
+      }
+   }
+   std::vector<Entity> characters;
+   if (!graphId.IsNull()) {
+      context.scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
+         if (animator.Graph == graphId) {
+            characters.push_back(entity);
+         }
+      });
+      std::ranges::sort(characters, {}, [&](const Entity entity) {
+         return context.scene.Get<const Id>(entity).Value;
+      });
+   }
+
+   Entity watched;
+   if (document.debugMode == Document::DebugMode::Character) {
+      const Entity chosen = context.scene.FindEntity(document.debugCharacter);
+      if (std::ranges::contains(characters, chosen)) {
+         watched = chosen;
+      }
+   }
+   if (document.debugMode != Document::DebugMode::Off && watched.IsNull() && !characters.empty()) {
+      watched = std::ranges::contains(characters, context.selection) ? context.selection : characters.front();
+   }
+
+   ImGui::AlignTextToFramePadding();
+   ImGui::TextUnformatted("Watch");
+   ImGui::SameLine();
+   std::string preview;
+   if (document.debugMode == Document::DebugMode::Off) {
+      preview = "Off";
+   } else if (!watched.IsNull()) {
+      preview = GetEntityLabel(context.scene, watched);
+   } else {
+      preview = graphId.IsNull() ? "Nothing (save the graph to play it)" : "Nothing (no Animator plays this graph)";
+   }
+   ImGui::SetNextItemWidth(240_lp);
+   if (ImGui::BeginCombo("##Watch", preview.c_str())) {
+      if (ImGui::Selectable("Follow Selection", document.debugMode == Document::DebugMode::Follow)) {
+         document.debugMode = Document::DebugMode::Follow;
+      }
+      ImGui::SetItemTooltip("The selected character, if it plays this graph, or else the first that does.");
+      if (ImGui::Selectable("Off", document.debugMode == Document::DebugMode::Off)) {
+         document.debugMode = Document::DebugMode::Off;
+      }
+      if (!characters.empty()) {
+         ImGui::Separator();
+      }
+      for (const Entity character : characters) {
+         const Id id = context.scene.Get<const Id>(character);
+         const ScopedId scopedId(static_cast<int>(id.Value));
+         const bool isChosen = document.debugMode == Document::DebugMode::Character && document.debugCharacter == id;
+         if (ImGui::Selectable(GetEntityLabel(context.scene, character).c_str(), isChosen)) {
+            document.debugMode = Document::DebugMode::Character;
+            document.debugCharacter = id;
+         }
+      }
+      ImGui::EndCombo();
+   }
+   ImGui::SetItemTooltip("Whose graph to show as it plays.");
+
+   if (watched.IsNull()) {
+      return nullptr;
+   }
+   const bool hasErrors = std::ranges::any_of(document.diagnostics, [](const Diagnostic& diagnostic) {
+      return diagnostic.severity == DiagnosticSeverity::Error;
+   });
+   if (!document.history.IsSaved() || hasErrors) {
+      ImGui::SameLine();
+      ImGui::TextDisabled(hasErrors ? "(paused: fix the graph's errors to watch it)" : "(paused: save the graph to watch it)");
+      ImGui::SetItemTooltip("The character plays the graph as last compiled, which does not match the nodes shown.");
+      return nullptr;
+   }
+   const AnimationGraphInstance* instance = m_Animation.FindGraphInstance(context.scene, watched);
+   if (instance == nullptr) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("(not playing yet)");
+   }
+   return instance;
+}
+
+
+// Each compiled node is shown on the authored node it came from: how much of the pose it makes,
+// as the weight, its time as a bar, and for a node that takes poses, its own weight. A clip
+// chosen through a clip input is named, as the node shows only the link. Graph input nodes show
+// their input's value. The Output Pose node has no compiled node of its own, and nodes the
+// compiler left out (those not leading to the output) are shown as they are.
+std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const {
+   const CompiledAnimationGraph& graph = instance.GetGraph();
+   const auto getAssetName = [&](const AssetId id) {
+      if (id.IsNull()) {
+         return std::string("None");
+      }
+      const AssetInfo* asset = m_Database.FindAsset(id);
+      return asset != nullptr ? asset->name : std::string("Missing");
+   };
+
+   std::vector<NodeDebugState> states;
+   const std::vector<AnimationNodeState> nodes = instance.InspectNodes();
+   for (std::size_t i = 0; i < nodes.size(); ++i) {
+      const AnimationGraphNode& node = graph.GetNodes()[i];
+      const AnimationNodeState& state = nodes[i];
+      if (node.source == NodeId::Invalid) {
+         continue;
+      }
+      NodeDebugState& debug = states.emplace_back(NodeDebugState{.node = {node.source}, .weight = state.weight, .progress = state.time});
+      if (state.blendWeight) {
+         debug.text = std::format("Weight {:.2f}", *state.blendWeight);
+         if (state.isSynchronised) {
+            debug.text += ", synchronised";
+         }
+      } else if (node.clip < graph.GetClipInputs().size()) {
+         debug.text = getAssetName(instance.GetClips()[node.clip]);
+      }
+   }
+
+   for (const Node& node : document.graph.GetNodes()) {
+      if (node.type != GraphInputNodeType) {
+         continue;
+      }
+      const std::string& name = std::any_cast<const GraphInputNode&>(node.properties).Input;
+      std::string text;
+      if (const std::optional<uint32_t> input = graph.FindInput(name)) {
+         const float value = instance.GetInputValues()[*input];
+         text = graph.GetInputs()[*input].type == AnimationValueType::Bool ? std::string(value != 0.0f ? "On" : "Off") : std::format("{:.2f}", value);
+      } else if (const std::optional<uint32_t> clipInput = graph.FindClipInput(name)) {
+         text = getAssetName(instance.GetClipInputValues()[*clipInput]);
+      } else {
+         continue;
+      }
+      states.push_back({.node = {node.id}, .text = std::move(text)});
+   }
+   return states;
 }
 
 

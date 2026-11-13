@@ -140,7 +140,7 @@ Editor::Editor(const EditorSettings& settings)
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
    // A saved graph is a changed source: compiling it reloads it into the scene.
-   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_FileDialogs, [this] {
+   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_AnimationSystem, m_FileDialogs, [this] {
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();

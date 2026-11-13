@@ -12,9 +12,12 @@
 
 namespace Pikzel {
 
+class AnimationGraphInstance;
+class AnimationSystem;
 class AssetDatabase;
 class FileDialogs;
 class NodeRegistry;
+struct NodeDebugState;
 
 // A kind of graph the panel can create from nothing, for its New menu. Graph kinds that only
 // appear nested in other graphs (a state machine's states) are not listed.
@@ -34,9 +37,13 @@ struct NewGraphKind {
 // the focus undoes the last change to the graph shown, rather than to the scene. Graph files are
 // asset sources: saving one reports it to onSaved, and the editor compiles it, so that
 // characters playing it pick up the change.
+//
+// An animation graph is also shown as it plays on a character in the scene (see
+// DrawDebugTarget): which nodes are in use and how much each shows, clips' times, blends'
+// weights and the graph inputs' values, read from the character's graph instance each frame.
 class GraphPanel final : public Panel {
 public:
-   GraphPanel(const NodeRegistry& registry, std::span<const NewGraphKind> newKinds, const AssetDatabase& database, const FileDialogs& fileDialogs, std::function<void()> onSaved);
+   GraphPanel(const NodeRegistry& registry, std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, std::function<void()> onSaved);
    ~GraphPanel() override;
 
    // Opens the graph file at path in a tab, or shows its tab if it is open already. Reports
@@ -51,7 +58,12 @@ private:
    struct Document;
 
    void DrawToolbar();
-   void DrawDocument(Document& document);
+   void DrawDocument(Document& document, EditorContext& context);
+   // Chooses the character whose graph instance the document shows, with a combo listing those
+   // playing the document's graph, and returns its instance, or null for none.
+   const AnimationGraphInstance* DrawDebugTarget(Document& document, const EditorContext& context);
+   // What instance is doing, as the graph editor shows it on the document's nodes.
+   std::vector<NodeDebugState> MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const;
    void Validate(Document& document) const;
    // Saves document to its file, or asks where if it has none. Returns whether it was saved.
    bool Save(Document& document);
@@ -63,6 +75,7 @@ private:
    const NodeRegistry& m_Registry;
    std::span<const NewGraphKind> m_NewKinds;
    const AssetDatabase& m_Database;
+   AnimationSystem& m_Animation;
    const FileDialogs& m_FileDialogs;
    std::function<void()> m_OnSaved;
 

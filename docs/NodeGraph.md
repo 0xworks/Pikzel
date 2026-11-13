@@ -239,6 +239,8 @@ if (!result.finishedEdit.empty()) {
 }
 ```
 
+**Showing a running graph.** `Draw` optionally takes a `NodeDebugState` per node, which the host fills from whatever runs the graph: a weight from 0 to 1 (a node at 0 is faded, and links are drawn thicker and brighter the more the node they leave contributes), a progress bar, and a line of live values. The editor gives them no meaning of its own, so the widget stays free of any one kind of graph; the editor's graph panel fills them from a character's animation graph as it plays (see [Animation.md](Animation.md#debugging)). Nodes are named by path, as diagnostics are, so a host can later describe nodes inside child graphs too.
+
 ### Translating to and from imgui-node-editor
 
 imgui-node-editor draws nodes, pins and links, and handles panning, zooming, selection and dragging, but it knows them only by number. The editor's work is translating between those numbers and the graph model:
