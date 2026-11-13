@@ -70,6 +70,28 @@ struct AnimationGraphEvent {
    bool operator==(const AnimationGraphEvent&) const = default;
 };
 
+// What one node of a playing graph is doing, for tools that show it (see InspectNodes).
+struct AnimationNodeState {
+   // How much the node's pose shows in the graph's pose, from 0 to 1: the product of the
+   // weights on the way down to it from the root. A Blend's a gets 1 - weight of the Blend's
+   // share, and its b weight of it; a Layered Blend's or Additive's base gets all of the node's
+   // share, as it shows at every weight, and its layer weight of it. 0 means the node is not in
+   // use: neither played nor sampled, because an input above it is at a negligible weight.
+   //
+   // A bone mask is not counted, as it weighs each joint differently, and nor is a mask that
+   // cannot be used, which leaves a layer out of the pose though its time still moves.
+   float weight = 0.0f;
+   // A Play Clip's normalized time, a Sample Clip's (clamped to [0, 1]), or, while it is
+   // synchronised, a Blend's shared time. Nothing for other nodes.
+   std::optional<float> time;
+   // The weight of a node that takes poses, clamped to [0, 1] as it is used.
+   std::optional<float> blendWeight;
+   // Whether a Blend is synchronised.
+   bool isSynchronised = false;
+
+   bool operator==(const AnimationNodeState&) const = default;
+};
+
 class AnimationGraphInstance {
 public:
    // An instance of graph, with its graph inputs at their defaults and every clip at its start.
@@ -129,7 +151,14 @@ public:
    // The clip events passed in the last update, in the order they were passed.
    std::span<const AnimationGraphEvent> GetEvents() const;
 
+   // The state of every node of the compiled graph, in the graph's order, as the instance stands
+   // now: what the last update left, under the graph input values set since. For tools, such as
+   // the graph editor showing a character's graph as it plays; it allocates, and is not needed
+   // to play the graph. Its weights make the same choices of inputs as the passes do.
+   std::vector<AnimationNodeState> InspectNodes() const;
+
 private:
+   void InspectNode(uint32_t index, float weight, std::span<AnimationNodeState> states) const;
    // sync is the stretch of shared time a synchronised Blend above the node played in this update,
    // or null when the node is in no synchronised Blend.
    rtm::vqvf UpdateNode(uint32_t index, std::span<const Clip* const> clips, float deltaTime, const PlaybackSpan* sync);

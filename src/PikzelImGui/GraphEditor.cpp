@@ -428,7 +428,7 @@ bool GraphEditor::IsEditing() {
 }
 
 
-GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics) {
+GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics, const std::span<const NodeDebugState> debug) {
    const ScopedId scopedId(id);
    GraphEditResult result;
 
@@ -454,7 +454,7 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
       nodeIds.push_back(node.id);
    }
    for (const NodeId nodeId : nodeIds) {
-      result |= DrawNode(root, graph, *graph.FindNode(nodeId), slot, registry, diagnostics);
+      result |= DrawNode(root, graph, *graph.FindNode(nodeId), slot, registry, diagnostics, FindNodeDebug(debug, nodeId));
    }
 
    canvas.drawnLinks.clear();
@@ -472,8 +472,15 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
       }
       const ed::LinkId linkId = canvas.GetLinkId(link.from, link.to);
       canvas.drawnLinks[linkId.Get()] = {link.from, link.to};
-      const ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex]));
-      ed::Link(linkId, MakePinId(from->id, *fromIndex), MakePinId(to->id, *toIndex), color, 2.0f);
+      ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex]));
+      float thickness = 2.0f;
+      // A link carries what its node contributes: thin and dim for a little, thick for all of it.
+      if (const NodeDebugState* fromDebug = FindNodeDebug(debug, from->id); fromDebug != nullptr && fromDebug->weight) {
+         const float weight = std::clamp(*fromDebug->weight, 0.0f, 1.0f);
+         thickness = 1.0f + 7.0f * weight;
+         color.w *= 0.2f + 0.8f * weight;
+      }
+      ed::Link(linkId, MakePinId(from->id, *fromIndex), MakePinId(to->id, *toIndex), color, thickness);
    }
 
    result |= HandleCreate(root, graph, slot, registry);
@@ -653,6 +660,16 @@ std::vector<NodeId> GraphEditor::MakeNodePath(const NodeId node) const {
 
 // The diagnostics about a node, and about anything inside its child graphs, which the node is
 // the only place to show while its child graph is not open.
+const NodeDebugState* GraphEditor::FindNodeDebug(const std::span<const NodeDebugState> debug, const NodeId node) const {
+   if (debug.empty()) {
+      return nullptr;
+   }
+   const std::vector<NodeId> path = MakeNodePath(node);
+   const auto found = std::ranges::find(debug, path, &NodeDebugState::node);
+   return found != debug.end() ? &*found : nullptr;
+}
+
+
 std::vector<const Diagnostic*> GraphEditor::FindNodeDiagnostics(const std::span<const Diagnostic> diagnostics, const NodeId node) const {
    const std::vector<NodeId> path = MakeNodePath(node);
    std::vector<const Diagnostic*> found;
@@ -667,8 +684,9 @@ std::vector<const Diagnostic*> GraphEditor::FindNodeDiagnostics(const std::span<
 
 // A node is drawn as its label on a colored title bar, then its inputs on the left and outputs on the right, each
 // input with its value beside it while it is not linked, then its other properties. A node with
-// problems has a border in the color of the worst.
-GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics) {
+// problems has a border in the color of the worst. A running graph's live state, if the host gives
+// it, goes below the title, and a node not in use is drawn faded.
+GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics, const NodeDebugState* debug) {
    GraphEditResult result;
    const NodeDescription* description = FindDescription(registry, node);
    const std::vector<const Diagnostic*> nodeDiagnostics = FindNodeDiagnostics(diagnostics, node.id);
@@ -679,6 +697,12 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    if (!nodeDiagnostics.empty()) {
       ed::PushStyleColor(ed::StyleColor_NodeBorder, hasError ? Theme::Error : Theme::Warning);
       ++pushedColors;
+   }
+
+   // Faded rather than hidden, so that the node can still be edited.
+   const bool isUnused = debug != nullptr && debug->weight && !(*debug->weight > 0.0f);
+   if (isUnused) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.4f);
    }
 
    ed::BeginNode(ToEditorId(node.id));
@@ -698,6 +722,18 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    ImGui::EndGroup();
    const float headerBottom = ImGui::GetItemRectMax().y + ed::GetStyle().NodePadding.y;
    ImGui::Dummy(ImVec2(0.0f, ed::GetStyle().NodePadding.y));
+
+   if (debug != nullptr) {
+      if (!debug->text.empty()) {
+         const ScopedColor color(ImGuiCol_Text, Theme::AccentHovered);
+         ImGui::TextUnformatted(debug->text.c_str());
+      }
+      if (debug->progress) {
+         const float progress = std::clamp(*debug->progress, 0.0f, 1.0f);
+         const std::string overlay = std::format("{:.2f}", progress);
+         ImGui::ProgressBar(progress, ImVec2(120.0_lp, ImGui::GetTextLineHeight()), overlay.c_str());
+      }
+   }
 
    // A graph input node labels its one output with the name of the graph input it reads, rather
    // than giving the name a row of its own.
@@ -787,6 +823,9 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       const ImVec2 headerMin(nodeMin.x + inset, nodeMin.y + inset);
       const ImVec2 headerMax(nodeMin.x + nodeSize.x - inset, headerBottom);
       drawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(GetNodeHeaderColor(node, description)), style.NodeRounding, ImDrawFlags_RoundTop);
+   }
+   if (isUnused) {
+      ImGui::PopStyleVar();
    }
    return result;
 }

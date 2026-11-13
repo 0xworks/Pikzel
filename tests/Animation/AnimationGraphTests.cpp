@@ -1129,3 +1129,84 @@ TEST_CASE("Compiled animation graphs check their masks", "[animation][graph][lay
    // Its inputs are checked as a Blend's are.
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Additive, .value = 0, .inputs = {0, 0}}}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
 }
+
+
+TEST_CASE("An instance says how much each node shows, and its time and weight, for tools", "[animation][graph][debug]") {
+   // Out of a Layered Blend at weight 0: a Blend of a Play Clip and a Sample Clip at the graph
+   // input's weight, under a Sample Clip that does not show.
+   const pk::CompiledAnimationGraph graph(
+      {
+         {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0},
+         {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 3},
+         {.kind = pk::AnimationNodeKind::Blend, .value = 0, .sync = 2, .inputs = {0, 1}, .state = 1},
+         {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 3},
+         {.kind = pk::AnimationNodeKind::LayeredBlend, .value = 2, .inputs = {2, 3}},
+      },
+      4,
+      {s_WalkId},
+      {{.name = "Weight", .defaultValue = 0.25f}},
+      {1.0f, 0.0f, 0.5f}
+   );
+   pk::AnimationGraphInstance instance(graph);
+   const pk::Clip walk = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&walk};
+   instance.Update(clips, 0.5f);
+
+   std::vector<pk::AnimationNodeState> states = instance.InspectNodes();
+   REQUIRE(states.size() == 5);
+   CHECK(states[4].weight == 1.0f);
+   CHECK(states[4].blendWeight == 0.0f);
+   CHECK_FALSE(states[4].time.has_value());
+   // The layer, at no weight, is not in use; the base shows fully.
+   CHECK(states[3].weight == 0.0f);
+   CHECK(states[3].time == 0.5f);
+   CHECK(states[2].weight == 1.0f);
+   CHECK(states[2].blendWeight == 0.25f);
+   CHECK_FALSE(states[2].isSynchronised);
+   CHECK_FALSE(states[2].time.has_value());
+   CHECK_THAT(states[0].weight, WithinAbs(0.75f, s_Tolerance));
+   // Half a second into a two-second clip.
+   REQUIRE(states[0].time.has_value());
+   CHECK_THAT(*states[0].time, WithinAbs(0.25f, s_Tolerance));
+   CHECK_THAT(states[1].weight, WithinAbs(0.25f, s_Tolerance));
+
+   // A weight beyond 1 counts as 1, so the Blend's a is no longer in use, but keeps its time.
+   REQUIRE(instance.SetInput("Weight", 2.0f));
+   states = instance.InspectNodes();
+   CHECK(states[2].blendWeight == 1.0f);
+   CHECK(states[0].weight == 0.0f);
+   CHECK_THAT(*states[0].time, WithinAbs(0.25f, s_Tolerance));
+   CHECK(states[1].weight == 1.0f);
+
+   // An empty graph has no nodes to inspect.
+   CHECK(pk::AnimationGraphInstance(pk::CompiledAnimationGraph()).InspectNodes().empty());
+}
+
+
+TEST_CASE("An instance gives a synchronised Blend's shared time, for tools", "[animation][graph][debug][sync]") {
+   const pk::CompiledAnimationGraph graph(
+      {
+         {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 2, .state = 0},
+         {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 2, .state = 1},
+         {.kind = pk::AnimationNodeKind::Blend, .value = 1, .sync = 0, .inputs = {0, 1}, .state = 2},
+      },
+      2,
+      {s_WalkId},
+      {{.name = "Sync", .type = pk::AnimationValueType::Bool, .defaultValue = 1.0f}},
+      {0.5f, 1.0f}
+   );
+   pk::AnimationGraphInstance instance(graph);
+   const pk::Clip walk = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&walk};
+   instance.Update(clips, 0.5f);
+
+   std::vector<pk::AnimationNodeState> states = instance.InspectNodes();
+   CHECK(states[2].isSynchronised);
+   REQUIRE(states[2].time.has_value());
+   CHECK_THAT(*states[2].time, WithinAbs(0.25f, s_Tolerance));
+
+   REQUIRE(instance.SetInput("Sync", false));
+   states = instance.InspectNodes();
+   CHECK_FALSE(states[2].isSynchronised);
+   CHECK_FALSE(states[2].time.has_value());
+}

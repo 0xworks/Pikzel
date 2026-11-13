@@ -132,6 +132,53 @@ std::span<const AnimationGraphEvent> AnimationGraphInstance::GetEvents() const {
 }
 
 
+std::vector<AnimationNodeState> AnimationGraphInstance::InspectNodes() const {
+   std::vector<AnimationNodeState> states(m_Graph->GetNodes().size());
+   for (std::size_t i = 0; i < states.size(); ++i) {
+      const AnimationGraphNode& node = m_Graph->GetNodes()[i];
+      AnimationNodeState& state = states[i];
+      if (node.kind == AnimationNodeKind::PlayClip) {
+         state.time = ClampNormalizedTime(m_Times[node.state]);
+      } else if (node.kind == AnimationNodeKind::SampleClip) {
+         state.time = ClampNormalizedTime(m_Values[node.value]);
+      } else {
+         state.blendWeight = GetBlendWeight(node);
+         if (node.kind == AnimationNodeKind::Blend && IsSynchronised(node)) {
+            state.isSynchronised = true;
+            state.time = ClampNormalizedTime(m_Times[node.state]);
+         }
+      }
+   }
+   // Nodes not reached from the root keep a weight of 0. The compiler leaves none out, but a
+   // graph made by hand may hold them.
+   if (m_Graph->GetRoot() != NoAnimationNode) {
+      InspectNode(m_Graph->GetRoot(), 1.0f, states);
+   }
+   return states;
+}
+
+
+// Hands the node's share down to its inputs, skipping those UpdateNode and EvaluateNode skip.
+void AnimationGraphInstance::InspectNode(const uint32_t index, const float weight, const std::span<AnimationNodeState> states) const {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   states[index].weight = weight;
+   if (!TakesPoses(node.kind)) {
+      return;
+   }
+   const float blendWeight = GetBlendWeight(node);
+   if (node.kind == AnimationNodeKind::Blend) {
+      if (blendWeight < 1.0f - NegligibleBlendWeight) {
+         InspectNode(node.inputs[0], weight * (1.0f - blendWeight), states);
+      }
+   } else {
+      InspectNode(node.inputs[0], weight, states);
+   }
+   if (blendWeight > NegligibleBlendWeight) {
+      InspectNode(node.inputs[1], weight * blendWeight, states);
+   }
+}
+
+
 float AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) const {
    // Written out rather than std::clamp, which would let a NaN through: here it becomes 0.
    const float weight = m_Values[node.value];

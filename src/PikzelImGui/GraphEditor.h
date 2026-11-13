@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -40,6 +41,12 @@
 // that depends on the graph staying the same: each frame it puts nodes where the graph's layout
 // says, and leaves a child graph that is no longer there. A host opening a different document
 // uses a new GraphEditor, as each document keeps its own view of its graphs.
+//
+// A host that runs the graph can also show what it is doing, by giving Draw a NodeDebugState for
+// each node it knows about: a weight that fades nodes not in use and draws links thicker the
+// more they carry, a progress bar and a line of live values. The editor gives these no meaning
+// of its own; the host decides what they say (the editor's graph panel shows a character's
+// animation graph as it plays).
 namespace Pikzel {
 
 class AssetDatabase;
@@ -76,6 +83,24 @@ struct GraphEditResult {
    GraphEditResult& operator|=(const GraphEditResult& other);
 };
 
+// What a host shows of one node of a running graph (see Draw). Read-only: it is drawn over the
+// node, and changes nothing.
+struct NodeDebugState {
+   // The node, by its path, as diagnostics name nodes: the ids of the nodes owning its graph,
+   // then its own.
+   std::vector<NodeId> node;
+   // How much the node contributes to the graph's result, from 0 to 1, where the domain has such
+   // a thing. A node at 0 is drawn faded, as not in use, and the links from its outputs are
+   // drawn thicker and brighter the more it contributes. Nothing draws the node and its links
+   // as usual.
+   std::optional<float> weight;
+   // Progress through something, from 0 to 1, drawn as a bar below the title, such as a clip's
+   // time.
+   std::optional<float> progress;
+   // Live values, drawn below the title. May hold several lines.
+   std::string text;
+};
+
 class GraphEditor {
 public:
    GraphEditor();
@@ -87,8 +112,9 @@ public:
    // Draws the graph, filling the space available, and edits it in place. root is the graph of
    // the document; the editor shows root, or a graph nested in it that the user opened.
    // diagnostics, from validation and the domain's compiler, are shown on the nodes they
-   // concern.
-   GraphEditResult Draw(const char* id, Graph& root, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
+   // concern. debug, if given, is what the graph is doing as it runs, shown on the nodes and
+   // links it concerns.
+   GraphEditResult Draw(const char* id, Graph& root, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics, std::span<const NodeDebugState> debug = {});
 
    // Draws the list of root's graph inputs, colored by type, which inputs can be added to,
    // removed from, selected in, and dragged from onto the canvas to make a graph input node
@@ -126,7 +152,7 @@ private:
    void DrawBreadcrumbs(Graph& root, const NodeRegistry& registry);
    void DrawGraphDiagnostics(std::span<const Diagnostic> diagnostics) const;
    void PlaceNodes(Canvas& canvas, Graph& graph);
-   GraphEditResult DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
+   GraphEditResult DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics, const NodeDebugState* debug);
    GraphEditResult HandleCreate(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry);
    GraphEditResult HandleDelete(Graph& graph);
    GraphEditResult HandleEdits(Graph& graph);
@@ -142,6 +168,8 @@ private:
 
    // The diagnostics about the node with the given id in the current graph.
    std::vector<const Diagnostic*> FindNodeDiagnostics(std::span<const Diagnostic> diagnostics, NodeId node) const;
+   // The debug state of the node with the given id in the current graph, or null.
+   const NodeDebugState* FindNodeDebug(std::span<const NodeDebugState> debug, NodeId node) const;
    // The path to a node of the current graph, as GraphEditResult::node and diagnostics give it.
    std::vector<NodeId> MakeNodePath(NodeId node) const;
    std::string GetCanvasKey() const;
