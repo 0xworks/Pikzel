@@ -167,6 +167,22 @@ ImVec4 GetPinTypeColor(const NodeRegistry& registry, const std::string_view type
 }
 
 
+// A node's title: the value of its type's title field (a state's name) when it has one and it is
+// not empty, or else its type's label.
+std::string GetNodeTitle(const Node& node, const NodeDescription& description) {
+   if (!description.titleField.empty()) {
+      const FieldDescription* field = description.FindField(description.titleField);
+      const void* properties = description.GetProperties(node.properties);
+      if (field != nullptr && field->type == FieldType::String && properties != nullptr) {
+         if (const std::string& title = field->Get<std::string>(properties); !title.empty()) {
+            return title;
+         }
+      }
+   }
+   return description.label;
+}
+
+
 // The color of a node's title bar: the color its type was registered with, normally that of the
 // pin type it is about, or else one shared by the nodes of its category, worked out from the
 // category's name as pin colors are from their type's. Either is made darker and less saturated,
@@ -732,7 +748,7 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    // The title, on a colored bar drawn behind it once the node's size is known (below).
    ImGui::BeginGroup();
    if (description != nullptr) {
-      ImGui::TextUnformatted(description->label.c_str());
+      ImGui::TextUnformatted(GetNodeTitle(node, *description).c_str());
    } else {
       ImGui::Text("%s (unknown)", node.type.c_str());
    }
@@ -1279,7 +1295,7 @@ GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& reg
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.size() == 1) {
       if (Link* link = graph.FindLink(m_SelectedLinks.front().first, m_SelectedLinks.front().second)) {
-         return DrawLinkProperties(graph, *link, registry);
+         return DrawLinkProperties(root, graph, *link, registry);
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.empty()) {
       ImGui::TextDisabled("Select a node, link or graph input to see its properties.");
@@ -1350,23 +1366,83 @@ GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node&
 }
 
 
-GraphEditResult GraphEditor::DrawLinkProperties(Graph& graph, Link& link, const NodeRegistry& registry) {
+// A link is named by the nodes it joins, by their titles, so that a transition reads as "Idle to
+// Walk". Its properties are drawn with the generic field widgets, except for two things those
+// cannot do on their own. A List field (a transition's conditions) has buttons to add and remove
+// elements: a link's list stands for no pins, so it can change length freely, unlike a node's
+// pin list. And a String field hinted as naming a graph input is chosen from the root graph's
+// inputs, as a graph input node's input is.
+GraphEditResult GraphEditor::DrawLinkProperties(const Graph& root, Graph& graph, Link& link, const NodeRegistry& registry) {
    GraphEditResult result;
-   ImGui::SeparatorText(std::format("Link {}.{} to {}.{}", link.from.node, link.from.pin, link.to.node, link.to.pin).c_str());
+   const auto describeEnd = [&](const PinRef& end) {
+      const Node* node = graph.FindNode(end.node);
+      const NodeDescription* description = node != nullptr ? FindDescription(registry, *node) : nullptr;
+      return description != nullptr ? GetNodeTitle(*node, *description) : std::format("{}", end.node);
+   };
+   ImGui::SeparatorText(std::format("Link {} to {}", describeEnd(link.from), describeEnd(link.to)).c_str());
    const GraphKindDescription* kind = registry.FindGraphKind(graph.GetKind());
    void* properties = kind != nullptr ? kind->GetLinkProperties(link.properties) : nullptr;
    if (properties == nullptr) {
       ImGui::TextDisabled("Links in this graph have no properties.");
       return result;
    }
+
+   // Link properties are not tied to a node, so a change cannot be written into a compiled graph
+   // as a node's value can: hosts treat it as a change to anything.
+   const auto drawField = [&](const FieldDescription& field, void* object, const std::string& label) {
+      const ScopedId id(field.name.data());
+      FieldDescription labelled = field;
+      labelled.label = label;
+      GraphEditResult edit;
+      if (field.type == FieldType::String && field.settings.hint == FieldHint::GraphInput) {
+         std::string& input = field.Get<std::string>(object);
+         std::vector<const char*> names;
+         int index = -1;
+         for (const GraphInput& declared : root.GetInputs()) {
+            if (declared.name == input) {
+               index = static_cast<int>(names.size());
+            }
+            names.push_back(declared.name.c_str());
+         }
+         if (Widgets::Combo(label.c_str(), index, names) && index >= 0) {
+            input = names[static_cast<std::size_t>(index)];
+            edit = MakeStructureEdit(std::format("Choose {}", field.label));
+         }
+      } else {
+         edit = MakeValueEdit(DrawField(labelled, object, m_RotationEditor), {}, field);
+      }
+      edit.field.clear();
+      result |= edit;
+   };
+
    if (const PropertyTable table("Link"); table) {
       for (const FieldDescription& field : kind->linkFields) {
-         const ScopedId id(field.name.data());
-         // Link properties are not tied to a node, so the change cannot be written into a
-         // compiled graph as a node's value can: hosts treat it as a change to anything.
-         GraphEditResult edit = MakeValueEdit(DrawField(field, properties, m_RotationEditor), {}, field);
-         edit.field.clear();
-         result |= edit;
+         if (field.type != FieldType::List) {
+            drawField(field, properties, field.label);
+            continue;
+         }
+         const ScopedId listId(field.name.data());
+         std::optional<std::size_t> removal;
+         for (std::size_t i = 0; i < field.GetListSize(properties); ++i) {
+            const ScopedId elementId(static_cast<int>(i));
+            void* element = field.GetListElement(properties, i);
+            for (const FieldDescription& elementField : field.elementFields) {
+               drawField(elementField, element, std::format("{} {}: {}", field.label, i + 1, elementField.label));
+            }
+            Widgets::Row("");
+            if (ImGui::SmallButton(std::format("Remove {} {}", field.label, i + 1).c_str())) {
+               removal = i;
+            }
+         }
+         Widgets::Row(field.label.c_str());
+         if (ImGui::SmallButton("Add")) {
+            field.ResizeList(properties, field.GetListSize(properties) + 1);
+            result |= MakeStructureEdit(std::format("Add to {}", field.label));
+         }
+         if (removal) {
+            field.EraseListElement(properties, *removal);
+            result |= MakeStructureEdit(std::format("Remove from {}", field.label));
+         }
       }
    }
    return result;

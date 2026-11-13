@@ -18,6 +18,7 @@ target_sources(
       Animation/PlaybackTests.cpp
       Animation/RootMotionTests.cpp
       Animation/SkeletonTests.cpp
+      Animation/StateMachineTests.cpp
       Asset/AnimationChannelTests.cpp
       Asset/AssetDatabaseTests.cpp
       Asset/AssetFileTests.cpp

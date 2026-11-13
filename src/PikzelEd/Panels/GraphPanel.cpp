@@ -6,6 +6,7 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Graph/GraphAlgorithms.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -29,7 +30,9 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -373,9 +376,11 @@ const AnimationGraphInstance* GraphPanel::DrawDebugTarget(Document& document, co
 
 // Each compiled node is shown on the authored node it came from: how much of the pose it makes,
 // as the weight, its time as a bar, and for a node that takes poses, its own weight. A clip
-// chosen through a clip input is named, as the node shows only the link. Graph input nodes show
-// their input's value. The Output Pose node has no compiled node of its own, and nodes the
-// compiler left out (those not leading to the output) are shown as they are.
+// chosen through a clip input is named, as the node shows only the link. A State Machine names
+// the state it is in, and each of its states says whether it is the one playing, or being left
+// or entered, with its share of the pose. Graph input nodes, in any graph, show their input's
+// value. The Output Pose node has no compiled node of its own, and nodes the compiler left out
+// (those not leading to the output) are shown as they are.
 std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const {
    const CompiledAnimationGraph& graph = instance.GetGraph();
    const auto getAssetName = [&](const AssetId id) {
@@ -387,14 +392,47 @@ std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document
    };
 
    std::vector<NodeDebugState> states;
+   // The state for the authored node at a path, made the first time it is asked for: a Clip
+   // State is both a compiled Play Clip and a state of its machine, and shows both.
+   const auto findState = [&](const std::vector<NodeId>& path) -> NodeDebugState& {
+      const auto found = std::ranges::find(states, path, &NodeDebugState::node);
+      return found != states.end() ? *found : states.emplace_back(NodeDebugState{.node = path});
+   };
+   const auto appendText = [](NodeDebugState& debug, const std::string_view text) {
+      debug.text += debug.text.empty() ? std::string(text) : std::format("\n{}", text);
+   };
+
    const std::vector<AnimationNodeState> nodes = instance.InspectNodes();
    for (std::size_t i = 0; i < nodes.size(); ++i) {
       const AnimationGraphNode& node = graph.GetNodes()[i];
       const AnimationNodeState& state = nodes[i];
-      if (node.source == NodeId::Invalid) {
+      if (node.source.empty()) {
          continue;
       }
-      NodeDebugState& debug = states.emplace_back(NodeDebugState{.node = {node.source}, .weight = state.weight, .progress = state.time});
+      NodeDebugState& debug = findState(node.source);
+      debug.weight = state.weight;
+      debug.progress = state.time;
+      if (state.currentState) {
+         // A state machine's states are shown in its child graph, each with its share of the
+         // pose, the one being played named as current and the one being entered with how far
+         // through the transition it is.
+         const AnimationStateMachine& machine = graph.GetStateMachines()[node.stateMachine];
+         const std::string& current = machine.states[*state.currentState].name;
+         debug.text = state.nextState ? std::format("{} to {}, {:.0f}%", current, machine.states[*state.nextState].name, state.transitionProgress * 100.0f) : current;
+         for (uint32_t s = 0; s < machine.states.size(); ++s) {
+            NodeDebugState& stateDebug = findState(machine.states[s].source);
+            if (s == *state.currentState) {
+               stateDebug.weight = state.weight * (1.0f - state.transitionProgress);
+               appendText(stateDebug, state.nextState ? "Leaving" : "Current");
+            } else if (state.nextState && s == *state.nextState) {
+               stateDebug.weight = state.weight * state.transitionProgress;
+               appendText(stateDebug, std::format("Entering, {:.0f}%", state.transitionProgress * 100.0f));
+            } else {
+               stateDebug.weight = 0.0f;
+            }
+         }
+         continue;
+      }
       if (state.blendWeight || state.point) {
          if (state.blendWeight) {
             debug.text = std::format("Weight {:.2f}", *state.blendWeight);
@@ -407,26 +445,31 @@ std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document
             debug.text += ", synchronised";
          }
       } else if (node.clip < graph.GetClipInputs().size()) {
-         debug.text = getAssetName(instance.GetClips()[node.clip]);
+         appendText(debug, getAssetName(instance.GetClips()[node.clip]));
       }
    }
 
-   for (const Node& node : document.graph.GetNodes()) {
-      if (node.type != GraphInputNodeType) {
-         continue;
+   // Graph input nodes, in every graph of the document: a state's graph can read inputs too.
+   ForEachGraph(document.graph, m_Registry, [&](const GraphVisit& visit) {
+      for (const Node& node : visit.graph.GetNodes()) {
+         if (node.type != GraphInputNodeType) {
+            continue;
+         }
+         const std::string& name = std::any_cast<const GraphInputNode&>(node.properties).Input;
+         std::string text;
+         if (const std::optional<uint32_t> input = graph.FindInput(name)) {
+            const float value = instance.GetInputValues()[*input];
+            text = graph.GetInputs()[*input].type == AnimationValueType::Float ? std::format("{:.2f}", value) : std::string(value != 0.0f ? "On" : "Off");
+         } else if (const std::optional<uint32_t> clipInput = graph.FindClipInput(name)) {
+            text = getAssetName(instance.GetClipInputValues()[*clipInput]);
+         } else {
+            continue;
+         }
+         std::vector<NodeId> path(visit.path.begin(), visit.path.end());
+         path.push_back(node.id);
+         states.push_back({.node = std::move(path), .text = std::move(text)});
       }
-      const std::string& name = std::any_cast<const GraphInputNode&>(node.properties).Input;
-      std::string text;
-      if (const std::optional<uint32_t> input = graph.FindInput(name)) {
-         const float value = instance.GetInputValues()[*input];
-         text = graph.GetInputs()[*input].type == AnimationValueType::Bool ? std::string(value != 0.0f ? "On" : "Off") : std::format("{:.2f}", value);
-      } else if (const std::optional<uint32_t> clipInput = graph.FindClipInput(name)) {
-         text = getAssetName(instance.GetClipInputValues()[*clipInput]);
-      } else {
-         continue;
-      }
-      states.push_back({.node = {node.id}, .text = std::move(text)});
-   }
+   });
    return states;
 }
 

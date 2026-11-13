@@ -71,6 +71,8 @@ Because properties are ordinary described fields (`Core/Reflection.h`), everythi
 
 A `NodeDescription` has no evaluate function. How a node runs belongs to its domain's compiler: an animation graph wants inputs resolved to indices and typed data, a sound graph must not allocate on the audio thread, and a shader graph produces source code rather than values. A single evaluation interface would fit none of them well.
 
+A node type can name a String field as its **title field** (`NodeSettings::titleField`), whose value the editor shows as the node's title in place of the type's label, when it is not empty: a state machine's states are told apart by their names, not by all being called State.
+
 Enum fields cannot yet be bound to inputs (it is a compile error). Every enum would map to the same pin type, `Enum`, so any enum output could be linked to any enum input; enums need a pin type each, which will be added when a node needs one.
 
 ### Pin lists
@@ -98,6 +100,8 @@ A list is still one field, so serialization, undo (a snapshot of the graph) and 
 registry.RegisterGraphKind<Transition>("test.states", {.allowsCycles = true})
    .Field<&Transition::Duration>("duration", {.min = 0.0f, .unit = "s"});
 ```
+
+Link properties may include a list (`ListField`, a `std::vector` of a described struct, as for a pin list), which the editor edits with buttons to add and remove elements: a transition's conditions are a list of `{input, test, value}`. A String field with `FieldHint::GraphInput` names one of the graph's inputs, and the editor offers the root graph's inputs to choose from, wherever the field is, since graph inputs belong to the whole graph rather than to the child graph being edited.
 
 A kind may also list the pin types its graphs may have graph inputs of (`inputTypes`), when its nodes or its compiler can use only some: an animation graph's are Float, Bool and `anim.Clip`, since those are what its nodes take and its compiled graph can hold. With no list, any pin type that has a value may be a graph input's. The editor offers only the types allowed, and validation reports a graph input of any other, as a hand-edited file might have.
 
@@ -254,7 +258,9 @@ if (!result.finishedEdit.empty()) {
 }
 ```
 
-**Showing a running graph.** `Draw` optionally takes a `NodeDebugState` per node, which the host fills from whatever runs the graph: a weight from 0 to 1 (a node at 0 is faded, and links are drawn thicker and brighter the more the node they leave contributes), a progress bar, and a line of live values. The editor gives them no meaning of its own, so the widget stays free of any one kind of graph; the editor's graph panel fills them from a character's animation graph as it plays (see [Animation.md](Animation.md#debugging)). Nodes are named by path, as diagnostics are, so a host can later describe nodes inside child graphs too.
+**Showing a running graph.** `Draw` optionally takes a `NodeDebugState` per node, which the host fills from whatever runs the graph: a weight from 0 to 1 (a node at 0 is faded, and links are drawn thicker and brighter the more the node they leave contributes), a progress bar, and a line of live values. The editor gives them no meaning of its own, so the widget stays free of any one kind of graph; the editor's graph panel fills them from a character's animation graph as it plays (see [Animation.md](Animation.md#debugging)). Nodes are named by path, as diagnostics are, so a host can describe nodes inside child graphs too, as the graph panel does for an animation graph's state machines and states.
+
+Selecting a link shows its properties, if its graph's kind has any, under a title naming the two nodes it joins (by their titles, so a transition reads "Link Walk to Run").
 
 ### Translating to and from imgui-node-editor
 

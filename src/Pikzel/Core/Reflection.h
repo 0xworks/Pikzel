@@ -77,10 +77,11 @@ std::string_view GetFieldTypeName(FieldType type);
 // How tools should present a field, where its type alone does not say.
 enum class FieldHint {
    None,
-   Color,  // a Float3 holding a linear RGB color
-   Angle,  // a Float holding an angle in radians, shown in degrees
-   Asset,  // a Guid naming an asset (see Asset/AssetId.h), or a GuidMap of them
-   Entity, // an Id naming an entity in the same scene
+   Color,      // a Float3 holding a linear RGB color
+   Angle,      // a Float holding an angle in radians, shown in degrees
+   Asset,      // a Guid naming an asset (see Asset/AssetId.h), or a GuidMap of them
+   Entity,     // an Id naming an entity in the same scene
+   GraphInput, // a String naming a graph input of the node graph it is in (see Graph/Graph.h)
 };
 
 // The name of one value of an enum, for saving it as text and choosing it from a list.

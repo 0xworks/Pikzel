@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <format>
+#include <map>
 #include <stdexcept>
 
 namespace Pikzel {
@@ -29,7 +31,11 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 : m_Graph(&graph)
 , m_Clips(graph.GetClips().begin(), graph.GetClips().end())
 , m_Times(graph.GetStateCount(), 0.0f)
+, m_Machines(graph.GetStateMachines().size())
 , m_RootMotion(rtm::vqv_identity()) {
+   for (std::size_t i = 0; i < m_Machines.size(); ++i) {
+      m_Machines[i].current = graph.GetStateMachines()[i].entry;
+   }
    m_Values.reserve(graph.GetValueCount());
    for (const AnimationGraphInput& input : graph.GetInputs()) {
       m_Values.push_back(input.defaultValue);
@@ -97,6 +103,12 @@ void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, co
    CheckClipCount(*m_Graph, clips);
    m_Events.clear();
    m_RootMotion = m_Graph->GetRoot() == NoAnimationNode ? rtm::vqv_identity() : UpdateNode(m_Graph->GetRoot(), clips, deltaTime, nullptr);
+   const std::span<const AnimationGraphInput> inputs = m_Graph->GetInputs();
+   for (std::size_t i = 0; i < inputs.size(); ++i) {
+      if (inputs[i].type == AnimationValueType::Trigger) {
+         m_Values[i] = 0.0f;
+      }
+   }
 }
 
 
@@ -147,6 +159,13 @@ std::vector<AnimationNodeState> AnimationGraphInstance::InspectNodes() const {
             state.isSynchronised = true;
             state.time = ClampNormalizedTime(m_Times[node.state]);
          }
+      } else if (node.kind == AnimationNodeKind::StateMachine) {
+         const MachineState& machine = m_Machines[node.stateMachine];
+         state.currentState = machine.current;
+         if (machine.transition) {
+            state.nextState = m_Graph->GetStateMachines()[node.stateMachine].transitions[*machine.transition].target;
+            state.transitionProgress = GetTransitionWeight(node);
+         }
       } else {
          state.blendWeight = GetBlendWeight(node);
       }
@@ -170,6 +189,18 @@ void AnimationGraphInstance::InspectNode(const uint32_t index, const float weigh
    if (node.kind == AnimationNodeKind::BlendSpace) {
       for (const MixedInput& input : GetMixedInputs(node).Get()) {
          InspectNode(input.node, weight * input.weight, states);
+      }
+      return;
+   }
+   if (node.kind == AnimationNodeKind::StateMachine) {
+      const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+      const MachineState& state = m_Machines[node.stateMachine];
+      const float progress = GetTransitionWeight(node);
+      if (progress < 1.0f - NegligibleBlendWeight) {
+         InspectNode(machine.states[state.current].node, weight * (1.0f - progress), states);
+      }
+      if (state.transition && progress > NegligibleBlendWeight) {
+         InspectNode(machine.states[machine.transitions[*state.transition].target].node, weight * progress, states);
       }
       return;
    }
@@ -276,6 +307,13 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
       case AnimationNodeKind::LayeredBlend:
       case AnimationNodeKind::Additive:
          return GetLeaderTime(node.inputs[0]);
+      case AnimationNodeKind::StateMachine: {
+         // The state it is going to, in a transition, as that is where it is heading.
+         const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+         const MachineState& state = m_Machines[node.stateMachine];
+         const uint32_t leader = state.transition ? machine.transitions[*state.transition].target : state.current;
+         return GetLeaderTime(machine.states[leader].node);
+      }
       default:
          return std::nullopt;
    }
@@ -313,6 +351,10 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
 // its own (or of a sync group within it), and its root motion is not used. Its events are.
 rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::StateMachine) {
+      // A state machine keeps time of its own: no sync group above reaches into it.
+      return UpdateStateMachine(node, clips, deltaTime);
+   }
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
       const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
       if (GetBlendWeight(node) > NegligibleBlendWeight) {
@@ -412,6 +454,10 @@ std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
       return GetRate(node.inputs[0], clips);
    }
+   if (node.kind == AnimationNodeKind::StateMachine) {
+      // It keeps its own time (see UpdateNode), so it adds nothing to a sync group's rate.
+      return std::nullopt;
+   }
    const Clip* clip = FindClip(node, clips);
    if (node.kind != AnimationNodeKind::PlayClip || clip == nullptr || !(clip->GetDuration() > 0.0f)) {
       return std::nullopt;
@@ -477,6 +523,29 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
       }
       return;
    }
+   if (node.kind == AnimationNodeKind::StateMachine) {
+      // The same choice of states as UpdateStateMachine makes.
+      const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+      const MachineState& state = m_Machines[node.stateMachine];
+      const uint32_t from = machine.states[state.current].node;
+      if (!state.transition) {
+         EvaluateNode(from, clips, masks, skeleton, pose, poseBuffer);
+         return;
+      }
+      const uint32_t to = machine.states[machine.transitions[*state.transition].target].node;
+      const float weight = GetTransitionWeight(node);
+      if (weight >= 1.0f - NegligibleBlendWeight) {
+         EvaluateNode(to, clips, masks, skeleton, pose, poseBuffer);
+         return;
+      }
+      EvaluateNode(from, clips, masks, skeleton, pose, poseBuffer);
+      if (weight > NegligibleBlendWeight) {
+         const std::span<rtm::vqvf> buffer = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
+         EvaluateNode(to, clips, masks, skeleton, buffer, poseBuffer + 1);
+         BlendPoses(pose, buffer, weight, pose);
+      }
+      return;
+   }
 
    const Clip* clip = FindClip(node, clips);
    if (clip == nullptr) {
@@ -489,6 +558,220 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
    }
    const float time = node.kind == AnimationNodeKind::PlayClip ? m_Times[node.state] : m_Values[node.value];
    SampleClip(*clip, skeleton, ClampNormalizedTime(time) * clip->GetDuration(), pose);
+}
+
+
+float AnimationGraphInstance::GetTransitionWeight(const AnimationGraphNode& node) const {
+   const MachineState& state = m_Machines[node.stateMachine];
+   if (!state.transition) {
+      return 0.0f;
+   }
+   const float duration = m_Graph->GetStateMachines()[node.stateMachine].transitions[*state.transition].duration;
+   return duration > 0.0f ? std::min(state.elapsed / duration, 1.0f) : 1.0f;
+}
+
+
+// Out of a transition, the machine first looks for one to start, so that a transition whose
+// conditions became true since the last update starts now, and plays this update's time, rather
+// than waiting for the next. Then the states in use are updated (see AnimationGraphInstance.h),
+// each keeping its own time, as a state machine is in no sync group.
+rtm::vqvf AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) {
+   const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+   MachineState& state = m_Machines[node.stateMachine];
+
+   if (!state.transition) {
+      if (const std::optional<uint32_t> transition = FindTransition(node, clips, deltaTime)) {
+         const AnimationStateTransition& starting = machine.transitions[*transition];
+         // A synchronised transition starts the state entered where the one left is in its
+         // cycle; any other, at its start.
+         std::optional<float> time;
+         if (starting.isSynchronised) {
+            time = GetLeaderTime(machine.states[state.current].node);
+         }
+         Restart(machine.states[starting.target].node, time);
+         state.transition = *transition;
+         state.elapsed = 0.0f;
+         m_Events.push_back({.kind = AnimationGraphEventKind::StateEntered, .stateMachine = node.stateMachine, .state = starting.target});
+      }
+   }
+
+   const uint32_t from = machine.states[state.current].node;
+   if (!state.transition) {
+      return UpdateNode(from, clips, deltaTime, nullptr);
+   }
+
+   // A cross-fade runs forwards whichever way the clips play.
+   const AnimationStateTransition& transition = machine.transitions[*state.transition];
+   state.elapsed += std::abs(deltaTime);
+   const float weight = GetTransitionWeight(node);
+   const uint32_t to = machine.states[transition.target].node;
+   // The same choices as EvaluateNode makes, from the weight the update ends with: a state at a
+   // negligible weight neither moves nor is sampled.
+   const bool isFromUsed = weight < 1.0f - NegligibleBlendWeight;
+   const bool isToUsed = weight > NegligibleBlendWeight;
+   const rtm::vqvf fromMotion = isFromUsed ? UpdateNode(from, clips, deltaTime, nullptr) : rtm::vqv_identity();
+   const rtm::vqvf toMotion = isToUsed ? UpdateNode(to, clips, deltaTime, nullptr) : rtm::vqv_identity();
+
+   if (state.elapsed >= transition.duration) {
+      m_Events.push_back({.kind = AnimationGraphEventKind::StateExited, .stateMachine = node.stateMachine, .state = state.current});
+      state.current = transition.target;
+      state.transition.reset();
+      state.elapsed = 0.0f;
+   }
+   if (!isFromUsed) {
+      return toMotion;
+   }
+   if (!isToUsed) {
+      return fromMotion;
+   }
+   return BlendRootMotion(fromMotion, toMotion, weight);
+}
+
+
+// Transitions are tried in the order the compiler put them in (by priority, then as authored),
+// and the first that can start wins, so a transition of higher priority is never passed over for
+// a later one whose conditions also hold.
+std::optional<uint32_t> AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) const {
+   const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+   const AnimationMachineState& state = machine.states[m_Machines[node.stateMachine].current];
+   for (uint32_t i = state.firstTransition; i < state.firstTransition + state.transitionCount; ++i) {
+      const AnimationStateTransition& transition = machine.transitions[i];
+      const std::span<const AnimationTransitionCondition> conditions = std::span(machine.conditions).subspan(transition.firstCondition, transition.conditionCount);
+      if (!std::ranges::all_of(conditions, [&](const AnimationTransitionCondition& condition) {
+             return IsConditionTrue(condition);
+          })) {
+         continue;
+      }
+      if (transition.isAtEnd) {
+         // Asked before the state moves on in this update, so the question is whether it will be
+         // close enough to its end once it has: within the duration, plus this update.
+         const std::optional<float> remaining = GetRemainingTime(state.node, clips, deltaTime < 0.0f ? -1.0f : 1.0f);
+         if (!remaining || *remaining > transition.duration + std::abs(deltaTime)) {
+            continue;
+         }
+      }
+      return i;
+   }
+   return std::nullopt;
+}
+
+
+bool AnimationGraphInstance::IsConditionTrue(const AnimationTransitionCondition& condition) const {
+   const float value = m_Values[condition.value];
+   switch (condition.test) {
+      case TransitionTest::IsTrue:
+         return value != 0.0f;
+      case TransitionTest::IsFalse:
+         return value == 0.0f;
+      case TransitionTest::Greater:
+         return value > condition.threshold;
+      case TransitionTest::Less:
+         return value < condition.threshold;
+   }
+   return false;
+}
+
+
+// From the normalized time of the clip that leads the pose and the rate its time goes at: a clip
+// with half its length to go, at a rate of 0.5 clip lengths a second, has a second left. A
+// looping clip reaches its end once in each cycle, so an At End transition from it starts near
+// the end of whichever cycle it is in when its conditions hold. A State Machine's pose is led by
+// its current state, or by the state it is going to.
+std::optional<float> AnimationGraphInstance::GetRemainingTime(const uint32_t index, const std::span<const Clip* const> clips, const float direction) const {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::StateMachine) {
+      const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+      const MachineState& state = m_Machines[node.stateMachine];
+      const uint32_t leader = state.transition ? machine.transitions[*state.transition].target : state.current;
+      return GetRemainingTime(machine.states[leader].node, clips, direction);
+   }
+   const std::optional<float> time = GetLeaderTime(index);
+   const std::optional<float> rate = GetRate(index, clips);
+   if (!time || !rate || *rate == 0.0f) {
+      return std::nullopt;
+   }
+   const float forwardRate = *rate * direction;
+   const float clamped = ClampNormalizedTime(*time);
+   return forwardRate > 0.0f ? (1.0f - clamped) / forwardRate : clamped / -forwardRate;
+}
+
+
+void AnimationGraphInstance::Restart(const uint32_t index, const std::optional<float> time) {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   switch (node.kind) {
+      case AnimationNodeKind::PlayClip:
+         m_Times[node.state] = time.value_or(m_Values[node.value] < 0.0f ? 1.0f : 0.0f);
+         return;
+      case AnimationNodeKind::SampleClip:
+         return;
+      case AnimationNodeKind::LayeredBlend:
+      case AnimationNodeKind::Additive:
+         for (const uint32_t input : node.inputs) {
+            Restart(input, time);
+         }
+         return;
+      case AnimationNodeKind::BlendSpace:
+         m_Times[node.state] = time.value_or(0.0f);
+         for (const uint32_t input : m_Graph->GetBlendSpaces()[node.blendSpace].inputs) {
+            Restart(input, time);
+         }
+         return;
+      case AnimationNodeKind::StateMachine: {
+         const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+         m_Machines[node.stateMachine] = {.current = machine.entry};
+         Restart(machine.states[machine.entry].node, time);
+         return;
+      }
+   }
+}
+
+
+// Nodes are matched by the authored node they were compiled from, which survives recompiling:
+// node ids are kept in the graph file, while compiled indices change with every edit.
+void AnimationGraphInstance::CarryOver(const AnimationGraphInstance& previous) {
+   const CompiledAnimationGraph& old = *previous.m_Graph;
+   const std::span<const AnimationGraphInput> inputs = m_Graph->GetInputs();
+   for (std::size_t i = 0; i < inputs.size(); ++i) {
+      if (const std::optional<uint32_t> before = old.FindInput(inputs[i].name); before && old.GetInputs()[*before].type == inputs[i].type) {
+         m_Values[i] = previous.m_Values[*before];
+      }
+   }
+   const std::span<const std::string> clipInputs = m_Graph->GetClipInputs();
+   for (std::size_t i = 0; i < clipInputs.size(); ++i) {
+      if (const std::optional<uint32_t> before = old.FindClipInput(clipInputs[i])) {
+         m_Clips[i] = previous.m_Clips[*before];
+      }
+   }
+
+   std::map<std::vector<NodeId>, uint32_t> oldNodes;
+   for (uint32_t i = 0; i < old.GetNodes().size(); ++i) {
+      if (!old.GetNodes()[i].source.empty()) {
+         oldNodes.emplace(old.GetNodes()[i].source, i);
+      }
+   }
+   for (const AnimationGraphNode& node : m_Graph->GetNodes()) {
+      const auto found = oldNodes.find(node.source);
+      if (found == oldNodes.end()) {
+         continue;
+      }
+      const AnimationGraphNode& oldNode = old.GetNodes()[found->second];
+      if (oldNode.kind != node.kind) {
+         continue;
+      }
+      if (node.kind == AnimationNodeKind::PlayClip || node.kind == AnimationNodeKind::BlendSpace) {
+         m_Times[node.state] = previous.m_Times[oldNode.state];
+      } else if (node.kind == AnimationNodeKind::StateMachine) {
+         // The state it was in, or going to, found among the new states by its authored node.
+         const AnimationStateMachine& oldMachine = old.GetStateMachines()[oldNode.stateMachine];
+         const MachineState& oldState = previous.m_Machines[oldNode.stateMachine];
+         const uint32_t oldCurrent = oldState.transition ? oldMachine.transitions[*oldState.transition].target : oldState.current;
+         const std::span<const AnimationMachineState> states = m_Graph->GetStateMachines()[node.stateMachine].states;
+         const auto state = std::ranges::find(states, oldMachine.states[oldCurrent].source, &AnimationMachineState::source);
+         if (state != states.end()) {
+            m_Machines[node.stateMachine] = {.current = static_cast<uint32_t>(state - states.begin())};
+         }
+      }
+   }
 }
 
 }

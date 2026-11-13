@@ -321,6 +321,7 @@ NodeDescription& NodeRegistry::AddNode(const std::string_view type, NodeSettings
       .description = settings.description,
       .graphKinds = std::move(settings.graphKinds),
       .color = settings.color,
+      .titleField = settings.titleField,
       .version = settings.version,
    });
 }

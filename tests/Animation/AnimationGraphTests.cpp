@@ -492,11 +492,11 @@ TEST_CASE("A blend of two poses compiles its inputs before itself", "[animation]
    CHECK(diagnostics.empty());
 
    REQUIRE(compiled->GetNodes().size() == 3);
-   CHECK(compiled->GetNodes()[0].source == play);
-   CHECK(compiled->GetNodes()[1].source == sample);
+   CHECK(compiled->GetNodes()[0].source == std::vector{play});
+   CHECK(compiled->GetNodes()[1].source == std::vector{sample});
    const pk::AnimationGraphNode& node = compiled->GetNodes()[2];
    CHECK(node.kind == pk::AnimationNodeKind::BlendSpace);
-   CHECK(node.source == blend);
+   CHECK(node.source == std::vector{blend});
    CHECK(std::ranges::equal(GetBlendInputs(*compiled, node), std::array<uint32_t, 2>{0, 1}));
    CHECK(node.value == 0);
    CHECK(compiled->GetRoot() == 2);
@@ -1288,16 +1288,16 @@ TEST_CASE("A Blend Space 1D compiles its samples, sorted by position", "[animati
 
    const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
    CHECK(root.kind == pk::AnimationNodeKind::BlendSpace);
-   CHECK(root.source == blendSpace);
+   CHECK(root.source == std::vector{blendSpace});
    CHECK(root.isLooping);
    REQUIRE(compiled->GetBlendSpaces().size() == 1);
    const pk::AnimationBlendSpace& space = compiled->GetBlendSpaces()[root.blendSpace];
    CHECK_FALSE(space.IsTwoDimensional());
    CHECK(space.positions == std::vector{-1.0f, 0.5f, 2.0f});
    REQUIRE(space.inputs.size() == 3);
-   CHECK(compiled->GetNodes()[space.inputs[0]].source == strafe);
-   CHECK(compiled->GetNodes()[space.inputs[1]].source == wave);
-   CHECK(compiled->GetNodes()[space.inputs[2]].source == walk);
+   CHECK(compiled->GetNodes()[space.inputs[0]].source == std::vector{strafe});
+   CHECK(compiled->GetNodes()[space.inputs[1]].source == std::vector{wave});
+   CHECK(compiled->GetNodes()[space.inputs[2]].source == std::vector{walk});
    CHECK(compiled->GetPoseBufferCount() == 1);
 }
 
@@ -1316,7 +1316,7 @@ TEST_CASE("A blend space records which samples are left out of synchronisation",
       const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
       const pk::AnimationBlendSpace& space = compiled->GetBlendSpaces()[root.blendSpace];
       CHECK(space.unsynchronised == std::vector<uint32_t>{2});
-      CHECK(compiled->GetNodes()[space.inputs[2]].source == once);
+      CHECK(compiled->GetNodes()[space.inputs[2]].source == std::vector{once});
       CHECK_FALSE(space.IsSynchronised(2));
       CHECK(space.IsSynchronised(0));
       // The clip that plays once is not in the group, so the group still loops.

@@ -62,6 +62,73 @@ void CheckUnsynchronisedSamples(const uint32_t index, const AnimationBlendSpace&
    }
 }
 
+
+// Whether a test can be made of a graph input of the type: a Bool on or off, a trigger only on
+// (it is off in every update but the one it fires in), a Float compared with a value.
+bool CanTest(const AnimationValueType type, const TransitionTest test) {
+   switch (test) {
+      case TransitionTest::IsTrue:
+         return type == AnimationValueType::Bool || type == AnimationValueType::Trigger;
+      case TransitionTest::IsFalse:
+         return type == AnimationValueType::Bool;
+      case TransitionTest::Greater:
+      case TransitionTest::Less:
+         return type == AnimationValueType::Float;
+   }
+   return false;
+}
+
+
+// Checks a state machine's ranges and indices (see the constructor). Its states' poses are
+// checked by the caller, as any node's inputs are.
+void CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, const std::span<const AnimationGraphInput> inputs) {
+   const auto fail = [&](const std::string_view problem) {
+      throw std::invalid_argument(std::format("State machine {} of an animation graph {}", index, problem));
+   };
+   if (machine.states.empty()) {
+      fail("has no states");
+   }
+   if (machine.entry >= machine.states.size()) {
+      fail(std::format("starts in state {}, but there are only {}", machine.entry, machine.states.size()));
+   }
+   // Each state's transitions follow the last state's, so that every transition belongs to
+   // exactly one state, and likewise each transition's conditions.
+   uint32_t nextTransition = 0;
+   for (const AnimationMachineState& state : machine.states) {
+      if (state.firstTransition != nextTransition || state.transitionCount > machine.transitions.size() - state.firstTransition) {
+         fail("has a state whose transitions are not the ones after the state before's");
+      }
+      nextTransition += state.transitionCount;
+   }
+   if (nextTransition != machine.transitions.size()) {
+      fail("has transitions that belong to no state");
+   }
+   uint32_t nextCondition = 0;
+   for (const AnimationStateTransition& transition : machine.transitions) {
+      if (transition.target >= machine.states.size()) {
+         fail(std::format("has a transition to state {}, but there are only {}", transition.target, machine.states.size()));
+      }
+      if (!std::isfinite(transition.duration) || transition.duration < 0.0f) {
+         fail("has a transition whose duration is not a finite number of seconds, 0 or more");
+      }
+      if (transition.firstCondition != nextCondition || transition.conditionCount > machine.conditions.size() - transition.firstCondition) {
+         fail("has a transition whose conditions are not the ones after the transition before's");
+      }
+      nextCondition += transition.conditionCount;
+   }
+   if (nextCondition != machine.conditions.size()) {
+      fail("has conditions that belong to no transition");
+   }
+   for (const AnimationTransitionCondition& condition : machine.conditions) {
+      if (condition.value >= inputs.size()) {
+         fail(std::format("tests value {}, which is not a graph input", condition.value));
+      }
+      if (!CanTest(inputs[condition.value].type, condition.test)) {
+         fail(std::format("tests graph input '{}' in a way its type cannot be", inputs[condition.value].name));
+      }
+   }
+}
+
 }
 
 
@@ -75,7 +142,7 @@ bool AnimationBlendSpace::IsSynchronised(const uint32_t sample) const {
 }
 
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces)
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
@@ -83,7 +150,8 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
 , m_Constants(std::move(constants))
 , m_ClipInputs(std::move(clipInputs))
 , m_Masks(std::move(masks))
-, m_BlendSpaces(std::move(blendSpaces)) {
+, m_BlendSpaces(std::move(blendSpaces))
+, m_StateMachines(std::move(stateMachines)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
@@ -119,9 +187,13 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
       isUsed[input] = true;
    };
    std::vector<bool> isBlendSpaceUsed(m_BlendSpaces.size(), false);
+   std::vector<bool> isStateMachineUsed(m_StateMachines.size(), false);
    for (uint32_t i = 0; i < m_Nodes.size(); ++i) {
       const AnimationGraphNode& node = m_Nodes[i];
-      checkSlot(i, node.value, AnimationValueType::Float);
+      // A State Machine reads no value of its own: its transitions test graph inputs.
+      if (node.kind != AnimationNodeKind::StateMachine) {
+         checkSlot(i, node.value, AnimationValueType::Float);
+      }
       switch (node.kind) {
          case AnimationNodeKind::PlayClip:
          case AnimationNodeKind::SampleClip:
@@ -166,6 +238,23 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             for (const uint32_t input : blendSpace.inputs) {
                useInput(i, input);
                poseBuffers[i] = std::max(poseBuffers[i], poseBuffers[input] + 1);
+            }
+            break;
+         }
+         case AnimationNodeKind::StateMachine: {
+            if (node.stateMachine >= m_StateMachines.size()) {
+               throw std::invalid_argument(std::format("Node {} of an animation graph uses state machine {}, but there are only {}", i, node.stateMachine, m_StateMachines.size()));
+            }
+            if (isStateMachineUsed[node.stateMachine]) {
+               throw std::invalid_argument(std::format("State machine {} of an animation graph is used by more than one node", node.stateMachine));
+            }
+            isStateMachineUsed[node.stateMachine] = true;
+            CheckStateMachine(node.stateMachine, m_StateMachines[node.stateMachine], m_Inputs);
+            // During a transition, either state may be the one evaluated into a buffer, so, as
+            // for a Blend Space's samples, every state is counted as needing one.
+            for (const AnimationMachineState& state : m_StateMachines[node.stateMachine].states) {
+               useInput(i, state.node);
+               poseBuffers[i] = std::max(poseBuffers[i], poseBuffers[state.node] + 1);
             }
             break;
          }
@@ -222,6 +311,11 @@ std::span<const AnimationBlendSpace> CompiledAnimationGraph::GetBlendSpaces() co
 }
 
 
+std::span<const AnimationStateMachine> CompiledAnimationGraph::GetStateMachines() const {
+   return m_StateMachines;
+}
+
+
 std::optional<uint32_t> CompiledAnimationGraph::FindInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_Inputs, name, &AnimationGraphInput::name);
    if (input == m_Inputs.end()) {
@@ -257,13 +351,19 @@ uint32_t CompiledAnimationGraph::GetPoseBufferCount() const {
 
 namespace {
 
-// Compiles one graph. The parts of the compiled graph are built up here, and put together at the
-// end, once everything has been checked.
+// Compiles one graph, and the graphs nested in it. The parts of the compiled graph are built up
+// here, and put together at the end, once everything has been checked.
 //
 // The constants' slots come after the graph inputs', and the number of graph inputs is known before
 // any node is compiled, so a constant's slot is final as soon as it is made: there is no second
 // pass to renumber slots, as the math compiler needs. Clip slots work the same way: the clip
 // inputs' first, then the clips chosen on nodes.
+//
+// A state machine's states, and each State's graph, are graphs nested in the one being compiled,
+// but they compile into the same flat arrays: a state's pose is a node like any other, the input
+// of its State Machine node. Graph inputs are declared on the root graph and read from any graph
+// below it, so their slots are shared by all. Only what is said about nodes differs, as a node's
+// id is unique only in its own graph: each graph is compiled in a Scope saying where it is.
 class Compiler {
 public:
    Compiler(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics)
@@ -272,9 +372,9 @@ public:
    , m_Diagnostics(diagnostics) {}
 
    std::optional<CompiledAnimationGraph> Compile() {
-      // Every graph input gets a slot: a value slot for a Float or Bool, a clip slot for a clip.
-      // Animation graphs allow no other types (see RegisterAnimationNodes), and validation
-      // reports any other, so the checks are guards.
+      // Every graph input gets a slot: a value slot for a Float, Bool or trigger, a clip slot for
+      // a clip. Animation graphs allow no other types (see RegisterAnimationNodes), and
+      // validation reports any other, so the checks are guards.
       for (const GraphInput& input : m_Graph.GetInputs()) {
          if (input.type == GetFieldTypeName(FieldType::Float)) {
             const float* defaultValue = std::any_cast<float>(&input.defaultValue);
@@ -282,6 +382,9 @@ public:
          } else if (input.type == GetFieldTypeName(FieldType::Bool)) {
             const bool* defaultValue = std::any_cast<bool>(&input.defaultValue);
             m_Inputs.push_back({.name = input.name, .type = AnimationValueType::Bool, .defaultValue = defaultValue != nullptr && *defaultValue ? 1.0f : 0.0f});
+         } else if (input.type == TriggerPinType) {
+            // A trigger is off until it fires, whatever default the graph input was given.
+            m_Inputs.push_back({.name = input.name, .type = AnimationValueType::Trigger});
          } else if (input.type == ClipPinType) {
             // A clip input may have no default: gameplay is then expected to give it one, and
             // until it does, the nodes playing it show the rest pose.
@@ -291,52 +394,74 @@ public:
          }
       }
 
+      Scope root{.graph = m_Graph};
       std::optional<NodeId> output;
       for (const Node& node : m_Graph.GetNodes()) {
          if (node.type != OutputPoseNodeType) {
             continue;
          }
          if (output) {
-            Error(node.id, {}, "An animation graph can have only one Output Pose node");
+            Error(root, node.id, {}, "An animation graph can have only one Output Pose node");
             return std::nullopt;
          }
          output = node.id;
       }
       if (!output) {
-         Error({}, {}, "An animation graph needs an Output Pose node");
+         Error(root, {}, {}, "An animation graph needs an Output Pose node");
          return std::nullopt;
       }
 
       // Validation has checked that the output's pose is linked, since it is required. The
       // output is a full pose, not an additive one.
-      const uint32_t root = CompilePose(*FindLinkedNode(*output, "pose"), false);
+      root.reached.insert(*output);
+      const uint32_t rootNode = CompilePose(root, *FindLinkedNode(root, *output, "pose"), false);
       if (m_HasFailed) {
          return std::nullopt;
       }
-      WarnAboutUnusedNodes(*output);
-      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces));
+      WarnAboutUnusedNodes(root, "Not connected to the output pose, so it does nothing");
+      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines));
    }
 
 private:
-   void Report(const DiagnosticSeverity severity, const NodeId node, std::string pin, std::string message) {
+   // One graph being compiled: the root, a state machine's states, or a State's pose graph.
+   struct Scope {
+      const Graph& graph;
+      // The ids of the nodes owning the graph, from the root down, as diagnostics name nodes:
+      // empty for the root.
+      std::vector<NodeId> path;
+      // The nodes that lead to what the graph is for, to warn about the rest.
+      std::unordered_set<NodeId> reached;
+      // The nodes compiled as poses, to report a pose used twice.
+      std::unordered_set<NodeId> compiledPoses;
+
+      // The path of a node of the graph.
+      std::vector<NodeId> MakePath(const NodeId node) const {
+         std::vector<NodeId> nodePath = path;
+         nodePath.push_back(node);
+         return nodePath;
+      }
+   };
+
+   void Report(const DiagnosticSeverity severity, const Scope& scope, const NodeId node, std::string pin, std::string message) {
       m_Diagnostics.push_back({
          .severity = severity,
-         .path = node == NodeId::Invalid ? std::vector<NodeId>{} : std::vector<NodeId>{node},
+         // A problem with a nested graph as a whole is shown on the node that owns it.
+         .path = node == NodeId::Invalid ? scope.path : scope.MakePath(node),
          .pin = std::move(pin),
          .message = std::move(message),
       });
    }
 
-   void Error(const NodeId node, std::string pin, std::string message) {
-      Report(DiagnosticSeverity::Error, node, std::move(pin), std::move(message));
+   void Error(const Scope& scope, const NodeId node, std::string pin, std::string message) {
+      Report(DiagnosticSeverity::Error, scope, node, std::move(pin), std::move(message));
       m_HasFailed = true;
    }
 
    // The node linked into the input pin of node, if any.
-   const Node* FindLinkedNode(const NodeId node, const std::string_view pin) const {
-      for (const Link& link : m_Graph.GetLinks()) {
+   static const Node* FindLinkedNode(const Scope& scope, const NodeId node, const std::string_view pin) {
+      for (const Link& link : scope.graph.GetLinks()) {
          if (link.to.node == node && link.to.pin == pin) {
-            return m_Graph.FindNode(link.from.node);
+            return scope.graph.FindNode(link.from.node);
          }
       }
       return nullptr;
@@ -349,33 +474,35 @@ private:
    // compiles each of its inputs first, by calling this for it. A node is added only once its
    // inputs have been, so inputs always come before the nodes that take them. Whether a pose is
    // additive is passed down the same way: a blend space's and a Layered Blend's inputs are of the
-   // kind the node's own pose is, as is an Additive's base, and an Additive's additive input is
-   // additive.
-   uint32_t CompilePose(const Node& node, const bool isAdditive) {
+   // kind the node's own pose is, as is an Additive's base and a state machine's states, and an
+   // Additive's additive input is additive.
+   uint32_t CompilePose(Scope& scope, const Node& node, const bool isAdditive) {
       // A node reached a second time has its pose used twice, which the tree of poses does not
       // allow (see AnimationNodes.h).
-      if (!m_CompiledPoses.insert(node.id).second) {
-         Error(node.id, "pose", "A pose can be used only once: add another node to use the same clip again");
+      if (!scope.compiledPoses.insert(node.id).second) {
+         Error(scope, node.id, "pose", "A pose can be used only once: add another node to use the same clip again");
          return 0;
       }
-      m_Reached.insert(node.id);
+      scope.reached.insert(node.id);
       const NodeDescription& description = *m_Registry.FindNode(node.type);
 
-      AnimationGraphNode compiled{.isAdditive = isAdditive, .source = node.id};
+      AnimationGraphNode compiled{.isAdditive = isAdditive, .source = scope.MakePath(node.id)};
       if (node.type == BlendSpace1DNodeType || node.type == BlendSpace2DNodeType) {
-         return CompileBlendSpace(node, description, compiled);
+         return CompileBlendSpace(scope, node, description, std::move(compiled));
+      }
+      if (node.type == StateMachineNodeType) {
+         return CompileStateMachine(scope, node, std::move(compiled));
       }
       if (node.type == LayeredBlendNodeType || node.type == AdditiveNodeType) {
          const bool isLayer = node.type == LayeredBlendNodeType;
          compiled.kind = isLayer ? AnimationNodeKind::LayeredBlend : AnimationNodeKind::Additive;
          // Validation has checked that both inputs are linked, since they are required.
-         const uint32_t base = CompilePose(*FindLinkedNode(node.id, "base"), isAdditive);
-         const uint32_t over = isLayer ? CompilePose(*FindLinkedNode(node.id, "layer"), isAdditive) : CompilePose(*FindLinkedNode(node.id, "additive"), true);
+         const uint32_t base = CompilePose(scope, *FindLinkedNode(scope, node.id, "base"), isAdditive);
+         const uint32_t over = isLayer ? CompilePose(scope, *FindLinkedNode(scope, node.id, "layer"), isAdditive) : CompilePose(scope, *FindLinkedNode(scope, node.id, "additive"), true);
          compiled.inputs = {base, over};
-         compiled.value = CompileValue(node, description, "weight");
+         compiled.value = CompileValue(scope, node, description, "weight");
          compiled.mask = CompileMask(node, description);
-         m_Nodes.push_back(compiled);
-         return static_cast<uint32_t>(m_Nodes.size() - 1);
+         return AddNode(std::move(compiled));
       }
 
       std::string_view valuePin;
@@ -389,28 +516,40 @@ private:
          compiled.kind = AnimationNodeKind::SampleClip;
          valuePin = "time";
       } else {
-         Error(node.id, {}, std::format("The animation graph compiler does not know '{}' nodes", node.type));
+         Error(scope, node.id, {}, std::format("The animation graph compiler does not know '{}' nodes", node.type));
          return 0;
       }
 
-      compiled.clip = CompileClip(node, description);
-      compiled.value = CompileValue(node, description, valuePin);
+      compiled.clip = CompileClip(scope, node, description);
+      compiled.value = CompileValue(scope, node, description, valuePin);
+      return AddNode(std::move(compiled));
+   }
 
-      m_Nodes.push_back(compiled);
+   // The index among a state machine's states of the state node, if it is one.
+   static std::optional<uint32_t> FindState(const std::span<const Node* const> stateNodes, const NodeId id) {
+      const auto found = std::ranges::find(stateNodes, id, &Node::id);
+      if (found == stateNodes.end()) {
+         return std::nullopt;
+      }
+      return static_cast<uint32_t>(found - stateNodes.begin());
+   }
+
+   uint32_t AddNode(AnimationGraphNode node) {
+      m_Nodes.push_back(std::move(node));
       return static_cast<uint32_t>(m_Nodes.size() - 1);
    }
 
    // A Blend Space 1D or 2D: its samples' poses compiled as any node's inputs are, and their
    // positions checked and, in one dimension, sorted, as the runtime finds a point's
    // neighbours by searching the sorted positions.
-   uint32_t CompileBlendSpace(const Node& node, const NodeDescription& description, AnimationGraphNode compiled) {
+   uint32_t CompileBlendSpace(Scope& scope, const Node& node, const NodeDescription& description, AnimationGraphNode compiled) {
       const bool isTwoDimensional = node.type == BlendSpace2DNodeType;
       const PinDescription& list = *description.FindPin("samples");
       const FieldDescription& samples = description.fields[*list.listField];
       const void* properties = description.GetProperties(node.properties);
       const std::size_t count = samples.GetListSize(properties);
       if (count == 0) {
-         Error(node.id, {}, "A blend space needs at least one sample to blend: add one on the node");
+         Error(scope, node.id, {}, "A blend space needs at least one sample to blend: add one on the node");
          return 0;
       }
 
@@ -429,19 +568,19 @@ private:
          const float x = xField.Get<float>(sample);
          const float y = yField != nullptr ? yField->Get<float>(sample) : 0.0f;
          if (!std::isfinite(x) || !std::isfinite(y)) {
-            Error(node.id, MakeListPinName(list.name, i), std::format("Sample {} is not at a finite position", i));
+            Error(scope, node.id, MakeListPinName(list.name, i), std::format("Sample {} is not at a finite position", i));
             return 0;
          }
          for (std::size_t other = 0; other < i; ++other) {
             const void* otherSample = samples.GetListElement(properties, other);
             const bool isSame = xField.Get<float>(otherSample) == x && (yField == nullptr || yField->Get<float>(otherSample) == y);
             if (isSame) {
-               Error(node.id, MakeListPinName(list.name, i), std::format("Samples {} and {} are at the same position, so neither could be blended on its own: move one", other, i));
+               Error(scope, node.id, MakeListPinName(list.name, i), std::format("Samples {} and {} are at the same position, so neither could be blended on its own: move one", other, i));
                return 0;
             }
          }
          // Validation has checked that every sample's pose is linked, since it is required.
-         blendSpace.inputs.push_back(CompilePose(*FindLinkedNode(node.id, MakeListPinName(list.name, i)), compiled.isAdditive));
+         blendSpace.inputs.push_back(CompilePose(scope, *FindLinkedNode(scope, node.id, MakeListPinName(list.name, i)), compiled.isAdditive));
          if (isTwoDimensional) {
             blendSpace.points.push_back({x, y});
          } else {
@@ -472,22 +611,224 @@ private:
       }
 
       compiled.kind = AnimationNodeKind::BlendSpace;
-      compiled.value = CompileValue(node, description, "x");
+      compiled.value = CompileValue(scope, node, description, "x");
       if (isTwoDimensional) {
-         blendSpace.y = CompileValue(node, description, "y");
+         blendSpace.y = CompileValue(scope, node, description, "y");
       }
-      compiled.sync = CompileValue(node, description, "isSynchronised");
+      compiled.sync = CompileValue(scope, node, description, "isSynchronised");
       compiled.state = m_StateCount++;
       compiled.blendSpace = static_cast<uint32_t>(m_BlendSpaces.size());
       m_BlendSpaces.push_back(std::move(blendSpace));
       compiled.isLooping = !m_HasFailed && AllSynchronisedPlayClipsLoop(compiled);
-      m_Nodes.push_back(compiled);
-      return static_cast<uint32_t>(m_Nodes.size() - 1);
+      return AddNode(std::move(compiled));
+   }
+
+   // A State Machine: its states are found in its child graph, each state's pose compiled as one
+   // of the node's inputs, and the links between them turned into transitions, each state's in
+   // the order they are tried.
+   uint32_t CompileStateMachine(Scope& scope, const Node& node, AnimationGraphNode compiled) {
+      // Validation has checked that the node has its child graph.
+      Scope states{.graph = *node.FindChild("states"), .path = scope.MakePath(node.id)};
+
+      std::vector<const Node*> stateNodes;
+      std::vector<const Node*> entries;
+      for (const Node& child : states.graph.GetNodes()) {
+         if (child.type == StateNodeType || child.type == ClipStateNodeType) {
+            stateNodes.push_back(&child);
+         } else if (child.type == EntryNodeType) {
+            entries.push_back(&child);
+         }
+      }
+      if (stateNodes.empty()) {
+         Error(scope, node.id, {}, "A state machine needs at least one state: open it and add one");
+         return 0;
+      }
+      if (entries.size() != 1) {
+         Error(scope, node.id, {}, entries.empty() ? "A state machine needs an Entry node, linked to the state it starts in" : "A state machine can have only one Entry node");
+         return 0;
+      }
+      states.reached.insert(entries.front()->id);
+      AnimationStateMachine machine;
+      std::optional<uint32_t> entry;
+      for (const Link& link : states.graph.GetLinks()) {
+         if (link.from.node != entries.front()->id) {
+            continue;
+         }
+         if (entry) {
+            Error(states, entries.front()->id, "start", "A state machine starts in only one state: link the Entry node to just one");
+            return 0;
+         }
+         entry = FindState(stateNodes, link.to.node);
+      }
+      if (!entry) {
+         Error(states, entries.front()->id, "start", "Link the Entry node to the state the machine starts in");
+         return 0;
+      }
+      machine.entry = *entry;
+
+      for (const Node* stateNode : stateNodes) {
+         states.reached.insert(stateNode->id);
+         AnimationMachineState& state = machine.states.emplace_back();
+         state.source = states.MakePath(stateNode->id);
+         state.node = CompileState(states, *stateNode, compiled.isAdditive);
+         if (stateNode->type == StateNodeType) {
+            state.name = std::any_cast<const StateNode&>(stateNode->properties).Name;
+         } else {
+            state.name = std::any_cast<const ClipStateNode&>(stateNode->properties).Name;
+         }
+      }
+      for (uint32_t i = 0; i < machine.states.size(); ++i) {
+         CompileTransitions(states, stateNodes, machine, i);
+      }
+      WarnAboutUnreachableStates(states, stateNodes, machine);
+      WarnAboutUnusedNodes(states, "Not used by any state, so it does nothing");
+
+      compiled.kind = AnimationNodeKind::StateMachine;
+      compiled.stateMachine = static_cast<uint32_t>(m_StateMachines.size());
+      m_StateMachines.push_back(std::move(machine));
+      return AddNode(std::move(compiled));
+   }
+
+   // A state's pose: a Clip State's is a Play Clip, made from the state's own properties, and a
+   // State's is whatever is linked into the output of its graph.
+   uint32_t CompileState(Scope& states, const Node& stateNode, const bool isAdditive) {
+      const NodeDescription& description = *m_Registry.FindNode(stateNode.type);
+      if (stateNode.type == ClipStateNodeType) {
+         const auto& properties = std::any_cast<const ClipStateNode&>(stateNode.properties);
+         AnimationGraphNode compiled{.kind = AnimationNodeKind::PlayClip, .state = m_StateCount++, .isLooping = properties.IsLooping, .isAdditive = isAdditive, .source = states.MakePath(stateNode.id)};
+         compiled.clip = CompileClip(states, stateNode, description);
+         compiled.value = CompileValue(states, stateNode, description, "speed");
+         return AddNode(std::move(compiled));
+      }
+
+      // Validation has checked that the State has its child graph, with an output node.
+      Scope pose{.graph = *stateNode.FindChild("pose"), .path = states.MakePath(stateNode.id)};
+      const Node* output = nullptr;
+      for (const Node& node : pose.graph.GetNodes()) {
+         if (node.type == InterfaceOutputNodeType) {
+            output = &node;
+         } else if (node.type == OutputPoseNodeType) {
+            Error(pose, node.id, {}, "A state's pose goes to its graph's output, not to an Output Pose node, which is for the whole graph: remove this one");
+         }
+      }
+      const Node* linked = output != nullptr ? FindLinkedNode(pose, output->id, "pose") : nullptr;
+      if (linked == nullptr) {
+         Error(states, stateNode.id, {}, "Open the state and link the pose it plays to its graph's output");
+         return 0;
+      }
+      pose.reached.insert(output->id);
+      const uint32_t root = CompilePose(pose, *linked, isAdditive);
+      WarnAboutUnusedNodes(pose, "Not connected to the state's output, so it does nothing");
+      return root;
+   }
+
+   // The links out of a state, as its transitions, sorted by priority and otherwise in the order
+   // they were made (the order of the graph's links), each with its conditions.
+   void CompileTransitions(const Scope& states, const std::span<const Node* const> stateNodes, AnimationStateMachine& machine, const uint32_t stateIndex) {
+      const Node& stateNode = *stateNodes[stateIndex];
+      struct Outgoing {
+         uint32_t target = 0;
+         AnimationTransition properties;
+      };
+      std::vector<Outgoing> outgoing;
+      for (const Link& link : states.graph.GetLinks()) {
+         if (link.from.node != stateNode.id) {
+            continue;
+         }
+         // Validation has checked that the link joins pins of the same type, and only states
+         // have transition inputs.
+         const std::optional<uint32_t> target = FindState(stateNodes, link.to.node);
+         if (!target) {
+            continue;
+         }
+         if (*target == stateIndex) {
+            Error(states, stateNode.id, "out", "A state cannot transition to itself, as it cannot be played twice at once");
+            continue;
+         }
+         const auto* properties = std::any_cast<AnimationTransition>(&link.properties);
+         outgoing.push_back({.target = *target, .properties = properties != nullptr ? *properties : AnimationTransition{}});
+      }
+      std::ranges::stable_sort(outgoing, {}, [](const Outgoing& transition) {
+         return transition.properties.Priority;
+      });
+
+      AnimationMachineState& state = machine.states[stateIndex];
+      state.firstTransition = static_cast<uint32_t>(machine.transitions.size());
+      state.transitionCount = static_cast<uint32_t>(outgoing.size());
+      for (const Outgoing& transition : outgoing) {
+         const std::string& targetName = machine.states[transition.target].name;
+         const AnimationTransition& properties = transition.properties;
+         if (properties.Conditions.empty() && !properties.IsAtEnd) {
+            Error(states, stateNode.id, "out", std::format("The transition to '{}' has no conditions and is not At End, so it would fire as soon as '{}' was entered: give it a condition", targetName, state.name));
+         }
+         if (!std::isfinite(properties.Duration) || properties.Duration < 0.0f) {
+            Error(states, stateNode.id, "out", std::format("The transition to '{}' needs a duration of 0 seconds or more", targetName));
+         }
+         AnimationStateTransition& compiled = machine.transitions.emplace_back(AnimationStateTransition{
+            .target = transition.target,
+            .duration = std::max(properties.Duration, 0.0f),
+            .isSynchronised = properties.IsSynchronised,
+            .isAtEnd = properties.IsAtEnd,
+            .firstCondition = static_cast<uint32_t>(machine.conditions.size()),
+            .conditionCount = 0,
+         });
+         for (const TransitionCondition& condition : properties.Conditions) {
+            if (const std::optional<AnimationTransitionCondition> resolved = CompileCondition(states, stateNode, targetName, condition)) {
+               machine.conditions.push_back(*resolved);
+               ++compiled.conditionCount;
+            }
+         }
+      }
+   }
+
+   // A condition, with its graph input resolved to the input's value slot.
+   std::optional<AnimationTransitionCondition> CompileCondition(const Scope& states, const Node& stateNode, const std::string& targetName, const TransitionCondition& condition) {
+      const std::string where = std::format("The transition to '{}'", targetName);
+      if (condition.Input.empty()) {
+         Error(states, stateNode.id, "out", std::format("{} has a condition that tests no graph input: choose one", where));
+         return std::nullopt;
+      }
+      const auto input = std::ranges::find(m_Inputs, condition.Input, &AnimationGraphInput::name);
+      if (input == m_Inputs.end()) {
+         Error(states, stateNode.id, "out", std::format("{} tests '{}', which is not a Float, Bool or trigger graph input", where, condition.Input));
+         return std::nullopt;
+      }
+      if (!CanTest(input->type, condition.Test)) {
+         const char* advice = input->type == AnimationValueType::Float ? "a Float can only be compared, by Greater or Less" : input->type == AnimationValueType::Trigger ? "a trigger can only be tested by Is True"
+                                                                                                                                                                         : "a Bool can only be tested by Is True or Is False";
+         Error(states, stateNode.id, "out", std::format("{} tests '{}' in a way it cannot be tested: {}", where, condition.Input, advice));
+         return std::nullopt;
+      }
+      return AnimationTransitionCondition{.value = static_cast<uint32_t>(input - m_Inputs.begin()), .test = condition.Test, .threshold = condition.Value};
+   }
+
+   // States that no chain of transitions from the entry leads to can never play.
+   void WarnAboutUnreachableStates(const Scope& states, const std::span<const Node* const> stateNodes, const AnimationStateMachine& machine) {
+      std::vector<bool> isReachable(machine.states.size(), false);
+      std::vector<uint32_t> toVisit = {machine.entry};
+      isReachable[machine.entry] = true;
+      while (!toVisit.empty()) {
+         const AnimationMachineState& state = machine.states[toVisit.back()];
+         toVisit.pop_back();
+         for (uint32_t i = 0; i < state.transitionCount; ++i) {
+            const uint32_t target = machine.transitions[state.firstTransition + i].target;
+            if (!isReachable[target]) {
+               isReachable[target] = true;
+               toVisit.push_back(target);
+            }
+         }
+      }
+      for (std::size_t i = 0; i < isReachable.size(); ++i) {
+         if (!isReachable[i]) {
+            Report(DiagnosticSeverity::Warning, states, stateNodes[i]->id, {}, "No transitions lead here from the Entry node, so it never plays");
+         }
+      }
    }
 
    // Whether every Play Clip that would share a sync group's time below a compiled node loops:
    // those beneath a Blend Space's synchronised samples, but only the base's beneath a Layered
-   // Blend or Additive, whose second input keeps its own time (see AnimationNodes.h).
+   // Blend or Additive, whose second input keeps its own time (see AnimationNodes.h). A State
+   // Machine keeps time of its own, so none beneath it shares the group's.
    bool AllPlayClipsLoop(const uint32_t index) const {
       const AnimationGraphNode& node = m_Nodes[index];
       switch (node.kind) {
@@ -533,27 +874,27 @@ private:
    // The graph input whose node is linked into an input pin, given how the pin's value was
    // resolved. Null if the pin is not linked, or, reporting an error, if it is linked to
    // something else.
-   const GraphInputNode* FindLinkedGraphInput(const Node& node, const InputSource& source, const std::string_view pinName) {
+   const GraphInputNode* FindLinkedGraphInput(Scope& scope, const Node& node, const InputSource& source, const std::string_view pinName) {
       if (!source.IsLinked()) {
          return nullptr;
       }
-      const Node& from = *m_Graph.FindNode(source.link->from.node);
-      m_Reached.insert(from.id);
+      const Node& from = *scope.graph.FindNode(source.link->from.node);
+      scope.reached.insert(from.id);
       if (from.type != GraphInputNodeType) {
          // No node computes values yet; graph inputs are the only thing that can be linked.
-         Error(node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
+         Error(scope, node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
          return nullptr;
       }
       return &std::any_cast<const GraphInputNode&>(from.properties);
    }
 
-   // The clip slot a Play Clip or Sample Clip plays: a clip input's, if one is linked into its
-   // clip, or else that of the clip chosen on the node. Nodes that choose the same clip share a
-   // slot.
-   uint32_t CompileClip(const Node& node, const NodeDescription& description) {
-      const InputSource source = ResolveInput(m_Graph, node.id, description, *description.FindPin("clip"));
+   // The clip slot a Play Clip, Sample Clip or Clip State plays: a clip input's, if one is
+   // linked into its clip, or else that of the clip chosen on the node. Nodes that choose the
+   // same clip share a slot.
+   uint32_t CompileClip(Scope& scope, const Node& node, const NodeDescription& description) {
+      const InputSource source = ResolveInput(scope.graph, node.id, description, *description.FindPin("clip"));
       if (source.IsLinked()) {
-         const GraphInputNode* input = FindLinkedGraphInput(node, source, "clip");
+         const GraphInputNode* input = FindLinkedGraphInput(scope, node, source, "clip");
          if (input == nullptr) {
             return 0;
          }
@@ -566,7 +907,7 @@ private:
       assert(source.IsInline());
       const AssetId clip = source.field->Get<AssetId>(description.GetProperties(node.properties));
       if (clip.IsNull()) {
-         Error(node.id, "clip", "Choose a clip for the node to play: drag one onto it from the asset browser, or link a clip graph input to it");
+         Error(scope, node.id, "clip", "Choose a clip for the node to play: drag one onto it from the asset browser, or link a clip graph input to it");
          return 0;
       }
       // Only clips chosen on nodes share slots. A clip input's slot is its own, even if its
@@ -583,11 +924,11 @@ private:
    // The slot an input reads its value from: a graph input's, if a graph input node is linked into
    // it, or else a constant's, holding the value written on the node (a Bool as 1 or 0).
    // Resolved here, once, so that playing the graph only ever reads slots.
-   uint32_t CompileValue(const Node& node, const NodeDescription& description, const std::string_view pinName) {
+   uint32_t CompileValue(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName) {
       const PinDescription& pin = *description.FindPin(pinName);
-      const InputSource source = ResolveInput(m_Graph, node.id, description, pin);
+      const InputSource source = ResolveInput(scope.graph, node.id, description, pin);
       if (source.IsLinked()) {
-         const GraphInputNode* input = FindLinkedGraphInput(node, source, pinName);
+         const GraphInputNode* input = FindLinkedGraphInput(scope, node, source, pinName);
          if (input == nullptr) {
             return 0;
          }
@@ -607,10 +948,10 @@ private:
       return static_cast<uint32_t>(m_Inputs.size() + m_Constants.size() - 1);
    }
 
-   void WarnAboutUnusedNodes(const NodeId output) {
-      for (const Node& node : m_Graph.GetNodes()) {
-         if (node.id != output && !m_Reached.contains(node.id)) {
-            Report(DiagnosticSeverity::Warning, node.id, {}, "Not connected to the output pose, so it does nothing");
+   void WarnAboutUnusedNodes(const Scope& scope, const std::string_view message) {
+      for (const Node& node : scope.graph.GetNodes()) {
+         if (!scope.reached.contains(node.id)) {
+            Report(DiagnosticSeverity::Warning, scope, node.id, {}, std::string(message));
          }
       }
    }
@@ -627,11 +968,8 @@ private:
    std::vector<std::string> m_ClipInputs;
    std::vector<AssetId> m_Masks;
    std::vector<AnimationBlendSpace> m_BlendSpaces;
+   std::vector<AnimationStateMachine> m_StateMachines;
    uint32_t m_StateCount = 0;
-   // The nodes that lead to the output, to warn about the rest.
-   std::unordered_set<NodeId> m_Reached;
-   // The nodes compiled as poses, to report a pose used twice.
-   std::unordered_set<NodeId> m_CompiledPoses;
 };
 
 }
