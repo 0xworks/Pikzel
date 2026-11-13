@@ -137,9 +137,16 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
          return weights.first.first == id || weights.first.second == id;
       });
       m_MismatchedClips.erase(id);
-      std::erase_if(m_GraphPlayers, [&](const auto& player) {
-         return player.second.graph.GetId() == id;
-      });
+      // An instance of a graph that changed is made again once the new graph has loaded, and
+      // carries over what it can from the old one, which is kept until then, with the graph it
+      // plays.
+      for (auto& [entity, player] : m_GraphPlayers) {
+         if (player.graph.GetId() == id && player.instance != nullptr) {
+            player.previousGraph = std::move(player.graph);
+            player.previous = std::move(player.instance);
+            player.graph = {};
+         }
+      }
    }
 }
 
@@ -250,6 +257,13 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
       }
       player.instance = std::make_unique<AnimationGraphInstance>(graph->graph);
       player.shownClips.assign(graph->graph.GetClips().size(), AssetId{});
+      // The same graph, compiled again: carry on from where the old instance was, rather than
+      // from the start.
+      if (player.previous != nullptr && player.previousGraph.GetId() == animator.Graph) {
+         player.instance->CarryOver(*player.previous);
+      }
+      player.previous.reset();
+      player.previousGraph = {};
    }
 
    // The Animator's inputs are the source of truth: each update, every graph input takes the
@@ -259,9 +273,15 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
    const std::span<const AnimationGraphInput> inputs = graph.GetInputs();
    const std::span<float> inputValues = player.instance->GetInputValues();
    for (std::size_t i = 0; i < inputs.size(); ++i) {
+      // A trigger is on only in the update after it was fired, and is not a saved setting.
+      if (inputs[i].type == AnimationValueType::Trigger) {
+         inputValues[i] = std::ranges::contains(animator.Triggers, inputs[i].name) ? 1.0f : 0.0f;
+         continue;
+      }
       const auto value = animator.Inputs.find(inputs[i].name);
       inputValues[i] = value != animator.Inputs.end() ? value->second : inputs[i].defaultValue;
    }
+   animator.Triggers.clear();
    const std::span<const std::string> clipInputs = graph.GetClipInputs();
    const std::span<AssetId> clipInputValues = player.instance->GetClipInputValues();
    for (std::size_t i = 0; i < clipInputs.size(); ++i) {
@@ -290,7 +310,12 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
    player.instance->Update(m_GraphClips, deltaTime * animator.Speed * animator.PlaybackRate);
    animator.RootMotion = player.instance->GetRootMotion();
    for (const AnimationGraphEvent& event : player.instance->GetEvents()) {
-      animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
+      if (event.kind == AnimationGraphEventKind::Clip) {
+         animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
+      } else {
+         const AnimationEventKind kind = event.kind == AnimationGraphEventKind::StateEntered ? AnimationEventKind::StateEntered : AnimationEventKind::StateExited;
+         animator.Events.push_back({.kind = kind, .name = graph.GetStateMachines()[event.stateMachine].states[event.state].name});
+      }
    }
    m_GraphMasks.clear();
    for (const AssetId mask : graph.GetMasks()) {

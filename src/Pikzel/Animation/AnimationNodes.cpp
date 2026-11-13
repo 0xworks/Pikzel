@@ -16,6 +16,67 @@ constexpr std::array s_ClipColor = {0.3f, 1.0f, 1.0f};
 // Blending nodes are a darker, duller yellow than the Output Pose, so that the graph's one result stands
 // out.
 constexpr std::array s_BlendColor = {0.5f, 0.4f, 0.08f};
+// Transitions carry no value, so they are a neutral light grey, and triggers, which fire once, an
+// orange that stands apart from a Bool's pink.
+constexpr std::array s_TransitionColor = {0.75f, 0.75f, 0.75f};
+constexpr std::array s_TriggerColor = {1.0f, 0.35f, 0.05f};
+// States are a dull green, apart from the pose and clip nodes, and the Entry node a brighter one.
+constexpr std::array s_StateColor = {0.1f, 0.4f, 0.15f};
+constexpr std::array s_EntryColor = {0.2f, 0.75f, 0.25f};
+
+constexpr std::array s_TransitionTestValues = {
+   EnumValue{"isTrue", static_cast<int64_t>(TransitionTest::IsTrue)},
+   EnumValue{"isFalse", static_cast<int64_t>(TransitionTest::IsFalse)},
+   EnumValue{"greater", static_cast<int64_t>(TransitionTest::Greater)},
+   EnumValue{"less", static_cast<int64_t>(TransitionTest::Less)},
+};
+
+
+// The pin types and graph kind, which must be registered before the nodes that use them.
+void RegisterStateMachineTypes(NodeRegistry& registry) {
+   registry.RegisterPinType(TransitionPinType, {.label = "Transition", .color = s_TransitionColor});
+   registry.RegisterPinType(TriggerPinType, {.label = "Trigger", .fieldType = FieldType::Bool, .color = s_TriggerColor});
+
+   registry.RegisterGraphKind<AnimationTransition>(StateMachineGraphKind, {.label = "State Machine", .allowsCycles = true})
+      .Field<&AnimationTransition::Duration>("duration", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&AnimationTransition::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
+      .Field<&AnimationTransition::IsAtEnd>("isAtEnd", {.label = "At End"})
+      .Field<&AnimationTransition::Priority>("priority")
+      .ListField<&AnimationTransition::Conditions>("conditions", {
+                                                                    MakeField<&TransitionCondition::Input>("input", {.hint = FieldHint::GraphInput}),
+                                                                    MakeField<&TransitionCondition::Test>("test", {.enumValues = s_TransitionTestValues}),
+                                                                    MakeField<&TransitionCondition::Value>("value", {.speed = 0.01f}),
+                                                                 });
+}
+
+
+void RegisterStateMachineNodes(NodeRegistry& registry) {
+   const std::vector<std::string_view> states = {StateMachineGraphKind};
+
+   registry.RegisterNode<StateMachineNode>(StateMachineNodeType, {.label = "State Machine", .category = "States", .description = "Plays one of its states at a time, moving between them by transitions that cross-fade from one to the next. Double-click to open its states.", .graphKinds = {AnimationGraphKind}, .color = s_StateColor})
+      .Output("pose", PosePinType)
+      .ChildGraph("states", StateMachineGraphKind);
+
+   // A state's pose is passed back through its graph's interface rather than an Output Pose node,
+   // which belongs to the graph as a whole.
+   registry.RegisterNode<StateNode>(StateNodeType, {.label = "State", .category = "States", .description = "A state whose pose is made by a graph of its own. Double-click to open it. Links out of it are transitions to other states.", .graphKinds = states, .color = s_StateColor, .titleField = "name"})
+      .Field<&StateNode::Name>("name")
+      .Input("in", TransitionPinType, {.label = "In", .allowsManyLinks = true})
+      .Output("out", TransitionPinType, {.label = "Out"})
+      .ChildGraph("pose", AnimationGraphKind)
+      .ChildGraphOutput("pose", PosePinType, {.isRequired = true});
+
+   registry.RegisterNode<ClipStateNode>(ClipStateNodeType, {.label = "Clip State", .category = "States", .description = "A state that plays one clip, as a Play Clip node does. Links out of it are transitions to other states.", .graphKinds = states, .color = s_ClipColor, .titleField = "name"})
+      .Field<&ClipStateNode::Name>("name")
+      .Input("in", TransitionPinType, {.label = "In", .allowsManyLinks = true})
+      .Input<&ClipStateNode::Clip>("clip", ClipPinType, {.hint = FieldHint::Asset})
+      .Input<&ClipStateNode::Speed>("speed", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
+      .Field<&ClipStateNode::IsLooping>("isLooping", {.label = "Loop"})
+      .Output("out", TransitionPinType, {.label = "Out"});
+
+   registry.RegisterNode<EntryNode>(EntryNodeType, {.label = "Entry", .category = "States", .description = "Link it to the state the machine starts in.", .graphKinds = states, .color = s_EntryColor})
+      .Output("start", TransitionPinType, {.label = "Start"});
+}
 
 }
 
@@ -23,10 +84,11 @@ constexpr std::array s_BlendColor = {0.5f, 0.4f, 0.08f};
 void RegisterAnimationNodes(NodeRegistry& registry) {
    registry.RegisterPinType(PosePinType, {.label = "Pose", .color = s_PoseColor});
    registry.RegisterPinType(ClipPinType, {.label = "Clip", .fieldType = FieldType::Guid, .hint = FieldHint::Asset, .color = s_ClipColor});
+   RegisterStateMachineTypes(registry);
    // The nodes take Float and Bool inputs, which the compiled graph holds as floats (see
-   // AnimationValueType), and clips, which it holds as AssetIds, so those are the graph input
-   // types an animation graph can use.
-   registry.RegisterGraphKind(AnimationGraphKind, {.inputTypes = {GetFieldTypeName(FieldType::Float), GetFieldTypeName(FieldType::Bool), ClipPinType}});
+   // AnimationValueType), and clips, which it holds as AssetIds, and transitions test triggers,
+   // held as Bools are, so those are the graph input types an animation graph can use.
+   registry.RegisterGraphKind(AnimationGraphKind, {.inputTypes = {GetFieldTypeName(FieldType::Float), GetFieldTypeName(FieldType::Bool), TriggerPinType, ClipPinType}});
 
    const NodeSettings clips = {.category = "Clips", .graphKinds = {AnimationGraphKind}, .color = s_ClipColor};
 
@@ -74,6 +136,8 @@ void RegisterAnimationNodes(NodeRegistry& registry) {
 
    registry.RegisterNode<OutputPoseNode>(OutputPoseNodeType, {.label = "Output Pose", .category = "Output", .description = "The graph's result: the character's pose.", .graphKinds = clips.graphKinds, .color = s_PoseColor})
       .Input("pose", PosePinType, {.isRequired = true});
+
+   RegisterStateMachineNodes(registry);
 }
 
 }

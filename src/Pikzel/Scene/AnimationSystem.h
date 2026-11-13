@@ -59,8 +59,10 @@ public:
    void LoadAssets(const Scene& scene);
 
    // Forgets the given skeletons, clips, graphs and bone masks, so that they are loaded again
-   // when next needed: for after they have been recompiled. Instances of a graph that changed are made
-   // again, from its start. Call AssetManager::Invalidate as well.
+   // when next needed: for after they have been recompiled. Instances of a graph that changed are
+   // made again, carrying over what they can (see AnimationGraphInstance::CarryOver): the state
+   // each state machine is in, and the times of clips still in the graph. Call
+   // AssetManager::Invalidate as well.
    void InvalidateAssets(std::span<const AssetId> ids);
 
    // Forgets every skeleton, clip, graph and bone mask, and every graph instance, for when the
@@ -107,6 +109,10 @@ private:
       std::vector<AssetId> shownClips;
       // The Update that last played it, to drop those no Animator plays any more.
       uint64_t lastUpdate = 0;
+      // While its graph is being loaded again after being recompiled: the instance of the old
+      // graph, and the old graph, kept alive for the new instance to carry over from.
+      AssetHandle<AnimationGraphAsset> previousGraph;
+      std::unique_ptr<AnimationGraphInstance> previous;
    };
 
    AssetHandle<SkeletonAsset>& RequestSkeleton(AssetId id);

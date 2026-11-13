@@ -550,6 +550,17 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    };
 
    for (const AnimationGraphInput& input : inputs) {
+      // A trigger has no value to set, only a moment to fire it in: firing it is not an edit of
+      // the scene, so it is neither saved nor undone.
+      if (input.type == AnimationValueType::Trigger) {
+         const ScopedId id(input.name.c_str());
+         Widgets::Row(input.name.c_str());
+         if (ImGui::Button("Fire")) {
+            animator.Triggers.push_back(input.name);
+         }
+         ImGui::SetItemTooltip("Fire the trigger in the next update.");
+         continue;
+      }
       const auto saved = animator.Inputs.find(input.name);
       const bool isSet = saved != animator.Inputs.end();
       float value = isSet ? saved->second : input.defaultValue;

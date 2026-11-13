@@ -63,16 +63,62 @@
 // A clip input given another clip as the graph plays changes what its nodes play, not where
 // they are: a Play Clip keeps its normalized time, so a walk swapped for another walk carries on
 // from the same point in its cycle.
+//
+// State machines
+// --------------
+// Each State Machine node keeps, in the instance, the state it is in and the transition it is
+// making, if any. In the first pass, a State Machine that is not in a transition first looks for
+// one to start, trying its state's transitions in order and taking the first whose conditions
+// hold (see FindTransition). Starting one restarts the state it enters, from its beginning, or,
+// for a synchronised transition, from the normalized time of the state it leaves. Then:
+//
+//  - Out of a transition, only the current state is updated: the others cost nothing.
+//  - In one, the transition's time moves on by the update's time, and its weight, how far
+//    through it is, is that time over its duration. Both states are updated, unless one is at a
+//    negligible weight, and their root motion blended by the weight. The transition's time and
+//    the state entered move on by the whole update, so a transition that ends partway through
+//    an update loses none of it: a 0.5 s transition updated by 0.7 s ends with the state entered
+//    0.7 s in, as if it had been played alone for the last 0.2 s.
+//  - A transition whose time reaches its duration ends: the state entered becomes the current
+//    one, and the next update may start another transition from it. One with no duration ends in
+//    the update it starts in: a cut.
+//
+// Time in a transition always runs forwards, as a cross-fade does, even when the graph is played
+// backwards.
+//
+// The second pass makes the same choices from where the first left the machine: the current
+// state's pose, or, in a transition, the two states' poses blended by its weight.
+//
+// Events say when a state is entered (when a transition into it starts) and exited (when a
+// transition out of it ends), beside clip events, in the order they happened.
+//
+// When a graph is compiled again while it plays, a new instance can carry over what the old one
+// was doing (CarryOver), so that editing a graph while a scene plays does not send every
+// character back to its start.
 namespace Pikzel {
 
 class Clip;
 class Skeleton;
 
-// A clip event a Play Clip passed in an update: the clip, as a clip slot (whose clip is the
-// instance's GetClips()[clip]), and the event, as an index into that clip's events.
+enum class AnimationGraphEventKind : uint8_t {
+   // A clip event a Play Clip passed.
+   Clip,
+   // A transition into a state started.
+   StateEntered,
+   // A transition out of a state ended.
+   StateExited,
+};
+
+// Something that happened in an update. A clip event names its clip, as a clip slot (whose clip
+// is the instance's GetClips()[clip]), and the event, as an index into that clip's events. A
+// state event names its state machine, as an index into the compiled graph's, and the state, as
+// an index into that state machine's states.
 struct AnimationGraphEvent {
+   AnimationGraphEventKind kind = AnimationGraphEventKind::Clip;
    uint32_t clip = 0;
    uint32_t event = 0;
+   uint32_t stateMachine = 0;
+   uint32_t state = 0;
 
    bool operator==(const AnimationGraphEvent&) const = default;
 };
@@ -97,6 +143,13 @@ struct AnimationNodeState {
    std::optional<std::array<float, 2>> point;
    // Whether a Blend Space is synchronised.
    bool isSynchronised = false;
+   // A State Machine's current state, and, in a transition, the state it is going to and how far
+   // through the transition it is, from 0 to 1: indices into its state machine's states. Of the
+   // State Machine's share, the current state has 1 - progress and the next state progress (the
+   // current state all of it, out of a transition).
+   std::optional<uint32_t> currentState;
+   std::optional<uint32_t> nextState;
+   float transitionProgress = 0.0f;
 
    bool operator==(const AnimationNodeState&) const = default;
 };
@@ -133,6 +186,9 @@ public:
    // move nothing.
    //
    // GetRootMotion and GetEvents then say what happened in this update.
+   //
+   // Trigger graph inputs are turned off again at the end: they fire the transitions they can in
+   // the update after they are set, and no other.
    void Update(std::span<const Clip* const> clips, float deltaTime);
 
    // The second pass: writes the graph's pose, one joint-local transform per joint of skeleton,
@@ -166,7 +222,23 @@ public:
    // to play the graph. Its weights make the same choices of inputs as the passes do.
    std::vector<AnimationNodeState> InspectNodes() const;
 
+   // Takes what it can from previous, an instance of another compiled graph, normally an older
+   // compile of the same source: the values of graph inputs and clip inputs of the same name and
+   // type, the times of Play Clips and Blend Spaces compiled from the same authored node (by
+   // source path), and the state each State Machine is in, by the state's authored node. A
+   // transition previous was making is taken as finished, in the state it was going to. Anything
+   // it cannot match stays as a new instance has it. previous's graph must still be alive.
+   void CarryOver(const AnimationGraphInstance& previous);
+
 private:
+   // Where a State Machine node is: its current state, and, in a transition, which one (an index
+   // into its state machine's transitions) and how long it has run.
+   struct MachineState {
+      uint32_t current = 0;
+      std::optional<uint32_t> transition;
+      float elapsed = 0.0f;
+   };
+
    // A sample a Blend Space mixes, its weight, and whether it shares a sync group's time.
    struct MixedInput {
       uint32_t node = 0;
@@ -189,6 +261,24 @@ private:
    // A Blend Space's point, from its X and Y value slots.
    std::array<float, 2> GetBlendSpacePoint(const AnimationGraphNode& node) const;
    void InspectNode(uint32_t index, float weight, std::span<AnimationNodeState> states) const;
+   // How far through its transition a State Machine is, from 0 to 1: 1 for one of no duration,
+   // and 0 out of a transition.
+   float GetTransitionWeight(const AnimationGraphNode& node) const;
+   rtm::vqvf UpdateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime);
+   // The first transition out of the State Machine's current state that can start now, as an
+   // index into its state machine's transitions: all its conditions hold and, for one At End,
+   // the state will be within the transition's duration of its end by the end of the update.
+   std::optional<uint32_t> FindTransition(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime) const;
+   bool IsConditionTrue(const AnimationTransitionCondition& condition) const;
+   // How many seconds of playback the node's pose has left before its leading clip reaches its
+   // end (its start, when played backwards), at its current rate; nothing if no clip leads it,
+   // or its clip is paused. direction is 1, or -1 when the graph is played backwards.
+   std::optional<float> GetRemainingTime(uint32_t index, std::span<const Clip* const> clips, float direction) const;
+   // Puts the node's pose back to its start, as when the state holding it is entered: every
+   // Play Clip and Blend Space beneath at its start (a Play Clip at its end, at a negative
+   // speed), or, given a time, at that normalized time, and every State Machine in its entry
+   // state.
+   void Restart(uint32_t index, std::optional<float> time);
    // sync is the stretch of shared time a synchronised Blend Space above the node played in this
    // update, or null when the node is in no synchronised Blend Space.
    rtm::vqvf UpdateNode(uint32_t index, std::span<const Clip* const> clips, float deltaTime, const PlaybackSpan* sync);
@@ -213,6 +303,8 @@ private:
    std::vector<AssetId> m_Clips;
    // Each Play Clip's normalized time, and each Blend Space's shared time, at its node's state index.
    std::vector<float> m_Times;
+   // Each State Machine node's state, at its node's stateMachine index.
+   std::vector<MachineState> m_Machines;
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
    // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;

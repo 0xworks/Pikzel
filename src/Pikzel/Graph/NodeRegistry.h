@@ -169,6 +169,10 @@ struct NodeSettings {
    // about (a clip node's is the clip's), which tools darken so that the title reads on it. None
    // means the category's, worked out from its name.
    std::optional<std::array<float, 3>> color;
+   // The name of a String field whose value, when it is not empty, tools show as the node's
+   // title instead of its label: a state's name, so that a state machine reads as "Idle", "Walk"
+   // and "Jump" rather than as three nodes called "State". Empty for none.
+   std::string_view titleField;
    // Incremented when the node's saved form changes, so that older files can be migrated as
    // they are loaded.
    uint32_t version = 1;
@@ -182,6 +186,7 @@ struct NodeDescription {
    std::string_view description;
    std::vector<std::string_view> graphKinds;
    std::optional<std::array<float, 3>> color;
+   std::string_view titleField;
    uint32_t version = 1;
    // The fields of the node's properties struct, in the order described. Bound inputs' fields
    // are among them.
@@ -433,6 +438,17 @@ public:
       static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's link properties struct");
       assert(m_Description.FindLinkField(name) == nullptr && "Two link fields of a graph kind have the same name");
       m_Description.linkFields.push_back(MakeField<Members...>(name, settings));
+      return *this;
+   }
+
+   // A List field: a std::vector of a struct whose own fields are given, such as a transition's
+   // conditions. Unlike a node's pin list, it stands for no pins, so tools may add and remove its
+   // elements freely.
+   template<auto... Members>
+   GraphKindBuilder& ListField(const std::string_view name, std::vector<FieldDescription> elementFields, const FieldSettings& settings = {}) {
+      static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's link properties struct");
+      assert(m_Description.FindLinkField(name) == nullptr && "Two link fields of a graph kind have the same name");
+      m_Description.linkFields.push_back(MakeListField<Members...>(name, std::move(elementFields), settings));
       return *this;
    }
 

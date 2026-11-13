@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Animation/BlendSpace.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Graph/Diagnostic.h"
@@ -25,8 +26,8 @@
 // Unlike the math graph (examples/NodeGraph/MathCompiler.h), an animation graph is not
 // evaluated as a loop over every node. Only what reaches the output pose is compiled, and it is
 // evaluated by following the tree of poses down from its root, so that parts of it that are not
-// in use (the clips of states not active, the inputs of a blend at no weight) cost nothing, and a Play Clip that is not in use keeps its time rather than
-// running on unseen.
+// in use (the clips of states not active, the inputs of a blend at no weight) cost nothing,
+// and a Play Clip that is not in use keeps its time rather than running on unseen.
 //
 // The compiled graph is never changed by playing it. Everything that changes (playback times,
 // graph input values) belongs to an AnimationGraphInstance, one per character, so that a crowd of
@@ -52,6 +53,7 @@ enum class AnimationNodeKind : uint8_t {
    LayeredBlend,
    Additive,
    BlendSpace,
+   StateMachine,
 };
 
 // Whether a node of the kind takes the poses of other nodes, rather than making one from a clip.
@@ -63,7 +65,8 @@ constexpr bool TakesPoses(const AnimationNodeKind kind) {
 //
 // Play Clip and Sample Clip are leaves, making a pose from a clip. Layered Blend and Additive
 // take the poses of two other nodes as their inputs. A Blend Space takes the poses of
-// any number, held in its blend space (see AnimationBlendSpace) rather than in the node.
+// any number, held in its blend space (see AnimationBlendSpace) rather than in the node, and a
+// State Machine the poses of its states, held in its state machine (see AnimationStateMachine).
 struct AnimationGraphNode {
    AnimationNodeKind kind = AnimationNodeKind::PlayClip;
    // A Play Clip's or Sample Clip's clip: its clip slot (see CompiledAnimationGraph). Unused by
@@ -87,6 +90,10 @@ struct AnimationGraphNode {
    // A Blend Space's blend space: an index into the compiled graph's (see GetBlendSpaces).
    // Unused by the others.
    uint32_t blendSpace = 0;
+   // A State Machine's state machine: an index into the compiled graph's (see
+   // GetStateMachines), which is also where the instance keeps which state it is in. Unused by
+   // the others.
+   uint32_t stateMachine = 0;
    // A Play Clip's playback time, or a Blend Space's shared time (used while it is
    // synchronised), is kept in the instance, at this index. Unused by the others.
    uint32_t state = 0;
@@ -100,8 +107,10 @@ struct AnimationGraphNode {
    // give identity (no difference) rather than the rest pose when it has no clip to play.
    bool isAdditive = false;
    // The authored node it was compiled from, so that tools can show what a node is doing in the
-   // graph they edit.
-   NodeId source = NodeId::Invalid;
+   // graph they edit: its path, as diagnostics name nodes (see Diagnostic), since a node's id is
+   // unique only in its own graph, and a node inside a state's graph is in a graph of its own.
+   // Empty for a node made by the compiler rather than from an authored one.
+   std::vector<NodeId> source;
 
    bool operator==(const AnimationGraphNode&) const = default;
 };
@@ -140,24 +149,85 @@ struct AnimationBlendSpace {
    bool operator==(const AnimationBlendSpace&) const = default;
 };
 
+// One test of a graph input by a transition (see TransitionCondition in AnimationNodes.h), with
+// the input resolved to its value slot.
+struct AnimationTransitionCondition {
+   uint32_t value = 0;
+   TransitionTest test = TransitionTest::IsTrue;
+   float threshold = 0.0f;
+
+   bool operator==(const AnimationTransitionCondition&) const = default;
+};
+
+// A transition out of a state (see AnimationTransition in AnimationNodes.h).
+struct AnimationStateTransition {
+   // The state it enters, as an index into its state machine's states.
+   uint32_t target = 0;
+   float duration = 0.0f;
+   bool isSynchronised = false;
+   bool isAtEnd = false;
+   // Its conditions: a range of its state machine's conditions.
+   uint32_t firstCondition = 0;
+   uint32_t conditionCount = 0;
+
+   bool operator==(const AnimationStateTransition&) const = default;
+};
+
+// One state of a state machine.
+struct AnimationMachineState {
+   // The node whose pose is the state's, as for a node's inputs: before the State Machine node,
+   // and the input of no other node.
+   uint32_t node = 0;
+   // The transitions out of it, in the order they are tried: a range of its state machine's
+   // transitions.
+   uint32_t firstTransition = 0;
+   uint32_t transitionCount = 0;
+   // As authored, for the events of the state being entered and exited.
+   std::string name;
+   // The authored state node, by its path (see AnimationGraphNode::source): what a running
+   // instance keeps its state by when its graph is compiled again, and what tools show it on.
+   std::vector<NodeId> source;
+
+   bool operator==(const AnimationMachineState&) const = default;
+};
+
+// What a State Machine node moves between (see AnimationNodes.h). Kept apart from the node, as
+// the number of states and transitions varies. Each state's transitions, and each transition's
+// conditions, are contiguous ranges of the arrays here, so that the whole machine is three flat
+// arrays rather than vectors of vectors.
+struct AnimationStateMachine {
+   std::vector<AnimationMachineState> states;
+   std::vector<AnimationStateTransition> transitions;
+   std::vector<AnimationTransitionCondition> conditions;
+   // The state it starts in.
+   uint32_t entry = 0;
+
+   bool operator==(const AnimationStateMachine&) const = default;
+};
+
 // The types of value an animation graph input can have.
 //
-// Both are held as floats, in the one array of value slots (see CompiledAnimationGraph): a Bool
+// All are held as floats, in the one array of value slots (see CompiledAnimationGraph): a Bool
 // as 1 (true) or 0 (false), and read as true when not zero. One array keeps slots, constants and
 // the Animator's saved values (a map of name to float) simple, at the cost of the slots not
 // carrying their type: the compiler, which links only Bool inputs to Bool pins, and the
 // constructor's checks of graph inputs' types, are what keep a node reading the right kind of
 // value. The type is kept so that tools can show a Bool as a checkbox rather than a number.
+//
+// A Trigger is a Bool that the instance turns off again after each update (see
+// AnimationGraphInstance::Update): a signal that something should happen once, such as a jump.
+// Only transitions can test one.
 enum class AnimationValueType : uint8_t {
    Float,
    Bool,
+   Trigger,
 };
 
 // A value supplied by gameplay, by name, such as a character's speed.
 struct AnimationGraphInput {
    std::string name;
    AnimationValueType type = AnimationValueType::Float;
-   // For a Bool, 1 or 0.
+   // For a Bool, 1 or 0. For a Trigger, always 0.
    float defaultValue = 0.0f;
    // Hints for tools that set the input's value, copied from the source graph's input (see
    // GraphInput): limits (min == max means none) and a unit to show after the value. They are
@@ -195,7 +265,8 @@ struct AnimationGraphInput {
 // once. A mask is resolved against the character's skeleton by whoever plays the graph, and
 // handed to the instance with the clips (see AnimationGraphInstance::EvaluatePose).
 //
-// Blend Space nodes have their samples in a fourth array, of AnimationBlendSpaces, one per node.
+// Blend Space nodes have their samples in a fourth array, of AnimationBlendSpaces, one per node,
+// and State Machine nodes their states in a fifth, of AnimationStateMachines, likewise.
 //
 // The nodes are in the order the compiler finished them, inputs before the nodes that take them,
 // as a skeleton's joints come parents first. The constructor checks this, and that each node is
@@ -216,8 +287,11 @@ public:
    // clips. For a Blend Space, also if its blend space is not one, is another node's too, has no
    // samples, or has positions or points that are not one per sample, not finite, not sorted
    // (in one dimension) or not apart, or unsynchronised samples that are not samples or not sorted
-   // and apart.
-   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {});
+   // and apart. For a State Machine, if its state machine is not one, is another node's too, has
+   // no states, an entry that is not a state, or a state whose transitions, or a transition whose
+   // target, conditions or duration, are not its own, or a condition that tests a value slot
+   // that is not one, or tests it in a way its type cannot be.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {});
 
    std::span<const AnimationGraphNode> GetNodes() const;
    uint32_t GetRoot() const;
@@ -232,6 +306,8 @@ public:
    std::span<const AssetId> GetMasks() const;
    // The blend space of each Blend Space node, by its blendSpace.
    std::span<const AnimationBlendSpace> GetBlendSpaces() const;
+   // The state machine of each State Machine node, by its stateMachine.
+   std::span<const AnimationStateMachine> GetStateMachines() const;
 
    // The index of the Float or Bool graph input with the name, which is also its value slot.
    std::optional<uint32_t> FindInput(std::string_view name) const;
@@ -258,6 +334,7 @@ private:
    std::vector<std::string> m_ClipInputs;
    std::vector<AssetId> m_Masks;
    std::vector<AnimationBlendSpace> m_BlendSpaces;
+   std::vector<AnimationStateMachine> m_StateMachines;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
    uint32_t m_PoseBufferCount = 0;

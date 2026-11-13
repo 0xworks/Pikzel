@@ -162,7 +162,7 @@ private:
    void DrawHoveredTooltip(const Graph& graph, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics);
 
    GraphEditResult DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets);
-   GraphEditResult DrawLinkProperties(Graph& graph, Link& link, const NodeRegistry& registry);
+   GraphEditResult DrawLinkProperties(const Graph& root, Graph& graph, Link& link, const NodeRegistry& registry);
    GraphEditResult DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets);
    void SelectInput(std::string name);
 

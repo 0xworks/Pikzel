@@ -7,6 +7,7 @@
 #include <rtm/types.h>
 #include <rtm/vector4f.h>
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -15,10 +16,21 @@ namespace Pikzel {
 
 class Scene;
 
-// An event a clip passed in an update (see ClipEvent).
+enum class AnimationEventKind : uint8_t {
+   // A clip passed one of its events (see ClipEvent).
+   Clip,
+   // A state machine began a transition into a state.
+   StateEntered,
+   // A state machine finished a transition out of a state.
+   StateExited,
+};
+
+// Something the animation did in an update.
 struct AnimationEvent {
+   AnimationEventKind kind = AnimationEventKind::Clip;
+   // The clip event's name, or the state's.
    std::string name;
-   // The clip it came from.
+   // The clip a clip event came from. Null for a state's events.
    AssetId clip;
 };
 
@@ -60,6 +72,11 @@ struct Animator {
 
    // Runtime state, written by AnimationSystem::Update and not saved.
 
+   // The graph's trigger inputs to fire in the next update, by name: gameplay adds a "Jump" here
+   // for the graph to see in that update and no other. Not saved, as a trigger is a moment, not
+   // a setting. The update clears it once the graph has seen it.
+   std::vector<std::string> Triggers;
+
    // How far through the clip it is, from 0 (its start) to 1 (its end). Setting it moves the
    // clip there, as scrubbing a timeline does, without counting as playback. Not used with a
    // graph, whose clips each keep their own time.
@@ -72,7 +89,7 @@ struct Animator {
    // the skeleton's model (its SkeletonPose entity's). Identity for a clip without root
    // motion, a paused clip, or a time set directly.
    rtm::vqvf RootMotion = {rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)};
-   // The events the clip passed in the last update, in the order it passed them. Cleared at
+   // The events the clip, or graph, passed in the last update, in the order it passed them. Cleared at
    // the start of each update; read them before the next.
    std::vector<AnimationEvent> Events;
 };

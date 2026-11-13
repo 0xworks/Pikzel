@@ -2,6 +2,8 @@
 
 #include "Pikzel/Asset/AssetId.h"
 
+#include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -188,7 +190,110 @@ struct BlendSpace2DNode {
 // The graph's result: the pose linked into it is the character's.
 struct OutputPoseNode {};
 
-// Registers the "anim" graph kind, the "anim.Pose" pin type, and the nodes above.
+// State machines
+// --------------
+// A State Machine node plays one of several states at a time, and moves between them by
+// transitions, cross-fading from one to the next. Its states are nodes of a child graph of their
+// own kind ("anim.states"), and its transitions are the links between them, which carry the
+// transition's properties (AnimationTransition). Links may form cycles there, as a walk goes to a
+// run and back.
+//
+//  - A State owns an "anim" child graph of its own, whose pose, passed back through the graph's
+//    output, is the state's: anything a graph can make, a blend space, a layer, even another
+//    state machine.
+//  - A Clip State plays one clip, as a Play Clip does, with no child graph. Most states in
+//    practice are just a clip, and a Clip State keeps those small.
+//  - The Entry node's one link names the state the machine starts in. The link's transition
+//    properties are not used.
+//
+// Each state has a name, shown as its node's title and given with the events of the state being
+// entered and exited (see AnimationGraphInstance).
+//
+// Only the state being played is updated and sampled; during a transition, the two being
+// crossed between. The others cost nothing, and their clips keep their times until the state is
+// entered again, when they start again from the beginning.
+//
+// A state machine keeps time of its own: it is never part of a sync group above it (a
+// synchronised Blend Space), whose shared time would make its states jump as they are entered.
+
+inline constexpr std::string_view StateMachineGraphKind = "anim.states";
+
+// The pin type of the links between states. It carries no value: the links are transitions.
+inline constexpr std::string_view TransitionPinType = "anim.Transition";
+
+// The pin type of a trigger graph input: a Bool that gameplay sets to fire something once, such
+// as a jump, and that is cleared again after the update that reads it (see
+// AnimationGraphInstance::Update). A pin type of its own, rather than a Bool, so that a trigger
+// can only be tested by a transition, and not linked to a node's Bool input, which would see it
+// on for only one update.
+inline constexpr std::string_view TriggerPinType = "anim.Trigger";
+
+inline constexpr std::string_view StateMachineNodeType = "anim.stateMachine";
+inline constexpr std::string_view StateNodeType = "anim.state";
+inline constexpr std::string_view ClipStateNodeType = "anim.clipState";
+inline constexpr std::string_view EntryNodeType = "anim.entry";
+
+// How a transition's condition tests its graph input. A Bool or trigger is tested for being on
+// or off, a Float compared with the condition's value. Equality is left out, as Floats are rarely
+// exactly equal: use a Bool.
+enum class TransitionTest : uint8_t {
+   IsTrue,
+   IsFalse,
+   Greater,
+   Less,
+};
+
+// One test of a graph input. A transition fires only when all of its conditions hold: for
+// "either", make two transitions.
+struct TransitionCondition {
+   // The graph input, by name.
+   std::string Input;
+   TransitionTest Test = TransitionTest::IsTrue;
+   // What a Greater or Less test compares the input with. Unused by the others.
+   float Value = 0.0f;
+};
+
+// The properties of a link between states: the transition from the state it leaves to the one it
+// enters.
+//
+// A transition fires when its conditions all hold and, if it is At End, when the state it leaves
+// is within the transition's duration of its end, for "play this, then that". At most one
+// transition fires from a state in an update: the first, by priority (lowest first), then by the
+// order the transitions were made in, whose conditions hold. A transition with no conditions that
+// is not At End would fire as soon as its state was entered, so it is refused.
+//
+// While it runs, both states play, and their poses are cross-faded linearly over the duration.
+// A transition is not interrupted: once it starts, it finishes, and the state it enters decides
+// what happens next.
+struct AnimationTransition {
+   // How long the cross-fade takes, in seconds. 0 switches at once.
+   float Duration = 0.2f;
+   // Whether the state entered starts at the normalized time the state it leaves is at, rather
+   // than at its start: a walk to a run, keeping the feet in step.
+   bool IsSynchronised = false;
+   // Whether it waits for the state it leaves to near its end (see above).
+   bool IsAtEnd = false;
+   uint32_t Priority = 0;
+   std::vector<TransitionCondition> Conditions;
+};
+
+struct StateMachineNode {};
+
+struct StateNode {
+   std::string Name = "State";
+};
+
+// Plays a clip as a Play Clip node does.
+struct ClipStateNode {
+   std::string Name = "State";
+   AssetId Clip;
+   float Speed = 1.0f;
+   bool IsLooping = true;
+};
+
+struct EntryNode {};
+
+// Registers the "anim" and "anim.states" graph kinds, their pin types, and the nodes above.
 void RegisterAnimationNodes(NodeRegistry& registry);
 
 }

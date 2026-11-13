@@ -35,7 +35,8 @@ namespace {
 // 12: animation graph clip inputs.
 // 13: additive clips; bone masks; animation graph Layered Blend and Additive nodes.
 // 14: animation graph Blend Space nodes, which replace Blend nodes.
-constexpr uint32_t s_AssetFileVersion = 14;
+// 15: animation graph State Machine nodes and trigger inputs; nodes' sources as paths.
+constexpr uint32_t s_AssetFileVersion = 15;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -625,12 +626,14 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
-// state index, whether it loops, its two input nodes, its mask slot, its blend space, whether
-// its pose is additive, and the authored node it came from), then its root, its clip slots' ids,
-// its graph inputs (name, type, default value, limits and unit), its constants, its clip inputs'
-// names, its mask slots' ids and its blend spaces (input nodes, positions, points, Y slot and
-// unsynchronised samples). A blend space's triangulation is not written: the graph works it out
-// again from the points when it is read. The graph checks its own indices when it is read.
+// state index, whether it loops, its two input nodes, its mask slot, its blend space, its state
+// machine, whether its pose is additive, and the path of the authored node it came from), then
+// its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit),
+// its constants, its clip inputs' names, its mask slots' ids, its blend spaces (input nodes,
+// positions, points, Y slot and unsynchronised samples) and its state machines (states, each its
+// pose node, transition range, name and source path; transitions; conditions; entry). A blend
+// space's triangulation is not written: the graph works it out again from the points when it is
+// read. The graph checks its own indices when it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
    writer.WriteString(asset.name);
@@ -645,8 +648,9 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.inputs);
       writer.Write(node.mask);
       writer.Write(node.blendSpace);
+      writer.Write(node.stateMachine);
       writer.Write(static_cast<uint8_t>(node.isAdditive));
-      writer.Write(static_cast<uint32_t>(node.source));
+      writer.WriteVector(node.source);
    }
    writer.Write(graph.GetRoot());
    writer.WriteCount(graph.GetClips().size());
@@ -679,15 +683,42 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(blendSpace.y);
       writer.WriteVector(blendSpace.unsynchronised);
    }
+   writer.WriteCount(graph.GetStateMachines().size());
+   for (const AnimationStateMachine& machine : graph.GetStateMachines()) {
+      writer.WriteCount(machine.states.size());
+      for (const AnimationMachineState& state : machine.states) {
+         writer.Write(state.node);
+         writer.Write(state.firstTransition);
+         writer.Write(state.transitionCount);
+         writer.WriteString(state.name);
+         writer.WriteVector(state.source);
+      }
+      writer.WriteCount(machine.transitions.size());
+      for (const AnimationStateTransition& transition : machine.transitions) {
+         writer.Write(transition.target);
+         writer.Write(transition.duration);
+         writer.Write(static_cast<uint8_t>(transition.isSynchronised));
+         writer.Write(static_cast<uint8_t>(transition.isAtEnd));
+         writer.Write(transition.firstCondition);
+         writer.Write(transition.conditionCount);
+      }
+      writer.WriteCount(machine.conditions.size());
+      for (const AnimationTransitionCondition& condition : machine.conditions) {
+         writer.Write(condition.value);
+         writer.Write(condition.test);
+         writer.Write(condition.threshold);
+      }
+      writer.Write(machine.entry);
+   }
 }
 
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
-   // A node is a byte of kind, nine uint32s and two flags.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(39));
+   // A node is a byte of kind, ten uint32s, two flags and its source path's count.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 10 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
    for (AnimationGraphNode& node : nodes) {
-      node.kind = ReadEnum(reader, AnimationNodeKind::BlendSpace, "An animation graph node's kind");
+      node.kind = ReadEnum(reader, AnimationNodeKind::StateMachine, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.sync = reader.Read<uint32_t>();
@@ -696,8 +727,9 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       node.inputs = reader.Read<std::array<uint32_t, 2>>();
       node.mask = reader.Read<uint32_t>();
       node.blendSpace = reader.Read<uint32_t>();
+      node.stateMachine = reader.Read<uint32_t>();
       node.isAdditive = ReadFlag(reader);
-      node.source = static_cast<NodeId>(reader.Read<uint32_t>());
+      node.source = reader.ReadVector<NodeId>();
    }
    const auto root = reader.Read<uint32_t>();
    std::vector<AssetId> clips(reader.ReadCount(2 * sizeof(uint64_t)));
@@ -709,7 +741,7 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    std::vector<AnimationGraphInput> inputs(reader.ReadCount(2 * sizeof(uint32_t) + 1 + 3 * sizeof(float)));
    for (AnimationGraphInput& input : inputs) {
       input.name = reader.ReadString();
-      input.type = ReadEnum(reader, AnimationValueType::Bool, "An animation graph input's type");
+      input.type = ReadEnum(reader, AnimationValueType::Trigger, "An animation graph input's type");
       input.defaultValue = reader.Read<float>();
       input.min = reader.Read<float>();
       input.max = reader.Read<float>();
@@ -734,9 +766,40 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       blendSpace.y = reader.Read<uint32_t>();
       blendSpace.unsynchronised = reader.ReadVector<uint32_t>();
    }
+   // A state machine is at least its three arrays' counts and its entry.
+   std::vector<AnimationStateMachine> stateMachines(reader.ReadCount(4 * sizeof(uint32_t)));
+   for (AnimationStateMachine& machine : stateMachines) {
+      // A state is at least three uint32s, its name's length and its source's count.
+      machine.states.resize(reader.ReadCount(5 * sizeof(uint32_t)));
+      for (AnimationMachineState& state : machine.states) {
+         state.node = reader.Read<uint32_t>();
+         state.firstTransition = reader.Read<uint32_t>();
+         state.transitionCount = reader.Read<uint32_t>();
+         state.name = reader.ReadString();
+         state.source = reader.ReadVector<NodeId>();
+      }
+      // A transition is two uint32s, a float, two flags and two uint32s more.
+      machine.transitions.resize(reader.ReadCount(5 * sizeof(uint32_t) + 2));
+      for (AnimationStateTransition& transition : machine.transitions) {
+         transition.target = reader.Read<uint32_t>();
+         transition.duration = reader.Read<float>();
+         transition.isSynchronised = ReadFlag(reader);
+         transition.isAtEnd = ReadFlag(reader);
+         transition.firstCondition = reader.Read<uint32_t>();
+         transition.conditionCount = reader.Read<uint32_t>();
+      }
+      // A condition is a uint32, a byte of test and a float.
+      machine.conditions.resize(reader.ReadCount(2 * sizeof(uint32_t) + 1));
+      for (AnimationTransitionCondition& condition : machine.conditions) {
+         condition.value = reader.Read<uint32_t>();
+         condition.test = ReadEnum(reader, TransitionTest::Less, "A transition condition's test");
+         condition.threshold = reader.Read<float>();
+      }
+      machine.entry = reader.Read<uint32_t>();
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }
