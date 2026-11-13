@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 102 150" role="img" aria-label="Pikzel">
+  <polygon points="0,10.35 14,18.4 14,150 0,141.95" fill="currentColor"/>
+  <polygon points="62,0 102,23 62,46 22,23" fill="currentColor" fill-opacity="0.45"/>
+  <polygon points="22,23 62,46 62,98 22,75" fill="currentColor"/>
+  <polygon points="62,46 102,23 102,75 62,98" fill="currentColor" fill-opacity="0.7"/>
+</svg>

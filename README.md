@@ -1,4 +1,9 @@
-# Pikzel
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/wordmark-inverse.svg">
+    <img src="docs/branding/wordmark.svg" alt="Pikzel" height="96">
+  </picture>
+</h1>
 
 A modular, high-performance game engine built from scratch in modern C++.
 
