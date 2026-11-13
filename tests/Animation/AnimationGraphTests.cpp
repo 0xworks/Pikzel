@@ -8,18 +8,21 @@
 #include "Pikzel/Graph/NodeRegistry.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <algorithm>
 #include <any>
 #include <array>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -37,6 +40,24 @@ const pk::AssetId s_BodyId{.High = 1, .Low = 4};
 const pk::AssetId s_ArmsId{.High = 1, .Low = 5};
 const pk::AssetId s_MaskId{.High = 2, .Low = 1};
 const pk::AssetId s_OtherMaskId{.High = 2, .Low = 2};
+
+
+// A blend of two poses by a weight, as compiled: a Blend Space 1D with samples at 0 and 1, whose
+// X is the weight. Reads its X from value slot value and its Synchronise flag from sync.
+pk::AnimationGraphNode MakeBlendNode(const uint32_t value, const uint32_t sync, const uint32_t state = 0, const uint32_t blendSpace = 0) {
+   return {.kind = pk::AnimationNodeKind::BlendSpace, .value = value, .sync = sync, .blendSpace = blendSpace, .state = state};
+}
+
+
+pk::AnimationBlendSpace MakeTwoPoseBlendSpace(const uint32_t a, const uint32_t b) {
+   return {.inputs = {a, b}, .positions = {0.0f, 1.0f}};
+}
+
+
+// The inputs of a compiled Blend Space: its samples' nodes.
+std::span<const uint32_t> GetBlendInputs(const pk::CompiledAnimationGraph& graph, const pk::AnimationGraphNode& node) {
+   return graph.GetBlendSpaces()[node.blendSpace].inputs;
+}
 
 
 rtm::vqvf Translation(const float x, const float y, const float z) {
@@ -149,12 +170,10 @@ struct AnimationGraphFixture {
       return node;
    }
 
+   // A blend of a and b by a weight: a Blend Space 1D with a at 0 and b at 1, whose X ("x") is
+   // the weight.
    pk::NodeId AddBlend(const pk::NodeId a, const pk::NodeId b, const float weight, const bool isSynchronised = false) {
-      const pk::NodeId node = pk::CreateNode(graph, registry, pk::BlendNodeType);
-      std::any_cast<pk::BlendNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .IsSynchronised = isSynchronised};
-      REQUIRE(pk::CreateLink(graph, registry, {a, "pose"}, {node, "a"}));
-      REQUIRE(pk::CreateLink(graph, registry, {b, "pose"}, {node, "b"}));
-      return node;
+      return AddBlendSpace1D({{a, 0.0f}, {b, 1.0f}}, weight, isSynchronised);
    }
 
    pk::NodeId AddLayeredBlend(const pk::NodeId base, const pk::NodeId layer, const float weight, const pk::AssetId mask = {}) {
@@ -171,6 +190,41 @@ struct AnimationGraphFixture {
       REQUIRE(pk::CreateLink(graph, registry, {base, "pose"}, {node, "base"}));
       REQUIRE(pk::CreateLink(graph, registry, {additive, "pose"}, {node, "additive"}));
       return node;
+   }
+
+   // A Blend Space 1D of the given samples, each a pose and its position, in that order.
+   pk::NodeId AddBlendSpace1D(const std::vector<std::pair<pk::NodeId, float>>& samples, const float x, const bool isSynchronised = false) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::BlendSpace1DNodeType);
+      auto& properties = std::any_cast<pk::BlendSpace1DNode&>(graph.FindNode(node)->properties);
+      properties = {.X = x, .IsSynchronised = isSynchronised};
+      properties.Samples.clear();
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+         properties.Samples.push_back({.X = samples[i].second});
+         REQUIRE(pk::CreateLink(graph, registry, {samples[i].first, "pose"}, {node, pk::MakeListPinName("samples", i)}));
+      }
+      return node;
+   }
+
+   pk::NodeId AddBlendSpace2D(const std::vector<std::pair<pk::NodeId, std::array<float, 2>>>& samples, const float x, const float y, const bool isSynchronised = false) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::BlendSpace2DNodeType);
+      auto& properties = std::any_cast<pk::BlendSpace2DNode&>(graph.FindNode(node)->properties);
+      properties = {.X = x, .Y = y, .IsSynchronised = isSynchronised};
+      properties.Samples.clear();
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+         properties.Samples.push_back({.X = samples[i].second[0], .Y = samples[i].second[1]});
+         REQUIRE(pk::CreateLink(graph, registry, {samples[i].first, "pose"}, {node, pk::MakeListPinName("samples", i)}));
+      }
+      return node;
+   }
+
+   // Leaves a blend space's sample, by its index as authored, out of synchronisation.
+   void UnsynchroniseSample(const pk::NodeId blendSpace, const std::size_t sample) {
+      std::any& properties = graph.FindNode(blendSpace)->properties;
+      if (auto* oneDimensional = std::any_cast<pk::BlendSpace1DNode>(&properties)) {
+         oneDimensional->Samples[sample].IsSynchronised = false;
+      } else {
+         std::any_cast<pk::BlendSpace2DNode&>(properties).Samples[sample].IsSynchronised = false;
+      }
    }
 
    void LinkToOutput(const pk::NodeId node) {
@@ -423,13 +477,13 @@ TEST_CASE("Compiled animation graphs check their indices", "[animation][graph]")
 }
 
 
-TEST_CASE("A Blend compiles its inputs before itself", "[animation][graph][blend]") {
+TEST_CASE("A blend of two poses compiles its inputs before itself", "[animation][graph][blend]") {
    AnimationGraphFixture fixture;
    const pk::NodeId play = fixture.AddPlayClip(s_WalkId);
    const pk::NodeId sample = fixture.AddSampleClip(s_WaveId, 0.5f);
    const pk::NodeId blend = fixture.AddBlend(play, sample, 0.0f);
    const pk::NodeId weight = fixture.AddInput("weight", 0.25f);
-   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "weight"}));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "x"}));
    fixture.LinkToOutput(blend);
 
    std::vector<pk::Diagnostic> diagnostics;
@@ -441,9 +495,9 @@ TEST_CASE("A Blend compiles its inputs before itself", "[animation][graph][blend
    CHECK(compiled->GetNodes()[0].source == play);
    CHECK(compiled->GetNodes()[1].source == sample);
    const pk::AnimationGraphNode& node = compiled->GetNodes()[2];
-   CHECK(node.kind == pk::AnimationNodeKind::Blend);
+   CHECK(node.kind == pk::AnimationNodeKind::BlendSpace);
    CHECK(node.source == blend);
-   CHECK(node.inputs == std::array<uint32_t, 2>{0, 1});
+   CHECK(std::ranges::equal(GetBlendInputs(*compiled, node), std::array<uint32_t, 2>{0, 1}));
    CHECK(node.value == 0);
    CHECK(compiled->GetRoot() == 2);
    CHECK(compiled->GetClips().size() == 2);
@@ -462,11 +516,11 @@ TEST_CASE("A pose used twice does not compile", "[animation][graph][blend]") {
 }
 
 
-TEST_CASE("A Blend mixes its inputs' poses and root motion, and plays only the inputs it uses", "[animation][graph][blend]") {
+TEST_CASE("A blend of two poses mixes their poses and root motion, and plays only the inputs it uses", "[animation][graph][blend]") {
    AnimationGraphFixture fixture;
    const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.0f);
    const pk::NodeId weight = fixture.AddInput("weight", 0.5f);
-   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "weight"}));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "x"}));
    fixture.LinkToOutput(blend);
    std::vector<pk::Diagnostic> diagnostics;
    const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
@@ -538,12 +592,12 @@ TEST_CASE("Nested blends each get a pose to blend in", "[animation][graph][blend
       CHECK_THAT(GetX(pose[0]), WithinAbs(1.5f, s_Tolerance));
    }
 
-   SECTION("In a, a blend shares its parent's") {
+   SECTION("In a, a blend needs one too, as which sample is blended into its parent's pose depends on the point") {
       fixture.LinkToOutput(fixture.AddBlend(inner, fixture.AddSampleClip(s_WalkId, 0.0f), 0.5f));
       std::vector<pk::Diagnostic> diagnostics;
       const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
       REQUIRE(compiled.has_value());
-      CHECK(compiled->GetPoseBufferCount() == 1);
+      CHECK(compiled->GetPoseBufferCount() == 2);
 
       const pk::Skeleton skeleton = MakeSkeleton();
       const pk::Clip walk = MakeClip();
@@ -557,10 +611,10 @@ TEST_CASE("Nested blends each get a pose to blend in", "[animation][graph][blend
 }
 
 
-TEST_CASE("Compiled animation graphs check their blends' inputs", "[animation][graph][blend]") {
+TEST_CASE("Compiled animation graphs check their nodes' inputs", "[animation][graph][blend]") {
    const pk::AnimationGraphNode leaf{.clip = 0, .value = 0};
    const auto blend = [](const uint32_t a, const uint32_t b) {
-      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = 0, .inputs = {a, b}};
+      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::LayeredBlend, .value = 0, .inputs = {a, b}};
    };
    CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1)}, 2, {s_WalkId}, {}, {1.0f}));
    // An input that is not before the blend: itself, a later node, or no node.
@@ -572,11 +626,11 @@ TEST_CASE("Compiled animation graphs check their blends' inputs", "[animation][g
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1), blend(0, 2)}, 3, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blend(0, 1)}, 0, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
    // A blend plays no clip, so needs none to be valid, but its weight must be a slot.
-   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = 1, .inputs = {0, 1}}}, 2, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::LayeredBlend, .value = 1, .inputs = {0, 1}}}, 2, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
 }
 
 
-TEST_CASE("A synchronised Blend keeps a time of its own, which loops only if all its clips do", "[animation][graph][blend][sync]") {
+TEST_CASE("A synchronised blend keeps a time of its own, which loops only if all its clips do", "[animation][graph][blend][sync]") {
    AnimationGraphFixture fixture;
    const pk::NodeId once = fixture.AddPlayClip(s_WalkId, 1.0f, false);
    const pk::NodeId inner = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddSampleClip(s_WaveId, 0.0f), 0.5f, true);
@@ -589,7 +643,7 @@ TEST_CASE("A synchronised Blend keeps a time of its own, which loops only if all
       const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
       CHECK(compiled->GetConstants()[root.sync - compiled->GetInputs().size()] == 1.0f);
       CHECK(root.isLooping);
-      // Two Play Clips and two Blends.
+      // Two Play Clips and two blend spaces.
       CHECK(compiled->GetStateCount() == 4);
    }
 
@@ -601,17 +655,17 @@ TEST_CASE("A synchronised Blend keeps a time of its own, which loops only if all
       const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
       CHECK(compiled->GetConstants()[root.sync - compiled->GetInputs().size()] == 1.0f);
       CHECK_FALSE(root.isLooping);
-      // The inner Blend's own clips all loop.
-      CHECK(compiled->GetNodes()[root.inputs[1]].isLooping);
+      // The inner blend's own clips all loop.
+      CHECK(compiled->GetNodes()[GetBlendInputs(*compiled, root)[1]].isLooping);
    }
 }
 
 
-TEST_CASE("A synchronised Blend plays its clips at one shared time, at a blend of their rates", "[animation][graph][blend][sync]") {
+TEST_CASE("A synchronised blend plays its clips at one shared time, at a blend of their rates", "[animation][graph][blend][sync]") {
    AnimationGraphFixture fixture;
    const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.0f, true);
    const pk::NodeId weight = fixture.AddInput("weight", 0.5f);
-   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "weight"}));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {weight, std::string(pk::GraphInputNodePin)}, {blend, "x"}));
    fixture.LinkToOutput(blend);
    std::vector<pk::Diagnostic> diagnostics;
    const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
@@ -664,7 +718,7 @@ TEST_CASE("A synchronised Blend plays its clips at one shared time, at a blend o
 }
 
 
-TEST_CASE("A synchronised Blend uses its clips' speeds, and keeps still with no clip to keep time", "[animation][graph][blend][sync]") {
+TEST_CASE("A synchronised blend uses its clips' speeds, and keeps still with no clip to keep time", "[animation][graph][blend][sync]") {
    const pk::Skeleton skeleton = MakeSkeleton();
    const pk::Clip walk = MakeClip();
    std::array<rtm::vqvf, 1> pose{};
@@ -690,7 +744,7 @@ TEST_CASE("A synchronised Blend uses its clips' speeds, and keeps still with no 
       std::vector<pk::Diagnostic> diagnostics;
       const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
       REQUIRE(compiled.has_value());
-      // The strafe is not loaded: nothing beneath the Blend keeps time, so nothing moves.
+      // The strafe is not loaded: nothing beneath the blend keeps time, so nothing moves.
       const std::array<const pk::Clip*, 2> clips = {&walk, nullptr};
       pk::AnimationGraphInstance instance(*compiled);
       instance.Update(clips, 0.5f);
@@ -732,18 +786,16 @@ TEST_CASE("Bool graph inputs compile as 1 or 0, and only where a Bool is read", 
    // A compiled graph checks that slots of graph inputs are of the type read.
    const pk::AnimationGraphNode leaf{.clip = 0, .value = 0};
    const std::vector<pk::AnimationGraphInput> inputs = {{.name = "speed"}, {.name = "sync", .type = pk::AnimationValueType::Bool}};
-   const auto blendReading = [](const uint32_t value, const uint32_t sync) {
-      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Blend, .value = value, .sync = sync, .inputs = {0, 1}};
-   };
-   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 1)}, 2, {s_WalkId}, inputs, {}));
-   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 2)}, 2, {s_WalkId}, inputs, {1.0f}));
-   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 0)}, 2, {s_WalkId}, inputs, {}), std::invalid_argument);
-   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blendReading(1, 1)}, 2, {s_WalkId}, inputs, {}), std::invalid_argument);
-   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, blendReading(0, 2)}, 2, {s_WalkId}, inputs, {}), std::invalid_argument);
+   const std::vector<pk::AnimationBlendSpace> blendSpaces = {MakeTwoPoseBlendSpace(0, 1)};
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, MakeBlendNode(0, 1)}, 2, {s_WalkId}, inputs, {}, {}, {}, blendSpaces));
+   CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, MakeBlendNode(0, 2)}, 2, {s_WalkId}, inputs, {1.0f}, {}, {}, blendSpaces));
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, MakeBlendNode(0, 0)}, 2, {s_WalkId}, inputs, {}, {}, {}, blendSpaces), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, MakeBlendNode(1, 1)}, 2, {s_WalkId}, inputs, {}, {}, {}, blendSpaces), std::invalid_argument);
+   CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, MakeBlendNode(0, 2)}, 2, {s_WalkId}, inputs, {}, {}, {}, blendSpaces), std::invalid_argument);
 }
 
 
-TEST_CASE("A Bool graph input turns a Blend's synchronisation on and off as it plays", "[animation][graph][blend][sync]") {
+TEST_CASE("A Bool graph input turns a blend's synchronisation on and off as it plays", "[animation][graph][blend][sync]") {
    AnimationGraphFixture fixture;
    const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.5f);
    const pk::NodeId sync = fixture.AddBoolInput("sync", false);
@@ -938,15 +990,16 @@ TEST_CASE("Layered Blends and Additives compile their base, then what goes over 
    // Everything that makes the additive pose is additive, the inner Additive's base included.
    const pk::AnimationGraphNode& blend = nodes[root.inputs[1]];
    CHECK(blend.isAdditive);
-   CHECK(nodes[blend.inputs[1]].isAdditive);
-   const pk::AnimationGraphNode& innerAdditive = nodes[blend.inputs[0]];
+   CHECK(nodes[GetBlendInputs(*compiled, blend)[1]].isAdditive);
+   const pk::AnimationGraphNode& innerAdditive = nodes[GetBlendInputs(*compiled, blend)[0]];
    CHECK(innerAdditive.kind == pk::AnimationNodeKind::Additive);
    CHECK(innerAdditive.mask == pk::NoBoneMask);
    CHECK(nodes[innerAdditive.inputs[0]].isAdditive);
    CHECK(nodes[innerAdditive.inputs[1]].isAdditive);
    // The layered body is evaluated into the output pose, needing one buffer for its layer;
-   // the additive blend into a buffer, and its inner Additive into a second.
-   CHECK(compiled->GetPoseBufferCount() == 2);
+   // the additive blend into a buffer, its inner Additive (which may be either sample blended in)
+   // into a second, and the Additive's own additive input into a third.
+   CHECK(compiled->GetPoseBufferCount() == 3);
 }
 
 
@@ -1092,7 +1145,7 @@ TEST_CASE("An Additive through a mask adds only to the joints the mask covers", 
 }
 
 
-TEST_CASE("A synchronised Blend shares its time with a Layered Blend's base, not its layer", "[animation][graph][layer][sync]") {
+TEST_CASE("A synchronised blend shares its time with a Layered Blend's base, not its layer", "[animation][graph][layer][sync]") {
    AnimationGraphFixture fixture;
    // The same walk as base and, at twice the speed, as the layer, which covers every joint. In
    // the sync group, the layer would be at the base's time; on its own, it is twice as far on.
@@ -1126,26 +1179,29 @@ TEST_CASE("Compiled animation graphs check their masks", "[animation][graph][lay
    CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, layer(pk::NoBoneMask)}, 2, {s_WalkId}, {}, {1.0f}));
    CHECK_NOTHROW(pk::CompiledAnimationGraph({leaf, leaf, layer(0)}, 2, {s_WalkId}, {}, {1.0f}, {}, {s_MaskId}));
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, layer(1)}, 2, {s_WalkId}, {}, {1.0f}, {}, {s_MaskId}), std::invalid_argument);
-   // Its inputs are checked as a Blend's are.
+   // Its inputs are checked as any node's are.
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Additive, .value = 0, .inputs = {0, 0}}}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
 }
 
 
 TEST_CASE("An instance says how much each node shows, and its time and weight, for tools", "[animation][graph][debug]") {
-   // Out of a Layered Blend at weight 0: a Blend of a Play Clip and a Sample Clip at the graph
+   // Out of a Layered Blend at weight 0: a blend of a Play Clip and a Sample Clip at the graph
    // input's weight, under a Sample Clip that does not show.
    const pk::CompiledAnimationGraph graph(
       {
          {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0},
          {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 3},
-         {.kind = pk::AnimationNodeKind::Blend, .value = 0, .sync = 2, .inputs = {0, 1}, .state = 1},
+         MakeBlendNode(0, 2, 1),
          {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 3},
          {.kind = pk::AnimationNodeKind::LayeredBlend, .value = 2, .inputs = {2, 3}},
       },
       4,
       {s_WalkId},
       {{.name = "Weight", .defaultValue = 0.25f}},
-      {1.0f, 0.0f, 0.5f}
+      {1.0f, 0.0f, 0.5f},
+      {},
+      {},
+      {MakeTwoPoseBlendSpace(0, 1)}
    );
    pk::AnimationGraphInstance instance(graph);
    const pk::Clip walk = MakeClip();
@@ -1161,7 +1217,8 @@ TEST_CASE("An instance says how much each node shows, and its time and weight, f
    CHECK(states[3].weight == 0.0f);
    CHECK(states[3].time == 0.5f);
    CHECK(states[2].weight == 1.0f);
-   CHECK(states[2].blendWeight == 0.25f);
+   CHECK(states[2].point == std::array{0.25f, 0.0f});
+   CHECK_FALSE(states[2].blendWeight.has_value());
    CHECK_FALSE(states[2].isSynchronised);
    CHECK_FALSE(states[2].time.has_value());
    CHECK_THAT(states[0].weight, WithinAbs(0.75f, s_Tolerance));
@@ -1170,10 +1227,11 @@ TEST_CASE("An instance says how much each node shows, and its time and weight, f
    CHECK_THAT(*states[0].time, WithinAbs(0.25f, s_Tolerance));
    CHECK_THAT(states[1].weight, WithinAbs(0.25f, s_Tolerance));
 
-   // A weight beyond 1 counts as 1, so the Blend's a is no longer in use, but keeps its time.
+   // A point beyond the last sample gives it all the weight, so the blend's first sample is no
+   // longer in use, but keeps its time. The point is shown as it is, not clamped.
    REQUIRE(instance.SetInput("Weight", 2.0f));
    states = instance.InspectNodes();
-   CHECK(states[2].blendWeight == 1.0f);
+   CHECK(states[2].point == std::array{2.0f, 0.0f});
    CHECK(states[0].weight == 0.0f);
    CHECK_THAT(*states[0].time, WithinAbs(0.25f, s_Tolerance));
    CHECK(states[1].weight == 1.0f);
@@ -1183,17 +1241,20 @@ TEST_CASE("An instance says how much each node shows, and its time and weight, f
 }
 
 
-TEST_CASE("An instance gives a synchronised Blend's shared time, for tools", "[animation][graph][debug][sync]") {
+TEST_CASE("An instance gives a synchronised blend's shared time, for tools", "[animation][graph][debug][sync]") {
    const pk::CompiledAnimationGraph graph(
       {
          {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 2, .state = 0},
          {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 2, .state = 1},
-         {.kind = pk::AnimationNodeKind::Blend, .value = 1, .sync = 0, .inputs = {0, 1}, .state = 2},
+         MakeBlendNode(1, 0, 2),
       },
       2,
       {s_WalkId},
       {{.name = "Sync", .type = pk::AnimationValueType::Bool, .defaultValue = 1.0f}},
-      {0.5f, 1.0f}
+      {0.5f, 1.0f},
+      {},
+      {},
+      {MakeTwoPoseBlendSpace(0, 1)}
    );
    pk::AnimationGraphInstance instance(graph);
    const pk::Clip walk = MakeClip();
@@ -1209,4 +1270,298 @@ TEST_CASE("An instance gives a synchronised Blend's shared time, for tools", "[a
    states = instance.InspectNodes();
    CHECK_FALSE(states[2].isSynchronised);
    CHECK_FALSE(states[2].time.has_value());
+}
+
+
+TEST_CASE("A Blend Space 1D compiles its samples, sorted by position", "[animation][graph][blendspace]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId walk = fixture.AddPlayClip(s_WalkId);
+   const pk::NodeId strafe = fixture.AddPlayClip(s_StrafeId);
+   const pk::NodeId wave = fixture.AddSampleClip(s_WaveId, 0.5f);
+   const pk::NodeId blendSpace = fixture.AddBlendSpace1D({{walk, 2.0f}, {strafe, -1.0f}, {wave, 0.5f}}, 0.0f, true);
+   fixture.LinkToOutput(blendSpace);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(diagnostics.empty());
+
+   const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
+   CHECK(root.kind == pk::AnimationNodeKind::BlendSpace);
+   CHECK(root.source == blendSpace);
+   CHECK(root.isLooping);
+   REQUIRE(compiled->GetBlendSpaces().size() == 1);
+   const pk::AnimationBlendSpace& space = compiled->GetBlendSpaces()[root.blendSpace];
+   CHECK_FALSE(space.IsTwoDimensional());
+   CHECK(space.positions == std::vector{-1.0f, 0.5f, 2.0f});
+   REQUIRE(space.inputs.size() == 3);
+   CHECK(compiled->GetNodes()[space.inputs[0]].source == strafe);
+   CHECK(compiled->GetNodes()[space.inputs[1]].source == wave);
+   CHECK(compiled->GetNodes()[space.inputs[2]].source == walk);
+   CHECK(compiled->GetPoseBufferCount() == 1);
+}
+
+
+TEST_CASE("A blend space records which samples are left out of synchronisation", "[animation][graph][blendspace][sync]") {
+   AnimationGraphFixture fixture;
+
+   SECTION("One dimension: by index once sorted") {
+      const pk::NodeId once = fixture.AddPlayClip(s_WalkId, 1.0f, false);
+      const pk::NodeId blendSpace = fixture.AddBlendSpace1D({{once, 2.0f}, {fixture.AddPlayClip(s_StrafeId), -1.0f}, {fixture.AddPlayClip(s_WalkId), 0.5f}}, 0.0f, true);
+      fixture.UnsynchroniseSample(blendSpace, 0);
+      fixture.LinkToOutput(blendSpace);
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
+      const pk::AnimationBlendSpace& space = compiled->GetBlendSpaces()[root.blendSpace];
+      CHECK(space.unsynchronised == std::vector<uint32_t>{2});
+      CHECK(compiled->GetNodes()[space.inputs[2]].source == once);
+      CHECK_FALSE(space.IsSynchronised(2));
+      CHECK(space.IsSynchronised(0));
+      // The clip that plays once is not in the group, so the group still loops.
+      CHECK(root.isLooping);
+   }
+
+   SECTION("Two dimensions: as authored") {
+      const pk::NodeId blendSpace = fixture.AddBlendSpace2D({{fixture.AddPlayClip(s_WalkId), {1.0f, 0.0f}}, {fixture.AddPlayClip(s_WaveId), {0.0f, 0.0f}}, {fixture.AddPlayClip(s_StrafeId), {0.0f, 1.0f}}}, 0.0f, 0.0f, true);
+      fixture.UnsynchroniseSample(blendSpace, 1);
+      fixture.LinkToOutput(blendSpace);
+      std::vector<pk::Diagnostic> diagnostics;
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      CHECK(compiled->GetBlendSpaces()[0].unsynchronised == std::vector<uint32_t>{1});
+   }
+}
+
+
+TEST_CASE("Compiled animation graphs check their blend spaces' unsynchronised samples", "[animation][graph][blendspace][sync]") {
+   const auto makeGraph = [](std::vector<uint32_t> unsynchronised) {
+      pk::AnimationBlendSpace blendSpace = MakeTwoPoseBlendSpace(0, 1);
+      blendSpace.unsynchronised = std::move(unsynchronised);
+      return pk::CompiledAnimationGraph({{.clip = 0, .value = 0}, {.clip = 0, .value = 0}, MakeBlendNode(0, 0)}, 2, {s_WalkId}, {}, {1.0f}, {}, {}, {std::move(blendSpace)});
+   };
+   CHECK_NOTHROW(makeGraph({}));
+   CHECK_NOTHROW(makeGraph({0, 1}));
+   CHECK_THROWS_AS(makeGraph({2}), std::invalid_argument);
+   CHECK_THROWS_AS(makeGraph({1, 0}), std::invalid_argument);
+   CHECK_THROWS_AS(makeGraph({1, 1}), std::invalid_argument);
+}
+
+
+TEST_CASE("A sample left out of synchronisation keeps its own time, and does not set the group's pace", "[animation][graph][blendspace][sync]") {
+   // An "idle" (the two-second walk) at 0 left out, and the one-second strafe at 1, half and
+   // half. With both synchronised, both would go at 0.75 clips a second.
+   AnimationGraphFixture fixture;
+   const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.5f, true);
+   fixture.UnsynchroniseSample(blend, 0);
+   fixture.LinkToOutput(blend);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   const uint32_t root = compiled->GetRoot();
+   const uint32_t idle = GetBlendInputs(*compiled, compiled->GetNodes()[root])[0];
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // The strafe alone sets the pace, a clip a second, so half a second takes the group to 0.5. The
+   // idle goes at its own 0.5 clips a second, to 0.25, where its joint is at x = 1 (at the
+   // group's time it would be at 2).
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 1.0f + 0.5f * 10.0f, s_Tolerance));
+   const std::vector<pk::AnimationNodeState> states = instance.InspectNodes();
+   REQUIRE(states[root].time.has_value());
+   CHECK_THAT(*states[root].time, WithinAbs(0.5f, s_Tolerance));
+   REQUIRE(states[idle].time.has_value());
+   CHECK_THAT(*states[idle].time, WithinAbs(0.25f, s_Tolerance));
+   // Its root motion is still mixed: half a second of each, 0.5 forwards and 0.5 sideways.
+   CHECK_THAT(rtm::vector_length3(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+}
+
+
+TEST_CASE("A sample left out of synchronisation never leads", "[animation][graph][blendspace][sync]") {
+   // The idle (the walk) at 0 outweighs the strafe at 1, but is left out, so when synchronisation
+   // is turned on the group starts from the strafe's time.
+   AnimationGraphFixture fixture;
+   const pk::NodeId blend = fixture.AddBlend(fixture.AddPlayClip(s_WalkId), fixture.AddPlayClip(s_StrafeId), 0.25f);
+   fixture.UnsynchroniseSample(blend, 0);
+   const pk::NodeId sync = fixture.AddBoolInput("sync", false);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {sync, std::string(pk::GraphInputNodePin)}, {blend, "isSynchronised"}));
+   fixture.LinkToOutput(blend);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   const uint32_t root = compiled->GetRoot();
+   const uint32_t idle = GetBlendInputs(*compiled, compiled->GetNodes()[root])[0];
+
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // Unsynchronised, half a second takes the idle to 0.25 and the strafe to 0.5.
+   instance.Update(clips, 0.5f);
+   REQUIRE(instance.SetInput("sync", true));
+   instance.Update(clips, 0.0f);
+   std::vector<pk::AnimationNodeState> states = instance.InspectNodes();
+   REQUIRE(states[root].time.has_value());
+   CHECK_THAT(*states[root].time, WithinAbs(0.5f, s_Tolerance));
+   REQUIRE(states[idle].time.has_value());
+   CHECK_THAT(*states[idle].time, WithinAbs(0.25f, s_Tolerance));
+
+   // A quarter of a second more: the group at the strafe's pace, the idle at its own.
+   instance.Update(clips, 0.25f);
+   states = instance.InspectNodes();
+   CHECK_THAT(*states[root].time, WithinAbs(0.75f, s_Tolerance));
+   CHECK_THAT(*states[idle].time, WithinAbs(0.375f, s_Tolerance));
+}
+
+
+TEST_CASE("Blend spaces with no samples, samples in one place, or samples not linked do not compile", "[animation][graph][blendspace]") {
+   AnimationGraphFixture fixture;
+
+   SECTION("No samples") {
+      const pk::NodeId blendSpace = fixture.AddBlendSpace1D({}, 0.0f);
+      fixture.LinkToOutput(blendSpace);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, blendSpace));
+   }
+
+   SECTION("Two samples in one place") {
+      const pk::NodeId blendSpace = fixture.AddBlendSpace2D({{fixture.AddPlayClip(s_WalkId), {1.0f, 2.0f}}, {fixture.AddPlayClip(s_StrafeId), {0.0f, 2.0f}}, {fixture.AddPlayClip(s_WaveId), {1.0f, 2.0f}}}, 0.0f, 0.0f);
+      fixture.LinkToOutput(blendSpace);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, blendSpace));
+   }
+
+   SECTION("A sample not linked") {
+      const pk::NodeId blendSpace = fixture.AddBlendSpace1D({{fixture.AddPlayClip(s_WalkId), 0.0f}}, 0.0f);
+      std::any_cast<pk::BlendSpace1DNode&>(fixture.graph.FindNode(blendSpace)->properties).Samples.push_back({.X = 1.0f});
+      fixture.LinkToOutput(blendSpace);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, blendSpace));
+      const auto unlinked = std::ranges::find(diagnostics, std::string("samples.1"), &pk::Diagnostic::pin);
+      CHECK(unlinked != diagnostics.end());
+   }
+}
+
+
+TEST_CASE("A Blend Space 1D mixes the two samples either side of X", "[animation][graph][blendspace]") {
+   AnimationGraphFixture fixture;
+   const bool isSynchronised = GENERATE(false, true);
+   const pk::NodeId blendSpace = fixture.AddBlendSpace1D({{fixture.AddPlayClip(s_WalkId), 0.0f}, {fixture.AddPlayClip(s_StrafeId), 2.0f}}, 0.0f, isSynchronised);
+   const pk::NodeId x = fixture.AddInput("x", 1.0f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {x, std::string(pk::GraphInputNodePin)}, {blendSpace, "x"}));
+   fixture.LinkToOutput(blendSpace);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const pk::Clip strafe = MakeStrafeClip();
+   const std::array<const pk::Clip*, 2> clips = {&walk, &strafe};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // Halfway between the samples: the same as the tests of a blend of two poses at a half.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   if (isSynchronised) {
+      CHECK_THAT(GetX(pose[0]), WithinAbs(0.5f * 1.5f + 0.5f * 10.0f, s_Tolerance));
+      CHECK_THAT(rtm::vector_length3(instance.GetRootMotion().translation), WithinAbs(0.5f * 0.75f + 0.5f * 0.375f, s_Tolerance));
+   } else {
+      CHECK_THAT(GetX(pose[0]), WithinAbs(5.5f, s_Tolerance));
+      CHECK_THAT(rtm::vector_length3(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+   }
+
+   std::vector<pk::AnimationNodeState> states = instance.InspectNodes();
+   REQUIRE(states.size() == 3);
+   CHECK(states[2].point == std::array{1.0f, 0.0f});
+   CHECK(states[2].isSynchronised == isSynchronised);
+   CHECK_FALSE(states[2].blendWeight.has_value());
+   CHECK_THAT(states[0].weight, WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(states[1].weight, WithinAbs(0.5f, s_Tolerance));
+
+   // Before the first sample, only the walk plays; the strafe keeps its time.
+   CHECK(instance.SetInput("x", -3.0f));
+   const float strafeTime = *instance.InspectNodes()[1].time;
+   instance.Update(clips, 0.25f);
+   states = instance.InspectNodes();
+   CHECK(states[0].weight == 1.0f);
+   CHECK(states[1].weight == 0.0f);
+   CHECK(*states[1].time == strafeTime);
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.25f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.0f, s_Tolerance));
+}
+
+
+TEST_CASE("A Blend Space 2D mixes the corners of the triangle around its point", "[animation][graph][blendspace]") {
+   // Three poses of the walk, its joint at x = 0, 2 and 4, at the corners of a right triangle.
+   AnimationGraphFixture fixture;
+   const pk::NodeId blendSpace = fixture.AddBlendSpace2D({{fixture.AddSampleClip(s_WalkId, 0.0f), {0.0f, 0.0f}}, {fixture.AddSampleClip(s_WalkId, 0.5f), {1.0f, 0.0f}}, {fixture.AddSampleClip(s_WalkId, 1.0f), {0.0f, 1.0f}}}, 0.25f, 0.25f);
+   const pk::NodeId y = fixture.AddInput("y", 0.25f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {y, std::string(pk::GraphInputNodePin)}, {blendSpace, "y"}));
+   fixture.LinkToOutput(blendSpace);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetBlendSpaces().size() == 1);
+   CHECK(compiled->GetBlendSpaces()[0].IsTwoDimensional());
+   CHECK(compiled->GetBlendSpaces()[0].triangulation.triangles.size() == 1);
+
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::Clip walk = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&walk};
+   std::array<rtm::vqvf, 1> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // At (0.25, 0.25), half of the first corner and a quarter of each of the others.
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.25f * 2.0f + 0.25f * 4.0f, s_Tolerance));
+   const std::vector<pk::AnimationNodeState> states = instance.InspectNodes();
+   CHECK_THAT(states[0].weight, WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(states[1].weight, WithinAbs(0.25f, s_Tolerance));
+   CHECK_THAT(states[2].weight, WithinAbs(0.25f, s_Tolerance));
+   CHECK(states[3].point == std::array{0.25f, 0.25f});
+
+   // Below the triangle, at (0.25, -1): moved up onto its bottom edge, a quarter of the way from
+   // the first corner to the second.
+   CHECK(instance.SetInput("y", -1.0f));
+   instance.Update(clips, 0.0f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(0.25f * 2.0f, s_Tolerance));
+}
+
+
+TEST_CASE("Compiled animation graphs check their blend spaces", "[animation][graph][blendspace]") {
+   const pk::AnimationGraphNode leaf{.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0};
+   const pk::AnimationGraphNode blendSpace{.kind = pk::AnimationNodeKind::BlendSpace, .value = 0, .sync = 0, .blendSpace = 0};
+   const auto make = [&](std::vector<pk::AnimationBlendSpace> blendSpaces, std::vector<pk::AnimationGraphNode> nodes = {}) {
+      if (nodes.empty()) {
+         nodes = {leaf, leaf, blendSpace};
+      }
+      const auto root = static_cast<uint32_t>(nodes.size() - 1);
+      return pk::CompiledAnimationGraph(std::move(nodes), root, {s_WalkId}, {}, {0.0f}, {}, {}, std::move(blendSpaces));
+   };
+   CHECK_NOTHROW(make({{.inputs = {0, 1}, .positions = {0.0f, 1.0f}}}));
+   CHECK_THROWS_AS(make({}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {}, .positions = {}}}, {leaf, blendSpace}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0, 1}, .positions = {1.0f, 0.0f}}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0, 1}, .positions = {0.0f}}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0, 0}, .positions = {0.0f, 1.0f}}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0, 2}, .positions = {0.0f, 1.0f}}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0, 1}, .points = {{0.0f, 0.0f}, {0.0f, 0.0f}}}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0, 1}, .points = {{0.0f, 0.0f}, {1.0f, 0.0f}}, .y = 5}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({{.inputs = {0}, .positions = {0.0f}}, {.inputs = {1}, .positions = {0.0f}}}, {leaf, leaf, blendSpace, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::BlendSpace, .value = 0, .sync = 0, .blendSpace = 0}}), std::invalid_argument);
 }

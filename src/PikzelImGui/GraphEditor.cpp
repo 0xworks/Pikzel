@@ -88,21 +88,42 @@ const NodeDescription* FindDescription(const NodeRegistry& registry, const Node&
 }
 
 
-// The pins a node is drawn with. A registered node has its description's pins (GetNodePins).
-// A node that is not registered, or could not be read, has no description, so it is drawn with
-// a pin for each pin name its links use: its links stay visible, and are saved unchanged, even
-// though nothing is known about them. The names are views of the links' strings.
-std::vector<PinDescription> GetDrawnPins(const Graph& graph, const Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry) {
+// A pin as drawn on a node. For a pin list, there is one per element, each with the list's
+// description but a name and label of its own.
+struct DrawnPin {
+   PinDescription description;
+   // The pin's name, as links name it.
+   std::string name;
+   std::string label;
+   // For an element of a pin list: its index.
+   std::optional<std::size_t> element;
+};
+
+
+// The pins a node is drawn with. A registered node has its description's pins (GetNodePins),
+// with a pin list's expanded into a pin for each element of its list. A node that is not
+// registered, or could not be read, has no description, so it is drawn with a pin for each pin
+// name its links use: its links stay visible, and are saved unchanged, even though nothing is
+// known about them.
+std::vector<DrawnPin> GetDrawnPins(const Graph& graph, const Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry) {
+   std::vector<DrawnPin> pins;
    if (const NodeDescription* description = FindDescription(registry, node)) {
-      const std::span<const PinDescription> pins = GetNodePins(*description, slot);
-      return {pins.begin(), pins.end()};
+      for (const PinDescription& pin : GetNodePins(*description, slot)) {
+         if (!pin.listField) {
+            pins.push_back({.description = pin, .name = std::string(pin.name), .label = pin.label});
+            continue;
+         }
+         for (std::size_t i = 0; i < GetListPinCount(*description, pin, node.properties); ++i) {
+            pins.push_back({.description = pin, .name = MakeListPinName(pin.name, i), .label = std::format("{} {}", pin.label, i), .element = i});
+         }
+      }
+      return pins;
    }
-   std::vector<PinDescription> pins;
    const auto addPin = [&pins](const std::string& name, const PinDirection direction) {
-      if (std::ranges::none_of(pins, [&](const PinDescription& pin) {
-             return pin.name == name && pin.direction == direction;
+      if (std::ranges::none_of(pins, [&](const DrawnPin& pin) {
+             return pin.name == name && pin.description.direction == direction;
           })) {
-         pins.push_back({.name = name, .label = name, .direction = direction});
+         pins.push_back({.description = {.direction = direction}, .name = name, .label = name});
       }
    };
    for (const Link& link : graph.GetLinks()) {
@@ -117,8 +138,8 @@ std::vector<PinDescription> GetDrawnPins(const Graph& graph, const Node& node, c
 }
 
 
-std::optional<std::size_t> FindPinIndex(const std::span<const PinDescription> pins, const std::string_view name) {
-   const auto pin = std::ranges::find(pins, name, &PinDescription::name);
+std::optional<std::size_t> FindPinIndex(const std::span<const DrawnPin> pins, const std::string_view name) {
+   const auto pin = std::ranges::find(pins, name, &DrawnPin::name);
    return pin != pins.end() ? std::optional(static_cast<std::size_t>(pin - pins.begin())) : std::nullopt;
 }
 
@@ -461,8 +482,8 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
    for (const Link& link : graph.GetLinks()) {
       const Node* from = graph.FindNode(link.from.node);
       const Node* to = graph.FindNode(link.to.node);
-      const std::vector<PinDescription> fromPins = GetDrawnPins(graph, *from, slot, registry);
-      const std::vector<PinDescription> toPins = GetDrawnPins(graph, *to, slot, registry);
+      const std::vector<DrawnPin> fromPins = GetDrawnPins(graph, *from, slot, registry);
+      const std::vector<DrawnPin> toPins = GetDrawnPins(graph, *to, slot, registry);
       const std::optional<std::size_t> fromIndex = FindPinIndex(fromPins, link.from.pin);
       const std::optional<std::size_t> toIndex = FindPinIndex(toPins, link.to.pin);
       // A link to a pin its node does not have (renamed in a newer version, say) cannot be
@@ -472,7 +493,7 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
       }
       const ed::LinkId linkId = canvas.GetLinkId(link.from, link.to);
       canvas.drawnLinks[linkId.Get()] = {link.from, link.to};
-      ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex]));
+      ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex].description));
       float thickness = 2.0f;
       // A link carries what its node contributes: thin and dim for a little, thick for all of it.
       if (const NodeDebugState* fromDebug = FindNodeDebug(debug, from->id); fromDebug != nullptr && fromDebug->weight) {
@@ -743,32 +764,72 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    }
 
    // Which pins are linked: linked inputs show no value, and linked pins are drawn filled.
-   const std::vector<PinDescription> pins = GetDrawnPins(graph, node, slot, registry);
-   const auto isLinked = [&](const PinDescription& pin) {
+   const std::vector<DrawnPin> pins = GetDrawnPins(graph, node, slot, registry);
+   const auto isLinked = [&](const DrawnPin& pin) {
       return std::ranges::any_of(graph.GetLinks(), [&](const Link& link) {
-         const PinRef& end = pin.direction == PinDirection::Input ? link.to : link.from;
+         const PinRef& end = pin.description.direction == PinDirection::Input ? link.to : link.from;
          return end.node == node.id && end.pin == pin.name;
       });
    };
    void* properties = description != nullptr ? description->GetProperties(node.properties) : nullptr;
 
+   // An element of a pin list is removed once the node is drawn, as its pins are being drawn
+   // from the list until then.
+   struct ElementRemoval {
+      std::string_view field;
+      std::size_t index = 0;
+   };
+   std::optional<ElementRemoval> removal;
+
    ImGui::BeginGroup();
    for (std::size_t i = 0; i < pins.size(); ++i) {
-      const PinDescription& pin = pins[i];
-      if (pin.direction != PinDirection::Input) {
+      const DrawnPin& pin = pins[i];
+      if (pin.description.direction != PinDirection::Input) {
          continue;
       }
+      const ScopedId pinId(static_cast<int>(i));
       const bool linked = isLinked(pin);
       ImGui::AlignTextToFramePadding();
       ed::BeginPin(MakePinId(node.id, i), ed::PinKind::Input);
-      DrawPinIcon(GetPinTypeColor(registry, ResolvePinType(root, node, pin)), linked);
+      DrawPinIcon(GetPinTypeColor(registry, ResolvePinType(root, node, pin.description)), linked);
       ed::EndPin();
       ImGui::SameLine();
       ImGui::TextUnformatted(pin.label.c_str());
-      if (pin.field && properties != nullptr && !linked) {
-         const FieldDescription& field = description->fields[*pin.field];
+      if (pin.description.field && properties != nullptr && !linked) {
+         const FieldDescription& field = description->fields[*pin.description.field];
          ImGui::SameLine();
          result |= MakeValueEdit(DrawInlineField(field, properties), MakeNodePath(node.id), field);
+      }
+      // An element of a pin list has its own fields (a blend space sample's position) drawn
+      // beside its pin, whether or not it is linked, and a button to remove it.
+      if (pin.element && properties != nullptr) {
+         const FieldDescription& list = description->fields[*pin.description.listField];
+         void* element = list.GetListElement(properties, *pin.element);
+         for (const FieldDescription& field : list.elementFields) {
+            ImGui::SameLine();
+            result |= MakeValueEdit(DrawInlineField(field, element), MakeNodePath(node.id), list);
+            // Inline fields have no labels, which a checkbox needs more than a number does.
+            ImGui::SetItemTooltip("%s", field.label.c_str());
+         }
+         ImGui::SameLine();
+         if (ImGui::SmallButton("x")) {
+            removal = ElementRemoval{.field = list.name, .index = *pin.element};
+         }
+         ImGui::SetItemTooltip("Remove %s", pin.label.c_str());
+      }
+   }
+   // A button under each pin list to add an element to its end.
+   if (description != nullptr && properties != nullptr) {
+      for (const PinDescription& pin : GetNodePins(*description, slot)) {
+         if (!pin.listField) {
+            continue;
+         }
+         const FieldDescription& list = description->fields[*pin.listField];
+         const ScopedId listId(list.name.data());
+         if (ImGui::SmallButton(std::format("+ {}", pin.label).c_str())) {
+            list.ResizeList(properties, list.GetListSize(properties) + 1);
+            result |= MakeStructureEdit(std::format("Add {}", pin.label));
+         }
       }
    }
    ImGui::EndGroup();
@@ -776,8 +837,8 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    ImGui::SameLine(0.0f, 24.0_lp);
    ImGui::BeginGroup();
    for (std::size_t i = 0; i < pins.size(); ++i) {
-      const PinDescription& pin = pins[i];
-      if (pin.direction != PinDirection::Output) {
+      const DrawnPin& pin = pins[i];
+      if (pin.description.direction != PinDirection::Output) {
          continue;
       }
       ImGui::AlignTextToFramePadding();
@@ -788,18 +849,19 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       }
       ImGui::SameLine();
       ed::BeginPin(MakePinId(node.id, i), ed::PinKind::Output);
-      DrawPinIcon(GetPinTypeColor(registry, ResolvePinType(root, node, pin)), isLinked(pin));
+      DrawPinIcon(GetPinTypeColor(registry, ResolvePinType(root, node, pin.description)), isLinked(pin));
       ed::EndPin();
    }
    ImGui::EndGroup();
 
    // Properties that are not inputs. The graph input node's input is chosen in the properties,
-   // from the graph's inputs, and is shown above instead.
+   // from the graph's inputs, and is shown above instead. A pin list's elements are shown with
+   // their pins.
    if (description != nullptr && node.type != GraphInputNodeType) {
       for (std::size_t i = 0; i < description->fields.size(); ++i) {
          const FieldDescription& field = description->fields[i];
          if (std::ranges::any_of(description->pins, [i](const PinDescription& pin) {
-                return pin.field == i;
+                return pin.field == i || pin.listField == i;
              })) {
             continue;
          }
@@ -827,6 +889,11 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    if (isUnused) {
       ImGui::PopStyleVar();
    }
+   if (removal) {
+      if (RemoveListElement(graph, registry, node.id, removal->field, removal->index)) {
+         result |= MakeStructureEdit("Remove Element");
+      }
+   }
    return result;
 }
 
@@ -836,17 +903,17 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
 // Dragging from a pin into empty space opens the palette to create a node linked to it.
 GraphEditResult GraphEditor::HandleCreate(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
    GraphEditResult result;
-   const auto resolvePin = [&](const ed::PinId id) -> std::optional<std::pair<PinRef, PinDescription>> {
+   const auto resolvePin = [&](const ed::PinId id) -> std::optional<std::pair<PinRef, DrawnPin>> {
       const auto [nodeId, index] = SplitPinId(id);
       const Node* node = graph.FindNode(nodeId);
       if (node == nullptr) {
          return std::nullopt;
       }
-      const std::vector<PinDescription> pins = GetDrawnPins(graph, *node, slot, registry);
+      std::vector<DrawnPin> pins = GetDrawnPins(graph, *node, slot, registry);
       if (index >= pins.size()) {
          return std::nullopt;
       }
-      return std::pair(PinRef{.node = nodeId, .pin = std::string(pins[index].name)}, pins[index]);
+      return std::pair(PinRef{.node = nodeId, .pin = pins[index].name}, std::move(pins[index]));
    };
    const auto showReason = [](const std::string& text, const ImVec4& color) {
       ed::Suspend();
@@ -864,11 +931,11 @@ GraphEditResult GraphEditor::HandleCreate(Graph& root, Graph& graph, const Child
          auto end = resolvePin(endId);
          if (start && end) {
             // Links can be dragged either way; they always run from the output.
-            if (start->second.direction == PinDirection::Input) {
+            if (start->second.description.direction == PinDirection::Input) {
                std::swap(start, end);
             }
             std::optional<std::string> reason;
-            if (start->second.direction == end->second.direction) {
+            if (start->second.description.direction == end->second.description.direction) {
                reason = "Links run from an output to an input";
             } else {
                reason = CheckNewLink(root, graph, slot, registry, start->first, end->first);
@@ -877,7 +944,7 @@ GraphEditResult GraphEditor::HandleCreate(Graph& root, Graph& graph, const Child
                showReason(*reason, Theme::Error);
                ed::RejectNewItem(Theme::Error, 2.0f);
             } else {
-               const bool replaces = !end->second.allowsManyLinks && !FindLinksTo(graph, end->first).empty();
+               const bool replaces = !end->second.description.allowsManyLinks && !FindLinksTo(graph, end->first).empty();
                if (replaces) {
                   showReason("Replace the input's link", Theme::Warning);
                }
@@ -901,8 +968,8 @@ GraphEditResult GraphEditor::HandleCreate(Graph& root, Graph& graph, const Child
                m_Palette = std::make_unique<Palette>(Palette{
                   .position = ImGui::GetMousePos(),
                   .pin = pin->first,
-                  .pinDirection = pin->second.direction,
-                  .pinType = std::string(ResolvePinType(root, node, pin->second)),
+                  .pinDirection = pin->second.description.direction,
+                  .pinType = std::string(ResolvePinType(root, node, pin->second.description)),
                });
                ed::Suspend();
                ImGui::OpenPopup("Palette");
@@ -1095,7 +1162,8 @@ GraphEditResult GraphEditor::DrawPalette(Graph& root, Graph& graph, const ChildG
       graph.GetLayout().positions[id] = FromCanvas(palette.position);
       if (palette.pin) {
          if (const PinDescription* pin = findLinkablePin(*chosen)) {
-            const PinRef newPin{.node = id, .pin = std::string(pin->name)};
+            // A pin list is linked through its first element, if the new node has one.
+            const PinRef newPin{.node = id, .pin = pin->listField ? MakeListPinName(pin->name, 0) : std::string(pin->name)};
             const PinRef& from = palette.pinDirection == PinDirection::Output ? *palette.pin : newPin;
             const PinRef& to = palette.pinDirection == PinDirection::Output ? newPin : *palette.pin;
             if (!CheckNewLink(root, graph, slot, registry, from, to)) {
@@ -1153,10 +1221,10 @@ void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& reg
    if (const ed::PinId pinId = ed::GetHoveredPin()) {
       const auto [nodeId, index] = SplitPinId(pinId);
       if (const Node* node = graph.FindNode(nodeId)) {
-         const std::vector<PinDescription> pins = GetDrawnPins(graph, *node, nullptr, registry);
-         if (index < pins.size() && !pins[index].type.empty()) {
+         const std::vector<DrawnPin> pins = GetDrawnPins(graph, *node, nullptr, registry);
+         if (index < pins.size() && !pins[index].description.type.empty()) {
             ed::Suspend();
-            ImGui::SetTooltip("%s", std::string(pins[index].type).c_str());
+            ImGui::SetTooltip("%s", std::string(pins[index].description.type).c_str());
             ed::Resume();
          }
       }

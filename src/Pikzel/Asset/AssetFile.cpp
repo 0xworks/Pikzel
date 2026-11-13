@@ -34,7 +34,8 @@ namespace {
 // 11: animation graph Bool inputs; Blends' synchronisation as a value slot.
 // 12: animation graph clip inputs.
 // 13: additive clips; bone masks; animation graph Layered Blend and Additive nodes.
-constexpr uint32_t s_AssetFileVersion = 13;
+// 14: animation graph Blend Space nodes, which replace Blend nodes.
+constexpr uint32_t s_AssetFileVersion = 14;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -624,10 +625,12 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
-// state index, whether it loops, its two input nodes, its mask slot, whether its pose is
-// additive, and the authored node it came from), then its root, its clip slots' ids, its graph
-// inputs (name, type, default value, limits and unit), its constants, its clip inputs' names
-// and its mask slots' ids. The graph checks its own indices when it is read.
+// state index, whether it loops, its two input nodes, its mask slot, its blend space, whether
+// its pose is additive, and the authored node it came from), then its root, its clip slots' ids,
+// its graph inputs (name, type, default value, limits and unit), its constants, its clip inputs'
+// names, its mask slots' ids and its blend spaces (input nodes, positions, points, Y slot and
+// unsynchronised samples). A blend space's triangulation is not written: the graph works it out
+// again from the points when it is read. The graph checks its own indices when it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
    writer.WriteString(asset.name);
@@ -641,6 +644,7 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(static_cast<uint8_t>(node.isLooping));
       writer.Write(node.inputs);
       writer.Write(node.mask);
+      writer.Write(node.blendSpace);
       writer.Write(static_cast<uint8_t>(node.isAdditive));
       writer.Write(static_cast<uint32_t>(node.source));
    }
@@ -667,15 +671,23 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    for (const AssetId mask : graph.GetMasks()) {
       WriteId(writer, mask);
    }
+   writer.WriteCount(graph.GetBlendSpaces().size());
+   for (const AnimationBlendSpace& blendSpace : graph.GetBlendSpaces()) {
+      writer.WriteVector(blendSpace.inputs);
+      writer.WriteVector(blendSpace.positions);
+      writer.WriteVector(blendSpace.points);
+      writer.Write(blendSpace.y);
+      writer.WriteVector(blendSpace.unsynchronised);
+   }
 }
 
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
-   // A node is a byte of kind, eight uint32s and two flags.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(35));
+   // A node is a byte of kind, nine uint32s and two flags.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(39));
    for (AnimationGraphNode& node : nodes) {
-      node.kind = ReadEnum(reader, AnimationNodeKind::Additive, "An animation graph node's kind");
+      node.kind = ReadEnum(reader, AnimationNodeKind::BlendSpace, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.sync = reader.Read<uint32_t>();
@@ -683,6 +695,7 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       node.isLooping = ReadFlag(reader);
       node.inputs = reader.Read<std::array<uint32_t, 2>>();
       node.mask = reader.Read<uint32_t>();
+      node.blendSpace = reader.Read<uint32_t>();
       node.isAdditive = ReadFlag(reader);
       node.source = static_cast<NodeId>(reader.Read<uint32_t>());
    }
@@ -712,9 +725,18 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    for (AssetId& mask : masks) {
       mask = ReadId(reader);
    }
+   // A blend space is at least its three vectors' counts and its Y slot.
+   std::vector<AnimationBlendSpace> blendSpaces(reader.ReadCount(5 * sizeof(uint32_t)));
+   for (AnimationBlendSpace& blendSpace : blendSpaces) {
+      blendSpace.inputs = reader.ReadVector<uint32_t>();
+      blendSpace.positions = reader.ReadVector<float>();
+      blendSpace.points = reader.ReadVector<std::array<float, 2>>();
+      blendSpace.y = reader.Read<uint32_t>();
+      blendSpace.unsynchronised = reader.ReadVector<uint32_t>();
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

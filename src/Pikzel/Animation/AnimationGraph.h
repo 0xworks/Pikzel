@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/BlendSpace.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Graph/Diagnostic.h"
 #include "Pikzel/Graph/Graph.h"
@@ -48,9 +49,9 @@ inline constexpr uint32_t NoBoneMask = std::numeric_limits<uint32_t>::max();
 enum class AnimationNodeKind : uint8_t {
    PlayClip,
    SampleClip,
-   Blend,
    LayeredBlend,
    Additive,
+   BlendSpace,
 };
 
 // Whether a node of the kind takes the poses of other nodes, rather than making one from a clip.
@@ -60,32 +61,38 @@ constexpr bool TakesPoses(const AnimationNodeKind kind) {
 
 // One node of a compiled graph.
 //
-// Play Clip and Sample Clip are leaves, making a pose from a clip. Blend, Layered Blend and
-// Additive take the poses of two other nodes as their inputs.
+// Play Clip and Sample Clip are leaves, making a pose from a clip. Layered Blend and Additive
+// take the poses of two other nodes as their inputs. A Blend Space takes the poses of
+// any number, held in its blend space (see AnimationBlendSpace) rather than in the node.
 struct AnimationGraphNode {
    AnimationNodeKind kind = AnimationNodeKind::PlayClip;
    // A Play Clip's or Sample Clip's clip: its clip slot (see CompiledAnimationGraph). Unused by
    // the others.
    uint32_t clip = 0;
    // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, a
-   // Sample Clip's normalized time, or the weight of a node that takes poses.
+   // Sample Clip's normalized time, the weight of a Layered Blend or Additive, or the X of a
+   // Blend Space's point.
    uint32_t value = 0;
-   // The value slot of a Blend's Synchronise flag, which is on while the slot is not zero. A
-   // slot rather than a flag, so that gameplay can turn synchronisation on and off through a Bool
-   // graph input. Unused by the leaves.
+   // The value slot of a Blend Space's Synchronise flag, which is on while the slot is
+   // not zero. A slot rather than a flag, so that gameplay can turn synchronisation on and off
+   // through a Bool graph input. Unused by the others.
    uint32_t sync = 0;
    // The two input poses of a node that takes poses, as indices of nodes, which always come
-   // before it: a Blend's a and b, a Layered Blend's base and layer, an Additive's base and
-   // additive pose. The first is always the one a weight of 0 gives. Unused by the leaves.
+   // before it: a Layered Blend's base and layer, an Additive's base and additive pose. The
+   // first is always the one a weight of 0 gives. Unused by the others.
    std::array<uint32_t, 2> inputs = {NoAnimationNode, NoAnimationNode};
    // A Layered Blend's or Additive's bone mask: its mask slot (see CompiledAnimationGraph), or
    // NoBoneMask for none, which applies to every joint. Unused by the others.
    uint32_t mask = NoBoneMask;
-   // A Play Clip's playback time, or a Blend's shared time (used while it is synchronised), is
-   // kept in the instance, at this index. Unused by Sample Clip.
+   // A Blend Space's blend space: an index into the compiled graph's (see GetBlendSpaces).
+   // Unused by the others.
+   uint32_t blendSpace = 0;
+   // A Play Clip's playback time, or a Blend Space's shared time (used while it is
+   // synchronised), is kept in the instance, at this index. Unused by the others.
    uint32_t state = 0;
-   // Whether a Play Clip loops. A Blend's shared time loops only if every Play Clip in its sync
-   // group does, so that a one-shot in a sync group stops at its end rather than going round.
+   // Whether a Play Clip loops. A Blend Space's shared time loops only if every Play
+   // Clip in its sync group does, so that a one-shot in a sync group stops at its end rather than
+   // going round.
    bool isLooping = true;
    // Whether the node's pose is additive (see AnimationNodes.h): true for what feeds an
    // Additive node's additive input, and everything beneath that, other than the base inputs
@@ -97,6 +104,40 @@ struct AnimationGraphNode {
    NodeId source = NodeId::Invalid;
 
    bool operator==(const AnimationGraphNode&) const = default;
+};
+
+// What a Blend Space node blends (see BlendSpace.h and AnimationNodes.h): its samples' poses, and
+// where each is placed. Kept apart from the node, as the number of samples varies.
+//
+// A one-dimensional blend space has positions, sorted from lowest to highest with no two the
+// same, and its inputs are in the same order: the compiler sorts them. A two-dimensional one has
+// points, any two of them apart, in the order the samples were authored, and the value slot of
+// its point's Y (its X is the node's value).
+struct AnimationBlendSpace {
+   // The node whose pose is each sample's, as for a node's inputs: each before the Blend Space
+   // node, and the input of no other node.
+   std::vector<uint32_t> inputs;
+   // One per input, for a one-dimensional blend space; empty for a two-dimensional one.
+   std::vector<float> positions;
+   // One per input, for a two-dimensional blend space; empty for a one-dimensional one.
+   std::vector<std::array<float, 2>> points;
+   // The value slot of the Y of a two-dimensional blend space's point. Unused by one of one
+   // dimension.
+   uint32_t y = 0;
+   // The samples, by index into inputs, sorted from lowest to highest, that keep their own time
+   // rather than sharing a sync group's: an idle in the middle of walks and jogs, say (see
+   // AnimationNodes.h). Usually none.
+   std::vector<uint32_t> unsynchronised;
+   // The points' triangulation. Worked out from the points by CompiledAnimationGraph's
+   // constructor, which replaces whatever it is given, so that it is never saved, and never
+   // disagrees with the points.
+   BlendSpaceTriangulation triangulation;
+
+   bool IsTwoDimensional() const;
+   // Whether the sample shares a sync group's time: whether it is not in unsynchronised.
+   bool IsSynchronised(uint32_t sample) const;
+
+   bool operator==(const AnimationBlendSpace&) const = default;
 };
 
 // The types of value an animation graph input can have.
@@ -154,6 +195,8 @@ struct AnimationGraphInput {
 // once. A mask is resolved against the character's skeleton by whoever plays the graph, and
 // handed to the instance with the clips (see AnimationGraphInstance::EvaluatePose).
 //
+// Blend Space nodes have their samples in a fourth array, of AnimationBlendSpaces, one per node.
+//
 // The nodes are in the order the compiler finished them, inputs before the nodes that take them,
 // as a skeleton's joints come parents first. The constructor checks this, and that each node is
 // the input of at most one other, which is what makes the nodes a tree: following inputs from
@@ -167,11 +210,14 @@ public:
    // nodes. clips holds a clip for each clip slot, the first clipInputs.size() of them the
    // defaults of the clip inputs named in clipInputs. Throws std::invalid_argument if root is not
    // a node (or is NoAnimationNode when there are nodes), a node is of no known kind, a leaf's
-   // clip is not a clip slot, a node's value (or a Blend's sync) is not a slot, or is a graph
+   // clip is not a clip slot, a node's value (or a Blend Space's sync) is not a slot, or is a graph
    // input of the wrong type, an input pose is not a node before it or is another node's input
    // too, a mask is neither NoBoneMask nor a mask slot, or there are more clip inputs than
-   // clips.
-   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {});
+   // clips. For a Blend Space, also if its blend space is not one, is another node's too, has no
+   // samples, or has positions or points that are not one per sample, not finite, not sorted
+   // (in one dimension) or not apart, or unsynchronised samples that are not samples or not sorted
+   // and apart.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {});
 
    std::span<const AnimationGraphNode> GetNodes() const;
    uint32_t GetRoot() const;
@@ -184,6 +230,8 @@ public:
    std::span<const std::string> GetClipInputs() const;
    // The bone mask of each mask slot.
    std::span<const AssetId> GetMasks() const;
+   // The blend space of each Blend Space node, by its blendSpace.
+   std::span<const AnimationBlendSpace> GetBlendSpaces() const;
 
    // The index of the Float or Bool graph input with the name, which is also its value slot.
    std::optional<uint32_t> FindInput(std::string_view name) const;
@@ -195,7 +243,7 @@ public:
    uint32_t GetStateCount() const;
 
    // How many poses an instance must hold, besides the one it evaluates into, to blend: one per
-   // level of nodes that take poses nested in their second inputs (see
+   // level of nodes that take poses nested in inputs other than their first (see
    // AnimationGraphInstance::EvaluateNode).
    uint32_t GetPoseBufferCount() const;
 
@@ -209,6 +257,7 @@ private:
    std::vector<float> m_Constants;
    std::vector<std::string> m_ClipInputs;
    std::vector<AssetId> m_Masks;
+   std::vector<AnimationBlendSpace> m_BlendSpaces;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
    uint32_t m_PoseBufferCount = 0;

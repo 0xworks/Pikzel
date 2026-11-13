@@ -16,11 +16,6 @@ namespace Pikzel {
 
 namespace {
 
-const PinDescription* FindPin(const std::span<const PinDescription> pins, const std::string_view name) {
-   const auto pin = std::ranges::find(pins, name, &PinDescription::name);
-   return pin != pins.end() ? &*pin : nullptr;
-}
-
 
 // Checks one graph of the hierarchy at a time, as ForEachGraph visits them. Messages name node
 // types and pins as they are saved, which is how they appear in files and in the registry; the
@@ -144,18 +139,30 @@ private:
       }
    }
 
+   // A pin list's rules apply to each element's pin.
    void ValidateInputs(const Node& node, const NodeDescription& description) {
       for (const PinDescription& pin : GetNodePins(description, m_Visit->slot)) {
          if (pin.direction != PinDirection::Input) {
             continue;
          }
-         const std::size_t linkCount = FindLinksTo(m_Visit->graph, {node.id, std::string(pin.name)}).size();
-         if (pin.isRequired && !pin.field && linkCount == 0) {
-            Report(node.id, std::string(pin.name), std::format("The input '{}' must be linked", pin.name));
+         if (!pin.listField) {
+            ValidateInput(node, pin, std::string(pin.name));
+            continue;
          }
-         if (!pin.allowsManyLinks && linkCount > 1) {
-            Report(node.id, std::string(pin.name), std::format("The input '{}' accepts one link, but has {}", pin.name, linkCount));
+         for (std::size_t i = 0; i < GetListPinCount(description, pin, node.properties); ++i) {
+            ValidateInput(node, pin, MakeListPinName(pin.name, i));
          }
+      }
+   }
+
+   void ValidateInput(const Node& node, const PinDescription& pin, std::string name) {
+      const std::size_t linkCount = FindLinksTo(m_Visit->graph, {node.id, name}).size();
+      if (pin.isRequired && !pin.field && linkCount == 0) {
+         std::string message = std::format("The input '{}' must be linked", name);
+         Report(node.id, std::move(name), std::move(message));
+      } else if (!pin.allowsManyLinks && linkCount > 1) {
+         std::string message = std::format("The input '{}' accepts one link, but has {}", name, linkCount);
+         Report(node.id, std::move(name), std::move(message));
       }
    }
 
@@ -193,8 +200,8 @@ private:
       // pins are unknown; the nodes themselves are reported.
       const NodeDescription* fromDescription = !from.unknownData ? m_Registry.FindNode(from.type) : nullptr;
       const NodeDescription* toDescription = !to.unknownData ? m_Registry.FindNode(to.type) : nullptr;
-      const PinDescription* fromPin = fromDescription != nullptr ? FindPin(GetNodePins(*fromDescription, m_Visit->slot), link.from.pin) : nullptr;
-      const PinDescription* toPin = toDescription != nullptr ? FindPin(GetNodePins(*toDescription, m_Visit->slot), link.to.pin) : nullptr;
+      const PinDescription* fromPin = fromDescription != nullptr ? FindNodePin(*fromDescription, m_Visit->slot, from.properties, link.from.pin) : nullptr;
+      const PinDescription* toPin = toDescription != nullptr ? FindNodePin(*toDescription, m_Visit->slot, to.properties, link.to.pin) : nullptr;
 
       if (fromDescription != nullptr && fromPin == nullptr) {
          Report(from.id, link.from.pin, std::format("A link starts at the pin '{}', which '{}' nodes do not have", link.from.pin, from.type));
@@ -282,8 +289,8 @@ std::optional<std::string> CheckNewLink(const Graph& root, const Graph& graph, c
    if (fromDescription == nullptr || toDescription == nullptr) {
       return "Nodes that are not registered, or could not be read, cannot be linked";
    }
-   const PinDescription* fromPin = FindPin(GetNodePins(*fromDescription, slot), from.pin);
-   const PinDescription* toPin = FindPin(GetNodePins(*toDescription, slot), to.pin);
+   const PinDescription* fromPin = FindNodePin(*fromDescription, slot, fromNode->properties, from.pin);
+   const PinDescription* toPin = FindNodePin(*toDescription, slot, toNode->properties, to.pin);
    if (fromPin == nullptr || toPin == nullptr) {
       return "The pin does not exist";
    }

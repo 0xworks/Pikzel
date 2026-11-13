@@ -20,6 +20,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 // Field reflection: descriptions of a struct's data members, so that code can work with the
 // fields of a struct it does not know about.
@@ -66,6 +67,7 @@ enum class FieldType {
    Id,            // Pikzel::Id, saved as 16 hexadecimal digits; zero means none
    FloatMap,      // std::map<std::string, float>, numbers by name, such as values for a graph's inputs
    GuidMap,       // std::map<std::string, Guid>, ids by name, such as clips for a graph's clip inputs
+   List,          // std::vector of a struct whose own fields are described (FieldDescription::elementFields)
 };
 
 // The FieldType's name as written in its declaration, such as "Float3". Node graphs use these
@@ -117,9 +119,9 @@ struct FieldSettings {
 // "Mesh Index", "MeshInstance" becomes "Mesh Instance".
 std::string MakeDisplayLabel(std::string_view name);
 
-// One data member of a struct. Build these with MakeField, MakeVector3Field or
-// MakeQuaternionField (below), which fill in the type and the access functions so they cannot
-// disagree with the member.
+// One data member of a struct. Build these with MakeField, MakeVector3Field,
+// MakeQuaternionField or MakeListField (below), which fill in the type and the access functions
+// so they cannot disagree with the member.
 struct FieldDescription {
    // The field's name in saved data and when it is looked up by name.
    std::string_view name;
@@ -136,6 +138,16 @@ struct FieldDescription {
    int64_t (*loadEnum)(const void* field) = nullptr;
    void (*storeEnum)(void* field, int64_t value) = nullptr;
 
+   // For List fields: the fields of the struct each element is, and functions that work on the
+   // std::vector (given its address) without naming its element type, as loadEnum does for an
+   // enum. A std::vector may hold a type that is not yet complete, which is what lets a
+   // FieldDescription hold the descriptions of its elements' fields.
+   std::vector<FieldDescription> elementFields;
+   std::size_t (*getListSize)(const void* field) = nullptr;
+   void (*resizeList)(void* field, std::size_t size) = nullptr;
+   void (*eraseListElement)(void* field, std::size_t index) = nullptr;
+   void* (*getListElement)(void* field, std::size_t index) = nullptr;
+
    // The field's value inside object, as T. T must match the field's type: float for a Float,
    // rtm::vector4f for a Vector3, and so on.
    template<typename T>
@@ -146,6 +158,15 @@ struct FieldDescription {
 
    int64_t GetEnum(const void* object) const;
    void SetEnum(void* object, int64_t value) const;
+
+   // For List fields, given the object the list is a field of: the number of elements, an
+   // element (an object of the struct elementFields describe), and changing the number of
+   // elements. New elements are default-constructed.
+   std::size_t GetListSize(const void* object) const;
+   void* GetListElement(void* object, std::size_t index) const;
+   const void* GetListElement(const void* object, std::size_t index) const;
+   void ResizeList(void* object, std::size_t size) const;
+   void EraseListElement(void* object, std::size_t index) const;
 
    // The name of an enum value, or an empty view if the value has none.
    std::string_view GetEnumName(int64_t value) const;
@@ -189,6 +210,33 @@ using FieldValueType = std::remove_reference_t<decltype(FollowMembers<Members...
 template<auto... Members>
 void* AccessField(void* object) {
    return std::addressof(FollowMembers<Members...>(*static_cast<OwnerOf<Members...>*>(object)));
+}
+
+template<typename T>
+inline constexpr bool s_IsVector = false;
+
+template<typename T, typename Allocator>
+inline constexpr bool s_IsVector<std::vector<T, Allocator>> = true;
+
+template<typename List>
+std::size_t GetListSize(const void* field) {
+   return static_cast<const List*>(field)->size();
+}
+
+template<typename List>
+void ResizeList(void* field, const std::size_t size) {
+   static_cast<List*>(field)->resize(size);
+}
+
+template<typename List>
+void EraseListElement(void* field, const std::size_t index) {
+   List& list = *static_cast<List*>(field);
+   list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+template<typename List>
+void* GetListElement(void* field, const std::size_t index) {
+   return std::addressof((*static_cast<List*>(field))[index]);
 }
 
 template<typename E>
@@ -236,6 +284,8 @@ consteval FieldType DeduceFieldType() {
       return FieldType::FloatMap;
    } else if constexpr (std::same_as<T, std::map<std::string, Guid>>) {
       return FieldType::GuidMap;
+   } else if constexpr (s_IsVector<T>) {
+      static_assert(sizeof(T) == 0, "A std::vector member is a List field: describe its elements' fields with MakeListField");
    } else {
       static_assert(sizeof(T) == 0, "This member's type has no FieldType. Add one if a component needs it.");
    }
@@ -273,6 +323,8 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, std::map<std::string, float>>;
       case FieldType::GuidMap:
          return std::same_as<T, std::map<std::string, Guid>>;
+      case FieldType::List:
+         return s_IsVector<T>;
    }
    return false;
 }
@@ -317,6 +369,27 @@ template<auto... Members>
 FieldDescription MakeQuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, rtm::quatf>, "A Quaternion field must be an rtm::quatf");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::Quaternion, settings);
+}
+
+// Describes a std::vector member whose elements are a struct, with the fields of that struct:
+//
+//    MakeListField<&BlendSpace1DNode::Samples>("samples", {MakeField<&BlendSpace1DSample::X>("x")})
+//
+// Elements are described as a struct, even one of a single field, rather than the list being of
+// floats or of Guids, so that one FieldType covers lists of anything, and an element can be given
+// another field later without changing how the list is saved.
+template<auto... Members>
+FieldDescription MakeListField(const std::string_view name, std::vector<FieldDescription> elementFields, const FieldSettings& settings = {}) {
+   using List = Detail::FieldValueType<Members...>;
+   static_assert(Detail::s_IsVector<List>, "A List field must be a std::vector");
+   static_assert(std::is_class_v<typename List::value_type>, "A List field's elements must be a struct, whose fields are described");
+   FieldDescription field = Detail::MakeFieldDescription<Members...>(name, FieldType::List, settings);
+   field.elementFields = std::move(elementFields);
+   field.getListSize = &Detail::GetListSize<List>;
+   field.resizeList = &Detail::ResizeList<List>;
+   field.eraseListElement = &Detail::EraseListElement<List>;
+   field.getListElement = &Detail::GetListElement<List>;
+   return field;
 }
 
 

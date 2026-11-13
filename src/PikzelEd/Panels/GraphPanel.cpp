@@ -395,8 +395,14 @@ std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document
          continue;
       }
       NodeDebugState& debug = states.emplace_back(NodeDebugState{.node = {node.source}, .weight = state.weight, .progress = state.time});
-      if (state.blendWeight) {
-         debug.text = std::format("Weight {:.2f}", *state.blendWeight);
+      if (state.blendWeight || state.point) {
+         if (state.blendWeight) {
+            debug.text = std::format("Weight {:.2f}", *state.blendWeight);
+         } else if (graph.GetBlendSpaces()[node.blendSpace].IsTwoDimensional()) {
+            debug.text = std::format("X {:.2f}, Y {:.2f}", (*state.point)[0], (*state.point)[1]);
+         } else {
+            debug.text = std::format("X {:.2f}", (*state.point)[0]);
+         }
          if (state.isSynchronised) {
             debug.text += ", synchronised";
          }

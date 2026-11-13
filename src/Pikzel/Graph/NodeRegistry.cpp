@@ -1,13 +1,16 @@
 #include "Pikzel/Graph/NodeRegistry.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Id.h"
+#include "Pikzel/Graph/GraphAlgorithms.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <filesystem>
+#include <format>
 
 namespace Pikzel {
 
@@ -63,6 +66,7 @@ std::array<float, 3> GetFieldTypeColor(const FieldType type) {
       case FieldType::OptionalFloat:
       case FieldType::FloatMap:
       case FieldType::GuidMap:
+      case FieldType::List:
          return {0.75f, 0.6f, 0.4f};
    }
    return {0.75f, 0.6f, 0.4f};
@@ -116,6 +120,9 @@ std::any MakeDefaultValue(const FieldType type) {
          return std::map<std::string, float>();
       case FieldType::GuidMap:
          return std::map<std::string, Guid>();
+      case FieldType::List:
+         // As for an enum, the FieldType does not say what the elements are.
+         return {};
    }
    return {};
 }
@@ -159,6 +166,7 @@ FieldAccess GetAnyAccess(const FieldType type) {
       case FieldType::GuidMap:
          return &AccessAny<std::map<std::string, Guid>>;
       case FieldType::Enum:
+      case FieldType::List:
          return nullptr;
    }
    return nullptr;
@@ -326,6 +334,78 @@ std::span<const PinDescription> GetNodePins(const NodeDescription& description, 
       return slot != nullptr ? std::span<const PinDescription>(slot->outputs) : std::span<const PinDescription>();
    }
    return description.pins;
+}
+
+
+std::string MakeListPinName(const std::string_view list, const std::size_t index) {
+   return std::format("{}.{}", list, index);
+}
+
+
+std::size_t GetListPinCount(const NodeDescription& description, const PinDescription& list, const std::any& properties) {
+   assert(list.listField && "GetListPinCount with a pin that is not a pin list");
+   const void* object = description.GetProperties(properties);
+   return object != nullptr ? description.fields[*list.listField].GetListSize(object) : 0;
+}
+
+
+const PinDescription* FindNodePin(const NodeDescription& description, const ChildGraphSlot* slot, const std::any& properties, const std::string_view name) {
+   const std::span<const PinDescription> pins = GetNodePins(description, slot);
+   const auto pin = std::ranges::find(pins, name, &PinDescription::name);
+   if (pin != pins.end()) {
+      // A pin list's own name is not a pin: only its elements' are.
+      return pin->listField ? nullptr : &*pin;
+   }
+   // An element's pin: the list's name, a dot, and an index of digits only, so that "samples.01"
+   // and "samples.+1" are not taken for "samples.1".
+   const std::size_t dot = name.rfind('.');
+   if (dot == std::string_view::npos) {
+      return nullptr;
+   }
+   const std::string_view digits = name.substr(dot + 1);
+   std::size_t index = 0;
+   const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
+   if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size() || (digits.size() > 1 && digits.front() == '0')) {
+      return nullptr;
+   }
+   const auto list = std::ranges::find(pins, name.substr(0, dot), &PinDescription::name);
+   if (list == pins.end() || !list->listField || index >= GetListPinCount(description, *list, properties)) {
+      return nullptr;
+   }
+   return &*list;
+}
+
+
+bool RemoveListElement(Graph& graph, const NodeRegistry& registry, const NodeId nodeId, const std::string_view fieldName, const std::size_t index) {
+   Node* node = graph.FindNode(nodeId);
+   const NodeDescription* description = node != nullptr ? registry.FindNode(node->type) : nullptr;
+   const FieldDescription* field = description != nullptr ? description->FindField(fieldName) : nullptr;
+   void* properties = description != nullptr ? description->GetProperties(node->properties) : nullptr;
+   if (field == nullptr || field->type != FieldType::List || properties == nullptr || index >= field->GetListSize(properties)) {
+      return false;
+   }
+   const std::size_t count = field->GetListSize(properties);
+   field->EraseListElement(properties, index);
+
+   const auto list = std::ranges::find_if(description->pins, [&](const PinDescription& pin) {
+      return pin.listField && &description->fields[*pin.listField] == field;
+   });
+   if (list == description->pins.end()) {
+      return true;
+   }
+   graph.RemoveLinksTo({nodeId, MakeListPinName(list->name, index)});
+   // Renamed in order, each into the name just freed, so that no two links ever end at the same
+   // pin name with the same start.
+   for (std::size_t later = index + 1; later < count; ++later) {
+      const std::string from = MakeListPinName(list->name, later);
+      const std::string to = MakeListPinName(list->name, later - 1);
+      for (const Link* link : FindLinksTo(graph, {nodeId, from})) {
+         if (Link* renamed = graph.FindLink(link->from, link->to)) {
+            renamed->to.pin = to;
+         }
+      }
+   }
+   return true;
 }
 
 

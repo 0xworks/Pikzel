@@ -12,6 +12,7 @@ target_sources(
       TemporaryDirectory.h
       Animation/AnimationGraphTests.cpp
       Animation/BlendTests.cpp
+      Animation/BlendSpaceTests.cpp
       Animation/BoneMaskTests.cpp
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
@@ -34,6 +35,7 @@ target_sources(
       Graph/GraphValidationTests.cpp
       Graph/MathCompilerTests.cpp
       Graph/NodeRegistryTests.cpp
+      Graph/PinListTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
