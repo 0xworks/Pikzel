@@ -225,6 +225,23 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
          }
          return json;
       }
+      case FieldType::List: {
+         // As a JSON array, one object per element, holding the element's saved fields by name,
+         // as a struct's fields are saved anywhere else. An absent OptionalFloat is left out.
+         Json json = Json::array();
+         for (std::size_t i = 0; i < field.GetListSize(object); ++i) {
+            const void* element = field.GetListElement(object, i);
+            Json elementJson = Json::object();
+            for (const FieldDescription& elementField : field.elementFields) {
+               if (!elementField.settings.isSaved || (elementField.type == FieldType::OptionalFloat && !elementField.Get<std::optional<float>>(element))) {
+                  continue;
+               }
+               elementJson[elementField.name] = WriteField(elementField, element, baseDirectory);
+            }
+            json.push_back(std::move(elementJson));
+         }
+         return json;
+      }
    }
    return nullptr;
 }
@@ -308,6 +325,33 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
             ids[name] = ReadGuid(id, std::format("{}.{}", what, name));
          }
          field.Get<std::map<std::string, Guid>>(object) = std::move(ids);
+         return;
+      }
+      case FieldType::List: {
+         // Each element starts default-constructed, so a field absent from it keeps its default,
+         // as an absent field of a struct does. Keys the element's fields do not know are
+         // ignored: a list has no owner to report them on, and a field removed from the
+         // element's struct should not stop older files loading.
+         if (!value.is_array()) {
+            throw std::runtime_error(std::format("'{}' must be an array", what));
+         }
+         field.ResizeList(object, 0);
+         field.ResizeList(object, value.size());
+         for (std::size_t i = 0; i < value.size(); ++i) {
+            const std::string elementWhat = std::format("{}[{}]", what, i);
+            RequireObject(value[i], elementWhat);
+            void* element = field.GetListElement(object, i);
+            for (const FieldDescription& elementField : field.elementFields) {
+               const auto elementValue = value[i].find(elementField.name);
+               if (elementValue == value[i].end() || !elementField.settings.isSaved) {
+                  if (elementField.settings.isRequired) {
+                     throw std::runtime_error(std::format("'{}' has no '{}'", elementWhat, elementField.name));
+                  }
+                  continue;
+               }
+               ReadField(elementField, *elementValue, element, std::format("{}.{}", elementWhat, elementField.name), baseDirectory);
+            }
+         }
          return;
       }
    }

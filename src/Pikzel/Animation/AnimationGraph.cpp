@@ -7,21 +7,83 @@
 #include <algorithm>
 #include <any>
 #include <cassert>
+#include <cmath>
 #include <format>
+#include <numeric>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
 
 namespace Pikzel {
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks)
+namespace {
+
+// Checks a blend space's samples (see the constructor), and works out its triangulation.
+void PrepareBlendSpace(const uint32_t index, AnimationBlendSpace& blendSpace) {
+   const std::size_t count = blendSpace.inputs.size();
+   if (count == 0) {
+      throw std::invalid_argument(std::format("Blend space {} of an animation graph has no samples", index));
+   }
+   if (blendSpace.IsTwoDimensional()) {
+      if (blendSpace.points.size() != count || !blendSpace.positions.empty()) {
+         throw std::invalid_argument(std::format("Blend space {} of an animation graph has {} samples but {} points", index, count, blendSpace.points.size()));
+      }
+      for (std::size_t i = 0; i < count; ++i) {
+         const std::array<float, 2>& point = blendSpace.points[i];
+         if (!std::isfinite(point[0]) || !std::isfinite(point[1])) {
+            throw std::invalid_argument(std::format("Blend space {} of an animation graph has a point that is not finite", index));
+         }
+         if (std::find(blendSpace.points.begin(), blendSpace.points.begin() + static_cast<std::ptrdiff_t>(i), point) != blendSpace.points.begin() + static_cast<std::ptrdiff_t>(i)) {
+            throw std::invalid_argument(std::format("Blend space {} of an animation graph has two samples at ({}, {})", index, point[0], point[1]));
+         }
+      }
+      blendSpace.triangulation = TriangulateBlendSpace(blendSpace.points);
+      return;
+   }
+   if (blendSpace.positions.size() != count) {
+      throw std::invalid_argument(std::format("Blend space {} of an animation graph has {} samples but {} positions", index, count, blendSpace.positions.size()));
+   }
+   for (std::size_t i = 0; i < count; ++i) {
+      if (!std::isfinite(blendSpace.positions[i]) || (i > 0 && !(blendSpace.positions[i - 1] < blendSpace.positions[i]))) {
+         throw std::invalid_argument(std::format("Blend space {} of an animation graph has positions that are not finite, sorted and apart", index));
+      }
+   }
+   blendSpace.triangulation = {};
+}
+
+
+// Checks a blend space's unsynchronised samples: sorted, apart, and samples it has.
+void CheckUnsynchronisedSamples(const uint32_t index, const AnimationBlendSpace& blendSpace) {
+   const std::vector<uint32_t>& samples = blendSpace.unsynchronised;
+   for (std::size_t i = 0; i < samples.size(); ++i) {
+      if (samples[i] >= blendSpace.inputs.size() || (i > 0 && !(samples[i - 1] < samples[i]))) {
+         throw std::invalid_argument(std::format("Blend space {} of an animation graph has unsynchronised samples that are not its samples, sorted and apart", index));
+      }
+   }
+}
+
+}
+
+
+bool AnimationBlendSpace::IsTwoDimensional() const {
+   return !points.empty();
+}
+
+
+bool AnimationBlendSpace::IsSynchronised(const uint32_t sample) const {
+   return !std::ranges::binary_search(unsynchronised, sample);
+}
+
+
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
 , m_Inputs(std::move(inputs))
 , m_Constants(std::move(constants))
 , m_ClipInputs(std::move(clipInputs))
-, m_Masks(std::move(masks)) {
+, m_Masks(std::move(masks))
+, m_BlendSpaces(std::move(blendSpaces)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
@@ -39,10 +101,24 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
          throw std::invalid_argument(std::format("Node {} of an animation graph reads graph input '{}', which is of the wrong type", node, m_Inputs[slot].name));
       }
    };
+   for (uint32_t i = 0; i < m_BlendSpaces.size(); ++i) {
+      PrepareBlendSpace(i, m_BlendSpaces[i]);
+      CheckUnsynchronisedSamples(i, m_BlendSpaces[i]);
+   }
    // Whether each node is already some other node's input, and how many pose buffers evaluating
    // it takes.
    std::vector<bool> isUsed(m_Nodes.size(), false);
    std::vector<uint32_t> poseBuffers(m_Nodes.size(), 0);
+   const auto useInput = [&](const uint32_t node, const uint32_t input) {
+      if (input >= node) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph takes node {} as an input, but only nodes before it can be", node, input));
+      }
+      if (isUsed[input]) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph is the input of more than one node", input));
+      }
+      isUsed[input] = true;
+   };
+   std::vector<bool> isBlendSpaceUsed(m_BlendSpaces.size(), false);
    for (uint32_t i = 0; i < m_Nodes.size(); ++i) {
       const AnimationGraphNode& node = m_Nodes[i];
       checkSlot(i, node.value, AnimationValueType::Float);
@@ -56,23 +132,13 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
                m_StateCount = std::max(m_StateCount, node.state + 1);
             }
             break;
-         case AnimationNodeKind::Blend:
          case AnimationNodeKind::LayeredBlend:
          case AnimationNodeKind::Additive:
-            if (node.kind == AnimationNodeKind::Blend) {
-               checkSlot(i, node.sync, AnimationValueType::Bool);
-               m_StateCount = std::max(m_StateCount, node.state + 1);
-            } else if (node.mask != NoBoneMask && node.mask >= m_Masks.size()) {
+            if (node.mask != NoBoneMask && node.mask >= m_Masks.size()) {
                throw std::invalid_argument(std::format("Node {} of an animation graph uses bone mask {}, but there are only {}", i, node.mask, m_Masks.size()));
             }
             for (const uint32_t input : node.inputs) {
-               if (input >= i) {
-                  throw std::invalid_argument(std::format("Node {} of an animation graph takes node {} as an input, but only nodes before it can be", i, input));
-               }
-               if (isUsed[input]) {
-                  throw std::invalid_argument(std::format("Node {} of an animation graph is the input of more than one node", input));
-               }
-               isUsed[input] = true;
+               useInput(i, input);
             }
             // The first input is evaluated into the node's own pose, and so needs only the
             // buffers its own inputs need. The second is evaluated into a buffer of its own,
@@ -80,6 +146,29 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             // inputs do.
             poseBuffers[i] = std::max(poseBuffers[node.inputs[0]], poseBuffers[node.inputs[1]] + 1);
             break;
+         case AnimationNodeKind::BlendSpace: {
+            checkSlot(i, node.sync, AnimationValueType::Bool);
+            m_StateCount = std::max(m_StateCount, node.state + 1);
+            if (node.blendSpace >= m_BlendSpaces.size()) {
+               throw std::invalid_argument(std::format("Node {} of an animation graph uses blend space {}, but there are only {}", i, node.blendSpace, m_BlendSpaces.size()));
+            }
+            if (isBlendSpaceUsed[node.blendSpace]) {
+               throw std::invalid_argument(std::format("Blend space {} of an animation graph is used by more than one node", node.blendSpace));
+            }
+            isBlendSpaceUsed[node.blendSpace] = true;
+            const AnimationBlendSpace& blendSpace = m_BlendSpaces[node.blendSpace];
+            if (blendSpace.IsTwoDimensional()) {
+               checkSlot(i, blendSpace.y, AnimationValueType::Float);
+            }
+            // Which sample is evaluated into the node's own pose, rather than into a buffer,
+            // depends on the point as the graph plays, so every one is counted as needing a
+            // buffer: at most one more than the samples need.
+            for (const uint32_t input : blendSpace.inputs) {
+               useInput(i, input);
+               poseBuffers[i] = std::max(poseBuffers[i], poseBuffers[input] + 1);
+            }
+            break;
+         }
          default:
             throw std::invalid_argument(std::format("Node {} of an animation graph is of no known kind", i));
       }
@@ -125,6 +214,11 @@ std::span<const std::string> CompiledAnimationGraph::GetClipInputs() const {
 
 std::span<const AssetId> CompiledAnimationGraph::GetMasks() const {
    return m_Masks;
+}
+
+
+std::span<const AnimationBlendSpace> CompiledAnimationGraph::GetBlendSpaces() const {
+   return m_BlendSpaces;
 }
 
 
@@ -220,7 +314,7 @@ public:
          return std::nullopt;
       }
       WarnAboutUnusedNodes(*output);
-      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks));
+      return CompiledAnimationGraph(std::move(m_Nodes), root, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces));
    }
 
 private:
@@ -254,7 +348,7 @@ private:
    // This is where the tree of poses is followed down from the output: a node that takes poses
    // compiles each of its inputs first, by calling this for it. A node is added only once its
    // inputs have been, so inputs always come before the nodes that take them. Whether a pose is
-   // additive is passed down the same way: a Blend's and a Layered Blend's inputs are of the
+   // additive is passed down the same way: a blend space's and a Layered Blend's inputs are of the
    // kind the node's own pose is, as is an Additive's base, and an Additive's additive input is
    // additive.
    uint32_t CompilePose(const Node& node, const bool isAdditive) {
@@ -268,19 +362,8 @@ private:
       const NodeDescription& description = *m_Registry.FindNode(node.type);
 
       AnimationGraphNode compiled{.isAdditive = isAdditive, .source = node.id};
-      if (node.type == BlendNodeType) {
-         compiled.kind = AnimationNodeKind::Blend;
-         // Validation has checked that both inputs are linked, since they are required.
-         compiled.inputs = {CompilePose(*FindLinkedNode(node.id, "a"), isAdditive), CompilePose(*FindLinkedNode(node.id, "b"), isAdditive)};
-         compiled.value = CompileValue(node, description, "weight");
-         compiled.sync = CompileValue(node, description, "isSynchronised");
-         // Every Blend gets a shared time, even one never synchronised: a float per Blend is less
-         // to explain than a slot that may or may not be there, depending on whether the flag is
-         // linked.
-         compiled.state = m_StateCount++;
-         compiled.isLooping = !m_HasFailed && AllPlayClipsLoop(compiled.inputs[0]) && AllPlayClipsLoop(compiled.inputs[1]);
-         m_Nodes.push_back(compiled);
-         return static_cast<uint32_t>(m_Nodes.size() - 1);
+      if (node.type == BlendSpace1DNodeType || node.type == BlendSpace2DNodeType) {
+         return CompileBlendSpace(node, description, compiled);
       }
       if (node.type == LayeredBlendNodeType || node.type == AdditiveNodeType) {
          const bool isLayer = node.type == LayeredBlendNodeType;
@@ -317,22 +400,117 @@ private:
       return static_cast<uint32_t>(m_Nodes.size() - 1);
    }
 
+   // A Blend Space 1D or 2D: its samples' poses compiled as any node's inputs are, and their
+   // positions checked and, in one dimension, sorted, as the runtime finds a point's
+   // neighbours by searching the sorted positions.
+   uint32_t CompileBlendSpace(const Node& node, const NodeDescription& description, AnimationGraphNode compiled) {
+      const bool isTwoDimensional = node.type == BlendSpace2DNodeType;
+      const PinDescription& list = *description.FindPin("samples");
+      const FieldDescription& samples = description.fields[*list.listField];
+      const void* properties = description.GetProperties(node.properties);
+      const std::size_t count = samples.GetListSize(properties);
+      if (count == 0) {
+         Error(node.id, {}, "A blend space needs at least one sample to blend: add one on the node");
+         return 0;
+      }
+
+      const auto findField = [&](const std::string_view name) -> const FieldDescription& {
+         return *std::ranges::find(samples.elementFields, name, &FieldDescription::name);
+      };
+      const FieldDescription& xField = findField("x");
+      const FieldDescription* yField = isTwoDimensional ? &findField("y") : nullptr;
+      const FieldDescription& syncField = findField("isSynchronised");
+
+      AnimationBlendSpace blendSpace;
+      // Whether each sample, in the order authored, shares a sync group's time.
+      std::vector<bool> isSynchronised;
+      for (std::size_t i = 0; i < count; ++i) {
+         const void* sample = samples.GetListElement(properties, i);
+         const float x = xField.Get<float>(sample);
+         const float y = yField != nullptr ? yField->Get<float>(sample) : 0.0f;
+         if (!std::isfinite(x) || !std::isfinite(y)) {
+            Error(node.id, MakeListPinName(list.name, i), std::format("Sample {} is not at a finite position", i));
+            return 0;
+         }
+         for (std::size_t other = 0; other < i; ++other) {
+            const void* otherSample = samples.GetListElement(properties, other);
+            const bool isSame = xField.Get<float>(otherSample) == x && (yField == nullptr || yField->Get<float>(otherSample) == y);
+            if (isSame) {
+               Error(node.id, MakeListPinName(list.name, i), std::format("Samples {} and {} are at the same position, so neither could be blended on its own: move one", other, i));
+               return 0;
+            }
+         }
+         // Validation has checked that every sample's pose is linked, since it is required.
+         blendSpace.inputs.push_back(CompilePose(*FindLinkedNode(node.id, MakeListPinName(list.name, i)), compiled.isAdditive));
+         if (isTwoDimensional) {
+            blendSpace.points.push_back({x, y});
+         } else {
+            blendSpace.positions.push_back(x);
+         }
+         isSynchronised.push_back(syncField.Get<bool>(sample));
+      }
+      if (!isTwoDimensional) {
+         std::vector<std::size_t> order(count);
+         std::iota(order.begin(), order.end(), std::size_t{0});
+         std::ranges::sort(order, {}, [&](const std::size_t i) {
+            return blendSpace.positions[i];
+         });
+         AnimationBlendSpace sorted;
+         std::vector<bool> sortedIsSynchronised;
+         for (const std::size_t i : order) {
+            sorted.inputs.push_back(blendSpace.inputs[i]);
+            sorted.positions.push_back(blendSpace.positions[i]);
+            sortedIsSynchronised.push_back(isSynchronised[i]);
+         }
+         blendSpace = std::move(sorted);
+         isSynchronised = std::move(sortedIsSynchronised);
+      }
+      for (uint32_t i = 0; i < count; ++i) {
+         if (!isSynchronised[i]) {
+            blendSpace.unsynchronised.push_back(i);
+         }
+      }
+
+      compiled.kind = AnimationNodeKind::BlendSpace;
+      compiled.value = CompileValue(node, description, "x");
+      if (isTwoDimensional) {
+         blendSpace.y = CompileValue(node, description, "y");
+      }
+      compiled.sync = CompileValue(node, description, "isSynchronised");
+      compiled.state = m_StateCount++;
+      compiled.blendSpace = static_cast<uint32_t>(m_BlendSpaces.size());
+      m_BlendSpaces.push_back(std::move(blendSpace));
+      compiled.isLooping = !m_HasFailed && AllSynchronisedPlayClipsLoop(compiled);
+      m_Nodes.push_back(compiled);
+      return static_cast<uint32_t>(m_Nodes.size() - 1);
+   }
+
    // Whether every Play Clip that would share a sync group's time below a compiled node loops:
-   // every one beneath a Blend, but only the base's beneath a Layered Blend or Additive, whose
-   // second input keeps its own time (see AnimationNodes.h).
+   // those beneath a Blend Space's synchronised samples, but only the base's beneath a Layered
+   // Blend or Additive, whose second input keeps its own time (see AnimationNodes.h).
    bool AllPlayClipsLoop(const uint32_t index) const {
       const AnimationGraphNode& node = m_Nodes[index];
       switch (node.kind) {
          case AnimationNodeKind::PlayClip:
             return node.isLooping;
-         case AnimationNodeKind::Blend:
-            return AllPlayClipsLoop(node.inputs[0]) && AllPlayClipsLoop(node.inputs[1]);
+         case AnimationNodeKind::BlendSpace:
+            return AllSynchronisedPlayClipsLoop(node);
          case AnimationNodeKind::LayeredBlend:
          case AnimationNodeKind::Additive:
             return AllPlayClipsLoop(node.inputs[0]);
          default:
             return true;
       }
+   }
+
+   bool AllSynchronisedPlayClipsLoop(const AnimationGraphNode& blendSpaceNode) const {
+      const AnimationBlendSpace& blendSpace = m_BlendSpaces[blendSpaceNode.blendSpace];
+      for (uint32_t i = 0; i < blendSpace.inputs.size(); ++i) {
+         if (blendSpace.IsSynchronised(i) && !AllPlayClipsLoop(blendSpace.inputs[i])) {
+            return false;
+         }
+      }
+      return true;
    }
 
    // The mask slot of a Layered Blend's or Additive's bone mask, or NoBoneMask if it has none.
@@ -448,6 +626,7 @@ private:
    std::vector<float> m_Constants;
    std::vector<std::string> m_ClipInputs;
    std::vector<AssetId> m_Masks;
+   std::vector<AnimationBlendSpace> m_BlendSpaces;
    uint32_t m_StateCount = 0;
    // The nodes that lead to the output, to warn about the rest.
    std::unordered_set<NodeId> m_Reached;

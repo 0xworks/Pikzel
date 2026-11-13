@@ -284,6 +284,27 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          break;
       }
 
+      // A row per field of each element, labelled with the element's index. As with the maps,
+      // elements are neither added nor removed here: a list may stand for something else (a
+      // node's pin list, whose links must follow its elements), so the tool that owns the list
+      // draws the buttons that change its length.
+      case FieldType::List: {
+         const std::size_t count = field.GetListSize(object);
+         if (count == 0) {
+            Widgets::Text(label, std::string("None"));
+         }
+         for (std::size_t i = 0; i < count; ++i) {
+            const ScopedId id(static_cast<int>(i));
+            void* element = field.GetListElement(object, i);
+            for (const FieldDescription& elementField : field.elementFields) {
+               FieldDescription labelled = elementField;
+               labelled.label = std::format("{} {}: {}", label, i, elementField.label);
+               result |= DrawField(labelled, element, rotations, assets);
+            }
+         }
+         break;
+      }
+
       case FieldType::Enum: {
          // The combo box lists the enum's values by name, in the order they were described.
          std::vector<const char*> names;

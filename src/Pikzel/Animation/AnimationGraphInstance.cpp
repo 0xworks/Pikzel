@@ -141,12 +141,14 @@ std::vector<AnimationNodeState> AnimationGraphInstance::InspectNodes() const {
          state.time = ClampNormalizedTime(m_Times[node.state]);
       } else if (node.kind == AnimationNodeKind::SampleClip) {
          state.time = ClampNormalizedTime(m_Values[node.value]);
-      } else {
-         state.blendWeight = GetBlendWeight(node);
-         if (node.kind == AnimationNodeKind::Blend && IsSynchronised(node)) {
+      } else if (node.kind == AnimationNodeKind::BlendSpace) {
+         state.point = GetBlendSpacePoint(node);
+         if (IsSynchronised(node)) {
             state.isSynchronised = true;
             state.time = ClampNormalizedTime(m_Times[node.state]);
          }
+      } else {
+         state.blendWeight = GetBlendWeight(node);
       }
    }
    // Nodes not reached from the root keep a weight of 0. The compiler leaves none out, but a
@@ -165,17 +167,53 @@ void AnimationGraphInstance::InspectNode(const uint32_t index, const float weigh
    if (!TakesPoses(node.kind)) {
       return;
    }
-   const float blendWeight = GetBlendWeight(node);
-   if (node.kind == AnimationNodeKind::Blend) {
-      if (blendWeight < 1.0f - NegligibleBlendWeight) {
-         InspectNode(node.inputs[0], weight * (1.0f - blendWeight), states);
+   if (node.kind == AnimationNodeKind::BlendSpace) {
+      for (const MixedInput& input : GetMixedInputs(node).Get()) {
+         InspectNode(input.node, weight * input.weight, states);
       }
-   } else {
-      InspectNode(node.inputs[0], weight, states);
+      return;
    }
+   const float blendWeight = GetBlendWeight(node);
+   InspectNode(node.inputs[0], weight, states);
    if (blendWeight > NegligibleBlendWeight) {
       InspectNode(node.inputs[1], weight * blendWeight, states);
    }
+}
+
+
+std::span<const AnimationGraphInstance::MixedInput> AnimationGraphInstance::MixedInputs::Get() const {
+   return std::span(inputs).first(count);
+}
+
+
+// The weights come from where the point is among the samples (see BlendSpace.h), and those too
+// small to see are dropped.
+AnimationGraphInstance::MixedInputs AnimationGraphInstance::GetMixedInputs(const AnimationGraphNode& node) const {
+   assert(node.kind == AnimationNodeKind::BlendSpace && "GetMixedInputs on a node that is not a Blend Space");
+   MixedInputs mixed;
+   const AnimationBlendSpace& blendSpace = m_Graph->GetBlendSpaces()[node.blendSpace];
+   const std::array<float, 2> point = GetBlendSpacePoint(node);
+   const BlendSpaceWeights weights = blendSpace.IsTwoDimensional() ? ComputeBlendSpaceWeights(blendSpace.points, blendSpace.triangulation, point) : ComputeBlendSpaceWeights(blendSpace.positions, point[0]);
+   float total = 0.0f;
+   for (const BlendSpaceWeight& weight : weights.Get()) {
+      if (weight.weight > NegligibleBlendWeight) {
+         mixed.inputs[mixed.count++] = {.node = blendSpace.inputs[weight.sample], .weight = weight.weight, .isSynchronised = blendSpace.IsSynchronised(weight.sample)};
+         total += weight.weight;
+      }
+   }
+   // The weights add up to 1, and there are at most three, so at least one is a third or more:
+   // something is always left to scale up.
+   assert(mixed.count > 0 && total > 0.0f);
+   for (MixedInput& input : std::span(mixed.inputs).first(mixed.count)) {
+      input.weight /= total;
+   }
+   return mixed;
+}
+
+
+std::array<float, 2> AnimationGraphInstance::GetBlendSpacePoint(const AnimationGraphNode& node) const {
+   const AnimationBlendSpace& blendSpace = m_Graph->GetBlendSpaces()[node.blendSpace];
+   return {m_Values[node.value], blendSpace.IsTwoDimensional() ? m_Values[blendSpace.y] : 0.0f};
 }
 
 
@@ -197,18 +235,43 @@ const Clip* AnimationGraphInstance::FindClip(const AnimationGraphNode& node, con
 }
 
 
-// The heavier input is followed, rather than always a, because it is the one that shows most:
-// when synchronisation is turned on, every clip beneath jumps to the leader's time, and the
-// leader itself does not move. At exactly half and half, b leads, as it does at weight 1.
+// A Blend Space follows its heaviest sample, rather than always its first, because it is the one
+// that shows most: when synchronisation is turned on, every clip beneath jumps to the leader's
+// time, and the leader itself does not move. Of two at the same weight the later leads, so that
+// exactly halfway between two samples of a Blend Space 1D the higher one leads, as it does
+// beyond. Then the next heaviest leads, and then, if none of those it mixes keeps time, any other
+// of its samples. A sample left out of synchronisation never leads, as it would not share the
+// time it led to: an idle among walks keeps its own, and the walks follow the heaviest walk.
 std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    switch (node.kind) {
       case AnimationNodeKind::PlayClip:
          return m_Times[node.state];
-      case AnimationNodeKind::Blend: {
-         const bool isBHeavier = GetBlendWeight(node) >= 0.5f;
-         const std::optional<float> heavier = GetLeaderTime(node.inputs[isBHeavier ? 1 : 0]);
-         return heavier ? heavier : GetLeaderTime(node.inputs[isBHeavier ? 0 : 1]);
+      case AnimationNodeKind::BlendSpace: {
+         MixedInputs mixed = GetMixedInputs(node);
+         // Reversed, then sorted keeping the order of equals, so that of two at the same weight
+         // the later comes first.
+         const std::span<MixedInput> inputs = std::span(mixed.inputs).first(mixed.count);
+         std::ranges::reverse(inputs);
+         std::ranges::stable_sort(inputs, std::ranges::greater{}, &MixedInput::weight);
+         for (const MixedInput& input : inputs) {
+            if (!input.isSynchronised) {
+               continue;
+            }
+            if (const std::optional<float> time = GetLeaderTime(input.node)) {
+               return time;
+            }
+         }
+         const AnimationBlendSpace& blendSpace = m_Graph->GetBlendSpaces()[node.blendSpace];
+         for (uint32_t i = 0; i < blendSpace.inputs.size(); ++i) {
+            if (!blendSpace.IsSynchronised(i)) {
+               continue;
+            }
+            if (const std::optional<float> time = GetLeaderTime(blendSpace.inputs[i])) {
+               return time;
+            }
+         }
+         return std::nullopt;
       }
       case AnimationNodeKind::LayeredBlend:
       case AnimationNodeKind::Additive:
@@ -221,23 +284,25 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
 
 // Returns the root motion of the node's pose in this update. A Play Clip has its clip's: a Sample
 // Clip's time is set rather than played, which moves nothing, as scrubbing moves nothing. A Blend
-// blends its inputs', keeping the character's speed (see BlendRootMotion).
+// Space blends its samples', keeping the character's speed (see BlendRootMotion).
 //
-// A Blend moves on the time of only the inputs it uses. One at a negligible weight is left where
-// it is, as if it were not in the graph, so a Play Clip blended out and back in carries on from
-// where it was rather than from wherever it would have got to unseen. The events of both inputs
-// in use are reported, whatever their weights.
+// A Blend Space moves on the time of only the samples it uses. One at a negligible weight is left
+// where it is, as if it were not in the graph, so a Play Clip blended out and back in carries on
+// from where it was rather than from wherever it would have got to unseen. The events of every
+// sample in use are reported, whatever their weights.
 //
-// A synchronised Blend with no synchronised Blend above it starts a sync group: it moves its own
+// A synchronised Blend Space with no synchronised Blend Space above it starts a sync group: it moves its own
 // shared time on, at the rate GetRate gives, and hands the stretch it played down to everything
 // beneath it. A Play Clip in the group plays that stretch instead of moving its own time: its
 // time is set to the stretch's start, which, like scrubbing, moves nothing and fires nothing,
 // and then played to its end. So a clip that was blended out, and kept its old time, rejoins the
 // group in step with it rather than jumping and dragging the character along. A synchronised
-// Blend inside a group is simply part of it: the outermost one keeps the time for all.
+// Blend Space inside a group is simply part of it: the outermost one keeps the time for all.
+// A sample left out of synchronisation is updated as if no group were above it, so it keeps its
+// own time, and a synchronised Blend Space beneath it starts a group of its own.
 //
 // Synchronisation can be turned on and off as the graph plays (by a Bool graph input). A Blend
-// that does not start a group, being unsynchronised or inside another's group, keeps its shared
+// Space that does not start a group, being unsynchronised or inside another's group, keeps its shared
 // time following the clip that leads its pose (GetLeaderTime), so that when it is turned on, the
 // group starts from where the character visibly is: the leader carries on smoothly, and only the
 // clips that were out of step with it jump. Turned off, each clip carries on from the group's
@@ -255,7 +320,7 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
       }
       return rootMotion;
    }
-   if (node.kind == AnimationNodeKind::Blend) {
+   if (node.kind == AnimationNodeKind::BlendSpace) {
       PlaybackSpan group;
       const bool isGroupStart = sync == nullptr && IsSynchronised(node);
       if (isGroupStart) {
@@ -271,16 +336,16 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
          sync = &group;
       }
 
-      const float weight = GetBlendWeight(node);
-      rtm::vqvf rootMotion;
-      if (weight <= NegligibleBlendWeight) {
-         rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
-      } else if (weight >= 1.0f - NegligibleBlendWeight) {
-         rootMotion = UpdateNode(node.inputs[1], clips, deltaTime, sync);
-      } else {
-         const rtm::vqvf a = UpdateNode(node.inputs[0], clips, deltaTime, sync);
-         const rtm::vqvf b = UpdateNode(node.inputs[1], clips, deltaTime, sync);
-         rootMotion = BlendRootMotion(a, b, weight);
+      // Several steps of root motion are blended one after another, each into the blend of
+      // those before it by its share of the weight so far: a, then b at wb / (wa + wb), then c
+      // at wc / (wa + wb + wc). For two inputs that is exactly BlendRootMotion(a, b, wb).
+      rtm::vqvf rootMotion = rtm::vqv_identity();
+      float total = 0.0f;
+      const MixedInputs mixed = GetMixedInputs(node);
+      for (const MixedInput& input : mixed.Get()) {
+         const rtm::vqvf motion = UpdateNode(input.node, clips, deltaTime, input.isSynchronised ? sync : nullptr);
+         total += input.weight;
+         rootMotion = &input == mixed.Get().data() ? motion : BlendRootMotion(rootMotion, motion, input.weight / total);
       }
       if (!isGroupStart) {
          if (const std::optional<float> leaderTime = GetLeaderTime(index)) {
@@ -311,9 +376,12 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
 
 // How fast the node's normalized time would go, in clip lengths per second, if it were played
 // on its own: speed / duration for a Play Clip, so a two-second walk at speed 1 goes at 0.5 and
-// a one-second run at 1. A Blend goes at its inputs' rates blended by its weight, skipping an
-// input at a negligible weight as UpdateNode does. Nothing, for a node with no time to keep: a
-// Sample Clip, a clip not loaded or of no length, or a Blend of only those. A Layered Blend or
+// a one-second run at 1. A Blend Space goes at its samples' rates blended by their weights,
+// skipping a sample at a negligible weight as UpdateNode does, any sample left out of
+// synchronisation, as it does not play at the shared time, and any sample with no rate, the
+// others' weights then making up the whole. So near an unsynchronised idle, a walk at a tenth of
+// the weight still sets the pace of its group, and steps at its own rate rather than the idle's. Nothing, for a node with no time to keep: a Sample
+// Clip, a clip not loaded or of no length, or a Blend Space of only those. A Layered Blend or
 // Additive goes at its base's rate, as only its base shares the group's time.
 //
 // The brief (docs/AnimationBrief.md) blends durations rather than rates, as Hazel did: a group
@@ -324,21 +392,22 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
 // playing backwards a negative rate, which blends sensibly, where negative durations would not.
 std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const std::span<const Clip* const> clips) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
-   if (node.kind == AnimationNodeKind::Blend) {
-      const float weight = GetBlendWeight(node);
-      if (weight <= NegligibleBlendWeight) {
-         return GetRate(node.inputs[0], clips);
+   if (node.kind == AnimationNodeKind::BlendSpace) {
+      float rate = 0.0f;
+      float weight = 0.0f;
+      for (const MixedInput& input : GetMixedInputs(node).Get()) {
+         if (!input.isSynchronised) {
+            continue;
+         }
+         if (const std::optional<float> inputRate = GetRate(input.node, clips)) {
+            rate += input.weight * *inputRate;
+            weight += input.weight;
+         }
       }
-      if (weight >= 1.0f - NegligibleBlendWeight) {
-         return GetRate(node.inputs[1], clips);
+      if (!(weight > 0.0f)) {
+         return std::nullopt;
       }
-      const std::optional<float> a = GetRate(node.inputs[0], clips);
-      const std::optional<float> b = GetRate(node.inputs[1], clips);
-      if (a && b) {
-         return (1.0f - weight) * *a + weight * *b;
-      }
-      // Only one input keeps time, so it sets the pace alone.
-      return a ? a : b;
+      return rate / weight;
    }
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
       return GetRate(node.inputs[0], clips);
@@ -367,7 +436,8 @@ rtm::vqvf AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const
 // are combined into pose. The second input's own inputs use the buffers after poseBuffer, while
 // the first's, which are done with by the time the second starts, can use poseBuffer itself.
 // So the buffers are a stack, as deep as such nodes are nested in second inputs, and the
-// compiled graph has counted how deep that is (GetPoseBufferCount).
+// compiled graph has counted how deep that is (GetPoseBufferCount). A Blend Space's third
+// input, if it mixes one, reuses the second's buffer once the second has been blended in.
 void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
@@ -387,22 +457,24 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
       }
       return;
    }
-   if (node.kind == AnimationNodeKind::Blend) {
+   if (node.kind == AnimationNodeKind::BlendSpace) {
       // The same choice of inputs as UpdateNode makes, so that an input whose time did not move
-      // is not sampled either.
-      const float weight = GetBlendWeight(node);
-      if (weight <= NegligibleBlendWeight) {
-         EvaluateNode(node.inputs[0], clips, masks, skeleton, pose, poseBuffer);
-         return;
+      // is not sampled either, and blended one after another as its root motion is. With three
+      // inputs this is not quite a weighted average of their rotations, since the first blend's
+      // rotations are normalised before the second, but the difference is far too small to see
+      // at the angles poses are blended across, as for nlerp itself (see Blend.h).
+      const std::span<rtm::vqvf> buffer = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
+      float total = 0.0f;
+      const MixedInputs mixed = GetMixedInputs(node);
+      for (const MixedInput& input : mixed.Get()) {
+         total += input.weight;
+         if (&input == mixed.Get().data()) {
+            EvaluateNode(input.node, clips, masks, skeleton, pose, poseBuffer);
+         } else {
+            EvaluateNode(input.node, clips, masks, skeleton, buffer, poseBuffer + 1);
+            BlendPoses(pose, buffer, input.weight / total, pose);
+         }
       }
-      if (weight >= 1.0f - NegligibleBlendWeight) {
-         EvaluateNode(node.inputs[1], clips, masks, skeleton, pose, poseBuffer);
-         return;
-      }
-      const std::span<rtm::vqvf> b = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-      EvaluateNode(node.inputs[0], clips, masks, skeleton, pose, poseBuffer);
-      EvaluateNode(node.inputs[1], clips, masks, skeleton, b, poseBuffer + 1);
-      BlendPoses(pose, b, weight, pose);
       return;
    }
 

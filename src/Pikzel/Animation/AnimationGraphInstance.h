@@ -5,6 +5,7 @@
 
 #include <rtm/types.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -31,14 +32,20 @@
 //
 // Both passes make the same choice at a node that takes poses: an input at a negligible weight
 // (see NegligibleBlendWeight) is skipped, neither moving its time on nor being sampled. A Blend
-// can skip either input; a Layered Blend or Additive only its second, since its base shows at
-// every weight. This relies on the weight not changing between the passes, which holds as long
-// as graph inputs are set before Update rather than between it and EvaluatePose.
+// Space can skip any sample; a Layered Blend or Additive only its second, since its base shows
+// at every weight. This relies on the weights not changing between
+// the passes, which holds as long as graph inputs are set before Update rather than between it
+// and EvaluatePose.
 //
-// A synchronised Blend is where the first pass earns its keep. Before any clip beneath it moves,
+// A Blend Space works out which samples it mixes, and by how much (GetMixedInputs), once for each
+// pass, so the passes need know nothing of where the weights came from.
+//
+// A synchronised Blend Space is where the first pass earns its keep. Before any clip beneath it moves,
 // it works out how fast their shared time goes (GetRate), moves that time on, and then has every
-// Play Clip beneath it play exactly that stretch of normalized time, rather than its own.
-// Whether a Blend is synchronised is a value like its weight, so it too must not change between
+// Play Clip beneath it play exactly that stretch of normalized time, rather than its own. Beneath a
+// sample left out of synchronisation (see AnimationNodes.h) is outside the group, as if no
+// synchronised Blend Space were above it.
+// Whether a Blend Space is synchronised is a value like its point, so it too must not change between
 // the passes.
 //
 // The instance never loads anything. It says which clip each clip slot plays (GetClips), and the
@@ -73,8 +80,8 @@ struct AnimationGraphEvent {
 // What one node of a playing graph is doing, for tools that show it (see InspectNodes).
 struct AnimationNodeState {
    // How much the node's pose shows in the graph's pose, from 0 to 1: the product of the
-   // weights on the way down to it from the root. A Blend's a gets 1 - weight of the Blend's
-   // share, and its b weight of it; a Layered Blend's or Additive's base gets all of the node's
+   // weights on the way down to it from the root. A Blend Space's samples get their weights'
+   // shares of the Blend Space's share; a Layered Blend's or Additive's base gets all of the node's
    // share, as it shows at every weight, and its layer weight of it. 0 means the node is not in
    // use: neither played nor sampled, because an input above it is at a negligible weight.
    //
@@ -82,11 +89,13 @@ struct AnimationNodeState {
    // cannot be used, which leaves a layer out of the pose though its time still moves.
    float weight = 0.0f;
    // A Play Clip's normalized time, a Sample Clip's (clamped to [0, 1]), or, while it is
-   // synchronised, a Blend's shared time. Nothing for other nodes.
+   // synchronised, a Blend Space's shared time. Nothing for other nodes.
    std::optional<float> time;
-   // The weight of a node that takes poses, clamped to [0, 1] as it is used.
+   // The weight of a Layered Blend or Additive, clamped to [0, 1] as it is used.
    std::optional<float> blendWeight;
-   // Whether a Blend is synchronised.
+   // A Blend Space's point (Y is 0 for one of one dimension).
+   std::optional<std::array<float, 2>> point;
+   // Whether a Blend Space is synchronised.
    bool isSynchronised = false;
 
    bool operator==(const AnimationNodeState&) const = default;
@@ -158,9 +167,30 @@ public:
    std::vector<AnimationNodeState> InspectNodes() const;
 
 private:
+   // A sample a Blend Space mixes, its weight, and whether it shares a sync group's time.
+   struct MixedInput {
+      uint32_t node = 0;
+      float weight = 0.0f;
+      bool isSynchronised = true;
+   };
+
+   // The samples a Blend Space mixes, in the order they are mixed, with weights that add up to 1.
+   // Samples at a negligible weight are left out, and the others' weights scaled up to make up
+   // for them. At most three are mixed (a triangle's corners), so they fit in a small array
+   // rather than a vector, which would allocate.
+   struct MixedInputs {
+      std::array<MixedInput, MaxBlendSpaceWeights> inputs;
+      uint32_t count = 0;
+
+      std::span<const MixedInput> Get() const;
+   };
+
+   MixedInputs GetMixedInputs(const AnimationGraphNode& node) const;
+   // A Blend Space's point, from its X and Y value slots.
+   std::array<float, 2> GetBlendSpacePoint(const AnimationGraphNode& node) const;
    void InspectNode(uint32_t index, float weight, std::span<AnimationNodeState> states) const;
-   // sync is the stretch of shared time a synchronised Blend above the node played in this update,
-   // or null when the node is in no synchronised Blend.
+   // sync is the stretch of shared time a synchronised Blend Space above the node played in this
+   // update, or null when the node is in no synchronised Blend Space.
    rtm::vqvf UpdateNode(uint32_t index, std::span<const Clip* const> clips, float deltaTime, const PlaybackSpan* sync);
    std::optional<float> GetRate(uint32_t index, std::span<const Clip* const> clips) const;
    // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
@@ -172,8 +202,8 @@ private:
    static const Clip* FindClip(const AnimationGraphNode& node, std::span<const Clip* const> clips);
    bool IsSynchronised(const AnimationGraphNode& node) const;
    // The normalized time of the Play Clip that leads the node's pose: the clip itself, for a
-   // Blend the leader of its heavier input, and for a Layered Blend or Additive that of its base.
-   // Nothing if no Play Clip is beneath it.
+   // Blend Space the leader of its heaviest sample, and for a Layered Blend or Additive
+   // that of its base. Nothing if no Play Clip is beneath it.
    std::optional<float> GetLeaderTime(uint32_t index) const;
 
    const CompiledAnimationGraph* m_Graph;
@@ -181,10 +211,10 @@ private:
    std::vector<float> m_Values;
    // [clip inputs | clips chosen on nodes], likewise.
    std::vector<AssetId> m_Clips;
-   // Each Play Clip's normalized time, and each Blend's shared time, at its node's state index.
+   // Each Play Clip's normalized time, and each Blend Space's shared time, at its node's state index.
    std::vector<float> m_Times;
-   // The poses nodes hold their second inputs in: GetPoseBufferCount() of them, one after
-   // another, each of the skeleton's joint count.
+   // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
+   // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;
 
    rtm::vqvf m_RootMotion;

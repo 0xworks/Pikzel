@@ -49,8 +49,41 @@ std::string_view GetFieldTypeName(const FieldType type) {
          return "FloatMap";
       case FieldType::GuidMap:
          return "GuidMap";
+      case FieldType::List:
+         return "List";
    }
    return {};
+}
+
+
+std::size_t FieldDescription::GetListSize(const void* object) const {
+   assert(type == FieldType::List && "GetListSize() on a field that is not a List");
+   return getListSize(access(const_cast<void*>(object)));
+}
+
+
+void* FieldDescription::GetListElement(void* object, const std::size_t index) const {
+   assert(type == FieldType::List && "GetListElement() on a field that is not a List");
+   assert(index < GetListSize(object) && "GetListElement() past the end of the list");
+   return getListElement(access(object), index);
+}
+
+
+const void* FieldDescription::GetListElement(const void* object, const std::size_t index) const {
+   return GetListElement(const_cast<void*>(object), index);
+}
+
+
+void FieldDescription::ResizeList(void* object, const std::size_t size) const {
+   assert(type == FieldType::List && "ResizeList() on a field that is not a List");
+   resizeList(access(object), size);
+}
+
+
+void FieldDescription::EraseListElement(void* object, const std::size_t index) const {
+   assert(type == FieldType::List && "EraseListElement() on a field that is not a List");
+   assert(index < GetListSize(object) && "EraseListElement() past the end of the list");
+   eraseListElement(access(object), index);
 }
 
 

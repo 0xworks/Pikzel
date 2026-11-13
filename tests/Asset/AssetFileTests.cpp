@@ -380,13 +380,15 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
          {
             {.kind = pk::AnimationNodeKind::SampleClip, .clip = 1, .value = 0, .source = pk::NodeId{7}},
             {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0, .isLooping = false, .source = pk::NodeId{3}},
-            {.kind = pk::AnimationNodeKind::Blend, .value = 3, .sync = 2, .inputs = {0, 1}, .state = 1, .isLooping = false, .source = pk::NodeId{9}},
+            {.kind = pk::AnimationNodeKind::BlendSpace, .value = 3, .sync = 2, .state = 1, .isLooping = false, .source = pk::NodeId{9}},
          },
          2,
          {s_OtherId, s_Id},
          {{.name = "time", .defaultValue = 0.25f}, {.name = "speed", .defaultValue = 1.0f, .min = 0.0f, .max = 8.0f, .unit = "m/s"}, {.name = "sync", .type = pk::AnimationValueType::Bool, .defaultValue = 1.0f}},
          {1.5f, 0.5f},
-         {"walk"}
+         {"walk"},
+         {},
+         {{.inputs = {0, 1}, .positions = {0.0f, 1.0f}}}
       ),
    };
    const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
@@ -420,6 +422,40 @@ TEST_CASE("Compiled animation graphs round-trip with their layers and masks", "[
    const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
    CHECK(loaded.graph == graph.graph);
    CHECK(loaded.graph.GetPoseBufferCount() == 1);
+}
+
+
+TEST_CASE("Compiled animation graphs round-trip with their blend spaces, triangulated again", "[asset][file][animation]") {
+   const pk::AnimationGraphAsset graph{
+      .name = "Locomotion",
+      .graph = pk::CompiledAnimationGraph(
+         {
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{1}},
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{2}},
+            {.kind = pk::AnimationNodeKind::BlendSpace, .value = 0, .sync = 1, .blendSpace = 0, .state = 0, .source = pk::NodeId{3}},
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{4}},
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{5}},
+            {.kind = pk::AnimationNodeKind::SampleClip, .clip = 0, .value = 0, .source = pk::NodeId{6}},
+            {.kind = pk::AnimationNodeKind::BlendSpace, .value = 0, .sync = 1, .blendSpace = 1, .state = 1, .source = pk::NodeId{7}},
+            {.kind = pk::AnimationNodeKind::BlendSpace, .value = 0, .sync = 1, .blendSpace = 2, .state = 2, .source = pk::NodeId{8}},
+         },
+         7,
+         {s_Id},
+         {},
+         {0.5f, 1.0f},
+         {},
+         {},
+         {
+            {.inputs = {0, 1}, .positions = {0.0f, 2.5f}},
+            {.inputs = {3, 4, 5}, .points = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}}, .y = 0},
+            {.inputs = {2, 6}, .positions = {0.0f, 1.0f}, .unsynchronised = {1}},
+         }
+      ),
+   };
+   REQUIRE(graph.graph.GetBlendSpaces()[1].triangulation.triangles.size() == 1);
+   const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
+   CHECK(loaded.graph == graph.graph);
+   CHECK(loaded.graph.GetPoseBufferCount() == 2);
 }
 
 

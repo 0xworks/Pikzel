@@ -47,6 +47,18 @@
 // field holds its value, edited on the node; once linked, the value comes from upstream. Fields
 // not bound to inputs are plain properties.
 //
+// A node can also have a pin list: an input for each element of a List field, so that the
+// number of inputs is chosen per node, as a blend space chooses how many poses it blends.
+//
+//    registry.RegisterNode<BlendSpace1DNode>("anim.blendSpace1D")
+//       .InputList<&BlendSpace1DNode::Samples>("samples", "anim.Pose", {MakeField<&BlendSpace1DSample::X>("x")}, {.label = "Sample"})
+//
+// Each element's pin is named for the list and the element's index ("samples.0", "samples.1"),
+// and each element's own fields (here, where the sample is placed) are edited beside its pin.
+// Pins are named by index, rather than by an id kept in each element, so that a list's pins can
+// be found from the list alone; the price is that removing an element renames the pins after
+// it, which RemoveListElement does, moving their links with them.
+//
 // The registry is an ordinary object, which the program fills at startup and passes to whatever
 // needs it. After registration it is only read, which is safe from any number of threads. Names
 // are kept as views, so they must outlive the registry: normally they are string literals.
@@ -104,6 +116,11 @@ struct PinDescription {
    std::string_view type;
    // For an input bound to a field: the index of the field in NodeDescription::fields.
    std::optional<std::size_t> field;
+   // For a pin list: the index in NodeDescription::fields of the List field it has an input for
+   // each element of. The description stands for every element's pin: name is the list's name,
+   // and each element's pin is named by MakeListPinName. isRequired and allowsManyLinks apply
+   // to each element's pin.
+   std::optional<std::size_t> listField;
    // Inputs accept one link unless this is set; outputs always accept any number.
    bool allowsManyLinks = false;
    // For an input not bound to a field: whether it must be linked.
@@ -285,6 +302,19 @@ public:
       CheckOwner<Members...>();
       static_assert(!std::is_enum_v<Detail::FieldValueType<Members...>>, "Enum inputs are not supported yet. Use Field for an enum property.");
       return AddBoundInput(name, type, MakeField<Members...>(name, settings));
+   }
+
+   // A pin list (see above): an input of the given pin type for each element of a List field,
+   // whose elements' fields are given. The list is saved and edited as the field name; the
+   // label in settings names one element ("Sample"), and is shown with its index.
+   template<auto... Members>
+   NodeBuilder& InputList(const std::string_view name, const std::string_view type, std::vector<FieldDescription> elementFields, const PinSettings& settings = {}) {
+      CheckOwner<Members...>();
+      assert(name.find('.') == std::string_view::npos && "A pin list's name cannot contain '.', which separates it from an element's index");
+      PinDescription pin = MakePin(name, PinDirection::Input, type, settings);
+      pin.listField = m_Description.fields.size();
+      AddField(MakeListField<Members...>(name, std::move(elementFields)));
+      return AddPin(std::move(pin));
    }
 
    NodeBuilder& Output(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
@@ -486,6 +516,24 @@ private:
 // nodes (graph.interfaceInput and graph.interfaceOutput), whose pins are given by the slot that owns the graph.
 // slot is null for a root graph, where interface nodes have no pins.
 std::span<const PinDescription> GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot);
+
+// The name of the pin of element index of a pin list: "samples.2" for element 2 of "samples".
+std::string MakeListPinName(std::string_view list, std::size_t index);
+
+// How many pins a pin list has on a node: the number of elements of its List field in the
+// node's properties, or none if they are not of the node's type.
+std::size_t GetListPinCount(const NodeDescription& description, const PinDescription& list, const std::any& properties);
+
+// The description of a node's pin with the given name, as links name pins: one of GetNodePins,
+// or, for the pin of an element of a pin list ("samples.2"), the pin list's, if the node's list
+// has that element. Null if the node has no such pin.
+const PinDescription* FindNodePin(const NodeDescription& description, const ChildGraphSlot* slot, const std::any& properties, std::string_view name);
+
+// Removes element index of the List field named field from a node's properties. If a pin list
+// has its inputs for the field, the links into the element's pin are removed, and those into the
+// pins of the elements after it are renamed to follow their elements down by one. Returns
+// whether there was such an element to remove.
+bool RemoveListElement(Graph& graph, const NodeRegistry& registry, NodeId node, std::string_view field, std::size_t index);
 
 // Adds a node of a registered type to graph, with default properties, and with an empty child
 // graph for each of its type's child graph slots. A child graph whose slot declares an interface

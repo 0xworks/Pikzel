@@ -20,6 +20,8 @@ target_sources(
       Animation/AnimationNodes.cpp
       Animation/Blend.h
       Animation/Blend.cpp
+      Animation/BlendSpace.h
+      Animation/BlendSpace.cpp
       Animation/BoneMask.h
       Animation/BoneMask.cpp
       Animation/Clip.h

@@ -154,7 +154,7 @@ Transitions in state machines can also synchronise: the destination state starts
 
 This is Hazel's model, and is enough for locomotion between similar cycles. Its limitation is that cycles must be authored with their contacts at the same normalized times. **Sync markers** (named events such as left-foot-down, matched between clips) lift that limitation and are the documented next step, not part of the first version.
 
-*Done, as a Synchronise option on the Blend node, with one change: a group's time advances at the weighted average of its clips' rates (speed / duration) rather than the inverse of their averaged durations, which copes with paused and reversed clips (see [Animation.md](Animation.md#synchronised-blending)).*
+*Done, as a Synchronise option on blend space nodes (first on a two-pose Blend node, since replaced by Blend Space 1D), with one change: a group's time advances at the weighted average of its clips' rates (speed / duration) rather than the inverse of their averaged durations, which copes with paused and reversed clips, and each sample can be left out of its blend space's synchronisation, for an idle among walks (see [Animation.md](Animation.md#synchronised-blending)).*
 
 ## Animation graphs
 
@@ -364,7 +364,7 @@ Each step ends with something visible in the `ModelViewer` example or the editor
 2. **Clips and playback.** Clip import with resampling, `SampleClip`, an `Animator` that plays one clip with loop and speed. Timeline in the editor.
 3. **Root motion and events.** Import extraction settings, root motion during playback, clip events.
 4. **Blending and the graph compiler.** Pose buffers, Clip Player, Blend, Additive, Layered Blend with bone masks, the compiled graph and instance, graph debugging. *The compiled graph and instance, with Play Clip and Sample Clip nodes, graphs as assets and the Animator playing them, are done (see [Animation.md](Animation.md#animation-graphs)); so is the Blend node, with speed-preserving root motion blending and skipping of inputs at no weight (see [Animation.md](Animation.md#blending)); so are the Additive and Layered Blend nodes, additive clips with a chosen reference pose, and bone masks as assets with an editor (see [Animation.md](Animation.md#layers-and-additive-poses)); and so is graph debugging, showing a character's graph as it plays on the graph's nodes (see [Animation.md](Animation.md#debugging)).*
-5. **Blend spaces and synchronisation.** *Synchronisation is done (see [Animation.md](Animation.md#synchronised-blending)).*
+5. **Blend spaces and synchronisation.** *Done: synchronisation (see [Animation.md](Animation.md#synchronised-blending)), and Blend Space 1D and 2D nodes, whose samples are pose inputs of the node rather than clips in an asset (see [Animation.md](Animation.md#blend-spaces)). Smoothing the blend position is not done yet.*
 6. **State machines.** States, Clip States, transitions with condition graphs, automatic transitions, hot reload of running instances.
 7. **IK.** Two-bone, Aim and Look At nodes backed by `Pikzel/IK`.
 8. **Retargeting.** Shared joint maps, retarget profiles, runtime retargeting of clips and graph joint references, root motion scaling, and offline baking.
