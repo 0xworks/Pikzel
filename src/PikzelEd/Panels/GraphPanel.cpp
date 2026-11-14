@@ -2,7 +2,10 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Core/Log.h"
@@ -58,6 +61,15 @@ struct GraphPanel::Document {
    };
    DebugMode debugMode = DebugMode::Follow;
    Id debugCharacter;
+
+   // The joints of the skeleton an animation graph is authored against (its
+   // AnimationGraphProperties), read when the skeleton changes, for the editor to offer and
+   // validation to check names against. skeletonProblem says why there are none, if the graph
+   // names a skeleton.
+   AssetId jointsSkeleton;
+   std::vector<GraphEditorJoint> joints;
+   std::string skeletonName;
+   std::string skeletonProblem;
 
    Document(const uint32_t documentId, std::filesystem::path filePath, Graph documentGraph, std::vector<Diagnostic> warnings)
    : id(documentId)
@@ -447,6 +459,27 @@ std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document
       } else if (node.clip < graph.GetClipInputs().size()) {
          appendText(debug, getAssetName(instance.GetClips()[node.clip]));
       }
+      // How far short of its target a chain fell is measured in the skeleton's model space, the
+      // units of the model.
+      if (state.ik) {
+         switch (state.ik->status) {
+            case IKNodeStatus::NotEvaluated:
+               appendText(debug, "Not evaluated");
+               break;
+            case IKNodeStatus::Skipped:
+               appendText(debug, "Skipped");
+               break;
+            case IKNodeStatus::NoChain:
+               appendText(debug, "No chain on this skeleton");
+               break;
+            case IKNodeStatus::NoTarget:
+               appendText(debug, "No target");
+               break;
+            case IKNodeStatus::Solved:
+               appendText(debug, state.ik->isReached ? std::string("Reached") : std::format("Missed by {:.3g}", state.ik->error));
+               break;
+         }
+      }
    }
 
    // Graph input nodes, in every graph of the document: a state's graph can read inputs too.
@@ -460,6 +493,13 @@ std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document
          if (const std::optional<uint32_t> input = graph.FindInput(name)) {
             const float value = instance.GetInputValues()[*input];
             text = graph.GetInputs()[*input].type == AnimationValueType::Float ? std::format("{:.2f}", value) : std::string(value != 0.0f ? "On" : "Off");
+         } else if (const std::optional<uint32_t> vectorInput = graph.FindVectorInput(name)) {
+            const std::array<float, 4> value = instance.GetVectorInput(*vectorInput);
+            if (graph.GetVectorInputs()[*vectorInput].type == AnimationVectorType::Vector3) {
+               text = std::format("{:.2f}, {:.2f}, {:.2f}", value[0], value[1], value[2]);
+            } else {
+               text = std::format("{:.2f}, {:.2f}, {:.2f}, {:.2f}", value[0], value[1], value[2], value[3]);
+            }
          } else if (const std::optional<uint32_t> clipInput = graph.FindClipInput(name)) {
             text = getAssetName(instance.GetClipInputValues()[*clipInput]);
          } else {
@@ -477,14 +517,90 @@ std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document
 // An animation graph is checked by compiling it, which validates it and then finds what only
 // its compiler knows to be wrong (a node with no clip, nodes that do nothing), so that the
 // problems shown are the ones compiling the saved file would report.
+namespace {
+
+// Warns about each joint named by a node (in a String field hinted as naming a joint) that the
+// skeleton does not have, in graph and the graphs nested in it.
+void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std::span<const GraphEditorJoint> joints, const std::string_view skeletonName, std::vector<NodeId>& path, std::vector<Diagnostic>& diagnostics) {
+   for (const Node& node : graph.GetNodes()) {
+      path.push_back(node.id);
+      const NodeDescription* description = registry.FindNode(node.type);
+      const void* properties = description != nullptr ? description->GetProperties(node.properties) : nullptr;
+      if (properties != nullptr) {
+         for (const FieldDescription& field : description->fields) {
+            if (field.type != FieldType::String || field.settings.hint != FieldHint::Joint) {
+               continue;
+            }
+            const std::string& joint = field.Get<std::string>(properties);
+            if (!joint.empty() && !std::ranges::contains(joints, joint, &GraphEditorJoint::name)) {
+               diagnostics.push_back({.severity = DiagnosticSeverity::Warning, .path = path, .message = std::format("The skeleton '{}' has no joint named '{}' ({})", skeletonName, joint, field.label)});
+            }
+         }
+      }
+      for (const ChildGraph& child : node.children) {
+         CheckJointNames(child.graph, registry, joints, skeletonName, path, diagnostics);
+      }
+      path.pop_back();
+   }
+}
+
+}
+
+
 void GraphPanel::Validate(Document& document) const {
    document.diagnostics = document.loadDiagnostics;
    if (document.graph.GetKind() == AnimationGraphKind) {
       CompileAnimationGraph(document.graph, m_Registry, document.diagnostics);
+      // The compiler cannot check joint names, as a graph plays on any skeleton; the skeleton the
+      // graph is authored against says which are probably misspelt.
+      UpdateJoints(document);
+      if (!document.skeletonProblem.empty()) {
+         document.diagnostics.push_back({.severity = DiagnosticSeverity::Warning, .message = document.skeletonProblem});
+      } else if (!document.joints.empty()) {
+         std::vector<NodeId> path;
+         CheckJointNames(document.graph, m_Registry, document.joints, document.skeletonName, path, document.diagnostics);
+      }
       return;
    }
    const std::vector<Diagnostic> problems = ValidateGraph(document.graph, m_Registry);
    document.diagnostics.insert(document.diagnostics.end(), problems.begin(), problems.end());
+}
+
+
+void GraphPanel::UpdateJoints(Document& document) const {
+   AssetId skeleton;
+   if (const auto* properties = std::any_cast<AnimationGraphProperties>(&document.graph.GetProperties())) {
+      skeleton = properties->Skeleton;
+   }
+   if (skeleton == document.jointsSkeleton) {
+      return;
+   }
+   document.jointsSkeleton = skeleton;
+   document.joints.clear();
+   document.skeletonName.clear();
+   document.skeletonProblem.clear();
+   if (!skeleton.IsNull()) {
+      const AssetInfo* asset = m_Database.FindAsset(skeleton);
+      if (asset == nullptr) {
+         document.skeletonProblem = std::format("The graph's skeleton {} is missing", skeleton);
+      } else if (asset->type != AssetType::Skeleton) {
+         document.skeletonProblem = std::format("The graph's skeleton, '{}', is a {}, not a skeleton", asset->name, GetAssetTypeName(asset->type));
+      } else {
+         document.skeletonName = asset->name;
+         try {
+            const SkeletonAsset skeletonAsset = ReadAssetFile<SkeletonAsset>(m_Database.GetCompiledDirectory(), skeleton);
+            const Skeleton& joints = skeletonAsset.skeleton;
+            for (uint32_t joint = 0; joint < joints.GetJointCount(); ++joint) {
+               // Parents come before their children, so a parent's depth is already known.
+               const uint16_t parent = joints.GetParents()[joint];
+               document.joints.push_back({.name = joints.GetJointNames()[joint], .depth = parent == NoParent ? 0 : document.joints[parent].depth + 1});
+            }
+         } catch (const std::exception& e) {
+            document.skeletonProblem = std::format("Cannot read the graph's skeleton, '{}': {}", asset->name, e.what());
+         }
+      }
+   }
+   document.editor.SetJoints(document.joints);
 }
 
 

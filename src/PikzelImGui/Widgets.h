@@ -112,6 +112,8 @@ EditResult Angle(const char* label, float& radians, float minDegrees = 0.0f, flo
 // Three values with colored X, Y and Z labels. Clicking a label resets that component to
 // resetValue.
 EditResult Vec3(const char* label, std::array<float, 3>& value, float resetValue = 0.0f, const FloatSettings& settings = {});
+// Vec3's value alone, for a row the caller started (see Row), as wide as the next item's width.
+EditResult Vec3Value(std::array<float, 3>& value, float resetValue = 0.0f, const FloatSettings& settings = {});
 
 EditResult Checkbox(const char* label, bool& value);
 

@@ -18,6 +18,7 @@
 #include <rtm/vqvf.h>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -216,6 +217,23 @@ TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Sce
    CHECK_THAT(text, ContainsSubstring(R"("inputs": {
 )"));
    CHECK(text.find(R"("lean": -0.25)") < text.find(R"("speed": 1.5)"));
+}
+
+
+TEST_CASE("An Animator's Vector3 and Quaternion input values are saved", "[Scene][Serialization]") {
+   pk::Scene original;
+   const pk::Entity character = original.CreateEntity("Character");
+   pk::Animator& saved = original.Add<pk::Animator>(character);
+   saved.Vector3Inputs["reach"] = rtm::vector_set(1.0f, 2.5f, -3.0f);
+   const rtm::quatf grip = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.5f);
+   saved.QuaternionInputs["grip"] = grip;
+
+   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
+   const pk::Animator& animator = loaded.Get<pk::Animator>(FindByName(loaded, "Character"));
+   REQUIRE(animator.Vector3Inputs.size() == 1);
+   CHECK(rtm::vector_distance3(animator.Vector3Inputs.at("reach"), rtm::vector_set(1.0f, 2.5f, -3.0f)) < 1e-6f);
+   REQUIRE(animator.QuaternionInputs.size() == 1);
+   CHECK(std::abs(rtm::quat_dot(animator.QuaternionInputs.at("grip"), grip)) > 0.99999f);
 }
 
 

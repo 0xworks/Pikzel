@@ -4,6 +4,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/EnvironmentMaps.h"
 #include "Pikzel/Renderer/Format.h"
@@ -57,6 +58,8 @@ struct SceneView {
    // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes
    // (x red, y green, z blue) scaled by its length.
    bool isSkeletonViewEnabled = false;
+   // Lines to draw over the scene (see DebugLine), which must outlive the Render call.
+   std::span<const DebugLine> debugLines;
 };
 
 // Draws a Scene: every entity with a MeshInstance, lit by every entity with a Light and by
@@ -89,7 +92,7 @@ struct SceneView {
 //  3. opaque and alpha-tested surfaces, sorted to minimise state changes;
 //  4. the environment, as a skybox behind them (unless the Environment hides it);
 //  5. blended surfaces, back to front;
-//  6. skeletons, if the view asks for them.
+//  6. skeletons, if the view asks for them, and the view's debug lines.
 //
 // Surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the lights and
 // by image-based lighting from the environment. See docs/SceneRenderer.md and
@@ -241,9 +244,9 @@ private:
    // are drawn as SkinMeshes left them for the frame.
    std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye, uint32_t inFlightIndex);
 
-   // Draws every posed skeleton as lines (see SceneView::isSkeletonViewEnabled), inside the
-   // main pass.
-   void DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& viewProjection, CommandList& commandList, uint32_t inFlightIndex);
+   // Draws every posed skeleton as lines, if the view asks for them (see
+   // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the main pass.
+   void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, uint32_t inFlightIndex);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
    template<typename IsVisible>

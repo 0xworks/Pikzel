@@ -87,6 +87,7 @@ struct PinTypeDescription {
    // How tools should present a value of the type, as for a field: FieldHint::Asset for a Guid
    // naming an asset, so that a graph input's default is chosen from the assets.
    FieldHint hint = FieldHint::None;
+   std::string_view assetType;
    // The color tools draw the type's pins, links and graph inputs in, as linear RGB (the values
    // Unreal's FLinearColor holds; tools convert them to sRGB to draw them). Like the label, a hint
    // for presenting the type. None means one worked out from the type's name.
@@ -101,6 +102,8 @@ struct PinTypeSettings {
    // input's default.
    std::optional<FieldType> fieldType;
    FieldHint hint = FieldHint::None;
+   // With FieldHint::Asset, the type of asset, as in FieldSettings::assetType.
+   std::string_view assetType;
    // Give a type a color of its own when the one made from its name is too like another type's
    // that it will be seen beside.
    std::optional<std::array<float, 3>> color;
@@ -247,6 +250,19 @@ struct GraphKindDescription {
    const void* GetLinkProperties(const std::any& properties) const;
 
    const FieldDescription* FindLinkField(std::string_view fieldName) const;
+
+   // Likewise for the struct of properties a root graph of this kind has, such as the skeleton
+   // an animation graph is authored against (see Graph::GetProperties). Empty when root graphs
+   // have none.
+   std::vector<FieldDescription> graphFields;
+   std::any (*createGraphProperties)() = nullptr;
+   void* (*accessGraphProperties)(std::any& properties) = nullptr;
+
+   // The graph properties struct, or null if properties does not hold one.
+   void* GetGraphProperties(std::any& properties) const;
+   const void* GetGraphProperties(const std::any& properties) const;
+
+   const FieldDescription* FindGraphField(std::string_view fieldName) const;
 };
 
 // The built-in node types, registered in every NodeRegistry.
@@ -307,6 +323,20 @@ public:
       CheckOwner<Members...>();
       static_assert(!std::is_enum_v<Detail::FieldValueType<Members...>>, "Enum inputs are not supported yet. Use Field for an enum property.");
       return AddBoundInput(name, type, MakeField<Members...>(name, settings));
+   }
+
+   // Inputs bound to an rtm::vector4f holding a 3D vector, and to an rtm::quatf, which cannot be
+   // told apart by their C++ types (see MakeVector3Field).
+   template<auto... Members>
+   NodeBuilder& Vector3Input(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return AddBoundInput(name, GetFieldTypeName(FieldType::Vector3), MakeVector3Field<Members...>(name, settings));
+   }
+
+   template<auto... Members>
+   NodeBuilder& QuaternionInput(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return AddBoundInput(name, GetFieldTypeName(FieldType::Quaternion), MakeQuaternionField<Members...>(name, settings));
    }
 
    // A pin list (see above): an input of the given pin type for each element of a List field,
@@ -456,6 +486,26 @@ private:
    GraphKindDescription& m_Description;
 };
 
+// Adds fields to the struct of properties of a graph kind's root graphs (see
+// NodeRegistry::RegisterGraphProperties).
+template<typename T>
+class GraphPropertiesBuilder {
+public:
+   explicit GraphPropertiesBuilder(GraphKindDescription& description)
+   : m_Description(description) {}
+
+   template<auto... Members>
+   GraphPropertiesBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
+      static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's graph properties struct");
+      assert(m_Description.FindGraphField(name) == nullptr && "Two graph fields of a graph kind have the same name");
+      m_Description.graphFields.push_back(MakeField<Members...>(name, settings));
+      return *this;
+   }
+
+private:
+   GraphKindDescription& m_Description;
+};
+
 class NodeRegistry {
 public:
    // Registers the pin types for FieldTypes, and the built-in nodes.
@@ -485,6 +535,22 @@ public:
          return std::any_cast<T>(&properties);
       };
       return GraphKindBuilder<T>(description);
+   }
+
+   // Gives the root graphs of a registered graph kind an instance of T as their properties (see
+   // Graph::GetProperties), described with the builder returned.
+   template<typename T>
+   GraphPropertiesBuilder<T> RegisterGraphProperties(const std::string_view kind) {
+      CheckPropertiesType<T>();
+      GraphKindDescription& description = GetGraphKind(kind);
+      assert(description.createGraphProperties == nullptr && "The graph kind already has graph properties");
+      description.createGraphProperties = []() -> std::any {
+         return T{};
+      };
+      description.accessGraphProperties = [](std::any& properties) -> void* {
+         return std::any_cast<T>(&properties);
+      };
+      return GraphPropertiesBuilder<T>(description);
    }
 
    // A node type whose properties are an instance of T, described with the builder returned.
@@ -519,6 +585,8 @@ private:
    }
 
    GraphKindDescription& AddGraphKind(std::string_view name, const GraphKindSettings& settings);
+   // The registered graph kind of the name; asserts that there is one.
+   GraphKindDescription& GetGraphKind(std::string_view name);
    NodeDescription& AddNode(std::string_view type, NodeSettings settings);
 
    // Searched linearly, as in ComponentRegistry: lookups happen when loading, validating and

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -24,6 +25,16 @@ class Scene;
 class Skeleton;
 struct Animator;
 struct SkeletonPose;
+
+// One IK node's solved chain, for tools that draw it (see AnimationSystem::InspectIK), in world
+// space.
+struct IKDebugChain {
+   // Each joint of the chain, as posed, root first.
+   rtm::vector4f target;
+   std::optional<rtm::vector4f> pole;
+   std::vector<rtm::vector4f> joints;
+   bool isReached = false;
+};
 
 // Poses every skeleton in a scene (each SkeletonPose), for the renderer and anything else that
 // reads the pose: first in its rest pose, then with the graph or clip of the Animator that
@@ -46,6 +57,26 @@ struct SkeletonPose;
 // they are set. It is made the first time the Animator plays
 // its graph, made again when the graph changes (another graph chosen, or the graph recompiled),
 // and dropped when the Animator, or its entity, is gone.
+//
+// IK
+// --
+// A graph's IK nodes name their joints, which are resolved against each skeleton the graph plays
+// on once, as bone masks are, reporting any that cannot be. Their targets are graph inputs the
+// Animator gives entities (Targets) or fixed transforms (TargetTransforms), and the system turns
+// each into the skeleton's model space (the space of the entity holding its SkeletonPose) between
+// the graph's two passes: after Update, once this update's root motion is known, and before
+// EvaluatePose, where IK solves. The order matters. Root motion moves the character after the
+// pose is made, so a target converted through where the character was would be off by one
+// update's motion, and a hand held on a handle as the character walks past would slide along it.
+// So the conversion uses the character as root motion will leave it, when root motion is going to
+// be applied (see Update).
+//
+// World transforms are worked out from the Transforms afresh for each target (and skeleton),
+// rather than read from WorldTransform, so that a target moved by gameplay earlier in the frame,
+// before Scene::UpdateWorldTransforms, is followed without a frame's lag. Each is a short walk up
+// the hierarchy. A target that is itself attached to a joint (one hand reaching for a weapon held
+// in the other) still lags a frame, as sockets follow joints only after posing; ordering
+// characters and their IK by such dependencies is left until a game needs it.
 //
 // Characters are independent of each other, so this loop is the natural first job for a job
 // system once there is one.
@@ -73,7 +104,12 @@ public:
    // clip by deltaTime seconds (times its speed) and poses its skeleton with it. A deltaTime
    // of 0 poses them where they are. Each Animator's RootMotion and Events are set to what
    // happened in this update.
-   void Update(Scene& scene, float deltaTime);
+   //
+   // willApplyRootMotion says whether ApplyRootMotion will move the characters by this update's
+   // root motion, so that IK targets can be converted through where the characters will be (see
+   // "IK" above): true for a game, false for an editor that plays animation without moving
+   // anything.
+   void Update(Scene& scene, float deltaTime, bool willApplyRootMotion = true);
 
    // Moves each Animator's entity by the RootMotion from the last Update. The motion is taken
    // from the skeleton's model space (its SkeletonPose entity's) to the Animator entity's,
@@ -96,6 +132,12 @@ public:
    // lists its graph's inputs. Set inputs on the Animator, not here: each update overwrites the
    // instance's from it. Valid until the next Update.
    AnimationGraphInstance* FindGraphInstance(const Scene& scene, Entity entity);
+
+   // What each IK node of the graph the Animator on entity plays solved in the last update, in
+   // world space, for tools that draw it: one per node that solved, leaving out those skipped or
+   // without a chain or target. Call it after Scene::UpdateWorldTransforms, as the pose is placed
+   // through the skeleton entity's WorldTransform. Empty for an entity with no graph playing.
+   std::vector<IKDebugChain> InspectIK(const Scene& scene, Entity entity) const;
 
 private:
    // An Animator's graph instance, and the graph asset it is an instance of, which the handle
@@ -129,10 +171,16 @@ private:
    // loaded, or failed to.
    std::span<const float> FindMaskWeights(AssetId maskId, AssetId skeletonId, const SkeletonAsset& skeleton);
 
+   // The graph's IK chains resolved against the skeleton (see ResolveIKChains), the first time
+   // they are asked for, reporting any that cannot be.
+   std::span<const ResolvedIKChain> FindIKChains(AssetId graphId, const AnimationGraphAsset& graph, AssetId skeletonId, const SkeletonAsset& skeleton);
+
    // Plays the Animator's clip, or its graph, for deltaTime seconds, into the joint-local pose.
    // Returns false, leaving the pose as it is, if there is nothing to play yet.
    bool PlayClip(Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, std::span<rtm::vqvf> localPose);
-   bool PlayGraph(Id id, Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, std::span<rtm::vqvf> localPose);
+   // entity is the Animator's, and skeletonEntity that of the SkeletonPose it plays, whose space
+   // targets are taken into.
+   bool PlayGraph(const Scene& scene, Entity entity, Entity skeletonEntity, Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, bool willApplyRootMotion, std::span<rtm::vqvf> localPose);
 
    AssetManager& m_Assets;
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
@@ -141,6 +189,8 @@ private:
    std::unordered_map<AssetId, AssetHandle<BoneMaskAsset>> m_Masks;
    // Each mask's weights for each skeleton it is used on, by (mask, skeleton).
    std::map<std::pair<AssetId, AssetId>, std::vector<float>> m_MaskWeights;
+   // Each graph's IK chains for each skeleton it plays on, by (graph, skeleton).
+   std::map<std::pair<AssetId, AssetId>, std::vector<ResolvedIKChain>> m_IKChains;
    // Each Animator's graph instance, by its entity's Id.
    std::unordered_map<Id, GraphPlayer> m_GraphPlayers;
    uint64_t m_UpdateCount = 0;
@@ -159,6 +209,9 @@ private:
    // for the instance. Kept for the same reason.
    std::vector<const Clip*> m_GraphClips;
    std::vector<std::span<const float>> m_GraphMasks;
+   // The values of the graph's target inputs, in the skeleton's model space. Kept for the same
+   // reason.
+   std::vector<std::optional<rtm::vqvf>> m_GraphTargets;
 };
 
 }

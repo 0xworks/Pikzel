@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/AnimationIK.h"
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Animation/BlendSpace.h"
 #include "Pikzel/Asset/AssetId.h"
@@ -54,6 +55,7 @@ enum class AnimationNodeKind : uint8_t {
    Additive,
    BlendSpace,
    StateMachine,
+   IK,
 };
 
 // Whether a node of the kind takes the poses of other nodes, rather than making one from a clip.
@@ -66,15 +68,16 @@ constexpr bool TakesPoses(const AnimationNodeKind kind) {
 // Play Clip and Sample Clip are leaves, making a pose from a clip. Layered Blend and Additive
 // take the poses of two other nodes as their inputs. A Blend Space takes the poses of
 // any number, held in its blend space (see AnimationBlendSpace) rather than in the node, and a
-// State Machine the poses of its states, held in its state machine (see AnimationStateMachine).
+// State Machine the poses of its states, held in its state machine (see AnimationStateMachine). An
+// IK node takes one pose, and corrects a chain of it (see AnimationIK.h).
 struct AnimationGraphNode {
    AnimationNodeKind kind = AnimationNodeKind::PlayClip;
    // A Play Clip's or Sample Clip's clip: its clip slot (see CompiledAnimationGraph). Unused by
    // the others.
    uint32_t clip = 0;
    // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, a
-   // Sample Clip's normalized time, the weight of a Layered Blend or Additive, or the X of a
-   // Blend Space's point.
+   // Sample Clip's normalized time, the weight of a Layered Blend, Additive or IK node, or the X of
+   // a Blend Space's point.
    uint32_t value = 0;
    // The value slot of a Blend Space's Synchronise flag, which is on while the slot is
    // not zero. A slot rather than a flag, so that gameplay can turn synchronisation on and off
@@ -82,7 +85,8 @@ struct AnimationGraphNode {
    uint32_t sync = 0;
    // The two input poses of a node that takes poses, as indices of nodes, which always come
    // before it: a Layered Blend's base and layer, an Additive's base and additive pose. The
-   // first is always the one a weight of 0 gives. Unused by the others.
+   // first is always the one a weight of 0 gives. An IK node has only the first, the pose it
+   // corrects. Unused by the others.
    std::array<uint32_t, 2> inputs = {NoAnimationNode, NoAnimationNode};
    // A Layered Blend's or Additive's bone mask: its mask slot (see CompiledAnimationGraph), or
    // NoBoneMask for none, which applies to every joint. Unused by the others.
@@ -94,6 +98,8 @@ struct AnimationGraphNode {
    // GetStateMachines), which is also where the instance keeps which state it is in. Unused by
    // the others.
    uint32_t stateMachine = 0;
+   // An IK node's IK: an index into the compiled graph's (see GetIKs). Unused by the others.
+   uint32_t ik = 0;
    // A Play Clip's playback time, or a Blend Space's shared time (used while it is
    // synchronised), is kept in the instance, at this index. Unused by the others.
    uint32_t state = 0;
@@ -240,15 +246,54 @@ struct AnimationGraphInput {
    bool operator==(const AnimationGraphInput&) const = default;
 };
 
+enum class AnimationVectorType : uint8_t {
+   Vector3,
+   Quaternion,
+};
+
+// A Vector3 or Quaternion value supplied by gameplay, by name, such as a point for a hand to reach
+// for. Its value is in consecutive value slots: three floats for a Vector3 (x, y, z), four for a
+// Quaternion (x, y, z, w).
+struct AnimationVectorInput {
+   std::string name;
+   AnimationVectorType type = AnimationVectorType::Vector3;
+   // A Vector3's has w = 0; a Quaternion's is a unit quaternion.
+   std::array<float, 4> defaultValue = {0.0f, 0.0f, 0.0f, 0.0f};
+   // Its first value slot.
+   uint32_t slot = 0;
+
+   // How many value slots it takes.
+   uint32_t GetSlotCount() const;
+
+   bool operator==(const AnimationVectorInput&) const = default;
+};
+
+// A Target Transform node (see AnimationNodes.h): the target input it reads, and the value slots
+// it writes that input's position (three) and rotation (four) into, in the skeleton's model space.
+// They are slots among the constants, which an instance overwrites before each evaluation, while
+// the target has an entity.
+struct AnimationTargetTransform {
+   uint32_t target = 0;
+   uint32_t position = 0;
+   uint32_t rotation = 0;
+
+   bool operator==(const AnimationTargetTransform&) const = default;
+};
+
 // The compiled graph.
 //
 // The values nodes read are slots in one array of floats per instance, laid out as
 //
-//    [graph inputs | constants]
+//    [graph inputs | Vector3 and Quaternion graph inputs | constants]
 //
-// Graph inputs are set on each instance. Constants are the values written on nodes for inputs
-// that are not linked; they are copied into an instance once, when it is made, as they never
-// change without the graph being compiled again.
+// Graph inputs are set on each instance: a Float, Bool or trigger in one slot each, so that a
+// graph input's index is its slot, and a Vector3 or Quaternion in three or four (see
+// AnimationVectorInput). Constants are the values written on nodes for inputs that are not
+// linked; they are copied into an instance once, when it is made, as they never change without
+// the graph being compiled again. The outputs of Target Transform nodes have slots among them
+// too, which the instance overwrites before each evaluation (see AnimationTargetTransform):
+// their number is not known until every node has been compiled, and slots after the constants
+// would need renumbering once it is.
 //
 // The clips nodes play are slots of their own, in a second array of AssetIds, laid out the
 // same way:
@@ -266,7 +311,12 @@ struct AnimationGraphInput {
 // handed to the instance with the clips (see AnimationGraphInstance::EvaluatePose).
 //
 // Blend Space nodes have their samples in a fourth array, of AnimationBlendSpaces, one per node,
-// and State Machine nodes their states in a fifth, of AnimationStateMachines, likewise.
+// and State Machine nodes their states in a fifth, of AnimationStateMachines, likewise. IK nodes
+// have their joints and settings in a sixth, of AnimationIKs.
+//
+// The targets Target Transform nodes read are a seventh array, of the names of the target graph
+// inputs, given their transforms by whoever plays the graph before each evaluation (see
+// AnimationIK.h), and the Target Transform nodes themselves an eighth.
 //
 // The nodes are in the order the compiler finished them, inputs before the nodes that take them,
 // as a skeleton's joints come parents first. The constructor checks this, and that each node is
@@ -290,8 +340,13 @@ public:
    // and apart. For a State Machine, if its state machine is not one, is another node's too, has
    // no states, an entry that is not a state, or a state whose transitions, or a transition whose
    // target, conditions or duration, are not its own, or a condition that tests a value slot
-   // that is not one, or tests it in a way its type cannot be.
-   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {});
+   // that is not one, or tests it in a way its type cannot be. For an IK node, if its IK is not one,
+   // is another node's too, has the wrong number of joints for its solver, a target position that
+   // is not in slots, or a position, rotation or pole whose slots are not slots, or that names a
+   // Target Transform that is not one. Also if a Vector3 or Quaternion input's slots do not follow
+   // the graph inputs' and the last one's, or a Target Transform's target is not a target input or
+   // its slots are not constants.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {}, std::vector<AnimationIK> iks = {}, std::vector<std::string> targetInputs = {}, std::vector<AnimationVectorInput> vectorInputs = {}, std::vector<AnimationTargetTransform> targetTransforms = {});
 
    std::span<const AnimationGraphNode> GetNodes() const;
    uint32_t GetRoot() const;
@@ -308,11 +363,21 @@ public:
    std::span<const AnimationBlendSpace> GetBlendSpaces() const;
    // The state machine of each State Machine node, by its stateMachine.
    std::span<const AnimationStateMachine> GetStateMachines() const;
+   // The IK of each IK node, by its ik.
+   std::span<const AnimationIK> GetIKs() const;
+   // The names of the target graph inputs, by index.
+   std::span<const std::string> GetTargetInputs() const;
+   std::span<const AnimationVectorInput> GetVectorInputs() const;
+   std::span<const AnimationTargetTransform> GetTargetTransforms() const;
 
    // The index of the Float or Bool graph input with the name, which is also its value slot.
    std::optional<uint32_t> FindInput(std::string_view name) const;
    // The index of the clip graph input with the name, which is also its clip slot.
    std::optional<uint32_t> FindClipInput(std::string_view name) const;
+   // The index of the target graph input with the name.
+   std::optional<uint32_t> FindTargetInput(std::string_view name) const;
+   // The index of the Vector3 or Quaternion graph input with the name.
+   std::optional<uint32_t> FindVectorInput(std::string_view name) const;
 
    // How many value slots, and playback states, an instance needs.
    uint32_t GetValueCount() const;
@@ -335,6 +400,10 @@ private:
    std::vector<AssetId> m_Masks;
    std::vector<AnimationBlendSpace> m_BlendSpaces;
    std::vector<AnimationStateMachine> m_StateMachines;
+   std::vector<AnimationIK> m_IKs;
+   std::vector<std::string> m_TargetInputs;
+   std::vector<AnimationVectorInput> m_VectorInputs;
+   std::vector<AnimationTargetTransform> m_TargetTransforms;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
    uint32_t m_PoseBufferCount = 0;

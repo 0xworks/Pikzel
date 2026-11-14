@@ -13,6 +13,7 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | `RegisterAnimationNodes`, `PlayClipNode`, `SampleClipNode`, `OutputPoseNode` | `Animation/AnimationNodes.h` | The animation graph kind and its node types, as authored. |
 | `CompileAnimationGraph`, `CompiledAnimationGraph`, `AnimationGraphNode` | `Animation/AnimationGraph.h` | Turns an authored graph into a flat runtime form, shared by every character that plays it. |
 | `AnimationGraphInstance`, `AnimationGraphEvent` | `Animation/AnimationGraphInstance.h` | One character's playing of a compiled graph: its times and graph inputs, updated and posed in two passes. |
+| `AnimationIK`, `ResolveIKChains`, `ApplyIK` | `Animation/AnimationIK.h` | IK nodes as compiled, their joints resolved per skeleton, and the adapter to the IK subsystem (see [IK.md](IK.md)). |
 | `SkinVertex`, `SkinData`, `AnimationData`, `SampleAnimationChannel` | `Asset/ModelData.h` | A vertex's joints and weights, a glTF skin, and a glTF animation's channels, as the importer reads them. |
 | `SkeletonAsset`, `ClipAsset`, `AnimationGraphAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton, clip and graph assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
 | `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion and events as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
@@ -21,7 +22,7 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | `SceneRenderer` | `Renderer/SceneRenderer.h` | Skins meshes in a compute pass, and draws skeletons (see [SceneRenderer.md](SceneRenderer.md#skinned-meshes)). |
 | `ClipViewerPanel` | `PikzelEd/Panels/ClipViewerPanel.h` | The editor's preview of one clip on its model: playing, scrubbing, stepping, and authoring its events. |
 
-`Animation/` depends on RTM, and on the node graph framework (`Graph/`) for authoring graphs, and nothing else in the engine: no scene, renderer or asset manager. A compiled graph names its clips by `AssetId`, an alias of Core's `Guid`, but never loads them. `AnimationSystem` in `Scene/` is where it meets the scene and the asset manager.
+`Animation/` depends on RTM, on the node graph framework (`Graph/`) for authoring graphs, and on the IK subsystem (`IK/`) for IK nodes, and nothing else in the engine: no scene, renderer or asset manager. A compiled graph names its clips by `AssetId`, an alias of Core's `Guid`, but never loads them. `AnimationSystem` in `Scene/` is where it meets the scene and the asset manager.
 
 ## Data flow
 
@@ -346,11 +347,15 @@ At most one transition starts per update, and **a transition is not interrupted*
 
 **Nesting.** A State's graph may hold another State Machine, which then plays only while its state is in use, and is restarted at its entry when the state is entered: entering Locomotion starts from Idle. Only what is in use costs anything, so the states not current, in a machine at any depth, are neither updated nor sampled, which is the main reason a state machine is cheaper than a blend tree holding the same clips.
 
+### IK nodes
+
+Two-Bone IK, Aim IK and FABRIK nodes correct a chain of the pose beneath them, reaching for Vector3 (and, for a hand's rotation, Quaternion) values in the skeleton's model space: written on the node, set through Vector3 and Quaternion graph inputs, or given by a Target Transform node, which reads a target input that each character's Animator points at an entity. The animation system takes the entities into the skeleton's model space between the graph's two passes, once the update's root motion is known. Vector3 and Quaternion graph inputs take three and four value slots, after the Float, Bool and trigger inputs' (see `AnimationGraph.h`). See [IK.md](IK.md) for the solvers, the nodes, the targets and how they are debugged.
+
 ### Hot reload
 
 When a graph is recompiled while characters play it, the animation system makes each character a new instance and carries over what it can from the old one (`AnimationGraphInstance::CarryOver`), so editing a graph while the scene plays does not send every character back to its entry state:
 
-- **Graph input values** by name, if the input still has the same type, and **clip inputs' clips** by name.
+- **Graph input values** by name, if the input still has the same type (Vector3 and Quaternion inputs too), and **clip inputs' clips** by name.
 - **The times** of Play Clips and blend spaces, matched by their source paths.
 - **The current state** of each state machine, matched by the machine's path and then the state's authored node. A machine part-way through a transition is taken as having finished it, in the state it was going to, rather than trying to carry a transition that may no longer exist.
 
@@ -422,11 +427,12 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 - `tests/Asset/BoneMaskFileTests.cpp`: bone mask files round-trip, sorted by joint name, and files that are not bone masks, or hold weights outside [0, 1], are rejected.
 - `tests/Asset/ModelSplitterTests.cpp` (additive): clips made additive against the rest pose, their own first frame or another clip's frame, with a missing reference clip falling back to the rest pose.
 - `tests/Scene/SceneTests.cpp`: instantiating a skinned model creates no joint entities, puts the skeleton's pose where it hangs, moves the skinned mesh below it, and puts the Animator on the model's root entity, playing its first clip; the animation system plays, pauses and reverses a clip, and leaves the skeleton at rest without a clip, or without an Animator at all; it reports root motion and events, moves the model's root entity by the root motion when asked, carries on across a loop, and reports neither after scrubbing. Root motion from a skeleton hanging from a rotated, centimetre-scaled armature moves the skeleton exactly as applying it to the armature would, turns it about the skeleton's origin, and is applied unchanged without a skeleton. An Animator plays the skeleton on its own entity first, then the first below it, but not one below another Animator. An Animator with a graph plays the graph rather than its clip, at the Animator's speed, gives tools its instance, gives the graph's inputs the Animator's values or the graph's defaults, drops the instance when the graph is cleared, and leaves the skeleton at rest when the graph's clip is missing. A graph's clip inputs play the Animator's clips for them, or nothing without one, or with one that fails to load.
-- `tests/Scene/SceneSerializerTests.cpp`: a `SkeletonPose` saves its skeleton and an Animator its clip, speed, looping, graph input values and clip input clips (sorted by name), without their runtime state; graph input values that are not an object of numbers are rejected.
+- IK nodes, their solvers and their targets are tested as [IK.md](IK.md#tests) lists.
+- `tests/Scene/SceneSerializerTests.cpp`: a `SkeletonPose` saves its skeleton and an Animator its clip, speed, looping, graph input values (Vector3 and Quaternion ones too) and clip input clips (sorted by name), without their runtime state; graph input values that are not an object of numbers are rejected.
 
 ## Not yet
 
-The rest of the brief's build order, starting with IK and retargeting. Closer to what exists:
+The rest of the brief's build order, starting with retargeting (IK has its own list, in [IK.md](IK.md#not-yet)). Closer to what exists:
 
 - **Nodes that compute numbers.** A value input takes a graph input or a value written on the node; arithmetic between them (scaling a speed, say) needs math nodes in animation graphs. With them, transition conditions could become graphs where a list cannot say enough.
 - **Graph input hints at run time.** A compiled graph keeps its inputs' names and defaults, but not their limits and units, so the properties panel edits them as plain numbers.

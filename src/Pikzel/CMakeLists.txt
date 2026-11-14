@@ -16,6 +16,8 @@ target_sources(
       Animation/AnimationGraph.cpp
       Animation/AnimationGraphInstance.h
       Animation/AnimationGraphInstance.cpp
+      Animation/AnimationIK.h
+      Animation/AnimationIK.cpp
       Animation/AnimationNodes.h
       Animation/AnimationNodes.cpp
       Animation/Blend.h
@@ -89,6 +91,17 @@ target_sources(
       Graph/NodeRegistry.h
       Graph/NodeRegistry.cpp
 
+      IK/AimIK.h
+      IK/AimIK.cpp
+      IK/Fabrik.h
+      IK/Fabrik.cpp
+      IK/IKChain.h
+      IK/IKChain.cpp
+      IK/IKMath.h
+      IK/IKMath.cpp
+      IK/TwoBoneIK.h
+      IK/TwoBoneIK.cpp
+
       Platform/Window.h
       Platform/Window.cpp
 
@@ -103,6 +116,7 @@ target_sources(
       Renderer/CompareOp.h
       Renderer/DescriptorPool.h
       Renderer/DescriptorPool.cpp
+      Renderer/DebugLine.h
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
       Renderer/EnvironmentMaps.h

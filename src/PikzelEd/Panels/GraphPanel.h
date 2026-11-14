@@ -65,6 +65,9 @@ private:
    // What instance is doing, as the graph editor shows it on the document's nodes.
    std::vector<NodeDebugState> MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const;
    void Validate(Document& document) const;
+   // Reads the joints of the skeleton the document's animation graph is authored against, if it
+   // has changed, and gives them to its editor.
+   void UpdateJoints(Document& document) const;
    // Saves document to its file, or asks where if it has none. Returns whether it was saved.
    bool Save(Document& document);
    bool SaveAs(Document& document);

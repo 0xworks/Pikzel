@@ -5,6 +5,7 @@
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Graph/Graph.h"
+#include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -302,17 +303,19 @@ TEST_CASE("Animation graphs without an output pose, or with a node missing its c
 }
 
 
-TEST_CASE("Animation graphs allow only Float and Bool graph inputs", "[animation][graph]") {
+TEST_CASE("Animation graphs allow only the graph input types their nodes take", "[animation][graph]") {
    AnimationGraphFixture fixture;
    const pk::GraphKindDescription* kind = fixture.registry.FindGraphKind(pk::AnimationGraphKind);
    REQUIRE(kind != nullptr);
    CHECK(kind->IsInputTypeAllowed("Float"));
    CHECK(kind->IsInputTypeAllowed("Bool"));
+   CHECK(kind->IsInputTypeAllowed("Vector3"));
+   CHECK(kind->IsInputTypeAllowed("Quaternion"));
    CHECK_FALSE(kind->IsInputTypeAllowed("Float3"));
-   CHECK_FALSE(kind->IsInputTypeAllowed("Vector3"));
+   CHECK_FALSE(kind->IsInputTypeAllowed("String"));
 
    // A graph input of another type, as a hand-edited file might have, is an error.
-   fixture.graph.AddInput(pk::CreateGraphInput(fixture.registry, "target", "Vector3"));
+   fixture.graph.AddInput(pk::CreateGraphInput(fixture.registry, "colour", "Float3"));
    std::vector<pk::Diagnostic> diagnostics;
    CHECK_FALSE(fixture.Compile(diagnostics));
    CHECK(pk::HasErrors(diagnostics));
@@ -1564,4 +1567,47 @@ TEST_CASE("Compiled animation graphs check their blend spaces", "[animation][gra
    CHECK_THROWS_AS(make({{.inputs = {0, 1}, .points = {{0.0f, 0.0f}, {0.0f, 0.0f}}}}), std::invalid_argument);
    CHECK_THROWS_AS(make({{.inputs = {0, 1}, .points = {{0.0f, 0.0f}, {1.0f, 0.0f}}, .y = 5}}), std::invalid_argument);
    CHECK_THROWS_AS(make({{.inputs = {0}, .positions = {0.0f}}, {.inputs = {1}, .positions = {0.0f}}}, {leaf, leaf, blendSpace, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::BlendSpace, .value = 0, .sync = 0, .blendSpace = 0}}), std::invalid_argument);
+}
+
+
+TEST_CASE("An animation graph saves the skeleton it is authored against", "[animation][graph]") {
+   AnimationGraphFixture fixture;
+   const pk::GraphKindDescription* kind = fixture.registry.FindGraphKind(pk::AnimationGraphKind);
+   REQUIRE(kind != nullptr);
+   REQUIRE(kind->FindGraphField("skeleton") != nullptr);
+
+   // A graph that has never had its properties set saves none, and loads with none.
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::string plain = pk::SerializeGraph(fixture.graph, fixture.registry);
+   CHECK(plain.find("\"properties\": {\n    \"skeleton\"") == std::string::npos);
+   CHECK_FALSE(pk::DeserializeGraph(plain, fixture.registry, diagnostics).GetProperties().has_value());
+   CHECK(diagnostics.empty());
+
+   const pk::AssetId skeleton{.High = 7, .Low = 8};
+   fixture.graph.GetProperties() = pk::AnimationGraphProperties{.Skeleton = skeleton};
+   const std::string text = pk::SerializeGraph(fixture.graph, fixture.registry);
+   const pk::Graph loaded = pk::DeserializeGraph(text, fixture.registry, diagnostics);
+   CHECK(diagnostics.empty());
+   const auto* properties = std::any_cast<pk::AnimationGraphProperties>(&loaded.GetProperties());
+   REQUIRE(properties != nullptr);
+   CHECK(properties->Skeleton == skeleton);
+   CHECK(pk::SerializeGraph(loaded, fixture.registry) == text);
+
+   // The compiled graph does not need it.
+   CHECK(pk::CompileAnimationGraph(loaded, fixture.registry, diagnostics).has_value() == pk::CompileAnimationGraph(fixture.graph, fixture.registry, diagnostics).has_value());
+}
+
+
+TEST_CASE("IK nodes' joint fields are hinted as naming joints", "[animation][graph][ik]") {
+   pk::NodeRegistry registry;
+   pk::RegisterAnimationNodes(registry);
+   for (const auto& [type, fields] : {std::pair{pk::TwoBoneIKNodeType, std::array<std::string_view, 2>{"endJoint", "middleJoint"}}, std::pair{pk::AimIKNodeType, std::array<std::string_view, 2>{"firstJoint", "lastJoint"}}, std::pair{pk::FabrikNodeType, std::array<std::string_view, 2>{"firstJoint", "lastJoint"}}}) {
+      const pk::NodeDescription* description = registry.FindNode(type);
+      REQUIRE(description != nullptr);
+      for (const std::string_view name : fields) {
+         const auto field = std::ranges::find(description->fields, name, &pk::FieldDescription::name);
+         REQUIRE(field != description->fields.end());
+         CHECK(field->settings.hint == pk::FieldHint::Joint);
+      }
+   }
 }

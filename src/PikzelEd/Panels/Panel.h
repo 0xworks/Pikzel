@@ -36,6 +36,11 @@ struct EditorContext {
    bool isPlaying = false;
 };
 
+// The type of the drag and drop payload for an entity dragged from the hierarchy, which other
+// panels may accept. The payload is the entity's Id, which, unlike its handle, cannot come to
+// mean another entity while the drag is in progress.
+inline constexpr const char* EntityPayloadType = "PKZL_ENTITY";
+
 // What the panels show in place of the name of an entity with no name.
 inline constexpr const char* UnnamedEntityLabel = "<unnamed entity>";
 

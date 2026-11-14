@@ -37,6 +37,8 @@ std::string MakeFloatFormat(std::string_view unit);
 class RotationEditor {
 public:
    EditResult Edit(const char* label, rtm::quatf& rotation);
+   // The angles alone, for a row the caller started (see Widgets::Row).
+   EditResult EditValue(rtm::quatf& rotation);
 
 private:
    // Which quaternion the angles were last shown for (by address), its value (x, y, z, w) then,

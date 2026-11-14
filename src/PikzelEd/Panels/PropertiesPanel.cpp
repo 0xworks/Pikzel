@@ -15,6 +15,7 @@
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
@@ -25,6 +26,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -39,6 +42,20 @@ std::array<float, 3> ToArray(const rtm::vector4f& vector) {
 
 rtm::vector4f ToVector(const std::array<float, 3>& value) {
    return rtm::vector_load3(value.data());
+}
+
+
+// A Vector3 or Quaternion graph input's value as four floats (see AnimationVectorInput). Two
+// names, as rtm::vector4f and rtm::quatf can be the same type.
+std::array<float, 4> Vector3ToArray(const rtm::vector4f& vector) {
+   return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector), 0.0f};
+}
+
+
+std::array<float, 4> QuaternionToArray(const rtm::quatf& rotation) {
+   std::array<float, 4> result = {};
+   rtm::quat_store(rotation, result.data());
+   return result;
 }
 
 
@@ -99,6 +116,43 @@ bool ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, cons
    if (ImGui::BeginDragDropTarget()) {
       if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Clip)) {
          clip = *dropped;
+         isChanged = true;
+      }
+      ImGui::EndDragDropTarget();
+   }
+   return isChanged;
+}
+
+
+// A combo choosing an entity of the scene, by Id, or none; an entity dragged from the hierarchy
+// can be dropped on it too. Entities are listed by name, in the order of their names. An Id that
+// names no entity (deleted since) is shown as missing, until another is chosen.
+bool ChooseEntity(Id& id, const Scene& scene) {
+   const Entity chosen = id.Value == 0 ? Entity{} : scene.FindEntity(id);
+   const std::string preview = id.Value == 0 ? std::string("None") : (chosen.IsNull() ? std::string("<missing entity>") : GetEntityLabel(scene, chosen));
+   bool isChanged = false;
+   if (ImGui::BeginCombo("##Value", preview.c_str())) {
+      if (ImGui::Selectable("None", id.Value == 0)) {
+         id = {};
+         isChanged = true;
+      }
+      std::vector<std::pair<std::string, Id>> entities;
+      scene.Each<const Id>([&](const Entity entity, const Id& entityId) {
+         entities.emplace_back(GetEntityLabel(scene, entity), entityId);
+      });
+      std::ranges::sort(entities, {}, &std::pair<std::string, Id>::first);
+      for (const auto& [label, entityId] : entities) {
+         const ScopedId selectableId(static_cast<int>(entityId.Value ^ (entityId.Value >> 32)));
+         if (ImGui::Selectable(label.c_str(), entityId == id)) {
+            id = entityId;
+            isChanged = true;
+         }
+      }
+      ImGui::EndCombo();
+   }
+   if (ImGui::BeginDragDropTarget()) {
+      if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EntityPayloadType); payload != nullptr && payload->DataSize == sizeof(Id)) {
+         id = *static_cast<const Id*>(payload->Data);
          isChanged = true;
       }
       ImGui::EndDragDropTarget();
@@ -469,7 +523,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    const CompiledAnimationGraph* graph = instance != nullptr ? &instance->GetGraph() : nullptr;
    const std::span<const AnimationGraphInput> inputs = graph != nullptr ? graph->GetInputs() : std::span<const AnimationGraphInput>();
    const std::span<const std::string> clipInputs = graph != nullptr ? graph->GetClipInputs() : std::span<const std::string>();
-   if (inputs.empty() && clipInputs.empty() && animator.Inputs.empty() && animator.ClipInputs.empty()) {
+   const std::span<const std::string> targetInputs = graph != nullptr ? graph->GetTargetInputs() : std::span<const std::string>();
+   const std::span<const AnimationVectorInput> vectorInputs = graph != nullptr ? graph->GetVectorInputs() : std::span<const AnimationVectorInput>();
+   const bool hasValues = !animator.Inputs.empty() || !animator.Vector3Inputs.empty() || !animator.QuaternionInputs.empty() || !animator.ClipInputs.empty() || !animator.Targets.empty();
+   if (inputs.empty() && vectorInputs.empty() && clipInputs.empty() && targetInputs.empty() && !hasValues) {
       return result;
    }
    // A heading of their own, as the graph names its inputs, and one called "Speed" must not be
@@ -532,6 +589,35 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       return drawButton(buttonX, buttonLabel, isButtonEnabled);
    };
 
+   // Draws one Vector3 or Quaternion, held as four floats (see AnimationVectorInput), and reports
+   // the edit. A Quaternion is shown as angles in degrees, as a Transform's rotation is.
+   const auto drawVectorRow = [&](const std::string& name, std::array<float, 4>& value, const AnimationVectorType type, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+      const ScopedId id(name.c_str());
+      const float buttonX = beginRow(name);
+      {
+         std::optional<ScopedColor> muted;
+         if (isMuted) {
+            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         }
+         if (type == AnimationVectorType::Vector3) {
+            std::array<float, 3> xyz = {value[0], value[1], value[2]};
+            const EditResult edit = Widgets::Vec3Value(xyz, 0.0f, {.speed = 0.01f});
+            if (edit) {
+               value = {xyz[0], xyz[1], xyz[2], 0.0f};
+            }
+            result |= edit;
+         } else {
+            rtm::quatf rotation = rtm::quat_load(value.data());
+            const EditResult edit = m_RotationEditor.EditValue(rotation);
+            if (edit) {
+               rtm::quat_store(rotation, value.data());
+            }
+            result |= edit;
+         }
+      }
+      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+   };
+
    // Draws one clip, chosen from those made for the skeleton the Animator plays, and reports the
    // edit.
    const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection);
@@ -544,6 +630,21 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
             muted.emplace(ImGuiCol_Text, Theme::TextMuted);
          }
          const bool isChanged = ChooseClip(clip, "None (rest pose)", skeleton, context.assetDatabase);
+         result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+      }
+      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+   };
+
+   // Draws one IK target, the entity it follows, and reports the edit.
+   const auto drawTargetRow = [&](const std::string& name, Id& target, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+      const ScopedId id(name.c_str());
+      const float buttonX = beginRow(name);
+      {
+         std::optional<ScopedColor> muted;
+         if (isMuted) {
+            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         }
+         const bool isChanged = ChooseEntity(target, context.scene);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
       return drawButton(buttonX, buttonLabel, isButtonEnabled);
@@ -578,6 +679,28 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       }
    }
 
+   for (const AnimationVectorInput& input : vectorInputs) {
+      const bool isVector3 = input.type == AnimationVectorType::Vector3;
+      const auto savedVector = animator.Vector3Inputs.find(input.name);
+      const auto savedRotation = animator.QuaternionInputs.find(input.name);
+      const bool isSet = isVector3 ? savedVector != animator.Vector3Inputs.end() : savedRotation != animator.QuaternionInputs.end();
+      std::array<float, 4> value = input.defaultValue;
+      if (isSet) {
+         value = isVector3 ? Vector3ToArray(savedVector->second) : QuaternionToArray(savedRotation->second);
+      }
+      const std::array<float, 4> before = value;
+      const bool isReset = drawVectorRow(input.name, value, input.type, !isSet, "Reset", isSet);
+      ImGui::SetItemTooltip("Use the graph's default again.");
+      if (isReset) {
+         animator.Vector3Inputs.erase(input.name);
+         animator.QuaternionInputs.erase(input.name);
+      } else if (value != before && isVector3) {
+         animator.Vector3Inputs[input.name] = rtm::vector_load3(value.data());
+      } else if (value != before) {
+         animator.QuaternionInputs[input.name] = rtm::quat_load(value.data());
+      }
+   }
+
    for (std::size_t i = 0; i < clipInputs.size(); ++i) {
       const std::string& name = clipInputs[i];
       const AssetId defaultClip = graph->GetClips()[i];
@@ -591,6 +714,22 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
          animator.ClipInputs.erase(name);
       } else if (clip != before) {
          animator.ClipInputs[name] = clip;
+      }
+   }
+
+   // A target has no default in the graph: until the Animator names an entity, the IK nodes
+   // reaching for it do nothing.
+   for (const std::string& name : targetInputs) {
+      const auto saved = animator.Targets.find(name);
+      const bool isSet = saved != animator.Targets.end();
+      Id target = isSet ? saved->second : Id{};
+      const Id before = target;
+      const bool isReset = drawTargetRow(name, target, !isSet, "Reset", isSet);
+      ImGui::SetItemTooltip("No target: the IK nodes reaching for it do nothing.");
+      if (isReset) {
+         animator.Targets.erase(name);
+      } else if (target != before) {
+         animator.Targets[name] = target;
       }
    }
 
@@ -609,6 +748,43 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       animator.Inputs.erase(*removed);
    }
 
+   // A Vector3 or Quaternion value is used only by an input of its own type.
+   const auto isVectorInput = [&](const std::string& name, const AnimationVectorType type) {
+      return std::ranges::any_of(vectorInputs, [&](const AnimationVectorInput& input) {
+         return input.name == name && input.type == type;
+      });
+   };
+   std::optional<std::string> removedVector;
+   for (auto& [name, vector] : animator.Vector3Inputs) {
+      if (isVectorInput(name, AnimationVectorType::Vector3)) {
+         continue;
+      }
+      std::array<float, 4> value = Vector3ToArray(vector);
+      if (drawVectorRow(name, value, AnimationVectorType::Vector3, true, "Remove", true)) {
+         removedVector = name;
+      }
+      vector = rtm::vector_load3(value.data());
+      ImGui::SetItemTooltip("%s", unusedTooltip);
+   }
+   if (removedVector) {
+      animator.Vector3Inputs.erase(*removedVector);
+   }
+   std::optional<std::string> removedRotation;
+   for (auto& [name, rotation] : animator.QuaternionInputs) {
+      if (isVectorInput(name, AnimationVectorType::Quaternion)) {
+         continue;
+      }
+      std::array<float, 4> value = QuaternionToArray(rotation);
+      if (drawVectorRow(name, value, AnimationVectorType::Quaternion, true, "Remove", true)) {
+         removedRotation = name;
+      }
+      rotation = rtm::quat_load(value.data());
+      ImGui::SetItemTooltip("%s", unusedTooltip);
+   }
+   if (removedRotation) {
+      animator.QuaternionInputs.erase(*removedRotation);
+   }
+
    std::optional<std::string> removedClip;
    for (auto& [name, clip] : animator.ClipInputs) {
       if (std::ranges::contains(clipInputs, name)) {
@@ -621,6 +797,20 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    }
    if (removedClip) {
       animator.ClipInputs.erase(*removedClip);
+   }
+
+   std::optional<std::string> removedTarget;
+   for (auto& [name, target] : animator.Targets) {
+      if (std::ranges::contains(targetInputs, name)) {
+         continue;
+      }
+      if (drawTargetRow(name, target, true, "Remove", true)) {
+         removedTarget = name;
+      }
+      ImGui::SetItemTooltip("%s", unusedTooltip);
+   }
+   if (removedTarget) {
+      animator.Targets.erase(*removedTarget);
    }
    return result;
 }

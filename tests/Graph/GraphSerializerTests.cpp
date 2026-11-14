@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <format>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -351,4 +352,20 @@ TEST_CASE("Graphs save to and load from files", "[Graph]") {
    CHECK(pk::SerializeGraph(loaded, fixture.registry) == pk::SerializeGraph(fixture.graph, fixture.registry));
 
    CHECK_THROWS_WITH(pk::LoadGraph(directory.GetPath() / "Missing.pkgraph", fixture.registry, diagnostics), ContainsSubstring("Missing.pkgraph"));
+}
+
+
+TEST_CASE("Graph properties are skipped with a warning for kinds that have none", "[Graph]") {
+   const pk::NodeRegistry registry = CreateRegistry();
+   const pk::Graph graph{std::string(MathGraph::Kind)};
+   std::string text = pk::SerializeGraph(graph, registry);
+   const std::string kind = std::format("\"kind\": \"{}\"", MathGraph::Kind);
+   const std::size_t at = text.find(kind);
+   REQUIRE(at != std::string::npos);
+   text.insert(at + kind.size(), ", \"properties\": {\"skeleton\": 1}");
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const pk::Graph loaded = pk::DeserializeGraph(text, registry, diagnostics);
+   CHECK(HasDiagnostic(diagnostics, "graphs have none"));
+   CHECK_FALSE(loaded.GetProperties().has_value());
 }

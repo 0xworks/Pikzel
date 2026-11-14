@@ -96,6 +96,18 @@ public:
       return Add(MakeQuaternionField<Members...>(name, settings));
    }
 
+   template<auto... Members>
+   ComponentBuilder& Vector3MapField(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeVector3MapField<Members...>(name, settings));
+   }
+
+   template<auto... Members>
+   ComponentBuilder& QuaternionMapField(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeQuaternionMapField<Members...>(name, settings));
+   }
+
 private:
    template<auto... Members>
    static constexpr void CheckOwner() {

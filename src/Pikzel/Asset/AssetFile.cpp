@@ -36,7 +36,10 @@ namespace {
 // 13: additive clips; bone masks; animation graph Layered Blend and Additive nodes.
 // 14: animation graph Blend Space nodes, which replace Blend nodes.
 // 15: animation graph State Machine nodes and trigger inputs; nodes' sources as paths.
-constexpr uint32_t s_AssetFileVersion = 15;
+// 16: animation graph IK nodes and target inputs.
+// 17: animation graph Vector3 and Quaternion inputs and Target Transform nodes; IK nodes read
+//     their targets from value slots.
+constexpr uint32_t s_AssetFileVersion = 18;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -627,11 +630,14 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
 // state index, whether it loops, its two input nodes, its mask slot, its blend space, its state
-// machine, whether its pose is additive, and the path of the authored node it came from), then
+// machine, its IK, whether its pose is additive, and the path of the authored node it came from), then
 // its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit),
 // its constants, its clip inputs' names, its mask slots' ids, its blend spaces (input nodes,
 // positions, points, Y slot and unsynchronised samples) and its state machines (states, each its
-// pose node, transition range, name and source path; transitions; conditions; entry). A blend
+// pose node, transition range, name and source path; transitions; conditions; entry), its IKs
+// (solver, joint names, position, rotation and pole values, axes, offset and settings), its target
+// inputs' names, its Vector3 and Quaternion inputs (name, type, default value and slot) and its
+// Target Transforms (target and slots). A blend
 // space's triangulation is not written: the graph works it out again from the points when it is
 // read. The graph checks its own indices when it is read.
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
@@ -649,6 +655,7 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.mask);
       writer.Write(node.blendSpace);
       writer.Write(node.stateMachine);
+      writer.Write(node.ik);
       writer.Write(static_cast<uint8_t>(node.isAdditive));
       writer.WriteVector(node.source);
    }
@@ -710,15 +717,51 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       }
       writer.Write(machine.entry);
    }
+   writer.WriteCount(graph.GetIKs().size());
+   for (const AnimationIK& ik : graph.GetIKs()) {
+      writer.Write(ik.solver);
+      writer.WriteCount(ik.joints.size());
+      for (const std::string& joint : ik.joints) {
+         writer.WriteString(joint);
+      }
+      for (const AnimationIKValue& value : {ik.position, ik.rotation, ik.pole}) {
+         writer.Write(value.slot);
+         writer.Write(value.target);
+      }
+      writer.Write(ik.aimAxis);
+      writer.Write(ik.upAxis);
+      writer.Write(ik.offset);
+      writer.Write(ik.maxAngle);
+      writer.Write(ik.chainWeight);
+      writer.Write(ik.iterations);
+      writer.Write(ik.tolerance);
+   }
+   writer.WriteCount(graph.GetTargetInputs().size());
+   for (const std::string& name : graph.GetTargetInputs()) {
+      writer.WriteString(name);
+   }
+   writer.WriteCount(graph.GetVectorInputs().size());
+   for (const AnimationVectorInput& input : graph.GetVectorInputs()) {
+      writer.WriteString(input.name);
+      writer.Write(input.type);
+      writer.Write(input.defaultValue);
+      writer.Write(input.slot);
+   }
+   writer.WriteCount(graph.GetTargetTransforms().size());
+   for (const AnimationTargetTransform& transform : graph.GetTargetTransforms()) {
+      writer.Write(transform.target);
+      writer.Write(transform.position);
+      writer.Write(transform.rotation);
+   }
 }
 
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
-   // A node is a byte of kind, ten uint32s, two flags and its source path's count.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 10 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
+   // A node is a byte of kind, eleven uint32s, two flags and its source path's count.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 11 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
    for (AnimationGraphNode& node : nodes) {
-      node.kind = ReadEnum(reader, AnimationNodeKind::StateMachine, "An animation graph node's kind");
+      node.kind = ReadEnum(reader, AnimationNodeKind::IK, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.sync = reader.Read<uint32_t>();
@@ -728,6 +771,7 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       node.mask = reader.Read<uint32_t>();
       node.blendSpace = reader.Read<uint32_t>();
       node.stateMachine = reader.Read<uint32_t>();
+      node.ik = reader.Read<uint32_t>();
       node.isAdditive = ReadFlag(reader);
       node.source = reader.ReadVector<NodeId>();
    }
@@ -797,9 +841,50 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       }
       machine.entry = reader.Read<uint32_t>();
    }
+   // An IK is at least a byte of solver, its joints' count, six uint32s of values, nine floats of
+   // axes and offset, two floats, a uint32 and a float.
+   std::vector<AnimationIK> iks(reader.ReadCount(1 + 8 * sizeof(uint32_t) + 12 * sizeof(float)));
+   for (AnimationIK& ik : iks) {
+      ik.solver = ReadEnum(reader, IKSolverKind::Fabrik, "An IK node's solver");
+      // A joint is at least its name's length.
+      ik.joints.resize(reader.ReadCount(sizeof(uint32_t)));
+      for (std::string& joint : ik.joints) {
+         joint = reader.ReadString();
+      }
+      for (AnimationIKValue* value : {&ik.position, &ik.rotation, &ik.pole}) {
+         value->slot = reader.Read<uint32_t>();
+         value->target = reader.Read<uint32_t>();
+      }
+      ik.aimAxis = reader.Read<std::array<float, 3>>();
+      ik.upAxis = reader.Read<std::array<float, 3>>();
+      ik.offset = reader.Read<std::array<float, 3>>();
+      ik.maxAngle = reader.Read<float>();
+      ik.chainWeight = reader.Read<float>();
+      ik.iterations = reader.Read<uint32_t>();
+      ik.tolerance = reader.Read<float>();
+   }
+   std::vector<std::string> targetInputs(reader.ReadCount(sizeof(uint32_t)));
+   for (std::string& name : targetInputs) {
+      name = reader.ReadString();
+   }
+   // A Vector3 or Quaternion input is at least its name's length, its type, four floats and its
+   // slot.
+   std::vector<AnimationVectorInput> vectorInputs(reader.ReadCount(2 * sizeof(uint32_t) + 1 + 4 * sizeof(float)));
+   for (AnimationVectorInput& input : vectorInputs) {
+      input.name = reader.ReadString();
+      input.type = ReadEnum(reader, AnimationVectorType::Quaternion, "An animation graph Vector3 or Quaternion input's type");
+      input.defaultValue = reader.Read<std::array<float, 4>>();
+      input.slot = reader.Read<uint32_t>();
+   }
+   std::vector<AnimationTargetTransform> targetTransforms(reader.ReadCount(3 * sizeof(uint32_t)));
+   for (AnimationTargetTransform& transform : targetTransforms) {
+      transform.target = reader.Read<uint32_t>();
+      transform.position = reader.Read<uint32_t>();
+      transform.rotation = reader.Read<uint32_t>();
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines), std::move(iks), std::move(targetInputs), std::move(vectorInputs), std::move(targetTransforms));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

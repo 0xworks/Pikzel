@@ -4,11 +4,16 @@
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
 #include <algorithm>
 #include <any>
 #include <cassert>
 #include <cmath>
 #include <format>
+#include <initializer_list>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <unordered_set>
@@ -129,6 +134,31 @@ void CheckStateMachine(const uint32_t index, const AnimationStateMachine& machin
    }
 }
 
+
+// Checks an IK's joints (see the constructor). Its values are checked by the constructor, which
+// knows the slots, and its input pose by the caller, as any node's inputs are.
+void CheckIKJoints(const uint32_t index, const AnimationIK& ik) {
+   const auto fail = [&](const std::string_view problem) {
+      throw std::invalid_argument(std::format("IK {} of an animation graph {}", index, problem));
+   };
+   const std::size_t jointCount = ik.joints.size();
+   switch (ik.solver) {
+      case IKSolverKind::TwoBone:
+         if (jointCount != 1 && jointCount != 2) {
+            fail("is two-bone IK, which names an end joint and perhaps a middle one");
+         }
+         break;
+      case IKSolverKind::Aim:
+      case IKSolverKind::Fabrik:
+         if (jointCount != 2) {
+            fail("names a chain, by its first and last joints");
+         }
+         break;
+      default:
+         fail("is of no known kind");
+   }
+}
+
 }
 
 
@@ -142,7 +172,12 @@ bool AnimationBlendSpace::IsSynchronised(const uint32_t sample) const {
 }
 
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines)
+uint32_t AnimationVectorInput::GetSlotCount() const {
+   return type == AnimationVectorType::Vector3 ? 3 : 4;
+}
+
+
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines, std::vector<AnimationIK> iks, std::vector<std::string> targetInputs, std::vector<AnimationVectorInput> vectorInputs, std::vector<AnimationTargetTransform> targetTransforms)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
@@ -151,12 +186,24 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
 , m_ClipInputs(std::move(clipInputs))
 , m_Masks(std::move(masks))
 , m_BlendSpaces(std::move(blendSpaces))
-, m_StateMachines(std::move(stateMachines)) {
+, m_StateMachines(std::move(stateMachines))
+, m_IKs(std::move(iks))
+, m_TargetInputs(std::move(targetInputs))
+, m_VectorInputs(std::move(vectorInputs))
+, m_TargetTransforms(std::move(targetTransforms)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
    if (m_ClipInputs.size() > m_Clips.size()) {
       throw std::invalid_argument(std::format("An animation graph of {} clips cannot have {} clip inputs", m_Clips.size(), m_ClipInputs.size()));
+   }
+   // The Vector3 and Quaternion inputs' slots follow the other graph inputs', one after another.
+   uint32_t firstConstant = static_cast<uint32_t>(m_Inputs.size());
+   for (const AnimationVectorInput& input : m_VectorInputs) {
+      if (input.slot != firstConstant) {
+         throw std::invalid_argument(std::format("Graph input '{}' of an animation graph is at value {}, rather than {}, after the graph inputs before it", input.name, input.slot, firstConstant));
+      }
+      firstConstant += input.GetSlotCount();
    }
    const uint32_t valueCount = GetValueCount();
    // A node reads a value from a slot that must exist and, if it is a graph input's, be of the
@@ -168,7 +215,45 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
       if (slot < m_Inputs.size() && m_Inputs[slot].type != type) {
          throw std::invalid_argument(std::format("Node {} of an animation graph reads graph input '{}', which is of the wrong type", node, m_Inputs[slot].name));
       }
+      if (slot >= m_Inputs.size() && slot < firstConstant) {
+         throw std::invalid_argument(std::format("Node {} of an animation graph reads value {}, part of a Vector3 or Quaternion graph input, as a number", node, slot));
+      }
    };
+   // Likewise a Vector3 or Quaternion, from its first slot: a constant's, that of a graph input of
+   // its type, or a Target Transform's output.
+   const auto checkVector = [&](const uint32_t ik, const AnimationIKValue& value, const AnimationVectorType type) {
+      const auto fail = [&](const std::string_view problem) {
+         throw std::invalid_argument(std::format("IK {} of an animation graph {}", ik, problem));
+      };
+      if (value.slot == NoValueSlot) {
+         return;
+      }
+      const uint32_t count = type == AnimationVectorType::Vector3 ? 3 : 4;
+      if (value.slot >= valueCount || valueCount - value.slot < count) {
+         fail(std::format("reads values from {}, but there are only {}", value.slot, valueCount));
+      }
+      if (value.slot < firstConstant) {
+         const auto input = std::ranges::find(m_VectorInputs, value.slot, &AnimationVectorInput::slot);
+         if (input == m_VectorInputs.end() || input->type != type) {
+            fail(std::format("reads value {}, which is not the start of a graph input of its type", value.slot));
+         }
+      }
+      if (value.target != NoTarget && value.target >= m_TargetTransforms.size()) {
+         fail(std::format("reads Target Transform {}, but there are only {}", value.target, m_TargetTransforms.size()));
+      }
+   };
+   for (std::size_t i = 0; i < m_TargetTransforms.size(); ++i) {
+      const AnimationTargetTransform& transform = m_TargetTransforms[i];
+      if (transform.target >= m_TargetInputs.size()) {
+         throw std::invalid_argument(std::format("Target Transform {} of an animation graph reads target {}, but there are only {}", i, transform.target, m_TargetInputs.size()));
+      }
+      const auto isConstant = [&](const uint32_t slot, const uint32_t count) {
+         return slot >= firstConstant && slot < valueCount && valueCount - slot >= count;
+      };
+      if (!isConstant(transform.position, 3) || !isConstant(transform.rotation, 4)) {
+         throw std::invalid_argument(std::format("Target Transform {} of an animation graph writes values that are not constants", i));
+      }
+   }
    for (uint32_t i = 0; i < m_BlendSpaces.size(); ++i) {
       PrepareBlendSpace(i, m_BlendSpaces[i]);
       CheckUnsynchronisedSamples(i, m_BlendSpaces[i]);
@@ -188,6 +273,7 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
    };
    std::vector<bool> isBlendSpaceUsed(m_BlendSpaces.size(), false);
    std::vector<bool> isStateMachineUsed(m_StateMachines.size(), false);
+   std::vector<bool> isIKUsed(m_IKs.size(), false);
    for (uint32_t i = 0; i < m_Nodes.size(); ++i) {
       const AnimationGraphNode& node = m_Nodes[i];
       // A State Machine reads no value of its own: its transitions test graph inputs.
@@ -258,6 +344,26 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             }
             break;
          }
+         case AnimationNodeKind::IK:
+            if (node.ik >= m_IKs.size()) {
+               throw std::invalid_argument(std::format("Node {} of an animation graph uses IK {}, but there are only {}", i, node.ik, m_IKs.size()));
+            }
+            if (isIKUsed[node.ik]) {
+               throw std::invalid_argument(std::format("IK {} of an animation graph is used by more than one node", node.ik));
+            }
+            isIKUsed[node.ik] = true;
+            CheckIKJoints(node.ik, m_IKs[node.ik]);
+            if (m_IKs[node.ik].position.slot == NoValueSlot) {
+               throw std::invalid_argument(std::format("IK {} of an animation graph has no target position", node.ik));
+            }
+            checkVector(node.ik, m_IKs[node.ik].position, AnimationVectorType::Vector3);
+            checkVector(node.ik, m_IKs[node.ik].rotation, AnimationVectorType::Quaternion);
+            checkVector(node.ik, m_IKs[node.ik].pole, AnimationVectorType::Vector3);
+            // The input is evaluated into the node's own pose and corrected there, so the node
+            // needs no buffer of its own.
+            useInput(i, node.inputs[0]);
+            poseBuffers[i] = poseBuffers[node.inputs[0]];
+            break;
          default:
             throw std::invalid_argument(std::format("Node {} of an animation graph is of no known kind", i));
       }
@@ -316,6 +422,26 @@ std::span<const AnimationStateMachine> CompiledAnimationGraph::GetStateMachines(
 }
 
 
+std::span<const AnimationIK> CompiledAnimationGraph::GetIKs() const {
+   return m_IKs;
+}
+
+
+std::span<const std::string> CompiledAnimationGraph::GetTargetInputs() const {
+   return m_TargetInputs;
+}
+
+
+std::span<const AnimationVectorInput> CompiledAnimationGraph::GetVectorInputs() const {
+   return m_VectorInputs;
+}
+
+
+std::span<const AnimationTargetTransform> CompiledAnimationGraph::GetTargetTransforms() const {
+   return m_TargetTransforms;
+}
+
+
 std::optional<uint32_t> CompiledAnimationGraph::FindInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_Inputs, name, &AnimationGraphInput::name);
    if (input == m_Inputs.end()) {
@@ -334,8 +460,30 @@ std::optional<uint32_t> CompiledAnimationGraph::FindClipInput(const std::string_
 }
 
 
+std::optional<uint32_t> CompiledAnimationGraph::FindTargetInput(const std::string_view name) const {
+   const auto input = std::ranges::find(m_TargetInputs, name);
+   if (input == m_TargetInputs.end()) {
+      return std::nullopt;
+   }
+   return static_cast<uint32_t>(input - m_TargetInputs.begin());
+}
+
+
+std::optional<uint32_t> CompiledAnimationGraph::FindVectorInput(const std::string_view name) const {
+   const auto input = std::ranges::find(m_VectorInputs, name, &AnimationVectorInput::name);
+   if (input == m_VectorInputs.end()) {
+      return std::nullopt;
+   }
+   return static_cast<uint32_t>(input - m_VectorInputs.begin());
+}
+
+
 uint32_t CompiledAnimationGraph::GetValueCount() const {
-   return static_cast<uint32_t>(m_Inputs.size() + m_Constants.size());
+   uint32_t count = static_cast<uint32_t>(m_Inputs.size() + m_Constants.size());
+   for (const AnimationVectorInput& input : m_VectorInputs) {
+      count += input.GetSlotCount();
+   }
+   return count;
 }
 
 
@@ -357,7 +505,8 @@ namespace {
 // The constants' slots come after the graph inputs', and the number of graph inputs is known before
 // any node is compiled, so a constant's slot is final as soon as it is made: there is no second
 // pass to renumber slots, as the math compiler needs. Clip slots work the same way: the clip
-// inputs' first, then the clips chosen on nodes.
+// inputs' first, then the clips chosen on nodes. A Target Transform node's outputs take slots
+// among the constants for the same reason.
 //
 // A state machine's states, and each State's graph, are graphs nested in the one being compiled,
 // but they compile into the same flat arrays: a state's pose is a node like any other, the input
@@ -372,9 +521,9 @@ public:
    , m_Diagnostics(diagnostics) {}
 
    std::optional<CompiledAnimationGraph> Compile() {
-      // Every graph input gets a slot: a value slot for a Float, Bool or trigger, a clip slot for
-      // a clip. Animation graphs allow no other types (see RegisterAnimationNodes), and
-      // validation reports any other, so the checks are guards.
+      // Every graph input gets a slot: a value slot for a Float, Bool or trigger, three or four for
+      // a Vector3 or Quaternion, a clip slot for a clip. Animation graphs allow no other types (see
+      // RegisterAnimationNodes), and validation reports any other, so the checks are guards.
       for (const GraphInput& input : m_Graph.GetInputs()) {
          if (input.type == GetFieldTypeName(FieldType::Float)) {
             const float* defaultValue = std::any_cast<float>(&input.defaultValue);
@@ -391,7 +540,26 @@ public:
             const AssetId* defaultClip = std::any_cast<AssetId>(&input.defaultValue);
             m_ClipInputs.push_back(input.name);
             m_Clips.push_back(defaultClip != nullptr ? *defaultClip : AssetId{});
+         } else if (input.type == GetFieldTypeName(FieldType::Vector3)) {
+            const rtm::vector4f* defaultValue = std::any_cast<rtm::vector4f>(&input.defaultValue);
+            AnimationVectorInput& vector = m_VectorInputs.emplace_back(AnimationVectorInput{.name = input.name});
+            if (defaultValue != nullptr) {
+               vector.defaultValue = {rtm::vector_get_x(*defaultValue), rtm::vector_get_y(*defaultValue), rtm::vector_get_z(*defaultValue), 0.0f};
+            }
+         } else if (input.type == GetFieldTypeName(FieldType::Quaternion)) {
+            const rtm::quatf* defaultValue = std::any_cast<rtm::quatf>(&input.defaultValue);
+            const rtm::quatf rotation = defaultValue != nullptr ? rtm::quat_normalize(*defaultValue) : rtm::quat_identity();
+            m_VectorInputs.push_back({.name = input.name, .type = AnimationVectorType::Quaternion, .defaultValue = {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)}});
+         } else if (input.type == TargetPinType) {
+            // A target has no default: it has a value only once whoever plays the graph gives it one.
+            m_TargetInputs.push_back(input.name);
          }
+      }
+      // The Vector3 and Quaternion inputs' slots follow the others', and the constants follow them.
+      m_FirstConstant = static_cast<uint32_t>(m_Inputs.size());
+      for (AnimationVectorInput& input : m_VectorInputs) {
+         input.slot = m_FirstConstant;
+         m_FirstConstant += input.GetSlotCount();
       }
 
       Scope root{.graph = m_Graph};
@@ -419,7 +587,7 @@ public:
          return std::nullopt;
       }
       WarnAboutUnusedNodes(root, "Not connected to the output pose, so it does nothing");
-      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines));
+      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines), std::move(m_IKs), std::move(m_TargetInputs), std::move(m_VectorInputs), std::move(m_TargetTransforms));
    }
 
 private:
@@ -493,6 +661,9 @@ private:
       if (node.type == StateMachineNodeType) {
          return CompileStateMachine(scope, node, std::move(compiled));
       }
+      if (node.type == TwoBoneIKNodeType || node.type == AimIKNodeType || node.type == FabrikNodeType) {
+         return CompileIK(scope, node, description, std::move(compiled));
+      }
       if (node.type == LayeredBlendNodeType || node.type == AdditiveNodeType) {
          const bool isLayer = node.type == LayeredBlendNodeType;
          compiled.kind = isLayer ? AnimationNodeKind::LayeredBlend : AnimationNodeKind::Additive;
@@ -523,6 +694,123 @@ private:
       compiled.clip = CompileClip(scope, node, description);
       compiled.value = CompileValue(scope, node, description, valuePin);
       return AddNode(std::move(compiled));
+   }
+
+   // An IK node: its input pose compiled as any node's is, its joints and settings copied from its
+   // properties, and its target position, target rotation and pole resolved to value slots.
+   uint32_t CompileIK(Scope& scope, const Node& node, const NodeDescription& description, AnimationGraphNode compiled) {
+      if (compiled.isAdditive) {
+         Error(scope, node.id, "pose", "IK corrects full poses, not the differences an Additive node adds: move it before the Additive node, or after it");
+         return 0;
+      }
+      AnimationIK ik;
+      const auto requireJoint = [&](const std::string& joint, const std::string_view field, const std::string_view what) {
+         if (joint.empty()) {
+            Error(scope, node.id, {}, std::format("Name the {} in the node's {}", what, MakeDisplayLabel(field)));
+         }
+         return joint;
+      };
+      if (node.type == TwoBoneIKNodeType) {
+         const auto& properties = std::any_cast<const TwoBoneIKNode&>(node.properties);
+         ik.solver = IKSolverKind::TwoBone;
+         ik.joints = {requireJoint(properties.EndJoint, "endJoint", "joint to move onto the target")};
+         if (!properties.MiddleJoint.empty()) {
+            ik.joints.push_back(properties.MiddleJoint);
+         }
+      } else if (node.type == AimIKNodeType) {
+         const auto& properties = std::any_cast<const AimIKNode&>(node.properties);
+         ik.solver = IKSolverKind::Aim;
+         // No first joint: the last joint turns alone.
+         const std::string last = requireJoint(properties.LastJoint, "lastJoint", "joint carrying the ray");
+         ik.joints = {properties.FirstJoint.empty() ? last : properties.FirstJoint, last};
+         ik.aimAxis = properties.AimAxis;
+         ik.upAxis = properties.UpAxis;
+         ik.offset = properties.Offset;
+         ik.maxAngle = properties.MaxAngle;
+         ik.chainWeight = properties.ChainWeight;
+      } else {
+         const auto& properties = std::any_cast<const FabrikNode&>(node.properties);
+         ik.solver = IKSolverKind::Fabrik;
+         ik.joints = {requireJoint(properties.FirstJoint, "firstJoint", "chain's first joint"), requireJoint(properties.LastJoint, "lastJoint", "chain's last joint")};
+         ik.iterations = properties.Iterations;
+         ik.tolerance = properties.Tolerance;
+      }
+      ik.position = CompileIKValue(scope, node, description, "target");
+      ik.rotation = CompileIKValue(scope, node, description, "targetRotation");
+      ik.pole = CompileIKValue(scope, node, description, "pole");
+
+      compiled.kind = AnimationNodeKind::IK;
+      // Validation has checked that the pose is linked, since it is required.
+      compiled.inputs = {CompilePose(scope, *FindLinkedNode(scope, node.id, "input"), false), NoAnimationNode};
+      compiled.value = CompileValue(scope, node, description, "weight");
+      compiled.ik = static_cast<uint32_t>(m_IKs.size());
+      m_IKs.push_back(std::move(ik));
+      return AddNode(std::move(compiled));
+   }
+
+   // Where an IK node's Vector3 or Quaternion input gets its value: the output of a Target
+   // Transform node or a graph input linked into it, or else the value written on the node, as
+   // constants. An input the node does not have, or an unlinked one with no field (a pole, a target
+   // rotation), has none.
+   AnimationIKValue CompileIKValue(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName) {
+      const PinDescription* pin = description.FindPin(pinName);
+      if (pin == nullptr) {
+         return {};
+      }
+      const InputSource source = ResolveInput(scope.graph, node.id, description, *pin);
+      if (source.IsLinked()) {
+         const Node& from = *scope.graph.FindNode(source.link->from.node);
+         if (from.type == TargetTransformNodeType) {
+            scope.reached.insert(from.id);
+            const uint32_t index = CompileTargetTransform(scope, from);
+            const AnimationTargetTransform& transform = m_TargetTransforms[index];
+            return {.slot = source.link->from.pin == "rotation" ? transform.rotation : transform.position, .target = index};
+         }
+         const GraphInputNode* input = FindLinkedGraphInput(scope, node, source, pinName);
+         if (input == nullptr) {
+            return {};
+         }
+         const auto found = std::ranges::find(m_VectorInputs, input->Input, &AnimationVectorInput::name);
+         // Validation has checked that the graph input exists and is of the pin's type.
+         assert(found != m_VectorInputs.end());
+         return {.slot = found->slot};
+      }
+      if (!source.IsInline()) {
+         return {};
+      }
+      // The IK nodes' only inputs bound to fields of this kind are their Vector3 target positions.
+      const rtm::vector4f& value = source.field->Get<rtm::vector4f>(description.GetProperties(node.properties));
+      return {.slot = AddConstants({rtm::vector_get_x(value), rtm::vector_get_y(value), rtm::vector_get_z(value)})};
+   }
+
+   // A Target Transform node, compiled the first time an IK node takes one of its outputs: its
+   // target input, and slots for the position and rotation the instance writes there. Later
+   // links from it share them.
+   uint32_t CompileTargetTransform(Scope& scope, const Node& node) {
+      const auto [found, isNew] = m_TargetTransformIndices.try_emplace({&scope.graph, node.id}, static_cast<uint32_t>(m_TargetTransforms.size()));
+      if (!isNew) {
+         return found->second;
+      }
+      const NodeDescription& description = *m_Registry.FindNode(node.type);
+      // Validation has checked that the target is linked, since it is required, and that what is
+      // linked is of its type, which only a target graph input can be.
+      const InputSource source = ResolveInput(scope.graph, node.id, description, *description.FindPin("target"));
+      const Node& from = *scope.graph.FindNode(source.link->from.node);
+      scope.reached.insert(from.id);
+      const auto target = std::ranges::find(m_TargetInputs, std::any_cast<const GraphInputNode&>(from.properties).Input);
+      assert(target != m_TargetInputs.end());
+      AnimationTargetTransform transform{.target = static_cast<uint32_t>(target - m_TargetInputs.begin())};
+      transform.position = AddConstants({0.0f, 0.0f, 0.0f});
+      transform.rotation = AddConstants({0.0f, 0.0f, 0.0f, 1.0f});
+      m_TargetTransforms.push_back(transform);
+      return found->second;
+   }
+
+   // Adds constants in consecutive slots, and returns the first's.
+   uint32_t AddConstants(const std::initializer_list<float> values) {
+      const uint32_t slot = m_FirstConstant + static_cast<uint32_t>(m_Constants.size());
+      m_Constants.insert(m_Constants.end(), values);
+      return slot;
    }
 
    // The index among a state machine's states of the state node, if it is one.
@@ -838,6 +1126,7 @@ private:
             return AllSynchronisedPlayClipsLoop(node);
          case AnimationNodeKind::LayeredBlend:
          case AnimationNodeKind::Additive:
+         case AnimationNodeKind::IK:
             return AllPlayClipsLoop(node.inputs[0]);
          default:
             return true;
@@ -881,7 +1170,8 @@ private:
       const Node& from = *scope.graph.FindNode(source.link->from.node);
       scope.reached.insert(from.id);
       if (from.type != GraphInputNodeType) {
-         // No node computes values yet; graph inputs are the only thing that can be linked.
+         // Graph inputs are the only nodes that give Floats, Bools and clips, and IK nodes take
+         // Target Transforms' outputs before asking here.
          Error(scope, node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
          return nullptr;
       }
@@ -941,11 +1231,9 @@ private:
       assert(source.IsInline());
       const void* properties = description.GetProperties(node.properties);
       if (source.field->type == FieldType::Bool) {
-         m_Constants.push_back(source.field->Get<bool>(properties) ? 1.0f : 0.0f);
-      } else {
-         m_Constants.push_back(source.field->Get<float>(properties));
+         return AddConstants({source.field->Get<bool>(properties) ? 1.0f : 0.0f});
       }
-      return static_cast<uint32_t>(m_Inputs.size() + m_Constants.size() - 1);
+      return AddConstants({source.field->Get<float>(properties)});
    }
 
    void WarnAboutUnusedNodes(const Scope& scope, const std::string_view message) {
@@ -969,6 +1257,14 @@ private:
    std::vector<AssetId> m_Masks;
    std::vector<AnimationBlendSpace> m_BlendSpaces;
    std::vector<AnimationStateMachine> m_StateMachines;
+   std::vector<AnimationIK> m_IKs;
+   std::vector<std::string> m_TargetInputs;
+   std::vector<AnimationVectorInput> m_VectorInputs;
+   std::vector<AnimationTargetTransform> m_TargetTransforms;
+   // The Target Transform nodes compiled so far, by the graph they are in and their id there.
+   std::map<std::pair<const Graph*, NodeId>, uint32_t> m_TargetTransformIndices;
+   // The first constant's slot, after the graph inputs'.
+   uint32_t m_FirstConstant = 0;
    uint32_t m_StateCount = 0;
 };
 

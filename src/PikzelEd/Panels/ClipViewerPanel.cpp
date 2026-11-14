@@ -259,7 +259,7 @@ void ClipViewerPanel::BuildPreview() {
       m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
    }
    m_Animation.LoadAssets(m_Scene);
-   m_Animation.Update(m_Scene, 0.0f);
+   m_Animation.Update(m_Scene, 0.0f, false);
    m_Scene.UpdateWorldTransforms();
    m_Renderer->LoadAssets(m_Scene);
 }
@@ -302,7 +302,7 @@ void ClipViewerPanel::Update(const float deltaTime) {
    if (const Animator* animator = FindAnimator(); animator && hasRootMotion && animator->Time != m_LastTime) {
       MoveRoot(GetScrubMotion(clipAsset->clip, m_LastTime, animator->Time, animator->IsLooping));
    }
-   m_Animation.Update(m_Scene, deltaTime);
+   m_Animation.Update(m_Scene, deltaTime, false);
    if (const Animator* animator = FindAnimator()) {
       if (!animator->Events.empty()) {
          m_LastEvent = animator->Events.back().name;

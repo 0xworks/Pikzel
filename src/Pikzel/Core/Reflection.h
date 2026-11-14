@@ -67,6 +67,9 @@ enum class FieldType {
    Id,            // Pikzel::Id, saved as 16 hexadecimal digits; zero means none
    FloatMap,      // std::map<std::string, float>, numbers by name, such as values for a graph's inputs
    GuidMap,       // std::map<std::string, Guid>, ids by name, such as clips for a graph's clip inputs
+   IdMap,         // std::map<std::string, Id>, ids by name, such as entities for a graph's target inputs
+   Vector3Map,    // std::map<std::string, rtm::vector4f>, Vector3s by name, such as values for a graph's Vector3 inputs
+   QuaternionMap, // std::map<std::string, rtm::quatf>, rotations by name, likewise
    List,          // std::vector of a struct whose own fields are described (FieldDescription::elementFields)
 };
 
@@ -80,8 +83,9 @@ enum class FieldHint {
    Color,      // a Float3 holding a linear RGB color
    Angle,      // a Float holding an angle in radians, shown in degrees
    Asset,      // a Guid naming an asset (see Asset/AssetId.h), or a GuidMap of them
-   Entity,     // an Id naming an entity in the same scene
+   Entity,     // an Id naming an entity in the same scene, or an IdMap of them
    GraphInput, // a String naming a graph input of the node graph it is in (see Graph/Graph.h)
+   Joint,      // a String naming a joint of a skeleton, which tools may know of and list
 };
 
 // The name of one value of an enum, for saving it as text and choosing it from a list.
@@ -114,6 +118,10 @@ struct FieldSettings {
    bool isRequired = false;
    // For an Enum field: the name of each value. Must outlive the description.
    std::span<const EnumValue> enumValues;
+   // For an Asset field: the type of asset it names, as tools name asset types ("skeleton"), for
+   // them to offer only assets of that type. A name rather than a type, as Core knows nothing of
+   // asset types. Empty for any type.
+   std::string_view assetType;
 };
 
 // Makes a label for people from a name in camelCase or PascalCase: "meshIndex" becomes
@@ -251,16 +259,17 @@ void StoreEnum(void* field, const int64_t value) {
 }
 
 template<typename T>
-inline constexpr bool s_IsRtmType = std::same_as<T, rtm::vector4f> || std::same_as<T, rtm::quatf>;
+inline constexpr bool s_IsRtmType = std::same_as<T, rtm::vector4f> || std::same_as<T, rtm::quatf> || std::same_as<T, std::map<std::string, rtm::vector4f>> || std::same_as<T, std::map<std::string, rtm::quatf>>;
 
 // The FieldType for a member of type T.
 //
-// RTM's vector and quaternion types are not deduced. With SIMD enabled, rtm::vector4f and
-// rtm::quatf can be the same type (__m128), so the C++ type cannot tell a position from a
-// rotation; those fields say which they are by using MakeVector3Field or MakeQuaternionField.
+// RTM's vector and quaternion types are not deduced, nor maps of them. With SIMD enabled,
+// rtm::vector4f and rtm::quatf can be the same type (__m128), so the C++ type cannot tell a
+// position from a rotation; those fields say which they are by using MakeVector3Field,
+// MakeQuaternionField, MakeVector3MapField or MakeQuaternionMapField.
 template<typename T>
 consteval FieldType DeduceFieldType() {
-   static_assert(!s_IsRtmType<T>, "RTM vectors and quaternions can be the same C++ type: use MakeVector3Field or MakeQuaternionField");
+   static_assert(!s_IsRtmType<T>, "RTM vectors and quaternions can be the same C++ type: use MakeVector3Field, MakeQuaternionField, MakeVector3MapField or MakeQuaternionMapField");
    if constexpr (std::same_as<T, bool>) {
       return FieldType::Bool;
    } else if constexpr (std::same_as<T, float>) {
@@ -285,6 +294,8 @@ consteval FieldType DeduceFieldType() {
       return FieldType::FloatMap;
    } else if constexpr (std::same_as<T, std::map<std::string, Guid>>) {
       return FieldType::GuidMap;
+   } else if constexpr (std::same_as<T, std::map<std::string, Id>>) {
+      return FieldType::IdMap;
    } else if constexpr (s_IsVector<T>) {
       static_assert(sizeof(T) == 0, "A std::vector member is a List field: describe its elements' fields with MakeListField");
    } else {
@@ -324,6 +335,12 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, std::map<std::string, float>>;
       case FieldType::GuidMap:
          return std::same_as<T, std::map<std::string, Guid>>;
+      case FieldType::IdMap:
+         return std::same_as<T, std::map<std::string, Id>>;
+      case FieldType::Vector3Map:
+         return std::same_as<T, std::map<std::string, rtm::vector4f>>;
+      case FieldType::QuaternionMap:
+         return std::same_as<T, std::map<std::string, rtm::quatf>>;
       case FieldType::List:
          return s_IsVector<T>;
    }
@@ -340,7 +357,7 @@ FieldDescription MakeFieldDescription(const std::string_view name, const FieldTy
    field.settings = settings;
    field.access = &AccessField<Members...>;
    assert((settings.hint != FieldHint::Asset || type == FieldType::Guid || type == FieldType::GuidMap) && "FieldHint::Asset is for Guid and GuidMap fields");
-   assert((settings.hint != FieldHint::Entity || type == FieldType::Id) && "FieldHint::Entity is for Id fields");
+   assert((settings.hint != FieldHint::Entity || type == FieldType::Id || type == FieldType::IdMap) && "FieldHint::Entity is for Id and IdMap fields");
    if constexpr (std::is_enum_v<Value>) {
       assert(!settings.enumValues.empty() && "An Enum field needs its values' names in FieldSettings::enumValues");
       field.loadEnum = &LoadEnum<Value>;
@@ -370,6 +387,20 @@ template<auto... Members>
 FieldDescription MakeQuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, rtm::quatf>, "A Quaternion field must be an rtm::quatf");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::Quaternion, settings);
+}
+
+// Describes a std::map<std::string, rtm::vector4f> member that holds 3D vectors by name.
+template<auto... Members>
+FieldDescription MakeVector3MapField(const std::string_view name, const FieldSettings& settings = {}) {
+   static_assert(std::same_as<Detail::FieldValueType<Members...>, std::map<std::string, rtm::vector4f>>, "A Vector3Map field must be a std::map<std::string, rtm::vector4f>");
+   return Detail::MakeFieldDescription<Members...>(name, FieldType::Vector3Map, settings);
+}
+
+// Describes a std::map<std::string, rtm::quatf> member that holds rotations by name.
+template<auto... Members>
+FieldDescription MakeQuaternionMapField(const std::string_view name, const FieldSettings& settings = {}) {
+   static_assert(std::same_as<Detail::FieldValueType<Members...>, std::map<std::string, rtm::quatf>>, "A QuaternionMap field must be a std::map<std::string, rtm::quatf>");
+   return Detail::MakeFieldDescription<Members...>(name, FieldType::QuaternionMap, settings);
 }
 
 // Describes a std::vector member whose elements are a struct, with the fields of that struct:

@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "PikzelEd/EditorCamera.h"
@@ -14,6 +15,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Pikzel {
@@ -72,7 +74,11 @@ public:
    // Records rendering the scene into the viewport's image, if the panel was drawn this frame,
    // and the entity id pass if there was a click to pick from. Reads back the result of a
    // pick made when inFlightIndex was last used. WorldTransforms must be up to date.
-   void Render(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
+   // debugLines are drawn over the scene (see SceneView::debugLines).
+   void Render(const Scene& scene, std::span<const DebugLine> debugLines, CommandList& commandList, uint32_t inFlightIndex);
+
+   // Whether the toolbar's IK toggle is on, for the editor to give Render the IK chains to draw.
+   bool IsIKViewEnabled() const;
 
    // Points the camera at a box, so that it fills the view.
    void FrameBounds(const BoundingBox& bounds);
@@ -145,6 +151,7 @@ private:
    float m_Ev100 = 15.0f;
    bool m_IsCascadeViewEnabled = false;
    bool m_IsSkeletonViewEnabled = false;
+   bool m_IsIKViewEnabled = false;
    bool m_IsGridVisible = true;
 };
 

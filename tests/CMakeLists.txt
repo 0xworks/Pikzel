@@ -14,6 +14,7 @@ target_sources(
       Animation/BlendTests.cpp
       Animation/BlendSpaceTests.cpp
       Animation/BoneMaskTests.cpp
+      Animation/AnimationIKTests.cpp
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RootMotionTests.cpp
@@ -37,6 +38,10 @@ target_sources(
       Graph/MathCompilerTests.cpp
       Graph/NodeRegistryTests.cpp
       Graph/PinListTests.cpp
+      IK/AimIKTests.cpp
+      IK/FabrikTests.cpp
+      IK/IKChainTests.cpp
+      IK/TwoBoneIKTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp

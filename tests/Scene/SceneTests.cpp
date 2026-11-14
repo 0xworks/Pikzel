@@ -928,6 +928,127 @@ TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[
 }
 
 
+TEST_CASE("The animation system gives a graph's IK nodes their targets in the skeleton's space", "[Scene][animation][ik]") {
+   pk::ImportedModel imported = ImportSkinnedLeg();
+   const pk::AssetId clipId = imported.clips[0].id;
+   const pk::AssetId graphId{.High = 9, .Low = 9};
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(clipId, std::move(imported.clips[0].asset));
+   // The leg held at the start of its clip (a speed of 0, constant slot 0), and a FABRIK from
+   // the hip to the knee over it, at a weight of 1 (slot 1), reaching for the position of the
+   // target input "reach", from a Target Transform (slots 2 to 4, and its rotation 5 to 8). With
+   // one bone, FABRIK simply points the hip at the target.
+   const pk::AnimationGraphNode play{.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 0, .state = 0};
+   const pk::AnimationGraphNode ik{.kind = pk::AnimationNodeKind::IK, .value = 1, .inputs = {0, pk::NoAnimationNode}, .ik = 0};
+   const pk::AnimationIK fabrik{.solver = pk::IKSolverKind::Fabrik, .joints = {"Hip", "Knee"}, .position = {.slot = 2, .target = 0}};
+   const std::vector<float> constants = {0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+   assets.Add(graphId, pk::AnimationGraphAsset{.name = "Reach", .graph = pk::CompiledAnimationGraph({play, ik}, 1, {clipId}, {}, constants, {}, {}, {}, {}, {fabrik}, {"reach"}, {}, {{.target = 0, .position = 2, .rotation = 5}})});
+
+   // The character is turned and scaled to centimetres, so a target taken into the skeleton's
+   // space without them would point the leg the wrong way.
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   scene.Get<pk::Transform>(modelRoot) = {.Translation = rtm::vector_set(3.0f, 0.0f, -2.0f), .Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 1.1f), .Scale = rtm::vector_set(0.01f)};
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
+   REQUIRE_FALSE(root.IsNull());
+   const pk::Entity target = scene.CreateEntity("Target");
+   scene.Get<pk::Transform>(target).Translation = rtm::vector_set(4.0f, 1.0f, -2.5f);
+   pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
+   animator.Graph = graphId;
+   animator.Targets["reach"] = scene.Get<const pk::Id>(target);
+   const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
+
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+   // The hip to knee direction in world space, after an update.
+   const auto legDirection = [&] {
+      animation.Update(scene, 0.0f);
+      scene.UpdateWorldTransforms();
+      REQUIRE(pose.ModelPose.size() == 2);
+      const rtm::matrix3x4f& toWorld = scene.Get<pk::WorldTransform>(root).Matrix;
+      const rtm::vector4f hip = rtm::matrix_mul_point3(pose.ModelPose[0].translation, toWorld);
+      const rtm::vector4f knee = rtm::matrix_mul_point3(pose.ModelPose[1].translation, toWorld);
+      return std::pair(hip, rtm::vector_normalize3(rtm::vector_sub(knee, hip)));
+   };
+   const auto checkPointsAt = [&](const rtm::vector4f& point) {
+      const auto [hip, direction] = legDirection();
+      const rtm::vector4f wanted = rtm::vector_normalize3(rtm::vector_sub(point, hip));
+      CHECK(rtm::vector_distance3(direction, wanted) < 1e-4f);
+   };
+
+   checkPointsAt(rtm::vector_set(4.0f, 1.0f, -2.5f));
+   // The target is followed as it moves, before the world transforms are next updated.
+   scene.Get<pk::Transform>(target).Translation = rtm::vector_set(2.0f, -1.0f, -1.0f);
+   checkPointsAt(rtm::vector_set(2.0f, -1.0f, -1.0f));
+
+   // Tools see the solved chain in world space.
+   const std::vector<pk::IKDebugChain> chains = animation.InspectIK(scene, modelRoot);
+   REQUIRE(chains.size() == 1);
+   REQUIRE(chains[0].joints.size() == 2);
+   CHECK(rtm::vector_distance3(chains[0].target, rtm::vector_set(2.0f, -1.0f, -1.0f)) < 1e-4f);
+   CHECK_FALSE(chains[0].isReached);
+
+   // A fixed transform from gameplay takes precedence over the entity.
+   animator.TargetTransforms["reach"] = {.Translation = rtm::vector_set(3.0f, 5.0f, -2.0f)};
+   checkPointsAt(rtm::vector_set(3.0f, 5.0f, -2.0f));
+   animator.TargetTransforms.clear();
+
+   // With its entity gone, the target is no more, and the leg hangs down as the clip has it.
+   scene.DestroyEntity(target);
+   const auto [hip, direction] = legDirection();
+   CHECK(rtm::vector_distance3(direction, rtm::vector_set(0.0f, -1.0f, 0.0f)) < 1e-4f);
+   CHECK(animation.InspectIK(scene, modelRoot).empty());
+}
+
+
+TEST_CASE("An Animator's Vector3 input values reach its graph, in the skeleton's space", "[Scene][animation][ik]") {
+   pk::ImportedModel imported = ImportSkinnedLeg();
+   const pk::AssetId clipId = imported.clips[0].id;
+   const pk::AssetId graphId{.High = 9, .Low = 10};
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(clipId, std::move(imported.clips[0].asset));
+   // As above, but the FABRIK reaches for the Vector3 input "point" (slots 0 to 2), whose default
+   // is a point below the hip, in the skeleton's space.
+   const pk::AnimationGraphNode play{.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 3, .state = 0};
+   const pk::AnimationGraphNode ik{.kind = pk::AnimationNodeKind::IK, .value = 4, .inputs = {0, pk::NoAnimationNode}, .ik = 0};
+   const pk::AnimationIK fabrik{.solver = pk::IKSolverKind::Fabrik, .joints = {"Hip", "Knee"}, .position = {.slot = 0}};
+   const pk::AnimationVectorInput point{.name = "point", .defaultValue = {0.0f, -100.0f, 0.0f, 0.0f}, .slot = 0};
+   assets.Add(graphId, pk::AnimationGraphAsset{.name = "Point", .graph = pk::CompiledAnimationGraph({play, ik}, 1, {clipId}, {}, {0.0f, 1.0f}, {}, {}, {}, {}, {fabrik}, {}, {point})});
+
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
+   pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
+   animator.Graph = graphId;
+   const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+   // The hip to knee direction in the skeleton's space.
+   const auto legDirection = [&] {
+      animation.Update(scene, 0.0f);
+      REQUIRE(pose.ModelPose.size() == 2);
+      return rtm::vector_normalize3(rtm::vector_sub(pose.ModelPose[1].translation, pose.ModelPose[0].translation));
+   };
+
+   const rtm::vector4f hip = [&] {
+      animation.Update(scene, 0.0f);
+      return pose.ModelPose[0].translation;
+   }();
+   const auto checkPointsAt = [&](const rtm::vector4f& point) {
+      CHECK(rtm::vector_distance3(legDirection(), rtm::vector_normalize3(rtm::vector_sub(point, hip))) < 1e-4f);
+   };
+   checkPointsAt(rtm::vector_set(0.0f, -100.0f, 0.0f));
+   // The Animator's value, in the skeleton's space, overrides the graph's default.
+   const rtm::vector4f wanted = rtm::vector_add(hip, rtm::vector_set(50.0f, 0.0f, 50.0f));
+   animator.Vector3Inputs["point"] = wanted;
+   checkPointsAt(wanted);
+   animator.Vector3Inputs.clear();
+   checkPointsAt(rtm::vector_set(0.0f, -100.0f, 0.0f));
+}
+
+
 TEST_CASE("An Animator plays the nearest skeleton at or below it that no other Animator plays", "[Scene][animation]") {
    // Rider          Animator
    //  ├ Saddle
