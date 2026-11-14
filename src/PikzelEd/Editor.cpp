@@ -15,6 +15,7 @@
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
+#include "PikzelEd/Panels/InputPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/TransformGizmo.h"
@@ -171,6 +172,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_AnimationSystem(m_AssetManager)
+, m_GameInput(m_ProjectSettings.inputActions)
 , m_Context{.scene = m_Scene, .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
@@ -184,6 +186,7 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::make_unique<PropertiesPanel>(m_AnimationSystem));
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
+   m_Panels.push_back(std::make_unique<InputPanel>(m_GameInput));
    // A saved graph is a changed source: compiling it reloads it into the scene.
    auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_AnimationSystem, m_FileDialogs, [this] {
       CompileChangedAssets();
@@ -252,23 +255,40 @@ EditorExit Editor::Run() {
       // background. Checking only when it comes back keeps the check off every frame.
       const bool isFocused = m_Window.IsFocused();
       if (isFocused && !m_WasFocused) {
+         ReloadProjectSettings();
          CompileChangedAssets();
       }
       m_WasFocused = isFocused;
 
       if (m_Window.IsMinimized()) {
+         if (m_Context.isInputCaptured) {
+            ReleaseInput();
+         }
          Window::WaitEvents();
          continue;
       }
 
+      // Read every frame, even when the game is not given it, so that presses made while the
+      // editor has the input do not reach the game later.
+      InputFrame windowInput = m_Window.ConsumeInputFrame();
+
+      const bool isEscapePressed = windowInput.keysPressed[static_cast<size_t>(Key::Escape)];
+      m_Viewport->SetCapturesOnClick(m_PlayState == PlayState::Playing && !m_Context.isInputCaptured);
       m_ImGui.BeginFrame();
       DrawUi();
+      UpdateInputCapture(isEscapePressed);
+      // Escape belongs to the editor while the game has the input: it is how to get it back.
+      windowInput.keysDown[static_cast<size_t>(Key::Escape)] = false;
+      windowInput.keysPressed[static_cast<size_t>(Key::Escape)] = false;
 
       // A long frame (the window was minimized, or assets compiled) is not allowed to jump the
       // scene far ahead.
       const auto now = std::chrono::steady_clock::now();
       const float deltaTime = std::min(std::chrono::duration<float>(now - m_LastFrameTime).count(), s_MaxAnimationStep);
       m_LastFrameTime = now;
+      // After the UI, which decides who has the focus this frame, and before the scene update,
+      // where the game will read it.
+      m_GameInput.Update(std::move(windowInput), m_Context.isInputCaptured, deltaTime);
       UpdateScene(deltaTime);
 
       auto frame = m_SwapChain.BeginFrame();
@@ -378,6 +398,16 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
 }
 
 
+void Editor::ReloadProjectSettings() {
+   try {
+      m_ProjectSettings = LoadProjectSettings(m_AssetDatabase.GetProjectDirectory());
+      m_GameInput.SetActions(m_ProjectSettings.inputActions);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{} The settings loaded before are still in use.", e.what());
+   }
+}
+
+
 void Editor::CompileChangedAssets() {
    m_AssetDatabase.Refresh();
    ReloadCompiledAssets(m_AssetDatabase.CompileStale());
@@ -477,6 +507,35 @@ void Editor::UpdateScene(const float deltaTime) {
    m_Scene.UpdateWorldTransforms();
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
    m_ClipViewer->Update(deltaTime);
+}
+
+
+void Editor::CaptureInput() {
+   m_Window.SetCursorMode(CursorMode::Captured);
+   // The UI must not react to a mouse it cannot show, and keyboard navigation would move ImGui's
+   // focus around with the keys meant for the game.
+   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
+   ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+   m_Context.isInputCaptured = true;
+}
+
+
+void Editor::ReleaseInput() {
+   m_Window.SetCursorMode(CursorMode::Normal);
+   ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+   m_Context.isInputCaptured = false;
+}
+
+
+void Editor::UpdateInputCapture(const bool escapePressed) {
+   if (m_Context.isInputCaptured) {
+      if (escapePressed || m_PlayState != PlayState::Playing || !m_Window.IsFocused()) {
+         ReleaseInput();
+      }
+   } else if (m_Viewport->ConsumeCaptureRequest() && m_PlayState == PlayState::Playing) {
+      CaptureInput();
+   }
 }
 
 
@@ -599,15 +658,17 @@ void Editor::DrawMenuBar() {
    // File actions run as soon as they are chosen, while the UI is being built. That is safe
    // because nothing is iterating over the scene at this point: the panels that read it have
    // not been drawn yet this frame.
-   bool isSaveRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
+   // While the game has the keyboard, only play and pause are kept: they are how to stop it.
+   const bool areShortcutsEnabled = !m_Context.isInputCaptured;
+   bool isSaveRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
    // Undo and redo repeat while their keys are held. A text field being typed in takes these
    // keys for its own undo first: global routes only get what no focused item claims.
    const ImGuiInputFlags repeatFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
-   bool isUndoRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, repeatFlags);
-   bool isRedoRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, repeatFlags) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, repeatFlags);
+   bool isUndoRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, repeatFlags);
+   bool isRedoRequested = areShortcutsEnabled && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, repeatFlags) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, repeatFlags));
    // Delete works wherever the focus is, the viewport included. A text field being typed in
    // owns the Delete key while it is active, so deleting characters never deletes the entity.
-   bool isDeleteRequested = ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteGlobal);
+   bool isDeleteRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteGlobal);
    // As in other engines' editors: Ctrl+P plays and stops, Ctrl+Shift+P pauses and resumes.
    bool isPlayToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);

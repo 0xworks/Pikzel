@@ -1,7 +1,10 @@
 #pragma once
 
+#include "Pikzel/Input/InputMap.h"
+
 #include <filesystem>
 #include <string_view>
+#include <vector>
 
 // Settings that belong to a whole project rather than to one asset or scene, kept in
 // Project.json at the top of the project directory (see AssetDatabase.h for the rest of the
@@ -10,8 +13,13 @@
 //    {
 //       "format": "Pikzel Project",
 //       "version": 1,
-//       "startupScene": "Scenes/Main.pkscene"
+//       "startupScene": "Scenes/Main.pkscene",
+//       "inputActions": [ ... ]
 //    }
+//
+// "inputActions" lists the game's input actions and their bindings (see Input/InputMap.h, and
+// Input/InputSerialization.h for their format). They belong to the project rather than to a
+// scene because every scene of a game is played with the same controls.
 //
 // The file is kept in version control, like Assets: everyone working on the project should
 // start in the same scene. Older projects have no file, and get the defaults.
@@ -27,6 +35,9 @@ struct ProjectSettings {
    // loaded straight from their files. Moving or renaming the startup scene therefore needs
    // this changing too.
    std::filesystem::path startupScene;
+
+   // The game's input actions: what InputMap is built from when the game is played.
+   std::vector<InputAction> inputActions;
 };
 
 // Reads the settings of the project at projectDirectory. A project with no settings file gets

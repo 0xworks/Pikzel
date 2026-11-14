@@ -43,6 +43,9 @@ target_sources(
       IK/FabrikTests.cpp
       IK/IKChainTests.cpp
       IK/TwoBoneIKTests.cpp
+      Input/InputCodesTests.cpp
+      Input/InputMapTests.cpp
+      Input/InputStateTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp

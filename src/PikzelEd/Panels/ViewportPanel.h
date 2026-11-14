@@ -86,6 +86,13 @@ public:
    float GetEv100() const;
    void SetEv100(float ev100);
 
+   // While set, a left click in the viewport (one that does not turn into a drag) asks for the
+   // game to be given the mouse and keyboard rather than picking an entity. The editor sets it
+   // while the scene plays and the game does not have them yet.
+   void SetCapturesOnClick(bool isCapturing);
+   // Whether such a click happened this frame. Reading it clears it.
+   bool ConsumeCaptureRequest();
+
 protected:
    void OnImGui(EditorContext& context) override;
 
@@ -117,6 +124,9 @@ private:
    bool m_IsEntityIdTextureNew = true;
    // Whether OnImGui placed the image this frame. A hidden panel's scene is not rendered.
    bool m_IsImagePlaced = false;
+   // See SetCapturesOnClick.
+   bool m_CapturesOnClick = false;
+   bool m_IsCaptureRequested = false;
 
    EditorCamera m_Camera;
    // Whether the camera was being moved by a drag that started in the viewport, as of the end

@@ -12,6 +12,8 @@ target_sources(
       Main.cpp
       Editor.h
       Editor.cpp
+      GameInput.h
+      GameInput.cpp
       EditorCamera.h
       EditorCamera.cpp
       EntityEdits.h
@@ -41,6 +43,8 @@ target_sources(
       Panels/GraphPanel.cpp
       Panels/HierarchyPanel.h
       Panels/HierarchyPanel.cpp
+      Panels/InputPanel.h
+      Panels/InputPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
       Panels/Panel.h

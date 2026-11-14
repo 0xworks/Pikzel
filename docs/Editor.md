@@ -33,6 +33,7 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | `SelectionOutline` | `PikzelEd/SelectionOutline.h` | Draws an outline around the selection in the viewport. |
 | `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection; creates, deletes and reparents entities. |
 | `ConsolePanel` | `PikzelEd/Panels/ConsolePanel.h` | Shows messages logged to the app logger. |
+| `InputPanel`, `GameInput` | `PikzelEd/Panels/InputPanel.h`, `PikzelEd/GameInput.h` | Gives the game the window's input while it has captured it; shows the game's input actions live (see [Input.md](Input.md#in-the-editor)). |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the selected entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
@@ -233,6 +234,8 @@ The Play button in the middle of the menu bar, Play > Play, or Ctrl+P runs the s
 **Edits while playing.** The scene can still be edited while it plays, to try things out: the properties panel, the gizmo and the hierarchy all work, and Ctrl+Z undoes their edits. Those edits go into a history of their own. Play sets the editing history aside, and Stop brings it back and throws the play history away, so the editing history again matches the scene it refers to. Starting or stopping play waits, like undo, for an edit under way (a drag) to finish, so that it is recorded in the history it began in.
 
 **No saving while playing.** Saving would keep whatever playing did to the scene, which is almost never what is meant: Save Scene and Save Scene As are greyed out, and Ctrl+S says to stop first. Opening or creating another scene ends play, discarding the played scene with the rest.
+
+**Input.** While playing, clicking in the viewport gives the game the mouse and keyboard: the cursor is captured, the UI ignores the mouse, and the editor's shortcuts other than Ctrl+P and Ctrl+Shift+P are off. Escape, pausing, stopping or switching windows gives them back. Until then the game sees nothing pressed. The Input panel shows which way input is going. See [Input.md](Input.md#in-the-editor).
 
 **Time.** The scene advances by the time since the last frame, capped at a tenth of a second, as clips do while editing. Paused, it advances by nothing, but is still posed every frame, so edits made while paused show. Clips play while editing too; what playing adds is that the scene is allowed to change as a result.
 

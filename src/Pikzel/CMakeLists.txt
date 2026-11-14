@@ -104,6 +104,15 @@ target_sources(
       IK/TwoBoneIK.h
       IK/TwoBoneIK.cpp
 
+      Input/InputCodes.h
+      Input/InputCodes.cpp
+      Input/InputMap.h
+      Input/InputMap.cpp
+      Input/InputSerialization.h
+      Input/InputSerialization.cpp
+      Input/InputState.h
+      Input/InputState.cpp
+
       Platform/Window.h
       Platform/Window.cpp
 

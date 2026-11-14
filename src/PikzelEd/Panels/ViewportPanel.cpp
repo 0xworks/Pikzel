@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace Pikzel {
 
@@ -225,6 +226,16 @@ void ViewportPanel::SetEv100(const float ev100) {
 }
 
 
+void ViewportPanel::SetCapturesOnClick(const bool isCapturing) {
+   m_CapturesOnClick = isCapturing;
+}
+
+
+bool ViewportPanel::ConsumeCaptureRequest() {
+   return std::exchange(m_IsCaptureRequested, false);
+}
+
+
 void ViewportPanel::OnImGui(EditorContext& context) {
    const ImVec2 size = ImGui::GetContentRegionAvail();
    if (size.x < 1.0f || size.y < 1.0f) {
@@ -252,7 +263,9 @@ void ViewportPanel::OnImGui(EditorContext& context) {
 
    // The gizmo is drawn over the image, with the projection the scene is rendered with, so its
    // handles sit exactly on the entity.
-   HandleGizmoShortcuts();
+   if (!context.isInputCaptured) {
+      HandleGizmoShortcuts();
+   }
    // A pick finished since the last frame: select what it found, or nothing if it found
    // empty space.
    if (m_PickedEntity) {
@@ -303,7 +316,13 @@ void ViewportPanel::OnImGui(EditorContext& context) {
       // that comes back to where it started does not count as a click.
       const ImGuiIO& clickIo = ImGui::GetIO();
       const bool isDrag = clickIo.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= clickIo.MouseDragThreshold * clickIo.MouseDragThreshold;
-      if (isClicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !isDrag) {
+      //
+      // While the scene plays, the click gives the game the mouse and keyboard instead. It is
+      // taken on release, so the button is up again by the time the game has the mouse, and
+      // the click does not reach the game as a press.
+      if (isClicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !isDrag && m_CapturesOnClick) {
+         m_IsCaptureRequested = true;
+      } else if (isClicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !isDrag) {
          const ImVec2 mouse = ImGui::GetMousePos();
          m_PickRequest = PickRequest{
             .x = static_cast<uint32_t>(std::max(0.0f, (mouse.x - position.x) * framebufferScale.x)),
@@ -352,6 +371,18 @@ void ViewportPanel::OnImGui(EditorContext& context) {
 
    ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
    DrawOverlay();
+
+   // How to give the game the mouse and keyboard, and how to get them back, along the bottom.
+   const char* hint = context.isInputCaptured ? "Press Esc to release the mouse" : m_CapturesOnClick ? "Click to control the game"
+                                                                                                     : nullptr;
+   if (hint) {
+      const ImVec2 textSize = ImGui::CalcTextSize(hint);
+      const ImVec2 textPosition = {position.x + 0.5f * (size.x - textSize.x), position.y + size.y - textSize.y - 12_lp};
+      ImDrawList* drawList = ImGui::GetWindowDrawList();
+      const float padding = 6_lp;
+      drawList->AddRectFilled({textPosition.x - padding, textPosition.y - padding}, {textPosition.x + textSize.x + padding, textPosition.y + textSize.y + padding}, ImGui::GetColorU32(Theme::WithAlpha(Theme::Background0, 0.75f)), 4_lp);
+      drawList->AddText(textPosition, ImGui::GetColorU32(Theme::Text), hint);
+   }
 }
 
 
