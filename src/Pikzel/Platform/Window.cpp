@@ -11,7 +11,9 @@
 #include <GLFW/glfw3native.h>
 
 #include <cassert>
+#include <cstddef>
 #include <format>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -26,6 +28,166 @@ int s_WindowCount = 0;
 
 void GlfwErrorCallback(const int error, const char* description) {
    PKZL_CORE_LOG_ERROR("GLFW error {}: {}", error, description);
+}
+
+
+// GLFW's key codes, like the engine's, are named after positions on a US layout (see Key).
+std::optional<Key> ToKey(const int glfwKey) {
+   if (glfwKey >= GLFW_KEY_A && glfwKey <= GLFW_KEY_Z) {
+      return static_cast<Key>(static_cast<int>(Key::A) + (glfwKey - GLFW_KEY_A));
+   }
+   if (glfwKey >= GLFW_KEY_0 && glfwKey <= GLFW_KEY_9) {
+      return static_cast<Key>(static_cast<int>(Key::Digit0) + (glfwKey - GLFW_KEY_0));
+   }
+   if (glfwKey >= GLFW_KEY_F1 && glfwKey <= GLFW_KEY_F12) {
+      return static_cast<Key>(static_cast<int>(Key::F1) + (glfwKey - GLFW_KEY_F1));
+   }
+   if (glfwKey >= GLFW_KEY_KP_0 && glfwKey <= GLFW_KEY_KP_9) {
+      return static_cast<Key>(static_cast<int>(Key::Keypad0) + (glfwKey - GLFW_KEY_KP_0));
+   }
+   switch (glfwKey) {
+      case GLFW_KEY_SPACE:
+         return Key::Space;
+      case GLFW_KEY_ENTER:
+         return Key::Enter;
+      case GLFW_KEY_ESCAPE:
+         return Key::Escape;
+      case GLFW_KEY_TAB:
+         return Key::Tab;
+      case GLFW_KEY_BACKSPACE:
+         return Key::Backspace;
+      case GLFW_KEY_INSERT:
+         return Key::Insert;
+      case GLFW_KEY_DELETE:
+         return Key::Delete;
+      case GLFW_KEY_LEFT:
+         return Key::Left;
+      case GLFW_KEY_RIGHT:
+         return Key::Right;
+      case GLFW_KEY_UP:
+         return Key::Up;
+      case GLFW_KEY_DOWN:
+         return Key::Down;
+      case GLFW_KEY_PAGE_UP:
+         return Key::PageUp;
+      case GLFW_KEY_PAGE_DOWN:
+         return Key::PageDown;
+      case GLFW_KEY_HOME:
+         return Key::Home;
+      case GLFW_KEY_END:
+         return Key::End;
+      case GLFW_KEY_LEFT_SHIFT:
+         return Key::LeftShift;
+      case GLFW_KEY_RIGHT_SHIFT:
+         return Key::RightShift;
+      case GLFW_KEY_LEFT_CONTROL:
+         return Key::LeftControl;
+      case GLFW_KEY_RIGHT_CONTROL:
+         return Key::RightControl;
+      case GLFW_KEY_LEFT_ALT:
+         return Key::LeftAlt;
+      case GLFW_KEY_RIGHT_ALT:
+         return Key::RightAlt;
+      case GLFW_KEY_LEFT_SUPER:
+         return Key::LeftSuper;
+      case GLFW_KEY_RIGHT_SUPER:
+         return Key::RightSuper;
+      case GLFW_KEY_GRAVE_ACCENT:
+         return Key::Grave;
+      case GLFW_KEY_MINUS:
+         return Key::Minus;
+      case GLFW_KEY_EQUAL:
+         return Key::Equal;
+      case GLFW_KEY_LEFT_BRACKET:
+         return Key::LeftBracket;
+      case GLFW_KEY_RIGHT_BRACKET:
+         return Key::RightBracket;
+      case GLFW_KEY_BACKSLASH:
+         return Key::Backslash;
+      case GLFW_KEY_SEMICOLON:
+         return Key::Semicolon;
+      case GLFW_KEY_APOSTROPHE:
+         return Key::Apostrophe;
+      case GLFW_KEY_COMMA:
+         return Key::Comma;
+      case GLFW_KEY_PERIOD:
+         return Key::Period;
+      case GLFW_KEY_SLASH:
+         return Key::Slash;
+      case GLFW_KEY_CAPS_LOCK:
+         return Key::CapsLock;
+      case GLFW_KEY_SCROLL_LOCK:
+         return Key::ScrollLock;
+      case GLFW_KEY_NUM_LOCK:
+         return Key::NumLock;
+      case GLFW_KEY_PRINT_SCREEN:
+         return Key::PrintScreen;
+      case GLFW_KEY_PAUSE:
+         return Key::Pause;
+      case GLFW_KEY_MENU:
+         return Key::Menu;
+      case GLFW_KEY_KP_DECIMAL:
+         return Key::KeypadDecimal;
+      case GLFW_KEY_KP_DIVIDE:
+         return Key::KeypadDivide;
+      case GLFW_KEY_KP_MULTIPLY:
+         return Key::KeypadMultiply;
+      case GLFW_KEY_KP_SUBTRACT:
+         return Key::KeypadSubtract;
+      case GLFW_KEY_KP_ADD:
+         return Key::KeypadAdd;
+      case GLFW_KEY_KP_ENTER:
+         return Key::KeypadEnter;
+      default:
+         return std::nullopt;
+   }
+}
+
+
+// GLFW numbers mouse buttons from 0 (left), 1 (right), 2 (middle), and then the extra buttons,
+// which the engine's enumeration lists in the same order.
+std::optional<MouseButton> ToMouseButton(const int glfwButton) {
+   if (glfwButton >= 0 && glfwButton < static_cast<int>(MouseButtonCount)) {
+      return static_cast<MouseButton>(glfwButton);
+   }
+   return std::nullopt;
+}
+
+
+InputFrame& GetInput(GLFWwindow* glfwWindow) {
+   return *static_cast<InputFrame*>(glfwGetWindowUserPointer(glfwWindow));
+}
+
+
+// GLFW maps every gamepad it recognises (from the SDL_GameControllerDB mappings built into it)
+// to one Xbox-style layout, so GamepadButton and GamepadAxis follow GLFW's order exactly. Joysticks
+// it does not recognise as gamepads read as disconnected.
+static_assert(GamepadButtonCount == GLFW_GAMEPAD_BUTTON_LAST + 1);
+static_assert(GamepadAxisCount == GLFW_GAMEPAD_AXIS_LAST + 1);
+
+GamepadState ReadGamepad(const int joystick) {
+   GamepadState gamepad;
+   GLFWgamepadstate glfwState;
+   if (!glfwGetGamepadState(joystick, &glfwState)) {
+      return gamepad;
+   }
+   gamepad.isConnected = true;
+   for (size_t i = 0; i < GamepadButtonCount; ++i) {
+      gamepad.buttons[i] = glfwState.buttons[i] == GLFW_PRESS;
+   }
+   for (size_t i = 0; i < GamepadAxisCount; ++i) {
+      gamepad.axes[i] = glfwState.axes[i];
+   }
+   // GLFW's sticks have +Y down and its triggers rest at -1: see GamepadAxis for the engine's
+   // conventions.
+   for (const GamepadAxis axis : {GamepadAxis::LeftY, GamepadAxis::RightY}) {
+      gamepad.axes[static_cast<size_t>(axis)] *= -1.0f;
+   }
+   for (const GamepadAxis axis : {GamepadAxis::LeftTrigger, GamepadAxis::RightTrigger}) {
+      float& value = gamepad.axes[static_cast<size_t>(axis)];
+      value = 0.5f * (value + 1.0f);
+   }
+   return gamepad;
 }
 
 }
@@ -52,12 +214,58 @@ Window::Window(const WindowSettings& settings) {
       throw std::runtime_error(std::format("Failed to create window '{}'", settings.title));
    }
 
-   // GLFW callbacks receive the GLFW window; the user pointer leads back to this object.
-   // Window cannot be moved, so the pointer stays valid for the GLFW window's lifetime.
-   glfwSetWindowUserPointer(m_Window, this);
-   glfwSetScrollCallback(m_Window, [](GLFWwindow* glfwWindow, double /*xOffset*/, const double yOffset) {
-      static_cast<Window*>(glfwGetWindowUserPointer(glfwWindow))->m_ScrollDelta += yOffset;
+   // GLFW callbacks receive the GLFW window; the user pointer leads back to the frame of input
+   // being collected. Window cannot be moved, so the pointer stays valid for the GLFW window's
+   // lifetime.
+   //
+   // Programs that use Dear ImGui install its GLFW callbacks after these, and it calls these
+   // from its own, so both see every event.
+   glfwSetWindowUserPointer(m_Window, &m_Input);
+   glfwSetKeyCallback(m_Window, [](GLFWwindow* glfwWindow, const int glfwKey, int /*scancode*/, const int action, int /*mods*/) {
+      // Repeats, sent while a key is held, change nothing: the key is already down.
+      const std::optional<Key> key = ToKey(glfwKey);
+      if (!key || action == GLFW_REPEAT) {
+         return;
+      }
+      InputFrame& input = GetInput(glfwWindow);
+      const auto index = static_cast<size_t>(*key);
+      input.keysDown[index] = action == GLFW_PRESS;
+      if (action == GLFW_PRESS) {
+         input.keysPressed[index] = true;
+      }
    });
+   glfwSetMouseButtonCallback(m_Window, [](GLFWwindow* glfwWindow, const int glfwButton, const int action, int /*mods*/) {
+      const std::optional<MouseButton> button = ToMouseButton(glfwButton);
+      if (!button) {
+         return;
+      }
+      InputFrame& input = GetInput(glfwWindow);
+      const auto index = static_cast<size_t>(*button);
+      input.mouseButtonsDown[index] = action == GLFW_PRESS;
+      if (action == GLFW_PRESS) {
+         input.mouseButtonsPressed[index] = true;
+      }
+   });
+   glfwSetCursorPosCallback(m_Window, [](GLFWwindow* glfwWindow, const double x, const double y) {
+      GetInput(glfwWindow).cursorPosition = {x, y};
+   });
+   glfwSetScrollCallback(m_Window, [](GLFWwindow* glfwWindow, const double xOffset, const double yOffset) {
+      InputFrame& input = GetInput(glfwWindow);
+      input.horizontalScroll += xOffset;
+      input.verticalScroll += yOffset;
+   });
+   glfwSetCharCallback(m_Window, [](GLFWwindow* glfwWindow, const unsigned int codepoint) {
+      GetInput(glfwWindow).text.push_back(static_cast<char32_t>(codepoint));
+   });
+   glfwSetWindowFocusCallback(m_Window, [](GLFWwindow* glfwWindow, const int isFocused) {
+      if (!isFocused) {
+         InputFrame& input = GetInput(glfwWindow);
+         input.keysDown.reset();
+         input.mouseButtonsDown.reset();
+      }
+   });
+   // The cursor callback only reports movement, so start from where the cursor is now.
+   glfwGetCursorPos(m_Window, &m_Input.cursorPosition.x, &m_Input.cursorPosition.y);
 
    ++s_WindowCount;
    const FramebufferSize size = GetFramebufferSize();
@@ -136,32 +344,31 @@ NativeWindowHandle Window::GetNativeHandle() const {
 }
 
 
-bool Window::IsMouseButtonDown(const MouseButton button) const {
-   int glfwButton = GLFW_MOUSE_BUTTON_LEFT;
-   switch (button) {
-      case MouseButton::Left:
-         glfwButton = GLFW_MOUSE_BUTTON_LEFT;
-         break;
-      case MouseButton::Right:
-         glfwButton = GLFW_MOUSE_BUTTON_RIGHT;
-         break;
-      case MouseButton::Middle:
-         glfwButton = GLFW_MOUSE_BUTTON_MIDDLE;
-         break;
+InputFrame Window::ConsumeInputFrame() {
+   for (size_t i = 0; i < MaxGamepads; ++i) {
+      m_Input.gamepads[i] = ReadGamepad(GLFW_JOYSTICK_1 + static_cast<int>(i));
    }
-   return glfwGetMouseButton(m_Window, glfwButton) == GLFW_PRESS;
+   InputFrame frame = m_Input;
+   m_Input.keysPressed.reset();
+   m_Input.mouseButtonsPressed.reset();
+   m_Input.verticalScroll = 0.0;
+   m_Input.horizontalScroll = 0.0;
+   m_Input.text.clear();
+   return frame;
 }
 
 
-CursorPosition Window::GetCursorPosition() const {
-   CursorPosition position;
-   glfwGetCursorPos(m_Window, &position.x, &position.y);
-   return position;
+void Window::SetCursorMode(const CursorMode mode) {
+   const bool isCaptured = mode == CursorMode::Captured;
+   glfwSetInputMode(m_Window, GLFW_CURSOR, isCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+   if (glfwRawMouseMotionSupported()) {
+      glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, isCaptured ? GLFW_TRUE : GLFW_FALSE);
+   }
 }
 
 
-double Window::ConsumeScrollDelta() {
-   return std::exchange(m_ScrollDelta, 0.0);
+CursorMode Window::GetCursorMode() const {
+   return glfwGetInputMode(m_Window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED ? CursorMode::Captured : CursorMode::Normal;
 }
 
 

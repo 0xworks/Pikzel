@@ -61,6 +61,7 @@
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Input/InputState.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -212,13 +213,12 @@ public:
    , m_Distance(distance)
    , m_MinDistance(distance * 1e-4f) {}
 
-   void Update(pk::Window& window) {
-      const pk::CursorPosition cursor = window.GetCursorPosition();
-      const auto deltaX = static_cast<float>(cursor.x - m_LastCursor.x);
-      const auto deltaY = static_cast<float>(cursor.y - m_LastCursor.y);
-      m_LastCursor = cursor;
+   void Update(const pk::InputState& input, const pk::Window& window) {
+      const pk::CursorDelta cursorDelta = input.GetCursorDelta();
+      const auto deltaX = static_cast<float>(cursorDelta.x);
+      const auto deltaY = static_cast<float>(cursorDelta.y);
 
-      if (window.IsMouseButtonDown(pk::MouseButton::Left)) {
+      if (input.IsMouseButtonDown(pk::MouseButton::Left)) {
          constexpr float radiansPerPixel = 0.005f;
          m_Yaw -= deltaX * radiansPerPixel;
          // Stop short of straight up or down, where the view direction would be parallel
@@ -227,7 +227,7 @@ public:
          m_Pitch = std::clamp(m_Pitch + deltaY * radiansPerPixel, -pitchLimit, pitchLimit);
       }
 
-      if (window.IsMouseButtonDown(pk::MouseButton::Right) || window.IsMouseButtonDown(pk::MouseButton::Middle)) {
+      if (input.IsMouseButtonDown(pk::MouseButton::Right) || input.IsMouseButtonDown(pk::MouseButton::Middle)) {
          // Move the target so that the point under the cursor follows it. At the target's
          // distance the view is 2 * distance * tan(fov / 2) high, spread over the window's
          // height in pixels.
@@ -243,7 +243,7 @@ public:
 
       // Each notch moves a fixed fraction of the way in or out, so zooming feels the same
       // whatever the distance.
-      const auto scroll = static_cast<float>(window.ConsumeScrollDelta());
+      const auto scroll = static_cast<float>(input.GetVerticalScroll());
       m_Distance = std::max(m_Distance * std::pow(0.85f, scroll), m_MinDistance);
    }
 
@@ -267,7 +267,6 @@ private:
    float m_MinDistance = 0.0f;
    float m_Yaw = 0.6f;
    float m_Pitch = 0.35f;
-   pk::CursorPosition m_LastCursor;
 };
 
 // Adds a sun to the scene: a directional light from high in the sky and to one side, so
@@ -504,6 +503,7 @@ void Run(const Options& options) {
    // alike usable.
    const float nearDistance = radius * 1e-3f;
 
+   pk::InputState input;
    auto lastFrameTime = std::chrono::steady_clock::now();
    while (!window.ShouldClose()) {
       pk::Window::PollEvents();
@@ -513,7 +513,8 @@ void Run(const Options& options) {
          continue;
       }
 
-      camera.Update(window);
+      input.Update(window.ConsumeInputFrame());
+      camera.Update(input, window);
 
       auto frame = swapChain.BeginFrame();
       if (!frame) {

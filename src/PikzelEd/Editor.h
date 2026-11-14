@@ -13,6 +13,7 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/FileDialogs.h"
+#include "PikzelEd/GameInput.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
 #include "PikzelImGui/ImGuiLayer.h"
@@ -84,6 +85,12 @@ struct EditorSettings {
 // meanwhile, and comes back matching the restored scene. Saving is disabled while playing, so
 // a played scene is never saved by mistake.
 //
+// While playing, clicking in the viewport gives the game the mouse and keyboard: the cursor is
+// captured (hidden, and free to turn a camera all the way round), the editor's UI ignores the
+// mouse, and keys go to the game rather than to the editor's shortcuts, except Ctrl+P and
+// Ctrl+Shift+P. Escape gives them back, as do pausing, stopping and switching to another
+// window. Until then the game sees nothing pressed (see GameInput.h).
+//
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
 // before the window.
@@ -136,6 +143,10 @@ private:
 
    // Looks for changed sources in the project and compiles them (see AssetDatabase).
    void CompileChangedAssets();
+   // Reads the project's settings again, as they may have been edited by hand while the editor
+   // was in the background, and gives the game the input actions they now define. Settings that
+   // cannot be read are reported, and the ones already loaded kept.
+   void ReloadProjectSettings();
    // Has whatever holds a loaded copy of an asset the compile changed reload it.
    void ReloadCompiledAssets(const CompileResult& result);
 
@@ -153,6 +164,13 @@ private:
    // Advances the scene's animation by deltaTime, and when playing (not paused), moves
    // characters by their root motion.
    void UpdateScene(float deltaTime);
+
+   // Give the game the mouse and keyboard, and take them back (see "Play mode" above).
+   void CaptureInput();
+   void ReleaseInput();
+   // Releases the input when it should go back to the editor, and captures it when the viewport
+   // asked. Called after the UI is built. escapePressed is whether Escape went down this frame.
+   void UpdateInputCapture(bool escapePressed);
 
    void UpdateTitle();
    void DrawUi();
@@ -181,6 +199,9 @@ private:
    SceneRenderer m_SceneRenderer;
    // Poses the scene's Animators each frame, before the renderer skins their meshes.
    AnimationSystem m_AnimationSystem;
+   // What the game sees of the window's input, and its input actions. Before the panels, which
+   // refer to it.
+   GameInput m_GameInput;
 
    // The component types the editor can save, show and add. Declared, like m_Scene and
    // m_History, before m_Context, which refers to them.

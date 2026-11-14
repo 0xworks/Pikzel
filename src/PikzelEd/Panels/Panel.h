@@ -34,6 +34,9 @@ struct EditorContext {
    // Whether the scene is being played rather than edited (see Editor). Panels may still edit
    // it, but what they change is thrown away when play stops.
    bool isPlaying = false;
+   // Whether the game has the mouse and keyboard (see "Play mode" in Editor.h). Panels leave keys
+   // alone while it does, so that W moves the character rather than switching the gizmo.
+   bool isInputCaptured = false;
 };
 
 // The type of the drag and drop payload for an entity dragged from the hierarchy, which other
