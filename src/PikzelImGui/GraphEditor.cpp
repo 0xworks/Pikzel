@@ -261,56 +261,6 @@ bool IsJointField(const FieldDescription& field) {
 }
 
 
-// The joints, for one to be chosen: as the skeleton's tree, each indented by its depth, or, while
-// something is typed into the search box, the joints whose names contain it. "None" comes first,
-// for fields that may be left empty. Enter chooses the first joint listed. Returns the name
-// chosen, empty for None.
-std::optional<std::string> DrawJointList(const std::span<const GraphEditorJoint> joints, std::string& search, const std::string& current) {
-   if (ImGui::IsWindowAppearing()) {
-      search.clear();
-      ImGui::SetKeyboardFocusHere();
-   }
-   ImGui::SetNextItemWidth(-FLT_MIN);
-   const bool isEntered = ImGui::InputTextWithHint("##Search", "Search joints", &search, ImGuiInputTextFlags_EnterReturnsTrue);
-
-   std::optional<std::string> chosen;
-   const GraphEditorJoint* first = nullptr;
-   const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
-   const float height = std::min(static_cast<float>(joints.size() + 1) * rowHeight + ImGui::GetStyle().WindowPadding.y * 2.0f, 320.0_lp);
-   if (ImGui::BeginChild("Joints", ImVec2(240.0_lp, height))) {
-      if (search.empty() && ImGui::Selectable("None", current.empty())) {
-         chosen = std::string();
-      }
-      const float indent = ImGui::GetStyle().IndentSpacing * 0.5f;
-      for (std::size_t i = 0; i < joints.size(); ++i) {
-         const GraphEditorJoint& joint = joints[i];
-         if (!search.empty() && !ContainsCaseless(joint.name, search)) {
-            continue;
-         }
-         if (first == nullptr) {
-            first = &joint;
-         }
-         const ScopedId jointId(static_cast<int>(i));
-         if (search.empty()) {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent * static_cast<float>(joint.depth));
-         }
-         const bool isCurrent = joint.name == current;
-         if (ImGui::Selectable(joint.name.c_str(), isCurrent)) {
-            chosen = joint.name;
-         }
-         if (isCurrent && ImGui::IsWindowAppearing()) {
-            ImGui::SetScrollHereY();
-         }
-      }
-   }
-   ImGui::EndChild();
-   if (isEntered && first != nullptr) {
-      chosen = first->name;
-   }
-   return chosen;
-}
-
-
 std::string ToLinkKey(const PinRef& from, const PinRef& to) {
    return std::format("{}:{}>{}:{}", from.node, from.pin, to.node, to.pin);
 }
@@ -1276,39 +1226,20 @@ GraphEditResult GraphEditor::DrawJointPicker(Graph& graph, const NodeRegistry& r
 }
 
 
-void GraphEditor::SetJoints(std::vector<GraphEditorJoint> joints) {
+void GraphEditor::SetJoints(std::vector<JointListEntry> joints) {
    m_Joints = std::move(joints);
 }
 
 
 bool GraphEditor::IsKnownJoint(const std::string_view name) const {
-   return std::ranges::contains(m_Joints, name, &GraphEditorJoint::name);
+   return std::ranges::contains(m_Joints, name, &JointListEntry::name);
 }
 
 
 EditResult GraphEditor::DrawJointRow(const FieldDescription& field, void* object) {
    std::string& joint = field.Get<std::string>(object);
    Widgets::Row(field.label.c_str());
-   ImGui::SetNextItemWidth(-FLT_MIN);
-   const bool isKnown = joint.empty() || IsKnownJoint(joint);
-   EditResult result;
-   bool isOpen = false;
-   {
-      const ScopedColor color(ImGuiCol_Text, isKnown ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::Warning);
-      isOpen = ImGui::BeginCombo("##Joint", joint.empty() ? "None" : joint.c_str(), ImGuiComboFlags_HeightLargest);
-   }
-   if (!isKnown && !isOpen) {
-      ImGui::SetItemTooltip("The graph's skeleton has no joint named '%s'", joint.c_str());
-   }
-   if (isOpen) {
-      if (const std::optional<std::string> chosen = DrawJointList(m_Joints, m_JointSearch, joint)) {
-         joint = *chosen;
-         result = {.isChanged = true, .isStarted = true, .isFinished = true};
-         ImGui::CloseCurrentPopup();
-      }
-      ImGui::EndCombo();
-   }
-   return result;
+   return JointCombo(joint, m_Joints, m_JointSearch, std::format("The graph's skeleton has no joint named '{}'", joint));
 }
 
 

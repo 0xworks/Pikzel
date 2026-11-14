@@ -78,6 +78,13 @@ struct IKDebugChain {
 // in the other) still lags a frame, as sockets follow joints only after posing; ordering
 // characters and their IK by such dependencies is left until a game needs it.
 //
+// Sockets
+// -------
+// Once every skeleton is posed, each entity attached to a joint (see Socket) is given the joint's
+// transform from its parent's pose, which Scene then places it through. That is the last step of
+// Update, so attached entities follow this update's pose, root motion included, once world
+// transforms are updated.
+//
 // Characters are independent of each other, so this loop is the natural first job for a job
 // system once there is one.
 class AnimationSystem {
@@ -126,6 +133,11 @@ public:
    // the first time it is asked for. For tools that show a clip's length and frames, such as
    // the editor's clip viewer.
    const ClipAsset* FindClip(AssetId id);
+
+   // The skeleton, if it has loaded; null while it loads, or if it failed to. Starts loading it
+   // the first time it is asked for. For tools that list a skeleton's joints, such as the
+   // editor's properties panel choosing the joint a Socket attaches to.
+   const SkeletonAsset* FindSkeleton(AssetId id);
 
    // The graph instance the Animator on entity plays, if it plays a graph that has loaded; null
    // otherwise. For tools that show its state, such as the editor's properties panel, which
@@ -182,6 +194,9 @@ private:
    // targets are taken into.
    bool PlayGraph(const Scene& scene, Entity entity, Entity skeletonEntity, Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, bool willApplyRootMotion, std::span<rtm::vqvf> localPose);
 
+   // Gives each Socket its joint's transform from its parent's pose (see "Sockets" above).
+   void UpdateSockets(Scene& scene);
+
    AssetManager& m_Assets;
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
    std::unordered_map<AssetId, AssetHandle<ClipAsset>> m_Clips;
@@ -199,6 +214,8 @@ private:
    std::unordered_set<AssetId> m_MismatchedClips;
    // The entities of Animators with no skeleton to play, each reported once.
    std::unordered_set<Id> m_AnimatorsWithoutSkeleton;
+   // The entities of Sockets whose joint cannot be found, each reported once.
+   std::unordered_set<Id> m_UnresolvedSockets;
    // A clip's joint-local pose, before it is taken to model space. Kept between updates so
    // that it allocates only when a bigger skeleton comes along.
    std::vector<rtm::vqvf> m_LocalPose;

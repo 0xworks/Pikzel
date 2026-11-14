@@ -2,8 +2,13 @@
 
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
+#include "Pikzel/Asset/AssetId.h"
 #include "PikzelImGui/FieldWidgets.h"
+#include "PikzelImGui/JointPicker.h"
 #include "PikzelImGui/Widgets.h"
+
+#include <string>
+#include <vector>
 
 namespace Pikzel {
 
@@ -14,6 +19,7 @@ struct ComponentDescription;
 struct Animator;
 struct Environment;
 struct Light;
+struct Socket;
 struct Transform;
 
 // Shows the selected entity's components and lets them be edited, added and removed.
@@ -52,6 +58,7 @@ private:
    EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
    EditResult DrawGraphInputs(Animator& animator, const EditorContext& context);
+   EditResult DrawSocket(Socket& socket, const EditorContext& context);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 
@@ -60,6 +67,12 @@ private:
    RotationEditor m_RotationEditor;
 
    EntityEditRecorder m_EditRecorder;
+
+   // The joints of the skeleton a Socket is chosen from, kept while the same skeleton is shown,
+   // and what is typed into the joint list's search box.
+   AssetId m_SocketJointsSkeleton;
+   std::vector<JointListEntry> m_SocketJoints;
+   std::string m_JointSearch;
 };
 
 }

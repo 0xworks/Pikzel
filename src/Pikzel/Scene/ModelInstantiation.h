@@ -22,12 +22,14 @@ class Scene;
 // of its skeleton, whose SkeletonPose goes on the entity of the node the skeleton hangs from,
 // and which an Animator plays the skeleton's first clip on, if it has one. The first
 // skeleton's Animator is on the returned entity, so that root motion moves the model as one;
-// any other skeleton's is on its SkeletonPose's entity. Anything below a joint that is not a
-// joint, and a mesh or light on a joint itself, is placed under the entity the skeleton hangs
-// from, where the joints' rest pose puts it, and does not follow the joints as they move
-// (sockets will do that). A skinned mesh's entity is moved below its skeleton's SkeletonPose
-// if it is not already, since that is where the renderer looks for it; its own transform
-// plays no part in where it is drawn.
+// any other skeleton's is on its SkeletonPose's entity. A node below a joint that is not a
+// joint itself (a prop in a hand), and a mesh or light on a joint, becomes an entity under the
+// skeleton's SkeletonPose entity with a Socket attaching it to the joint, so that it follows
+// the joint as it moves; its Transform is the node's own, relative to the joint, as glTF has
+// it. A skeleton hanging from a joint of another (a weapon with bones of its own, held in a
+// hand) is attached the same way. A skinned mesh's entity is moved below its skeleton's
+// SkeletonPose if it is not already, since that is where the renderer looks for it; its own
+// transform plays no part in where it is drawn.
 //
 // Only the model's hierarchy is needed: its meshes need not be loaded, and are loaded by
 // whoever draws the scene. The scene does not keep a reference to model.

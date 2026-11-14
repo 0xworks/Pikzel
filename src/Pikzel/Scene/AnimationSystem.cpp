@@ -9,6 +9,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -38,13 +39,16 @@ void Wait(AssetHandle<T>& handle) {
 
 
 // The transform from entity's space to ancestor's: the Transforms of entity and of each of
-// its ancestors below ancestor, combined. Identity when entity is ancestor, which must be
-// entity or one of its ancestors.
+// its ancestors below ancestor, combined, with the joints of any attached to joints. Identity
+// when entity is ancestor, which must be entity or one of its ancestors.
 Transform FindTransformToAncestor(const Scene& scene, const Entity entity, const Entity ancestor) {
    Transform toAncestor;
    for (Entity current = entity; current != ancestor; current = scene.GetParent(current)) {
       assert(!current.IsNull() && "FindTransformToAncestor() needs an ancestor of the entity");
       toAncestor = CombineTransforms(toAncestor, scene.Get<Transform>(current));
+      if (const Socket* socket = scene.TryGet<Socket>(current)) {
+         toAncestor = CombineTransforms(toAncestor, socket->JointTransform);
+      }
    }
    return toAncestor;
 }
@@ -190,6 +194,11 @@ void AnimationSystem::ReleaseAssets() {
 
 const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
    return id.IsNull() ? nullptr : RequestClip(id).Get();
+}
+
+
+const SkeletonAsset* AnimationSystem::FindSkeleton(const AssetId id) {
+   return id.IsNull() ? nullptr : RequestSkeleton(id).Get();
 }
 
 
@@ -460,6 +469,41 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime, const bool wil
    // gone, or that no longer play a graph.
    std::erase_if(m_GraphPlayers, [&](const auto& player) {
       return player.second.lastUpdate != m_UpdateCount;
+   });
+
+   UpdateSockets(scene);
+}
+
+
+// Last, once every skeleton has its final pose for the update. The joint is found by name each
+// time, which is a short search of the skeleton's names for each attached entity: cheap next to
+// posing the skeleton, and nothing to go stale when the joint's name or the skeleton changes.
+void AnimationSystem::UpdateSockets(Scene& scene) {
+   scene.Each<Socket>([&](const Entity entity, Socket& socket) {
+      const Entity parent = scene.GetParent(entity);
+      const SkeletonPose* pose = parent.IsNull() ? nullptr : scene.TryGet<SkeletonPose>(parent);
+      if (pose == nullptr) {
+         socket.JointTransform = {};
+         if (const Id id = scene.Get<const Id>(entity); m_UnresolvedSockets.insert(id).second) {
+            PKZL_CORE_LOG_WARN("Entity {} is attached to joint '{}', but its parent has no SkeletonPose, so it is placed as an ordinary child", id, socket.Joint);
+         }
+         return;
+      }
+      // Still loading: the entity stays where the joint last was.
+      if (pose->ModelPose.empty()) {
+         return;
+      }
+      const Skeleton& skeleton = RequestSkeleton(pose->PoseSkeleton).Get()->skeleton;
+      const std::optional<uint16_t> joint = skeleton.FindJoint(socket.Joint);
+      if (!joint) {
+         socket.JointTransform = {};
+         if (const Id id = scene.Get<const Id>(entity); m_UnresolvedSockets.insert(id).second) {
+            PKZL_CORE_LOG_WARN("Entity {} is attached to joint '{}', which its parent's skeleton does not have, so it is placed as an ordinary child", id, socket.Joint);
+         }
+         return;
+      }
+      const rtm::vqvf& model = pose->ModelPose[*joint];
+      socket.JointTransform = Transform{.Translation = model.translation, .Rotation = model.rotation, .Scale = model.scale};
    });
 }
 

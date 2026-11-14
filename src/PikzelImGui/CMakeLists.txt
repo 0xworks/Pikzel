@@ -28,6 +28,8 @@ target_sources(
       ImGuiLayer.cpp
       ImGuiRenderer.h
       ImGuiRenderer.cpp
+      JointPicker.h
+      JointPicker.cpp
       LogicalPixels.h
       Scoped.h
       Theme.h

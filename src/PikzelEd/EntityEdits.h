@@ -48,7 +48,9 @@ bool CanReparent(const Scene& scene, Entity entity, Entity newParent);
 // Transform is exact, whatever the new parent's scale, because the hierarchy never shears (see
 // CombineTransforms). The one exception is a new parent with a zero scale on some axis, which
 // flattens everything under it on that axis: the translation and scale on that axis are left
-// as they were (see RelativeTransform).
+// as they were (see RelativeTransform). An entity attached to a joint (see Socket) keeps its
+// Transform, its offset from the joint, and so moves to the joint of the same name on the new
+// parent's skeleton.
 void ReparentEntity(EditorContext& context, Entity entity, Entity newParent);
 
 }

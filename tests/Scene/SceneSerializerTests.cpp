@@ -4,6 +4,7 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
@@ -217,6 +218,19 @@ TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Sce
    CHECK_THAT(text, ContainsSubstring(R"("inputs": {
 )"));
    CHECK(text.find(R"("lean": -0.25)") < text.find(R"("speed": 1.5)"));
+}
+
+
+TEST_CASE("Sockets are saved with their joint, without the joint's transform", "[Scene][Serialization]") {
+   pk::Scene original;
+   const pk::Entity armature = original.CreateEntity("Armature");
+   const pk::Entity sword = original.CreateEntity("Sword", armature);
+   original.Add<pk::Socket>(sword, pk::Socket{.Joint = "RightHand", .JointTransform = {.Translation = rtm::vector_set(1.0f, 2.0f, 3.0f)}});
+
+   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
+   const pk::Socket& socket = loaded.Get<pk::Socket>(FindByName(loaded, "Sword"));
+   CHECK(socket.Joint == "RightHand");
+   CHECK(rtm::vector_get_x(socket.JointTransform.Translation) == 0.0f);
 }
 
 
