@@ -180,6 +180,11 @@ struct ClipAsset {
 // compiled, rather than by every character that plays it. Its id is its graph file's.
 struct AnimationGraphAsset {
    std::string name;
+   // The skeleton the graph was authored against (AnimationGraphProperties::Skeleton), whose names
+   // its IK nodes' joints are written in, or none. A graph plays on any skeleton: on another, its
+   // joints are found through the joint map from this one (see ReferenceSkeleton in
+   // Animation/Retarget.h).
+   AssetId skeleton;
    CompiledAnimationGraph graph;
 };
 

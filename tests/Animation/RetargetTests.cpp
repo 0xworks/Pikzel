@@ -1,4 +1,6 @@
+#include "Pikzel/Animation/AnimationIK.h"
 #include "Pikzel/Animation/Blend.h"
+#include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/Skeleton.h"
@@ -419,4 +421,157 @@ TEST_CASE("RetargetClip refuses a clip of another skeleton", "[animation][retarg
    const pk::Retarget retarget(source, source);
    const pk::Clip clip(0.0f, 1, std::vector<pk::ClipJoint>(2), {}, {}, {});
    CHECK_THROWS_AS(pk::RetargetClip(clip, retarget, source, source), std::invalid_argument);
+}
+
+
+namespace {
+
+// A Mixamo-like reference skeleton and an Unreal-like character, whose arm has a twist joint the
+// reference lacks.
+pk::Skeleton MakeMixamoArm() {
+   return pk::Skeleton(
+      {"mixamorig:Hips", "mixamorig:Spine", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand"},
+      {pk::NoParent, 0, 1, 2, 3},
+      {Translation(0, 1, 0), Translation(0, 0.3f, 0), Translation(0.2f, 0, 0), Translation(0.3f, 0, 0), Translation(0.3f, 0, 0.01f)}
+   );
+}
+
+
+pk::Skeleton MakeUnrealArm() {
+   return pk::Skeleton(
+      {"root", "pelvis", "spine_01", "upperarm_l", "upperarm_twist_01_l", "lowerarm_l", "hand_l"},
+      {pk::NoParent, 0, 1, 2, 3, 3, 5},
+      {Translation(0, 0, 0), Translation(0, 1, 0), Translation(0, 0.3f, 0), Translation(0.2f, 0, 0), Translation(0.1f, 0, 0), Translation(0.3f, 0, 0), Translation(0.3f, 0, 0.01f)}
+   );
+}
+
+}
+
+
+TEST_CASE("FindRetargetedJoint finds a joint by its own name, or through the joint map from a reference", "[animation][retarget]") {
+   const pk::Skeleton reference = MakeMixamoArm();
+   const pk::Skeleton target = MakeUnrealArm();
+   const pk::Retarget retarget(reference, target);
+   const pk::ReferenceSkeleton through{.skeleton = &reference, .retarget = &retarget};
+
+   CHECK(pk::FindRetargetedJoint("hand_l", target, through) == 6);
+   // Both arm joints normalise to "arm left"; the joint map tells the forearm from the upper arm.
+   CHECK(pk::FindRetargetedJoint("mixamorig:LeftForeArm", target, through) == 5);
+   CHECK(pk::FindRetargetedJoint("mixamorig:LeftArm", target, through) == 3);
+   CHECK(pk::FindRetargetedJoint("mixamorig:LeftHand", target, through) == 6);
+   CHECK_FALSE(pk::FindRetargetedJoint("mixamorig:Head", target, through));
+   CHECK_FALSE(pk::FindRetargetedJoint("mixamorig:LeftForeArm", target, {}));
+}
+
+
+TEST_CASE("IK nodes find their joints on another rig through the graph's skeleton", "[animation][retarget][ik]") {
+   const pk::Skeleton reference = MakeMixamoArm();
+   const pk::Skeleton target = MakeUnrealArm();
+   const pk::Retarget retarget(reference, target);
+   const pk::AnimationIK twoBone{.solver = pk::IKSolverKind::TwoBone, .joints = {"mixamorig:LeftHand", "mixamorig:LeftForeArm"}};
+   const pk::AnimationIK fabrik{.solver = pk::IKSolverKind::Fabrik, .joints = {"mixamorig:LeftArm", "mixamorig:LeftHand"}};
+   const std::vector<pk::AnimationIK> iks = {twoBone, fabrik};
+
+   const std::vector<pk::ResolvedIKChain> chains = pk::ResolveIKChains(iks, target, {.skeleton = &reference, .retarget = &retarget});
+   REQUIRE(chains.size() == 2);
+   CHECK(chains[0].problem.empty());
+   CHECK(chains[0].joints == std::vector<uint16_t>{3, 5, 6});
+   CHECK(chains[1].problem.empty());
+   CHECK(chains[1].joints == std::vector<uint16_t>{3, 5, 6});
+
+   // Without the graph's skeleton, the names are not found.
+   const std::vector<pk::ResolvedIKChain> unresolved = pk::ResolveIKChains(iks, target);
+   CHECK(unresolved[0].joints.empty());
+   CHECK_FALSE(unresolved[0].problem.empty());
+}
+
+
+TEST_CASE("Bone masks find their joints on another rig through the mask's skeleton", "[animation][retarget][mask]") {
+   const pk::Skeleton reference = MakeMixamoArm();
+   const pk::Skeleton target = MakeUnrealArm();
+   const pk::Retarget retarget(reference, target);
+   const pk::BoneMask mask{.weights = {{"mixamorig:LeftArm", 1.0f}, {"mixamorig:LeftForeArm", 0.5f}, {"mixamorig:Head", 1.0f}}};
+
+   std::vector<float> weights(target.GetJointCount());
+   const std::vector<std::string> missing = pk::ResolveBoneMask(mask, target, weights, {.skeleton = &reference, .retarget = &retarget});
+   CHECK(missing == std::vector<std::string>{"mixamorig:Head"});
+   // The twist joint has no counterpart, and takes the upper arm's weight; the root has no
+   // parent, and keeps 0, as do the mapped joints the mask does not name.
+   CHECK(weights == std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.5f, 0.0f});
+}
+
+
+namespace {
+
+// Where something attached to a joint at an offset is, in the skeleton's model space, at rest.
+rtm::vqvf AttachedAtRest(const pk::Skeleton& skeleton, const uint16_t joint, const rtm::vqvf& offset) {
+   return rtm::vqv_mul(offset, skeleton.GetModelRestPose()[joint]);
+}
+
+const rtm::vqvf s_Sword = rtm::vqv_set(Rotation(1.0f, 2.0f, 0.5f, 0.7f), rtm::vector_set(0.1f, 0.02f, -0.03f), rtm::vector_set(1.5f));
+
+}
+
+
+TEST_CASE("An attachment keeps its place on the character, however the joint's own axes point", "[animation][retarget][socket]") {
+   const pk::Skeleton source = MakeSkeleton();
+   const pk::Skeleton target = MakeReorientedSkeleton();
+   const pk::Retarget retarget(source, target);
+
+   const std::optional<pk::RetargetedAttachment> attachment = pk::RetargetAttachment(retarget, source, target, 4, s_Sword);
+   REQUIRE(attachment);
+   CHECK(attachment->joint == 4);
+   // The offset differs, as the hand's axes do, but the sword is where it was.
+   CheckTransform(AttachedAtRest(target, attachment->joint, attachment->offset), AttachedAtRest(source, 4, s_Sword));
+   CheckPoint(attachment->offset.scale, s_Sword.scale);
+}
+
+
+TEST_CASE("An attachment's distance from its joint scales with the character, but not its size", "[animation][retarget][socket]") {
+   const pk::Skeleton source = MakeSkeleton();
+   const pk::Skeleton target = MakeSkeleton(s_Names, 2.0f);
+   const pk::Retarget retarget(source, target);
+
+   const std::optional<pk::RetargetedAttachment> attachment = pk::RetargetAttachment(retarget, source, target, 4, s_Sword);
+   REQUIRE(attachment);
+   CHECK(attachment->joint == 4);
+   CheckTransform(attachment->offset, rtm::vqv_set(s_Sword.rotation, rtm::vector_mul(s_Sword.translation, 2.0f), s_Sword.scale));
+   CheckPoint(attachment->offset.scale, s_Sword.scale);
+}
+
+
+TEST_CASE("An attachment swings with its bone between rest poses that differ", "[animation][retarget][socket]") {
+   // The source's arm points out sideways, as in a T-pose; the target's hangs down.
+   const pk::Skeleton source = MakeSkeleton();
+   std::vector<rtm::vqvf> rest = MakeRestPose();
+   const rtm::quatf down = Rotation(0.0f, 0.0f, 1.0f, -s_Pi / 2.0f);
+   rest[3].rotation = down;
+   const pk::Skeleton target(s_Names, s_Parents, rest);
+   const pk::Retarget retarget(source, target);
+   CheckRotation(retarget.GetOrientation(), rtm::quat_identity());
+
+   // Held beyond the hand, along the arm.
+   const rtm::vqvf offset = rtm::vqv_set(Rotation(0.0f, 1.0f, 0.0f, 0.4f), rtm::vector_set(0.2f, 0.0f, 0.0f), rtm::vector_set(1.0f));
+   const std::optional<pk::RetargetedAttachment> attachment = pk::RetargetAttachment(retarget, source, target, 4, offset);
+   REQUIRE(attachment);
+   const rtm::vqvf sourceSword = AttachedAtRest(source, 4, offset);
+   const rtm::vqvf targetSword = AttachedAtRest(target, attachment->joint, attachment->offset);
+   CheckPoint(targetSword.translation, rtm::vector_add(target.GetModelRestPose()[4].translation, rtm::vector_set(0.0f, -0.2f, 0.0f)));
+   CheckRotation(targetSword.rotation, rtm::quat_mul(sourceSword.rotation, down));
+}
+
+
+TEST_CASE("An attachment to an unmapped joint moves to the joint its nearest mapped ancestor maps to", "[animation][retarget][socket]") {
+   const pk::Skeleton source = MakeUnrealArm();
+   const pk::Skeleton target = MakeMixamoArm();
+   const pk::Retarget retarget(source, target);
+   REQUIRE(retarget.GetSourceJoints()[2] == 3);
+
+   const std::optional<pk::RetargetedAttachment> attachment = pk::RetargetAttachment(retarget, source, target, 4, s_Sword);
+   REQUIRE(attachment);
+   CHECK(attachment->joint == 2);
+   CheckTransform(AttachedAtRest(target, attachment->joint, attachment->offset), AttachedAtRest(source, 4, s_Sword));
+
+   // A root joint the target has no counterpart for, and no ancestor to fall back on.
+   CHECK_FALSE(pk::RetargetAttachment(retarget, source, target, 0, s_Sword));
 }

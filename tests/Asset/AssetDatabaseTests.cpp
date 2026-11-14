@@ -418,6 +418,8 @@ TEST_CASE("Animation graph files compile into animation graph assets, or report 
 
    const pk::AssetId clip{.High = 5, .Low = 6};
    std::any_cast<pk::PlayClipNode&>(graph.FindNode(play)->properties).Clip = clip;
+   const pk::AssetId skeleton{.High = 7, .Low = 8};
+   graph.GetProperties() = pk::AnimationGraphProperties{.Skeleton = skeleton};
    pk::SaveGraph(graph, registry, graphs / "Walk.pkgraph");
    Touch(graphs / "Walk.pkgraph");
    database.Refresh();
@@ -434,6 +436,8 @@ TEST_CASE("Animation graph files compile into animation graph assets, or report 
    const pk::AnimationGraphAsset& asset = handle.Wait();
    REQUIRE(asset.graph.GetClips().size() == 1);
    CHECK(asset.graph.GetClips()[0] == clip);
+   // The skeleton the graph is authored against, for its joint names to be found on other rigs.
+   CHECK(asset.skeleton == skeleton);
 }
 
 

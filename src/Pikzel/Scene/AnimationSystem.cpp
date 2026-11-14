@@ -146,8 +146,17 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
                   Wait(RequestClip(clip));
                }
             }
+            // The skeletons the graph and its masks name joints of, to find those joints on
+            // characters of other rigs.
             for (const AssetId mask : asset->graph.GetMasks()) {
-               Wait(RequestMask(mask));
+               AssetHandle<BoneMaskAsset>& maskHandle = RequestMask(mask);
+               Wait(maskHandle);
+               if (const BoneMaskAsset* maskAsset = maskHandle.Get(); maskAsset != nullptr && !maskAsset->skeleton.IsNull()) {
+                  Wait(RequestSkeleton(maskAsset->skeleton));
+               }
+            }
+            if (!asset->skeleton.IsNull()) {
+               Wait(RequestSkeleton(asset->skeleton));
             }
          }
       }
@@ -170,6 +179,13 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
 
 void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
    for (const AssetId id : ids) {
+      // Masks and IK chains are also resolved through the skeletons they were authored against,
+      // which are not part of their keys, so a skeleton that changed resolves them all again: a
+      // rare event, and cheap to recover from.
+      if (m_Skeletons.contains(id)) {
+         m_MaskWeights.clear();
+         m_IKChains.clear();
+      }
       m_Skeletons.erase(id);
       m_Clips.erase(id);
       m_Graphs.erase(id);
@@ -330,6 +346,21 @@ const Retarget& AnimationSystem::FindRetarget(const AssetId sourceId, const Skel
 }
 
 
+std::optional<ReferenceSkeleton> AnimationSystem::FindReferenceSkeleton(const AssetId referenceId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+   if (referenceId.IsNull() || referenceId == skeletonId) {
+      return ReferenceSkeleton{};
+   }
+   AssetHandle<SkeletonAsset>& handle = RequestSkeleton(referenceId);
+   const SkeletonAsset* reference = handle.Get();
+   if (reference == nullptr) {
+      // Without it, names are only found as they are, which is the best that can be done for a
+      // reference that is missing; one still loading is waited for.
+      return handle.GetStatus() == AssetStatus::Loading ? std::nullopt : std::optional(ReferenceSkeleton{});
+   }
+   return ReferenceSkeleton{.skeleton = &reference->skeleton, .retarget = &FindRetarget(referenceId, *reference, skeletonId, skeleton)};
+}
+
+
 std::span<const float> AnimationSystem::FindMaskWeights(const AssetId maskId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
    const auto key = std::pair(maskId, skeletonId);
    if (const auto found = m_MaskWeights.find(key); found != m_MaskWeights.end()) {
@@ -339,9 +370,13 @@ std::span<const float> AnimationSystem::FindMaskWeights(const AssetId maskId, co
    if (mask == nullptr) {
       return {};
    }
+   const std::optional<ReferenceSkeleton> reference = FindReferenceSkeleton(mask->skeleton, skeletonId, skeleton);
+   if (!reference) {
+      return {};
+   }
    std::vector<float>& weights = m_MaskWeights[key];
    weights.resize(skeleton.skeleton.GetJointCount());
-   const std::vector<std::string> missing = ResolveBoneMask(mask->mask, skeleton.skeleton, weights);
+   const std::vector<std::string> missing = ResolveBoneMask(mask->mask, skeleton.skeleton, weights, *reference);
    if (!missing.empty()) {
       PKZL_CORE_LOG_WARN("Bone mask '{}' names {} joint(s) that skeleton '{}' does not have, such as '{}'. They are left out.", mask->name, missing.size(), skeleton.name, missing.front());
    }
@@ -354,8 +389,12 @@ std::span<const ResolvedIKChain> AnimationSystem::FindIKChains(const AssetId gra
    if (const auto found = m_IKChains.find(key); found != m_IKChains.end()) {
       return found->second;
    }
+   const std::optional<ReferenceSkeleton> reference = FindReferenceSkeleton(graph.skeleton, skeletonId, skeleton);
+   if (!reference) {
+      return {};
+   }
    std::vector<ResolvedIKChain>& chains = m_IKChains[key];
-   chains = ResolveIKChains(graph.graph.GetIKs(), skeleton.skeleton);
+   chains = ResolveIKChains(graph.graph.GetIKs(), skeleton.skeleton, *reference);
    for (const ResolvedIKChain& chain : chains) {
       if (!chain.problem.empty()) {
          PKZL_CORE_LOG_WARN("An IK node of graph '{}' does nothing on skeleton '{}': {}", graph.name, skeleton.name, chain.problem);

@@ -71,6 +71,12 @@ struct IKDebugChain {
 // works with clips once they are sampled (blending, state machines, IK, root motion, events) never
 // knows a clip was retargeted.
 //
+// The joints a graph's IK nodes and bone masks name are written against the skeleton each was
+// authored on, and on a character of another rig are found through the same Retarget from that
+// skeleton to the character's (see ReferenceSkeleton). Sockets are not: a Socket names a joint of
+// its parent's own skeleton, chosen from that skeleton's joints, so there is nothing to map from.
+// The editor maps one once, when it moves it to a character of another rig (RetargetAttachment).
+//
 // IK
 // --
 // A graph's IK nodes name their joints, which are resolved against each skeleton the graph plays
@@ -196,13 +202,19 @@ private:
    // The Retarget from one skeleton to another, made the first time it is asked for.
    const Retarget& FindRetarget(AssetId sourceId, const SkeletonAsset& source, AssetId targetId, const SkeletonAsset& target);
 
-   // The mask's weight for each joint of the skeleton, resolved the first time it is asked for
-   // (reporting joints it names that the skeleton does not have); empty if the mask has not
-   // loaded, or failed to.
+   // The reference skeleton (see Animation/Retarget.h) for joint names written against
+   // referenceId, resolved on the skeleton: empty, so that names are found as they are, when there
+   // is no reference, it is the skeleton itself, or it failed to load; nothing while it is loading.
+   std::optional<ReferenceSkeleton> FindReferenceSkeleton(AssetId referenceId, AssetId skeletonId, const SkeletonAsset& skeleton);
+
+   // The mask's weight for each joint of the skeleton, resolved the first time it is asked for,
+   // through the skeleton the mask was authored against (reporting joints it names that cannot be
+   // found); empty if the mask, or that skeleton, has not loaded.
    std::span<const float> FindMaskWeights(AssetId maskId, AssetId skeletonId, const SkeletonAsset& skeleton);
 
-   // The graph's IK chains resolved against the skeleton (see ResolveIKChains), the first time
-   // they are asked for, reporting any that cannot be.
+   // The graph's IK chains resolved against the skeleton (see ResolveIKChains), through the
+   // skeleton the graph was authored against, the first time they are asked for, reporting any
+   // that cannot be. Empty while the graph's skeleton is loading.
    std::span<const ResolvedIKChain> FindIKChains(AssetId graphId, const AnimationGraphAsset& graph, AssetId skeletonId, const SkeletonAsset& skeleton);
 
    // Plays the Animator's clip, or its graph, for deltaTime seconds, into the joint-local pose.

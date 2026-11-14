@@ -13,8 +13,9 @@ namespace Pikzel {
 // The skeleton is always the parent's (the SkeletonPose on the parent entity), so the
 // hierarchy says what an entity is attached to, and the Socket only which joint. Godot's
 // BoneAttachment3D and Unreal's sockets work the same way: attach to a parent, naming one of
-// its bones. Moving an attached entity to another character keeps its Transform, so it lands
-// on the joint of the same name there, at the same offset.
+// its bones. Moving an attached entity to another character of the same skeleton keeps its
+// Transform, so it lands on the joint of the same name there, at the same offset; the editor
+// carries it to a skeleton of another rig through the joint map (see RetargetAttachment).
 //
 // The joint is named, not numbered, for the same reasons as bone masks and IK nodes: a
 // re-exported skeleton may number its joints differently, and the scene file stays readable.

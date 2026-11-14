@@ -14,6 +14,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -134,6 +135,32 @@ rtm::quatf FindAxisRotation(const std::span<const rtm::vector4f> source, const s
 // right (into the source's space, D, back out).
 rtm::quatf ChangeSpace(const rtm::quatf& rotation, const rtm::quatf& orientation) {
    return rtm::quat_mul(rtm::quat_mul(rtm::quat_conjugate(orientation), rotation), orientation);
+}
+
+
+// The shortest rotation that turns direction from onto direction to, neither of which need be of
+// unit length. The identity if either is too short to have a direction.
+rtm::quatf RotationBetween(const rtm::vector4f& from, const rtm::vector4f& to) {
+   constexpr float minLength = 1e-6f;
+   const float fromLength = rtm::vector_length3(from);
+   const float toLength = rtm::vector_length3(to);
+   if (fromLength < minLength || toLength < minLength) {
+      return rtm::quat_identity();
+   }
+   const rtm::vector4f a = rtm::vector_div(from, rtm::vector_set(fromLength));
+   const rtm::vector4f b = rtm::vector_div(to, rtm::vector_set(toLength));
+   const float cosine = rtm::vector_dot3(a, b);
+   if (cosine < -0.9999f) {
+      // Opposite directions: half a turn, about any axis perpendicular to them.
+      rtm::vector4f axis = rtm::vector_cross3(a, rtm::vector_set(1.0f, 0.0f, 0.0f));
+      if (const float axisLength = rtm::vector_length3(axis); axisLength < 1e-3f) {
+         axis = rtm::vector_cross3(a, rtm::vector_set(0.0f, 1.0f, 0.0f));
+      }
+      return rtm::quat_from_axis_angle(rtm::vector_normalize3(axis), std::numbers::pi_v<float>);
+   }
+   // (a × b, 1 + a · b) is the rotation by twice the angle between them, halved by normalising.
+   const rtm::vector4f axis = rtm::vector_cross3(a, b);
+   return rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), 1.0f + cosine));
 }
 
 
@@ -678,6 +705,91 @@ Clip RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& so
    std::vector<ClipEvent> events(clip.GetEvents().begin(), clip.GetEvents().end());
    Clip retargeted(clip.GetDuration(), frameCount, std::move(joints), std::move(rotations), std::move(translations), {}, std::move(rootMotion), std::move(events));
    return clip.IsAdditive() ? MakeAdditiveClip(retargeted, target.GetRestPose()) : retargeted;
+}
+
+
+std::optional<uint16_t> FindRetargetedJoint(const std::string_view name, const Skeleton& target, const ReferenceSkeleton& reference) {
+   if (const std::optional<uint16_t> joint = target.FindJoint(name)) {
+      return joint;
+   }
+   if (reference.skeleton == nullptr || reference.retarget == nullptr) {
+      return std::nullopt;
+   }
+   assert(reference.retarget->GetSourceJointCount() == reference.skeleton->GetJointCount() && reference.retarget->GetTargetJointCount() == target.GetJointCount() && "FindRetargetedJoint needs the Retarget from the reference to the target");
+   const std::optional<uint16_t> referenceJoint = reference.skeleton->FindJoint(name);
+   if (!referenceJoint) {
+      return std::nullopt;
+   }
+   // The map runs from target joints to source joints; a joint is found once, when a graph or mask
+   // is first resolved for a skeleton, so a search of it is fine.
+   const std::span<const uint16_t> sourceJoints = reference.retarget->GetSourceJoints();
+   if (const auto found = std::ranges::find(sourceJoints, *referenceJoint); found != sourceJoints.end()) {
+      return static_cast<uint16_t>(found - sourceJoints.begin());
+   }
+   return std::nullopt;
+}
+
+
+std::optional<RetargetedAttachment> RetargetAttachment(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const uint16_t sourceJoint, const rtm::vqvf& offset) {
+   assert(retarget.GetSourceJointCount() == source.GetJointCount() && retarget.GetTargetJointCount() == target.GetJointCount() && "RetargetAttachment needs the Retarget from source to target");
+   assert(sourceJoint < source.GetJointCount());
+
+   // The target joint each source joint maps to: the map runs the other way.
+   const std::span<const uint16_t> sourceJoints = retarget.GetSourceJoints();
+   const auto findTargetJoint = [&](const uint16_t s) -> std::optional<uint16_t> {
+      if (const auto found = std::ranges::find(sourceJoints, s); found != sourceJoints.end()) {
+         return static_cast<uint16_t>(found - sourceJoints.begin());
+      }
+      return std::nullopt;
+   };
+
+   // The joint, or its nearest mapped ancestor, and the target joint it maps to.
+   const std::span<const uint16_t> sourceParents = source.GetParents();
+   uint16_t s = sourceJoint;
+   std::optional<uint16_t> t = findTargetJoint(s);
+   while (!t && sourceParents[s] != NoParent) {
+      s = sourceParents[s];
+      t = findTargetJoint(s);
+   }
+   if (!t) {
+      return std::nullopt;
+   }
+
+   const rtm::vqvf& sourceJointRest = source.GetModelRestPose()[s];
+   const rtm::vqvf& targetJointRest = target.GetModelRestPose()[*t];
+   const rtm::quatf orientation = retarget.GetOrientation();
+
+   // The attachment in the source's model space, in the rest pose. Attached to an unmapped joint,
+   // it is placed by that joint's rest transform, and carried by the mapped ancestor's.
+   const rtm::vqvf attachment = rtm::vqv_mul(offset, source.GetModelRestPose()[sourceJoint]);
+
+   // The swing between the rest poses, of the bone that ends at the joint: from the nearest mapped
+   // ancestor of the target joint to it, and from the source joint that ancestor maps to, to the
+   // source joint, seen from the target's model space. None for a joint with no mapped ancestor
+   // (the hips), as there is then no bone to compare.
+   rtm::quatf swing = rtm::quat_identity();
+   const std::span<const uint16_t> targetParents = target.GetParents();
+   for (uint16_t ancestor = targetParents[*t]; ancestor != NoParent; ancestor = targetParents[ancestor]) {
+      if (const uint16_t sourceAncestor = sourceJoints[ancestor]; sourceAncestor != NoSourceJoint) {
+         const rtm::vector4f sourceBone = rtm::vector_sub(sourceJointRest.translation, source.GetModelRestPose()[sourceAncestor].translation);
+         const rtm::vector4f targetBone = rtm::vector_sub(targetJointRest.translation, target.GetModelRestPose()[ancestor].translation);
+         swing = RotationBetween(rtm::quat_mul_vector3(sourceBone, orientation), targetBone);
+         break;
+      }
+   }
+
+   // Carried to the target's model space about the joint: rotated by the orientation, then swung,
+   // its distance from the joint scaled.
+   const rtm::vector4f fromJoint = rtm::vector_sub(attachment.translation, sourceJointRest.translation);
+   const rtm::vector4f carried = rtm::quat_mul_vector3(rtm::vector_mul(rtm::quat_mul_vector3(fromJoint, orientation), retarget.GetScale()), swing);
+   const rtm::vector4f position = rtm::vector_add(targetJointRest.translation, carried);
+   const rtm::quatf rotation = rtm::quat_mul(rtm::quat_mul(attachment.rotation, orientation), swing);
+
+   // And back into the target joint's space.
+   const rtm::vqvf inverseJoint = rtm::vqv_inverse(targetJointRest, rtm::vector_set(1.0f));
+   RetargetedAttachment result{.joint = *t};
+   result.offset = rtm::vqv_set(rtm::quat_normalize(rtm::quat_mul(rotation, rtm::quat_conjugate(targetJointRest.rotation))), rtm::vqv_mul_point3(position, inverseJoint), offset.scale);
+   return result;
 }
 
 }

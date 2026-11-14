@@ -376,6 +376,7 @@ TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file]
 TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
    const pk::AnimationGraphAsset graph{
       .name = "Locomotion",
+      .skeleton = s_OtherId,
       .graph = pk::CompiledAnimationGraph(
          {
             {.kind = pk::AnimationNodeKind::SampleClip, .clip = 1, .value = 0, .source = {pk::NodeId{7}}},
@@ -393,6 +394,7 @@ TEST_CASE("Compiled animation graphs round-trip", "[asset][file][animation]") {
    };
    const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
    CHECK(loaded.name == "Locomotion");
+   CHECK(loaded.skeleton == s_OtherId);
    CHECK(loaded.graph == graph.graph);
    CHECK(loaded.graph.GetStateCount() == 2);
    CHECK(loaded.graph.GetPoseBufferCount() == 1);
