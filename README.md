@@ -131,22 +131,17 @@ glTF and FBX models are supported today. Texture compression, mesh optimisation 
 
 ## Animation and IK
 
-Animation is a major focus of the engine.
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor and played by characters. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
 
-The intention is to implement a custom animation system supporting:
+Still to come:
 
-- Skeletal animation
-- Animation clips and blending
-- Animation state machines
-- Layered animation and masks
-- Animation graphs
-- Procedural animation
-- Inverse kinematics
+- Sockets, attaching objects to joints
 - Animation retargeting
+- Procedural animation
 - Physics-driven animation
 - Motion matching
 
-A custom node graph framework will provide the foundation for visual animation authoring, without relying on non-standard Dear ImGui extensions.
+Animation graphs are built on the engine's node graph framework (see [docs/NodeGraph.md](docs/NodeGraph.md)), whose editor uses thedmd's imgui-node-editor.
 
 ## Scripting
 
@@ -233,14 +228,14 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md) and [`docs/Animation.md`](docs/Animation.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md) and [`docs/IK.md`](docs/IK.md)) |
 
 
 ## Project Status
 
 <em>Early development / Initial architecture</em>
 
-The foundations (core, rendering, scene, editor, assets, node graphs) are in place, and work has started on animation. Ticked items are done; the rest are planned, roughly in order within each area.
+The foundations (core, rendering, scene, editor, assets, node graphs) are in place, and animation and IK are well under way. Ticked items are done; the rest are planned, roughly in order within each area.
 
 ### Core and Platform
 
@@ -331,8 +326,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Animation events
 - [x] Blending and additive animation
 - [x] Layers and masks
-- [ ] Blend spaces
-- [ ] State machines
+- [x] Blend spaces
+- [x] State machines
 - [x] Animation graphs
 - [ ] Sockets (objects following joints)
 - [ ] Animating non-joint nodes
@@ -344,14 +339,15 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 
 ### Inverse Kinematics
 
-- [ ] Two-bone IK with pole vectors
-- [ ] Look-at constraints
-- [ ] FABRIK and CCD
+- [x] Two-bone IK with pole vectors
+- [x] Look-at and aim constraints
+- [x] FABRIK
+- [x] IK in the animation graph
+- [ ] CCD
 - [ ] Jacobian / damped least squares solver
 - [ ] Joint limits
 - [ ] Multiple weighted constraints
 - [ ] Foot placement and other procedural animation
-- [ ] IK in the animation graph
 
 ### Physics
 

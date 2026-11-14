@@ -1,6 +1,6 @@
 # Inverse Kinematics
 
-Inverse kinematics (IK) works a pose out backwards. Animation says how each joint turns and the hand lands wherever that takes it. IK starts from where the hand must be and turns the joints to put it there. Games use it to correct authored animation against a world the animator never saw: feet on uneven ground, a hand on a door handle, a head that follows the player, a weapon aimed at a target. The plan, and the reasons behind it, are in [IKBrief.md](IKBrief.md). This document describes what exists.
+Inverse kinematics (IK) works a pose out backwards. Animation says how each joint turns and the hand lands wherever that takes it. IK starts from where the hand must be and turns the joints to put it there. Games use it to correct authored animation against a world the animator never saw: feet on uneven ground, a hand on a door handle, a head that follows the player, a weapon aimed at a target. IK is always a correction applied to a pose that animation has already made, not a replacement for it: the arm still swings as the clip says, and IK moves the hand the last few centimetres. That decides most of the design below.
 
 ## Pieces
 
@@ -29,7 +29,7 @@ A pose is joint-local, each joint relative to its parent, because that is what b
 
 Blending joint-local rotations rather than the target is what makes a half-weight IK look right: blending the target would drag the hand along a straight line, through the body if need be, where blending rotations moves it on the arc the limb can follow.
 
-Solvers only ever rotate. A joint's translation and scale, relative to its parent, are left alone, so bone lengths never change. That holds under non-uniform scale too: RTM's `vqvf` composes rotation, translation and scale separately, so turning a parent rotates its child's offset without stretching it. (The brief expected non-uniform scale to break this and asked for a warning; with `vqvf` it does not, and there is none.) Negative scale, a mirror, is the one case RTM combines through matrices, and there the written-back rotation is not exact.
+Solvers only ever rotate. A joint's translation and scale, relative to its parent, are left alone, so bone lengths never change. That holds under non-uniform scale too: RTM's `vqvf` composes rotation, translation and scale separately, so turning a parent rotates its child's offset without stretching it. So non-uniform scale needs no warning. Negative scale, a mirror, is the one case RTM combines through matrices, and there the written-back rotation is not exact.
 
 ## Chains
 
@@ -71,7 +71,7 @@ Model space is the space of the skeleton's entity, which carries the model's imp
 
 The compiled form is the same pattern as blend spaces and state machines: one flat `AnimationGraphNode` of kind `IK`, whose `ik` indexes the graph's `AnimationIK`s, holding the solver, the joint names, where its position, rotation and pole come from, and the settings. Each of those is an `AnimationIKValue`: the first of its value slots (three floats for a Vector3, four for a Quaternion, laid out as described in `AnimationGraph.h`), and, for a Target Transform's output, which Target Transform it is, since its value is there only while the target has an entity. A Target Transform's outputs are slots among the constants, which the instance overwrites from the targets handed to `EvaluatePose`; putting them after the constants would mean renumbering them once the constants were all known. Joints are kept **by name**, as bone masks are, because one graph plays on several skeletons of a rig and a re-exported skeleton may number its joints differently. `ResolveIKChains` turns the names into a chain for a skeleton, once per graph and skeleton (the animation system caches them), or a reason it cannot: a joint the skeleton lacks, a first joint that is not above the last, a Two-bone end joint without two joints above it. A node without a chain, whose position comes from a target with no entity, or at a negligible weight passes its pose through, so the character keeps animating while a problem is fixed. A rotation or pole from a target with no entity counts as unlinked.
 
-Aim IK takes one Chain Weight for every joint but the last, which takes the rest, rather than a weight per joint as the brief proposed: one number distributes a turn the way it is usually wanted and keeps the node as simple to author as the others.
+Aim IK takes one Chain Weight for every joint but the last, which takes the rest, rather than a weight per joint: one number distributes a turn the way it is usually wanted and keeps the node as simple to author as the others.
 
 ## Targets
 
@@ -83,7 +83,7 @@ target in model space = target world · (skeleton world)⁻¹ · (root motion)�
 
 (row vectors, as everywhere in Pikzel). The last factor is why the conversion happens there and not earlier. Root motion moves the character after its pose is made, so a target converted through where the character was would be a whole update's motion off, and a hand held on a rail would slide along it as the character walked. The root motion is known only once `Update` has run, so the conversion waits for it. `AnimationSystem::Update` takes `willApplyRootMotion`, since only the caller knows whether it will apply the motion: the editor applies it only in play mode.
 
-World transforms are worked out from the `Transform`s for each target (`Scene::ComputeWorldTransform`) rather than read from `WorldTransform`, so a target moved by gameplay earlier in the frame is followed without a frame's lag, without having to update every world transform before animation. The brief proposed updating them first; the walk up a target's few ancestors is cheaper and keeps the frame's order as it was. A target attached to a joint of another character (one hand reaching for a weapon held in the other) still lags a frame, as attachments follow joints only after posing. Ordering characters by such dependencies is left until a game needs it.
+World transforms are worked out from the `Transform`s for each target (`Scene::ComputeWorldTransform`) rather than read from `WorldTransform`, so a target moved by gameplay earlier in the frame is followed without a frame's lag, without having to update every world transform before animation. Updating every world transform before animation would also work; the walk up a target's few ancestors is cheaper and keeps the frame's order as it was. A target attached to a joint of another character (one hand reaching for a weapon held in the other) still lags a frame, as attachments follow joints only after posing. Ordering characters by such dependencies is left until a game needs it.
 
 ## Debugging
 
@@ -108,8 +108,14 @@ World transforms are worked out from the `Transform`s for each target (`Scene::C
 
 ## Not yet
 
-- **Joint limits and CCD**, then **Jacobian solvers** (damped least squares, several end effectors, weighted constraints): steps 5 and 6 of the brief's build order, when a character needs them.
-- **Foot placement**, which needs ground raycasts, and so the physics subsystem.
+Each of these is added when a character needs it, not before.
+
+- **Joint limits and CCD.** Limits are best represented as **swing and twist**: a rotation decomposed into a twist about the bone's own axis and a swing of that axis, the swing limited to a cone (or an ellipse, for a shoulder that moves further forwards than backwards) and the twist to a range. That matches how anatomical joints are described and how physics engines describe ragdoll joints, so the same limits, kept as data beside the skeleton, can serve both. CCD (Cyclic Coordinate Descent) comes with them: it turns one joint at a time, from the end towards the root, so a limit is applied after each step, where FABRIK's position-based passes make limits awkward. It tends to curl the end of a chain, which is the price.
+- **Jacobian solvers.** Jacobian transpose and damped least squares linearise the chain (how the end moves for a small turn of each joint) and step towards the target. They handle several end effectors at once, **multiple weighted constraints** (a hand reaching while the elbow keeps clear of the body) and **collision avoidance**, and are the road to full-body IK. Damped least squares adds a damping term that keeps the step sane near singular configurations, such as a straight arm, where the plain pseudo-inverse turns joints wildly. A general constraint system, every solver taking a list of constraint objects, waits for these: two of the three solvers so far have closed-form answers that no such list could feed.
+- **Foot placement**, which needs ground raycasts, and so the physics subsystem. It is where a softened Two-bone IK, slowing the approach to full extension so a knee does not visibly snap straight, and lowering the hips to keep both feet reachable belong.
+- **Stretching**, letting a limb grow slightly past full extension to reach a target. It hides small gaps but changes bone lengths, so it would be an option of Two-bone IK rather than a solver of its own.
+- **Smoothing targets.** A target that jumps (a new enemy picked) makes the solved pose jump. Smoothing belongs with the target, as a rate or a spring, and should share one implementation with smoothing a blend space's point.
+- **IK outside graphs.** Gameplay can already call the solvers directly, but asking the animation system for a one-off reach on a character, without a graph node, would need a second path for resolving targets. Graph nodes only, until a game needs it.
 - **Per-joint weights for Aim IK**, if one chain weight proves too coarse. The graph editor would need list editing of plain node fields first.
 - **A gizmo for targets** in the viewport. A target entity is moved by the transform gizmo already; a gizmo for Vector3 inputs, in the skeleton's space, would make typed-in points easier to place than numbers.
 - **Nodes that compute values** (an offset added to a Target Transform's position, a blend between two points). The IK nodes take plain values so these can feed them; whether a value is there (a target without an entity) would then have to flow through them too.
