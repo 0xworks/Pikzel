@@ -277,8 +277,8 @@ struct TwoBoneIKNode {
 // look-at is exactly Aim IK of one joint with no offset.
 //
 // The chain is named by its first and last joints, with one weight for all of them, rather than a
-// weight per joint, which the brief (docs/IKBrief.md) proposed: one weight distributes a turn the
-// way it is usually wanted, and keeps the node as simple to author as the others.
+// weight per joint: one weight distributes a turn the way it is usually wanted, and keeps the node
+// as simple to author as the others.
 struct AimIKNode {
    rtm::vector4f Target = rtm::vector_zero();
    std::string FirstJoint;

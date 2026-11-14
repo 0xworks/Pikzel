@@ -1,6 +1,6 @@
 # Animation
 
-This document describes Pikzel's skeletal animation as it stands: skeletons, skins and animations imported from glTF, clips and their playback, animation graphs and their compiler, the `Animator` that plays a graph or a clip on a skeleton in a scene, and skinning on the GPU. The design it is heading towards (blending, state machines, IK, retargeting) is set out in [AnimationBrief.md](AnimationBrief.md), whose sections move here as they are built. So far that is the first three steps of its build order and the start of the fourth: a character can be imported and drawn playing one of its clips, looping or not, at any speed, forwards or backwards, with the editor's clip viewer to pause, step and scrub it and to place its events; a clip's root motion can be taken out of it on import and moves the character instead; a clip's events are reported as playback passes them; and an animation graph, so far of clip players only, can be authored in the editor, compiled as an asset, and played by a character.
+This document describes Pikzel's skeletal animation as it stands: skeletons, skins and animations imported from glTF and FBX, clips and their playback, animation graphs and their compiler, the `Animator` that plays a graph or a clip on a skeleton in a scene, and skinning on the GPU. The design it grew from is set out in [AnimationBrief.md](AnimationBrief.md), whose sections move here as they are built. So far that is the first seven steps of its build order. A character can be imported and drawn playing one of its clips, looping or not, at any speed, forwards or backwards, with the editor's clip viewer to pause, step and scrub it and to place its events. A clip's root motion can be taken out of it on import and moves the character instead, and a clip's events are reported as playback passes them. Animation graphs blend, layer and add poses through bone masks, mix clips in synchronised 1D and 2D blend spaces, and switch between states in state machines; they are authored in the editor, compiled as assets, played by characters and debugged live. IK nodes in the same graphs correct the result, and are described in [IK.md](IK.md). Retargeting and compression are the steps left.
 
 ## Pieces
 
@@ -51,7 +51,7 @@ glTF skins, animations ──ImportGltf──► SkinData + SkinVertex per verte
 
 A `Skeleton` holds joints as parallel arrays: names, parents and rest pose (each joint relative to its parent, as RTM `vqvf`, the engine's transform type). **Parents come before children**: the constructor throws unless every joint's parent has a lower index. Turning a pose from joint-local to model space (`LocalToModel`) is then one forward loop, each joint combined with its parent's result, which has already been computed.
 
-What the rest pose implies is computed once, when the skeleton is built, rather than by everything that needs it every frame: each joint's model space rest transform and its inverse, and each joint's length (the distance to its first child, or for a leaf, half its parent's length; a root with no children has length 0). The skeleton view draws the lengths, and IK will need them.
+What the rest pose implies is computed once, when the skeleton is built, rather than by everything that needs it every frame: each joint's model space rest transform and its inverse, and each joint's length (the distance to its first child, or for a leaf, half its parent's length; a root with no children has length 0). The skeleton view draws the lengths. (IK measures its chains from the pose instead, since the pose, not the rest pose, is what it corrects.)
 
 A skeleton's model space is the space of the node its root joint hangs from, not of the model or the world. In a scene, that is the entity holding its `SkeletonPose` (see [In the scene](#in-the-scene)).
 
@@ -164,7 +164,7 @@ Joints as entities would make attaching an object to a hand trivial (parent it t
 - `SkeletonPose` is the skeleton in the scene: the skeleton asset, and the current pose, each joint in the skeleton's model space. It goes on the entity the skeleton hangs from, often an "Armature" node that carries the exporter's axis change and unit scale (lying on its back, in centimetres), so its entity's space *is* the pose's space, with nothing to name or keep in step. The renderer reads the pose from here.
 - `Animator` plays a clip on a skeleton. It goes on the character, the entity that root motion moves and that tools, scripts and, later, a collider look for. It does not name its skeleton: it plays the `SkeletonPose` on its own entity or, if there is none, the first one below it, depth-first, that no other Animator is nearer to (`FindAnimatedSkeleton`).
 
-Each update every skeleton is put in its rest pose, and Animators play their clips over that. So a skeleton with no Animator, because it was removed or never added, stands in its rest pose, and its meshes are still drawn. Later, IK, procedural animation and ragdolls will read and write the same pose, which is why it should not belong to clip playback. Unity divides the work the same way: its skinned mesh renderer and root bone draw a skeleton whatever animates it, and its Animator, on the character, is optional.
+Each update every skeleton is put in its rest pose, and Animators play their clips over that. So a skeleton with no Animator, because it was removed or never added, stands in its rest pose, and its meshes are still drawn. Procedural animation and ragdolls will later read and write the same pose, which is why it should not belong to clip playback. (IK so far runs inside animation graphs, on the pose the graph makes.) Unity divides the work the same way: its skinned mesh renderer and root bone draw a skeleton whatever animates it, and its Animator, on the character, is optional.
 
 The earlier design kept the pose in the Animator, with a reference to the entity the skeleton hangs from. It needed two fields that meant little to anyone placing a character, could go stale when entities moved, and removing the Animator removed the pose, so the character vanished. Finding the skeleton rather than naming it costs a short walk below the Animator each update; a character has only a few entities, and that walk is cheaper than keeping a reference right.
 
@@ -432,7 +432,7 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 
 ## Not yet
 
-The rest of the brief's build order, starting with retargeting (IK has its own list, in [IK.md](IK.md#not-yet)). Closer to what exists:
+The rest of the brief's build order: retargeting, then compression (IK has its own list, in [IK.md](IK.md#not-yet)). Closer to what exists:
 
 - **Nodes that compute numbers.** A value input takes a graph input or a value written on the node; arithmetic between them (scaling a speed, say) needs math nodes in animation graphs. With them, transition conditions could become graphs where a list cannot say enough.
 - **Graph input hints at run time.** A compiled graph keeps its inputs' names and defaults, but not their limits and units, so the properties panel edits them as plain numbers.
@@ -441,7 +441,6 @@ The rest of the brief's build order, starting with retargeting (IK has its own l
 - **A view of a 2D blend space** in the editor: its samples, triangles and the watched character's point drawn on a plane, with samples dragged to place them, as Unreal's blend space editor does. Positions are typed on the node for now.
 - **Naming a blend space's axes**, and giving them ranges, so that the node says "Speed" and "Direction" rather than X and Y.
 
-- **Root motion in the editor.** Characters play in place while a scene is edited (see [Root motion](#root-motion)). A play mode, which runs a copy of the scene, is where they will move.
 - **A character controller** to hand root motion to, once there is physics, rather than writing it straight to the Transform. The animation system should go on producing the motion in the target's space; the physics subsystem, not animation, should decide how a target with a controller takes it.
 - **Dispatching events** to scripts and audio, which do not exist yet. Events are listed on the Animator for whatever reads them.
 - **A preview of the extracted root motion path** in the clip import settings.
