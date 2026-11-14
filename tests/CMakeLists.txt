@@ -17,6 +17,7 @@ target_sources(
       Animation/AnimationIKTests.cpp
       Animation/ClipTests.cpp
       Animation/PlaybackTests.cpp
+      Animation/RetargetTests.cpp
       Animation/RootMotionTests.cpp
       Animation/SkeletonTests.cpp
       Animation/StateMachineTests.cpp

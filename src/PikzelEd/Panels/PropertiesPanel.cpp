@@ -84,32 +84,51 @@ const AssetInfo* FindAnimatedSkeletonAsset(const Scene& scene, const AssetDataba
 }
 
 
-// A combo box, in the current row's value cell, choosing a clip made for skeleton (the clips
-// imported from the same model, until retargeting lets one skeleton's clips play on another), or
-// none. A clip dropped from the asset browser is taken whatever it was made for, and the animation
-// system reports it if it does not fit. Returns whether the clip changed.
+// A combo box, in the current row's value cell, choosing a clip, or none. The clips imported from
+// the same model as skeleton come first, as they were made for it; then those of other models,
+// which the animation system retargets to the skeleton (see Animation/Retarget.h), with the file
+// each comes from. Which skeleton a clip was made for is not known without loading it, so its
+// model stands in for it. A clip dropped from the asset browser is taken too. Returns whether the
+// clip changed.
 bool ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, const AssetDatabase& assets) {
    bool isChanged = false;
+   const auto choose = [&](const AssetInfo& asset, const std::string& label) {
+      const ScopedId assetId(&asset);
+      if (ImGui::Selectable(label.c_str(), asset.id == clip)) {
+         clip = asset.id;
+         isChanged = true;
+      }
+   };
    if (ImGui::BeginCombo("##Value", DescribeAsset(assets, clip, none).c_str())) {
       if (ImGui::Selectable(none, clip.IsNull())) {
          clip = {};
          isChanged = true;
       }
-      if (skeleton != nullptr) {
-         for (const AssetSource& source : assets.GetSources()) {
-            if (source.id != skeleton->sourceId) {
+      const AssetId ownSource = skeleton != nullptr ? skeleton->sourceId : AssetId{};
+      for (const AssetSource& source : assets.GetSources()) {
+         if (source.id != ownSource) {
+            continue;
+         }
+         for (const AssetInfo& asset : source.assets) {
+            if (asset.type == AssetType::Clip) {
+               choose(asset, asset.name);
+            }
+         }
+      }
+      bool hasOthers = false;
+      for (const AssetSource& source : assets.GetSources()) {
+         if (source.id == ownSource) {
+            continue;
+         }
+         for (const AssetInfo& asset : source.assets) {
+            if (asset.type != AssetType::Clip) {
                continue;
             }
-            for (const AssetInfo& asset : source.assets) {
-               if (asset.type != AssetType::Clip) {
-                  continue;
-               }
-               const ScopedId assetId(&asset);
-               if (ImGui::Selectable(asset.name.c_str(), asset.id == clip)) {
-                  clip = asset.id;
-                  isChanged = true;
-               }
+            if (!hasOthers) {
+               ImGui::SeparatorText("Retargeted from other models");
+               hasOthers = true;
             }
+            choose(asset, std::format("{}  ({})", asset.name, source.path.filename().string()));
          }
       }
       ImGui::EndCombo();
@@ -460,11 +479,10 @@ EditResult PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& cont
 }
 
 
-// The clip is chosen from those made for the skeleton the Animator plays (its SkeletonPose's):
-// the clips imported from the same model, until retargeting lets one skeleton's clips play on
-// another. A clip dropped from the asset browser is taken whatever it was made for, and the
-// animation system reports it if it does not fit. The skeleton is shown, to say which clips
-// are offered, but not chosen: it is found below the Animator (see FindAnimatedSkeleton).
+// The clip is chosen from any in the project, those imported with the skeleton the Animator plays
+// (its SkeletonPose's) first, and others retargeted to it (see ChooseClip). The skeleton is shown,
+// to say which clips are its own, but not chosen: it is found below the Animator (see
+// FindAnimatedSkeleton).
 EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) {
    EditResult result;
    const PropertyTable table("Animator");

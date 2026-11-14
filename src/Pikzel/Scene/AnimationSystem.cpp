@@ -4,6 +4,7 @@
 #include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Playback.h"
+#include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Core/Log.h"
@@ -18,11 +19,15 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
 #include <exception>
+#include <format>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace Pikzel {
 
@@ -147,6 +152,19 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
          }
       }
    });
+   // The skeletons clips were made for, to retarget those made for another skeleton than the one
+   // they play on.
+   std::vector<AssetId> clipSkeletons;
+   for (const auto& [id, clip] : m_Clips) {
+      if (const ClipAsset* asset = clip.Get()) {
+         clipSkeletons.push_back(asset->skeleton);
+      }
+   }
+   for (const AssetId skeleton : clipSkeletons) {
+      if (!skeleton.IsNull()) {
+         Wait(RequestSkeleton(skeleton));
+      }
+   }
 }
 
 
@@ -164,7 +182,16 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
       std::erase_if(m_IKChains, [&](const auto& chains) {
          return chains.first.first == id || chains.first.second == id;
       });
-      m_MismatchedClips.erase(id);
+      // A retarget depends on both skeletons, and a retargeted clip on the clip and both.
+      std::erase_if(m_Retargets, [&](const auto& retarget) {
+         return retarget.first.first == id || retarget.first.second == id;
+      });
+      std::erase_if(m_RetargetedClips, [&](const auto& clip) {
+         return clip.first.first == id || clip.first.second == id || clip.second.source == id;
+      });
+      std::erase_if(m_UnplayableClips, [&](const auto& clip) {
+         return clip.first == id || clip.second == id;
+      });
       // An instance of a graph that changed is made again once the new graph has loaded, and
       // carries over what it can from the old one, which is kept until then, with the graph it
       // plays.
@@ -186,8 +213,10 @@ void AnimationSystem::ReleaseAssets() {
    m_Masks.clear();
    m_MaskWeights.clear();
    m_IKChains.clear();
+   m_Retargets.clear();
+   m_RetargetedClips.clear();
    m_GraphPlayers.clear();
-   m_MismatchedClips.clear();
+   m_UnplayableClips.clear();
    m_AnimatorsWithoutSkeleton.clear();
 }
 
@@ -211,20 +240,93 @@ AnimationGraphInstance* AnimationSystem::FindGraphInstance(const Scene& scene, c
 }
 
 
-// A clip made for another skeleton would move the wrong joints, or read past the end of the
-// pose. Until retargeting exists, it is not played.
 const Clip* AnimationSystem::FindPlayableClip(const AssetId clipId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
    const ClipAsset* clipAsset = FindClip(clipId);
    if (clipAsset == nullptr) {
       return nullptr;
    }
-   if (clipAsset->skeleton != skeletonId || clipAsset->clip.GetJointCount() != skeleton.skeleton.GetJointCount()) {
-      if (m_MismatchedClips.insert(clipId).second) {
-         PKZL_CORE_LOG_WARN("Clip '{}' was made for another skeleton than '{}', and cannot be played on it", clipAsset->name, skeleton.name);
+   const auto reportUnplayable = [&](const std::string& reason) {
+      if (m_UnplayableClips.insert(std::pair(clipId, skeletonId)).second) {
+         PKZL_CORE_LOG_WARN("Clip '{}' cannot be played on skeleton '{}': {}", clipAsset->name, skeleton.name, reason);
+      }
+   };
+   if (clipAsset->skeleton == skeletonId) {
+      // A clip and skeleton out of step, such as a clip compiled against an older skeleton.
+      if (clipAsset->clip.GetJointCount() != skeleton.skeleton.GetJointCount()) {
+         reportUnplayable(std::format("it has {} joints, and the skeleton {}", clipAsset->clip.GetJointCount(), skeleton.skeleton.GetJointCount()));
+         return nullptr;
+      }
+      return &clipAsset->clip;
+   }
+
+   // Made for another skeleton: retargeted, once.
+   const auto key = std::pair(clipId, skeletonId);
+   if (const auto found = m_RetargetedClips.find(key); found != m_RetargetedClips.end()) {
+      return &found->second.clip;
+   }
+   if (m_UnplayableClips.contains(key)) {
+      return nullptr;
+   }
+   AssetHandle<SkeletonAsset>& sourceHandle = RequestSkeleton(clipAsset->skeleton);
+   const SkeletonAsset* source = sourceHandle.Get();
+   if (source == nullptr) {
+      if (sourceHandle.IsFailed() || clipAsset->skeleton.IsNull()) {
+         reportUnplayable("the skeleton it was made for, which it needs to be retargeted, did not load");
       }
       return nullptr;
    }
-   return &clipAsset->clip;
+   if (clipAsset->clip.GetJointCount() != source->skeleton.GetJointCount()) {
+      reportUnplayable(std::format("it has {} joints, and the skeleton '{}' it was made for {}", clipAsset->clip.GetJointCount(), source->name, source->skeleton.GetJointCount()));
+      return nullptr;
+   }
+   const Retarget& retarget = FindRetarget(clipAsset->skeleton, *source, skeletonId, skeleton);
+   if (!retarget.IsUsable()) {
+      reportUnplayable(std::format("none of its joints are named like those of skeleton '{}', which it was made for", source->name));
+      return nullptr;
+   }
+   RetargetedClip& retargeted = m_RetargetedClips[key];
+   retargeted.source = clipAsset->skeleton;
+   retargeted.clip = RetargetClip(clipAsset->clip, retarget, source->skeleton, skeleton.skeleton);
+   return &retargeted.clip;
+}
+
+
+const Retarget& AnimationSystem::FindRetarget(const AssetId sourceId, const SkeletonAsset& source, const AssetId targetId, const SkeletonAsset& target) {
+   const auto key = std::pair(sourceId, targetId);
+   if (const auto found = m_Retargets.find(key); found != m_Retargets.end()) {
+      return found->second;
+   }
+   const Retarget& retarget = m_Retargets.emplace(key, Retarget(source.skeleton, target.skeleton)).first->second;
+   if (!retarget.IsUsable()) {
+      return retarget;
+   }
+   PKZL_CORE_LOG_INFO("Retargeting from skeleton '{}' to '{}': {} of its {} joints mapped, scaled by {:.3f}", source.name, target.name, retarget.GetMappedJointCount(), target.skeleton.GetJointCount(), retarget.GetScale());
+
+   // How many joints are mapped says little, as rigs differ in fingers, twist joints and IK
+   // controls that do not matter much. A joint of the body itself left unmapped does: it stands at
+   // rest, and the character looks broken. Its source may be named in a way the joint map does not
+   // know yet (see GetJointSynonyms in Animation/Retarget.cpp). A joint of a chain that is mapped
+   // elsewhere along it (the middle of a spine of three, retargeted from one of two) is not, as
+   // the chain as a whole follows the source.
+   std::vector<std::string_view> unmapped;
+   const std::vector<std::string> normalized = NormalizeJointNames(target.skeleton);
+   std::set<std::string_view> mappedNames;
+   for (std::size_t i = 0; i < normalized.size(); ++i) {
+      if (retarget.GetSourceJoints()[i] != NoSourceJoint) {
+         mappedNames.insert(normalized[i]);
+      }
+   }
+   for (std::size_t i = 0; i < normalized.size(); ++i) {
+      const std::string_view part = std::string_view(normalized[i]).substr(0, normalized[i].find(' '));
+      const bool isBody = part == "hips" || part == "spine" || part == "neck" || part == "head" || part == "arm" || part == "hand" || part == "leg" || part == "foot";
+      if (isBody && !normalized[i].ends_with(" tip") && !mappedNames.contains(normalized[i])) {
+         unmapped.push_back(target.skeleton.GetJointNames()[i]);
+      }
+   }
+   if (!unmapped.empty()) {
+      PKZL_CORE_LOG_WARN("Retargeting from skeleton '{}' to '{}': {} of its body's joints, such as '{}', match none of the source's, and will not move", source.name, target.name, unmapped.size(), unmapped.front());
+   }
+   return retarget;
 }
 
 

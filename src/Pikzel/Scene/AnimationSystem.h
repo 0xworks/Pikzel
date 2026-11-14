@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Animation/AnimationGraphInstance.h"
+#include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Id.h"
@@ -12,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -44,8 +46,7 @@ struct IKDebugChain {
 // The system finds skeletons, clips, graphs and bone masks through the AssetManager, loading
 // them in the background the first time they are asked for. A skeleton that is not loaded yet
 // has no pose (and its skinned meshes are not drawn) until it is; one whose Animator's clip or
-// graph is not loaded yet stands in its rest pose, and a clip made for another skeleton is not
-// played. A graph's bone masks are resolved, from weights by joint name to a weight per joint,
+// graph is not loaded yet stands in its rest pose. A graph's bone masks are resolved, from weights by joint name to a weight per joint,
 // once for each skeleton they are used on; a layer whose mask has not loaded yet is left out. The
 // Animation subsystem itself (Animation/) loads nothing and knows nothing of scenes; this is
 // where the two meet.
@@ -57,6 +58,18 @@ struct IKDebugChain {
 // they are set. It is made the first time the Animator plays
 // its graph, made again when the graph changes (another graph chosen, or the graph recompiled),
 // and dropped when the Animator, or its entity, is gone.
+//
+// Retargeting
+// -----------
+// A clip made for another skeleton than the one it plays on is retargeted to it (see
+// Animation/Retarget.h) the first time it is asked for there, and the retargeted clip kept for as
+// long as the clip and both skeletons last, so that every character with that skeleton plays the
+// one copy, and playing it costs no more than playing the skeleton's own clips. Retargeting is done
+// on the frame a clip is first played, and is quick: about a millisecond, in a release build, for
+// ten seconds of a Mixamo character's animation. The
+// Retarget between the two skeletons, which the clips share, is kept likewise. Everything that
+// works with clips once they are sampled (blending, state machines, IK, root motion, events) never
+// knows a clip was retargeted.
 //
 // IK
 // --
@@ -174,9 +187,14 @@ private:
    AssetHandle<AnimationGraphAsset>& RequestGraph(AssetId id);
    AssetHandle<BoneMaskAsset>& RequestMask(AssetId id);
 
-   // The clip, if it has loaded and was made for the skeleton; null otherwise, reporting once
-   // a clip made for another skeleton.
+   // The clip, if it has loaded, for the skeleton: the clip itself if it was made for the
+   // skeleton, or else retargeted to it (see "Retargeting" above). Null while the clip, or the
+   // skeleton it was made for, is loading, or if it cannot be played on the skeleton, which is
+   // reported once.
    const Clip* FindPlayableClip(AssetId clipId, AssetId skeletonId, const SkeletonAsset& skeleton);
+
+   // The Retarget from one skeleton to another, made the first time it is asked for.
+   const Retarget& FindRetarget(AssetId sourceId, const SkeletonAsset& source, AssetId targetId, const SkeletonAsset& target);
 
    // The mask's weight for each joint of the skeleton, resolved the first time it is asked for
    // (reporting joints it names that the skeleton does not have); empty if the mask has not
@@ -204,14 +222,23 @@ private:
    std::unordered_map<AssetId, AssetHandle<BoneMaskAsset>> m_Masks;
    // Each mask's weights for each skeleton it is used on, by (mask, skeleton).
    std::map<std::pair<AssetId, AssetId>, std::vector<float>> m_MaskWeights;
+   // Each Retarget, by (source skeleton, target skeleton).
+   std::map<std::pair<AssetId, AssetId>, Retarget> m_Retargets;
+   // A clip retargeted to a skeleton, and the skeleton the clip was made for.
+   struct RetargetedClip {
+      AssetId source;
+      Clip clip;
+   };
+   // Each retargeted clip, by (clip, target skeleton). A map's elements stay where they are as
+   // others are added, so the graph instances' clip pointers stay valid until it is invalidated.
+   std::map<std::pair<AssetId, AssetId>, RetargetedClip> m_RetargetedClips;
    // Each graph's IK chains for each skeleton it plays on, by (graph, skeleton).
    std::map<std::pair<AssetId, AssetId>, std::vector<ResolvedIKChain>> m_IKChains;
    // Each Animator's graph instance, by its entity's Id.
    std::unordered_map<Id, GraphPlayer> m_GraphPlayers;
    uint64_t m_UpdateCount = 0;
-   // Clips an Animator has asked to play on a skeleton they were not made for, each reported
-   // once.
-   std::unordered_set<AssetId> m_MismatchedClips;
+   // Clips that cannot be played on a skeleton, by (clip, skeleton), each reported once.
+   std::set<std::pair<AssetId, AssetId>> m_UnplayableClips;
    // The entities of Animators with no skeleton to play, each reported once.
    std::unordered_set<Id> m_AnimatorsWithoutSkeleton;
    // The entities of Sockets whose joint cannot be found, each reported once.
