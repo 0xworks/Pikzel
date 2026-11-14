@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/IK/IKChain.h"
 
 #include <rtm/types.h>
@@ -25,7 +26,9 @@
 // A compiled IK node names its joints, as a bone mask does, and for the same reasons (see
 // BoneMask.h): a re-exported skeleton may number its joints differently, and one graph plays on
 // several skeletons of the same rig. Whoever plays the graph resolves the names against each
-// skeleton once (ResolveIKChains), and keeps the result for as long as both last. A name the
+// skeleton once (ResolveIKChains), and keeps the result for as long as both last. The names are
+// those of the skeleton the graph was authored against, and on a skeleton of another rig, named
+// differently, each is found through the joint map from that one (see FindRetargetedJoint). A name the
 // skeleton does not have, or joints that do not make a chain, leave the node out: its input pose
 // passes through unchanged, as a bone mask leaves out joints a skeleton lacks, so the character
 // keeps animating while the problem is fixed.
@@ -110,8 +113,11 @@ struct ResolvedIKChain {
    std::string problem;
 };
 
-// Resolves each IK node's joints against the skeleton, one ResolvedIKChain per entry of iks.
-std::vector<ResolvedIKChain> ResolveIKChains(std::span<const AnimationIK> iks, const Skeleton& skeleton);
+// Resolves each IK node's joints against the skeleton, one ResolvedIKChain per entry of iks. The
+// names are those of the graph's own skeleton, which reference gives when the skeleton differs
+// from it, so that each name is found through the joint map from one to the other (see
+// FindRetargetedJoint).
+std::vector<ResolvedIKChain> ResolveIKChains(std::span<const AnimationIK> iks, const Skeleton& skeleton, const ReferenceSkeleton& reference = {});
 
 // What IK nodes need from whoever plays the graph, for one evaluation.
 struct AnimationIKInputs {

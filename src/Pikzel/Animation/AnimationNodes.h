@@ -238,9 +238,9 @@ inline constexpr std::string_view TargetPinType = "anim.Target";
 
 // The properties of an animation graph as a whole (see Graph::GetProperties): the skeleton it
 // is authored against. Tools list its joints for the joints IK nodes name to be chosen from,
-// and point out names it does not have. It is only for authoring: a compiled graph plays on any
-// skeleton, resolving the joints it names against each (see AnimationIK.h), and keeps no
-// skeleton of its own.
+// and point out names it does not have. A compiled graph keeps it (AnimationGraphAsset::skeleton)
+// but does not need it: the graph plays on any skeleton, resolving the joints it names against
+// each, through the joint map from this one on a skeleton of another rig (see AnimationIK.h).
 struct AnimationGraphProperties {
    AssetId Skeleton;
 };

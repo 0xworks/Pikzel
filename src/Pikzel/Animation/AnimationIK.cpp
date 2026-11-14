@@ -20,15 +20,16 @@ static_assert(NoParent == UINT16_MAX);
 
 namespace {
 
-// Finds a joint by name, or says why it cannot.
-std::optional<uint16_t> FindNamedJoint(const Skeleton& skeleton, const std::string& name, std::string& problem) {
+// Finds a joint by name, through the reference skeleton if there is one (see
+// FindRetargetedJoint), or says why it cannot.
+std::optional<uint16_t> FindNamedJoint(const Skeleton& skeleton, const ReferenceSkeleton& reference, const std::string& name, std::string& problem) {
    if (name.empty()) {
       problem = "No joint is named";
       return std::nullopt;
    }
-   const std::optional<uint16_t> joint = skeleton.FindJoint(name);
+   const std::optional<uint16_t> joint = FindRetargetedJoint(name, skeleton, reference);
    if (!joint) {
-      problem = std::format("The skeleton has no joint '{}'", name);
+      problem = reference.skeleton != nullptr ? std::format("The skeleton has no joint '{}', and none that the graph's skeleton's joint of that name maps to", name) : std::format("The skeleton has no joint '{}'", name);
    }
    return joint;
 }
@@ -45,16 +46,16 @@ rtm::vector4f ToAxis(const std::array<float, 3>& value, const rtm::vector4f& fal
 }
 
 
-ResolvedIKChain ResolveTwoBone(const AnimationIK& ik, const Skeleton& skeleton) {
+ResolvedIKChain ResolveTwoBone(const AnimationIK& ik, const Skeleton& skeleton, const ReferenceSkeleton& reference) {
    ResolvedIKChain resolved;
    const std::span<const uint16_t> parents = skeleton.GetParents();
-   const std::optional<uint16_t> end = FindNamedJoint(skeleton, ik.joints.empty() ? std::string() : ik.joints[0], resolved.problem);
+   const std::optional<uint16_t> end = FindNamedJoint(skeleton, reference, ik.joints.empty() ? std::string() : ik.joints[0], resolved.problem);
    if (!end) {
       return resolved;
    }
    std::optional<uint16_t> middle;
    if (ik.joints.size() > 1 && !ik.joints[1].empty()) {
-      middle = FindNamedJoint(skeleton, ik.joints[1], resolved.problem);
+      middle = FindNamedJoint(skeleton, reference, ik.joints[1], resolved.problem);
       if (!middle) {
          return resolved;
       }
@@ -85,14 +86,14 @@ ResolvedIKChain ResolveTwoBone(const AnimationIK& ik, const Skeleton& skeleton) 
 
 
 // A chain from the first joint named to the last, of at least minLength joints.
-ResolvedIKChain ResolveFirstToLast(const AnimationIK& ik, const Skeleton& skeleton, const std::size_t minLength) {
+ResolvedIKChain ResolveFirstToLast(const AnimationIK& ik, const Skeleton& skeleton, const ReferenceSkeleton& reference, const std::size_t minLength) {
    ResolvedIKChain resolved;
    if (ik.joints.size() != 2) {
       resolved.problem = "Name the chain's first and last joints";
       return resolved;
    }
-   const std::optional<uint16_t> first = FindNamedJoint(skeleton, ik.joints[0], resolved.problem);
-   const std::optional<uint16_t> last = first ? FindNamedJoint(skeleton, ik.joints[1], resolved.problem) : std::nullopt;
+   const std::optional<uint16_t> first = FindNamedJoint(skeleton, reference, ik.joints[0], resolved.problem);
+   const std::optional<uint16_t> last = first ? FindNamedJoint(skeleton, reference, ik.joints[1], resolved.problem) : std::nullopt;
    if (!last) {
       return resolved;
    }
@@ -110,19 +111,19 @@ ResolvedIKChain ResolveFirstToLast(const AnimationIK& ik, const Skeleton& skelet
 }
 
 
-std::vector<ResolvedIKChain> ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton) {
+std::vector<ResolvedIKChain> ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton, const ReferenceSkeleton& reference) {
    std::vector<ResolvedIKChain> chains;
    chains.reserve(iks.size());
    for (const AnimationIK& ik : iks) {
       switch (ik.solver) {
          case IKSolverKind::TwoBone:
-            chains.push_back(ResolveTwoBone(ik, skeleton));
+            chains.push_back(ResolveTwoBone(ik, skeleton, reference));
             break;
          case IKSolverKind::Aim:
-            chains.push_back(ResolveFirstToLast(ik, skeleton, 1));
+            chains.push_back(ResolveFirstToLast(ik, skeleton, reference, 1));
             break;
          case IKSolverKind::Fabrik:
-            chains.push_back(ResolveFirstToLast(ik, skeleton, 2));
+            chains.push_back(ResolveFirstToLast(ik, skeleton, reference, 2));
             break;
       }
    }

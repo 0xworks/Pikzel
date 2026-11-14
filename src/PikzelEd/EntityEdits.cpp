@@ -1,13 +1,17 @@
 #include "PikzelEd/EntityEdits.h"
+#include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
+
+#include <rtm/vqvf.h>
 
 #include <cassert>
 #include <exception>
@@ -16,6 +20,66 @@
 #include <utility>
 
 namespace Pikzel {
+
+namespace {
+
+// The skeleton of the entity's SkeletonPose, waiting for it to load. Null if the entity has none,
+// or it fails to load; the handle keeps it loaded while it is used.
+AssetHandle<SkeletonAsset> LoadEntitySkeleton(EditorContext& context, const Entity entity) {
+   const SkeletonPose* pose = entity.IsNull() ? nullptr : context.scene.TryGet<SkeletonPose>(entity);
+   if (pose == nullptr || pose->Skeleton.IsNull()) {
+      return {};
+   }
+   AssetHandle<SkeletonAsset> handle = context.assetManager.Load<SkeletonAsset>(pose->Skeleton);
+   try {
+      handle.Wait();
+   } catch (const std::exception& e) {
+      PKZL_LOG_WARN("Cannot load skeleton {}: {}", pose->Skeleton, e.what());
+      return {};
+   }
+   return handle;
+}
+
+
+// Carries the socket of an entity being moved from oldParent's skeleton to newParent's: the joint
+// through the joint map, and its offset so that it keeps its place on the character (see
+// RetargetAttachment). Left as it is unless both parents have skeletons, and they differ.
+void RetargetSocket(EditorContext& context, const Entity entity, const Entity oldParent, const Entity newParent) {
+   const AssetHandle<SkeletonAsset> oldHandle = LoadEntitySkeleton(context, oldParent);
+   const AssetHandle<SkeletonAsset> newHandle = LoadEntitySkeleton(context, newParent);
+   if (oldHandle.IsNull() || newHandle.IsNull() || oldHandle.GetId() == newHandle.GetId()) {
+      return;
+   }
+   const Skeleton& oldSkeleton = oldHandle.Wait().skeleton;
+   const Skeleton& newSkeleton = newHandle.Wait().skeleton;
+   Socket& socket = context.scene.Get<Socket>(entity);
+   const std::optional<uint16_t> oldJoint = oldSkeleton.FindJoint(socket.Joint);
+   if (!oldJoint) {
+      return;
+   }
+
+   // Skeletons too unlike to map keep the old behaviour: the joint of the same name, if any.
+   const Retarget retarget(oldSkeleton, newSkeleton);
+   if (!retarget.IsUsable()) {
+      return;
+   }
+   Transform& local = context.scene.Get<Transform>(entity);
+   const rtm::vqvf offset = rtm::vqv_set(local.Rotation, local.Translation, local.Scale);
+   const std::optional<RetargetedAttachment> attachment = RetargetAttachment(retarget, oldSkeleton, newSkeleton, *oldJoint, offset);
+   if (!attachment) {
+      return;
+   }
+   const std::string& newJoint = newSkeleton.GetJointNames()[attachment->joint];
+   if (newJoint != socket.Joint) {
+      PKZL_LOG_INFO("Socket of {} moved from joint {} to {}", GetEntityLabel(context.scene, entity), socket.Joint, newJoint);
+   }
+   socket.Joint = newJoint;
+   local.Translation = attachment->offset.translation;
+   local.Rotation = attachment->offset.rotation;
+   local.Scale = attachment->offset.scale;
+}
+
+}
 
 
 Entity CreateEntity(EditorContext& context, const Entity parent) {
@@ -90,10 +154,11 @@ void ReparentEntity(EditorContext& context, const Entity entity, const Entity ne
    std::optional<EntitySnapshot> before = CaptureEntity(scene, context.components, entity);
 
    // The world transform is taken before moving, while it still comes from the old parent,
-   // and expressed relative to the new one. An entity attached to a joint keeps its Transform
-   // instead, its offset from the joint, so that it moves to the joint of the same name on the
-   // new parent's skeleton (see Socket).
+   // and expressed relative to the new one. An entity attached to a joint is instead carried to
+   // the corresponding joint of the new parent's skeleton (see Socket).
    if (scene.Has<Socket>(entity)) {
+      const Entity oldParent = scene.GetParent(entity);
+      RetargetSocket(context, entity, oldParent, newParent);
       scene.SetParent(entity, newParent);
    } else {
       const Transform world = scene.ComputeWorldTransform(entity);

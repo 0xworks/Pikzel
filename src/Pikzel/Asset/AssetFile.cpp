@@ -39,7 +39,7 @@ namespace {
 // 16: animation graph IK nodes and target inputs.
 // 17: animation graph Vector3 and Quaternion inputs and Target Transform nodes; IK nodes read
 //     their targets from value slots.
-constexpr uint32_t s_AssetFileVersion = 18;
+constexpr uint32_t s_AssetFileVersion = 19;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -643,6 +643,7 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
    writer.WriteString(asset.name);
+   WriteId(writer, asset.skeleton);
    writer.WriteCount(graph.GetNodes().size());
    for (const AnimationGraphNode& node : graph.GetNodes()) {
       writer.Write(node.kind);
@@ -758,6 +759,7 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
 
 void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
+   asset.skeleton = ReadId(reader);
    // A node is a byte of kind, eleven uint32s, two flags and its source path's count.
    std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 11 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
    for (AnimationGraphNode& node : nodes) {

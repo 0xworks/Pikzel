@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -187,5 +188,44 @@ rtm::vqvf RetargetRootMotion(const Retarget& retarget, const rtm::vqvf& motion);
 // Throws std::invalid_argument if the clip, the skeletons and the retarget do not agree about
 // how many joints each skeleton has.
 Clip RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& source, const Skeleton& target);
+
+// The skeleton that names of joints outside a skeleton's own data are written against (an
+// animation graph's IK nodes, a bone mask's weights), with the Retarget from it to the skeleton
+// they are being resolved on, for when the two differ. Empty when they do not, or the reference is
+// not known: names are then only found as they are.
+struct ReferenceSkeleton {
+   const Skeleton* skeleton = nullptr;
+   const Retarget* retarget = nullptr;
+};
+
+// The joint of target that name means: the joint of that name, if target has one, or else, given a
+// reference skeleton, the target joint that the reference's joint of that name maps to. So an IK
+// node written against a Mixamo rig's "mixamorig:LeftForeArm" finds an Unreal rig's "lowerarm_l".
+// Names alone could not do that, as the upper and lower joints of a limb have the same normalised
+// name (see NormalizeJointName): the joint map tells them apart by their order along the limb.
+std::optional<uint16_t> FindRetargetedJoint(std::string_view name, const Skeleton& target, const ReferenceSkeleton& reference);
+
+// Something attached to a joint, carried from one skeleton to another: a sword moved from one
+// character's hand to another's (see Scene/Components/Socket.h).
+struct RetargetedAttachment {
+   uint16_t joint = 0;
+   // The offset from the joint, in its space: the attached thing's transform is the offset, then
+   // the joint's.
+   rtm::vqvf offset;
+};
+
+// Where something attached to sourceJoint of source, at offset, goes on target, through the
+// Retarget from one to the other. Nothing if neither the joint nor any of its ancestors is mapped.
+//
+// The joint is the target joint that sourceJoint maps to, or, for one that is not mapped (a twist
+// joint, a prop joint), the one its nearest mapped ancestor maps to. The offset is not kept as it
+// is, because what it means depends on the joint's axes, and rigs orient their joints differently:
+// a sword along the +Y axis of one rig's hand would point out of the palm of another's. Instead the
+// attachment keeps its place relative to the character in the rest pose, its distance from the
+// joint scaled with the character (see Retarget::GetScale), and swung as the bone leading to the
+// joint is swung between the two rest poses. That last part is for rest poses that differ (a T-pose
+// and an A-pose): a sword held along the forearm then stays along the forearm, rather than keeping
+// its direction in model space while the arm points elsewhere. The attachment's own scale is kept.
+std::optional<RetargetedAttachment> RetargetAttachment(const Retarget& retarget, const Skeleton& source, const Skeleton& target, uint16_t sourceJoint, const rtm::vqvf& offset);
 
 }

@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -404,9 +405,10 @@ MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImpor
 }
 
 
-// Loads and compiles an animation graph file. Throws std::runtime_error, listing every error,
-// if it cannot be read or has errors; warnings (nodes that do nothing, say) are logged.
-CompiledAnimationGraph CompileGraphFile(const std::filesystem::path& path, const NodeRegistry& registry, const std::string_view name) {
+// Loads and compiles an animation graph file, with the skeleton it is authored against. Throws
+// std::runtime_error, listing every error, if it cannot be read or has errors; warnings (nodes
+// that do nothing, say) are logged.
+AnimationGraphAsset CompileGraphFile(const std::filesystem::path& path, const NodeRegistry& registry, const std::string_view name) {
    std::vector<Diagnostic> diagnostics;
    const Graph graph = LoadGraph(path, registry, diagnostics);
    std::optional<CompiledAnimationGraph> compiled = CompileAnimationGraph(graph, registry, diagnostics);
@@ -422,7 +424,11 @@ CompiledAnimationGraph CompileGraphFile(const std::filesystem::path& path, const
    if (!compiled) {
       throw std::runtime_error(errors.empty() ? std::string("it is not a valid animation graph") : errors);
    }
-   return std::move(*compiled);
+   AnimationGraphAsset asset{.name = Filesystem::ToUtf8(path.stem()), .graph = std::move(*compiled)};
+   if (const auto* properties = std::any_cast<AnimationGraphProperties>(&graph.GetProperties())) {
+      asset.skeleton = properties->Skeleton;
+   }
+   return asset;
 }
 
 
@@ -797,7 +803,7 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
          }
       } else if (source.importer == AssetImporter::Graph) {
          // A graph is a single asset, whose id is the source's own.
-         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .graph = CompileGraphFile(sourcePath, m_GraphNodes, name)}};
+         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = CompileGraphFile(sourcePath, m_GraphNodes, name)};
          WriteAssetFile(m_CompiledDirectory, graph.id, graph.asset);
          record.assets.push_back(Describe(graph, source.id));
       } else if (source.importer == AssetImporter::Mask) {
