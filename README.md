@@ -131,11 +131,10 @@ glTF and FBX models are supported today. Texture compression, mesh optimisation 
 
 ## Animation and IK
 
-Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor and played by characters. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor and played by characters, and sockets that attach objects to joints. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
 
 Still to come:
 
-- Sockets, attaching objects to joints
 - Animation retargeting
 - Procedural animation
 - Physics-driven animation
@@ -329,7 +328,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Blend spaces
 - [x] State machines
 - [x] Animation graphs
-- [ ] Sockets (objects following joints)
+- [x] Sockets (objects following joints)
 - [ ] Animating non-joint nodes
 - [ ] Morph targets
 - [ ] Retargeting

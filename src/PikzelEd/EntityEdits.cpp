@@ -4,6 +4,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
+#include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
@@ -89,12 +90,18 @@ void ReparentEntity(EditorContext& context, const Entity entity, const Entity ne
    std::optional<EntitySnapshot> before = CaptureEntity(scene, context.components, entity);
 
    // The world transform is taken before moving, while it still comes from the old parent,
-   // and expressed relative to the new one.
-   const Transform world = scene.ComputeWorldTransform(entity);
-   const Transform newParentWorld = newParent.IsNull() ? Transform{} : scene.ComputeWorldTransform(newParent);
-   scene.SetParent(entity, newParent);
-   Transform& local = scene.Get<Transform>(entity);
-   local = RelativeTransform(world, newParentWorld, local);
+   // and expressed relative to the new one. An entity attached to a joint keeps its Transform
+   // instead, its offset from the joint, so that it moves to the joint of the same name on the
+   // new parent's skeleton (see Socket).
+   if (scene.Has<Socket>(entity)) {
+      scene.SetParent(entity, newParent);
+   } else {
+      const Transform world = scene.ComputeWorldTransform(entity);
+      const Transform newParentWorld = newParent.IsNull() ? Transform{} : scene.ComputeWorldTransform(newParent);
+      scene.SetParent(entity, newParent);
+      Transform& local = scene.Get<Transform>(entity);
+      local = RelativeTransform(world, newParentWorld, local);
+   }
 
    edit.changes.push_back({.before = std::move(before), .after = CaptureEntity(scene, context.components, entity)});
    context.history.Record(std::move(edit));

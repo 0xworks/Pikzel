@@ -18,6 +18,7 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | `SkeletonAsset`, `ClipAsset`, `AnimationGraphAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton, clip and graph assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
 | `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion and events as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
 | `Animator`, `AnimationEvent` | `Scene/Components/Animator.h` | Plays a graph or a clip on a skeleton, and poses the skinned meshes bound to it, in a scene; and what it did in the last update. |
+| `Socket` | `Scene/Components/Socket.h` | Attaches an entity to a joint of the skeleton on its parent, so that it follows the joint (see [Sockets](#sockets)). |
 | `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s graph or clip and works out its pose, root motion and events every frame; owns the graph instances; moves characters by their root motion. |
 | `SceneRenderer` | `Renderer/SceneRenderer.h` | Skins meshes in a compute pass, and draws skeletons (see [SceneRenderer.md](SceneRenderer.md#skinned-meshes)). |
 | `ClipViewerPanel` | `PikzelEd/Panels/ClipViewerPanel.h` | The editor's preview of one clip on its model: playing, scrubbing, stepping, and authoring its events. |
@@ -157,7 +158,7 @@ Graph events (players looping and finishing, states entered and exited) and filt
 
 **Joints are not entities.** `InstantiateModel` turns a model's nodes into entities, except for joints: those are part of their skeleton.
 
-Joints as entities would make attaching an object to a hand trivial (parent it to the hand's entity) and let the editor select joints like anything else. But every joint of every character would go through the transform hierarchy each frame, the pose would make a round trip through the ECS on its way to the GPU, and a character's dozens of joints would crowd the hierarchy panel. Attaching things to joints is what **sockets** will be for: a component naming a skeleton, a joint and an offset, which the animation system resolves after posing. The editor shows joints through the skeleton view instead.
+Joints as entities would make attaching an object to a hand trivial (parent it to the hand's entity) and let the editor select joints like anything else. But every joint of every character would go through the transform hierarchy each frame, the pose would make a round trip through the ECS on its way to the GPU, and a character's dozens of joints would crowd the hierarchy panel. Attaching things to joints is what **sockets** are for instead (see [Sockets](#sockets)), and the editor shows joints through the skeleton view.
 
 **A skeleton and what animates it are separate components.**
 
@@ -170,11 +171,33 @@ The earlier design kept the pose in the Animator, with a reference to the entity
 
 `InstantiateModel` puts each skeleton's `SkeletonPose` on the entity of the node its root joint hangs from (giving it an entity of its own, in the same place, if another skeleton already hangs there), so that the skeleton is placed exactly as it was in the model. The first skeleton reached has its Animator on the model's root entity, playing the skeleton's first clip; nodes are visited depth-first in child order, as `FindAnimatedSkeleton` searches, so that Animator finds it. Any other skeleton's Animator goes on its own `SkeletonPose`'s entity. A file with several characters thus gives one character the model's root and the others their own Animators where their skeletons hang.
 
-Until sockets exist, nodes below a joint that are not joints themselves (a prop in a hand, say), and meshes or lights on joints, become entities under the skeleton's entity, where the joints' rest pose puts them. They do not follow the joints, and `InstantiateModel` says how many there are.
+A node below a joint that is not a joint itself (a prop in a hand, say), and a mesh or light on a joint, becomes an entity under the skeleton's entity with a `Socket` attaching it to that joint, its `Transform` the node's own transform relative to the joint, so it follows the joint as the skeleton moves. A skeleton hanging from a joint of another (a weapon with bones of its own, in a hand) gets an entity of its own, attached the same way.
 
 A skinned mesh is drawn by the nearest `SkeletonPose` at or above its entity that has a pose of the mesh's skeleton. glTF often places a skinned mesh beside its skeleton rather than below it, so `InstantiateModel` moves such meshes below their skeleton's entity. That costs nothing in where the mesh is drawn: glTF ignores a skinned mesh node's own transform, since its joints place every vertex, and so does the engine.
 
 A `SkeletonPose` saves its `Skeleton`, which is set from the model rather than chosen by hand, and kept so that a character goes on working if its meshes are swapped for others bound to the same skeleton; `ModelPose` and `PoseSkeleton` are runtime state. An Animator saves its `Graph` (see [Animation graphs](#animation-graphs)), its `Clip`, its `Speed` and whether it loops (`IsLooping`). The clip starts as the skeleton's first, so that an animated model moves as soon as it is placed, and can be changed for another made for the same skeleton, or for none, which leaves the rest pose. `Time` (normalized), `PlaybackRate`, `RootMotion` and `Events` are runtime state. `PlaybackRate` multiplies the speed, for tools to pause (0) or reverse (−1) playback without touching the saved speed, as the editor's clip viewer does.
+
+### Sockets
+
+A `Socket` attaches an entity to a joint of the skeleton on its **parent**: the sword goes under the character's skeleton entity, with a Socket naming `RightHand`, and its `Transform` is its offset from the hand, in the hand's space. Taking the skeleton from the parent, rather than naming an entity in the Socket, lets the hierarchy say what an entity is attached to, as it does for every other kind of attachment, and leaves the Socket only the joint to say. It is how Godot's `BoneAttachment3D` and Unreal's sockets work too: attach to a parent, naming one of its bones. The joint is named, not numbered, as bone masks and IK nodes name theirs: a re-exported skeleton may number its joints differently, and the scene file stays readable.
+
+**The joint is one more level of the hierarchy.** The scene places an ordinary child by combining its `Transform` with its parent's world transform. For an entity with a Socket it puts the joint's transform in between:
+
+```
+world = Transform · joint (in the skeleton's model space) · parent world
+```
+
+(row vectors, as everywhere in Pikzel). The joint is in the parent's space, since the parent holds the skeleton and its entity's space is the pose's, so it slots in exactly like an extra parent, and the parent's world transform is ready before it is needed, as for any child. The `Socket` holds the joint's transform as runtime state (`JointTransform`), which `AnimationSystem::Update` sets at its end, once every skeleton is posed, from the parent's `SkeletonPose`. `Scene::UpdateWorldTransforms` and `ComputeWorldTransform` then fold it in without knowing anything of skeletons. Because the hierarchy itself does it, everything that places entities through the hierarchy handles attached entities with no special case: the renderer, picking, the editor's gizmo (which edits the offset from the joint, through `Scene::ComputeParentWorldTransform`), and IK targets. An attached entity's own children follow it as usual.
+
+The alternatives were writing the joint's world transform into the attached entity's `Transform` each update, or into its `WorldTransform` after the hierarchy pass. The first changes the scene being saved every frame, behind undo, as playing clips in the editor would then do (the reason root motion is not applied while editing). The second leaves `ComputeWorldTransform`, and so the gizmo and IK targets, unaware of the joint, and needs a second pass over each attached entity's descendants.
+
+**Missing joints.** A parent with no `SkeletonPose`, or whose skeleton has no joint of that name, leaves `JointTransform` the identity, so the entity is placed as an ordinary child, and the problem is reported once. While the skeleton is loading, the entity stays where the joint last was. The joint is looked up by name in each update: a short search of the skeleton's names per attached entity, cheap next to posing the skeleton, and with nothing cached to go stale when the name or the skeleton changes.
+
+**Frame order.** Sockets follow the pose of the update they are resolved in, root motion included once it is applied. An IK target that is itself attached to a joint is read during posing, before its Socket is updated, so it lags a frame (see [IK.md](IK.md#targets)).
+
+In the editor the properties panel's Socket section shows the parent's skeleton and chooses the joint from it, as a tree with a search box, as IK nodes choose theirs; a name the skeleton lacks is shown as a warning. Moving an attached entity to another parent keeps its `Transform`, its offset from the joint, rather than its place in the world, so that a sword dragged onto another character lands in the same hand.
+
+A Socket saves its `Joint`; `JointTransform` is runtime state.
 
 ## The animation system
 
@@ -427,6 +450,8 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 - `tests/Asset/BoneMaskFileTests.cpp`: bone mask files round-trip, sorted by joint name, and files that are not bone masks, or hold weights outside [0, 1], are rejected.
 - `tests/Asset/ModelSplitterTests.cpp` (additive): clips made additive against the rest pose, their own first frame or another clip's frame, with a missing reference clip falling back to the rest pose.
 - `tests/Scene/SceneTests.cpp`: instantiating a skinned model creates no joint entities, puts the skeleton's pose where it hangs, moves the skinned mesh below it, and puts the Animator on the model's root entity, playing its first clip; the animation system plays, pauses and reverses a clip, and leaves the skeleton at rest without a clip, or without an Animator at all; it reports root motion and events, moves the model's root entity by the root motion when asked, carries on across a loop, and reports neither after scrubbing. Root motion from a skeleton hanging from a rotated, centimetre-scaled armature moves the skeleton exactly as applying it to the armature would, turns it about the skeleton's origin, and is applied unchanged without a skeleton. An Animator plays the skeleton on its own entity first, then the first below it, but not one below another Animator. An Animator with a graph plays the graph rather than its clip, at the Animator's speed, gives tools its instance, gives the graph's inputs the Animator's values or the graph's defaults, drops the instance when the graph is cleared, and leaves the skeleton at rest when the graph's clip is missing. A graph's clip inputs play the Animator's clips for them, or nothing without one, or with one that fails to load.
+- `tests/Scene/SceneTests.cpp` (sockets): an entity with a Socket is placed through its joint's transform (turned and scaled), with its children, by `UpdateWorldTransforms` and `ComputeWorldTransform` alike, and its Transform is relative to the joint (`ComputeParentWorldTransform`); without the Socket it is an ordinary child. Instantiating a model attaches a prop to the joint it hangs from at its own offset, and gives a light on a joint an entity attached to it. The animation system moves an attached prop, and what hangs from it, with the joint as the clip plays; a joint the skeleton lacks, or a parent without a skeleton, places it as an ordinary child.
+- `tests/Scene/SceneSerializerTests.cpp`: a Socket saves its joint, not its joint transform.
 - IK nodes, their solvers and their targets are tested as [IK.md](IK.md#tests) lists.
 - `tests/Scene/SceneSerializerTests.cpp`: a `SkeletonPose` saves its skeleton and an Animator its clip, speed, looping, graph input values (Vector3 and Quaternion ones too) and clip input clips (sorted by name), without their runtime state; graph input values that are not an object of numbers are rejected.
 
@@ -447,7 +472,6 @@ The rest of the brief's build order: retargeting, then compression (IK has its o
 
 - **Animating ordinary entities.** Channels moving nodes that are not joints (a door, a prop, the node a skeleton hangs from) are skipped on import, and reported. BrainStem has one.
 - **Choosing an animation's time span.** A clip runs from its animation's first key to its last. Clips whose first key is not at 0 start at that key, which is usually what is wanted, but cannot be told otherwise yet.
-- **Sockets**, so that objects follow joints.
 - **The skeleton view's selection**: highlighting the selected joint, which needs joints to be selectable in the editor.
 - **Checking `JointMatrix` against Slang reflection.** The brief asks for the layout to be verified against the compiled shader. The engine has no shader reflection yet (see [Renderer.md](Renderer.md#current-limitations-and-next-steps)), so the C++ side is checked with `static_assert`s and the shader side by its comments.
 - **More than four joints per vertex** (`JOINTS_1`/`WEIGHTS_1`), which is reported and ignored.

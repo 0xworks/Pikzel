@@ -148,8 +148,7 @@ void TransformGizmo::BeginFrame() {
 
 
 bool TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
-   const Entity parent = scene.GetParent(entity);
-   const Transform parentWorld = parent.IsNull() ? Transform{} : scene.ComputeWorldTransform(parent);
+   const Transform parentWorld = scene.ComputeParentWorldTransform(entity);
    Transform world = scene.ComputeWorldTransform(entity);
 
    const FloatMatrix viewFloats = ToFloats(view);

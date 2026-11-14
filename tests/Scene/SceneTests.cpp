@@ -7,6 +7,7 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -375,6 +376,49 @@ TEST_CASE("Computing a world matrix without an update", "[Scene]") {
 }
 
 
+TEST_CASE("An entity attached to a joint is placed through the joint", "[Scene]") {
+   pk::Scene scene;
+   const pk::Entity character = scene.CreateEntity("Character");
+   const pk::Entity sword = scene.CreateEntity("Sword", character);
+   const pk::Entity gem = scene.CreateEntity("Gem", sword);
+   scene.Get<pk::Transform>(character).Translation = rtm::vector_set(10.0f, 0.0f, 0.0f);
+   scene.Get<pk::Transform>(sword).Translation = rtm::vector_set(1.0f, 0.0f, 0.0f);
+   scene.Get<pk::Transform>(gem).Translation = rtm::vector_set(0.0f, 0.0f, 1.0f);
+
+   // The joint, in the character's space, as the animation system would set it: 2 up, turned 90
+   // degrees about +Z (taking +X to +Y) and scaled by 2.
+   pk::Socket& socket = scene.Add<pk::Socket>(sword, pk::Socket{.Joint = "Hand"});
+   socket.JointTransform = {.Translation = rtm::vector_set(0.0f, 2.0f, 0.0f), .Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), std::numbers::pi_v<float> / 2.0f), .Scale = rtm::vector_set(2.0f)};
+
+   // The sword's offset of 1 along X is scaled by the joint, turned onto +Y, moved up to the joint
+   // and over with the character. Its child comes along.
+   const rtm::matrix3x4f computedSword = scene.ComputeWorldMatrix(sword);
+   const rtm::matrix3x4f computedGem = scene.ComputeWorldMatrix(gem);
+   scene.UpdateWorldTransforms();
+   CheckTranslation(scene.Get<pk::WorldTransform>(sword).Matrix, 10.0f, 4.0f, 0.0f);
+   CheckTranslation(scene.Get<pk::WorldTransform>(gem).Matrix, 10.0f, 4.0f, 2.0f);
+   CheckMatricesEqual(computedSword, scene.Get<pk::WorldTransform>(sword).Matrix);
+   CheckMatricesEqual(computedGem, scene.Get<pk::WorldTransform>(gem).Matrix);
+
+   // What the sword's Transform is relative to is the joint, and turning a world transform back
+   // through it gives the Transform again.
+   const pk::Transform parentWorld = scene.ComputeParentWorldTransform(sword);
+   CHECK_THAT(rtm::vector_get_y(parentWorld.Translation), WithinAbs(2.0f, s_Tolerance));
+   const pk::Transform local = pk::RelativeTransform(scene.ComputeWorldTransform(sword), parentWorld, pk::Transform{});
+   CHECK_THAT(rtm::vector_get_x(local.Translation), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(local.Translation), WithinAbs(0.0f, s_Tolerance));
+
+   // An unattached entity's parent world transform is its parent's, and a root's the identity.
+   CHECK_THAT(rtm::vector_get_x(scene.ComputeParentWorldTransform(gem).Translation), WithinAbs(10.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(scene.ComputeParentWorldTransform(character).Translation), WithinAbs(0.0f, s_Tolerance));
+
+   // Without the Socket, it is an ordinary child again.
+   scene.Remove<pk::Socket>(sword);
+   scene.UpdateWorldTransforms();
+   CheckTranslation(scene.Get<pk::WorldTransform>(sword).Matrix, 11.0f, 0.0f, 0.0f);
+}
+
+
 TEST_CASE("The hierarchy never shears", "[Scene]") {
    // A parent stretched along X, with a child turned 45 degrees about Z. Multiplying their
    // matrices would stretch the child along the parent's X, which is diagonal to the child's
@@ -556,9 +600,9 @@ TEST_CASE("Instantiating a model", "[Scene]") {
 namespace {
 
 // Node 0 (a root) holds the leg's joints, hip (1) and knee (2), and a prop (3) hangs from
-// the knee. Node 4, a second root, places the skinned body beside the skeleton, as glTF files
+// the knee, which may also carry a light. Node 4, a second root, places the skinned body beside the skeleton, as glTF files
 // often do. Its one animation, "Lift", raises the hip from y = 1 to y = 3 over 2 seconds.
-pk::ImportedModel ImportSkinnedLeg(const pk::ModelImportSettings& settings = {}) {
+pk::ImportedModel ImportSkinnedLeg(const pk::ModelImportSettings& settings = {}, const bool hasLampOnKnee = false) {
    pk::ModelData model;
    for (int i = 0; i < 6; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
@@ -582,6 +626,10 @@ pk::ImportedModel ImportSkinnedLeg(const pk::ModelImportSettings& settings = {})
    model.nodes[2].localTransform.translation = rtm::vector_set(0.0f, -0.5f, 0.0f);
    model.nodes[2].parent = 1;
    model.nodes[2].children = {3};
+   if (hasLampOnKnee) {
+      model.lights.push_back({.name = "Lamp", .type = pk::LightType::Point});
+      model.nodes[2].light = 0;
+   }
    model.nodes[3].name = "Prop";
    model.nodes[3].localTransform.translation = rtm::vector_set(0.1f, 0.0f, 0.0f);
    model.nodes[3].mesh = 1;
@@ -626,17 +674,85 @@ TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
    CHECK_FALSE(scene.Has<pk::Animator>(root));
    CHECK(pk::FindAnimatedSkeleton(scene, modelRoot) == root);
 
-   // The prop is placed where the joints' rest pose puts it, under the entity the skeleton
-   // hangs from. The skinned body, beside the skeleton in the model, is moved below it.
+   // The prop is under the entity the skeleton hangs from, attached to the knee it hangs from in
+   // the model, at its own offset from it. The skinned body, beside the skeleton in the model, is
+   // moved below it, and is attached to nothing.
    const std::vector<pk::Entity> children = GetChildren(scene, root);
    REQUIRE(children.size() == 2);
    const pk::Entity prop = children[0];
    const pk::Entity body = children[1];
    CHECK(scene.Get<pk::Name>(prop).Value == "Prop");
    CHECK(scene.Get<pk::Name>(body).Value == "Body");
-   CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 0.1f, 0.5f, 0.0f);
+   REQUIRE(scene.Has<pk::Socket>(prop));
+   CHECK(scene.Get<pk::Socket>(prop).Joint == "Knee");
+   CHECK_THAT(rtm::vector_get_x(scene.Get<pk::Transform>(prop).Translation), WithinAbs(0.1f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(scene.Get<pk::Transform>(prop).Translation), WithinAbs(0.0f, s_Tolerance));
    CHECK(scene.Has<pk::MeshInstance>(prop));
    CHECK(scene.Has<pk::MeshInstance>(body));
+   CHECK_FALSE(scene.Has<pk::Socket>(body));
+
+   SECTION("a light on a joint gets an entity attached to the joint") {
+      const pk::ImportedModel withLamp = ImportSkinnedLeg({}, true);
+      pk::Scene lampScene;
+      const pk::Entity lampRoot = pk::InstantiateModel(lampScene, withLamp.model.asset);
+      const pk::Entity skeleton = pk::FindAnimatedSkeleton(lampScene, lampRoot);
+      REQUIRE_FALSE(skeleton.IsNull());
+      const std::vector<pk::Entity> attached = GetChildren(lampScene, skeleton);
+      REQUIRE(attached.size() == 3); // the knee's light, the prop and the body
+      CHECK(lampScene.Get<pk::Name>(attached[0]).Value == "Knee");
+      CHECK(lampScene.Has<pk::Light>(attached[0]));
+      REQUIRE(lampScene.Has<pk::Socket>(attached[0]));
+      CHECK(lampScene.Get<pk::Socket>(attached[0]).Joint == "Knee");
+      CHECK_THAT(rtm::vector_length3(lampScene.Get<pk::Transform>(attached[0]).Translation), WithinAbs(0.0f, s_Tolerance));
+   }
+}
+
+
+TEST_CASE("The animation system moves entities attached to joints with the joints", "[Scene][animation]") {
+   pk::ImportedModel imported = ImportSkinnedLeg();
+   pk::AssetManager assets({});
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(imported.clips[0].id, std::move(imported.clips[0].asset));
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
+   REQUIRE_FALSE(root.IsNull());
+   const pk::Entity prop = GetChildren(scene, root)[0];
+   REQUIRE(scene.Has<pk::Socket>(prop));
+   const pk::Entity sticker = scene.CreateEntity("Sticker", prop);
+   scene.Get<pk::Transform>(sticker).Translation = rtm::vector_set(0.0f, 0.0f, 0.2f);
+   scene.Get<pk::Transform>(modelRoot).Translation = rtm::vector_set(5.0f, 0.0f, 0.0f);
+
+   pk::AnimationSystem animation(assets);
+   animation.LoadAssets(scene);
+
+   // At rest the knee is at y = 0.5, so the prop, 0.1 along X from it, is at (0.1, 0.5, 0) in the
+   // character, which stands at x = 5.
+   animation.Update(scene, 0.0f);
+   scene.UpdateWorldTransforms();
+   CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 5.1f, 0.5f, 0.0f);
+
+   // A quarter of the way through the clip the hip has risen to 1.5 and the knee to 1, and the
+   // prop, with what hangs from it, follows.
+   animation.Update(scene, 0.5f);
+   scene.UpdateWorldTransforms();
+   CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 5.1f, 1.0f, 0.0f);
+   CheckTranslation(scene.Get<pk::WorldTransform>(sticker).Matrix, 5.1f, 1.0f, 0.2f);
+
+   SECTION("a joint the skeleton does not have places the entity as an ordinary child") {
+      scene.Get<pk::Socket>(prop).Joint = "Elbow";
+      animation.Update(scene, 0.5f);
+      scene.UpdateWorldTransforms();
+      CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 5.1f, 0.0f, 0.0f);
+   }
+
+   SECTION("so does a parent without a skeleton") {
+      const pk::Entity plain = scene.CreateEntity("Plain", modelRoot);
+      scene.SetParent(prop, plain);
+      animation.Update(scene, 0.5f);
+      scene.UpdateWorldTransforms();
+      CheckTranslation(scene.Get<pk::WorldTransform>(prop).Matrix, 5.1f, 0.0f, 0.0f);
+   }
 }
 
 

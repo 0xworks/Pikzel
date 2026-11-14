@@ -3,6 +3,7 @@
 #include "Pikzel/Graph/Diagnostic.h"
 #include "Pikzel/Graph/Graph.h"
 #include "PikzelImGui/FieldWidgets.h"
+#include "PikzelImGui/JointPicker.h"
 
 #include <cstdint>
 #include <map>
@@ -101,15 +102,6 @@ struct NodeDebugState {
    std::string text;
 };
 
-// A joint that String fields naming joints (FieldHint::Joint) can be set to, from the skeleton
-// the host knows the graph is for.
-struct GraphEditorJoint {
-   std::string name;
-   // How many joints are above it. Parents come before their children, so a list of joints
-   // indented by depth reads as the skeleton's tree.
-   uint32_t depth = 0;
-};
-
 class GraphEditor {
 public:
    GraphEditor();
@@ -144,7 +136,7 @@ public:
    // The joints that String fields naming joints (FieldHint::Joint) are chosen from, parents
    // first: those of the skeleton the graph is for, if the host knows it. With none, such fields
    // are typed in, as any String is.
-   void SetJoints(std::vector<GraphEditorJoint> joints);
+   void SetJoints(std::vector<JointListEntry> joints);
 
 private:
    // One step into a child graph: the node that owns it, and which of its slots.
@@ -217,7 +209,7 @@ private:
 
    RotationEditor m_RotationEditor;
 
-   std::vector<GraphEditorJoint> m_Joints;
+   std::vector<JointListEntry> m_Joints;
    // What is typed into the joint list's search box, while one is open.
    std::string m_JointSearch;
    // The node field a joint is being chosen for from the node, and whether its picker is still

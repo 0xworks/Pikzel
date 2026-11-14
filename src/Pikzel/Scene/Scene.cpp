@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Scene/Components/Socket.h"
 
 #include <rtm/matrix3x4f.h>
 #include <rtm/vqvf.h>
@@ -151,6 +152,11 @@ void Scene::UpdateWorldTransforms() {
    //
    // Every root's subtree is independent of every other's, which is what a job system will
    // be able to use: one task per subtree, or per group of small subtrees.
+   //
+   // A child attached to a joint (see Socket) has the joint's transform between it and its
+   // parent. The joint is in the parent's space, so it slots in like one more level of the
+   // hierarchy, and the parent's world transform is ready before it is needed, as for any
+   // child.
    std::vector<std::pair<Entity, Transform>> stack;
    for (const auto [entity, hierarchy] : m_Registry.view<const Hierarchy>().each()) {
       if (hierarchy.Parent.IsNull()) {
@@ -164,7 +170,7 @@ void Scene::UpdateWorldTransforms() {
       m_Registry.get<WorldTransform>(ToEntt(entity)).Matrix = MatrixFromTransform(world);
 
       ForEachChild(entity, [this, &stack, &world](const Entity child) {
-         stack.emplace_back(child, CombineTransforms(m_Registry.get<const Transform>(ToEntt(child)), world));
+         stack.emplace_back(child, CombineTransforms(m_Registry.get<const Transform>(ToEntt(child)), ToChildSpace(child, world)));
       });
    }
 }
@@ -181,9 +187,21 @@ Transform Scene::ComputeWorldTransform(const Entity entity) const {
    }
    Transform world = Get<Transform>(chain.back());
    for (auto it = chain.rbegin() + 1; it != chain.rend(); ++it) {
-      world = CombineTransforms(Get<Transform>(*it), world);
+      world = CombineTransforms(Get<Transform>(*it), ToChildSpace(*it, world));
    }
    return world;
+}
+
+
+Transform Scene::ComputeParentWorldTransform(const Entity entity) const {
+   const Entity parent = GetParent(entity);
+   return parent.IsNull() ? Transform{} : ToChildSpace(entity, ComputeWorldTransform(parent));
+}
+
+
+Transform Scene::ToChildSpace(const Entity child, const Transform& parentWorld) const {
+   const Socket* socket = m_Registry.try_get<const Socket>(ToEntt(child));
+   return socket != nullptr ? CombineTransforms(socket->JointTransform, parentWorld) : parentWorld;
 }
 
 

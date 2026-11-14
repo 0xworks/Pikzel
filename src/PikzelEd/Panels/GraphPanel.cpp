@@ -67,7 +67,7 @@ struct GraphPanel::Document {
    // validation to check names against. skeletonProblem says why there are none, if the graph
    // names a skeleton.
    AssetId jointsSkeleton;
-   std::vector<GraphEditorJoint> joints;
+   std::vector<JointListEntry> joints;
    std::string skeletonName;
    std::string skeletonProblem;
 
@@ -521,7 +521,7 @@ namespace {
 
 // Warns about each joint named by a node (in a String field hinted as naming a joint) that the
 // skeleton does not have, in graph and the graphs nested in it.
-void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std::span<const GraphEditorJoint> joints, const std::string_view skeletonName, std::vector<NodeId>& path, std::vector<Diagnostic>& diagnostics) {
+void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std::span<const JointListEntry> joints, const std::string_view skeletonName, std::vector<NodeId>& path, std::vector<Diagnostic>& diagnostics) {
    for (const Node& node : graph.GetNodes()) {
       path.push_back(node.id);
       const NodeDescription* description = registry.FindNode(node.type);
@@ -532,7 +532,7 @@ void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std
                continue;
             }
             const std::string& joint = field.Get<std::string>(properties);
-            if (!joint.empty() && !std::ranges::contains(joints, joint, &GraphEditorJoint::name)) {
+            if (!joint.empty() && !std::ranges::contains(joints, joint, &JointListEntry::name)) {
                diagnostics.push_back({.severity = DiagnosticSeverity::Warning, .path = path, .message = std::format("The skeleton '{}' has no joint named '{}' ({})", skeletonName, joint, field.label)});
             }
          }
@@ -589,12 +589,7 @@ void GraphPanel::UpdateJoints(Document& document) const {
          document.skeletonName = asset->name;
          try {
             const SkeletonAsset skeletonAsset = ReadAssetFile<SkeletonAsset>(m_Database.GetCompiledDirectory(), skeleton);
-            const Skeleton& joints = skeletonAsset.skeleton;
-            for (uint32_t joint = 0; joint < joints.GetJointCount(); ++joint) {
-               // Parents come before their children, so a parent's depth is already known.
-               const uint16_t parent = joints.GetParents()[joint];
-               document.joints.push_back({.name = joints.GetJointNames()[joint], .depth = parent == NoParent ? 0 : document.joints[parent].depth + 1});
-            }
+            document.joints = MakeJointList(skeletonAsset.skeleton);
          } catch (const std::exception& e) {
             document.skeletonProblem = std::format("Cannot read the graph's skeleton, '{}': {}", asset->name, e.what());
          }

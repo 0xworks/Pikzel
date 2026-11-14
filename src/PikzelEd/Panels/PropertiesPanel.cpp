@@ -8,6 +8,7 @@
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelImGui/FieldWidgets.h"
@@ -254,6 +255,9 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    if (description.type == typeid(Environment)) {
       return DrawEnvironment(*static_cast<Environment*>(component), context);
    }
+   if (description.type == typeid(Socket)) {
+      return DrawSocket(*static_cast<Socket*>(component), context);
+   }
    if (description.type == typeid(Animator)) {
       Animator& animator = *static_cast<Animator*>(component);
       EditResult result = DrawAnimator(animator, context);
@@ -413,6 +417,45 @@ EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const Edit
    result |= Widgets::Float("Intensity", environment.Intensity, {.speed = std::max(environment.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2"});
    ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
    result |= Widgets::Checkbox("Show Background", environment.IsBackgroundVisible);
+   return result;
+}
+
+
+// The joint is chosen from the parent's skeleton, the one the Socket attaches to, once it has
+// loaded. Until then, or with no skeleton on the parent, the name is typed, and a warning says
+// why the entity is placed as an ordinary child.
+EditResult PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& context) {
+   EditResult result;
+   const PropertyTable table("Socket");
+   if (!table) {
+      return result;
+   }
+
+   const Scene& scene = context.scene;
+   const Entity parent = scene.GetParent(context.selection);
+   const SkeletonPose* pose = parent.IsNull() ? nullptr : scene.TryGet<SkeletonPose>(parent);
+   const SkeletonAsset* skeleton = pose == nullptr ? nullptr : m_Animation.FindSkeleton(pose->Skeleton);
+   const AssetId skeletonId = skeleton == nullptr ? AssetId{} : pose->Skeleton;
+   if (skeletonId != m_SocketJointsSkeleton) {
+      m_SocketJointsSkeleton = skeletonId;
+      m_SocketJoints = skeleton == nullptr ? std::vector<JointListEntry>{} : MakeJointList(skeleton->skeleton);
+   }
+
+   if (pose == nullptr) {
+      const ScopedColor warning(ImGuiCol_Text, Theme::Warning);
+      Widgets::Text("Skeleton", "None on the parent");
+      ImGui::SetItemTooltip("A Socket attaches its entity to a joint of the skeleton (SkeletonPose) on its parent. Without one, the entity is placed as an ordinary child.");
+   } else {
+      Widgets::Text("Skeleton", std::format("{} (on {})", DescribeAsset(context.assetDatabase, pose->Skeleton, "None"), GetEntityLabel(scene, parent)));
+   }
+
+   if (skeleton == nullptr) {
+      result = Widgets::InputText("Joint", socket.Joint);
+   } else {
+      const ScopedId id("Joint");
+      Widgets::Row("Joint");
+      result = JointCombo(socket.Joint, m_SocketJoints, m_JointSearch, std::format("The parent's skeleton has no joint named '{}', so the entity is placed as an ordinary child", socket.Joint));
+   }
    return result;
 }
 

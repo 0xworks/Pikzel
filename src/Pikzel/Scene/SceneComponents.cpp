@@ -6,6 +6,7 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Components/Transform.h"
 
 #include <array>
@@ -34,6 +35,10 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Vector3Field<&Transform::Translation>("translation", {.unit = "m"})
       .QuaternionField<&Transform::Rotation>("rotation")
       .Vector3Field<&Transform::Scale>("scale");
+
+   // Placement too: it puts a joint of the parent's skeleton between the entity and its parent.
+   registry.Register<Socket>("Socket")
+      .Field<&Socket::Joint>("joint", {.hint = FieldHint::Joint, .isRequired = true});
 
    // Every field is saved, whatever the type of light: the cone angles are kept for a point
    // light, so that changing a light's type and back does not lose them.

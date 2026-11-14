@@ -211,9 +211,9 @@ public:
       }
    }
 
-   // Computes every entity's WorldTransform from the Transforms of it and its ancestors.
-   // Call it after changing Transforms or the hierarchy, and before anything reads
-   // WorldTransform.
+   // Computes every entity's WorldTransform from the Transforms of it and its ancestors, and
+   // the joints of those attached to joints (see Socket). Call it after changing Transforms or
+   // the hierarchy, and before anything reads WorldTransform.
    void UpdateWorldTransforms();
 
    // The entity's world transform, computed now from the Transforms of it and its ancestors
@@ -229,6 +229,12 @@ public:
    // As ComputeWorldTransform, as a matrix: the same as WorldTransform after an update.
    rtm::matrix3x4f ComputeWorldMatrix(Entity entity) const;
 
+   // The world transform that the entity's Transform is relative to: its parent's world
+   // transform, through the joint it is attached to if it has a Socket, or the identity for a
+   // root. Code that places an entity in world space (a gizmo, say) turns the result back into
+   // its Transform with RelativeTransform(world, ComputeParentWorldTransform(entity), ...).
+   Transform ComputeParentWorldTransform(Entity entity) const;
+
 private:
    static entt::entity ToEntt(const Entity entity) {
       return static_cast<entt::entity>(entity.m_Handle);
@@ -239,6 +245,10 @@ private:
       static_assert(static_cast<uint32_t>(static_cast<entt::entity>(entt::null)) == Entity::s_NullHandle, "Entity's null value must match EnTT's");
       return Entity{static_cast<uint32_t>(entity)};
    }
+
+   // The transform a child's Transform is relative to, given its parent's world transform: the
+   // same, or, for a child attached to a joint, the joint's transform combined with it.
+   Transform ToChildSpace(Entity child, const Transform& parentWorld) const;
 
    // Creates an entity with the core components and registers its Id.
    Entity CreateEntityInternal(Id id, Entity parent);
