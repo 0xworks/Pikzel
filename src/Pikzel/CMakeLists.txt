@@ -32,6 +32,8 @@ target_sources(
       Animation/Playback.cpp
       Animation/RootMotion.h
       Animation/RootMotion.cpp
+      Animation/Retarget.h
+      Animation/Retarget.cpp
       Animation/Skeleton.h
       Animation/Skeleton.cpp
 
