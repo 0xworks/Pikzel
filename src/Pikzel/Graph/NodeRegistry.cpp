@@ -16,8 +16,8 @@ namespace Pikzel {
 
 namespace {
 
-// Every FieldType that holds a single value, for registering a pin type for each. FloatMap and
-// GuidMap, collections of named values, are not something a link carries.
+// Every FieldType that holds a single value, for registering a pin type for each. The maps,
+// collections of named values, are not something a link carries.
 constexpr std::array s_FieldTypes = {
    FieldType::Bool,
    FieldType::Float,
@@ -66,6 +66,9 @@ std::array<float, 3> GetFieldTypeColor(const FieldType type) {
       case FieldType::OptionalFloat:
       case FieldType::FloatMap:
       case FieldType::GuidMap:
+      case FieldType::IdMap:
+      case FieldType::Vector3Map:
+      case FieldType::QuaternionMap:
       case FieldType::List:
          return {0.75f, 0.6f, 0.4f};
    }
@@ -120,6 +123,12 @@ std::any MakeDefaultValue(const FieldType type) {
          return std::map<std::string, float>();
       case FieldType::GuidMap:
          return std::map<std::string, Guid>();
+      case FieldType::IdMap:
+         return std::map<std::string, Id>();
+      case FieldType::Vector3Map:
+         return std::map<std::string, rtm::vector4f>();
+      case FieldType::QuaternionMap:
+         return std::map<std::string, rtm::quatf>();
       case FieldType::List:
          // As for an enum, the FieldType does not say what the elements are.
          return {};
@@ -165,6 +174,12 @@ FieldAccess GetAnyAccess(const FieldType type) {
          return &AccessAny<std::map<std::string, float>>;
       case FieldType::GuidMap:
          return &AccessAny<std::map<std::string, Guid>>;
+      case FieldType::IdMap:
+         return &AccessAny<std::map<std::string, Id>>;
+      case FieldType::Vector3Map:
+         return &AccessAny<std::map<std::string, rtm::vector4f>>;
+      case FieldType::QuaternionMap:
+         return &AccessAny<std::map<std::string, rtm::quatf>>;
       case FieldType::Enum:
       case FieldType::List:
          return nullptr;
@@ -231,6 +246,22 @@ const FieldDescription* GraphKindDescription::FindLinkField(const std::string_vi
 }
 
 
+void* GraphKindDescription::GetGraphProperties(std::any& properties) const {
+   return accessGraphProperties != nullptr ? accessGraphProperties(properties) : nullptr;
+}
+
+
+const void* GraphKindDescription::GetGraphProperties(const std::any& properties) const {
+   return GetGraphProperties(const_cast<std::any&>(properties));
+}
+
+
+const FieldDescription* GraphKindDescription::FindGraphField(const std::string_view fieldName) const {
+   const auto field = std::ranges::find(graphFields, fieldName, &FieldDescription::name);
+   return field != graphFields.end() ? &*field : nullptr;
+}
+
+
 bool GraphKindDescription::IsInputTypeAllowed(const std::string_view pinType) const {
    return inputTypes.empty() || std::ranges::contains(inputTypes, pinType);
 }
@@ -264,7 +295,7 @@ void NodeRegistry::RegisterPinType(const std::string_view name, const std::strin
 void NodeRegistry::RegisterPinType(const std::string_view name, const PinTypeSettings& settings) {
    assert(FindPinType(name) == nullptr && "A pin type with this name is already registered");
    assert((settings.hint != FieldHint::Asset || settings.fieldType == FieldType::Guid) && "FieldHint::Asset is for Guid pin types");
-   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(settings.label, name), .fieldType = settings.fieldType, .hint = settings.hint, .color = settings.color});
+   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(settings.label, name), .fieldType = settings.fieldType, .hint = settings.hint, .assetType = settings.assetType, .color = settings.color});
 }
 
 
@@ -309,6 +340,13 @@ const std::deque<NodeDescription>& NodeRegistry::GetNodes() const {
 GraphKindDescription& NodeRegistry::AddGraphKind(const std::string_view name, const GraphKindSettings& settings) {
    assert(FindGraphKind(name) == nullptr && "A graph kind with this name is already registered");
    return m_GraphKinds.emplace_back(GraphKindDescription{.name = name, .label = MakeLabel(settings.label, name), .allowsCycles = settings.allowsCycles, .inputTypes = settings.inputTypes});
+}
+
+
+GraphKindDescription& NodeRegistry::GetGraphKind(const std::string_view name) {
+   const auto kind = std::ranges::find(m_GraphKinds, name, &GraphKindDescription::name);
+   assert(kind != m_GraphKinds.end() && "Register the graph kind before its graph properties");
+   return *kind;
 }
 
 
@@ -455,7 +493,7 @@ std::optional<FieldDescription> MakeGraphInputField(const NodeRegistry& registry
    field.name = "default";
    field.label = "Default";
    field.type = type;
-   field.settings = {.hint = pinType->hint, .min = input.min, .max = input.max, .unit = input.unit};
+   field.settings = {.hint = pinType->hint, .min = input.min, .max = input.max, .unit = input.unit, .assetType = pinType->assetType};
    field.access = GetAnyAccess(type);
    return field;
 }

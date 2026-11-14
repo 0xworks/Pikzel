@@ -105,7 +105,7 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 }
 
 
-void ViewportPanel::Render(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex) {
    // Before anything else: a pick made in this slot's previous frame is finished now, even if
    // the panel is hidden this frame.
    CollectPick(scene, inFlightIndex);
@@ -121,7 +121,8 @@ void ViewportPanel::Render(const Scene& scene, CommandList& commandList, const u
    commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
    m_AreTexturesNew = false;
 
-   const SceneView view = GetSceneView();
+   SceneView view = GetSceneView();
+   view.debugLines = debugLines;
    m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
    if (m_IsGridVisible) {
       // The grid tests against the scene's depth; the barrier orders its reads after the
@@ -142,6 +143,11 @@ void ViewportPanel::Render(const Scene& scene, CommandList& commandList, const u
       RecordPick(scene, commandList, inFlightIndex);
       m_PickRequest.reset();
    }
+}
+
+
+bool ViewportPanel::IsIKViewEnabled() const {
+   return m_IsIKViewEnabled;
 }
 
 
@@ -435,6 +441,10 @@ void ViewportPanel::DrawOverlay() {
       ImGui::SameLine();
       ImGui::Checkbox("Skeletons", &m_IsSkeletonViewEnabled);
       ImGui::SetItemTooltip("Draw every skeleton's bones, and each joint's axes (x red, y green, z blue).");
+
+      ImGui::SameLine();
+      ImGui::Checkbox("IK", &m_IsIKViewEnabled);
+      ImGui::SetItemTooltip("Draw each IK chain as solved (green if it reached its target, red if not), its target (cyan) and its pole (magenta).");
 
       ImGui::SameLine();
       const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);

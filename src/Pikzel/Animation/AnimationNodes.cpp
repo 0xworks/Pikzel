@@ -2,6 +2,7 @@
 #include "Pikzel/Graph/NodeRegistry.h"
 
 #include <array>
+#include <numbers>
 
 namespace Pikzel {
 
@@ -12,6 +13,8 @@ namespace {
 // needed, which in Unreal is a soft object reference, light cyan.
 constexpr std::array s_PoseColor = {1.0f, 0.85f, 0.05f};
 constexpr std::array s_ClipColor = {0.3f, 1.0f, 1.0f};
+// A node's clip, chosen from the project's clips.
+const FieldSettings s_ClipField = {.hint = FieldHint::Asset, .assetType = "clip"};
 // Nodes that make poses from clips are the clip's color, and those that work on poses the pose's.
 // Blending nodes are a darker, duller yellow than the Output Pose, so that the graph's one result stands
 // out.
@@ -23,6 +26,10 @@ constexpr std::array s_TriggerColor = {1.0f, 0.35f, 0.05f};
 // States are a dull green, apart from the pose and clip nodes, and the Entry node a brighter one.
 constexpr std::array s_StateColor = {0.1f, 0.4f, 0.15f};
 constexpr std::array s_EntryColor = {0.2f, 0.75f, 0.25f};
+// A target is a place in the world, a cool violet apart from every value type, and the nodes that
+// read one, or reach for a place, a dull shade of it.
+constexpr std::array s_TargetColor = {0.6f, 0.4f, 1.0f};
+constexpr std::array s_IKColor = {0.3f, 0.2f, 0.55f};
 
 constexpr std::array s_TransitionTestValues = {
    EnumValue{"isTrue", static_cast<int64_t>(TransitionTest::IsTrue)},
@@ -50,6 +57,56 @@ void RegisterStateMachineTypes(NodeRegistry& registry) {
 }
 
 
+void RegisterIKNodes(NodeRegistry& registry) {
+   const NodeSettings ik = {.category = "IK", .graphKinds = {AnimationGraphKind}, .color = s_IKColor};
+   const FieldSettings weight = {.min = 0.0f, .max = 1.0f, .speed = 0.005f};
+   const FieldSettings axis = {.min = -1.0f, .max = 1.0f, .speed = 0.01f};
+   const FieldSettings target = {.speed = 0.01f};
+   const FieldSettings joint = {.hint = FieldHint::Joint};
+   const std::string_view vector3 = GetFieldTypeName(FieldType::Vector3);
+   const std::string_view quaternion = GetFieldTypeName(FieldType::Quaternion);
+
+   registry.RegisterNode<TargetTransformNode>(TargetTransformNodeType, {.label = "Target Transform", .category = ik.category, .description = "The position and rotation of a target graph input's entity, in the skeleton's model space, for IK nodes to reach for. Each Animator says which entity a target input follows.", .graphKinds = ik.graphKinds, .color = ik.color})
+      .Input("target", TargetPinType, {.isRequired = true})
+      .Output("position", vector3)
+      .Output("rotation", quaternion);
+
+   registry.RegisterNode<TwoBoneIKNode>(TwoBoneIKNodeType, {.label = "Two-Bone IK", .category = ik.category, .description = "Moves the end joint (a wrist or ankle) onto the target by turning the two joints above it, bending the middle one towards the pole, and turns the end joint to the target rotation, if one is linked. Exact, for arms and legs. Positions are in the skeleton's model space.", .graphKinds = ik.graphKinds, .color = ik.color})
+      .Input("input", PosePinType, {.label = "Pose", .isRequired = true})
+      .Vector3Input<&TwoBoneIKNode::Target>("target", target)
+      .Input("targetRotation", quaternion)
+      .Input("pole", vector3)
+      .Input<&TwoBoneIKNode::Weight>("weight", weight)
+      .Field<&TwoBoneIKNode::EndJoint>("endJoint", joint)
+      .Field<&TwoBoneIKNode::MiddleJoint>("middleJoint", joint)
+      .Output("pose", PosePinType);
+
+   registry.RegisterNode<AimIKNode>(AimIKNodeType, {.label = "Aim IK", .category = ik.category, .description = "Turns a chain, a little at each joint, so that a ray from its last joint (from the offset, along the aim axis) points at the target, no further than the maximum angle from the pose. Leave the first joint empty to turn the last joint alone (a head or an eye). Each joint but the last takes the chain weight's share of what is left to turn; the last does the rest. With a pole, rolls the up axis towards it.", .graphKinds = ik.graphKinds, .color = ik.color})
+      .Input("input", PosePinType, {.label = "Pose", .isRequired = true})
+      .Vector3Input<&AimIKNode::Target>("target", target)
+      .Input("pole", vector3)
+      .Input<&AimIKNode::Weight>("weight", weight)
+      .Field<&AimIKNode::FirstJoint>("firstJoint", joint)
+      .Field<&AimIKNode::LastJoint>("lastJoint", joint)
+      .Field<&AimIKNode::AimAxis>("aimAxis", axis)
+      .Field<&AimIKNode::UpAxis>("upAxis", axis)
+      .Field<&AimIKNode::Offset>("offset", {.speed = 0.001f})
+      .Field<&AimIKNode::MaxAngle>("maxAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float>})
+      .Field<&AimIKNode::ChainWeight>("chainWeight", weight)
+      .Output("pose", PosePinType);
+
+   registry.RegisterNode<FabrikNode>(FabrikNodeType, {.label = "FABRIK", .category = ik.category, .description = "Curves a chain of any length, from its first joint to its last, towards the target, iterating until it is within the tolerance or the iterations run out. For tails, tentacles and spines.", .graphKinds = ik.graphKinds, .color = ik.color})
+      .Input("input", PosePinType, {.label = "Pose", .isRequired = true})
+      .Vector3Input<&FabrikNode::Target>("target", target)
+      .Input<&FabrikNode::Weight>("weight", weight)
+      .Field<&FabrikNode::FirstJoint>("firstJoint", joint)
+      .Field<&FabrikNode::LastJoint>("lastJoint", joint)
+      .Field<&FabrikNode::Iterations>("iterations", {.min = 1.0f, .max = 100.0f})
+      .Field<&FabrikNode::Tolerance>("tolerance", {.min = 0.0f, .max = 1.0f, .speed = 0.0001f, .unit = "m"})
+      .Output("pose", PosePinType);
+}
+
+
 void RegisterStateMachineNodes(NodeRegistry& registry) {
    const std::vector<std::string_view> states = {StateMachineGraphKind};
 
@@ -69,7 +126,7 @@ void RegisterStateMachineNodes(NodeRegistry& registry) {
    registry.RegisterNode<ClipStateNode>(ClipStateNodeType, {.label = "Clip State", .category = "States", .description = "A state that plays one clip, as a Play Clip node does. Links out of it are transitions to other states.", .graphKinds = states, .color = s_ClipColor, .titleField = "name"})
       .Field<&ClipStateNode::Name>("name")
       .Input("in", TransitionPinType, {.label = "In", .allowsManyLinks = true})
-      .Input<&ClipStateNode::Clip>("clip", ClipPinType, {.hint = FieldHint::Asset})
+      .Input<&ClipStateNode::Clip>("clip", ClipPinType, s_ClipField)
       .Input<&ClipStateNode::Speed>("speed", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&ClipStateNode::IsLooping>("isLooping", {.label = "Loop"})
       .Output("out", TransitionPinType, {.label = "Out"});
@@ -83,25 +140,30 @@ void RegisterStateMachineNodes(NodeRegistry& registry) {
 
 void RegisterAnimationNodes(NodeRegistry& registry) {
    registry.RegisterPinType(PosePinType, {.label = "Pose", .color = s_PoseColor});
-   registry.RegisterPinType(ClipPinType, {.label = "Clip", .fieldType = FieldType::Guid, .hint = FieldHint::Asset, .color = s_ClipColor});
+   registry.RegisterPinType(ClipPinType, {.label = "Clip", .fieldType = FieldType::Guid, .hint = FieldHint::Asset, .assetType = "clip", .color = s_ClipColor});
+   registry.RegisterPinType(TargetPinType, {.label = "Target", .color = s_TargetColor});
    RegisterStateMachineTypes(registry);
    // The nodes take Float and Bool inputs, which the compiled graph holds as floats (see
    // AnimationValueType), and clips, which it holds as AssetIds, and transitions test triggers,
-   // held as Bools are, so those are the graph input types an animation graph can use.
-   registry.RegisterGraphKind(AnimationGraphKind, {.inputTypes = {GetFieldTypeName(FieldType::Float), GetFieldTypeName(FieldType::Bool), TriggerPinType, ClipPinType}});
+   // held as Bools are, so those are the graph input types an animation graph can use, with the
+   // Vector3s and Quaternions IK nodes reach for (held as three and four floats) and the targets
+   // Target Transform nodes read.
+   registry.RegisterGraphKind(AnimationGraphKind, {.inputTypes = {GetFieldTypeName(FieldType::Float), GetFieldTypeName(FieldType::Bool), TriggerPinType, ClipPinType, GetFieldTypeName(FieldType::Vector3), GetFieldTypeName(FieldType::Quaternion), TargetPinType}});
+   registry.RegisterGraphProperties<AnimationGraphProperties>(AnimationGraphKind)
+      .Field<&AnimationGraphProperties::Skeleton>("skeleton", {.hint = FieldHint::Asset, .assetType = "skeleton"});
 
    const NodeSettings clips = {.category = "Clips", .graphKinds = {AnimationGraphKind}, .color = s_ClipColor};
 
    // A node's clip is an input, so that a clip graph input can choose it (see AnimationNodes.h).
    // It is saved as the same Guid it was when it was a property, so older graphs load as they were.
    registry.RegisterNode<PlayClipNode>(PlayClipNodeType, {.label = "Play Clip", .category = clips.category, .description = "Plays a clip, looping or once, at a speed. Moves the character by the clip's root motion, and fires its events.", .graphKinds = clips.graphKinds, .color = clips.color})
-      .Input<&PlayClipNode::Clip>("clip", ClipPinType, {.hint = FieldHint::Asset})
+      .Input<&PlayClipNode::Clip>("clip", ClipPinType, s_ClipField)
       .Input<&PlayClipNode::Speed>("speed", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&PlayClipNode::IsLooping>("isLooping", {.label = "Loop"})
       .Output("pose", PosePinType);
 
    registry.RegisterNode<SampleClipNode>(SampleClipNodeType, {.label = "Sample Clip", .category = clips.category, .description = "Shows a clip at a normalized time, from 0 (its start) to 1 (its end). Has no time of its own, so moves nothing and fires no events.", .graphKinds = clips.graphKinds, .color = clips.color})
-      .Input<&SampleClipNode::Clip>("clip", ClipPinType, {.hint = FieldHint::Asset})
+      .Input<&SampleClipNode::Clip>("clip", ClipPinType, s_ClipField)
       .Input<&SampleClipNode::Time>("time", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
       .Output("pose", PosePinType);
 
@@ -137,6 +199,7 @@ void RegisterAnimationNodes(NodeRegistry& registry) {
    registry.RegisterNode<OutputPoseNode>(OutputPoseNodeType, {.label = "Output Pose", .category = "Output", .description = "The graph's result: the character's pose.", .graphKinds = clips.graphKinds, .color = s_PoseColor})
       .Input("pose", PosePinType, {.isRequired = true});
 
+   RegisterIKNodes(registry);
    RegisterStateMachineNodes(registry);
 }
 

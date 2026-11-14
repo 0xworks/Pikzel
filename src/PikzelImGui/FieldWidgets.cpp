@@ -100,12 +100,19 @@ std::string MakeFloatFormat(const std::string_view unit) {
 
 
 EditResult RotationEditor::Edit(const char* label, rtm::quatf& rotation) {
+   const ScopedId id(label);
+   Widgets::Row(label);
+   return EditValue(rotation);
+}
+
+
+EditResult RotationEditor::EditValue(rtm::quatf& rotation) {
    if (&rotation != m_Source || QuatToArray(rotation) != m_Rotation) {
       m_Source = &rotation;
       m_Rotation = QuatToArray(rotation);
       m_Degrees = ToEulerDegrees(rotation);
    }
-   const EditResult result = Widgets::Vec3(label, m_Degrees, 0.0f, {.speed = 0.5f, .format = "%.1f\xC2\xB0"});
+   const EditResult result = Widgets::Vec3Value(m_Degrees, 0.0f, {.speed = 0.5f, .format = "%.1f\xC2\xB0"});
    if (result) {
       rotation = FromEulerDegrees(m_Degrees);
       m_Rotation = QuatToArray(rotation);
@@ -120,10 +127,62 @@ namespace {
 // the project has no compiled asset for (its source was deleted, or failed to compile) is shown
 // as missing. Any other Guid is shown as it is.
 //
-// An editable asset reference takes any asset dropped on it: the field does not say which type
-// of asset it wants (Core knows nothing of asset types), so whatever reads it checks, as the
-// animation graph compiler and the animation system check a clip.
+// An editable asset reference takes any asset dropped on it, unless the field names the type of
+// asset it wants (FieldSettings::assetType). Whatever reads it checks the asset anyway, as the
+// animation graph compiler and the animation system check a clip. One that names a type is also
+// chosen from a combo box of the project's assets of that type, by name.
+EditResult DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase& assets) {
+   const ScopedId rowId(label);
+   Widgets::Row(label);
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   const AssetInfo* current = id.IsNull() ? nullptr : assets.FindAsset(id);
+   const std::string preview = id.IsNull() ? std::string("None") : (current != nullptr ? current->name : std::format("Missing {}", id));
+   bool isChanged = false;
+   if (ImGui::BeginCombo("##Value", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+      if (ImGui::Selectable("None", id.IsNull())) {
+         id = {};
+         isChanged = true;
+      }
+      std::vector<const AssetInfo*> choices;
+      for (const AssetSource& source : assets.GetSources()) {
+         for (const AssetInfo& asset : source.assets) {
+            if (GetAssetTypeName(asset.type) == settings.assetType) {
+               choices.push_back(&asset);
+            }
+         }
+      }
+      std::ranges::sort(choices, {}, &AssetInfo::name);
+      for (const AssetInfo* asset : choices) {
+         const ScopedId assetId(asset);
+         if (ImGui::Selectable(asset->name.c_str(), asset->id == id)) {
+            id = asset->id;
+            isChanged = true;
+         }
+      }
+      ImGui::EndCombo();
+   }
+   if (current != nullptr) {
+      ImGui::SetItemTooltip("%s %s", GetAssetTypeName(current->type).data(), std::format("{}", id).c_str());
+   }
+   if (ImGui::BeginDragDropTarget()) {
+      if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, std::nullopt)) {
+         const AssetInfo* asset = assets.FindAsset(*dropped);
+         if (asset != nullptr && GetAssetTypeName(asset->type) == settings.assetType) {
+            id = *dropped;
+            isChanged = true;
+         }
+      }
+      ImGui::EndDragDropTarget();
+   }
+   // A choice or a drop is a whole edit at once.
+   return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+}
+
+
 EditResult DrawGuid(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase* assets) {
+   if (settings.hint == FieldHint::Asset && !settings.assetType.empty() && assets != nullptr && settings.isEditable) {
+      return DrawAssetCombo(label, id, settings, *assets);
+   }
    if (id.IsNull()) {
       Widgets::Text(label, "None");
    } else if (settings.hint != FieldHint::Asset || assets == nullptr) {
@@ -280,6 +339,47 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          for (auto& [name, guid] : ids) {
             const ScopedId id(name.c_str());
             result |= DrawGuid(std::format("{}: {}", label, name).c_str(), guid, settings, assets);
+         }
+         break;
+      }
+
+      // As for a single Id, shown as they are: a tool that has the scene draws its own rows.
+      case FieldType::IdMap: {
+         const auto& ids = field.Get<std::map<std::string, Id>>(object);
+         if (ids.empty()) {
+            Widgets::Text(label, std::string("None"));
+         }
+         for (const auto& [name, id] : ids) {
+            Widgets::Text(std::format("{}: {}", label, name).c_str(), id.Value == 0 ? std::string("None") : std::format("{}", id));
+         }
+         break;
+      }
+
+      case FieldType::Vector3Map: {
+         auto& vectors = field.Get<std::map<std::string, rtm::vector4f>>(object);
+         if (vectors.empty()) {
+            Widgets::Text(label, std::string("None"));
+         }
+         for (auto& [name, vector] : vectors) {
+            const ScopedId id(name.c_str());
+            std::array<float, 3> value = ToArray(vector);
+            const EditResult edit = Widgets::Vec3(std::format("{}: {}", label, name).c_str(), value, 0.0f, floatSettings);
+            if (edit) {
+               vector = rtm::vector_load3(value.data());
+            }
+            result |= edit;
+         }
+         break;
+      }
+
+      case FieldType::QuaternionMap: {
+         auto& values = field.Get<std::map<std::string, rtm::quatf>>(object);
+         if (values.empty()) {
+            Widgets::Text(label, std::string("None"));
+         }
+         for (auto& [name, rotation] : values) {
+            const ScopedId id(name.c_str());
+            result |= rotations.Edit(std::format("{}: {}", label, name).c_str(), rotation);
          }
          break;
       }

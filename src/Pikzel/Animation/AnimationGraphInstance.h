@@ -60,6 +60,12 @@
 // node with no clip gives the rest pose, or, where an additive pose is wanted, identity, which
 // adds nothing.
 //
+// An IK node passes the first pass straight through to its input, as it has no time of its own.
+// In the second it evaluates its input into its own pose and corrects that in place (see
+// AnimationIK.h), with the chains handed to EvaluatePose. The targets handed with them, which
+// must be given between the passes as they are resolved once root motion is known (see
+// AnimationSystem), are written into the Target Transform nodes' value slots first.
+//
 // A clip input given another clip as the graph plays changes what its nodes play, not where
 // they are: a Play Clip keeps its normalized time, so a walk swapped for another walk carries on
 // from the same point in its cycle.
@@ -123,6 +129,33 @@ struct AnimationGraphEvent {
    bool operator==(const AnimationGraphEvent&) const = default;
 };
 
+// What an IK node did in the last evaluation.
+enum class IKNodeStatus : uint8_t {
+   // It was not evaluated: not in use, or no pose has been evaluated yet.
+   NotEvaluated,
+   // At a negligible weight, so its input passed through.
+   Skipped,
+   // Its joints could not be found on the skeleton (see ResolveIKChains).
+   NoChain,
+   // Its target has no value.
+   NoTarget,
+   Solved,
+};
+
+// An IK node's last solve, for tools: what it reached for, and how near it came. Positions are in
+// the skeleton's model space.
+struct AnimationIKState {
+   IKNodeStatus status = IKNodeStatus::NotEvaluated;
+   // While Solved: whether the target was reached, and by how far it was missed (see IKResult).
+   bool isReached = false;
+   float error = 0.0f;
+   // While Solved: the target's position, and the pole's, if it has one.
+   std::array<float, 3> target = {};
+   std::optional<std::array<float, 3>> pole;
+
+   bool operator==(const AnimationIKState&) const = default;
+};
+
 // What one node of a playing graph is doing, for tools that show it (see InspectNodes).
 struct AnimationNodeState {
    // How much the node's pose shows in the graph's pose, from 0 to 1: the product of the
@@ -137,7 +170,7 @@ struct AnimationNodeState {
    // A Play Clip's normalized time, a Sample Clip's (clamped to [0, 1]), or, while it is
    // synchronised, a Blend Space's shared time. Nothing for other nodes.
    std::optional<float> time;
-   // The weight of a Layered Blend or Additive, clamped to [0, 1] as it is used.
+   // The weight of a Layered Blend, Additive or IK node, clamped to [0, 1] as it is used.
    std::optional<float> blendWeight;
    // A Blend Space's point (Y is 0 for one of one dimension).
    std::optional<std::array<float, 2>> point;
@@ -150,6 +183,8 @@ struct AnimationNodeState {
    std::optional<uint32_t> currentState;
    std::optional<uint32_t> nextState;
    float transitionProgress = 0.0f;
+   // An IK node's last solve.
+   std::optional<AnimationIKState> ik;
 
    bool operator==(const AnimationNodeState&) const = default;
 };
@@ -169,6 +204,14 @@ public:
    // One per graph input (CompiledAnimationGraph::GetInputs), in the same order.
    std::span<float> GetInputValues();
    std::span<const float> GetInputValues() const;
+
+   // Return false if the graph has no Vector3 (or Quaternion) input of that name.
+   bool SetVector3Input(std::string_view name, const rtm::vector4f& value);
+   bool SetQuaternionInput(std::string_view name, const rtm::quatf& value);
+   // The Vector3 or Quaternion input at index (of CompiledAnimationGraph::GetVectorInputs) as
+   // four floats: x, y, z, and 0 for a Vector3 or w for a Quaternion.
+   void SetVectorInput(uint32_t index, const std::array<float, 4>& value);
+   std::array<float, 4> GetVectorInput(uint32_t index) const;
 
    // Returns false if the graph has no clip input of that name. A null clip leaves the nodes
    // playing the input in the rest pose.
@@ -205,9 +248,14 @@ public:
    // Not const: blending needs poses to hold its inputs in, which the instance keeps so that it
    // allocates them only once (or again, for a skeleton with more joints).
    //
+   // ik holds what IK nodes need: their chains, resolved for skeleton, and the targets' values in
+   // its model space (see AnimationIKInputs). An IK node with no chain or no target passes its
+   // input through, and so does every IK node when ik is left empty.
+   //
    // Throws std::invalid_argument if clips or masks is not one per slot, a mask is neither empty
-   // nor one weight per joint, or pose is not one transform per joint.
-   void EvaluatePose(std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose, std::span<const std::span<const float>> masks = {});
+   // nor one weight per joint, pose is not one transform per joint, or ik's chains or targets
+   // are neither empty nor one per IK node and target input.
+   void EvaluatePose(std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose, std::span<const std::span<const float>> masks = {}, const AnimationIKInputs& ik = {});
 
    // How far the graph's root motion moved the character in the last update, in the skeleton's
    // model space (see RootMotion.h).
@@ -215,6 +263,9 @@ public:
 
    // The clip events passed in the last update, in the order they were passed.
    std::span<const AnimationGraphEvent> GetEvents() const;
+
+   // What each IK node did in the last EvaluatePose, one per IK of the compiled graph (GetIKs).
+   std::span<const AnimationIKState> GetIKStates() const;
 
    // The state of every node of the compiled graph, in the graph's order, as the instance stands
    // now: what the last update left, under the graph input values set since. For tools, such as
@@ -285,7 +336,9 @@ private:
    std::optional<float> GetRate(uint32_t index, std::span<const Clip* const> clips) const;
    // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
    rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
-   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   // Corrects the pose an IK node's input left, in place.
+   void ApplyIKNode(const AnimationGraphNode& node, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose);
    // A node's weight, clamped to [0, 1].
    float GetBlendWeight(const AnimationGraphNode& node) const;
    // A clip node's clip, or null if it has none, or one of the wrong kind (additive or not).
@@ -297,8 +350,12 @@ private:
    std::optional<float> GetLeaderTime(uint32_t index) const;
 
    const CompiledAnimationGraph* m_Graph;
-   // [graph inputs | constants], as the compiled graph lays them out.
+   // [graph inputs | Vector3 and Quaternion graph inputs | constants], as the compiled graph lays
+   // them out.
    std::vector<float> m_Values;
+   // Whether each Target Transform node's target had a value in the last evaluation, so that its
+   // outputs did.
+   std::vector<bool> m_IsTargetSet;
    // [clip inputs | clips chosen on nodes], likewise.
    std::vector<AssetId> m_Clips;
    // Each Play Clip's normalized time, and each Blend Space's shared time, at its node's state index.
@@ -308,6 +365,10 @@ private:
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
    // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;
+   // Each IK node's last solve, at its node's ik index, and the chain being solved, kept between
+   // evaluations so that they allocate only once.
+   std::vector<AnimationIKState> m_IKStates;
+   std::vector<rtm::vqvf> m_IKScratch;
 
    rtm::vqvf m_RootMotion;
    std::vector<AnimationGraphEvent> m_Events;

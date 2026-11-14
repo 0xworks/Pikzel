@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Animation/AnimationIK.h"
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Clip.h"
@@ -11,10 +12,12 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
 
+#include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <exception>
@@ -44,6 +47,24 @@ Transform FindTransformToAncestor(const Scene& scene, const Entity entity, const
       toAncestor = CombineTransforms(toAncestor, scene.Get<Transform>(current));
    }
    return toAncestor;
+}
+
+
+// The world space transform of the Animator's target input of the name, if it has one: a fixed
+// transform gameplay set, or else the transform of an entity that still exists.
+std::optional<Transform> FindTargetTransform(const Scene& scene, const Animator& animator, const std::string& name) {
+   if (const auto fixed = animator.TargetTransforms.find(name); fixed != animator.TargetTransforms.end()) {
+      return fixed->second;
+   }
+   const auto target = animator.Targets.find(name);
+   if (target == animator.Targets.end() || target->second.Value == 0) {
+      return std::nullopt;
+   }
+   const Entity entity = scene.FindEntity(target->second);
+   if (entity.IsNull()) {
+      return std::nullopt;
+   }
+   return scene.ComputeWorldTransform(entity);
 }
 
 }
@@ -132,9 +153,12 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
       m_Graphs.erase(id);
       m_Masks.erase(id);
       // A mask's weights depend on the mask and on the skeleton's joints, so a change to either
-      // resolves them again.
+      // resolves them again, and likewise a graph's IK chains.
       std::erase_if(m_MaskWeights, [&](const auto& weights) {
          return weights.first.first == id || weights.first.second == id;
+      });
+      std::erase_if(m_IKChains, [&](const auto& chains) {
+         return chains.first.first == id || chains.first.second == id;
       });
       m_MismatchedClips.erase(id);
       // An instance of a graph that changed is made again once the new graph has loaded, and
@@ -157,6 +181,7 @@ void AnimationSystem::ReleaseAssets() {
    m_Graphs.clear();
    m_Masks.clear();
    m_MaskWeights.clear();
+   m_IKChains.clear();
    m_GraphPlayers.clear();
    m_MismatchedClips.clear();
    m_AnimatorsWithoutSkeleton.clear();
@@ -213,6 +238,22 @@ std::span<const float> AnimationSystem::FindMaskWeights(const AssetId maskId, co
 }
 
 
+std::span<const ResolvedIKChain> AnimationSystem::FindIKChains(const AssetId graphId, const AnimationGraphAsset& graph, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+   const auto key = std::pair(graphId, skeletonId);
+   if (const auto found = m_IKChains.find(key); found != m_IKChains.end()) {
+      return found->second;
+   }
+   std::vector<ResolvedIKChain>& chains = m_IKChains[key];
+   chains = ResolveIKChains(graph.graph.GetIKs(), skeleton.skeleton);
+   for (const ResolvedIKChain& chain : chains) {
+      if (!chain.problem.empty()) {
+         PKZL_CORE_LOG_WARN("An IK node of graph '{}' does nothing on skeleton '{}': {}", graph.name, skeleton.name, chain.problem);
+      }
+   }
+   return chains;
+}
+
+
 bool AnimationSystem::PlayClip(Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const std::span<rtm::vqvf> localPose) {
    const Clip* clip = FindPlayableClip(animator.Clip, skeletonId, skeleton);
    if (clip == nullptr) {
@@ -243,8 +284,8 @@ bool AnimationSystem::PlayClip(Animator& animator, const AssetId skeletonId, con
 }
 
 
-bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const std::span<rtm::vqvf> localPose) {
-   GraphPlayer& player = m_GraphPlayers[id];
+bool AnimationSystem::PlayGraph(const Scene& scene, const Entity entity, const Entity skeletonEntity, Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const bool willApplyRootMotion, const std::span<rtm::vqvf> localPose) {
+   GraphPlayer& player = m_GraphPlayers[scene.Get<const Id>(entity)];
    player.lastUpdate = m_UpdateCount;
    if (player.graph.GetId() != animator.Graph || player.instance == nullptr) {
       // Another graph was chosen, or this one is still loading: start it from the beginning once
@@ -282,6 +323,20 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
       inputValues[i] = value != animator.Inputs.end() ? value->second : inputs[i].defaultValue;
    }
    animator.Triggers.clear();
+   const std::span<const AnimationVectorInput> vectorInputs = graph.GetVectorInputs();
+   for (uint32_t i = 0; i < vectorInputs.size(); ++i) {
+      const AnimationVectorInput& input = vectorInputs[i];
+      std::array<float, 4> value = input.defaultValue;
+      if (input.type == AnimationVectorType::Vector3) {
+         if (const auto saved = animator.Vector3Inputs.find(input.name); saved != animator.Vector3Inputs.end()) {
+            value = {rtm::vector_get_x(saved->second), rtm::vector_get_y(saved->second), rtm::vector_get_z(saved->second), 0.0f};
+         }
+      } else if (const auto saved = animator.QuaternionInputs.find(input.name); saved != animator.QuaternionInputs.end()) {
+         const rtm::quatf rotation = rtm::quat_normalize(saved->second);
+         value = {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)};
+      }
+      player.instance->SetVectorInput(i, value);
+   }
    const std::span<const std::string> clipInputs = graph.GetClipInputs();
    const std::span<AssetId> clipInputValues = player.instance->GetClipInputValues();
    for (std::size_t i = 0; i < clipInputs.size(); ++i) {
@@ -321,12 +376,38 @@ bool AnimationSystem::PlayGraph(const Id id, Animator& animator, const AssetId s
    for (const AssetId mask : graph.GetMasks()) {
       m_GraphMasks.push_back(FindMaskWeights(mask, skeletonId, skeleton));
    }
-   player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose, m_GraphMasks);
+
+   // Targets, now that the update's root motion is known (see "IK" in AnimationSystem.h). A
+   // target's model space transform is its world transform relative to the skeleton entity's,
+   // and, if root motion will move the character, relative to where it will move it to: the
+   // skeleton entity's world transform W becomes M W, root motion M applied first, so a point p in
+   // world space is at p W⁻¹ M⁻¹ in the skeleton's space then (row vectors, as everywhere).
+   const std::span<const std::string> targetInputs = graph.GetTargetInputs();
+   m_GraphTargets.assign(targetInputs.size(), std::nullopt);
+   if (!targetInputs.empty()) {
+      const Transform skeletonWorld = scene.ComputeWorldTransform(skeletonEntity);
+      const Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
+      const Transform inverseMotion = RelativeTransform(Transform{}, motion, Transform{});
+      for (std::size_t i = 0; i < targetInputs.size(); ++i) {
+         const std::optional<Transform> world = FindTargetTransform(scene, animator, targetInputs[i]);
+         if (!world) {
+            continue;
+         }
+         Transform model = RelativeTransform(*world, skeletonWorld, Transform{});
+         if (willApplyRootMotion) {
+            model = CombineTransforms(model, inverseMotion);
+         }
+         m_GraphTargets[i] = rtm::vqv_set(model.Rotation, model.Translation, model.Scale);
+      }
+   }
+   const std::span<const ResolvedIKChain> chains = graph.GetIKs().empty() ? std::span<const ResolvedIKChain>() : FindIKChains(player.graph.GetId(), *player.graph.Get(), skeletonId, skeleton);
+
+   player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose, m_GraphMasks, {.chains = chains, .targets = m_GraphTargets});
    return true;
 }
 
 
-void AnimationSystem::Update(Scene& scene, const float deltaTime) {
+void AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willApplyRootMotion) {
    ++m_UpdateCount;
    // Every skeleton starts the update in its rest pose, and Animators play their clips over
    // it. A skeleton that nothing animates, because its Animator was removed or it never had
@@ -369,7 +450,7 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime) {
       m_LocalPose.resize(jointCount);
       const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
       // With nothing to play yet, the skeleton stays at rest.
-      const bool isPlaying = animator.Graph.IsNull() ? PlayClip(animator, pose.Skeleton, skeleton, deltaTime, localPose) : PlayGraph(scene.Get<const Id>(entity), animator, pose.Skeleton, skeleton, deltaTime, localPose);
+      const bool isPlaying = animator.Graph.IsNull() ? PlayClip(animator, pose.Skeleton, skeleton, deltaTime, localPose) : PlayGraph(scene, entity, skeletonEntity, animator, pose.Skeleton, skeleton, deltaTime, willApplyRootMotion, localPose);
       if (isPlaying) {
          LocalToModel(skeleton.skeleton, localPose, pose.ModelPose);
       }
@@ -380,6 +461,44 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime) {
    std::erase_if(m_GraphPlayers, [&](const auto& player) {
       return player.second.lastUpdate != m_UpdateCount;
    });
+}
+
+
+std::vector<IKDebugChain> AnimationSystem::InspectIK(const Scene& scene, const Entity entity) const {
+   std::vector<IKDebugChain> chains;
+   if (!scene.Has<Animator>(entity) || scene.Get<const Animator>(entity).Graph.IsNull()) {
+      return chains;
+   }
+   const auto player = m_GraphPlayers.find(scene.Get<const Id>(entity));
+   const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
+   if (player == m_GraphPlayers.end() || player->second.instance == nullptr || skeletonEntity.IsNull()) {
+      return chains;
+   }
+   const SkeletonPose& pose = scene.Get<const SkeletonPose>(skeletonEntity);
+   const auto resolved = m_IKChains.find(std::pair(player->second.graph.GetId(), pose.PoseSkeleton));
+   if (resolved == m_IKChains.end()) {
+      return chains;
+   }
+   const rtm::matrix3x4f& toWorld = scene.Get<const WorldTransform>(skeletonEntity).Matrix;
+   const auto toWorldPoint = [&](const std::array<float, 3>& point) {
+      return rtm::matrix_mul_point3(rtm::vector_load3(point.data()), toWorld);
+   };
+   const std::span<const AnimationIKState> states = player->second.instance->GetIKStates();
+   for (std::size_t i = 0; i < states.size() && i < resolved->second.size(); ++i) {
+      if (states[i].status != IKNodeStatus::Solved) {
+         continue;
+      }
+      IKDebugChain& chain = chains.emplace_back(IKDebugChain{.target = toWorldPoint(states[i].target), .isReached = states[i].isReached});
+      for (const uint16_t joint : resolved->second[i].joints) {
+         if (joint < pose.ModelPose.size()) {
+            chain.joints.push_back(rtm::matrix_mul_point3(pose.ModelPose[joint].translation, toWorld));
+         }
+      }
+      if (states[i].pole) {
+         chain.pole = toWorldPoint(*states[i].pole);
+      }
+   }
+   return chains;
 }
 
 

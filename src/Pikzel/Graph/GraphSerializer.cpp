@@ -172,6 +172,13 @@ Json WriteNode(const Node& node, const NodeRegistry& registry, const std::filesy
 // without graph inputs, which only the root declares.
 Json WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory, const bool isRoot) {
    Json json = {{"kind", graph.GetKind()}};
+   const GraphKindDescription* kind = registry.FindGraphKind(graph.GetKind());
+
+   if (isRoot && kind != nullptr) {
+      if (const void* properties = kind->GetGraphProperties(graph.GetProperties())) {
+         json["properties"] = WriteFields(kind->graphFields, properties, baseDirectory);
+      }
+   }
 
    if (isRoot && !graph.GetInputs().empty()) {
       Json inputs = Json::array();
@@ -187,7 +194,6 @@ Json WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::fil
    }
    json["nodes"] = std::move(nodes);
 
-   const GraphKindDescription* kind = registry.FindGraphKind(graph.GetKind());
    Json links = Json::array();
    for (const Link& link : graph.GetLinks()) {
       Json linkJson = {{"from", WritePinRef(link.from)}, {"to", WritePinRef(link.to)}};
@@ -258,6 +264,8 @@ public:
          }
          if (isRoot && key == "inputs") {
             ReadGraphInputs(graph, value);
+         } else if (isRoot && key == "properties") {
+            ReadGraphProperties(graph, value);
          } else if (!(isRoot && (key == "format" || key == "version"))) {
             Warn(NodeId::Invalid, std::format("Skipped the unknown field '{}' of a graph", key));
          }
@@ -288,6 +296,19 @@ private:
          diagnostic.path.push_back(node);
       }
       m_Diagnostics.push_back(std::move(diagnostic));
+   }
+
+   // A root graph's properties, if its kind declares them. Absent, they stay empty, which stands
+   // for the kind's defaults (see Graph::GetProperties).
+   void ReadGraphProperties(Graph& graph, const Json& json) {
+      const GraphKindDescription* kind = m_Registry.FindGraphKind(graph.GetKind());
+      if (kind == nullptr || kind->createGraphProperties == nullptr) {
+         Warn(NodeId::Invalid, std::format("Skipped the properties of the graph, as '{}' graphs have none", graph.GetKind()));
+         return;
+      }
+      RequireObject(json, "properties");
+      graph.GetProperties() = kind->createGraphProperties();
+      ReadFields(NodeId::Invalid, kind->graphFields, json, kind->GetGraphProperties(graph.GetProperties()), "graph");
    }
 
    void ReadGraphInputs(Graph& graph, const Json& json) {

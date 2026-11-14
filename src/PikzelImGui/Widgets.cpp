@@ -219,18 +219,23 @@ EditResult Angle(const char* label, float& radians, const float minDegrees, cons
 
 
 EditResult Vec3(const char* label, std::array<float, 3>& value, const float resetValue, const FloatSettings& settings) {
+   const ScopedId id(label);
+   BeginRow(label);
+   return Vec3Value(value, resetValue, settings);
+}
+
+
+EditResult Vec3Value(std::array<float, 3>& value, const float resetValue, const FloatSettings& settings) {
    static constexpr const char* axisNames[] = {"X", "Y", "Z"};
    static constexpr ImVec4 axisColors[] = {Theme::AxisX, Theme::AxisY, Theme::AxisZ};
    static constexpr ImVec4 axisHoveredColors[] = {Theme::AxisXHovered, Theme::AxisYHovered, Theme::AxisZHovered};
    static constexpr ImVec4 axisActiveColors[] = {Theme::AxisXActive, Theme::AxisYActive, Theme::AxisZActive};
 
-   const ScopedId id(label);
-   BeginRow(label);
-
    // Three equal parts, each a colored axis button joined to a drag field.
+   const float width = ImGui::CalcItemWidth();
    const float buttonWidth = ImGui::GetFrameHeight();
    const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-   const float fieldWidth = (ImGui::GetContentRegionAvail().x - 3.0f * buttonWidth - 2.0f * spacing) / 3.0f;
+   const float fieldWidth = (width - 3.0f * buttonWidth - 2.0f * spacing) / 3.0f;
 
    EditResult result;
    for (int axis = 0; axis < 3; ++axis) {

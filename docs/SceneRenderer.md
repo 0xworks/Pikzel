@@ -135,7 +135,7 @@ The joint and skinned vertex buffers are kept once per frame in flight, made whe
 
 Skinning in a compute pass rather than in the vertex shader skins each vertex once per frame rather than once per pass, gives every pass ordinary vertices, and leaves skinned positions where ray tracing and motion vectors will want them (see the brief, `docs/AnimationBrief.md`).
 
-`SceneView::isSkeletonViewEnabled` draws every posed skeleton over the scene: each bone as a line to its parent, and each joint's axes (x red, y green, z blue) scaled by its length, through a lines pipeline with depth testing off (`Lines.slang`).
+`SceneView::isSkeletonViewEnabled` draws every posed skeleton over the scene: each bone as a line to its parent, and each joint's axes (x red, y green, z blue) scaled by its length, through a lines pipeline with depth testing off (`Lines.slang`). `SceneView::debugLines` adds lines of a tool's own (`DebugLine`, world space, with a color), drawn the same way: the editor draws IK chains and their targets with them (see [IK.md](IK.md#debugging)).
 
 ## Not yet
 

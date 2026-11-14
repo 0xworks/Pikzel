@@ -1641,15 +1641,15 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       draw(item);
    }
 
-   if (view.isSkeletonViewEnabled) {
-      DrawSkeletons(scene, rtm::matrix_mul(view.viewMatrix, projection), commandList, inFlightIndex);
+   if (view.isSkeletonViewEnabled || !view.debugLines.empty()) {
+      DrawLines(scene, view, rtm::matrix_mul(view.viewMatrix, projection), commandList, inFlightIndex);
    }
 
    commandList.EndRendering();
 }
 
 
-void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& viewProjection, CommandList& commandList, const uint32_t inFlightIndex) {
+void SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, const uint32_t inFlightIndex) {
    // Every bone (a line from each joint to its parent) and each joint's axes, in world space.
    std::vector<LineVertex> vertices;
    const auto addLine = [&](const rtm::vector4f& from, const rtm::vector4f& to, const std::array<float, 4>& color) {
@@ -1659,7 +1659,7 @@ void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& vie
       rtm::vector_store3(to, end.position.data());
    };
    scene.Each<const SkeletonPose>([&](const Entity entity, const SkeletonPose& skeletonPose) {
-      if (skeletonPose.ModelPose.empty()) {
+      if (!view.isSkeletonViewEnabled || skeletonPose.ModelPose.empty()) {
          return;
       }
       const rtm::matrix3x4f& poseWorld = scene.Get<WorldTransform>(entity).Matrix;
@@ -1692,6 +1692,9 @@ void SceneRenderer::DrawSkeletons(const Scene& scene, const rtm::matrix4x4f& vie
          }
       }
    });
+   for (const DebugLine& line : view.debugLines) {
+      addLine(line.from, line.to, line.color);
+   }
    if (vertices.empty()) {
       return;
    }

@@ -3,6 +3,7 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Exposure.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
@@ -38,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -55,6 +57,49 @@ constexpr float s_SunIlluminance = 100'000.0f;
 
 // The most a frame advances animation by, in seconds.
 constexpr float s_MaxAnimationStep = 0.1f;
+
+
+// The colors the viewport draws IK with (see AddIKLines), linear.
+constexpr std::array<float, 4> s_IKReachedColor = {0.2f, 0.9f, 0.3f, 1.0f};
+constexpr std::array<float, 4> s_IKMissedColor = {1.0f, 0.25f, 0.2f, 1.0f};
+constexpr std::array<float, 4> s_IKTargetColor = {0.1f, 0.85f, 1.0f, 1.0f};
+constexpr std::array<float, 4> s_IKPoleColor = {1.0f, 0.3f, 0.9f, 1.0f};
+
+
+// Adds a cross of three lines, along the world axes, centred on the point.
+void AddCross(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const float size, const std::array<float, 4>& color) {
+   for (const rtm::vector4f axis : {rtm::vector_set(size, 0.0f, 0.0f), rtm::vector_set(0.0f, size, 0.0f), rtm::vector_set(0.0f, 0.0f, size)}) {
+      lines.push_back({.from = rtm::vector_sub(centre, axis), .to = rtm::vector_add(centre, axis), .color = color});
+   }
+}
+
+
+// Adds lines showing what each IK node of every playing graph solved: each chain as posed, joint
+// to joint, in a color saying whether it reached; a cross on its target; and a cross on its pole,
+// with a line to it from the chain's middle joint, the one the pole bends. Crosses are sized
+// by the chain, so they read the same on a character of any size.
+void AddIKLines(const Scene& scene, const AnimationSystem& animation, std::vector<DebugLine>& lines) {
+   scene.Each<const Animator>([&](const Entity entity, const Animator&) {
+      for (const IKDebugChain& chain : animation.InspectIK(scene, entity)) {
+         float length = 0.0f;
+         for (std::size_t i = 1; i < chain.joints.size(); ++i) {
+            const std::array<float, 4>& color = chain.isReached ? s_IKReachedColor : s_IKMissedColor;
+            lines.push_back({.from = chain.joints[i - 1], .to = chain.joints[i], .color = color});
+            length += rtm::vector_distance3(chain.joints[i - 1], chain.joints[i]);
+         }
+         // A single joint (an Aim IK of one) has no length to go by: use the distance to its target.
+         if (chain.joints.size() == 1) {
+            length = rtm::vector_distance3(chain.joints[0], chain.target);
+         }
+         const float crossSize = std::max(0.05f * length, 0.005f);
+         AddCross(lines, chain.target, crossSize, s_IKTargetColor);
+         if (chain.pole && !chain.joints.empty()) {
+            AddCross(lines, *chain.pole, crossSize, s_IKPoleColor);
+            lines.push_back({.from = chain.joints[chain.joints.size() / 2], .to = *chain.pole, .color = s_IKPoleColor});
+         }
+      }
+   });
+}
 
 
 // Adds a sun: a directional light from high in the sky and to one side, slightly warm. It
@@ -231,7 +276,11 @@ EditorExit Editor::Run() {
          m_ImGui.EndFrame();
          continue;
       }
-      m_Viewport->Render(m_Scene, frame->commandList, frame->inFlightIndex);
+      std::vector<DebugLine> debugLines;
+      if (m_Viewport->IsIKViewEnabled()) {
+         AddIKLines(m_Scene, m_AnimationSystem, debugLines);
+      }
+      m_Viewport->Render(m_Scene, debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
@@ -319,7 +368,7 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
    m_AnimationSystem.ReleaseAssets();
    m_SceneRenderer.ReleaseAssets();
    m_AnimationSystem.LoadAssets(m_Scene);
-   m_AnimationSystem.Update(m_Scene, 0.0f);
+   m_AnimationSystem.Update(m_Scene, 0.0f, false);
    m_SceneRenderer.LoadAssets(m_Scene);
    m_Scene.UpdateWorldTransforms();
    if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_Scene)) {
@@ -418,9 +467,10 @@ bool Editor::IsPlaying() const {
 // moving while the scene is put together. Only playing lets them change the scene, by moving
 // characters with their root motion: while editing, that would change the scene being saved,
 // behind the back of undo. Paused, the clock stops for everything, but the scene is still
-// posed, so that edits made while paused show.
+// posed, so that edits made while paused show. IK targets are taken through where root motion
+// will move a character only when it will (see AnimationSystem::Update).
 void Editor::UpdateScene(const float deltaTime) {
-   m_AnimationSystem.Update(m_Scene, m_PlayState == PlayState::Paused ? 0.0f : deltaTime);
+   m_AnimationSystem.Update(m_Scene, m_PlayState == PlayState::Paused ? 0.0f : deltaTime, m_PlayState == PlayState::Playing);
    if (m_PlayState == PlayState::Playing) {
       m_AnimationSystem.ApplyRootMotion(m_Scene);
    }

@@ -20,11 +20,6 @@ namespace Pikzel {
 
 namespace {
 
-// The type of an entity being dragged in the tree. The payload is the entity's Id, which,
-// unlike its handle, cannot come to mean another entity while the drag is in progress.
-constexpr const char* s_EntityPayloadType = "PKZL_ENTITY";
-
-
 // Call between BeginDragDropTarget and EndDragDropTarget. Returns the entity dropped on
 // newParent (null for the empty space that stands for "no parent") once the mouse is
 // released, if it may be moved there.
@@ -34,7 +29,7 @@ constexpr const char* s_EntityPayloadType = "PKZL_ENTITY";
 // behind it, the whole window, and dropping an entity onto one of its own descendants would
 // make it a root.
 Entity AcceptEntityDrop(const Scene& scene, const Entity newParent) {
-   const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(s_EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
+   const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
    if (peek == nullptr) {
       return {};
    }
@@ -42,11 +37,11 @@ Entity AcceptEntityDrop(const Scene& scene, const Entity newParent) {
    std::memcpy(&id, peek->Data, sizeof(id));
    const Entity entity = scene.FindEntity(id);
    if (entity.IsNull() || !CanReparent(scene, entity, newParent)) {
-      ImGui::AcceptDragDropPayload(s_EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+      ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
       ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
       return {};
    }
-   const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(s_EntityPayloadType);
+   const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EntityPayloadType);
    return payload != nullptr && payload->IsDelivery() ? entity : Entity();
 }
 
@@ -201,7 +196,7 @@ void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const E
    const Scene& scene = context.scene;
    if (ImGui::BeginDragDropSource()) {
       const Id id = scene.Get<Id>(entity);
-      ImGui::SetDragDropPayload(s_EntityPayloadType, &id, sizeof(id));
+      ImGui::SetDragDropPayload(EntityPayloadType, &id, sizeof(id));
       ImGui::TextUnformatted(GetEntityLabel(scene, entity).c_str());
       ImGui::EndDragDropSource();
    }
@@ -223,7 +218,7 @@ void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const E
    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
    if (payload != nullptr && payload->SourceId == ImGui::GetItemID()) {
       if (ImGui::BeginDragDropTargetCustom(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), ImGui::GetID("##DropOnSelf"))) {
-         ImGui::AcceptDragDropPayload(s_EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+         ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
          ImGui::EndDragDropTarget();
       }
    }

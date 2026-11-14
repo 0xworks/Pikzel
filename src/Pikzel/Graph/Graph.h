@@ -132,8 +132,16 @@ public:
    const GraphLayout& GetLayout() const;
    GraphLayout& GetLayout();
 
+   // The root graph's properties, if its kind declares a struct of them, such as the skeleton an
+   // animation graph is authored against (see GraphKindDescription). Empty until something sets
+   // them: a graph made in code, or loaded from a file that has none, is taken to have its
+   // kind's defaults. Child graphs have none.
+   const std::any& GetProperties() const;
+   std::any& GetProperties();
+
 private:
    std::string m_Kind;
+   std::any m_Properties;
    std::vector<GraphInput> m_Inputs;
    std::vector<Node> m_Nodes;
    std::vector<Link> m_Links;

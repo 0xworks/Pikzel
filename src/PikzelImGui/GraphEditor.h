@@ -101,6 +101,15 @@ struct NodeDebugState {
    std::string text;
 };
 
+// A joint that String fields naming joints (FieldHint::Joint) can be set to, from the skeleton
+// the host knows the graph is for.
+struct GraphEditorJoint {
+   std::string name;
+   // How many joints are above it. Parents come before their children, so a list of joints
+   // indented by depth reads as the skeleton's tree.
+   uint32_t depth = 0;
+};
+
 class GraphEditor {
 public:
    GraphEditor();
@@ -131,6 +140,11 @@ public:
    // Whether an edit is under way (a value or nodes being dragged), during which the host should
    // not replace the graph (undo, say), as the edit is not in the history yet.
    static bool IsEditing();
+
+   // The joints that String fields naming joints (FieldHint::Joint) are chosen from, parents
+   // first: those of the skeleton the graph is for, if the host knows it. With none, such fields
+   // are typed in, as any String is.
+   void SetJoints(std::vector<GraphEditorJoint> joints);
 
 private:
    // One step into a child graph: the node that owns it, and which of its slots.
@@ -164,6 +178,13 @@ private:
    GraphEditResult DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets);
    GraphEditResult DrawLinkProperties(const Graph& root, Graph& graph, Link& link, const NodeRegistry& registry);
    GraphEditResult DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets);
+   GraphEditResult DrawGraphProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets);
+   // A row choosing a joint for a String field naming one, from a dropdown list of m_Joints.
+   EditResult DrawJointRow(const FieldDescription& field, void* object);
+   // The joint picker opened from a node's joint field (see DrawNode), drawn while the node
+   // editor is suspended, as imgui-node-editor cannot show popups inside nodes.
+   GraphEditResult DrawJointPicker(Graph& graph, const NodeRegistry& registry);
+   bool IsKnownJoint(std::string_view name) const;
    void SelectInput(std::string name);
 
    // The diagnostics about the node with the given id in the current graph.
@@ -195,6 +216,18 @@ private:
    std::string m_DraggedInput;
 
    RotationEditor m_RotationEditor;
+
+   std::vector<GraphEditorJoint> m_Joints;
+   // What is typed into the joint list's search box, while one is open.
+   std::string m_JointSearch;
+   // The node field a joint is being chosen for from the node, and whether its picker is still
+   // to be opened.
+   struct JointPick {
+      NodeId node = NodeId::Invalid;
+      std::string field;
+   };
+   std::optional<JointPick> m_JointPick;
+   bool m_IsJointPickerOpening = false;
 };
 
 }

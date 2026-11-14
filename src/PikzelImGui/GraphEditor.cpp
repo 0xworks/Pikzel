@@ -13,6 +13,7 @@
 #include <imgui_internal.h>
 #include <imgui_node_editor.h>
 #include <imgui_stdlib.h>
+#include <rtm/vector4f.h>
 
 #include <algorithm>
 #include <any>
@@ -255,6 +256,61 @@ bool ContainsCaseless(const std::string_view text, const std::string_view search
 }
 
 
+bool IsJointField(const FieldDescription& field) {
+   return field.type == FieldType::String && field.settings.hint == FieldHint::Joint;
+}
+
+
+// The joints, for one to be chosen: as the skeleton's tree, each indented by its depth, or, while
+// something is typed into the search box, the joints whose names contain it. "None" comes first,
+// for fields that may be left empty. Enter chooses the first joint listed. Returns the name
+// chosen, empty for None.
+std::optional<std::string> DrawJointList(const std::span<const GraphEditorJoint> joints, std::string& search, const std::string& current) {
+   if (ImGui::IsWindowAppearing()) {
+      search.clear();
+      ImGui::SetKeyboardFocusHere();
+   }
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   const bool isEntered = ImGui::InputTextWithHint("##Search", "Search joints", &search, ImGuiInputTextFlags_EnterReturnsTrue);
+
+   std::optional<std::string> chosen;
+   const GraphEditorJoint* first = nullptr;
+   const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
+   const float height = std::min(static_cast<float>(joints.size() + 1) * rowHeight + ImGui::GetStyle().WindowPadding.y * 2.0f, 320.0_lp);
+   if (ImGui::BeginChild("Joints", ImVec2(240.0_lp, height))) {
+      if (search.empty() && ImGui::Selectable("None", current.empty())) {
+         chosen = std::string();
+      }
+      const float indent = ImGui::GetStyle().IndentSpacing * 0.5f;
+      for (std::size_t i = 0; i < joints.size(); ++i) {
+         const GraphEditorJoint& joint = joints[i];
+         if (!search.empty() && !ContainsCaseless(joint.name, search)) {
+            continue;
+         }
+         if (first == nullptr) {
+            first = &joint;
+         }
+         const ScopedId jointId(static_cast<int>(i));
+         if (search.empty()) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent * static_cast<float>(joint.depth));
+         }
+         const bool isCurrent = joint.name == current;
+         if (ImGui::Selectable(joint.name.c_str(), isCurrent)) {
+            chosen = joint.name;
+         }
+         if (isCurrent && ImGui::IsWindowAppearing()) {
+            ImGui::SetScrollHereY();
+         }
+      }
+   }
+   ImGui::EndChild();
+   if (isEntered && first != nullptr) {
+      chosen = first->name;
+   }
+   return chosen;
+}
+
+
 std::string ToLinkKey(const PinRef& from, const PinRef& to) {
    return std::format("{}:{}>{}:{}", from.node, from.pin, to.node, to.pin);
 }
@@ -262,8 +318,8 @@ std::string ToLinkKey(const PinRef& from, const PinRef& to) {
 
 // A compact widget for a value drawn on a node: an input's value while it is not linked, or a
 // property. Nodes have little room, so these are narrower and plainer than the property rows of
-// FieldWidgets.h, and types that need more room (vectors, colors, rotations, assets) are edited
-// in the properties instead. imgui-node-editor cannot show tables or popups inside nodes, so
+// FieldWidgets.h: a vector is three narrow numbers, and types that need more room or a popup
+// (colors, rotations, assets) are edited in the properties instead. imgui-node-editor cannot show tables or popups inside nodes, so
 // enums are shown, not chosen, here too.
 EditResult DrawInlineField(const FieldDescription& field, void* object) {
    const ScopedId id(field.name.data());
@@ -311,13 +367,40 @@ EditResult DrawInlineField(const FieldDescription& field, void* object) {
          }
          return result;
       }
+      case FieldType::Float3:
+      case FieldType::Vector3: {
+         if (settings.hint == FieldHint::Color) {
+            break;
+         }
+         const bool isVector = field.type == FieldType::Vector3;
+         std::array<float, 3> value{};
+         if (isVector) {
+            rtm::vector_store3(field.Get<rtm::vector4f>(object), value.data());
+         } else {
+            value = field.Get<std::array<float, 3>>(object);
+         }
+         // The properties panel's widget, with its colored X, Y and Z buttons, at a width that
+         // leaves each number about as wide as a Float's.
+         ImGui::PushItemWidth(width * 2.0f + 3.0f * ImGui::GetFrameHeight());
+         const EditResult result = Widgets::Vec3Value(value, 0.0f, {.speed = speed, .min = settings.min, .max = settings.max});
+         ImGui::PopItemWidth();
+         if (result.isChanged) {
+            if (isVector) {
+               field.Get<rtm::vector4f>(object) = rtm::vector_load3(value.data());
+            } else {
+               field.Get<std::array<float, 3>>(object) = value;
+            }
+         }
+         return result;
+      }
       case FieldType::Enum:
          ImGui::TextUnformatted(field.GetEnumName(field.GetEnum(object)).data());
          return {};
       default:
-         ImGui::TextDisabled("(in properties)");
-         return {};
+         break;
    }
+   ImGui::TextDisabled("(in properties)");
+   return {};
 }
 
 
@@ -357,12 +440,16 @@ void RenameInputReferences(Graph& graph, const std::string_view from, const std:
 
 
 // The pin types the graph's inputs may have: those that have a value to give a graph input, and
-// that the graph's kind can use.
+// that the graph's kind can use, and any others the kind names as input types, whose values
+// only the host gives (an animation graph's IK targets, entities in the scene) and which so have
+// no default.
 std::vector<const PinTypeDescription*> GetInputTypes(const Graph& root, const NodeRegistry& registry) {
    const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
    std::vector<const PinTypeDescription*> types;
    for (const PinTypeDescription& type : registry.GetPinTypes()) {
-      if (type.fieldType && type.fieldType != FieldType::Enum && (kind == nullptr || kind->IsInputTypeAllowed(type.name))) {
+      const bool hasValue = type.fieldType && type.fieldType != FieldType::Enum;
+      const bool isNamed = kind != nullptr && std::ranges::contains(kind->inputTypes, std::string_view(type.name));
+      if ((hasValue && (kind == nullptr || kind->IsInputTypeAllowed(type.name))) || isNamed) {
          types.push_back(&type);
       }
    }
@@ -797,6 +884,40 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    };
    std::optional<ElementRemoval> removal;
 
+   // Properties that are not inputs, drawn under the pins. The graph input node's input is chosen
+   // in the properties, from the graph's inputs, and is shown on its output instead. A pin list's
+   // elements are shown with their pins.
+   const auto isBodyField = [&](const std::size_t index) {
+      return node.type != GraphInputNodeType && std::ranges::none_of(description->pins, [index](const PinDescription& pin) {
+                return pin.field == index || pin.listField == index;
+             });
+   };
+
+   // Values line up in one column, right of the widest label that has a value beside it, whether
+   // an input's (after its pin icon) or a property's. Inputs count whether or not they are linked,
+   // so that linking one does not move the others.
+   const float itemSpacing = ImGui::GetStyle().ItemSpacing.x;
+   const float contentLeft = ImGui::GetCursorScreenPos().x;
+   const float pinIconWidth = ImGui::GetTextLineHeight() * 1.25f + itemSpacing;
+   float labelsWidth = 0.0f;
+   if (description != nullptr && properties != nullptr) {
+      for (const DrawnPin& pin : pins) {
+         if (pin.description.direction == PinDirection::Input && (pin.description.field || pin.element)) {
+            labelsWidth = std::max(labelsWidth, pinIconWidth + ImGui::CalcTextSize(pin.label.c_str()).x);
+         }
+      }
+      for (std::size_t i = 0; i < description->fields.size(); ++i) {
+         if (isBodyField(i)) {
+            labelsWidth = std::max(labelsWidth, ImGui::CalcTextSize(description->fields[i].label.c_str()).x);
+         }
+      }
+   }
+   const float valueLeft = contentLeft + labelsWidth + itemSpacing;
+   const auto moveToValueColumn = [&] {
+      ImGui::SameLine();
+      ImGui::SetCursorScreenPos(ImVec2(std::max(valueLeft, ImGui::GetCursorScreenPos().x), ImGui::GetCursorScreenPos().y));
+   };
+
    ImGui::BeginGroup();
    for (std::size_t i = 0; i < pins.size(); ++i) {
       const DrawnPin& pin = pins[i];
@@ -813,7 +934,7 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       ImGui::TextUnformatted(pin.label.c_str());
       if (pin.description.field && properties != nullptr && !linked) {
          const FieldDescription& field = description->fields[*pin.description.field];
-         ImGui::SameLine();
+         moveToValueColumn();
          result |= MakeValueEdit(DrawInlineField(field, properties), MakeNodePath(node.id), field);
       }
       // An element of a pin list has its own fields (a blend space sample's position) drawn
@@ -821,8 +942,13 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
       if (pin.element && properties != nullptr) {
          const FieldDescription& list = description->fields[*pin.description.listField];
          void* element = list.GetListElement(properties, *pin.element);
-         for (const FieldDescription& field : list.elementFields) {
-            ImGui::SameLine();
+         for (std::size_t f = 0; f < list.elementFields.size(); ++f) {
+            const FieldDescription& field = list.elementFields[f];
+            if (f == 0) {
+               moveToValueColumn();
+            } else {
+               ImGui::SameLine();
+            }
             result |= MakeValueEdit(DrawInlineField(field, element), MakeNodePath(node.id), list);
             // Inline fields have no labels, which a checkbox needs more than a number does.
             ImGui::SetItemTooltip("%s", field.label.c_str());
@@ -870,19 +996,34 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
    }
    ImGui::EndGroup();
 
-   // Properties that are not inputs. The graph input node's input is chosen in the properties,
-   // from the graph's inputs, and is shown above instead. A pin list's elements are shown with
-   // their pins.
-   if (description != nullptr && node.type != GraphInputNodeType) {
+   if (description != nullptr && properties != nullptr) {
       for (std::size_t i = 0; i < description->fields.size(); ++i) {
-         const FieldDescription& field = description->fields[i];
-         if (std::ranges::any_of(description->pins, [i](const PinDescription& pin) {
-                return pin.field == i || pin.listField == i;
-             })) {
+         if (!isBodyField(i)) {
             continue;
          }
+         const FieldDescription& field = description->fields[i];
+         ImGui::AlignTextToFramePadding();
          ImGui::TextUnformatted(field.label.c_str());
-         ImGui::SameLine();
+         moveToValueColumn();
+         // A joint is chosen from a list, in a popup drawn once the node editor is suspended
+         // (DrawJointPicker), as no popup can be shown inside a node.
+         if (IsJointField(field) && !m_Joints.empty()) {
+            const ScopedId fieldId(field.name.data());
+            const std::string& joint = field.Get<std::string>(properties);
+            const bool isKnown = joint.empty() || IsKnownJoint(joint);
+            {
+               const ScopedColor color(ImGuiCol_Text, isKnown ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::Warning);
+               const ScopedStyle align(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+               if (ImGui::Button(joint.empty() ? "None" : joint.c_str(), ImVec2(140.0_lp, 0.0f))) {
+                  m_JointPick = JointPick{.node = node.id, .field = std::string(field.name)};
+                  m_IsJointPickerOpening = true;
+               }
+            }
+            if (!isKnown) {
+               ImGui::SetItemTooltip("The graph's skeleton has no joint named '%s'", joint.c_str());
+            }
+            continue;
+         }
          result |= MakeValueEdit(DrawInlineField(field, properties), MakeNodePath(node.id), field);
       }
    }
@@ -1103,7 +1244,70 @@ GraphEditResult GraphEditor::DrawPopups(Graph& root, Graph& graph, const ChildGr
       ImGui::EndPopup();
    }
    result |= DrawPalette(root, graph, slot, registry);
+   result |= DrawJointPicker(graph, registry);
    ed::Resume();
+   return result;
+}
+
+
+GraphEditResult GraphEditor::DrawJointPicker(Graph& graph, const NodeRegistry& registry) {
+   GraphEditResult result;
+   if (m_IsJointPickerOpening) {
+      ImGui::OpenPopup("JointPicker");
+      m_IsJointPickerOpening = false;
+   }
+   if (!ImGui::BeginPopup("JointPicker")) {
+      m_JointPick.reset();
+      return result;
+   }
+   Node* node = m_JointPick ? graph.FindNode(m_JointPick->node) : nullptr;
+   const NodeDescription* description = node != nullptr ? FindDescription(registry, *node) : nullptr;
+   const auto field = description != nullptr ? std::ranges::find(description->fields, m_JointPick->field, &FieldDescription::name) : std::vector<FieldDescription>::const_iterator();
+   void* properties = description != nullptr ? description->GetProperties(node->properties) : nullptr;
+   if (properties == nullptr || field == description->fields.end()) {
+      ImGui::CloseCurrentPopup();
+   } else if (const std::optional<std::string> chosen = DrawJointList(m_Joints, m_JointSearch, field->Get<std::string>(properties))) {
+      field->Get<std::string>(properties) = *chosen;
+      result |= MakeValueEdit({.isChanged = true, .isStarted = true, .isFinished = true}, MakeNodePath(node->id), *field);
+      ImGui::CloseCurrentPopup();
+   }
+   ImGui::EndPopup();
+   return result;
+}
+
+
+void GraphEditor::SetJoints(std::vector<GraphEditorJoint> joints) {
+   m_Joints = std::move(joints);
+}
+
+
+bool GraphEditor::IsKnownJoint(const std::string_view name) const {
+   return std::ranges::contains(m_Joints, name, &GraphEditorJoint::name);
+}
+
+
+EditResult GraphEditor::DrawJointRow(const FieldDescription& field, void* object) {
+   std::string& joint = field.Get<std::string>(object);
+   Widgets::Row(field.label.c_str());
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   const bool isKnown = joint.empty() || IsKnownJoint(joint);
+   EditResult result;
+   bool isOpen = false;
+   {
+      const ScopedColor color(ImGuiCol_Text, isKnown ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::Warning);
+      isOpen = ImGui::BeginCombo("##Joint", joint.empty() ? "None" : joint.c_str(), ImGuiComboFlags_HeightLargest);
+   }
+   if (!isKnown && !isOpen) {
+      ImGui::SetItemTooltip("The graph's skeleton has no joint named '%s'", joint.c_str());
+   }
+   if (isOpen) {
+      if (const std::optional<std::string> chosen = DrawJointList(m_Joints, m_JointSearch, joint)) {
+         joint = *chosen;
+         result = {.isChanged = true, .isStarted = true, .isFinished = true};
+         ImGui::CloseCurrentPopup();
+      }
+      ImGui::EndCombo();
+   }
    return result;
 }
 
@@ -1298,11 +1502,41 @@ GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& reg
          return DrawLinkProperties(root, graph, *link, registry);
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.empty()) {
-      ImGui::TextDisabled("Select a node, link or graph input to see its properties.");
+      return DrawGraphProperties(root, registry, assets);
    } else {
       ImGui::TextDisabled("%zu items selected", m_SelectedNodes.size() + m_SelectedLinks.size());
    }
    return {};
+}
+
+
+// With nothing selected, the root graph's own properties, if its kind declares any, such as the
+// skeleton an animation graph is authored against. A graph without them yet (see
+// Graph::GetProperties) is given its kind's defaults to edit, which is no change to the graph.
+GraphEditResult GraphEditor::DrawGraphProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
+   GraphEditResult result;
+   const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
+   if (kind == nullptr || kind->createGraphProperties == nullptr) {
+      ImGui::TextDisabled("Select a node, link or graph input to see its properties.");
+      return result;
+   }
+   if (!root.GetProperties().has_value()) {
+      root.GetProperties() = kind->createGraphProperties();
+   }
+   ImGui::SeparatorText(std::format("{} Graph", kind->label).c_str());
+   void* properties = kind->GetGraphProperties(root.GetProperties());
+   if (const PropertyTable table("Graph"); table && properties != nullptr) {
+      for (const FieldDescription& field : kind->graphFields) {
+         const ScopedId id(field.name.data());
+         // Graph properties are not tied to a node, so hosts treat a change as a change to
+         // anything, as for link properties.
+         GraphEditResult edit = MakeValueEdit(DrawField(field, properties, m_RotationEditor, assets), {}, field);
+         edit.field.clear();
+         result |= edit;
+      }
+   }
+   ImGui::TextDisabled("Select a node, link or graph input to see its properties.");
+   return result;
 }
 
 
@@ -1329,6 +1563,11 @@ GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node&
    if (const PropertyTable table("Node"); table) {
       for (const FieldDescription& field : description->fields) {
          const ScopedId id(field.name.data());
+
+         if (IsJointField(field) && !m_Joints.empty()) {
+            result |= MakeValueEdit(DrawJointRow(field, properties), MakeNodePath(node.id), field);
+            continue;
+         }
 
          // The graph input node's input is chosen from those the graph declares.
          if (node.type == GraphInputNodeType && field.name == "input") {

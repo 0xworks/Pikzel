@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Core/Id.h"
+#include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Entity.h"
 
 #include <rtm/quatf.h>
@@ -65,10 +67,21 @@ struct Animator {
    // does not have, because an input was renamed or removed, are kept, so that nothing is lost if
    // the change is undone, and ignored.
    std::map<std::string, float> Inputs;
+   // Values for the graph's Vector3 and Quaternion inputs, by name, in the same way: a point in the
+   // skeleton's model space for this character's IK to reach for, say. A Quaternion is kept as
+   // set, and normalized when used.
+   std::map<std::string, rtm::vector4f> Vector3Inputs;
+   std::map<std::string, rtm::quatf> QuaternionInputs;
    // Clips for the graph's clip inputs, by name, in the same way: this character's walk, say,
    // for a locomotion graph that many characters share. A clip input not named here plays the
    // graph's default clip.
    std::map<std::string, AssetId> ClipInputs;
+   // Entities for the graph's target inputs, by name, by their Ids: each target input follows its
+   // entity, whose world transform the animation system reads each update and takes into the
+   // skeleton's model space, for the graph's Target Transform nodes to give to IK nodes. A target
+   // input not named here, or whose entity is gone, has no target, and the IK nodes reaching for
+   // it do nothing.
+   std::map<std::string, Id> Targets;
 
    // Runtime state, written by AnimationSystem::Update and not saved.
 
@@ -76,6 +89,10 @@ struct Animator {
    // for the graph to see in that update and no other. Not saved, as a trigger is a moment, not
    // a setting. The update clears it once the graph has seen it.
    std::vector<std::string> Triggers;
+   // Fixed world space transforms for the graph's target inputs, by name, set by gameplay for a
+   // point that is no entity (a spot on a wall a hand reaches for). They take precedence over
+   // Targets, as what gameplay asks for now. Not saved: they are gameplay's to keep.
+   std::map<std::string, Transform> TargetTransforms;
 
    // How far through the clip it is, from 0 (its start) to 1 (its end). Setting it moves the
    // clip there, as scrubbing a timeline does, without counting as playback. Not used with a

@@ -153,6 +153,18 @@ Guid ReadGuid(const Json& value, const std::string_view what) {
 }
 
 
+// An Id written as hexadecimal digits, or as an empty string for none.
+Id ReadId(const Json& value, const std::string_view what) {
+   const std::string& text = ReadString(value, what);
+   Id id;
+   const char* const end = text.data() + text.size();
+   if (const auto [last, error] = std::from_chars(text.data(), end, id.Value, 16); !text.empty() && (error != std::errc{} || last != end)) {
+      throw std::runtime_error(std::format("'{}' must be an id of hexadecimal digits, or empty for none, not \"{}\"", what, text));
+   }
+   return id;
+}
+
+
 void RequireObject(const Json& value, const std::string_view what) {
    if (!value.is_object()) {
       throw std::runtime_error(std::format("'{}' must be an object", what));
@@ -222,6 +234,29 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
          Json json = Json::object();
          for (const auto& [name, guid] : field.Get<std::map<std::string, Guid>>(object)) {
             json[name] = guid.IsNull() ? std::string() : std::format("{}", guid);
+         }
+         return json;
+      }
+      case FieldType::IdMap: {
+         // As a JSON object, name to id, each id written as an Id field's is.
+         Json json = Json::object();
+         for (const auto& [name, id] : field.Get<std::map<std::string, Id>>(object)) {
+            json[name] = id.Value == 0 ? std::string() : std::format("{}", id);
+         }
+         return json;
+      }
+      case FieldType::Vector3Map: {
+         // As a JSON object, name to vector, each written as a Vector3 field's is.
+         Json json = Json::object();
+         for (const auto& [name, vector] : field.Get<std::map<std::string, rtm::vector4f>>(object)) {
+            json[name] = WriteVector3(vector);
+         }
+         return json;
+      }
+      case FieldType::QuaternionMap: {
+         Json json = Json::object();
+         for (const auto& [name, rotation] : field.Get<std::map<std::string, rtm::quatf>>(object)) {
+            json[name] = WriteQuaternion(rotation);
          }
          return json;
       }
@@ -295,16 +330,9 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
       case FieldType::Guid:
          field.Get<Guid>(object) = ReadGuid(value, what);
          return;
-      case FieldType::Id: {
-         const std::string& text = ReadString(value, what);
-         Id id;
-         const char* const end = text.data() + text.size();
-         if (const auto [last, error] = std::from_chars(text.data(), end, id.Value, 16); !text.empty() && (error != std::errc{} || last != end)) {
-            throw std::runtime_error(std::format("'{}' must be an id of hexadecimal digits, or empty for none, not \"{}\"", what, text));
-         }
-         field.Get<Id>(object) = id;
+      case FieldType::Id:
+         field.Get<Id>(object) = ReadId(value, what);
          return;
-      }
       case FieldType::FloatMap: {
          if (!value.is_object()) {
             throw std::runtime_error(std::format("'{}' must be an object of names and numbers", what));
@@ -325,6 +353,39 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
             ids[name] = ReadGuid(id, std::format("{}.{}", what, name));
          }
          field.Get<std::map<std::string, Guid>>(object) = std::move(ids);
+         return;
+      }
+      case FieldType::IdMap: {
+         if (!value.is_object()) {
+            throw std::runtime_error(std::format("'{}' must be an object of names and ids", what));
+         }
+         std::map<std::string, Id> ids;
+         for (const auto& [name, id] : value.items()) {
+            ids[name] = ReadId(id, std::format("{}.{}", what, name));
+         }
+         field.Get<std::map<std::string, Id>>(object) = std::move(ids);
+         return;
+      }
+      case FieldType::Vector3Map: {
+         if (!value.is_object()) {
+            throw std::runtime_error(std::format("'{}' must be an object of names and vectors", what));
+         }
+         std::map<std::string, rtm::vector4f> vectors;
+         for (const auto& [name, vector] : value.items()) {
+            vectors[name] = ReadVector3(vector, std::format("{}.{}", what, name));
+         }
+         field.Get<std::map<std::string, rtm::vector4f>>(object) = std::move(vectors);
+         return;
+      }
+      case FieldType::QuaternionMap: {
+         if (!value.is_object()) {
+            throw std::runtime_error(std::format("'{}' must be an object of names and rotations", what));
+         }
+         std::map<std::string, rtm::quatf> rotations;
+         for (const auto& [name, rotation] : value.items()) {
+            rotations[name] = ReadQuaternion(rotation, std::format("{}.{}", what, name));
+         }
+         field.Get<std::map<std::string, rtm::quatf>>(object) = std::move(rotations);
          return;
       }
       case FieldType::List: {

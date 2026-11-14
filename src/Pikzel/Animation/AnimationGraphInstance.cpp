@@ -5,6 +5,8 @@
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
 
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
 #include <algorithm>
@@ -32,6 +34,8 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 , m_Clips(graph.GetClips().begin(), graph.GetClips().end())
 , m_Times(graph.GetStateCount(), 0.0f)
 , m_Machines(graph.GetStateMachines().size())
+, m_IsTargetSet(graph.GetTargetTransforms().size(), false)
+, m_IKStates(graph.GetIKs().size())
 , m_RootMotion(rtm::vqv_identity()) {
    for (std::size_t i = 0; i < m_Machines.size(); ++i) {
       m_Machines[i].current = graph.GetStateMachines()[i].entry;
@@ -39,6 +43,9 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
    m_Values.reserve(graph.GetValueCount());
    for (const AnimationGraphInput& input : graph.GetInputs()) {
       m_Values.push_back(input.defaultValue);
+   }
+   for (const AnimationVectorInput& input : graph.GetVectorInputs()) {
+      m_Values.insert(m_Values.end(), input.defaultValue.begin(), input.defaultValue.begin() + input.GetSlotCount());
    }
    m_Values.insert(m_Values.end(), graph.GetConstants().begin(), graph.GetConstants().end());
 }
@@ -71,6 +78,40 @@ std::span<float> AnimationGraphInstance::GetInputValues() {
 
 std::span<const float> AnimationGraphInstance::GetInputValues() const {
    return std::span(m_Values).first(m_Graph->GetInputs().size());
+}
+
+
+bool AnimationGraphInstance::SetVector3Input(const std::string_view name, const rtm::vector4f& value) {
+   const std::optional<uint32_t> index = m_Graph->FindVectorInput(name);
+   if (!index || m_Graph->GetVectorInputs()[*index].type != AnimationVectorType::Vector3) {
+      return false;
+   }
+   SetVectorInput(*index, {rtm::vector_get_x(value), rtm::vector_get_y(value), rtm::vector_get_z(value), 0.0f});
+   return true;
+}
+
+
+bool AnimationGraphInstance::SetQuaternionInput(const std::string_view name, const rtm::quatf& value) {
+   const std::optional<uint32_t> index = m_Graph->FindVectorInput(name);
+   if (!index || m_Graph->GetVectorInputs()[*index].type != AnimationVectorType::Quaternion) {
+      return false;
+   }
+   SetVectorInput(*index, {rtm::quat_get_x(value), rtm::quat_get_y(value), rtm::quat_get_z(value), rtm::quat_get_w(value)});
+   return true;
+}
+
+
+void AnimationGraphInstance::SetVectorInput(const uint32_t index, const std::array<float, 4>& value) {
+   const AnimationVectorInput& input = m_Graph->GetVectorInputs()[index];
+   std::copy_n(value.begin(), input.GetSlotCount(), m_Values.begin() + input.slot);
+}
+
+
+std::array<float, 4> AnimationGraphInstance::GetVectorInput(const uint32_t index) const {
+   const AnimationVectorInput& input = m_Graph->GetVectorInputs()[index];
+   std::array<float, 4> value = {};
+   std::copy_n(m_Values.begin() + input.slot, input.GetSlotCount(), value.begin());
+   return value;
 }
 
 
@@ -112,7 +153,7 @@ void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, co
 }
 
 
-void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const std::span<const std::span<const float>> masks) {
+void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik) {
    CheckClipCount(*m_Graph, clips);
    if (pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Evaluating an animation graph for a skeleton of {} joints into a pose of {}", skeleton.GetJointCount(), pose.size()));
@@ -125,12 +166,31 @@ void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> cli
          throw std::invalid_argument(std::format("A bone mask of {} weights was given for a skeleton of {} joints", mask.size(), skeleton.GetJointCount()));
       }
    }
+   if (!ik.chains.empty() && ik.chains.size() != m_Graph->GetIKs().size()) {
+      throw std::invalid_argument(std::format("An animation graph of {} IK nodes was given {} chains", m_Graph->GetIKs().size(), ik.chains.size()));
+   }
+   if (!ik.targets.empty() && ik.targets.size() != m_Graph->GetTargetInputs().size()) {
+      throw std::invalid_argument(std::format("An animation graph of {} target inputs was given {} targets", m_Graph->GetTargetInputs().size(), ik.targets.size()));
+   }
+   // Each Target Transform's outputs take its target's position and rotation, while it has one.
+   const std::span<const AnimationTargetTransform> targetTransforms = m_Graph->GetTargetTransforms();
+   for (std::size_t i = 0; i < targetTransforms.size(); ++i) {
+      const AnimationTargetTransform& transform = targetTransforms[i];
+      const std::optional<rtm::vqvf> target = ik.targets.empty() ? std::nullopt : ik.targets[transform.target];
+      m_IsTargetSet[i] = target.has_value();
+      if (target) {
+         rtm::vector_store3(target->translation, &m_Values[transform.position]);
+         rtm::quat_store(target->rotation, &m_Values[transform.rotation]);
+      }
+   }
+   // An IK node the evaluation does not reach (in a state not playing, say) did nothing this time.
+   std::ranges::fill(m_IKStates, AnimationIKState{});
    if (m_Graph->GetRoot() == NoAnimationNode) {
       std::ranges::copy(skeleton.GetRestPose(), pose.begin());
       return;
    }
    m_PoseBuffers.resize(static_cast<std::size_t>(m_Graph->GetPoseBufferCount()) * skeleton.GetJointCount());
-   EvaluateNode(m_Graph->GetRoot(), clips, masks, skeleton, pose, 0);
+   EvaluateNode(m_Graph->GetRoot(), clips, masks, ik, skeleton, pose, 0);
 }
 
 
@@ -141,6 +201,11 @@ const rtm::vqvf& AnimationGraphInstance::GetRootMotion() const {
 
 std::span<const AnimationGraphEvent> AnimationGraphInstance::GetEvents() const {
    return m_Events;
+}
+
+
+std::span<const AnimationIKState> AnimationGraphInstance::GetIKStates() const {
+   return m_IKStates;
 }
 
 
@@ -168,6 +233,9 @@ std::vector<AnimationNodeState> AnimationGraphInstance::InspectNodes() const {
          }
       } else {
          state.blendWeight = GetBlendWeight(node);
+         if (node.kind == AnimationNodeKind::IK) {
+            state.ik = m_IKStates[node.ik];
+         }
       }
    }
    // Nodes not reached from the root keep a weight of 0. The compiler leaves none out, but a
@@ -202,6 +270,11 @@ void AnimationGraphInstance::InspectNode(const uint32_t index, const float weigh
       if (state.transition && progress > NegligibleBlendWeight) {
          InspectNode(machine.states[machine.transitions[*state.transition].target].node, weight * progress, states);
       }
+      return;
+   }
+   // An IK node corrects its input, which shows at every weight.
+   if (node.kind == AnimationNodeKind::IK) {
+      InspectNode(node.inputs[0], weight, states);
       return;
    }
    const float blendWeight = GetBlendWeight(node);
@@ -306,6 +379,7 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
       }
       case AnimationNodeKind::LayeredBlend:
       case AnimationNodeKind::Additive:
+      case AnimationNodeKind::IK:
          return GetLeaderTime(node.inputs[0]);
       case AnimationNodeKind::StateMachine: {
          // The state it is going to, in a transition, as that is where it is heading.
@@ -354,6 +428,10 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
    if (node.kind == AnimationNodeKind::StateMachine) {
       // A state machine keeps time of its own: no sync group above reaches into it.
       return UpdateStateMachine(node, clips, deltaTime);
+   }
+   if (node.kind == AnimationNodeKind::IK) {
+      // No time of its own: its input plays as if it were not there.
+      return UpdateNode(node.inputs[0], clips, deltaTime, sync);
    }
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
       const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
@@ -451,7 +529,7 @@ std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const
       }
       return rate / weight;
    }
-   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::IK) {
       return GetRate(node.inputs[0], clips);
    }
    if (node.kind == AnimationNodeKind::StateMachine) {
@@ -484,10 +562,15 @@ rtm::vqvf AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const
 // So the buffers are a stack, as deep as such nodes are nested in second inputs, and the
 // compiled graph has counted how deep that is (GetPoseBufferCount). A Blend Space's third
 // input, if it mixes one, reuses the second's buffer once the second has been blended in.
-void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
+void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::IK) {
+      EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, poseBuffer);
+      ApplyIKNode(node, ik, skeleton, pose);
+      return;
+   }
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
-      EvaluateNode(node.inputs[0], clips, masks, skeleton, pose, poseBuffer);
+      EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, poseBuffer);
       // The same choice as UpdateNode makes. A mask that cannot be used leaves the layer out.
       const float weight = GetBlendWeight(node);
       const std::span<const float> mask = node.mask == NoBoneMask ? std::span<const float>() : masks[node.mask];
@@ -495,7 +578,7 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
          return;
       }
       const std::span<rtm::vqvf> over = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-      EvaluateNode(node.inputs[1], clips, masks, skeleton, over, poseBuffer + 1);
+      EvaluateNode(node.inputs[1], clips, masks, ik, skeleton, over, poseBuffer + 1);
       if (node.kind == AnimationNodeKind::LayeredBlend) {
          BlendPoses(pose, over, weight, mask, pose);
       } else {
@@ -515,9 +598,9 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
       for (const MixedInput& input : mixed.Get()) {
          total += input.weight;
          if (&input == mixed.Get().data()) {
-            EvaluateNode(input.node, clips, masks, skeleton, pose, poseBuffer);
+            EvaluateNode(input.node, clips, masks, ik, skeleton, pose, poseBuffer);
          } else {
-            EvaluateNode(input.node, clips, masks, skeleton, buffer, poseBuffer + 1);
+            EvaluateNode(input.node, clips, masks, ik, skeleton, buffer, poseBuffer + 1);
             BlendPoses(pose, buffer, input.weight / total, pose);
          }
       }
@@ -529,19 +612,19 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
       const MachineState& state = m_Machines[node.stateMachine];
       const uint32_t from = machine.states[state.current].node;
       if (!state.transition) {
-         EvaluateNode(from, clips, masks, skeleton, pose, poseBuffer);
+         EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
          return;
       }
       const uint32_t to = machine.states[machine.transitions[*state.transition].target].node;
       const float weight = GetTransitionWeight(node);
       if (weight >= 1.0f - NegligibleBlendWeight) {
-         EvaluateNode(to, clips, masks, skeleton, pose, poseBuffer);
+         EvaluateNode(to, clips, masks, ik, skeleton, pose, poseBuffer);
          return;
       }
-      EvaluateNode(from, clips, masks, skeleton, pose, poseBuffer);
+      EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
       if (weight > NegligibleBlendWeight) {
          const std::span<rtm::vqvf> buffer = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-         EvaluateNode(to, clips, masks, skeleton, buffer, poseBuffer + 1);
+         EvaluateNode(to, clips, masks, ik, skeleton, buffer, poseBuffer + 1);
          BlendPoses(pose, buffer, weight, pose);
       }
       return;
@@ -558,6 +641,53 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
    }
    const float time = node.kind == AnimationNodeKind::PlayClip ? m_Times[node.state] : m_Values[node.value];
    SampleClip(*clip, skeleton, ClampNormalizedTime(time) * clip->GetDuration(), pose);
+}
+
+
+// The node is left out, passing its input through, at a negligible weight (as a blend leaves out
+// an input), or without a chain or a target to solve with.
+void AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) {
+   AnimationIKState& state = m_IKStates[node.ik];
+   const AnimationIK& settings = m_Graph->GetIKs()[node.ik];
+   const float weight = GetBlendWeight(node);
+   if (weight <= NegligibleBlendWeight) {
+      state.status = IKNodeStatus::Skipped;
+      return;
+   }
+   if (ik.chains.empty() || ik.chains[node.ik].joints.empty()) {
+      state.status = IKNodeStatus::NoChain;
+      return;
+   }
+   // A value is there if it is linked (or written on the node), and, if it is a Target
+   // Transform's output, while that node's target has a value.
+   const auto hasValue = [&](const AnimationIKValue& value) {
+      return value.slot != NoValueSlot && (value.target == NoTarget || m_IsTargetSet[value.target]);
+   };
+   if (!hasValue(settings.position)) {
+      state.status = IKNodeStatus::NoTarget;
+      return;
+   }
+   AnimationIKGoal goal{.position = rtm::vector_load3(&m_Values[settings.position.slot])};
+   if (hasValue(settings.rotation)) {
+      goal.rotation = rtm::quat_normalize(rtm::quat_load(&m_Values[settings.rotation.slot]));
+   }
+   if (hasValue(settings.pole)) {
+      goal.pole = rtm::vector_load3(&m_Values[settings.pole.slot]);
+   }
+   const IKResult result = ApplyIK(settings, ik.chains[node.ik], skeleton, goal, weight, pose, m_IKScratch);
+
+   const auto toArray = [](const rtm::vector4f& vector) {
+      std::array<float, 3> values = {};
+      rtm::vector_store3(vector, values.data());
+      return values;
+   };
+   state = {
+      .status = IKNodeStatus::Solved,
+      .isReached = result.isReached,
+      .error = result.error,
+      .target = toArray(goal.position),
+      .pole = goal.pole ? std::optional(toArray(*goal.pole)) : std::nullopt,
+   };
 }
 
 
@@ -710,6 +840,9 @@ void AnimationGraphInstance::Restart(const uint32_t index, const std::optional<f
             Restart(input, time);
          }
          return;
+      case AnimationNodeKind::IK:
+         Restart(node.inputs[0], time);
+         return;
       case AnimationNodeKind::BlendSpace:
          m_Times[node.state] = time.value_or(0.0f);
          for (const uint32_t input : m_Graph->GetBlendSpaces()[node.blendSpace].inputs) {
@@ -734,6 +867,12 @@ void AnimationGraphInstance::CarryOver(const AnimationGraphInstance& previous) {
    for (std::size_t i = 0; i < inputs.size(); ++i) {
       if (const std::optional<uint32_t> before = old.FindInput(inputs[i].name); before && old.GetInputs()[*before].type == inputs[i].type) {
          m_Values[i] = previous.m_Values[*before];
+      }
+   }
+   const std::span<const AnimationVectorInput> vectorInputs = m_Graph->GetVectorInputs();
+   for (uint32_t i = 0; i < vectorInputs.size(); ++i) {
+      if (const std::optional<uint32_t> before = old.FindVectorInput(vectorInputs[i].name); before && old.GetVectorInputs()[*before].type == vectorInputs[i].type) {
+         SetVectorInput(i, previous.GetVectorInput(*before));
       }
    }
    const std::span<const std::string> clipInputs = m_Graph->GetClipInputs();

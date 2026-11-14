@@ -146,6 +146,16 @@ GraphLayout& Graph::GetLayout() {
 }
 
 
+const std::any& Graph::GetProperties() const {
+   return m_Properties;
+}
+
+
+std::any& Graph::GetProperties() {
+   return m_Properties;
+}
+
+
 const Graph* Node::FindChild(const std::string_view slot) const {
    const auto child = std::ranges::find(children, slot, &ChildGraph::slot);
    return child != children.end() ? &child->graph : nullptr;

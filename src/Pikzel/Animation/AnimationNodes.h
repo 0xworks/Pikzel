@@ -2,7 +2,12 @@
 
 #include "Pikzel/Asset/AssetId.h"
 
+#include <rtm/types.h>
+#include <rtm/vector4f.h>
+
+#include <array>
 #include <cstdint>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +31,9 @@
 //    legs that walk.
 //  - Additive adds an additive pose (a difference, such as a lean or a breath) to another pose,
 //    optionally through a bone mask.
+//  - Two-Bone IK, Aim IK and FABRIK correct a pose so that a chain of it reaches for, or
+//    points at, a target (see "IK" below). Target Transform gives them the position and rotation
+//    of an entity the Animator names.
 //
 // A pose flowing through the graph is one of two kinds: a full pose, or an additive one (see
 // "Additive poses" in Blend.h). An Additive node's additive input takes an additive pose;
@@ -67,6 +75,10 @@ inline constexpr std::string_view AdditiveNodeType = "anim.additive";
 inline constexpr std::string_view BlendSpace1DNodeType = "anim.blendSpace1D";
 inline constexpr std::string_view BlendSpace2DNodeType = "anim.blendSpace2D";
 inline constexpr std::string_view OutputPoseNodeType = "anim.output";
+inline constexpr std::string_view TwoBoneIKNodeType = "anim.twoBoneIK";
+inline constexpr std::string_view AimIKNodeType = "anim.aimIK";
+inline constexpr std::string_view FabrikNodeType = "anim.fabrik";
+inline constexpr std::string_view TargetTransformNodeType = "anim.targetTransform";
 
 struct PlayClipNode {
    AssetId Clip;
@@ -189,6 +201,107 @@ struct BlendSpace2DNode {
 
 // The graph's result: the pose linked into it is the character's.
 struct OutputPoseNode {};
+
+// IK
+// --
+// The IK nodes each take a pose and give it back with one chain corrected (see
+// Animation/AnimationIK.h and the IK subsystem, IK/). What they reach for are ordinary values in
+// the skeleton's model space: a Vector3 target position, a Vector3 pole and, for Two-Bone IK, a
+// Quaternion target rotation. So a target can be written on the node, or come from a Vector3
+// graph input (whose default is set in the graph, and which each Animator can set too), or from
+// a Target Transform node.
+//
+// The target position is bound to a field, so an unlinked target is the point written on the
+// node. The pole and the target rotation are optional, and can only be linked: unlinked, the bend
+// (or roll) is left as the pose has it, and the end joint keeps its rotation relative to the limb.
+// A fixed pole is a Vector3 graph input with a default.
+//
+// Model space is the space of the skeleton's own entity (its SkeletonPose's), which may carry the
+// model's import scale and axes: a model imported in centimetres, Z up, has its targets written
+// in centimetres, Z up, too.
+//
+// Joints are named, as a bone mask names them, and found on each skeleton the graph plays on.
+// A name the skeleton does not have leaves the node out, passing its pose through unchanged, and
+// is reported.
+//
+// Each has a weight, from 0 (the pose as it came in) to 1 (fully corrected), which blends the
+// corrected joint-local rotations with the incoming ones, so that IK can fade in as a hand
+// nears a handle and out as it leaves. An IK node at a negligible weight is skipped.
+//
+// IK works on full poses: an IK node beneath an Additive node's additive input, where poses are
+// differences, is refused.
+
+// The pin type of a target: a place in the world, an entity's transform, given by whoever plays
+// the graph. It has no FieldType, so it can only come from a target graph input, which the
+// Animator binds to an entity, and only a Target Transform node takes one.
+inline constexpr std::string_view TargetPinType = "anim.Target";
+
+// The properties of an animation graph as a whole (see Graph::GetProperties): the skeleton it
+// is authored against. Tools list its joints for the joints IK nodes name to be chosen from,
+// and point out names it does not have. It is only for authoring: a compiled graph plays on any
+// skeleton, resolving the joints it names against each (see AnimationIK.h), and keeps no
+// skeleton of its own.
+struct AnimationGraphProperties {
+   AssetId Skeleton;
+};
+
+// Gives the position and rotation of a target graph input in the skeleton's model space. Whoever
+// plays the graph works them out from the target's entity before each evaluation, once the
+// update's root motion is known (see AnimationSystem), so the graph never reads the scene. While
+// the target has no entity, IK nodes reading its position do nothing, and its rotation or pole
+// counts as unlinked.
+struct TargetTransformNode {};
+
+// Moves the end joint (a wrist, an ankle) onto the target, turning its parent and grandparent:
+// exact, for arms and legs (see IK/TwoBoneIK.h). The middle joint bends towards the pole. With
+// a target rotation linked, the end joint takes it too, for a hand that must grip a handle the
+// right way round.
+struct TwoBoneIKNode {
+   rtm::vector4f Target = rtm::vector_zero();
+   std::string EndJoint;
+   // Overrides the end joint's parent as the middle joint (the elbow or knee), for a rig with
+   // twist joints between them. Empty for the parent.
+   std::string MiddleJoint;
+   float Weight = 1.0f;
+};
+
+// Turns a chain, a little at each joint, so that a ray carried by its last joint points at the
+// target: a head or an eye looking (the last joint alone, with no First Joint), a spine and head
+// looking, or a spine and arms aiming a weapon held in the hand (see IK/AimIK.h). The ray starts
+// at Offset from the last joint and points along its Aim Axis. Each joint but the last takes the
+// Chain Weight's share of what is left to turn, from the root out, and the last does the rest. The
+// ray turns no further than Max Angle from where the pose points it. With a pole, the up axis is
+// rolled towards it.
+//
+// One node covers both a single joint and a chain, rather than a separate Look At node, since a
+// look-at is exactly Aim IK of one joint with no offset.
+//
+// The chain is named by its first and last joints, with one weight for all of them, rather than a
+// weight per joint, which the brief (docs/IKBrief.md) proposed: one weight distributes a turn the
+// way it is usually wanted, and keeps the node as simple to author as the others.
+struct AimIKNode {
+   rtm::vector4f Target = rtm::vector_zero();
+   std::string FirstJoint;
+   std::string LastJoint;
+   std::array<float, 3> AimAxis = {0.0f, 0.0f, 1.0f};
+   std::array<float, 3> UpAxis = {0.0f, 1.0f, 0.0f};
+   std::array<float, 3> Offset = {};
+   float MaxAngle = std::numbers::pi_v<float>;
+   float ChainWeight = 0.5f;
+   float Weight = 1.0f;
+};
+
+// Curves a chain of any length, from its first joint to its last, towards the target (see
+// IK/Fabrik.h): for tails, tentacles and spines. Iterations and Tolerance trade cost for
+// accuracy: a distant crowd character can solve with two iterations, the hero with ten.
+struct FabrikNode {
+   rtm::vector4f Target = rtm::vector_zero();
+   std::string FirstJoint;
+   std::string LastJoint;
+   uint32_t Iterations = 10;
+   float Tolerance = 0.001f;
+   float Weight = 1.0f;
+};
 
 // State machines
 // --------------

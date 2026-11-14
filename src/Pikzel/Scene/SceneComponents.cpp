@@ -62,7 +62,10 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
       .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"})
       .Field<&Animator::Inputs>("inputs")
-      .Field<&Animator::ClipInputs>("clipInputs", {.hint = FieldHint::Asset});
+      .Vector3MapField<&Animator::Vector3Inputs>("vector3Inputs")
+      .QuaternionMapField<&Animator::QuaternionInputs>("quaternionInputs")
+      .Field<&Animator::ClipInputs>("clipInputs", {.hint = FieldHint::Asset})
+      .Field<&Animator::Targets>("targets", {.hint = FieldHint::Entity});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back.
