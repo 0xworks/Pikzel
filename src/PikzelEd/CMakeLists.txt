@@ -12,8 +12,6 @@ target_sources(
       Main.cpp
       Editor.h
       Editor.cpp
-      GameInput.h
-      GameInput.cpp
       EditorCamera.h
       EditorCamera.cpp
       EntityEdits.h

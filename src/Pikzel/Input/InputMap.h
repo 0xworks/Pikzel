@@ -118,6 +118,11 @@ public:
    // keyboard and mouse bindings read the keyboard and mouse, which every map shares.
    void Update(const InputState& state, float deltaTime, uint32_t gamepad = 0);
 
+   // Updates as above, but after a gap in the input (see InputState::Resume): an action held now
+   // is down, but was not pressed. The map remembers whether each action was down last update, so
+   // without this, a key held since before the gap would press its action.
+   void Resume(const InputState& state, float deltaTime, uint32_t gamepad = 0);
+
    // Every query below works for any action type. A Button reads as an axis of 0 or 1, and an
    // axis is "down" while it is pushed at least halfway. GetAxis of a two-dimensional action is
    // its X. A Delta action is "down" while its amount this frame is at least 0.5, which is

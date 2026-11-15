@@ -35,6 +35,22 @@ void InputState::Reset() {
 }
 
 
+// The frame, less what happened during it, becomes both the current and the previous frame.
+// Comparing the two finds nothing pressed or released and no movement, while what is held in the
+// frame is down.
+void InputState::Resume(InputFrame frame) {
+   frame.keysPressed.reset();
+   frame.mouseButtonsPressed.reset();
+   frame.verticalScroll = 0.0;
+   frame.horizontalScroll = 0.0;
+   frame.text.clear();
+   m_Previous = frame;
+   m_Current = std::move(frame);
+   m_HasCurrent = true;
+   m_HasPrevious = true;
+}
+
+
 bool InputState::IsKeyDown(const Key key) const {
    return m_Current.keysDown[ToIndex(key)];
 }

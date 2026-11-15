@@ -57,6 +57,7 @@ target_sources(
       Scene/EntitySnapshotTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
+      Scene/WorldTests.cpp
 )
 
 # The math nodes live with the NodeGraph example, which edits graphs of them; the graph tests

@@ -193,6 +193,8 @@ target_sources(
       Scene/SceneComponents.cpp
       Scene/SceneSerializer.h
       Scene/SceneSerializer.cpp
+      Scene/World.h
+      Scene/World.cpp
 )
 
 # The renderer's shaders. They are compiled into the shared runtime output directory's

@@ -4,7 +4,7 @@
 
 namespace Pikzel {
 
-class GameInput;
+class World;
 
 // Shows what the game's input is doing while it plays: whether the game has the input or the
 // editor does, every input action with its current value and bindings (a binding that is being
@@ -15,7 +15,7 @@ class GameInput;
 // a later addition.
 class InputPanel final : public Panel {
 public:
-   explicit InputPanel(const GameInput& input);
+   explicit InputPanel(const World& world);
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -24,7 +24,7 @@ private:
    void DrawActions();
    void DrawDevices();
 
-   const GameInput& m_Input;
+   const World& m_World;
 };
 
 }

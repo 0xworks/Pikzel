@@ -3,7 +3,7 @@
 #include "Pikzel/Input/InputCodes.h"
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
-#include "PikzelEd/GameInput.h"
+#include "Pikzel/Scene/World.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -68,15 +68,15 @@ std::string GetValueLabel(const InputActionType type, const rtm::float2f value) 
 }
 
 
-InputPanel::InputPanel(const GameInput& input)
+InputPanel::InputPanel(const World& world)
 : Panel("Input")
-, m_Input(input) {
+, m_World(world) {
    SetOpenByDefault(false);
 }
 
 
 void InputPanel::OnImGui(EditorContext& context) {
-   if (m_Input.IsRouted()) {
+   if (context.isInputCaptured) {
       ImGui::TextColored(Theme::Accent, "The game has the mouse and keyboard. Press Esc to take them back.");
    } else if (context.isPlaying) {
       ImGui::TextColored(Theme::TextMuted, "The editor has the input. Click in the viewport to give it to the game.");
@@ -95,7 +95,7 @@ void InputPanel::OnImGui(EditorContext& context) {
 
 
 void InputPanel::DrawActions() {
-   const InputMap& map = m_Input.GetMap();
+   const InputMap& map = m_World.GetInputMap();
    if (map.GetActions().empty()) {
       ImGui::TextWrapped("The project has no input actions. They are listed under \"inputActions\" in %s, at the top of the project. See docs/Input.md.", std::string(ProjectSettingsFileName).c_str());
       return;
@@ -111,7 +111,7 @@ void InputPanel::DrawActions() {
    ImGui::TableSetupColumn("Bindings", ImGuiTableColumnFlags_WidthStretch, 2.5f);
    ImGui::TableHeadersRow();
 
-   const InputState& state = m_Input.GetState();
+   const InputState& state = m_World.GetInput();
    const auto actions = map.GetActions();
    for (size_t i = 0; i < actions.size(); ++i) {
       const InputAction& action = actions[i];
@@ -150,7 +150,7 @@ void InputPanel::DrawDevices() {
    if (!table) {
       return;
    }
-   const InputState& state = m_Input.GetState();
+   const InputState& state = m_World.GetInput();
 
    std::string keys;
    for (size_t i = 0; i < KeyCount; ++i) {
