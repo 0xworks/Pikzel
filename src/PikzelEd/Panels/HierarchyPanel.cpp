@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -94,6 +95,7 @@ void HierarchyPanel::OnImGui(EditorContext& context) {
       if (ImGui::MenuItem("Create Entity")) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Create};
       }
+      DrawCreatePrimitiveMenu("Create Primitive", {});
       ImGui::EndPopup();
    }
 
@@ -183,10 +185,24 @@ void HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
    if (ImGui::MenuItem("Create Child Entity")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
    }
+   DrawCreatePrimitiveMenu("Create Child Primitive", entity);
    if (ImGui::MenuItem("Delete", "Del")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Delete, .entity = entity};
    }
    ImGui::EndPopup();
+}
+
+
+void HierarchyPanel::DrawCreatePrimitiveMenu(const char* label, const Entity parent) {
+   if (!ImGui::BeginMenu(label)) {
+      return;
+   }
+   for (const PrimitiveShape shape : AllPrimitiveShapes) {
+      if (ImGui::MenuItem(std::string(GetPrimitiveName(shape)).c_str())) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::CreatePrimitive, .parent = parent, .shape = shape};
+      }
+   }
+   ImGui::EndMenu();
 }
 
 
@@ -232,6 +248,9 @@ void HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
          break;
       case PendingEdit::Kind::Create:
          CreateEntity(context, edit.parent);
+         break;
+      case PendingEdit::Kind::CreatePrimitive:
+         CreatePrimitive(context, edit.shape, edit.parent);
          break;
       case PendingEdit::Kind::Delete:
          DeleteEntity(context, edit.entity);

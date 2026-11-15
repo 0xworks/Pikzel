@@ -1,5 +1,6 @@
 #include "PikzelEd/Editor.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
@@ -174,6 +175,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_World(m_AssetManager, m_ProjectSettings.inputActions)
 , m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
+   AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
@@ -768,6 +770,14 @@ void Editor::DrawMenuBar() {
       ImGui::Separator();
       if (ImGui::MenuItem("Create Entity")) {
          CreateEntity(m_Context, {});
+      }
+      if (ImGui::BeginMenu("Create Primitive")) {
+         for (const PrimitiveShape shape : AllPrimitiveShapes) {
+            if (ImGui::MenuItem(std::string(GetPrimitiveName(shape)).c_str())) {
+               CreatePrimitive(m_Context, shape, {});
+            }
+         }
+         ImGui::EndMenu();
       }
       if (ImGui::MenuItem("Delete", "Del", false, m_World.GetScene().IsValid(m_Context.selection))) {
          isDeleteRequested = true;

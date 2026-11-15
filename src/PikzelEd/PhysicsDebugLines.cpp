@@ -12,6 +12,7 @@
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <utility>
 
 namespace Pikzel {
 
@@ -87,6 +88,29 @@ void AddBox(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector
 }
 
 
+// A ramp in the box's bounds: its bottom, its upright back, and the slope's edges down each side
+// to the front.
+void AddRamp(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f halfExtents, const std::array<float, 4>& color) {
+   const auto corner = [&](const float x, const float y, const float z) {
+      return frame.ToWorld(rtm::vector_add(centre, rtm::vector_mul(halfExtents, rtm::vector_set(x, y, z))));
+   };
+   const std::array<std::array<rtm::vector4f, 2>, 9> edges = {{
+      {corner(-1, -1, -1), corner(1, -1, -1)},
+      {corner(1, -1, -1), corner(1, -1, 1)},
+      {corner(1, -1, 1), corner(-1, -1, 1)},
+      {corner(-1, -1, 1), corner(-1, -1, -1)},
+      {corner(-1, -1, -1), corner(-1, 1, -1)},
+      {corner(1, -1, -1), corner(1, 1, -1)},
+      {corner(-1, 1, -1), corner(1, 1, -1)},
+      {corner(-1, 1, -1), corner(-1, -1, 1)},
+      {corner(1, 1, -1), corner(1, -1, 1)},
+   }};
+   for (const auto& [from, to] : edges) {
+      lines.push_back({.from = from, .to = to, .color = color});
+   }
+}
+
+
 void AddSphere(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float radius, const std::array<float, 4>& color) {
    AddArc(lines, frame, centre, s_X, s_Y, radius, 0.0f, 2.0f * Pi, color);
    AddArc(lines, frame, centre, s_Y, s_Z, radius, 0.0f, 2.0f * Pi, color);
@@ -105,6 +129,58 @@ void AddCapsule(std::vector<DebugLine>& lines, const Frame& frame, const rtm::ve
          const rtm::vector4f offset = rtm::vector_mul(side, sign * radius);
          lines.push_back({.from = frame.ToWorld(rtm::vector_add(lower, offset)), .to = frame.ToWorld(rtm::vector_add(upper, offset)), .color = color});
       }
+   }
+}
+
+
+// A cylinder or cone along the frame's Y axis, centred on centre, as its hull is built: rings
+// around the bottom and top (a point at the top for a cone), scaled along each axis, joined by four
+// lines down the sides.
+void AddRoundHull(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float bottomRadius, const float topRadius, const float height, const rtm::vector4f scale, const std::array<float, 4>& color) {
+   const rtm::vector4f u = rtm::vector_mul(s_X, scale);
+   const rtm::vector4f v = rtm::vector_mul(s_Z, scale);
+   const rtm::vector4f along = rtm::vector_mul(s_Y, 0.5f * height * rtm::vector_get_y(scale));
+   const rtm::vector4f bottom = rtm::vector_sub(centre, along);
+   const rtm::vector4f top = rtm::vector_add(centre, along);
+   AddArc(lines, frame, bottom, u, v, bottomRadius, 0.0f, 2.0f * Pi, color);
+   if (topRadius > 0.0f) {
+      AddArc(lines, frame, top, u, v, topRadius, 0.0f, 2.0f * Pi, color);
+   }
+   for (const rtm::vector4f side : {u, rtm::vector_neg(u), v, rtm::vector_neg(v)}) {
+      lines.push_back({.from = frame.ToWorld(rtm::vector_add(bottom, rtm::vector_mul(side, bottomRadius))), .to = frame.ToWorld(rtm::vector_add(top, rtm::vector_mul(side, topRadius))), .color = color});
+   }
+}
+
+
+// A torus in the frame's XZ plane: the circle through the middle of its tube, scaled along each
+// axis, traced by four lines around the tube's outside, top, inside and bottom, with the tube's
+// cross-section drawn at four places around the ring.
+void AddTorus(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float radius, const float tubeRadius, const rtm::vector4f scale, const std::array<float, 4>& color) {
+   const auto ringPoint = [&](const float angle) {
+      return rtm::vector_mul(rtm::vector_add(centre, rtm::vector_set(radius * std::cos(angle), 0.0f, radius * std::sin(angle))), scale);
+   };
+   // Outwards from the ring's centre, along the ground.
+   const auto outward = [&](const rtm::vector4f point) {
+      const rtm::vector4f flat = rtm::vector_sub(point, rtm::vector_mul(centre, scale));
+      const rtm::vector4f horizontal = rtm::vector_set(rtm::vector_get_x(flat), 0.0f, rtm::vector_get_z(flat));
+      const float length = rtm::vector_length3(horizontal);
+      return length > 1e-6f ? rtm::vector_div(horizontal, rtm::vector_set(length)) : s_X;
+   };
+   for (int i = 0; i < s_CircleSegments; ++i) {
+      const float a0 = 2.0f * Pi * static_cast<float>(i) / static_cast<float>(s_CircleSegments);
+      const float a1 = 2.0f * Pi * static_cast<float>(i + 1) / static_cast<float>(s_CircleSegments);
+      const rtm::vector4f p0 = ringPoint(a0);
+      const rtm::vector4f p1 = ringPoint(a1);
+      const rtm::vector4f o0 = rtm::vector_mul(outward(p0), tubeRadius);
+      const rtm::vector4f o1 = rtm::vector_mul(outward(p1), tubeRadius);
+      const rtm::vector4f up = rtm::vector_mul(s_Y, tubeRadius);
+      for (const auto& [d0, d1] : {std::pair{o0, o1}, std::pair{rtm::vector_neg(o0), rtm::vector_neg(o1)}, std::pair{up, up}, std::pair{rtm::vector_neg(up), rtm::vector_neg(up)}}) {
+         lines.push_back({.from = frame.ToWorld(rtm::vector_add(p0, d0)), .to = frame.ToWorld(rtm::vector_add(p1, d1)), .color = color});
+      }
+   }
+   for (int i = 0; i < 4; ++i) {
+      const rtm::vector4f point = ringPoint(Pi / 2.0f * static_cast<float>(i));
+      AddArc(lines, frame, point, outward(point), s_Y, tubeRadius, 0.0f, 2.0f * Pi, color);
    }
 }
 
@@ -173,6 +249,10 @@ void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vecto
          case ColliderShape::Box:
             AddBox(lines, frame, centre, rtm::vector_abs(rtm::vector_mul(collider.HalfExtents, world.Scale)), color);
             break;
+         case ColliderShape::Ramp:
+            // Signed, as PhysicsWorld builds it: a mirrored ramp faces the other way.
+            AddRamp(lines, frame, centre, rtm::vector_mul(collider.HalfExtents, world.Scale), color);
+            break;
          case ColliderShape::Sphere:
             AddSphere(lines, frame, centre, radius, color);
             break;
@@ -182,6 +262,16 @@ void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vecto
             AddCapsule(lines, frame, rtm::vector_sub(centre, along), rtm::vector_add(centre, along), radius, color);
             break;
          }
+         case ColliderShape::Cylinder:
+         case ColliderShape::Cone: {
+            const rtm::vector4f hullScale = rtm::vector_max(rtm::vector_abs(world.Scale), rtm::vector_set(0.001f));
+            const float topRadius = collider.Shape == ColliderShape::Cylinder ? collider.Radius : 0.0f;
+            AddRoundHull(lines, frame, centre, collider.Radius, topRadius, collider.Height, hullScale, color);
+            break;
+         }
+         case ColliderShape::Torus:
+            AddTorus(lines, frame, collider.Center, collider.Radius, collider.TubeRadius * GetLargestAxis(world.Scale), world.Scale, color);
+            break;
       }
    });
 

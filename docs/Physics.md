@@ -23,17 +23,21 @@ Physics is set up with three components (`Physics/PhysicsComponents.h`), registe
 
 | Component | What it does |
 |---|---|
-| `Collider` | The entity's collision shape: a box, sphere or capsule, in the entity's local space, with its density, friction and restitution. On its own it makes the entity static scenery. |
+| `Collider` | The entity's collision shape: a box, ramp, sphere, capsule, cylinder, cone or torus, in the entity's local space, with its density, friction and restitution. On its own it makes the entity static scenery. |
 | `RigidBody` | With a `Collider`, makes the entity move: **dynamic** (moved by the simulation) or **kinematic** (moved by its Transform, pushing dynamic bodies aside). Damping, gravity scale and whether it may sleep. |
 | `CharacterController` | A walking character: an upright capsule, the height of step it climbs and the steepest slope it stands on. It needs no `Collider` or `RigidBody`. |
 
 The components hold settings. The Box3D bodies built from them are runtime state in the `PhysicsWorld`, which builds them when play starts and throws them away when it stops, so a scene can be saved, copied for undo and edited with no physics world. This is the same split as `MeshInstance` and the renderer's GPU meshes.
 
-**Scale** is taken from the entity's world transform when its body is built. A box scales along each of its axes; spheres and capsules stay round, taking the largest axis of the scale, since Box3D has no ellipsoids. Because the hierarchy never shears (see [Scene.md](Scene.md#world-transforms)), a rotated child of a non-uniformly scaled parent still has a box-shaped collider.
+**Shapes.** Spheres and capsules are Box3D's own round shapes. Boxes, ramps, cylinders and cones are convex hulls: Box3D builds a hull from a set of points (`b3CreateHull`), here a box's eight corners, a ramp's six (a wedge in the box `HalfExtents` describes, rising towards local -Z), or rings of 16 points around a cylinder's ends or a cone's base, plus its tip. Box3D caps a hull at 128 half edges, which a 16-sided cylinder (96) fits within. A torus is not convex, and Box3D's triangle meshes only collide when they belong to static bodies, so a torus is a ring of 16 capsules end to end. A body with several shapes is a compound: Box3D sums the shapes' masses and collides each one separately, so a torus can fall, roll and be stacked like anything else. The capsules cut the ring's corners by about 2% of its radius.
+
+**Scale** is taken from the entity's world transform when its body is built. Hulls (boxes, ramps, cylinders and cones) scale along each of their axes (a ramp scaled along Z is gentler, and one mirrored along Z faces the other way), so a cylinder scaled more along X than Z has an oval cross-section. Spheres and capsules stay round, taking the largest axis of the scale, since Box3D has no ellipsoids. A torus's ring scales along each axis, but its tube stays round. Because the hierarchy never shears (see [Scene.md](Scene.md#world-transforms)), a rotated child of a non-uniformly scaled parent still has a box-shaped collider.
 
 **Mass** comes from density and volume, as in reality: a 1 m box of water, the default density, weighs a tonne. Setting masses directly is easy to get wrong in ways that make stacks unstable (a heavy box on a light one), and densities keep the ratios physical.
 
-**Collision shapes for models** are not here yet. Boxes, spheres and capsules cover blocking out a level and the props in it; convex hulls and triangle meshes built from models come with collider cooking in the asset pipeline.
+**Primitives.** The editor's Create Primitive menu adds an entity with a built-in primitive mesh (see [AssetSystem.md](AssetSystem.md#assets-without-files)) and a `Collider` sized to fit it (`InstantiatePrimitive` and `MakePrimitiveCollider`, in `Scene/PrimitiveInstantiation.h`). Each shape gets the collider of the same name, except the plane, which gets a box 10 cm thick with its top face level with the plane, so fast objects do not pass through it between steps. A new primitive has no `RigidBody`, so it is static until one is added.
+
+**Collision shapes for models** are not here yet. The simple shapes cover blocking out a level and the props in it; convex hulls and triangle meshes built from models come with collider cooking in the asset pipeline.
 
 ## The physics world
 
