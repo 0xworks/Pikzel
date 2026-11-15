@@ -72,6 +72,8 @@ The project is built around the following technologies.
 | Box3D | Physics simulation |
 | GLFW | Windowing and input |
 | Dear ImGui | Editor interface |
+| ImGuizmo | Editor transform gizmos |
+| imgui-node-editor (thedmd) | Editor node graph presentation |
 | nativefiledialog-extended | Editor file dialogs |
 | Noto Sans, Cascadia Mono | Editor fonts |
 | .NET / C# | Managed scripting |
@@ -83,6 +85,8 @@ The project is built around the following technologies.
 | MikkTSpace | Tangent generation for normal maps |
 | meshoptimizer | Mesh optimisation |
 | KTX-Software | Texture processing |
+| spdlog | Logging |
+| Catch2 | Unit testing |
 
 Additional libraries and technologies may be introduced as development progresses.
 
@@ -107,16 +111,12 @@ Planned subsystems include:
 
 ### Editor
 
-The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport, an entity hierarchy, a properties panel and an asset browser, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
+The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser, a clip viewer, a bone mask editor and an animation graph editor, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
 
 Planned functionality includes:
 
-- Scene hierarchy and entity inspection
-- Component editing
-- Scene viewport and transform gizmos
-- Asset browsing and management
-- Animation graph authoring
-- Physics and animation debugging
+- Physics, animation and AI debug views
+- Asset thumbnails and management
 - Performance profiling
 
 ### Asset Compiler
@@ -127,15 +127,16 @@ A separate asset-processing pipeline converts source assets into runtime-ready r
 build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
 ```
 
-glTF and FBX models are supported today. Texture compression, mesh optimisation and animation processing are planned.
+glTF and FBX models, including skeletons and animation clips with root motion extraction, are supported today. Texture compression, mesh optimisation and animation compression are planned.
 
 ## Animation and IK
 
-Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor and played by characters, and sockets that attach objects to joints. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
 
 Still to come:
 
-- Animation retargeting
+- Retarget profiles (hand-edited joint maps and rest pose correction)
+- Animation compression
 - Procedural animation
 - Physics-driven animation
 - Motion matching
@@ -227,7 +228,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md) and [`docs/Input.md`](docs/Input.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md) and [`docs/Editor.md`](docs/Editor.md)) |
 
 
 ## Project Status
@@ -330,10 +331,12 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Blend spaces
 - [x] State machines
 - [x] Animation graphs
+- [x] Live animation graph debugging
 - [x] Sockets (objects following joints)
+- [x] Retargeting (name-matched joint maps, clips, IK chains, masks and sockets)
+- [ ] Retarget profiles
 - [ ] Animating non-joint nodes
 - [ ] Morph targets
-- [ ] Retargeting
 - [ ] Animation compression
 - [ ] Multithreaded evaluation
 - [ ] Motion matching
