@@ -62,4 +62,5 @@ target_include_directories(PikzelImGui PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(PikzelImGui PUBLIC Pikzel::Pikzel imgui::imgui PRIVATE imgui_node_editor::imgui_node_editor)
 
 pikzel_set_compile_options(PikzelImGui)
+pikzel_use_precompiled_headers(PikzelImGui <imgui.h>)
 set_target_properties(PikzelImGui PROPERTIES FOLDER "Editor")

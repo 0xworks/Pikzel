@@ -65,4 +65,5 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelImGui imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
 
 pikzel_set_compile_options(PikzelEd)
+pikzel_use_precompiled_headers(PikzelEd <imgui.h>)
 set_target_properties(PikzelEd PROPERTIES FOLDER "Editor")

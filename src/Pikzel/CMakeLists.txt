@@ -252,4 +252,5 @@ target_compile_definitions(
 )
 
 pikzel_set_compile_options(Pikzel)
+pikzel_use_precompiled_headers(Pikzel)
 set_target_properties(Pikzel PROPERTIES FOLDER "Engine")
