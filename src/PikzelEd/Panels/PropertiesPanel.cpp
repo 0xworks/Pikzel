@@ -300,7 +300,7 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    }
    if (description.type == typeid(Camera)) {
       DrawPrimaryCameraWarning(context.scene);
-      return DrawFields(description, component, context.assetDatabase);
+      return DrawFields(description, component, context);
    }
    if (description.type == typeid(Animator)) {
       Animator& animator = *static_cast<Animator*>(component);
@@ -309,18 +309,25 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
       return result;
    }
 
-   return DrawFields(description, component, context.assetDatabase);
+   return DrawFields(description, component, context);
 }
 
 
-EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, void* component, const AssetDatabase& assets) {
+EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, void* component, const EditorContext& context) {
    EditResult result;
    const PropertyTable table(description.label.c_str());
    if (!table) {
       return result;
    }
    for (const FieldDescription& field : description.fields) {
-      result |= DrawField(field, component, m_RotationEditor, &assets);
+      if (field.type == FieldType::Id && field.settings.hint == FieldHint::Entity && field.settings.isEditable) {
+         const ScopedId id(field.label.c_str());
+         Widgets::Row(field.label.c_str());
+         const bool isChanged = ChooseEntity(field.Get<Id>(component), context.scene);
+         result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+         continue;
+      }
+      result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);
    }
    return result;
 }

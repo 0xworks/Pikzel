@@ -89,4 +89,14 @@ std::vector<rtm::vqvf> ExtractRootMotion(std::span<rtm::vqvf> jointFrames, std::
 // such as one starting where a scrub left the time, gives identity.
 rtm::vqvf GetRootMotion(const Clip& clip, const PlaybackSpan& span);
 
+// How fast the clip moves the character, on average, played once at its own speed: how far its
+// root track goes from the clip's start to its end, divided by its duration, in the character's
+// space at the start (so +z is forwards). Zero for a clip with no root motion, or no length.
+//
+// This is the speed to place the clip at in a blend space driven by the character's speed: there,
+// playing it at full weight moves the character as fast as the gameplay asked for, and its feet
+// keep to the ground. A clip that turns as it goes is averaged along the straight line from where
+// it starts to where it ends, which is shorter than the path it walks.
+rtm::vector4f GetRootMotionVelocity(const Clip& clip);
+
 }

@@ -151,7 +151,7 @@ The game's input state and actions belong to the runtime's `World` (see [Scene.m
 
 The **Input** panel (View > Input, closed by default) shows whether the game has the input, every action with its live value and its bindings (highlighting the ones being pushed), and what the game can see of each device.
 
-Nothing in the scene reads input yet. Gameplay code that runs while playing, in C++ systems and later C# scripts, is the next step, and will read the world's input map (`World::GetInputMap`).
+Gameplay reads the world's input map while the scene plays: gameplay systems are handed it each frame (see [Gameplay.md](Gameplay.md)). The engine's player character reads `Move`, `Sprint` and `Jump`, and its third person camera `Look`, so a project that defines those actions has a playable character without writing code.
 
 ## Not yet
 

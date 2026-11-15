@@ -181,3 +181,17 @@ TEST_CASE("Root motion over loops turns with the character", "[animation][rootmo
    const float length = static_cast<float>(rtm::vector_length3(half.translation));
    CHECK_THAT(length, WithinAbs(0.5f, s_Tolerance));
 }
+
+
+TEST_CASE("Root motion velocity is how far the clip goes over its duration", "[animation][rootmotion]") {
+   // Two metres in a second.
+   CheckVector3(pk::GetRootMotionVelocity(MakeWalk()), 0.0f, 0.0f, 2.0f);
+
+   // A metre sideways in two seconds, as a strafe.
+   const pk::Clip strafe(2.0f, 2, {}, {}, {}, {}, {rtm::vqv_identity(), Translation(-1.0f, 0.0f, 0.0f)});
+   CheckVector3(pk::GetRootMotionVelocity(strafe), -0.5f, 0.0f, 0.0f);
+
+   // A clip with no root track stands still.
+   const pk::Clip still(1.0f, 2, {}, {}, {}, {});
+   CheckVector3(pk::GetRootMotionVelocity(still), 0.0f, 0.0f, 0.0f);
+}

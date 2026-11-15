@@ -78,6 +78,13 @@ target_sources(
       Core/Reflection.h
       Core/Reflection.cpp
 
+      Gameplay/GameplaySystems.h
+      Gameplay/GameplaySystems.cpp
+      Gameplay/PlayerCharacter.h
+      Gameplay/PlayerCharacter.cpp
+      Gameplay/ThirdPersonCamera.h
+      Gameplay/ThirdPersonCamera.cpp
+
       Graph/Diagnostic.h
       Graph/Diagnostic.cpp
       Graph/Graph.h
@@ -185,6 +192,7 @@ target_sources(
       Scene/Entity.cpp
       Scene/EntitySnapshot.h
       Scene/EntitySnapshot.cpp
+      Scene/GameplaySystem.h
       Scene/ModelInstantiation.h
       Scene/ModelInstantiation.cpp
       Scene/Scene.h

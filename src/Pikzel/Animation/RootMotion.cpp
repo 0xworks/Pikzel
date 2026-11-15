@@ -118,4 +118,14 @@ rtm::vqvf GetRootMotion(const Clip& clip, const PlaybackSpan& span) {
    return rtm::vqv_normalize(motion);
 }
 
+
+rtm::vector4f GetRootMotionVelocity(const Clip& clip) {
+   const float duration = clip.GetDuration();
+   if (!clip.HasRootMotion() || duration <= 0.0f) {
+      return rtm::vector_zero();
+   }
+   // The root track starts at identity, so where it is at the end is how far it has gone.
+   return rtm::vector_mul(SampleRootMotion(clip, duration).translation, 1.0f / duration);
+}
+
 }

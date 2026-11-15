@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/GameplaySystem.h"
 #include "Pikzel/Scene/World.h"
 
 #include "TemporaryDirectory.h"
@@ -12,6 +13,9 @@
 #include <rtm/vector4f.h>
 
 #include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -33,6 +37,61 @@ pk::InputFrame WithKeyDown(const pk::Key key) {
    frame.keysDown[static_cast<size_t>(key)] = true;
    return frame;
 }
+
+
+// Writes down each call it gets, with its name, into a log the test keeps.
+class RecordingSystem : public pk::GameplaySystem {
+public:
+   RecordingSystem(std::string name, std::vector<std::string>& log)
+   : m_Name(std::move(name))
+   , m_Log(log) {}
+
+   void Update(pk::GameplayContext& context) override {
+      m_Log.push_back(m_Name + ".Update");
+      m_DeltaTime = context.deltaTime;
+   }
+
+   void LateUpdate(pk::GameplayContext&) override {
+      m_Log.push_back(m_Name + ".LateUpdate");
+   }
+
+   void Reset() override {
+      m_Log.push_back(m_Name + ".Reset");
+   }
+
+   float GetDeltaTime() const {
+      return m_DeltaTime;
+   }
+
+private:
+   std::string m_Name;
+   std::vector<std::string>& m_Log;
+   float m_DeltaTime = 0.0f;
+};
+
+
+// Moves an entity in Update, and records in LateUpdate where its world transform was then.
+class MovingSystem : public pk::GameplaySystem {
+public:
+   explicit MovingSystem(const pk::Entity entity)
+   : m_Entity(entity) {}
+
+   void Update(pk::GameplayContext& context) override {
+      context.scene.Get<pk::Transform>(m_Entity).Translation = rtm::vector_set(5.0f, 0.0f, 0.0f);
+   }
+
+   void LateUpdate(pk::GameplayContext& context) override {
+      m_LateWorldX = rtm::vector_get_x(context.scene.Get<const pk::WorldTransform>(m_Entity).Matrix.w_axis);
+   }
+
+   float GetLateWorldX() const {
+      return m_LateWorldX;
+   }
+
+private:
+   pk::Entity m_Entity;
+   float m_LateWorldX = -1.0f;
+};
 
 }
 
@@ -156,4 +215,73 @@ TEST_CASE("Setting a scene replaces the old one in the same Scene object, ready 
    CHECK(world.GetScene().GetEntityCount() == 1);
    CHECK_FALSE(world.IsPaused());
    CHECK_THAT(rtm::vector_get_x(world.GetScene().Get<const pk::WorldTransform>(entity).Matrix.w_axis), WithinAbs(4.0f, 1e-6f));
+}
+
+
+TEST_CASE("Gameplay systems run in the order added: every Update, then every LateUpdate", "[scene][world][gameplay]") {
+   WorldFixture fixture;
+   pk::World& world = fixture.world;
+   std::vector<std::string> log;
+   auto first = std::make_unique<RecordingSystem>("A", log);
+   const RecordingSystem* firstSystem = first.get();
+   world.AddGameplaySystem(std::move(first));
+   world.AddGameplaySystem(std::make_unique<RecordingSystem>("B", log));
+
+   world.Update({}, 0.02f);
+   CHECK(log == std::vector<std::string>{"A.Update", "B.Update", "A.LateUpdate", "B.LateUpdate"});
+   CHECK(firstSystem->GetDeltaTime() == 0.02f);
+}
+
+
+TEST_CASE("Gameplay runs only while the world simulates and advances", "[scene][world][gameplay]") {
+   WorldFixture fixture;
+   pk::World& world = fixture.world;
+   std::vector<std::string> log;
+   world.AddGameplaySystem(std::make_unique<RecordingSystem>("A", log));
+
+   SECTION("Previewing runs no gameplay") {
+      world.SetSimulating(false);
+      log.clear();
+      world.Update({}, 0.02f);
+      CHECK(log.empty());
+   }
+
+   SECTION("Paused, gameplay runs only for a step") {
+      world.SetPaused(true);
+      world.Update({}, 0.02f);
+      CHECK(log.empty());
+
+      world.Step();
+      world.Update({}, 0.02f);
+      CHECK(log == std::vector<std::string>{"A.Update", "A.LateUpdate"});
+   }
+}
+
+
+TEST_CASE("What gameplay moves shows in the same frame, but late gameplay runs before transforms are worked out", "[scene][world][gameplay]") {
+   WorldFixture fixture;
+   pk::World& world = fixture.world;
+   const pk::Entity entity = world.GetScene().CreateEntity("Moved");
+   auto system = std::make_unique<MovingSystem>(entity);
+   const MovingSystem* movingSystem = system.get();
+   world.AddGameplaySystem(std::move(system));
+
+   world.Update({}, 0.02f);
+   CHECK(movingSystem->GetLateWorldX() == 0.0f);
+   CHECK(rtm::vector_get_x(world.GetScene().Get<const pk::WorldTransform>(entity).Matrix.w_axis) == 5.0f);
+}
+
+
+TEST_CASE("Gameplay systems are reset when the simulation stops or the scene is replaced", "[scene][world][gameplay]") {
+   WorldFixture fixture;
+   pk::World& world = fixture.world;
+   std::vector<std::string> log;
+   world.AddGameplaySystem(std::make_unique<RecordingSystem>("A", log));
+
+   world.SetSimulating(false);
+   CHECK(log == std::vector<std::string>{"A.Reset"});
+
+   log.clear();
+   world.SetScene(pk::Scene{});
+   CHECK(log == std::vector<std::string>{"A.Reset"});
 }
