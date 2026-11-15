@@ -177,15 +177,16 @@ A snapshot does not record unregistered components, which restoring leaves alone
 
 ## The world: running a scene
 
-A `Scene` is data. Something has to update it every frame: read the input, run gameplay, pose characters, move them by their root motion, and work out world transforms. Each step reads what the one before it wrote, so the order matters, and every program that runs a scene needs the same one. `World` (`Scene/World.h`) is where it is written down, once. It owns the scene and the runtime systems that update it, and `Update(input, deltaTime)` runs one frame:
+A `Scene` is data. Something has to update it every frame: read the input, run gameplay, pose characters, move them by their root motion, simulate physics, and work out world transforms. Each step reads what the one before it wrote, so the order matters, and every program that runs a scene needs the same one. `World` (`Scene/World.h`) is where it is written down, once. It owns the scene and the runtime systems that update it, and `Update(input, deltaTime)` runs one frame:
 
 1. **Clock.** The frame's length, capped at `MaxDeltaTime` (a tenth of a second) so that a long frame does not throw the scene far ahead; zero while paused.
 2. **Input.** The frame of input becomes the current one, and the input actions are worked out from it (see [Input.md](Input.md)).
 3. **Gameplay.** Each gameplay system's `Update`, before animation, so that what it sets shows in the same frame (see [Gameplay.md](Gameplay.md)).
 4. **Animation.** Every skeleton is posed (`AnimationSystem::Update`).
 5. **Root motion.** Characters are moved by their animation.
-6. **Late gameplay.** Each gameplay system's `LateUpdate`, for code that follows where characters ended up this frame, such as a camera following one.
-7. **Transforms.** `Scene::UpdateWorldTransforms`, for the renderer and the next frame's gameplay.
+6. **Physics.** The physics world catches up with the scene, characters are moved as far as the world allows towards where steps 3 and 5 put them, and the simulation advances at its fixed step (see [Physics.md](Physics.md#the-physics-world)).
+7. **Late gameplay.** Each gameplay system's `LateUpdate`, for code that follows where characters ended up this frame, such as a camera following one.
+8. **Transforms.** `Scene::UpdateWorldTransforms`, for the renderer and the next frame's gameplay.
 
 Which camera to draw from is not a step: the renderer asks the `CameraSystem` when it draws.
 
@@ -193,15 +194,15 @@ The world owns its gameplay systems but does not choose them: whoever makes the 
 
 Before `World`, the editor wrote this sequence out itself. A standalone player would have had to copy it, and the two copies would have drifted apart, so that a scene behaved differently in the editor than in the game. Now the editor, and later the player, each hand the world a frame of input and the time since the last frame, and render what it leaves.
 
-**Simulating and previewing.** A world simulates by default, running every step. An editor editing a scene wants clips to play, so characters can be seen moving, without anything changing the scene behind undo's back: no gameplay and no root motion. `SetSimulating(false)` makes the world preview the scene that way. It is a mode of the world, rather than the editor calling the animation system itself, so the steps stay in one place.
+**Simulating and previewing.** A world simulates by default, running every step. An editor editing a scene wants clips to play, so characters can be seen moving, without anything changing the scene behind undo's back: no gameplay, no root motion and no physics. `SetSimulating(false)` makes the world preview the scene that way. It is a mode of the world, rather than the editor calling the animation system itself, so the steps stay in one place.
 
-**Runtime state** is what the world keeps outside the scene's entities: the camera stack, the pause, and anything gameplay systems keep (`GameplaySystem::Reset` forgets it). It is not saved. Turning simulation off, or setting a new scene, clears it, so an editor that restores a played scene's entities gets back a world that matches them.
+**Runtime state** is what the world keeps outside the scene's entities: the camera stack, the physics simulation, the pause, and anything gameplay systems keep (`GameplaySystem::Reset` forgets it). It is not saved. Turning simulation off, or setting a new scene, clears it, so an editor that restores a played scene's entities gets back a world that matches them.
 
-**Pausing and stepping.** Paused, the clock stops: animation holds, gameplay does not run, nothing moves. The scene is still posed and its transforms worked out each frame, so edits made while paused show. `Step()` advances a paused world by one frame of `StepDeltaTime` (1/60 s). Input keeps flowing while paused, so whatever is held when the world resumes is already known to be held, not pressed.
+**Pausing and stepping.** Paused, the clock stops: animation holds, gameplay does not run, the simulation does not advance, nothing moves. Physics still catches up with the scene, so an entity dragged while paused takes its body with it. The scene is still posed and its transforms worked out each frame, so edits made while paused show. `Step()` advances a paused world by one frame of `StepDeltaTime` (1/60 s). Input keeps flowing while paused, so whatever is held when the world resumes is already known to be held, not pressed.
 
 **Input after a gap.** `ResumeInput()` tells the world that the next frame's input follows a gap in which the game did not see the input, such as the editor handing it back, or a game regaining the window's focus. That frame is taken as the starting point (`InputState::Resume`, `InputMap::Resume`): what is held is down but not pressed, and the cursor has not moved.
 
-The steps run one after another on the calling thread. Animation is the first that will spread across a job system, since characters are independent of each other; the order of the steps will not change when it does. A fixed time step, for physics, will be added with physics.
+The steps run one after another on the calling thread. Animation is the first that will spread across a job system, since characters are independent of each other; the order of the steps will not change when it does. Physics advances at a fixed step inside its own step (see [Physics.md](Physics.md#the-fixed-time-step)); gameplay still runs once per frame.
 
 ## Not yet
 

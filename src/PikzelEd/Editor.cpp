@@ -3,6 +3,7 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
@@ -19,6 +20,7 @@
 #include "PikzelEd/Panels/InputPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -173,6 +175,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
+   RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
    AddGameplaySystems(m_World);
    // The graphs edited here are those the engine runs: animation graphs, so far.
@@ -300,6 +303,9 @@ EditorExit Editor::Run() {
       std::vector<DebugLine> debugLines;
       if (m_Viewport->IsIKViewEnabled()) {
          AddIKLines(m_World.GetScene(), m_World.GetAnimation(), debugLines);
+      }
+      if (m_Viewport->IsPhysicsViewEnabled()) {
+         AddPhysicsLines(m_World.GetScene(), m_World.GetPhysics(), debugLines);
       }
       m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);

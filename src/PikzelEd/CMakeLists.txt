@@ -18,6 +18,8 @@ target_sources(
       EntityEdits.cpp
       FileDialogs.h
       FileDialogs.cpp
+      PhysicsDebugLines.h
+      PhysicsDebugLines.cpp
       ProjectLauncher.h
       ProjectLauncher.cpp
       RecentProjects.h

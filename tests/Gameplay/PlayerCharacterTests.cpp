@@ -1,4 +1,5 @@
 #include "Pikzel/Gameplay/PlayerCharacter.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -158,4 +159,60 @@ TEST_CASE("A previewed scene's player characters do not move", "[gameplay][chara
    fixture.world.Update(WithKeysDown({pk::Key::W}), 0.1f);
    CheckVector(GetFacing(scene, character), 0.0f, 0.0f, 1.0f);
    CheckVector(scene.Get<pk::Transform>(character).Translation, 0.0f, 0.0f, 0.0f);
+}
+
+
+namespace {
+
+// A floor with its top at y = 0, and a wall whose face is at z = -2, in front of a character
+// that walks forward along -Z.
+void AddFloorAndWall(pk::Scene& scene) {
+   const pk::Entity floor = scene.CreateEntity("Floor");
+   scene.Get<pk::Transform>(floor).Translation = rtm::vector_set(0.0f, -0.5f, 0.0f);
+   scene.Add<pk::Collider>(floor, pk::Collider{.HalfExtents = rtm::vector_set(20.0f, 0.5f, 20.0f)});
+   const pk::Entity wall = scene.CreateEntity("Wall");
+   scene.Get<pk::Transform>(wall).Translation = rtm::vector_set(0.0f, 1.5f, -2.5f);
+   scene.Add<pk::Collider>(wall, pk::Collider{.HalfExtents = rtm::vector_set(5.0f, 1.5f, 0.5f)});
+}
+
+}
+
+
+TEST_CASE("A player character with a controller is stopped by walls", "[gameplay][character][physics]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   AddFloorAndWall(scene);
+   const pk::Entity character = AddCharacter(scene);
+   scene.Add<pk::CharacterController>(character);
+
+   for (int frame = 0; frame < 120; ++frame) {
+      fixture.world.Update(WithKeysDown({pk::Key::W}), 1.0f / 60.0f);
+   }
+   // Walking at 2 m/s for two seconds would take it to z = -4; the wall stops its capsule's side
+   // at its face.
+   CHECK_THAT(rtm::vector_get_z(scene.Get<pk::Transform>(character).Translation), WithinAbs(-2.0f + 0.3f, 0.02f));
+}
+
+
+TEST_CASE("A player character with a controller jumps from the ground", "[gameplay][character][physics]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   AddFloorAndWall(scene);
+   const pk::Entity character = AddCharacter(scene);
+   scene.Add<pk::CharacterController>(character);
+   for (int frame = 0; frame < 30; ++frame) {
+      fixture.world.Update({}, 1.0f / 60.0f);
+   }
+   REQUIRE(scene.Get<pk::CharacterController>(character).IsGrounded);
+
+   fixture.world.Update(WithKeysDown({pk::Key::Space}), 1.0f / 60.0f);
+   float highest = 0.0f;
+   for (int frame = 0; frame < 30; ++frame) {
+      // Holding the key does not jump again in the air.
+      fixture.world.Update(WithKeysDown({pk::Key::Space}), 1.0f / 60.0f);
+      const float height = rtm::vector_get_y(scene.Get<pk::Transform>(character).Translation);
+      highest = std::max(highest, height);
+   }
+   CHECK(highest > 0.9f);
+   CHECK(highest < 1.1f);
 }

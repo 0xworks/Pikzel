@@ -120,6 +120,14 @@ target_sources(
       Input/InputState.h
       Input/InputState.cpp
 
+      Physics/Box3DConversions.h
+      Physics/CharacterMover.h
+      Physics/CharacterMover.cpp
+      Physics/PhysicsComponents.h
+      Physics/PhysicsComponents.cpp
+      Physics/PhysicsWorld.h
+      Physics/PhysicsWorld.cpp
+
       Platform/Window.h
       Platform/Window.cpp
 
@@ -228,8 +236,9 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
 # fastgltf, ufbx, stb_image, dds-ktx and MikkTSpace are details of the asset importers, which produce
-# engine types, and nlohmann/json is a detail of the serializers (see
-# Core/FieldSerialization.h).
+# engine types, nlohmann/json is a detail of the serializers (see
+# Core/FieldSerialization.h), and Box3D is a detail of the physics subsystem (see
+# Physics/PhysicsWorld.h).
 target_link_libraries(
    Pikzel
    PUBLIC
@@ -245,6 +254,7 @@ target_link_libraries(
       ddsktx::ddsktx
       mikktspace::mikktspace
       nlohmann_json::nlohmann_json
+      box3d::box3d
 )
 
 # The Vulkan binding offsets are defined once, in cmake/Shaders.cmake, and shared with

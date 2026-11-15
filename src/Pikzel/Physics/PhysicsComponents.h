@@ -1,0 +1,161 @@
+#pragma once
+
+#include <rtm/types.h>
+#include <rtm/vector4f.h>
+
+#include <numbers>
+
+// The components that put an entity in the physics simulation (see PhysicsWorld.h).
+//
+//  - Collider: the entity's shape, for collision. On its own it makes the entity static scenery
+//    that other things collide with: a floor, a wall, a rock.
+//  - RigidBody: with a Collider, makes the entity move. Dynamic bodies are moved by the
+//    simulation (they fall, tumble and are pushed); kinematic bodies are moved by gameplay or
+//    animation through their Transform, and push dynamic bodies aside without being pushed back.
+//  - CharacterController: a character that walks, rather than tumbles. It has a capsule of its
+//    own and needs no Collider or RigidBody.
+//
+// The components hold settings only, plus a little runtime state where marked. The Box3D bodies
+// and shapes built from them live in the PhysicsWorld, which builds them when the simulation
+// starts and rebuilds them if the components change. That keeps the scene independent of the
+// physics engine: a scene can be saved, copied for undo and edited with no physics world at all.
+namespace Pikzel {
+
+enum class BodyType {
+   // Never moves in the simulation. Moving its Transform teleports it (as an editor does).
+   Static,
+   // Moved by its Transform, which gameplay or animation sets. It sweeps from where it was to
+   // where it is told to be, pushing dynamic bodies out of the way with unlimited force.
+   Kinematic,
+   // Moved by the simulation: gravity, contacts, and forces and impulses gameplay applies.
+   // The simulation writes its Transform. Setting the Transform teleports it.
+   Dynamic,
+};
+
+struct RigidBody {
+   BodyType Type = BodyType::Dynamic;
+   // Fractions of the velocity lost per second, roughly. Real objects lose little to air, so the
+   // defaults are small; large values make a body move as if through water.
+   float LinearDamping = 0.0f;
+   float AngularDamping = 0.05f;
+   // Multiplies the world's gravity for this body. Zero for a body that floats.
+   float GravityScale = 1.0f;
+   // Whether the body may fall asleep when it comes to rest, which saves simulating it until
+   // something touches it. Off for a body gameplay moves by setting its velocity every frame.
+   bool CanSleep = true;
+};
+
+enum class ColliderShape {
+   Box,
+   Sphere,
+   // A cylinder with hemispheres on each end, along the entity's local Y axis.
+   Capsule,
+};
+
+// The collision shape of an entity, in its local space: it moves, turns and scales with the
+// entity's world transform. The shape's size is taken from the fields its kind uses (HalfExtents
+// for a box, Radius for a sphere, Radius and Height for a capsule); the others are kept, so that
+// changing the kind and back does not lose them.
+//
+// Scale: the entity's world scale is applied when the body is built. A box scales along each
+// axis. Spheres and capsules stay round, so they take the largest axis of the scale. A rotated
+// child of a non-uniformly scaled parent gets the scale along its own axes (see
+// CombineTransforms), so its box stays a box.
+//
+// Mass comes from Density and the shape's volume, as in reality: a 1 m box of water (the
+// default density) weighs a tonne.
+//
+// The vectors come first so that the struct has no padding between its fields (rtm::vector4f is
+// aligned to 16 bytes).
+struct Collider {
+   // The middle of the shape, from the entity's origin, in its local space.
+   rtm::vector4f Center = rtm::vector_zero();
+   // Half the box's size along each local axis, in metres.
+   rtm::vector4f HalfExtents = rtm::vector_set(0.5f);
+   ColliderShape Shape = ColliderShape::Box;
+   // The sphere's radius, or the capsule's.
+   float Radius = 0.5f;
+   // The capsule's whole height, end to end, including its rounded ends. At least twice the
+   // radius; a capsule no taller than that is a sphere.
+   float Height = 2.0f;
+   // Kilograms per cubic metre. Water is 1000, wood about 600, stone 2500, steel 7800.
+   float Density = 1000.0f;
+   // How much the surface resists sliding: 0 is ice, 1 is rubber. Two touching surfaces combine
+   // theirs by geometric mean.
+   float Friction = 0.6f;
+   // How much of its speed a body keeps when it bounces off the surface: 0 for none, 1 for all.
+   // Two touching surfaces use the larger.
+   float Restitution = 0.0f;
+};
+
+// A character that walks over the world, steered by gameplay and animation, rather than a body
+// that the simulation pushes around.
+//
+// A rigid body is the wrong tool for a character: friction fights its walking, it topples over,
+// it bounces off steps, and it slides down slopes it should stand on. Games instead move a
+// character's shape themselves and use the physics world only to find what it would hit. That is
+// what this does, with Box3D's mover (see Physics/CharacterMover.h).
+//
+// The character moves by its Transform. Each frame, whatever moved it (root motion, or a gameplay
+// system) says where it would like to be, and the physics step then moves its capsule as far
+// towards there as the world allows: sliding along walls, stepping up onto low ledges, riding
+// over bumps and down slopes, and falling when there is nothing beneath it. The Transform is set
+// to where the capsule ended up. Gameplay and animation keep full control of how the character
+// moves; physics only says where it cannot go.
+//
+// The capsule is upright, whichever way the entity faces, and its bottom is StepHeight above the
+// entity's origin, which is the character's feet. The gap is held open by a spring (Box3D's
+// "pogo"), which pushes the capsule up off the ground below it: that is what lets the character
+// walk up a step instead of being stopped by its edge, and keeps it on the ground going down
+// one.
+//
+// The character pushes dynamic bodies it walks into. It is not itself a body: other bodies do not
+// collide with it, and queries do not find it.
+struct CharacterController {
+   // The capsule's radius, in metres.
+   float Radius = 0.3f;
+   // The character's height, from its feet to the top of its capsule.
+   float Height = 1.8f;
+   // The tallest step the character walks up, and how far below its feet it looks for ground to
+   // stay on. At most Height - 2 * Radius, which leaves the capsule round.
+   float StepHeight = 0.3f;
+   // The steepest ground the character can stand on, as an angle from level. Steeper ground is
+   // a wall: the character slides down it.
+   float MaxSlopeAngle = 50.0f * std::numbers::pi_v<float> / 180.0f;
+   // Multiplies the world's gravity while the character is in the air.
+   float GravityScale = 1.0f;
+   // How stiff the spring holding the character off the ground is, in oscillations per second,
+   // and how quickly it stops bouncing (1 for not at all). Stiffer follows the ground more
+   // tightly; softer smooths over bumps.
+   float SpringFrequency = 5.0f;
+   float SpringDampingRatio = 1.0f;
+
+   // Runtime state, not saved.
+
+   // The character's upward speed in metres per second. Gravity reduces it in the air, and
+   // gameplay sets it to jump (see PlayerCharacter).
+   float VerticalSpeed = 0.0f;
+   // Whether the character stood on walkable ground after the last physics step.
+   bool IsGrounded = false;
+};
+
+// The capsule a CharacterController moves, as heights above the character's feet: the centres of
+// its two hemispheres, and its radius. Settings that make no sense (a capsule shorter than its
+// diameter, a step taller than the capsule leaves room for) are clamped, so this is the capsule
+// that is really used, for physics and for tools that draw it.
+struct CharacterCapsule {
+   float lowerCenter = 0.0f;
+   float upperCenter = 0.0f;
+   float radius = 0.0f;
+};
+
+CharacterCapsule GetCharacterCapsule(const CharacterController& controller);
+
+class ComponentRegistry;
+
+// Registers the physics components with the registry, after the scene's own (see
+// SceneComponents.h). Every program that runs scenes calls it, so that a scene saved with physics
+// loads in each.
+void RegisterPhysicsComponents(ComponentRegistry& registry);
+
+}

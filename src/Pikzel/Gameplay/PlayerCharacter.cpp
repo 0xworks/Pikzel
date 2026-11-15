@@ -1,5 +1,6 @@
 #include "Pikzel/Gameplay/PlayerCharacter.h"
 #include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -129,11 +130,20 @@ void PlayerCharacterSystem::Update(GameplayContext& context) {
          transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_mul(forward, character.Speed * deltaTime));
       }
 
+      // Jumping needs a CharacterController for gravity to bring the character back down. Only
+      // from the ground: the controller says whether the character stood on any after the last
+      // frame's physics.
+      const bool isJumping = IsPressed(context.actions, character.JumpAction);
+      if (CharacterController* controller = scene.TryGet<CharacterController>(entity); controller != nullptr && isJumping && controller->IsGrounded && character.JumpSpeed > 0.0f) {
+         controller->VerticalSpeed = character.JumpSpeed;
+         controller->IsGrounded = false;
+      }
+
       if (Animator* animator = scene.TryGet<Animator>(entity)) {
          if (!character.SpeedInput.empty()) {
             animator->Inputs[character.SpeedInput] = character.Speed;
          }
-         if (!character.JumpTrigger.empty() && IsPressed(context.actions, character.JumpAction)) {
+         if (!character.JumpTrigger.empty() && isJumping) {
             animator->Triggers.push_back(character.JumpTrigger);
          }
       }

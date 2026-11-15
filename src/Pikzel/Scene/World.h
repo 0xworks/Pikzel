@@ -2,6 +2,7 @@
 
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
+#include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/GameplaySystem.h"
@@ -17,8 +18,8 @@ class AssetManager;
 // A running scene: the scene, the runtime systems that update it, and the order they run in.
 //
 // Every program that runs a scene needs the same frame. A game reads its input, runs its gameplay,
-// poses its characters, moves them by their animation's root motion, lets gameplay react to where
-// they ended up, and works out where everything is, in that order, each step reading what the one before it wrote. The editor
+// poses its characters, moves them by their animation's root motion, simulates physics, lets
+// gameplay react to where everything ended up, and works out where everything is, in that order, each step reading what the one before it wrote. The editor
 // does the same while it plays a scene, and a standalone player will too. If each program wrote the
 // sequence out itself, the copies would drift apart, and a scene would behave differently in the
 // editor than in the game. World is where the sequence is written once.
@@ -35,14 +36,19 @@ class AssetManager;
 //     inputs, a character's Transform) shows in the same frame.
 //  4. Animation. Every skeleton is posed (see AnimationSystem::Update).
 //  5. Root motion. Characters are moved by how far their animation moved them.
-//  6. Late gameplay. Each gameplay system's LateUpdate: for code that follows where characters
+//  6. Physics. The physics world catches up with the scene, characters with a CharacterController
+//     are moved as far as the world lets them towards where steps 3 and 5 put them, and the
+//     simulation advances, moving dynamic bodies (see Physics/PhysicsWorld.h). After root
+//     motion, so that physics has the final say on where characters go; before late gameplay,
+//     so that a camera follows where a character really ended up.
+//  7. Late gameplay. Each gameplay system's LateUpdate: for code that follows where characters
 //     ended up this frame, such as a camera following one.
-//  7. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
+//  8. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
 //     the renderer and for the next frame's gameplay.
 //
 // Which camera the scene is seen from is not a step: the renderer asks the camera system for the
 // active camera when it draws (see CameraSystem). Gameplay that switches cameras does it through
-// the camera system during steps 3 and 6.
+// the camera system during steps 3 and 7.
 //
 // The world owns its gameplay systems, but does not choose them: whoever makes the world adds
 // them (AddGameplaySystem). The engine's own are added by AddGameplaySystems
@@ -53,23 +59,25 @@ class AssetManager;
 // -------------------------
 // A world simulates by default: it is a game, and runs every step. An editor editing a scene wants
 // less. Clips should play, so that characters can be seen moving while the scene is put together,
-// but nothing should change the scene being edited behind the back of undo: no gameplay, and no
-// root motion. That is previewing (SetSimulating(false)). It is a mode of the world, rather than
-// the editor calling the animation system itself, so that the steps and their order stay written
-// in one place.
+// but nothing should change the scene being edited behind the back of undo: no gameplay, no root
+// motion and no physics. That is previewing (SetSimulating(false)). It is a mode of the world,
+// rather than the editor calling the animation system itself, so that the steps and their order
+// stay written in one place.
 //
 // Runtime state is what the world keeps outside the scene's entities: the camera stack, the
-// clock's pause, and anything gameplay systems keep (see GameplaySystem::Reset). It is not saved
-// with the scene. Stopping the simulation clears it, so that an editor that restores a played
+// physics simulation, the clock's pause, and anything gameplay systems keep (see
+// GameplaySystem::Reset). It is not saved with the scene. Stopping the simulation clears it, so that an editor that restores a played
 // scene's entities gets back a world that matches them. State that gameplay keeps in components
 // (a camera's orbit, say) is part of the entities, and comes back with them.
 //
 // Pausing and stepping
 // --------------------
-// Paused, the clock stops for everything: animation holds where it was, gameplay does not run and
-// nothing moves. The scene is still posed and its transforms still worked out every frame, so an
-// edit made while paused (a character dragged in the editor) shows. Step advances a paused world by
-// one frame of StepDeltaTime, so that a problem can be watched frame by frame.
+// Paused, the clock stops for everything: animation holds where it was, gameplay does not run,
+// the simulation does not advance and nothing moves. Physics still catches up with the scene, so
+// that an entity dragged while paused takes its body with it. The scene is still posed and its
+// transforms still worked out every frame, so an edit made while paused (a character dragged in
+// the editor) shows. Step advances a paused world by one frame of StepDeltaTime, so that a problem
+// can be watched frame by frame.
 //
 // Input keeps flowing while paused, at the frame's real length, so the input state never goes
 // stale: whatever is held when the world resumes is already known to be held, not pressed.
@@ -141,6 +149,8 @@ public:
    const AnimationSystem& GetAnimation() const;
    CameraSystem& GetCameras();
    const CameraSystem& GetCameras() const;
+   PhysicsWorld& GetPhysics();
+   const PhysicsWorld& GetPhysics() const;
    const InputState& GetInput() const;
    const InputMap& GetInputMap() const;
 
@@ -151,6 +161,7 @@ private:
    Scene m_Scene;
    AnimationSystem m_Animation;
    CameraSystem m_Cameras;
+   PhysicsWorld m_Physics;
    InputState m_Input;
    InputMap m_InputMap;
    std::vector<std::unique_ptr<GameplaySystem>> m_GameplaySystems;

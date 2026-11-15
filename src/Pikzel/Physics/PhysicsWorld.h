@@ -1,0 +1,174 @@
+#pragma once
+
+#include "Pikzel/Scene/Entity.h"
+
+#include <rtm/types.h>
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace Pikzel {
+
+class Scene;
+
+// What a query hit: the entity whose collider it hit, where, and how far along the query that
+// was.
+struct PhysicsHit {
+   // The point on the collider's surface, in world space. For a sphere cast, the point where the
+   // sphere first touches the collider, not the sphere's centre.
+   rtm::vector4f point;
+   // The surface's outward normal there, unit length.
+   rtm::vector4f normal;
+   Entity entity;
+   // How far the ray or sphere travelled before it hit, in metres.
+   float distance = 0.0f;
+};
+
+// The ray a CharacterController's ground spring cast down in its last move (see
+// Physics/CharacterMover.h), for tools to draw. All points are in world space, on a vertical line
+// below origin. The spring pushes or pulls the capsule to bring hit to rest.
+struct CharacterGroundProbe {
+   // Where the ray starts: the centre of the capsule's lower hemisphere.
+   rtm::vector4f origin;
+   // The furthest the ray reaches.
+   rtm::vector4f end;
+   // Where the ground would be with the spring at its rest length: under the character's feet.
+   rtm::vector4f rest;
+   // Where the ray hit, if it hit anything within reach.
+   std::optional<rtm::vector4f> hit;
+   // Whether what it hit is gentle enough to stand on. A walkable hit grounds the character unless
+   // it is moving upwards (jumping).
+   bool isWalkable = false;
+};
+
+// The physics simulation of a running scene: Box3D bodies built from the scene's physics
+// components (see PhysicsComponents.h), stepped at a fixed rate, with the results written back to
+// the entities' Transforms. World runs it once a frame, after root motion (see World.h).
+//
+// Runtime state
+// -------------
+// The simulation is runtime state, like the camera stack: it is not saved with the scene, and
+// it is thrown away when play stops (Clear). The scene's components are the source of truth.
+// Bodies are built from them on the first Update, and kept in step with them afterwards:
+//
+//  - An entity that gains a Collider or CharacterController (or is created with one) gets a
+//    body; one that loses it, or is destroyed, loses its body.
+//  - A body whose components or world scale change is rebuilt, so that editing a collider while
+//    the game runs shows at once.
+//  - An entity whose Transform is set by something other than the simulation (gameplay, the
+//    editor's gizmo, undo) is moved there. Static and dynamic bodies are teleported; kinematic
+//    bodies and characters sweep there, pushing or colliding with whatever is in the way. While
+//    the world is paused (Update with a deltaTime of zero), everything is teleported, so that an
+//    entity can be dragged through a wall in the editor.
+//
+// Bodies are placed by their entity's world transform, so a body may be the child of another
+// entity. The simulation's results are written back relative to the parent. A dynamic body under
+// a parent that moves is still simulated in world space: the parent's movement does not carry
+// it along.
+//
+// The fixed time step
+// -------------------
+// The simulation always advances by FixedDeltaTime, however long the frame was. A physics solver
+// behaves differently with different step lengths (springs are stiffer or softer, stacks settle
+// differently, fast objects tunnel through thin ones when steps are long), so a variable step
+// would make a game behave differently on a fast computer than a slow one. Each Update adds the
+// frame's time to an accumulator and takes as many whole steps as fit, carrying the remainder
+// over to the next frame. See Glenn Fiedler's "Fix Your Timestep!" for the classic explanation.
+//
+// A frame rarely ends exactly on a step, so where the simulation is and where the frame is
+// differ by up to one step. Drawing bodies at the last step's positions would show them moving
+// in uneven jumps (two steps one frame, none the next). Instead, dynamic bodies are drawn
+// interpolated between the last two steps, by how far the accumulator is into the next one. That
+// draws them up to one step (16 ms) behind the simulation, which is not noticeable, and moves
+// them smoothly at any frame rate.
+//
+// Characters (CharacterController) are not stepped at the fixed rate: they move once per frame,
+// by however far gameplay and root motion moved them that frame. Their movement then matches
+// the frame it was asked for in, and the animation driving it, exactly. Moving a character is a
+// series of queries against the world (see CharacterMover.h), not a simulation, so the length of
+// the step does not change how it behaves.
+//
+// Threading
+// ---------
+// Update, and every other function, must be called from one thread at a time. Box3D can spread a
+// step across worker threads, given a task system; the engine does not have a job system yet, so
+// it runs on the calling thread. When there is one, Box3D will be handed it (b3WorldDef's
+// enqueueTask and finishTask), without changing this interface.
+//
+// Why a pointer to an implementation? The Box3D world, and the records that tie its bodies to
+// entities, are held in a struct defined in PhysicsWorld.cpp. World.h includes this header, and
+// most of the engine includes World.h, so keeping Box3D's headers out of this one keeps them out
+// of everything, as the rest of the engine should not depend on the physics library.
+class PhysicsWorld {
+public:
+   // The length of one step of the simulation, in seconds: 60 steps a second.
+   static constexpr float FixedDeltaTime = 1.0f / 60.0f;
+   // Box3D's solver splits each step into this many sub-steps, which makes stacks and joints
+   // stiffer at less cost than taking more steps. Four is Box3D's recommendation.
+   static constexpr int SubStepCount = 4;
+   // The world's gravity, in metres per second per second, down the engine's -Y.
+   static constexpr float Gravity = 9.81f;
+
+   PhysicsWorld();
+   ~PhysicsWorld();
+
+   PhysicsWorld(const PhysicsWorld&) = delete;
+   PhysicsWorld& operator=(const PhysicsWorld&) = delete;
+   PhysicsWorld(PhysicsWorld&&) = delete;
+   PhysicsWorld& operator=(PhysicsWorld&&) = delete;
+
+   // Brings the bodies into step with the scene's components and Transforms (see "Runtime
+   // state" above), moves the characters, advances the simulation by deltaTime, and writes where
+   // the dynamic bodies and characters are to their Transforms. A deltaTime of zero, as while
+   // paused, does everything but move and advance.
+   void Update(Scene& scene, float deltaTime);
+
+   // Throws the simulation away: every body, and the time accumulated towards the next step.
+   // The next Update builds it again from the scene.
+   void Clear();
+
+   // Casts a ray from origin, along direction (unit length) for up to maxDistance metres, and
+   // returns the first collider it hits, if any. A ray starting inside a collider does not hit
+   // it. Colliders of ignored, such as the entity casting the ray, are passed through.
+   //
+   // Queries see the simulation as of its last step, which is where bodies are, not where they
+   // are drawn (see "The fixed time step"). Before the first Update, there is nothing to hit.
+   std::optional<PhysicsHit> CastRay(rtm::vector4f origin, rtm::vector4f direction, float maxDistance, Entity ignored = {}) const;
+
+   // Sweeps a sphere of the given radius from origin, along direction (unit length) for up to
+   // maxDistance metres, and returns the first collider it touches: a ray with thickness, as for
+   // a projectile with size, or checking that a character fits through a gap.
+   std::optional<PhysicsHit> CastSphere(rtm::vector4f origin, float radius, rtm::vector4f direction, float maxDistance, Entity ignored = {}) const;
+
+   // Every entity with a collider that overlaps the sphere, each once, in no particular order.
+   std::vector<Entity> OverlapSphere(rtm::vector4f center, float radius) const;
+
+   // The ground probe of a character with a CharacterController, as cast in its last move. None
+   // before it has moved, or after it was placed somewhere new without moving (teleported while
+   // paused). The ray is where it was cast from, at the start of the last move, so it trails the
+   // character by that move.
+   std::optional<CharacterGroundProbe> InspectGroundProbe(Entity entity) const;
+
+   // Whether the entity has a body in the simulation: a collider, since the last Update.
+   bool HasBody(Entity entity) const;
+
+   // A body's velocity, in metres per second, in world space. Zero for a static body, or an
+   // entity without one.
+   rtm::vector4f GetLinearVelocity(Entity entity) const;
+
+   // Sets a dynamic body's velocity, as for a body thrown or launched. Does nothing to other
+   // bodies: a kinematic body moves by its Transform.
+   void SetLinearVelocity(Entity entity, rtm::vector4f velocity);
+
+   // Changes a dynamic body's momentum, at its centre of mass, as a kick or an explosion does:
+   // its velocity changes by impulse divided by its mass. In kilogram metres per second. Does
+   // nothing to other bodies.
+   void ApplyImpulse(Entity entity, rtm::vector4f impulse);
+
+private:
+   struct Impl;
+   std::unique_ptr<Impl> m_Impl;
+};
+
+}

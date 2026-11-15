@@ -143,6 +143,12 @@ Still to come:
 
 Animation graphs are built on the engine's node graph framework (see [docs/NodeGraph.md](docs/NodeGraph.md)), whose editor uses thedmd's imgui-node-editor.
 
+## Physics
+
+Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get box, sphere and capsule colliders, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's geometric mover: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates.
+
+Still to come: mesh and convex hull colliders from models, collision layers, contact and trigger events, joints, and ragdolls.
+
 ## Scripting
 
 The engine will support C# scripting through an embedded .NET runtime.
@@ -233,7 +239,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md) and [`docs/Editor.md`](docs/Editor.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md) and [`docs/Editor.md`](docs/Editor.md)) |
 
 
 ## Project Status
@@ -363,11 +369,14 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 
 ### Physics
 
-- [ ] Physics engine evaluation (Box3D, Jolt)
-- [ ] Rigid bodies and colliders
-- [ ] Collision queries (raycasts, overlaps, sweeps)
+- [x] Physics engine choice (Box3D)
+- [x] Rigid bodies and primitive colliders (box, sphere, capsule)
+- [x] Fixed time step with interpolation
+- [x] Collision queries (raycasts, sphere casts, overlaps)
+- [x] Character controller, driven by root motion
+- [ ] Mesh and convex hull colliders from models
+- [ ] Collision layers, contact and trigger events
 - [ ] Constraints and joints
-- [ ] Character controller, driven by root motion
 - [ ] Ragdolls and physics-driven animation
 
 ### Scripting

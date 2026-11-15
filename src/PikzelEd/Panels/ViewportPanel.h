@@ -96,6 +96,9 @@ public:
 
    // Whether the toolbar's IK toggle is on, for the editor to give Render the IK chains to draw.
    bool IsIKViewEnabled() const;
+   // Whether the toolbar's physics toggle is on, for the editor to give Render the colliders to
+   // draw.
+   bool IsPhysicsViewEnabled() const;
 
    // Points the camera at a box, so that it fills the view.
    void FrameBounds(const BoundingBox& bounds);
@@ -226,6 +229,7 @@ private:
    bool m_IsCascadeViewEnabled = false;
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;
+   bool m_IsPhysicsViewEnabled = false;
    bool m_IsGridVisible = true;
 };
 
