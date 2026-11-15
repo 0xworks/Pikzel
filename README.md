@@ -208,6 +208,11 @@ build/windows-x64-debug/bin/HelloTriangle --d3d12
 ```
 
 
+#### Precompiled headers
+
+The larger targets (the engine, the editor, the ImGui layer and the tests) use precompiled headers for the standard library and the large third-party headers. This roughly halves a full rebuild. It is on by default (`PKZL_USE_PCH`). Every source file still includes what it uses, so configure with `PKZL_USE_PCH=OFF` to check that a change hasn't come to rely on the precompiled header. See [`cmake/PrecompiledHeaders.cmake`](cmake/PrecompiledHeaders.cmake) for what is included and why.
+
+
 #### Tests
 
 Unit tests use [Catch2](https://github.com/catchorg/Catch2) and are built by default (`PKZL_BUILD_TESTS`). Run them with:

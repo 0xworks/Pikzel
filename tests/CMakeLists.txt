@@ -80,6 +80,7 @@ target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${
 target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 
 pikzel_set_compile_options(PikzelTests)
+pikzel_use_precompiled_headers(PikzelTests <catch2/catch_test_macros.hpp>)
 set_target_properties(PikzelTests PROPERTIES FOLDER "Tests")
 
 include(Catch)

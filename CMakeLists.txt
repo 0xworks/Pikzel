@@ -47,8 +47,13 @@ if(PKZL_ENABLE_D3D12 AND NOT WIN32)
    message(FATAL_ERROR "PKZL_ENABLE_D3D12 is only supported on Windows")
 endif()
 
+# Precompiled headers speed up building the larger targets (see cmake/PrecompiledHeaders.cmake).
+# Turn off to check that every source file includes what it uses.
+option(PKZL_USE_PCH "Use precompiled headers for the larger Pikzel targets" ON)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerOptions)
+include(PrecompiledHeaders)
 include(Dependencies)
 include(Shaders)
 
