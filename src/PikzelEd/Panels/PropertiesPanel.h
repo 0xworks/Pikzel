@@ -7,6 +7,7 @@
 #include "PikzelImGui/JointPicker.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,8 @@ class AssetDatabase;
 class Scene;
 struct ComponentDescription;
 struct Animator;
+struct CharacterController;
+struct Collider;
 struct Environment;
 struct Light;
 struct Socket;
@@ -60,6 +63,9 @@ private:
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
    EditResult DrawGraphInputs(Animator& animator, const EditorContext& context);
    EditResult DrawSocket(Socket& socket, const EditorContext& context);
+   EditResult DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context);
+   bool FitCharacter(const EditorContext& context, CharacterController& controller);
+   EditResult DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context);
    static void DrawPrimaryCameraWarning(const Scene& scene);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
@@ -75,6 +81,14 @@ private:
    AssetId m_SocketJointsSkeleton;
    std::vector<JointListEntry> m_SocketJoints;
    std::string m_JointSearch;
+
+   // How far above its entity's origin a character model's feet were when its capsule was last
+   // fitted (see FitCharacter), for the warning that it will float or sink.
+   struct FootOffset {
+      Entity entity;
+      float offset = 0.0f;
+   };
+   std::optional<FootOffset> m_FootOffset;
 };
 
 }
