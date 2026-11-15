@@ -265,7 +265,7 @@ A step is applied in two passes: first every entity with a state on the side bei
 
 ## Editing the hierarchy
 
-Right-clicking an entity in the hierarchy offers to create a child of it or delete it; right-clicking empty space creates a root entity. Edit > Create Entity creates a root entity too, and the Delete key, or Edit > Delete, deletes the selection wherever the focus is (a text field being typed in keeps the key for itself). Deleting an entity deletes its descendants.
+Right-clicking an entity in the hierarchy offers to create a child of it or delete it; right-clicking empty space creates a root entity. Edit > Create Entity creates a root entity too. The Create Primitive submenus, in Edit and in both of the hierarchy's right-click menus, create a box, sphere, capsule, cylinder, cone, torus, plane or ramp: an entity with a built-in mesh and a matching static collider (see [Physics.md](Physics.md#components)). Each creation is one undo step. The Delete key, or Edit > Delete, deletes the selection wherever the focus is (a text field being typed in keeps the key for itself). Deleting an entity deletes its descendants.
 
 Dragging an entity onto another makes it that entity's last child; dragging it onto empty space makes it a root. An entity cannot be dropped onto itself or its own descendants, which would make the hierarchy a cycle: those nodes do not highlight, and show a "not allowed" cursor. The whole window is also a drop target, for "make it a root", and ImGui gives an overlapping drop to the smallest target, so a node wins over the window behind it. A node that rejects the entity still claims the drop, or it would fall through to the window and the entity would become a root. The drag carries the entity's `Id`, not its handle.
 

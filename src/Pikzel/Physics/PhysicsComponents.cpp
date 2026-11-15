@@ -20,6 +20,10 @@ constexpr std::array s_ColliderShapeValues = {
    EnumValue{"Box", static_cast<int64_t>(ColliderShape::Box)},
    EnumValue{"Sphere", static_cast<int64_t>(ColliderShape::Sphere)},
    EnumValue{"Capsule", static_cast<int64_t>(ColliderShape::Capsule)},
+   EnumValue{"Cylinder", static_cast<int64_t>(ColliderShape::Cylinder)},
+   EnumValue{"Cone", static_cast<int64_t>(ColliderShape::Cone)},
+   EnumValue{"Torus", static_cast<int64_t>(ColliderShape::Torus)},
+   EnumValue{"Ramp", static_cast<int64_t>(ColliderShape::Ramp)},
 };
 
 }
@@ -44,6 +48,7 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Vector3Field<&Collider::HalfExtents>("halfExtents", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::Radius>("radius", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::Height>("height", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
+      .Field<&Collider::TubeRadius>("tubeRadius", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::Density>("density", {.min = 0.001f, .max = 1e5f, .speed = 1.0f, .unit = "kg/m\xC2\xB3"})
       .Field<&Collider::Friction>("friction", {.min = 0.0f, .max = 2.0f, .speed = 0.01f})
       .Field<&Collider::Restitution>("restitution", {.min = 0.0f, .max = 1.0f, .speed = 0.01f});

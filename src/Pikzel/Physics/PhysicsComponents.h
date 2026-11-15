@@ -50,17 +50,32 @@ enum class ColliderShape {
    Sphere,
    // A cylinder with hemispheres on each end, along the entity's local Y axis.
    Capsule,
+   // A flat-ended cylinder along the entity's local Y axis: a convex hull with 16 sides.
+   Cylinder,
+   // A cone along the entity's local Y axis, its base at the bottom and its tip at the top: a
+   // convex hull with a 16-sided base.
+   Cone,
+   // A ring in the entity's local XZ plane, around the Y axis. A torus is not convex, and Box3D's
+   // triangle meshes only collide when static, so it is a ring of 16 capsules end to end, which
+   // works for bodies that move as well as for scenery.
+   Torus,
+   // A wedge in the box HalfExtents describes: full height along its back (local -Z), sloping
+   // down to the bottom at its front (+Z). A convex hull of six corners.
+   Ramp,
 };
 
 // The collision shape of an entity, in its local space: it moves, turns and scales with the
 // entity's world transform. The shape's size is taken from the fields its kind uses (HalfExtents
-// for a box, Radius for a sphere, Radius and Height for a capsule); the others are kept, so that
-// changing the kind and back does not lose them.
+// for a box or ramp, Radius for a sphere, Radius and Height for a capsule, cylinder or cone, Radius and
+// TubeRadius for a torus); the others are kept, so that changing the kind and back does not lose
+// them.
 //
-// Scale: the entity's world scale is applied when the body is built. A box scales along each
-// axis. Spheres and capsules stay round, so they take the largest axis of the scale. A rotated
-// child of a non-uniformly scaled parent gets the scale along its own axes (see
-// CombineTransforms), so its box stays a box.
+// Scale: the entity's world scale is applied when the body is built. Boxes, ramps, cylinders and
+// cones are convex hulls, which scale along each axis (a cylinder scaled more along X than Z has an
+// oval cross-section). Spheres and capsules stay round, so they take the largest axis of the
+// scale; so does a torus's tube, though its ring scales along each axis. A rotated child of a
+// non-uniformly scaled parent gets the scale along its own axes (see CombineTransforms), so its
+// box stays a box.
 //
 // Mass comes from Density and the shape's volume, as in reality: a 1 m box of water (the
 // default density) weighs a tonne.
@@ -73,11 +88,14 @@ struct Collider {
    // Half the box's size along each local axis, in metres.
    rtm::vector4f HalfExtents = rtm::vector_set(0.5f);
    ColliderShape Shape = ColliderShape::Box;
-   // The sphere's radius, or the capsule's.
+   // The radius of the sphere, capsule, cylinder or cone (at its base). For a torus, the radius
+   // of its ring: from its centre to the middle of its tube.
    float Radius = 0.5f;
-   // The capsule's whole height, end to end, including its rounded ends. At least twice the
-   // radius; a capsule no taller than that is a sphere.
+   // The whole height of the capsule, cylinder or cone, end to end. A capsule's includes its
+   // rounded ends, so is at least twice the radius; a capsule no taller than that is a sphere.
    float Height = 2.0f;
+   // The radius of a torus's tube.
+   float TubeRadius = 0.1f;
    // Kilograms per cubic metre. Water is 1000, wood about 600, stone 2500, steel 7800.
    float Density = 1000.0f;
    // How much the surface resists sliding: 0 is ice, 1 is rubber. Two touching surfaces combine
@@ -87,6 +105,12 @@ struct Collider {
    // Two touching surfaces use the larger.
    float Restitution = 0.0f;
 };
+
+// How finely the round shapes that are not spheres or capsules are divided: the sides of a
+// cylinder's or cone's hull, and the capsules in a torus's ring. Box3D limits a hull to 128 half
+// edges, and a 16-sided cylinder has 96.
+constexpr int ColliderHullSides = 16;
+constexpr int ColliderTorusSegments = 16;
 
 // A character that walks over the world, steered by gameplay and animation, rather than a body
 // that the simulation pushes around.

@@ -59,6 +59,8 @@ target_sources(
       Asset/ModelData.cpp
       Asset/ModelSplitter.h
       Asset/ModelSplitter.cpp
+      Asset/PrimitiveMeshes.h
+      Asset/PrimitiveMeshes.cpp
       Asset/ProjectSettings.h
       Asset/ProjectSettings.cpp
       Asset/Tangents.h
@@ -203,6 +205,8 @@ target_sources(
       Scene/GameplaySystem.h
       Scene/ModelInstantiation.h
       Scene/ModelInstantiation.cpp
+      Scene/PrimitiveInstantiation.h
+      Scene/PrimitiveInstantiation.cpp
       Scene/Scene.h
       Scene/Scene.cpp
       Scene/SceneComponents.h

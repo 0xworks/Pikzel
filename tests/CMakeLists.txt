@@ -30,6 +30,7 @@ target_sources(
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Asset/ModelSplitterTests.cpp
+      Asset/PrimitiveMeshesTests.cpp
       Asset/ProjectSettingsTests.cpp
       Core/GuidTests.cpp
       Gameplay/GameplayTestUtils.h
@@ -52,6 +53,7 @@ target_sources(
       Physics/CharacterControllerTests.cpp
       Physics/PhysicsTestUtils.h
       Physics/PhysicsWorldTests.cpp
+      Physics/PrimitiveColliderTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp

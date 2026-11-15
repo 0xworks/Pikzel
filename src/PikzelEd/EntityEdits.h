@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Scene/Entity.h"
 
 // Edits to the scene's set of entities and their hierarchy, made by the user from the editor's
@@ -22,6 +23,10 @@ struct EditorContext;
 // Creates an entity named "Entity", as the last child of parent or as a root if parent is
 // null, selects it and records the step.
 Entity CreateEntity(EditorContext& context, Entity parent);
+
+// Creates a primitive shape with a matching collider (see InstantiatePrimitive), as the last
+// child of parent or as a root if parent is null, selects it and records the step.
+Entity CreatePrimitive(EditorContext& context, PrimitiveShape shape, Entity parent);
 
 // Creates the entities of the model asset with id model (see InstantiateModel), under parent
 // or as a root if parent is null, selects the new root and records the step. Waits for the

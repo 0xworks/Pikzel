@@ -1,4 +1,5 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/Box3DConversions.h"
 #include "Pikzel/Physics/CharacterMover.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
@@ -12,7 +13,9 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <unordered_map>
@@ -41,7 +44,7 @@ bool AreEqual(const rtm::vector4f a, const rtm::vector4f b) {
 
 
 bool AreEqual(const Collider& a, const Collider& b) {
-   return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution;
+   return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.TubeRadius == b.TubeRadius && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution;
 }
 
 
@@ -89,6 +92,47 @@ float GetLargestAxis(const rtm::vector4f scale) {
 }
 
 
+// Adds a convex hull of points to body. Box3D works out the hull's faces and edges itself
+// (b3CreateHull, a quickhull), and the shape keeps its own copy, so the hull is freed once the
+// shape has been made.
+void CreateHullShape(const b3BodyId body, const b3ShapeDef& shapeDef, const std::vector<b3Vec3>& points) {
+   const int count = static_cast<int>(points.size());
+   b3HullData* hull = b3CreateHull(points.data(), count, count);
+   if (hull == nullptr) {
+      PKZL_CORE_LOG_ERROR("Cannot build a convex hull from {} points for a collider", count);
+      return;
+   }
+   b3CreateHullShape(body, &shapeDef, hull);
+   b3DestroyHull(hull);
+}
+
+
+// The points of a cylinder's or cone's hull: a ring of ColliderHullSides points around the bottom,
+// of radius bottomRadius, and the same around the top, or a single point if topRadius is zero.
+// The points are scaled along each axis and then moved to centre, so the hull scales as a box
+// does: a cylinder scaled more along X than Z has an oval cross-section.
+std::vector<b3Vec3> MakeRoundHullPoints(const float bottomRadius, const float topRadius, const float height, const rtm::vector4f scale, const rtm::vector4f center) {
+   const auto place = [&](const float x, const float y, const float z) {
+      return ToB3Vector(rtm::vector_add(center, rtm::vector_mul(rtm::vector_set(x, y, z), scale)));
+   };
+   std::vector<b3Vec3> points;
+   const float half = 0.5f * height;
+   for (int i = 0; i < ColliderHullSides; ++i) {
+      const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(ColliderHullSides);
+      const float cosine = std::cos(angle);
+      const float sine = std::sin(angle);
+      points.push_back(place(bottomRadius * cosine, -half, bottomRadius * sine));
+      if (topRadius > 0.0f) {
+         points.push_back(place(topRadius * cosine, half, topRadius * sine));
+      }
+   }
+   if (topRadius <= 0.0f) {
+      points.push_back(place(0.0f, half, 0.0f));
+   }
+   return points;
+}
+
+
 // Adds the collider's shape to body, sized by the entity's world scale (see Collider).
 void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, void* userData) {
    b3ShapeDef shapeDef = b3DefaultShapeDef();
@@ -107,6 +151,24 @@ void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vecto
          b3CreateHullShape(body, &shapeDef, &box.base);
          break;
       }
+      case ColliderShape::Ramp: {
+         // The box's corners, without its top front edge: the four bottom corners, and the two at
+         // the top of the back. Unlike a box's, the signs of the scale are kept: a ramp is not
+         // symmetrical, and mirroring its entity along Z turns it round, as it does its mesh.
+         const rtm::vector4f halfExtents = rtm::vector_mul(collider.HalfExtents, scale);
+         const auto keepApart = [](const float extent) {
+            return std::copysign(std::max(std::abs(extent), 0.001f), extent);
+         };
+         const float hx = keepApart(rtm::vector_get_x(halfExtents));
+         const float hy = keepApart(rtm::vector_get_y(halfExtents));
+         const float hz = keepApart(rtm::vector_get_z(halfExtents));
+         std::vector<b3Vec3> points;
+         for (const auto& [x, y, z] : {std::array{-hx, -hy, -hz}, std::array{hx, -hy, -hz}, std::array{-hx, -hy, hz}, std::array{hx, -hy, hz}, std::array{-hx, hy, -hz}, std::array{hx, hy, -hz}}) {
+            points.push_back(b3Add(center, {x, y, z}));
+         }
+         CreateHullShape(body, shapeDef, points);
+         break;
+      }
       case ColliderShape::Sphere: {
          const b3Sphere sphere{.center = center, .radius = std::max(collider.Radius * GetLargestAxis(scale), 0.001f)};
          b3CreateSphereShape(body, &shapeDef, &sphere);
@@ -119,6 +181,32 @@ void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vecto
          const float halfLength = std::max(0.5f * collider.Height * std::abs(rtm::vector_get_y(scale)) - radius, 0.0f);
          const b3Capsule capsule{.center1 = b3Sub(center, {0.0f, halfLength, 0.0f}), .center2 = b3Add(center, {0.0f, halfLength, 0.0f}), .radius = radius};
          b3CreateCapsuleShape(body, &shapeDef, &capsule);
+         break;
+      }
+      case ColliderShape::Cylinder:
+      case ColliderShape::Cone: {
+         // Very small scales are kept from flattening the hull to nothing, as for a box.
+         const rtm::vector4f hullScale = rtm::vector_max(rtm::vector_abs(scale), rtm::vector_set(0.001f));
+         const float radius = std::max(collider.Radius, 0.001f);
+         const float topRadius = collider.Shape == ColliderShape::Cylinder ? radius : 0.0f;
+         CreateHullShape(body, shapeDef, MakeRoundHullPoints(radius, topRadius, std::max(collider.Height, 0.001f), hullScale, rtm::vector_mul(collider.Center, scale)));
+         break;
+      }
+      case ColliderShape::Torus: {
+         // A ring of capsules, each joining two neighbouring points on the circle through the
+         // middle of the tube. A body with several shapes is a compound: Box3D sums their masses
+         // and collides each on its own. The capsules' straight sides cut the corners of the ring
+         // slightly, by Radius * (1 - cos(pi / ColliderTorusSegments)), 2% of it with 16.
+         const float tubeRadius = std::max(collider.TubeRadius * GetLargestAxis(scale), 0.001f);
+         const auto ringPoint = [&](const int i) {
+            const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(ColliderTorusSegments);
+            const rtm::vector4f local = rtm::vector_set(collider.Radius * std::cos(angle), 0.0f, collider.Radius * std::sin(angle));
+            return ToB3Vector(rtm::vector_mul(rtm::vector_add(collider.Center, local), scale));
+         };
+         for (int i = 0; i < ColliderTorusSegments; ++i) {
+            const b3Capsule capsule{.center1 = ringPoint(i), .center2 = ringPoint(i + 1), .radius = tubeRadius};
+            b3CreateCapsuleShape(body, &shapeDef, &capsule);
+         }
          break;
       }
    }

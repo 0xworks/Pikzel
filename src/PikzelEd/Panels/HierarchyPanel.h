@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "PikzelEd/Panels/Panel.h"
 
 #include <vector>
@@ -16,8 +17,8 @@ namespace Pikzel {
 // view, so it is left alone, and the panel does not jump while it is being used.
 //
 // The tree also edits the hierarchy (see EntityEdits.h):
-//  - right-clicking an entity offers to create a child of it or delete it, and right-clicking
-//    empty space offers to create a root entity;
+//  - right-clicking an entity offers to create a child of it (empty, or a primitive shape) or
+//    delete it, and right-clicking empty space offers to create a root entity or primitive;
 //  - dragging an entity onto another makes it that entity's last child, and dragging it onto
 //    empty space makes it a root.
 // Siblings cannot be reordered by dragging, because the scene keeps no sibling order of its
@@ -37,6 +38,7 @@ private:
       enum class Kind {
          None,
          Create,
+         CreatePrimitive,
          Delete,
          Reparent,
          AddModel,
@@ -48,7 +50,12 @@ private:
       Entity parent;
       // The model asset to add, for AddModel.
       AssetId model;
+      // The shape to create, for CreatePrimitive.
+      PrimitiveShape shape = PrimitiveShape::Box;
    };
+
+   // Draws a menu of the primitive shapes, which creates the one chosen under parent.
+   void DrawCreatePrimitiveMenu(const char* label, Entity parent);
 
    void DrawEntity(EditorContext& context, Entity entity);
    void DrawEntityContextMenu(Entity entity);

@@ -1,5 +1,6 @@
 #include "PikzelImGui/FieldWidgets.h"
 #include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Core/Reflection.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Scoped.h"
@@ -190,6 +191,10 @@ EditResult DrawGuid(const char* label, Guid& id, const FieldSettings& settings, 
    } else if (const AssetInfo* asset = assets->FindAsset(id)) {
       Widgets::Text(label, asset->name);
       ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset->type).data(), std::format("{}", id).c_str());
+   } else if (const std::optional<std::string_view> primitive = FindPrimitiveAssetName(id)) {
+      // Built-in primitives are generated in memory, not imported, so the database has no entry.
+      Widgets::Text(label, std::string(*primitive));
+      ImGui::SetItemTooltip("Built-in primitive %s", std::format("{}", id).c_str());
    } else {
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       Widgets::Text(label, std::format("Missing {}", id));

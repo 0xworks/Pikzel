@@ -180,6 +180,8 @@ The threads are the manager's own because the engine has no job system yet. When
 
 `AssetManager::Add` puts an asset that exists only in memory into the cache, as if it had been loaded. ModelViewer uses it: it imports a glTF file directly, splits it with `SplitModel`, and adds the results, so it can draw any model without a project. Tests use it to give the renderer and the scene assets without writing files.
 
+The built-in **primitive meshes** (`Asset/PrimitiveMeshes.h`: box, sphere, capsule, cylinder, cone, torus, plane and ramp, with one plain grey material) are assets of this kind. They are generated in code, so every project has them with no files, and `AddPrimitiveAssets` adds them to an asset manager. Each has a fixed id, derived from a constant root id, so a scene refers to one with an ordinary `MeshInstance` and the renderer loads it like any other mesh. Every program that draws scenes calls `AddPrimitiveAssets` once after creating its asset manager. The asset database knows nothing of them, so tools that name asset references ask `FindPrimitiveAssetName` as well.
+
 ## Why split a model
 
 A glTF file could have been compiled into one asset holding everything. Splitting it into a model, meshes, materials and textures means:

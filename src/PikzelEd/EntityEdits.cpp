@@ -5,6 +5,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
+#include "Pikzel/Scene/PrimitiveInstantiation.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
@@ -87,6 +88,18 @@ Entity CreateEntity(EditorContext& context, const Entity parent) {
    context.selection = entity;
 
    SceneEdit edit{.description = "Create Entity"};
+   edit.changes.push_back({.after = CaptureEntity(context.scene, context.components, entity)});
+   context.history.Record(std::move(edit));
+   return entity;
+}
+
+
+Entity CreatePrimitive(EditorContext& context, const PrimitiveShape shape, const Entity parent) {
+   const Entity entity = InstantiatePrimitive(context.scene, shape, parent);
+   context.scene.UpdateWorldTransforms();
+   context.selection = entity;
+
+   SceneEdit edit{.description = std::format("Create {}", GetPrimitiveName(shape))};
    edit.changes.push_back({.after = CaptureEntity(context.scene, context.components, entity)});
    context.history.Record(std::move(edit));
    return entity;
