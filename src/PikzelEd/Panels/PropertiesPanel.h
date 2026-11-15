@@ -59,6 +59,7 @@ private:
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
    EditResult DrawGraphInputs(Animator& animator, const EditorContext& context);
    EditResult DrawSocket(Socket& socket, const EditorContext& context);
+   static void DrawPrimaryCameraWarning(const Scene& scene);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 

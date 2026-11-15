@@ -1,6 +1,7 @@
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Light.h"
@@ -49,6 +50,12 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Light::Range>("range", {.min = 0.01f, .max = 1e4f, .speed = 0.05f, .unit = "m"})
       .Field<&Light::InnerConeAngle>("innerConeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f})
       .Field<&Light::OuterConeAngle>("outerConeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f});
+
+   registry.Register<Camera>("Camera")
+      .Field<&Camera::VerticalFov>("verticalFov", {.label = "Vertical FOV", .hint = FieldHint::Angle, .min = 0.01f, .max = 3.1f})
+      .Field<&Camera::NearDistance>("nearDistance", {.min = 0.001f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&Camera::Ev100>("ev100", {.label = "Exposure (EV100)", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
+      .Field<&Camera::IsPrimary>("isPrimary", {.label = "Primary"});
 
    // Not editable yet: choosing a different mesh needs an asset picker in the editor.
    registry.Register<MeshInstance>("MeshInstance")

@@ -3,6 +3,8 @@
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
+#include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
@@ -13,6 +15,7 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <optional>
@@ -86,10 +89,11 @@ Texture CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, cons
 }
 
 
-ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const uint32_t framesInFlight)
+ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, const uint32_t framesInFlight)
 : Panel("Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false)
 , m_Device(device)
 , m_SceneRenderer(sceneRenderer)
+, m_Cameras(cameras)
 , m_ColorTexture(CreateColorTexture(device, s_InitialSize, s_InitialSize))
 , m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize))
 , m_EntityIdTexture(CreateEntityIdTexture(device, s_InitialSize, s_InitialSize))
@@ -122,10 +126,16 @@ void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> 
    commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
    m_AreTexturesNew = false;
 
-   SceneView view = GetSceneView();
-   view.debugLines = debugLines;
+   const bool isViewingGameCamera = IsViewingGameCamera(scene);
+   m_DebugLines.assign(debugLines.begin(), debugLines.end());
+   if (!isViewingGameCamera) {
+      AddCameraFrustums(scene);
+   }
+   SceneView view = GetSceneView(scene);
+   view.debugLines = m_DebugLines;
    m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
-   if (m_IsGridVisible) {
+   // The grid is an editing aid, not part of the game's view.
+   if (m_IsGridVisible && !isViewingGameCamera) {
       // The grid tests against the scene's depth; the barrier orders its reads after the
       // scene's writes.
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
@@ -152,7 +162,14 @@ bool ViewportPanel::IsIKViewEnabled() const {
 }
 
 
-SceneView ViewportPanel::GetSceneView() const {
+SceneView ViewportPanel::GetSceneView(const Scene& scene) const {
+   if (IsViewingGameCamera(scene)) {
+      const Entity camera = m_Cameras.GetActiveCamera(scene);
+      SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
+      view.isCascadeViewEnabled = m_IsCascadeViewEnabled;
+      view.isSkeletonViewEnabled = m_IsSkeletonViewEnabled;
+      return view;
+   }
    return {
       .viewMatrix = m_Camera.GetViewMatrix(),
       .position = m_Camera.GetPosition(),
@@ -163,6 +180,45 @@ SceneView ViewportPanel::GetSceneView() const {
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
    };
+}
+
+
+bool ViewportPanel::IsViewingGameCamera(const Scene& scene) const {
+   return m_IsPlaying && m_IsGameCameraEnabled && !m_Cameras.GetActiveCamera(scene).IsNull();
+}
+
+
+// Each frustum is drawn from the camera's position out to a fixed distance, since the real one
+// never ends, with a triangle above its far edge to show which way is up, as most editors do.
+// The frustum's shape uses the viewport's aspect ratio, which is what the camera would be
+// rendered with if the game ran in a window of the viewport's size.
+void ViewportPanel::AddCameraFrustums(const Scene& scene) {
+   constexpr float length = 1.0f;
+   const float aspectRatio = static_cast<float>(m_ColorTexture.GetWidth()) / static_cast<float>(m_ColorTexture.GetHeight());
+   scene.Each<const Camera, const WorldTransform>([&](const Entity entity, const Camera& camera, const WorldTransform& world) {
+      const SceneView view = CreateSceneView(camera, world.Matrix);
+      const rtm::vector4f up = rtm::vector_normalize3(world.Matrix.y_axis, rtm::vector_set(0.0f, 1.0f, 0.0f));
+      const rtm::vector4f right = rtm::vector_cross3(view.forward, up);
+      const float halfHeight = length * std::tan(0.5f * camera.VerticalFov);
+      const float halfWidth = halfHeight * aspectRatio;
+
+      const rtm::vector4f center = rtm::vector_mul_add(view.forward, length, view.position);
+      const auto corner = [&](const float x, const float y) {
+         return rtm::vector_mul_add(up, y * halfHeight, rtm::vector_mul_add(right, x * halfWidth, center));
+      };
+      const std::array corners = {corner(-1.0f, -1.0f), corner(1.0f, -1.0f), corner(1.0f, 1.0f), corner(-1.0f, 1.0f)};
+      const rtm::vector4f apex = rtm::vector_mul_add(up, 1.6f * halfHeight, center);
+
+      const ImVec4& themeColor = entity == m_Selection ? Theme::Accent : Theme::TextMuted;
+      const Color color = ToColor(themeColor, entity == m_Selection ? 1.0f : 0.6f);
+      const std::array<float, 4> lineColor = {color.r, color.g, color.b, color.a};
+      for (size_t i = 0; i < corners.size(); ++i) {
+         m_DebugLines.push_back({.from = view.position, .to = corners[i], .color = lineColor});
+         m_DebugLines.push_back({.from = corners[i], .to = corners[(i + 1) % corners.size()], .color = lineColor});
+      }
+      m_DebugLines.push_back({.from = corners[3], .to = apex, .color = lineColor});
+      m_DebugLines.push_back({.from = apex, .to = corners[2], .color = lineColor});
+   });
 }
 
 
@@ -183,7 +239,7 @@ void ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, con
    commandList.TransitionTexture(m_EntityIdTexture, m_IsEntityIdTextureNew ? TextureState::Undefined : TextureState::CopySource, TextureState::ColorAttachment);
    m_IsEntityIdTextureNew = false;
 
-   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), pixel, inFlightIndex);
+   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(scene), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), pixel, inFlightIndex);
 
    commandList.TransitionTexture(m_EntityIdTexture, TextureState::ColorAttachment, TextureState::CopySource);
    commandList.CopyTextureToBuffer(m_EntityIdTexture, pixel, m_PickBuffers[inFlightIndex], m_PickRowPitch);
@@ -250,6 +306,10 @@ void ViewportPanel::OnImGui(EditorContext& context) {
       Resize(width, height);
    }
 
+   m_IsPlaying = context.isPlaying;
+   m_Selection = context.selection;
+   const bool isViewingGameCamera = IsViewingGameCamera(context.scene);
+
    const ImVec2 position = ImGui::GetCursorScreenPos();
    ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
    m_IsImagePlaced = true;
@@ -274,12 +334,14 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    }
 
    const bool hasSelection = context.scene.IsValid(context.selection);
+   // The gizmo works through the editor camera, so it is left out of the game camera's view.
+   const bool isGizmoShown = hasSelection && !isViewingGameCamera;
    m_OutlinedEntities.clear();
    if (hasSelection) {
       CollectSubtree(context.scene, context.selection, m_OutlinedEntities);
    }
    m_OutlineWidth = 2.0f * GetUiScale() * framebufferScale.x;
-   if (hasSelection) {
+   if (isGizmoShown) {
       // A drag of the gizmo is recorded for undo as one step, when it ends.
       const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
       m_GizmoEditRecorder.Begin(context.scene, context.components, context.selection);
@@ -299,7 +361,7 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    // in ImGui's usual arbitration of who gets the mouse). IsOver reports the previous frame,
    // so the handle under the mouse takes over a frame after the mouse reaches it, which is
    // too short to notice.
-   const bool isGizmoUnderMouse = hasSelection && !m_IsCameraMoving && TransformGizmo::IsOver();
+   const bool isGizmoUnderMouse = isGizmoShown && !m_IsCameraMoving && TransformGizmo::IsOver();
    bool isHovered = false;
    bool isActive = false;
    if (isGizmoUnderMouse) {
@@ -345,21 +407,24 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    // Left drag orbits, middle drag pans, and the wheel zooms. Holding the right button flies:
    // the mouse looks around, WASD moves, Q and E go down and up, Shift goes faster, and the
    // wheel sets the speed. The keys only count while the right button is held, so they stay
-   // free for other uses.
+   // free for other uses. Through the game camera, the editor camera stays where it is: moving
+   // it unseen would only be confusing when switching back.
    const ImGuiIO& io = ImGui::GetIO();
-   const bool isFlying = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+   const bool isCameraControlled = (isActive || isHovered) && !isViewingGameCamera;
+   const bool isFlying = isCameraControlled && isActive && ImGui::IsMouseDown(ImGuiMouseButton_Right);
    const auto axis = [isFlying](const ImGuiKey negative, const ImGuiKey positive) {
       if (!isFlying) {
          return 0.0f;
       }
       return (ImGui::IsKeyDown(positive) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(negative) ? 1.0f : 0.0f);
    };
+   const bool isDragging = isCameraControlled && isActive;
    m_Camera.Update({
-      .deltaX = isActive ? io.MouseDelta.x : 0.0f,
-      .deltaY = isActive ? io.MouseDelta.y : 0.0f,
-      .scroll = isHovered || isFlying ? io.MouseWheel : 0.0f,
-      .isOrbiting = isActive && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Left),
-      .isPanning = isActive && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
+      .deltaX = isDragging ? io.MouseDelta.x : 0.0f,
+      .deltaY = isDragging ? io.MouseDelta.y : 0.0f,
+      .scroll = (isHovered || isFlying) && !isViewingGameCamera ? io.MouseWheel : 0.0f,
+      .isOrbiting = isDragging && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Left),
+      .isPanning = isDragging && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
       .isFlying = isFlying,
       .moveRight = axis(ImGuiKey_A, ImGuiKey_D),
       .moveUp = axis(ImGuiKey_Q, ImGuiKey_E),
@@ -370,7 +435,7 @@ void ViewportPanel::OnImGui(EditorContext& context) {
    });
 
    ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
-   DrawOverlay();
+   DrawOverlay(context.scene);
 
    // How to give the game the mouse and keyboard, and how to get them back, along the bottom.
    const char* hint = context.isInputCaptured ? "Press Esc to release the mouse" : m_CapturesOnClick ? "Click to control the game"
@@ -423,7 +488,7 @@ void ViewportPanel::HandleGizmoShortcuts() {
 
 // Viewport settings, floating over the top-left corner of the image. It is a child window,
 // so that it takes the mouse ahead of the viewport underneath.
-void ViewportPanel::DrawOverlay() {
+void ViewportPanel::DrawOverlay(const Scene& scene) {
    const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
    const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
@@ -453,13 +518,28 @@ void ViewportPanel::DrawOverlay() {
          ImGui::SetItemTooltip("Whether the handles follow the world's axes or the selection's own. Scaling always uses the selection's own.");
       }
 
+      // Which camera a playing scene is seen through.
+      if (m_IsPlaying) {
+         ImGui::SameLine();
+         const bool hasCamera = !m_Cameras.GetActiveCamera(scene).IsNull();
+         {
+            const ScopedDisabled disabled(!hasCamera);
+            ImGui::Checkbox("Game Camera", &m_IsGameCameraEnabled);
+         }
+         ImGui::SetItemTooltip("%s", hasCamera ? "See the scene through its active camera, as the game shows it. Clear to look around with the editor camera." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.");
+      }
+
+      // Through the game camera, the exposure is the camera's own.
       ImGui::SameLine();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted("EV100");
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(60_lp);
-      ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
-      ImGui::SetItemTooltip("Exposure value at ISO 100. Higher is darker.");
+      {
+         const ScopedDisabled disabled(IsViewingGameCamera(scene));
+         ImGui::AlignTextToFramePadding();
+         ImGui::TextUnformatted("Exposure (EV100)");
+         ImGui::SameLine();
+         ImGui::SetNextItemWidth(60_lp);
+         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
+      }
+      ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
 
       ImGui::SameLine();
       ImGui::Checkbox("Grid", &m_IsGridVisible);

@@ -179,7 +179,7 @@ Editor::Editor(const EditorSettings& settings)
    // The graphs edited here are those the engine runs: animation graphs, so far.
    RegisterAnimationNodes(m_GraphNodes);
 
-   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SwapChain.GetFramesInFlight());
+   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_CameraSystem, m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());
@@ -481,6 +481,8 @@ void Editor::DiscardPlay() {
       return;
    }
    m_EditSnapshot.clear();
+   // Cameras pushed while playing are runtime state, which restoring the scene does not undo.
+   m_CameraSystem.Clear();
    m_History = std::exchange(m_EditHistory, UndoHistory());
    m_PlayState = PlayState::Editing;
    m_Context.isPlaying = false;
