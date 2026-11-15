@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Reflection.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
@@ -10,6 +11,7 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
+#include "Pikzel/Scene/MeshBounds.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelImGui/FieldWidgets.h"
@@ -22,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -34,6 +37,18 @@
 namespace Pikzel {
 
 namespace {
+
+// Fits collider around the meshes of the selected entity and its descendants, in their bind pose
+// (see ComputeMeshBounds and FitCollider). Returns whether there were any to fit it to.
+bool FitColliderToMeshes(const EditorContext& context, Collider& collider) {
+   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
+   if (!bounds) {
+      return false;
+   }
+   FitCollider(collider, bounds->min, bounds->max, context.scene.ComputeWorldTransform(context.selection).Scale);
+   return true;
+}
+
 
 std::array<float, 3> ToArray(const rtm::vector4f& vector) {
    std::array<float, 3> result = {};
@@ -302,6 +317,12 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
       DrawPrimaryCameraWarning(context.scene);
       return DrawFields(description, component, context);
    }
+   if (description.type == typeid(Collider)) {
+      return DrawCollider(description, *static_cast<Collider*>(component), context);
+   }
+   if (description.type == typeid(CharacterController)) {
+      return DrawCharacterController(description, *static_cast<CharacterController*>(component), context);
+   }
    if (description.type == typeid(Animator)) {
       Animator& animator = *static_cast<Animator*>(component);
       EditResult result = DrawAnimator(animator, context);
@@ -330,6 +351,64 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
       result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);
    }
    return result;
+}
+
+
+// A Collider's fields, refitted around the entity's meshes when its shape changes, as a new
+// Collider is (see DrawAddComponent): a box's half extents say nothing about the radius of a
+// capsule around the same model. Fit to Meshes refits it on request, after the model's pose or
+// the collider's fields have changed.
+EditResult PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context) {
+   const ColliderShape shape = collider.Shape;
+   EditResult result = DrawFields(description, &collider, context);
+   if (collider.Shape != shape) {
+      FitColliderToMeshes(context, collider);
+   }
+   if (ImGui::Button("Fit to Meshes", {ImGui::GetContentRegionAvail().x, 0.0f}) && FitColliderToMeshes(context, collider)) {
+      result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
+   }
+   ImGui::SetItemTooltip("Sizes and centres the shape around the meshes of this entity and the entities below it, in their bind pose.");
+   return result;
+}
+
+
+// A CharacterController's fields, with Fit to Model, which sizes its capsule as a new controller
+// is sized (see DrawAddComponent), and a warning when, as last fitted, the model's feet were not
+// at the entity's origin. The capsule has no offset, since the origin is where the character
+// stands, so such a model would float or sink, and only moving its meshes fixes that.
+EditResult PropertiesPanel::DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context) {
+   EditResult result = DrawFields(description, &controller, context);
+   if (ImGui::Button("Fit to Model", {ImGui::GetContentRegionAvail().x, 0.0f}) && FitCharacter(context, controller)) {
+      result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
+   }
+   ImGui::SetItemTooltip("Sizes the capsule to the meshes of this entity and the entities below it, in their bind pose: as tall as the model, and as thick as its body.");
+
+   // A couple of centimetres is lost in the ground, or in the gap the eye allows between feet and
+   // the floor.
+   constexpr float tolerance = 0.02f;
+   if (m_FootOffset && m_FootOffset->entity == context.selection && std::abs(m_FootOffset->offset) > tolerance) {
+      const float offset = m_FootOffset->offset;
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextWrapped("The model's feet are %.0f cm %s this entity's origin, which is where the character stands, so it will %s. Move its meshes (the entities below this one) to put its feet at the origin, then fit it again.", 100.0f * std::abs(offset), offset > 0.0f ? "above" : "below", offset > 0.0f ? "float above the ground" : "sink into the ground");
+   }
+   return result;
+}
+
+
+// Sizes the selected entity's character capsule to its meshes (see FitCharacterController), and
+// remembers where the model's feet were, for the warning. Measuring loads each mesh asset, too slow
+// to repeat every frame, so the warning is as of the last fit. Returns whether there were meshes
+// to fit it to.
+bool PropertiesPanel::FitCharacter(const EditorContext& context, CharacterController& controller) {
+   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
+   if (!bounds) {
+      m_FootOffset.reset();
+      return false;
+   }
+   const rtm::vector4f scale = context.scene.ComputeWorldTransform(context.selection).Scale;
+   FitCharacterController(controller, bounds->min, bounds->max, scale);
+   m_FootOffset = FootOffset{.entity = context.selection, .offset = GetCharacterFootOffset(bounds->min, scale)};
+   return true;
 }
 
 
@@ -910,7 +989,8 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
 
 
 // A button that lists the registered components the entity does not have yet, and adds the
-// one chosen, with its default values. Core components are never listed, since every entity
+// one chosen, with its default values (a Collider or CharacterController is then fitted to the
+// entity's meshes). Core components are never listed, since every entity
 // has them, and nor is Name, which the heading adds.
 const ComponentDescription* PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const float width = ImGui::GetContentRegionAvail().x;
@@ -930,6 +1010,13 @@ const ComponentDescription* PropertiesPanel::DrawAddComponent(const EditorContex
       if (ImGui::MenuItem(description.label.c_str())) {
          description.add(context.scene, context.selection);
          added = &description;
+         // A collider or character starts out sized to the entity's meshes, rather than as a 1 m
+         // box or a 1.8 m capsule, which would rarely fit a model.
+         if (description.type == typeid(Collider)) {
+            FitColliderToMeshes(context, context.scene.Get<Collider>(context.selection));
+         } else if (description.type == typeid(CharacterController)) {
+            FitCharacter(context, context.scene.Get<CharacterController>(context.selection));
+         }
       }
    }
    if (!isAnyListed) {

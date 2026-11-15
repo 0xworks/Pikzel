@@ -51,6 +51,7 @@ target_sources(
       Input/InputMapTests.cpp
       Input/InputStateTests.cpp
       Physics/CharacterControllerTests.cpp
+      Physics/FitColliderTests.cpp
       Physics/PhysicsTestUtils.h
       Physics/PhysicsWorldTests.cpp
       Physics/PrimitiveColliderTests.cpp
@@ -63,6 +64,7 @@ target_sources(
       Scene/CameraSystemTests.cpp
       Scene/ComponentRegistryTests.cpp
       Scene/EntitySnapshotTests.cpp
+      Scene/MeshBoundsTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
       Scene/WorldTests.cpp

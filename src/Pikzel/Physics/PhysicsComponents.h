@@ -106,6 +106,23 @@ struct Collider {
    float Restitution = 0.0f;
 };
 
+// Sizes and centres collider to fit around a box, keeping its Shape: the box around an entity's
+// meshes, say, so that a collider added to a model starts out around it. boundsMin and boundsMax
+// are the box's corners in the entity's local space, and scale is the entity's world scale, which
+// the shape is sized by when the body is built (see Collider). Only the fields the shape uses are
+// set, along with Center:
+//
+//  - A box or ramp takes the box as it is.
+//  - A sphere's radius is the box's largest half extent, so it touches the box's faces.
+//  - A capsule, cylinder or cone stands along Y, as tall as the box, with the radius of the
+//    wider of its X and Z half extents.
+//  - A torus lies in XZ: its tube as thick as the box's height, its ring as wide as the box.
+//
+// The round shapes take in all of the box's width, rather than a part of it, so a model with its
+// arms out gets a wide capsule; it is a starting point to adjust. A zero scale leaves the collider
+// as it is.
+void FitCollider(Collider& collider, rtm::vector4f boundsMin, rtm::vector4f boundsMax, rtm::vector4f scale);
+
 // How finely the round shapes that are not spheres or capsules are divided: the sides of a
 // cylinder's or cone's hull, and the capsules in a torus's ring. Box3D limits a hull to 128 half
 // edges, and a 16-sided cylinder has 96.
@@ -174,6 +191,30 @@ struct CharacterCapsule {
 };
 
 CharacterCapsule GetCharacterCapsule(const CharacterController& controller);
+
+// Sizes controller's capsule to the character's model, from the box around its meshes in the
+// entity's local space (boundsMin, boundsMax) and the entity's world scale. A character's capsule
+// is neither scaled nor turned with its entity, so the box is scaled to world units first, and
+// assumed to be upright.
+//
+//  - Height is the top of the box above the entity's origin. The origin is the character's feet:
+//    at rest the ground spring holds the capsule's bottom StepHeight above the ground, with the
+//    ground at the origin, so the spring needs no room of its own.
+//  - Radius is half the narrower of the box's width and depth: the thickness of the body. The
+//    wider one usually includes arms held out, and a capsule around those would not fit through
+//    a door.
+//  - StepHeight is kept, unless it leaves the capsule no room to be round.
+//
+// The capsule is centred on the origin, with no offset, so a model whose feet are not at its
+// entity's origin floats above the ground, or sinks into it, by the difference. The bottom of the
+// box is not used: GetCharacterFootOffset says how far off it is. A zero scale leaves the
+// controller as it is.
+void FitCharacterController(CharacterController& controller, rtm::vector4f boundsMin, rtm::vector4f boundsMax, rtm::vector4f scale);
+
+// How far the bottom of a character model's box (as for FitCharacterController) is above its
+// entity's origin, in metres in the world: how far the model will float above the ground, or sink
+// into it if negative.
+float GetCharacterFootOffset(rtm::vector4f boundsMin, rtm::vector4f scale);
 
 class ComponentRegistry;
 

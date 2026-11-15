@@ -203,6 +203,8 @@ target_sources(
       Scene/EntitySnapshot.h
       Scene/EntitySnapshot.cpp
       Scene/GameplaySystem.h
+      Scene/MeshBounds.h
+      Scene/MeshBounds.cpp
       Scene/ModelInstantiation.h
       Scene/ModelInstantiation.cpp
       Scene/PrimitiveInstantiation.h
