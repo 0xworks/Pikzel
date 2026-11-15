@@ -4,8 +4,10 @@
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/GameplaySystem.h"
 #include "Pikzel/Scene/Scene.h"
 
+#include <memory>
 #include <vector>
 
 namespace Pikzel {
@@ -15,8 +17,8 @@ class AssetManager;
 // A running scene: the scene, the runtime systems that update it, and the order they run in.
 //
 // Every program that runs a scene needs the same frame. A game reads its input, runs its gameplay,
-// poses its characters, moves them by their animation's root motion, and works out where
-// everything ended up, in that order, each step reading what the one before it wrote. The editor
+// poses its characters, moves them by their animation's root motion, lets gameplay react to where
+// they ended up, and works out where everything is, in that order, each step reading what the one before it wrote. The editor
 // does the same while it plays a scene, and a standalone player will too. If each program wrote the
 // sequence out itself, the copies would drift apart, and a scene would behave differently in the
 // editor than in the game. World is where the sequence is written once.
@@ -28,17 +30,24 @@ class AssetManager;
 //     (see "Pausing and stepping" below).
 //  2. Input. The frame of input becomes the current one (see Input/InputState.h), and the input
 //     actions are worked out from it (see Input/InputMap.h).
-//  3. Gameplay. Nothing yet: code that reads the input and moves things will run here, before
-//     animation, so that what it sets (an Animator's inputs, a character's Transform) shows in the
-//     same frame.
+//  3. Gameplay. Each gameplay system's Update, in the order the systems were added (see
+//     GameplaySystem.h). It runs before animation, so that what gameplay sets (an Animator's
+//     inputs, a character's Transform) shows in the same frame.
 //  4. Animation. Every skeleton is posed (see AnimationSystem::Update).
 //  5. Root motion. Characters are moved by how far their animation moved them.
-//  6. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
+//  6. Late gameplay. Each gameplay system's LateUpdate: for code that follows where characters
+//     ended up this frame, such as a camera following one.
+//  7. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
 //     the renderer and for the next frame's gameplay.
 //
 // Which camera the scene is seen from is not a step: the renderer asks the camera system for the
 // active camera when it draws (see CameraSystem). Gameplay that switches cameras does it through
-// the camera system during step 3.
+// the camera system during steps 3 and 6.
+//
+// The world owns its gameplay systems, but does not choose them: whoever makes the world adds
+// them (AddGameplaySystem). The engine's own are added by AddGameplaySystems
+// (Gameplay/GameplaySystems.h), which every program that runs scenes calls, so that a scene plays
+// the same in each. A game adds its own after them.
 //
 // Simulating and previewing
 // -------------------------
@@ -50,9 +59,10 @@ class AssetManager;
 // in one place.
 //
 // Runtime state is what the world keeps outside the scene's entities: the camera stack, the
-// clock's pause, and (later) gameplay systems' own state. It is not saved with the scene. Stopping
-// the simulation clears it, so that an editor that restores a played scene's entities gets back
-// a world that matches them.
+// clock's pause, and anything gameplay systems keep (see GameplaySystem::Reset). It is not saved
+// with the scene. Stopping the simulation clears it, so that an editor that restores a played
+// scene's entities gets back a world that matches them. State that gameplay keeps in components
+// (a camera's orbit, say) is part of the entities, and comes back with them.
 //
 // Pausing and stepping
 // --------------------
@@ -114,6 +124,10 @@ public:
    // the last.
    void ResumeInput();
 
+   // Adds a gameplay system, to run after those already added (see GameplaySystem.h). Systems are
+   // added once, when the world is made, rather than while it runs.
+   void AddGameplaySystem(std::unique_ptr<GameplaySystem> system);
+
    // Replaces the input actions, as when the project's settings change.
    void SetInputActions(std::vector<InputAction> actions);
 
@@ -139,6 +153,7 @@ private:
    CameraSystem m_Cameras;
    InputState m_Input;
    InputMap m_InputMap;
+   std::vector<std::unique_ptr<GameplaySystem>> m_GameplaySystems;
 
    float m_DeltaTime = 0.0f;
    bool m_IsSimulating = true;

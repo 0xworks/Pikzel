@@ -1,0 +1,130 @@
+# Gameplay
+
+Gameplay is the code that makes a scene a game: it reads the player's input, decides what happens, and changes the scene to match. This document covers where that code runs in a frame, the `GameplaySystem` interface it is written against, and the engine's own gameplay: a character the player steers and a camera that follows it.
+
+The code is in `Scene/GameplaySystem.h` (the interface, which `World` runs) and `Gameplay/` (the engine's own systems and components).
+
+## Where gameplay runs
+
+A `World` runs one frame of a scene in a fixed order (see [Scene.md](Scene.md#the-world-running-a-scene)). Gameplay runs at two points in it:
+
+1. Clock
+2. Input
+3. **Gameplay** (`GameplaySystem::Update`)
+4. Animation
+5. Root motion
+6. **Late gameplay** (`GameplaySystem::LateUpdate`)
+7. Transforms
+
+**Update** runs before animation, so that what gameplay sets this frame shows this frame: a speed given to an animation graph poses the character with it, and a trigger fired now is seen by the graph now. Most gameplay belongs here.
+
+**LateUpdate** runs after root motion has moved the characters, and before world transforms are worked out. It exists for code that follows where things ended up. A camera that follows a character is the usual case. If it ran in Update, it would place itself relative to where the character was before its animation moved it, and trail one frame behind; at a run that is a few centimetres every frame, which shows as jitter. Unity's `LateUpdate` exists for the same reason. World transforms are not yet up to date during LateUpdate, so code there that needs an entity's world transform computes it (`Scene::ComputeWorldTransform`).
+
+Gameplay runs only while the world simulates and its clock advances. An editor previewing a scene runs none, so nothing changes the scene being edited, and a paused world runs none, except for the one frame a `Step` advances.
+
+## Gameplay systems
+
+```cpp
+class GameplaySystem {
+public:
+   virtual void Update(GameplayContext& context) {}
+   virtual void LateUpdate(GameplayContext& context) {}
+   virtual void Reset() {}
+};
+```
+
+`World::AddGameplaySystem` hands the world a system to own, and the world calls each system's Update, in the order they were added, then each one's LateUpdate. A system overrides only the calls it needs.
+
+**The context** is what a system is given each frame: the scene, the input actions (`actions`, the `InputMap` of [Input.md](Input.md)), the raw input state for the odd thing that is not an action, the camera stack, and how far the clock advanced. That is what gameplay is allowed to touch. A system cannot replace the scene, pause the world or reload assets through it, which keeps those decisions with whoever owns the world, the editor or the game.
+
+**Systems work on components.** A system is not attached to an entity: it looks for every entity with its component and works on each one. Its settings are the component's fields, so they are saved with the scene and edited in the properties panel like any other component, and registering the component (see [ComponentReflection.md](ComponentReflection.md)) is all it takes. This is the ECS way of organising behaviour: data in components, behaviour in systems that run over them. The per-entity scripts that C# will bring sit on top of it (see [C# later](#c-later)).
+
+**State.** A system should keep its state in components where it can. The scene can then be captured and restored whole: the editor's play mode puts every entity back as it was when Play was pressed, and state in components comes back with them. Runtime state that is not to be saved, such as a camera's current orbit, is left out of the component's registration, so it is not saved or shown. State a system must keep outside the scene is runtime state of the world, and `Reset` forgets it, as when play stops or the scene is replaced.
+
+**Why an interface?** The engine's guidelines warn against interfaces made for imagined alternatives. This one has real implementations from the start: the engine's two systems, any a game adds, and later the system that runs C# scripts. The world calls them all the same way and knows none of them. A list of `std::function`s would do for Update alone, but a system with an Update, a LateUpdate and a Reset that share state is an object.
+
+## The engine's gameplay
+
+The engine supplies gameplay that makes a scene playable without writing code. `RegisterGameplayComponents` registers its components, and `AddGameplaySystems` adds its systems to a world (`Gameplay/GameplaySystems.h`). Every program that runs scenes calls both, the editor and a game alike, so that a scene saved with these components plays the same in each. This is the same reason the frame order lives in `World`: what a scene does must not depend on which program runs it.
+
+The world could add the systems itself. It does not, because the world lives in `Scene`, and the engine's systems in `Gameplay`, which depends on `Scene`: the world adding them would make each depend on the other. It also keeps the world's contents explicit. A test, or a tool, can run a world with no gameplay at all.
+
+### Player character
+
+`PlayerCharacter` goes on a character's root, the entity with the Animator. Each frame, in Update, `PlayerCharacterSystem`:
+
+1. reads the move action, an Axis2D (forward is +Y, right is +X);
+2. turns the character towards the direction it points, as seen from the camera;
+3. works out the speed it should go at, a walk, or a run while the sprint action is held, scaled by how far the stick is pushed, and moves its speed towards it;
+4. gives the character's animation graph that speed (`SpeedInput`, a Float input), and fires the graph's jump trigger (`JumpTrigger`) when the jump action is pressed.
+
+**The animation does the moving.** The graph plays a locomotion blend space whose samples are placed at the speeds of their clips: an idle at 0, a walk at 1.5 m/s, a run at 4.5 m/s, say, which the graph editor's **Place Samples at Clip Speeds** button works out from the clips (see [Animation.md](Animation.md#blend-spaces)). Placed anywhere else, the speed asked for plays the wrong mix: a walk placed above its real speed has some of the run blended into it, bobbing too much and going too fast. The speed picks the blend, and the blended clips' root motion moves the character forward, the way it faces (see [Animation.md](Animation.md#root-motion)). The feet then match the ground at every speed, which is hard to get any other way. For clips made to play in place, `IsMovedByRootMotion = false` has the system move the character at its speed instead. It moves the way the character faces either way, so that the character curves round as it turns, rather than sliding sideways while it turns to face the way it is going.
+
+**Directions are relative to the camera.** Pushing forward walks away from the camera, whichever way it looks. The system takes the active camera's view (see [SceneRenderer.md](SceneRenderer.md#choosing-the-camera)), removes its height to get a forward direction along the ground, and turns that a quarter turn clockwise for right: from above, `(x, z)` becomes `(-z, x)`. A camera looking straight down has no forward along the ground, so its up axis, the top of the screen, is used instead. With no camera, forward is the world's -Z, the way an unturned camera looks.
+
+**Facing is a yaw**, an angle about the world's +Y. The character faces along its local +Z, glTF's convention for the front of a model, and turning +Z by a yaw `a` gives `(sin a, 0, cos a)`, so the yaw of a direction `d` is `atan2(d.x, d.z)`. Each frame the character turns by the difference between the yaw it wants and the yaw it has, taken between -π and π so it turns the shorter way round, and limited to `TurnRate` times the frame's length. The turn is applied after the character's own rotation, about the upright axis, so a rotation the model was placed with (an importer's axis correction, say) is kept. Directions are worked out in the space the character's Transform is relative to, so a character with a parent turned about +Y still steers by the camera.
+
+**Speed changes gradually**, by at most `Acceleration` per second, rather than jumping between standing and walking as a key goes down. That also keeps the blend space from popping. A critically damped spring would ease in and out more pleasantly than a constant rate, and can replace it when there is a reason to.
+
+There is no gravity or collision. The character moves over the world at the height it starts at, wherever root motion takes it, and jumping is whatever the jump clip's own root motion does. When there is physics, a character controller will do the moving: it will take the root motion, and the speed and direction worked out here, and decide where the character can actually go.
+
+### Third person camera
+
+`ThirdPersonCamera` goes on an entity with a Camera. It names a `Target`, usually the player's character, and `ThirdPersonCameraSystem` keeps the camera `Distance` from a pivot `Height` above the target's origin, looking at the pivot. The look action, a Delta2D, turns it around the pivot: across to orbit, and up and down to move it below or above the pivot, between `MinPitch` and `MaxPitch`.
+
+**The orbit is two angles.** The camera's offset from the pivot, as a direction, is
+
+```
+offset = (cos pitch * sin yaw, sin pitch, cos pitch * cos yaw)
+```
+
+so a yaw of 0 puts the camera on the pivot's +Z side, looking towards -Z, and a positive pitch puts it above the pivot, looking down. The camera's rotation is a tilt down by the pitch, about its own X, then a turn by the yaw, about +Y: since a camera looks down its -Z, that rotation points it from the offset at the pivot, and the offset itself is where the rotation takes +Z. Keeping the yaw and pitch, rather than the camera's rotation, is what makes limiting the pitch simple, and stops the camera rolling.
+
+**Looking right turns the view right.** From above, that is a clockwise turn, which is a negative turn about +Y, so the yaw goes down as the look action's X goes up. Looking up should lower the camera so that it looks up at the pivot, so the pitch goes down as the look action's Y goes up (`IsPitchInverted` reverses that). The look action's mouse bindings are a sensitivity in radians per unit and its stick bindings a speed in radians per second, so mouse and stick both turn the camera properly whatever the frame rate (see [Input.md](Input.md#delta-actions-mouse-look)).
+
+**The camera starts where it was placed.** On its first frame it takes its yaw and pitch from the direction it sits in from the pivot, `yaw = atan2(x, z)` and `pitch = asin(y / length)` of its offset, so a camera placed behind and above the character in the editor starts behind and above it. Only the direction is taken: the distance is always `Distance`. Whether the orbit has started is runtime state in the component, so stopping play, which restores the component as it was, starts it again from the placement next time.
+
+The camera is placed in LateUpdate, after root motion has moved the target this frame. It may be a child of anything, the character included: it is placed in world space, and its local Transform is worked out from its parent's (`RelativeTransform`), so its parent turning does not swing it round.
+
+Nothing stops the camera passing through walls yet. A spring arm, which pulls the camera in towards the pivot when something is in the way, needs collision queries, and comes with physics.
+
+### Setting up a playable character
+
+In the editor:
+
+1. Make an animation graph for the character with a Float input named `Speed`, driving a 1D blend space whose samples are the idle, walk and run clips placed at their speeds in metres per second (select the blend space and press **Place Samples at Clip Speeds**, and make the input's range reach the fastest), and, if there is a jump, a trigger input named `Jump` that a state machine moves on.
+2. Give the character's Animator that graph, and add a **Player Character** component to the same entity. Set its walk and run speeds to the speeds of the clips.
+3. Add a camera (or use the scene's), make it the primary camera, add a **Third Person Camera** component, and choose the character as its target. Place the camera behind the character.
+4. The project's input settings need the actions the components name: `Move` (Axis2D), `Look` (Delta2D), `Sprint` and `Jump` (Buttons). The names are fields of the components, so a project that calls them something else can say so.
+5. Press Play, click in the viewport to give the game the input, and steer with the keyboard and mouse or a gamepad.
+
+## A game's own gameplay in C++
+
+A game built on the engine adds its own components and systems the same way as the engine's, after them:
+
+```cpp
+ComponentRegistry components;
+RegisterSceneComponents(components);
+RegisterGameplayComponents(components);
+components.Register<Health>("Health").Field<&Health::Value>("value");
+
+World world(assets, settings.inputActions);
+AddGameplaySystems(world);
+world.AddGameplaySystem(std::make_unique<CombatSystem>());
+```
+
+Nothing here needs C#: a game can be written entirely in C++. What it cannot do yet is show its own components in the editor, or run its systems in play mode, because a project carries no native code and the editor registers only the engine's. The planned answer is a custom editor build: the editor split into a library and a small `main`, and a game building its own editor that registers its components and systems before the editor starts. Unreal works the same way, compiling the editor with the game. It needs no stable ABI and no reloading, at the cost of rebuilding the editor after a C++ change. Loading game code from a DLL with hot reload is the alternative, and much more machinery; for quick iteration, C# scripts will give most of what it would.
+
+## C# later
+
+C# scripts will run as one more gameplay system. A native `ScriptSystem` owns the .NET runtime; its Update makes one call into managed code, which runs every script's `OnUpdate`, and its LateUpdate the same for `OnLateUpdate`. One call per frame rather than one per script keeps the cost of crossing between native and managed code down. A script instance is created the first time its entity's script component is seen, which covers play starting and entities spawned during play alike, and `Reset` throws the instances away when play stops.
+
+So the frame does not change when C# arrives, and nothing in this design is specific to C++. The context above is a preview of the scripting API: the scene's entities and components, the input actions and the camera stack, as gameplay sees them. The engine's systems stay native, as engines' general-purpose movement and camera code usually is, and scripts drive them, through their components, or replace them.
+
+## Not yet
+
+- **Collision and gravity.** Characters move over a flat world, and cameras pass through walls, until there is physics: a character controller, and a spring arm on the camera.
+- **A fixed time step.** Gameplay runs once per frame with the frame's length. Physics will need a fixed step, and gameplay that drives it may want to run at that step too.
+- **Camera smoothing.** The camera follows the pivot exactly. Damping its movement softens a character's bob and sudden stops, and is a small addition once a game wants it.
+- **Structural changes during a system's loop.** A system must not create or destroy entities, or add or remove the components it iterates over, while iterating (see [Scene.md](Scene.md)). Command buffers, which record such changes and apply them after the loop, come with the first gameplay that needs them, and C# scripts will.
+- **A custom editor build** for games with their own C++ components (see above).

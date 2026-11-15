@@ -51,8 +51,9 @@ protected:
 
 private:
    EditResult DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context);
-   // assets names the assets that fields refer to.
-   EditResult DrawFields(const ComponentDescription& description, void* component, const AssetDatabase& assets);
+   // Draws each field with its widget (see PikzelImGui/FieldWidgets.h), except entity fields, which
+   // need the scene to name and choose entities.
+   EditResult DrawFields(const ComponentDescription& description, void* component, const EditorContext& context);
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
    EditResult DrawEnvironment(Environment& environment, const EditorContext& context);

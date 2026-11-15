@@ -6,6 +6,7 @@
 #include "PikzelImGui/JointPicker.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -102,6 +103,12 @@ struct NodeDebugState {
    std::string text;
 };
 
+// Something a host adds below a selected node's properties (see DrawProperties): buttons that
+// act on the node with knowledge the editor does not have, such as placing a blend space's
+// samples from its clips, which needs the assets. Given the root graph, the graph the node is
+// in, and the node; it edits the node in place and reports the edit as any edit is reported.
+using NodeActions = std::function<GraphEditResult(Graph& root, Graph& graph, Node& node)>;
+
 class GraphEditor {
 public:
    GraphEditor();
@@ -126,8 +133,9 @@ public:
    // the last graph drawn, a node's properties or a link's. One thing is selected at a time:
    // selecting a graph input clears the canvas's selection, and selecting on the canvas clears
    // the graph input's. Call after Draw, in the same frame. assets, if given, names the assets that properties refer to, and lets
-   // them be chosen by dragging an asset onto them (see DrawField).
-   GraphEditResult DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets = nullptr);
+   // them be chosen by dragging an asset onto them (see DrawField). nodeActions, if given, is
+   // drawn below a selected node's properties.
+   GraphEditResult DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets = nullptr, const NodeActions& nodeActions = {});
 
    // Whether an edit is under way (a value or nodes being dragged), during which the host should
    // not replace the graph (undo, say), as the edit is not in the history yet.

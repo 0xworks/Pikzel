@@ -1418,7 +1418,7 @@ void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& reg
 }
 
 
-GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
+GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets, const NodeActions& nodeActions) {
    if (GraphInput* input = m_SelectedInput.empty() ? nullptr : root.FindInput(m_SelectedInput)) {
       return DrawInputProperties(root, *input, registry, assets);
    }
@@ -1426,7 +1426,11 @@ GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& reg
    Graph& graph = FindCurrentGraph(root, registry, slot);
    if (m_SelectedNodes.size() == 1) {
       if (Node* node = graph.FindNode(m_SelectedNodes.front())) {
-         return DrawNodeProperties(root, graph, *node, registry, assets);
+         GraphEditResult result = DrawNodeProperties(root, graph, *node, registry, assets);
+         if (nodeActions) {
+            result |= nodeActions(root, graph, *node);
+         }
+         return result;
       }
    } else if (m_SelectedNodes.empty() && m_SelectedLinks.size() == 1) {
       if (Link* link = graph.FindLink(m_SelectedLinks.front().first, m_SelectedLinks.front().second)) {

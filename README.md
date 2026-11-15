@@ -233,7 +233,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md) and [`docs/Editor.md`](docs/Editor.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md) and [`docs/Editor.md`](docs/Editor.md)) |
 
 
 ## Project Status
@@ -280,6 +280,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Play mode on a copy of the scene
 - [x] Runtime-owned frame loop (`World`), shared by the editor and future player, with pause and frame stepping
 - [x] Game cameras, switched with a camera stack, shown in play mode
+- [x] Gameplay systems in C++, run by the world before animation and after root motion
+- [x] Third person player character and orbit camera, driven by input and root motion
 - [ ] Prefabs
 - [ ] Scenes as assets
 

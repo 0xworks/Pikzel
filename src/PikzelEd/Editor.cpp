@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Environment.h"
@@ -172,6 +173,8 @@ Editor::Editor(const EditorSettings& settings)
 , m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
+   RegisterGameplayComponents(m_Components);
+   AddGameplaySystems(m_World);
    // The graphs edited here are those the engine runs: animation graphs, so far.
    RegisterAnimationNodes(m_GraphNodes);
    // The editor previews the scene while it is edited, and simulates it only while playing.

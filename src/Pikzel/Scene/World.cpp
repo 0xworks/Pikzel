@@ -47,19 +47,33 @@ void World::Update(InputFrame input, const float deltaTime) {
       m_InputMap.Update(m_Input, frameTime);
    }
 
-   // 3. Gameplay will run here, when the world is simulating and advancing.
+   // 3. Gameplay, only while simulating and advancing: previewing changes nothing, and paused,
+   // nothing moves.
+   const bool isRunningGame = m_IsSimulating && isAdvancing;
+   GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .deltaTime = m_DeltaTime};
+   if (isRunningGame) {
+      for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
+         system->Update(context);
+      }
+   }
 
-   // 4. Animation. Root motion is applied only while simulating, and the animation system is told
-   // so, as it changes where IK targets are taken to (see "IK" in AnimationSystem.h).
-   const bool willApplyRootMotion = m_IsSimulating && isAdvancing;
-   m_Animation.Update(m_Scene, m_DeltaTime, willApplyRootMotion);
+   // 4. Animation. Root motion is applied only while the game runs, and the animation system is
+   // told so, as it changes where IK targets are taken to (see "IK" in AnimationSystem.h).
+   m_Animation.Update(m_Scene, m_DeltaTime, isRunningGame);
 
    // 5. Root motion.
-   if (willApplyRootMotion) {
+   if (isRunningGame) {
       m_Animation.ApplyRootMotion(m_Scene);
    }
 
-   // 6. Transforms.
+   // 6. Late gameplay.
+   if (isRunningGame) {
+      for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
+         system->LateUpdate(context);
+      }
+   }
+
+   // 7. Transforms.
    m_Scene.UpdateWorldTransforms();
 }
 
@@ -95,6 +109,11 @@ void World::Step() {
 
 void World::ResumeInput() {
    m_IsInputResuming = true;
+}
+
+
+void World::AddGameplaySystem(std::unique_ptr<GameplaySystem> system) {
+   m_GameplaySystems.push_back(std::move(system));
 }
 
 
@@ -150,6 +169,9 @@ const InputMap& World::GetInputMap() const {
 
 void World::ClearRuntimeState() {
    m_Cameras.Clear();
+   for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
+      system->Reset();
+   }
    m_IsPaused = false;
    m_IsStepRequested = false;
    m_DeltaTime = 0.0f;

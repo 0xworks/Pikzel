@@ -32,6 +32,9 @@ target_sources(
       Asset/ModelSplitterTests.cpp
       Asset/ProjectSettingsTests.cpp
       Core/GuidTests.cpp
+      Gameplay/GameplayTestUtils.h
+      Gameplay/PlayerCharacterTests.cpp
+      Gameplay/ThirdPersonCameraTests.cpp
       Graph/GraphAlgorithmsTests.cpp
       Graph/GraphSerializerTests.cpp
       Graph/GraphTests.cpp

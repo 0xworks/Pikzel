@@ -2,6 +2,8 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Animation/Retarget.h"
+#include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
@@ -24,12 +26,17 @@
 #include "PikzelImGui/Theme.h"
 
 #include <imgui.h>
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <any>
 #include <array>
+#include <cmath>
 #include <exception>
 #include <format>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -265,7 +272,9 @@ void GraphPanel::DrawDocument(Document& document, EditorContext& context) {
       if (ImGui::BeginChild("Details")) {
          result |= document.editor.DrawInputs(document.graph, m_Registry);
          ImGui::Spacing();
-         result |= document.editor.DrawProperties(document.graph, m_Registry, &m_Database);
+         result |= document.editor.DrawProperties(document.graph, m_Registry, &m_Database, [this](Graph& root, Graph& graph, Node& node) {
+            return DrawNodeActions(root, graph, node);
+         });
          if (!document.diagnostics.empty()) {
             ImGui::SeparatorText("Problems");
             for (const Diagnostic& diagnostic : document.diagnostics) {
@@ -544,6 +553,152 @@ void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std
    }
 }
 
+}
+
+
+GraphEditResult GraphPanel::DrawNodeActions(Graph& root, Graph& graph, Node& node) const {
+   const bool isOneDimensional = node.type == BlendSpace1DNodeType;
+   if (!isOneDimensional && node.type != BlendSpace2DNodeType) {
+      return {};
+   }
+
+   GraphEditResult result;
+   ImGui::Spacing();
+   if (ImGui::Button("Place Samples at Clip Speeds")) {
+      result = PlaceBlendSpaceSamples(root, graph, node);
+   }
+   ImGui::SetItemTooltip("%s", isOneDimensional ? "Moves each sample to how fast its clip's root motion moves the character, in m/s, so that the speed gameplay sets plays the clip that covers the ground at that speed." : "Moves each sample to its clip's root motion velocity, in m/s: X to the character's right, Y forwards.");
+
+   // A blend space driven by a graph input whose range stops short of some samples can never play
+   // them on their own, as the input is clamped to its range.
+   const auto checkAxis = [&](const std::string_view pin, const char* axis, const float lowest, const float highest) {
+      const std::vector<const Link*> links = FindLinksTo(graph, {.node = node.id, .pin = std::string(pin)});
+      const Node* from = links.empty() ? nullptr : graph.FindNode(links.front()->from.node);
+      if (from == nullptr || from->type != GraphInputNodeType) {
+         return;
+      }
+      const GraphInput* input = root.FindInput(std::any_cast<const GraphInputNode&>(from->properties).Input);
+      if (input == nullptr || input->min >= input->max || (lowest >= input->min && highest <= input->max)) {
+         return;
+      }
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextWrapped("Samples' %s runs from %.2f to %.2f, beyond the range of the graph input '%s' (%.2f to %.2f), which is clamped to it.", axis, lowest, highest, input->name.c_str(), input->min, input->max);
+   };
+   if (isOneDimensional) {
+      const auto& samples = std::any_cast<const BlendSpace1DNode&>(node.properties).Samples;
+      if (!samples.empty()) {
+         const auto [lowest, highest] = std::ranges::minmax(samples, {}, &BlendSpace1DSample::X);
+         checkAxis("x", "X", lowest.X, highest.X);
+      }
+   } else {
+      const auto& samples = std::any_cast<const BlendSpace2DNode&>(node.properties).Samples;
+      if (!samples.empty()) {
+         const auto [lowestX, highestX] = std::ranges::minmax(samples, {}, &BlendSpace2DSample::X);
+         const auto [lowestY, highestY] = std::ranges::minmax(samples, {}, &BlendSpace2DSample::Y);
+         checkAxis("x", "X", lowestX.X, highestX.X);
+         checkAxis("y", "Y", lowestY.Y, highestY.Y);
+      }
+   }
+   return result;
+}
+
+
+// A clip's speed is that of its root track (GetRootMotionVelocity), but the root track is in its
+// own skeleton's model space and size, and the graph may play it on another skeleton, through a
+// Retarget, as the AnimationSystem does. A clip made for a Z-up rig moves along -Y in its own
+// space and along +Z once retargeted, and one made for a taller character covers more ground
+// than it will on a shorter one. So the velocity is retargeted to the graph's skeleton first,
+// as the root motion itself will be when the graph plays (RetargetRootMotion), and then scaled
+// by the Play Clip node's own speed.
+//
+// A 1D blend space is placed by speed across the ground, whichever way the clip goes, as it is
+// usually driven by how fast the character moves. A 2D one is placed by velocity: X along the
+// character's right (-X, facing +Z), Y forwards, the usual layout for strafing.
+GraphEditResult GraphPanel::PlaceBlendSpaceSamples(const Graph& root, const Graph& graph, Node& node) const {
+   AssetId graphSkeletonId;
+   if (const auto* properties = std::any_cast<AnimationGraphProperties>(&root.GetProperties())) {
+      graphSkeletonId = properties->Skeleton;
+   }
+
+   std::map<AssetId, Skeleton> skeletons;
+   const auto findSkeleton = [&](const AssetId id) -> const Skeleton& {
+      auto found = skeletons.find(id);
+      if (found == skeletons.end()) {
+         found = skeletons.emplace(id, ReadAssetFile<SkeletonAsset>(m_Database.GetCompiledDirectory(), id).skeleton).first;
+      }
+      return found->second;
+   };
+
+   // The velocity each sample's clip moves the character at, or nothing for a sample that cannot
+   // be placed.
+   const auto findVelocity = [&](const std::size_t sample) -> std::optional<rtm::vector4f> {
+      const std::vector<const Link*> links = FindLinksTo(graph, {.node = node.id, .pin = std::format("samples.{}", sample)});
+      const Node* from = links.empty() ? nullptr : graph.FindNode(links.front()->from.node);
+      if (from == nullptr) {
+         PKZL_LOG_WARN("Blend space sample {} is not linked, so it was left where it is", sample);
+         return std::nullopt;
+      }
+      if (from->type != PlayClipNodeType) {
+         PKZL_LOG_WARN("Blend space sample {} is not fed by a Play Clip node, so it was left where it is", sample);
+         return std::nullopt;
+      }
+      const auto& playClip = std::any_cast<const PlayClipNode&>(from->properties);
+      const AssetInfo* asset = playClip.Clip.IsNull() ? nullptr : m_Database.FindAsset(playClip.Clip);
+      if (asset == nullptr || asset->type != AssetType::Clip) {
+         PKZL_LOG_WARN("Blend space sample {} plays no clip, so it was left where it is", sample);
+         return std::nullopt;
+      }
+      try {
+         const ClipAsset clip = ReadAssetFile<ClipAsset>(m_Database.GetCompiledDirectory(), playClip.Clip);
+         if (!clip.clip.HasRootMotion()) {
+            PKZL_LOG_WARN("Blend space sample {} plays '{}', which has no root motion, so it was left where it is", sample, asset->name);
+            return std::nullopt;
+         }
+         rtm::vector4f velocity = GetRootMotionVelocity(clip.clip);
+         if (!graphSkeletonId.IsNull() && clip.skeleton != graphSkeletonId) {
+            const Retarget retarget(findSkeleton(clip.skeleton), findSkeleton(graphSkeletonId));
+            velocity = RetargetRootMotion(retarget, rtm::vqv_set(rtm::quat_identity(), velocity, rtm::vector_set(1.0f))).translation;
+         }
+         return rtm::vector_mul(velocity, playClip.Speed);
+      } catch (const std::exception& e) {
+         PKZL_LOG_WARN("Blend space sample {} was left where it is: {}", sample, e.what());
+         return std::nullopt;
+      }
+   };
+
+   // To the nearest millimetre per second, which is far finer than anyone can see, and reads
+   // better in the properties than seven decimal places.
+   const auto round = [](const float value) {
+      return std::round(value * 1000.0f) / 1000.0f;
+   };
+
+   uint32_t placedCount = 0;
+   if (node.type == BlendSpace1DNodeType) {
+      auto& samples = std::any_cast<BlendSpace1DNode&>(node.properties).Samples;
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+         if (const std::optional<rtm::vector4f> velocity = findVelocity(i)) {
+            const float x = rtm::vector_get_x(*velocity);
+            const float z = rtm::vector_get_z(*velocity);
+            samples[i].X = round(std::sqrt(x * x + z * z));
+            ++placedCount;
+         }
+      }
+   } else {
+      auto& samples = std::any_cast<BlendSpace2DNode&>(node.properties).Samples;
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+         if (const std::optional<rtm::vector4f> velocity = findVelocity(i)) {
+            samples[i].X = round(-rtm::vector_get_x(*velocity));
+            samples[i].Y = round(rtm::vector_get_z(*velocity));
+            ++placedCount;
+         }
+      }
+   }
+
+   if (placedCount == 0) {
+      return {};
+   }
+   PKZL_LOG_INFO("Placed {} blend space samples at their clips' speeds", placedCount);
+   return {.change = GraphChange::Values, .finishedEdit = "Place Samples at Clip Speeds"};
 }
 
 

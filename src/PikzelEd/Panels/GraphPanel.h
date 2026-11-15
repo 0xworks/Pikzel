@@ -16,7 +16,10 @@ class AnimationGraphInstance;
 class AnimationSystem;
 class AssetDatabase;
 class FileDialogs;
+class Graph;
 class NodeRegistry;
+struct GraphEditResult;
+struct Node;
 struct NodeDebugState;
 
 // A kind of graph the panel can create from nothing, for its New menu. Graph kinds that only
@@ -64,6 +67,12 @@ private:
    const AnimationGraphInstance* DrawDebugTarget(Document& document, const EditorContext& context);
    // What instance is doing, as the graph editor shows it on the document's nodes.
    std::vector<NodeDebugState> MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const;
+   // Below a selected node's properties: for a blend space, a button placing its samples at
+   // their clips' speeds, and a warning if the graph input driving it cannot reach them all.
+   GraphEditResult DrawNodeActions(Graph& root, Graph& graph, Node& node) const;
+   // Places each sample of a blend space fed by a Play Clip node at that clip's speed, as played
+   // on the graph's skeleton. Reports samples it cannot place in the console.
+   GraphEditResult PlaceBlendSpaceSamples(const Graph& root, const Graph& graph, Node& node) const;
    void Validate(Document& document) const;
    // Reads the joints of the skeleton the document's animation graph is authored against, if it
    // has changed, and gives them to its editor.

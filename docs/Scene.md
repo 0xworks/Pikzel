@@ -181,18 +181,21 @@ A `Scene` is data. Something has to update it every frame: read the input, run g
 
 1. **Clock.** The frame's length, capped at `MaxDeltaTime` (a tenth of a second) so that a long frame does not throw the scene far ahead; zero while paused.
 2. **Input.** The frame of input becomes the current one, and the input actions are worked out from it (see [Input.md](Input.md)).
-3. **Gameplay.** Empty for now. Code that reads input and moves things will run here, before animation, so that what it sets shows in the same frame.
+3. **Gameplay.** Each gameplay system's `Update`, before animation, so that what it sets shows in the same frame (see [Gameplay.md](Gameplay.md)).
 4. **Animation.** Every skeleton is posed (`AnimationSystem::Update`).
 5. **Root motion.** Characters are moved by their animation.
-6. **Transforms.** `Scene::UpdateWorldTransforms`, for the renderer and the next frame's gameplay.
+6. **Late gameplay.** Each gameplay system's `LateUpdate`, for code that follows where characters ended up this frame, such as a camera following one.
+7. **Transforms.** `Scene::UpdateWorldTransforms`, for the renderer and the next frame's gameplay.
 
 Which camera to draw from is not a step: the renderer asks the `CameraSystem` when it draws.
+
+The world owns its gameplay systems but does not choose them: whoever makes the world adds them (`World::AddGameplaySystem`). The engine's own are added by `AddGameplaySystems`, which the editor calls and a game will too, so a scene plays the same in each.
 
 Before `World`, the editor wrote this sequence out itself. A standalone player would have had to copy it, and the two copies would have drifted apart, so that a scene behaved differently in the editor than in the game. Now the editor, and later the player, each hand the world a frame of input and the time since the last frame, and render what it leaves.
 
 **Simulating and previewing.** A world simulates by default, running every step. An editor editing a scene wants clips to play, so characters can be seen moving, without anything changing the scene behind undo's back: no gameplay and no root motion. `SetSimulating(false)` makes the world preview the scene that way. It is a mode of the world, rather than the editor calling the animation system itself, so the steps stay in one place.
 
-**Runtime state** is what the world keeps outside the scene's entities: the camera stack, the pause, and later gameplay systems' own state. It is not saved. Turning simulation off, or setting a new scene, clears it, so an editor that restores a played scene's entities gets back a world that matches them.
+**Runtime state** is what the world keeps outside the scene's entities: the camera stack, the pause, and anything gameplay systems keep (`GameplaySystem::Reset` forgets it). It is not saved. Turning simulation off, or setting a new scene, clears it, so an editor that restores a played scene's entities gets back a world that matches them.
 
 **Pausing and stepping.** Paused, the clock stops: animation holds, gameplay does not run, nothing moves. The scene is still posed and its transforms worked out each frame, so edits made while paused show. `Step()` advances a paused world by one frame of `StepDeltaTime` (1/60 s). Input keeps flowing while paused, so whatever is held when the world resumes is already known to be held, not pressed.
 
