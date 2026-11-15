@@ -13,6 +13,8 @@ This document describes the scene layer: how entities and components are stored,
 | `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
 | `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh asset, by id, drawn at the entity's world transform. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
+| `Camera`, `FindPrimaryCamera` | `Scene/Components/Camera.h` | A viewpoint for the game, placed by the entity's world transform; the primary camera is the one a scene starts with. |
+| `CameraSystem` | `Scene/CameraSystem.h` | Which camera the game is seen from: a stack of cameras pushed at runtime, over the primary camera. |
 | `SkeletonPose`, `Animator` | `Scene/Components/SkeletonPose.h`, `Animator.h` | A skeleton and its current pose, and the clip played on it (see [Animation.md](Animation.md#in-the-scene)). |
 | `Socket` | `Scene/Components/Socket.h` | Attaches an entity to a joint of the skeleton on its parent (see [Animation.md](Animation.md#sockets)). |
 | `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelAsset`'s node hierarchy. |

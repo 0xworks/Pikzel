@@ -11,6 +11,7 @@
 #include "Pikzel/Renderer/GpuAssets.h"
 #include "Pikzel/Renderer/Pipeline.h"
 #include "Pikzel/Renderer/Sampler.h"
+#include "Pikzel/Renderer/SceneView.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/Entity.h"
 
@@ -37,30 +38,6 @@ struct Environment;
 struct Frame;
 class RenderTarget;
 struct ScissorRect;
-
-// Where the scene is seen from, and how the camera exposes it. Passed to every
-// SceneRenderer::Render call: the camera is not (yet) part of the scene.
-struct SceneView {
-   // World to view space, as made by CreateLookAtMatrix.
-   rtm::matrix4x4f viewMatrix = rtm::matrix_identity();
-   // The camera's position, and the unit direction it looks in, in world space. They must
-   // agree with viewMatrix.
-   rtm::vector4f position = rtm::vector_zero();
-   rtm::vector4f forward = rtm::vector_set(0.0f, 0.0f, -1.0f);
-   float verticalFov = std::numbers::pi_v<float> / 3.0f;
-   // With reversed-Z and an infinite far plane, the near plane can be very close without
-   // hurting depth precision much.
-   float nearDistance = 0.1f;
-   // The camera's exposure value (see Exposure.h).
-   float ev100 = 15.0f;
-   // Tint each shadow cascade a different colour, to show where they begin and end.
-   bool isCascadeViewEnabled = false;
-   // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes
-   // (x red, y green, z blue) scaled by its length.
-   bool isSkeletonViewEnabled = false;
-   // Lines to draw over the scene (see DebugLine), which must outlive the Render call.
-   std::span<const DebugLine> debugLines;
-};
 
 // Draws a Scene: every entity with a MeshInstance, lit by every entity with a Light and by
 // the scene's Environment.

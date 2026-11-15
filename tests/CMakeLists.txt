@@ -50,7 +50,9 @@ target_sources(
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
       Renderer/ShadowCascadesTests.cpp
+      Renderer/SceneViewTests.cpp
       Renderer/ShaderTypesTests.cpp
+      Scene/CameraSystemTests.cpp
       Scene/ComponentRegistryTests.cpp
       Scene/EntitySnapshotTests.cpp
       Scene/SceneSerializerTests.cpp

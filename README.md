@@ -272,6 +272,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Versioned scene serialization
 - [x] Model instantiation into entities
 - [x] Play mode on a copy of the scene
+- [x] Game cameras, switched with a camera stack, shown in play mode
 - [ ] Prefabs
 - [ ] Scenes as assets
 

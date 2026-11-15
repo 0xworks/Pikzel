@@ -7,7 +7,7 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `SceneRenderer` | `Renderer/SceneRenderer.h` | Loads and uploads the assets a scene uses, and draws the scene each frame. |
-| `SceneView` | `Renderer/SceneRenderer.h` | The camera and exposure for one `Render` call. |
+| `SceneView`, `CreateSceneView` | `Renderer/SceneView.h` | The camera and exposure for one `Render` call, and the view through a `Camera` entity. |
 | `MeshInstance` | `Scene/Components/MeshInstance.h` | Places a mesh asset, by id, in the scene. |
 | `AssetManager` | `Asset/AssetManager.h` | Loads the compiled assets the renderer asks for (see [AssetSystem.md](AssetSystem.md)). |
 | `GpuMesh`, `GpuMaterial`, `UploadMesh`, `UploadTexture`, `CreateMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
@@ -106,7 +106,19 @@ The shadow map textures are created at their largest (4 spot layers, 4 cubes: 16
 
 ## Camera and exposure
 
-The camera is a `SceneView` passed to `Render`, not an entity in the scene. A camera component makes sense once there is an editor with several viewports, or a game that switches between cameras; until then, an argument is the simplest thing that works and keeps the choice of camera visibly in the caller's hands.
+The renderer is given a `SceneView` with each `Render` call; it does not look for a camera in the scene. Which camera to render is the caller's choice: a game renders the scene's active `Camera` entity, while the editor usually renders from a camera of its own that is not part of the scene at all, and the clip viewer from another. Keeping the choice out of the renderer means none of these needs a special case in it.
+
+A game's camera is a `Camera` component (`Scene/Components/Camera.h`): field of view, near distance, exposure, and whether it is the scene's primary camera, placed by its entity's world transform like a light. Being an entity, a camera can be parented to a character or attached to a joint with a `Socket`, and follows it with no code of its own. `CreateSceneView` turns a camera into a `SceneView`. The view matrix is the inverse of the entity's world transform with its axes normalised, so a scaled camera entity sees the same as an unscaled one. It touches no GPU, so the game's view can be worked out, and is tested, headlessly.
+
+### Choosing the camera
+
+A scene starts out seen through its primary camera: the one marked `IsPrimary`, or the only camera if there is just one (`FindPrimaryCamera`; ties go to the lowest entity handle, so the choice is stable, and the editor warns about them). At runtime, `CameraSystem` (`Scene/CameraSystem.h`) decides: anything that wants the view for a while, a cutscene, a vehicle or a death camera, `Push`es its camera and `Remove`s it when done, and the active camera is the most recently pushed one still pushed, or the primary camera when none is.
+
+The alternatives were considered and rejected. With **priorities**, a system raising its camera above the others would need to know what numbers the other systems use, which means a project-wide table of priority bands, or systems knowing about each other. With a single **active flag**, a system switching to its camera must remember which one was active before, to switch back, and two overlapping switches undo each other. A stack needs neither: each system knows only its own camera.
+
+Cameras are removed by entity rather than popped, because requests do not end in the order they began. A player who enters a vehicle (push), sees a cutscene start (push), and leaves the vehicle during it, removes the vehicle's camera from under the cutscene's, and the cutscene keeps the view; a pop would have removed the cutscene's camera instead. The stack is runtime state, not part of the scene: it is not saved, so no scene loads part way through a cutscene, and the editor clears it when play stops, since restoring the scene's entities would not touch it. Destroyed entities, or ones that lost their `Camera`, are passed over until removed.
+
+Only perspective cameras exist. Shadow cascades, picking and the editor's grid all assume a perspective frustum, so an orthographic camera is left until a game needs one.
 
 `SceneView` carries an EV100, not an exposure scale. The renderer converts it with `ComputeExposure`. *Choosing* the EV100 is a policy decision: ModelViewer meters the scene's brightest light once at load time, a game might fix it per level, and automatic exposure would measure the rendered image. None of these belong in the renderer, so it only takes the result. The same goes for the default sun: ModelViewer adds a `Light` entity when a model has none, rather than the renderer inventing light that is not in the scene.
 

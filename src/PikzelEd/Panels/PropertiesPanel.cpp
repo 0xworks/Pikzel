@@ -5,6 +5,7 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -262,6 +263,26 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
 }
 
 
+// Over a Camera's fields: a warning when the scene's cameras leave it unclear which one the scene
+// starts with (see FindPrimaryCamera).
+void PropertiesPanel::DrawPrimaryCameraWarning(const Scene& scene) {
+   uint32_t cameraCount = 0;
+   scene.Each<const Camera>([&](Entity, const Camera&) {
+      ++cameraCount;
+   });
+   const uint32_t primaryCount = CountPrimaryCameras(scene);
+   if (cameraCount < 2 || primaryCount == 1) {
+      return;
+   }
+   const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+   if (primaryCount == 0) {
+      ImGui::TextWrapped("The scene has %u cameras, and none is primary. Mark the one the scene starts with as Primary.", cameraCount);
+   } else {
+      ImGui::TextWrapped("%u cameras are marked Primary, but the scene starts with only one. Clear Primary on the others.", primaryCount);
+   }
+}
+
+
 // Chooses how to draw a component: a hand-written section for components that need one, and
 // one generated from its fields for everything else.
 EditResult PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context) {
@@ -276,6 +297,10 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    }
    if (description.type == typeid(Socket)) {
       return DrawSocket(*static_cast<Socket*>(component), context);
+   }
+   if (description.type == typeid(Camera)) {
+      DrawPrimaryCameraWarning(context.scene);
+      return DrawFields(description, component, context.assetDatabase);
    }
    if (description.type == typeid(Animator)) {
       Animator& animator = *static_cast<Animator*>(component);

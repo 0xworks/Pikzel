@@ -20,12 +20,18 @@
 
 namespace Pikzel {
 
+class CameraSystem;
 class CommandList;
 class GraphicsDevice;
 class SceneRenderer;
 struct SceneView;
 
 // Shows the scene, seen through the editor camera, in a panel of its own.
+//
+// While the scene plays, it is seen through the game's camera instead: the scene's active
+// Camera entity (see CameraSystem), as the game will show it. The toolbar can switch back to
+// the editor camera, to look around a scene mid-play. When the editor camera is in use, every
+// Camera entity's frustum is drawn, so that cameras, which have no mesh, can be seen and placed.
 //
 // The scene is rendered off screen, into a texture the size of the panel, and the panel draws
 // that texture as an image. This is how editors put a 3D view inside a 2D layout: the scene
@@ -69,7 +75,8 @@ public:
    static constexpr Format DepthFormat = Format::D32Float;
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, uint32_t framesInFlight);
+   // cameras decides which camera a playing scene is seen through, and must outlive the panel.
+   ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, uint32_t framesInFlight);
 
    // Records rendering the scene into the viewport's image, if the panel was drawn this frame,
    // and the entity id pass if there was a click to pick from. Reads back the result of a
@@ -98,16 +105,23 @@ protected:
 
 private:
    void Resize(uint32_t width, uint32_t height);
-   SceneView GetSceneView() const;
+   // The view the scene is rendered with: the game camera's (see IsViewingGameCamera), or the
+   // editor camera's.
+   SceneView GetSceneView(const Scene& scene) const;
+   // Whether the scene is seen through its active Camera rather than the editor camera.
+   bool IsViewingGameCamera(const Scene& scene) const;
+   // Adds the frustum of every Camera in the scene to m_DebugLines, the selected one brighter.
+   void AddCameraFrustums(const Scene& scene);
    // Records the entity id pass for the requested pick, and the copy of its pixel.
    void RecordPick(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
    // Reads the entity a pick made with this in-flight slot found, if there was one.
    void CollectPick(const Scene& scene, uint32_t inFlightIndex);
    void HandleGizmoShortcuts();
-   void DrawOverlay();
+   void DrawOverlay(const Scene& scene);
 
    GraphicsDevice& m_Device;
    SceneRenderer& m_SceneRenderer;
+   const CameraSystem& m_Cameras;
 
    Texture m_ColorTexture;
    Texture m_DepthTexture;
@@ -124,6 +138,14 @@ private:
    bool m_IsEntityIdTextureNew = true;
    // Whether OnImGui placed the image this frame. A hidden panel's scene is not rendered.
    bool m_IsImagePlaced = false;
+   // Whether the scene is playing, and the selection, as of OnImGui.
+   bool m_IsPlaying = false;
+   Entity m_Selection;
+   // Whether a playing scene is seen through its game camera (when it has one).
+   bool m_IsGameCameraEnabled = true;
+   // The lines Render draws: the editor's, and the camera frustums. Kept between frames only
+   // to reuse their memory.
+   std::vector<DebugLine> m_DebugLines;
    // See SetCapturesOnClick.
    bool m_CapturesOnClick = false;
    bool m_IsCaptureRequested = false;

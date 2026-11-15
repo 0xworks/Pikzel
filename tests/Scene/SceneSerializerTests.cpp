@@ -1,5 +1,6 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
@@ -193,6 +194,20 @@ TEST_CASE("Environments are saved with their panorama and sky", "[Scene][Seriali
 }
 
 
+TEST_CASE("Cameras are saved with their lens, exposure and whether they are primary", "[Scene][Serialization]") {
+   pk::Scene original;
+   const pk::Camera camera{.VerticalFov = 0.8f, .NearDistance = 0.05f, .Ev100 = 12.5f, .IsPrimary = true};
+   original.Add<pk::Camera>(original.CreateEntity("Camera"), camera);
+
+   const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
+   const pk::Camera& loadedCamera = loaded.Get<pk::Camera>(FindByName(loaded, "Camera"));
+   CHECK_THAT(loadedCamera.VerticalFov, WithinAbs(camera.VerticalFov, s_Tolerance));
+   CHECK_THAT(loadedCamera.NearDistance, WithinAbs(camera.NearDistance, s_Tolerance));
+   CHECK_THAT(loadedCamera.Ev100, WithinAbs(camera.Ev100, s_Tolerance));
+   CHECK(loadedCamera.IsPrimary);
+}
+
+
 TEST_CASE("Skeletons and Animators are saved without their runtime state", "[Scene][Serialization]") {
    pk::Scene original;
    const pk::Entity character = original.CreateEntity("Character");
@@ -357,7 +372,8 @@ TEST_CASE("Saving a scene to a file and loading it back", "[Scene][Serialization
 TEST_CASE("Version 1 mesh instances, which referred to model files, are skipped", "[Scene][Serialization]") {
    const pk::Scene scene = pk::DeserializeScene(MakeSceneFile(R"([
       {"id": "1", "components": {"Name": {"value": "Body"}, "MeshInstance": {"model": "../Models/Robot.gltf", "meshIndex": 3}}}
-   ])", 1),
+   ])",
+                                                              1),
                                                 GetComponents(), s_SceneDirectory);
 
    const pk::Entity body = scene.FindEntity({1});

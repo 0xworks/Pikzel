@@ -1,0 +1,51 @@
+#pragma once
+
+#include "Pikzel/Renderer/DebugLine.h"
+
+#include <rtm/matrix3x4f.h>
+#include <rtm/matrix4x4f.h>
+#include <rtm/vector4f.h>
+
+#include <numbers>
+#include <span>
+
+namespace Pikzel {
+
+struct Camera;
+
+// Where the scene is seen from, and how the camera exposes it. Passed to every
+// SceneRenderer::Render call.
+//
+// The renderer takes a view rather than finding a camera in the scene itself, because what is
+// rendered is the caller's choice: a game renders its active Camera entity (CreateSceneView,
+// below), while an editor renders from a camera of its own that is not part of the scene.
+struct SceneView {
+   // World to view space, as made by CreateLookAtMatrix.
+   rtm::matrix4x4f viewMatrix = rtm::matrix_identity();
+   // The camera's position, and the unit direction it looks in, in world space. They must
+   // agree with viewMatrix.
+   rtm::vector4f position = rtm::vector_zero();
+   rtm::vector4f forward = rtm::vector_set(0.0f, 0.0f, -1.0f);
+   float verticalFov = std::numbers::pi_v<float> / 3.0f;
+   // With reversed-Z and an infinite far plane, the near plane can be very close without
+   // hurting depth precision much.
+   float nearDistance = 0.1f;
+   // The camera's exposure value (see Exposure.h).
+   float ev100 = 15.0f;
+   // Tint each shadow cascade a different colour, to show where they begin and end.
+   bool isCascadeViewEnabled = false;
+   // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes
+   // (x red, y green, z blue) scaled by its length.
+   bool isSkeletonViewEnabled = false;
+   // Lines to draw over the scene (see DebugLine), which must outlive the Render call.
+   std::span<const DebugLine> debugLines;
+};
+
+// The view through a Camera component whose entity has the world transform world (its
+// WorldTransform::Matrix). The camera looks down the transform's -Z axis with its Y axis up;
+// any scale in the transform is ignored. The debug options are left off.
+//
+// Needs no GPU, so a game's view can be worked out, and tested, without a graphics device.
+SceneView CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world);
+
+}

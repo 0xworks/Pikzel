@@ -696,11 +696,11 @@ void ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
          ImGui::SetItemTooltip("Point the camera at the character.");
          ImGui::SameLine();
          ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted("EV100");
+         ImGui::TextUnformatted("Exposure (EV100)");
          ImGui::SameLine();
          ImGui::SetNextItemWidth(60_lp);
          ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
-         ImGui::SetItemTooltip("Exposure value at ISO 100. Higher is darker.");
+         ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker.");
          ImGui::SameLine();
          ImGui::Checkbox("Grid", &m_IsGridVisible);
          ImGui::SameLine();

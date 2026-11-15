@@ -150,6 +150,8 @@ target_sources(
       Renderer/Sampler.cpp
       Renderer/SceneRenderer.h
       Renderer/SceneRenderer.cpp
+      Renderer/SceneView.h
+      Renderer/SceneView.cpp
       Renderer/Shader.h
       Renderer/Shader.cpp
       Renderer/ShaderTypes.h
@@ -163,10 +165,14 @@ target_sources(
 
       Scene/AnimationSystem.h
       Scene/AnimationSystem.cpp
+      Scene/CameraSystem.h
+      Scene/CameraSystem.cpp
       Scene/ComponentRegistry.h
       Scene/ComponentRegistry.cpp
       Scene/Components/Animator.h
       Scene/Components/Animator.cpp
+      Scene/Components/Camera.h
+      Scene/Components/Camera.cpp
       Scene/Components/Environment.h
       Scene/Components/Identity.h
       Scene/Components/Light.h

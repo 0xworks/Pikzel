@@ -9,6 +9,7 @@
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/Scene.h"
@@ -199,6 +200,8 @@ private:
    SceneRenderer m_SceneRenderer;
    // Poses the scene's Animators each frame, before the renderer skins their meshes.
    AnimationSystem m_AnimationSystem;
+   // Which camera the game is seen from while it plays. Before the viewport, which refers to it.
+   CameraSystem m_CameraSystem;
    // What the game sees of the window's input, and its input actions. Before the panels, which
    // refer to it.
    GameInput m_GameInput;
