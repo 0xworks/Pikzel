@@ -15,6 +15,7 @@
 #include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/Entity.h"
 
+#include <rtm/matrix3x3f.h>
 #include <rtm/matrix3x4f.h>
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
@@ -57,11 +58,16 @@ struct ScissorRect;
 // when a scene should appear complete. The renderer owns these resources, rather than a
 // separate resource store, because a material's descriptor set is made for its pipelines.
 //
-// Each frame it renders:
+// A frame has two parts. BeginFrame does the work every view of the frame shares, once:
 //
-//  0. skinned meshes, posed by their skeletons (SkeletonPose), into the frame's skinned vertex buffer, in a
-//     compute pass that every pass below then reads vertices from (see "Skinning" in
-//     docs/Animation.md);
+//  0. uploads assets that have finished loading, prepares the scene's environment, and skins
+//     skinned meshes, posed by their skeletons (SkeletonPose), into the frame's skinned vertex
+//     buffer, in a compute pass that every pass below then reads vertices from (see "Skinning"
+//     in docs/Animation.md).
+//
+// Then each Render call draws one view of the scene (a game's camera, an editor's viewport, a
+// camera preview), as many as are wanted:
+//
 //  1. cascaded shadow maps for the brightest directional light, fitted to the camera's view
 //     of the scene's bounds (see ShadowCascades.h);
 //  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
@@ -70,6 +76,22 @@ struct ScissorRect;
 //  4. the environment, as a skybox behind them (unless the Environment hides it);
 //  5. blended surfaces, back to front;
 //  6. skeletons, if the view asks for them, and the view's debug lines.
+//
+// Several views per frame
+// -----------------------
+// The constants a view is drawn with (its camera, its shadow cascades, its lines) are written
+// by the CPU into buffers the GPU reads later, when it runs the frame's commands. A second view
+// writing into the same buffers would overwrite the first's before the GPU had read them, and
+// both would be drawn as the second. So each view takes buffers of its own: every frame in
+// flight keeps a pool of per-view resources (ViewResources), and each Render takes the next one
+// from it, making more the first time a frame needs them. The pool only grows to the most views
+// a frame has used, a handful at most.
+//
+// Each view renders its own shadow maps, into the same textures: the cascades are fitted to
+// the view's camera, so they differ from view to view. The barriers around each view's shadow
+// passes order its writes after the previous view's reads. The spot and point lights' maps do
+// not depend on the view, and are rendered again anyway; rendering them once in BeginFrame
+// would save that work, at the cost of splitting the light setup between the two calls.
 //
 // Surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the lights and
 // by image-based lighting from the environment. See docs/SceneRenderer.md and
@@ -121,17 +143,21 @@ public:
    // LoadAssets). Uses WorldTransforms as they are: update them first.
    std::optional<BoundingBox> ComputeBounds(const Scene& scene) const;
 
-   // Records the frame's rendering into frame.commandList, into its back buffer and depth
-   // buffer. WorldTransforms must be up to date (Scene::UpdateWorldTransforms), and so must
-   // skeletons' poses (AnimationSystem::Update). Call it at most once per frame: the frame's
-   // skinned vertices are made here, into buffers that the frame's draws read later.
+   // Starts a frame: records the work every view of it shares (see above) into commandList.
+   // Call it once per frame, before any Render, RenderEntityIds or RenderEntityMask of the
+   // frame, with the frame's Frame::inFlightIndex. WorldTransforms must be up to date
+   // (Scene::UpdateWorldTransforms), and so must skeletons' poses (AnimationSystem::Update).
+   // Every view of the frame must be of this scene.
+   void BeginFrame(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
+
+   // Records one view of the scene into frame.commandList, into its back buffer and depth
+   // buffer. After BeginFrame.
    void Render(const Scene& scene, const SceneView& view, Frame& frame);
 
    // As above, but into any color and depth target of the formats the renderer was made
-   // for, such as an off-screen texture that an editor shows in a viewport. inFlightIndex
-   // is the frame's Frame::inFlightIndex. The targets must already be in the
-   // ColorAttachment and DepthAttachment states, and are left in them.
-   void Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, uint32_t inFlightIndex);
+   // for, such as an off-screen texture that an editor shows in a viewport. The targets must
+   // already be in the ColorAttachment and DepthAttachment states, and are left in them.
+   void Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget);
 
    // The format of the target RenderEntityIds draws into.
    static constexpr Format EntityIdFormat = Format::R32Uint;
@@ -145,19 +171,41 @@ public:
    // pass would be wasted. idTarget must have EntityIdFormat, and depthTarget the renderer's
    // depth format; both must be in the ColorAttachment and DepthAttachment states, and are
    // cleared. The view should be the one the visible image was rendered with, so that the
-   // pixels line up. Skinned meshes are drawn as this frame's Render posed them, so call it
-   // after Render, for the same inFlightIndex; without a Render in the frame they are drawn
-   // as an earlier frame left them, or not at all.
-   void RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, uint32_t inFlightIndex);
+   // pixels line up. After BeginFrame, which posed the skinned meshes it draws.
+   void RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region);
 
    // Like RenderEntityIds, over the whole target, but draws only the meshes of the given
    // entities (not their children: list those too if they should be included). Nothing else
    // hides them, so the result is the full silhouette of the entities, including any parts
    // behind other meshes. The editor outlines the selection with it.
-   void RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, std::span<const Entity> entities, uint32_t inFlightIndex);
+   void RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, std::span<const Entity> entities);
 
 private:
    struct DrawItem;
+
+   // What one Render call writes for the GPU to read when it runs the frame: the frame
+   // constants and the main pipelines' frame set, the constants and frame set of every shadow
+   // pass (cascades first, then local lights), and the lines' vertices (made when first
+   // needed, and replaced by a bigger buffer when outgrown).
+   struct ViewResources {
+      Buffer frameConstants;
+      DescriptorSet frameSet;
+      std::vector<Buffer> shadowPassBuffers;
+      std::vector<DescriptorSet> shadowPassSets;
+      std::optional<Buffer> lineVertices;
+   };
+
+   // What one entity id pass writes: its constants (the camera's view-projection) and its
+   // frame set.
+   struct EntityIdResources {
+      Buffer constants;
+      DescriptorSet set;
+   };
+
+   // The next of this frame's view or entity id resources, made if the frame has used up those
+   // made so far.
+   ViewResources& AcquireViewResources();
+   EntityIdResources& AcquireEntityIdResources();
 
    // A skinned mesh instance, as this frame's skinning pass left it.
    struct SkinnedDraw {
@@ -210,20 +258,20 @@ private:
 
    // The work shared by RenderEntityIds and RenderEntityMask. ids, if not empty, is sorted and
    // lists the entity ids (handles plus one) to draw; empty means draw everything.
-   void DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, std::span<const uint32_t> ids, uint32_t inFlightIndex);
+   void DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, std::span<const uint32_t> ids);
 
    // Skins every skinned mesh instance whose skeleton has a pose, into the frame's skinned
    // vertex buffer, and records where each went in m_SkinnedDraws.
-   void SkinMeshes(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
+   void SkinMeshes(const Scene& scene, CommandList& commandList);
 
    // Collects one DrawItem per submesh of every MeshInstance into m_OpaqueItems and
    // m_BlendedItems, sorted for drawing, and returns the box around them all. Skinned meshes
    // are drawn as SkinMeshes left them for the frame.
-   std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye, uint32_t inFlightIndex);
+   std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye);
 
    // Draws every posed skeleton as lines, if the view asks for them (see
    // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the main pass.
-   void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, uint32_t inFlightIndex);
+   void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
    template<typename IsVisible>
@@ -281,17 +329,23 @@ private:
    Texture m_SpotShadowMaps;
    Texture m_PointShadowMaps;
 
-   // Per frame in flight: the frame constants and the main pipelines' frame set, and the
-   // constants and frame set of every shadow pass (cascades first, then local lights).
-   std::vector<Buffer> m_FrameConstantBuffers;
-   std::vector<DescriptorSet> m_FrameSets;
-   std::vector<Buffer> m_ShadowPassBuffers;
-   std::vector<DescriptorSet> m_ShadowPassSets;
    DescriptorSet m_SkyboxSet;
-   // Per frame in flight: the entity id pass's constants (the camera's view-projection) and
-   // its frame set.
-   std::vector<Buffer> m_EntityIdPassBuffers;
-   std::vector<DescriptorSet> m_EntityIdPassSets;
+   // Per frame in flight: the pools of per-view and per-entity-id-pass resources (see "Several
+   // views per frame" above). A frame's resources are reused once the swap chain has waited for
+   // the GPU to finish the frame that last used its in-flight slot.
+   std::vector<std::vector<ViewResources>> m_ViewResources;
+   std::vector<std::vector<EntityIdResources>> m_EntityIdResources;
+   // The frame BeginFrame started: its in-flight slot, and how many of its view and entity id
+   // resources have been taken.
+   uint32_t m_InFlightIndex = 0;
+   std::size_t m_ViewCount = 0;
+   std::size_t m_EntityIdPassCount = 0;
+   bool m_HasBegunFrame = false;
+   // The scene's environment as BeginFrame found it, for each view to draw with. The maps are
+   // m_BoundEnvironment.
+   rtm::matrix3x3f m_WorldToEnvironment = rtm::matrix_identity();
+   float m_EnvironmentIntensity = 1.0f;
+   bool m_IsBackgroundVisible = true;
    // Per frame in flight: the joint matrices of every skinned mesh instance, the skinned
    // vertices made from them, and where each instance's went. The buffers are made when
    // first needed, and replaced by bigger ones when the scene outgrows them. Whether the
@@ -300,10 +354,8 @@ private:
    std::vector<std::optional<Buffer>> m_SkinnedVertexBuffers;
    std::vector<bool> m_IsSkinnedVertexBufferUsed;
    std::vector<std::unordered_map<uint32_t, SkinnedDraw>> m_SkinnedDraws;
-   // Per frame in flight: the skeleton view's lines.
-   std::vector<std::optional<Buffer>> m_LineVertexBuffers;
 
-   // This frame's draws, kept between frames only to reuse their memory.
+   // The current view's draws, kept between views only to reuse their memory.
    std::vector<DrawItem> m_OpaqueItems;
    std::vector<DrawItem> m_BlendedItems;
 

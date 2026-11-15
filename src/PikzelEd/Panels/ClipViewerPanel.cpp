@@ -343,7 +343,8 @@ void ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIn
    m_AreTexturesNew = false;
 
    const SceneView view = GetSceneView();
-   m_Renderer->Render(m_Scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
+   m_Renderer->BeginFrame(m_Scene, commandList, inFlightIndex);
+   m_Renderer->Render(m_Scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
    if (m_IsGridVisible) {
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
       // The ground, and the grid on it, is placed by the inverse of how far the character has

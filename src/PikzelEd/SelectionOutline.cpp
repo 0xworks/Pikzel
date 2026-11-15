@@ -62,10 +62,10 @@ void SelectionOutline::Resize(const uint32_t width, const uint32_t height) {
 }
 
 
-void SelectionOutline::Render(SceneRenderer& sceneRenderer, const Scene& scene, const SceneView& view, const std::span<const Entity> entities, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Color& color, const float outlineWidth, const uint32_t inFlightIndex) {
+void SelectionOutline::Render(SceneRenderer& sceneRenderer, const Scene& scene, const SceneView& view, const std::span<const Entity> entities, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Color& color, const float outlineWidth) {
    commandList.TransitionTexture(m_Mask, m_IsMaskNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
    m_IsMaskNew = false;
-   sceneRenderer.RenderEntityMask(scene, view, commandList, m_Mask.GetRenderTarget(), depthTarget, entities, inFlightIndex);
+   sceneRenderer.RenderEntityMask(scene, view, commandList, m_Mask.GetRenderTarget(), depthTarget, entities);
    commandList.TransitionTexture(m_Mask, TextureState::ColorAttachment, TextureState::ShaderResource);
 
    const OutlineConstants constants = {.color = {color.r, color.g, color.b, color.a}, .width = outlineWidth};

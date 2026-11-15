@@ -296,6 +296,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Dockable layout: viewport, hierarchy, properties, asset browser, console
 - [x] Editor camera (orbit and fly)
 - [x] Transform gizmos, GPU picking and selection outlines
+- [x] Camera frustums and a preview of the selected camera
 - [x] Undo and redo
 - [x] Hierarchy editing
 - [x] Project launcher and project settings

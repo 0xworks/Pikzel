@@ -30,6 +30,9 @@ namespace {
 // The textures start small; the first frame resizes them to the panel.
 constexpr uint32_t s_InitialSize = 64;
 
+// The camera preview's size, as a fraction of the panel's width and height.
+constexpr float s_PreviewScale = 0.25f;
+
 
 Color ToColor(const ImVec4& color, const float alpha) {
    return Color::FromSrgb(color.x, color.y, color.z, alpha);
@@ -100,6 +103,7 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 , m_Image(imGuiRenderer, m_ColorTexture)
 , m_Grid(device, ColorFormat, DepthFormat)
 , m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize)
+, m_ImGuiRenderer(imGuiRenderer)
 , m_IsPickPending(framesInFlight, false) {
    // One 4-byte id, in a row padded to the alignment copies need.
    const uint32_t alignment = device.GetTextureCopyRowAlignment();
@@ -120,6 +124,10 @@ void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> 
    }
    m_IsImagePlaced = false;
 
+   // The work every view of the scene shares this frame (skinning, above all), before the
+   // views: the panel's, the camera preview's, and the picking and outline passes.
+   m_SceneRenderer.BeginFrame(scene, commandList, inFlightIndex);
+
    // Depth goes from DepthAttachment to DepthAttachment: no change of layout, but the barrier
    // makes this frame's depth writes wait for the previous frame's.
    commandList.TransitionTexture(m_ColorTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
@@ -133,7 +141,7 @@ void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> 
    }
    SceneView view = GetSceneView(scene);
    view.debugLines = m_DebugLines;
-   m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), inFlightIndex);
+   m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
    // The grid is an editing aid, not part of the game's view.
    if (m_IsGridVisible && !isViewingGameCamera) {
       // The grid tests against the scene's depth; the barrier orders its reads after the
@@ -146,9 +154,17 @@ void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> 
       // after the scene's.
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
       const ImVec4& color = Theme::SelectionOutline;
-      m_SelectionOutline.Render(m_SceneRenderer, scene, view, m_OutlinedEntities, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), Color::FromSrgb(color.x, color.y, color.z, color.w), m_OutlineWidth, inFlightIndex);
+      m_SelectionOutline.Render(m_SceneRenderer, scene, view, m_OutlinedEntities, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), Color::FromSrgb(color.x, color.y, color.z, color.w), m_OutlineWidth);
    }
    commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+
+   // The camera may have been deselected or deleted since OnImGui placed the preview.
+   if (m_IsPreviewPlaced) {
+      m_IsPreviewPlaced = false;
+      if (const Entity camera = GetPreviewCamera(scene); !camera.IsNull()) {
+         RenderPreview(scene, camera, commandList);
+      }
+   }
 
    if (m_PickRequest) {
       RecordPick(scene, commandList, inFlightIndex);
@@ -222,6 +238,73 @@ void ViewportPanel::AddCameraFrustums(const Scene& scene) {
 }
 
 
+ViewportPanel::CameraPreview::CameraPreview(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const uint32_t width, const uint32_t height)
+: color(CreateColorTexture(device, width, height))
+, depth(CreateDepthTexture(device, width, height))
+, image(imGuiRenderer, color) {
+}
+
+
+Entity ViewportPanel::GetPreviewCamera(const Scene& scene) const {
+   if (IsViewingGameCamera(scene) || !scene.IsValid(m_Selection) || !scene.Has<Camera>(m_Selection)) {
+      return {};
+   }
+   return m_Selection;
+}
+
+
+void ViewportPanel::ResizePreview(const uint32_t width, const uint32_t height) {
+   if (m_Preview && m_Preview->color.GetWidth() == width && m_Preview->color.GetHeight() == height) {
+      return;
+   }
+   // As in Resize: the old textures may be in use by frames in flight.
+   if (m_Preview) {
+      m_Device.WaitIdle();
+      m_Preview.reset();
+   }
+   m_Preview.emplace(m_Device, m_ImGuiRenderer, width, height);
+}
+
+
+void ViewportPanel::DrawPreview(const Scene& scene, const Entity camera, const ImVec2 imagePosition, const ImVec2 imageSize) {
+   const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
+   const ImVec2 size = {std::floor(imageSize.x * s_PreviewScale), std::floor(imageSize.y * s_PreviewScale)};
+   if (size.x < 16.0f || size.y < 16.0f) {
+      return;
+   }
+   ResizePreview(static_cast<uint32_t>(std::lround(size.x * framebufferScale.x)), static_cast<uint32_t>(std::lround(size.y * framebufferScale.y)));
+
+   const float margin = 12_lp;
+   const ImVec2 min = {imagePosition.x + imageSize.x - size.x - margin, imagePosition.y + imageSize.y - size.y - margin};
+   const ImVec2 max = {min.x + size.x, min.y + size.y};
+   ImDrawList* drawList = ImGui::GetWindowDrawList();
+   drawList->AddImage(m_Preview->image.GetId(), min, max);
+   const float borderThickness = 1_lp;
+   drawList->AddRect(min, max, ImGui::GetColorU32(Theme::Accent), 0.0f, borderThickness);
+
+   // The camera's name over its top-left corner, so it is clear which camera this is.
+   const std::string label = GetEntityLabel(scene, camera);
+   const ImVec2 textPosition = {min.x + 6_lp, min.y + 4_lp};
+   const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
+   drawList->AddRectFilled({textPosition.x - 3_lp, textPosition.y - 1_lp}, {textPosition.x + textSize.x + 3_lp, textPosition.y + textSize.y + 1_lp}, ImGui::GetColorU32(Theme::WithAlpha(Theme::Background0, 0.75f)), 3_lp);
+   drawList->AddText(textPosition, ImGui::GetColorU32(Theme::Text), label.c_str());
+   m_IsPreviewPlaced = true;
+}
+
+
+void ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, CommandList& commandList) {
+   CameraPreview& preview = *m_Preview;
+   commandList.TransitionTexture(preview.color, preview.isNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
+   commandList.TransitionTexture(preview.depth, preview.isNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
+   preview.isNew = false;
+
+   // As the game would show it: the camera's own exposure, and no editing aids.
+   const SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
+   m_SceneRenderer.Render(scene, view, commandList, preview.color.GetRenderTarget(), preview.depth.GetRenderTarget());
+   commandList.TransitionTexture(preview.color, TextureState::ColorAttachment, TextureState::ShaderResource);
+}
+
+
 void ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
    // The panel may have been resized since the click.
    const ScissorRect pixel = {
@@ -239,7 +322,7 @@ void ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, con
    commandList.TransitionTexture(m_EntityIdTexture, m_IsEntityIdTextureNew ? TextureState::Undefined : TextureState::CopySource, TextureState::ColorAttachment);
    m_IsEntityIdTextureNew = false;
 
-   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(scene), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), pixel, inFlightIndex);
+   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(scene), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), pixel);
 
    commandList.TransitionTexture(m_EntityIdTexture, TextureState::ColorAttachment, TextureState::CopySource);
    commandList.CopyTextureToBuffer(m_EntityIdTexture, pixel, m_PickBuffers[inFlightIndex], m_PickRowPitch);
@@ -279,6 +362,16 @@ float ViewportPanel::GetEv100() const {
 
 void ViewportPanel::SetEv100(const float ev100) {
    m_Ev100 = ev100;
+}
+
+
+bool ViewportPanel::IsGameCameraEnabled() const {
+   return m_IsGameCameraEnabled;
+}
+
+
+void ViewportPanel::SetGameCameraEnabled(const bool isEnabled) {
+   m_IsGameCameraEnabled = isEnabled;
 }
 
 
@@ -434,12 +527,22 @@ void ViewportPanel::OnImGui(EditorContext& context) {
       .viewportHeight = size.y,
    });
 
+   if (const Entity previewCamera = GetPreviewCamera(context.scene); !previewCamera.IsNull()) {
+      DrawPreview(context.scene, previewCamera, position, size);
+   }
+
    ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
    DrawOverlay(context.scene);
 
    // How to give the game the mouse and keyboard, and how to get them back, along the bottom.
-   const char* hint = context.isInputCaptured ? "Press Esc to release the mouse" : m_CapturesOnClick ? "Click to control the game"
-                                                                                                     : nullptr;
+   const char* hint = nullptr;
+   if (context.isInputCaptured) {
+      hint = "Press Esc to release the mouse, or F8 for the editor camera";
+   } else if (m_CapturesOnClick) {
+      hint = "Click to control the game";
+   } else if (m_IsPlaying && !m_IsGameCameraEnabled) {
+      hint = "Editor camera. Press F8 to return to the game camera";
+   }
    if (hint) {
       const ImVec2 textSize = ImGui::CalcTextSize(hint);
       const ImVec2 textPosition = {position.x + 0.5f * (size.x - textSize.x), position.y + size.y - textSize.y - 12_lp};
@@ -526,7 +629,7 @@ void ViewportPanel::DrawOverlay(const Scene& scene) {
             const ScopedDisabled disabled(!hasCamera);
             ImGui::Checkbox("Game Camera", &m_IsGameCameraEnabled);
          }
-         ImGui::SetItemTooltip("%s", hasCamera ? "See the scene through its active camera, as the game shows it. Clear to look around with the editor camera." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.");
+         ImGui::SetItemTooltip("%s", hasCamera ? "See the scene through its active camera, as the game shows it. Clear to look around with the editor camera (F8)." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.");
       }
 
       // Through the game camera, the exposure is the camera's own.

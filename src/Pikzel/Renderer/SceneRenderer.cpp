@@ -808,29 +808,14 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
       m_EntityIdPipelines.push_back(CreateEntityIdPipeline(device, settings.depthFormat, shadowVertexShader, entityIdFragmentShader, culling));
    }
 
-   // The environment's textures are bound by BindEnvironment.
-   for (uint32_t i = 0; i < settings.framesInFlight; ++i) {
-      const Buffer& buffer = m_FrameConstantBuffers.emplace_back(device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
-      DescriptorSet& set = m_FrameSets.emplace_back(device, m_Pipelines.front(), s_FrameSetIndex);
-      set.SetConstantBuffer(FrameBindingConstants, buffer);
-      set.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
-      set.SetTexture(FrameBindingSpotShadowMaps, m_SpotShadowMaps);
-      set.SetTexture(FrameBindingPointShadowMaps, m_PointShadowMaps);
-      set.SetSampler(FrameBindingSampler, m_EnvironmentSampler);
-      set.SetSampler(FrameBindingShadowSampler, m_ShadowSampler);
-      const Buffer& entityIdBuffer = m_EntityIdPassBuffers.emplace_back(device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
-      m_EntityIdPassSets.emplace_back(device, m_EntityIdPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, entityIdBuffer);
-      for (uint32_t pass = 0; pass < s_MaxShadowPasses; ++pass) {
-         const Buffer& passBuffer = m_ShadowPassBuffers.emplace_back(device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
-         m_ShadowPassSets.emplace_back(device, m_ShadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, passBuffer);
-      }
-   }
+   // The per-view resources are made as frames need them (see AcquireViewResources).
+   m_ViewResources.resize(settings.framesInFlight);
+   m_EntityIdResources.resize(settings.framesInFlight);
    m_SkyboxSet.SetSampler(1, m_EnvironmentSampler);
    m_JointMatrixBuffers.resize(settings.framesInFlight);
    m_SkinnedVertexBuffers.resize(settings.framesInFlight);
    m_IsSkinnedVertexBufferUsed.resize(settings.framesInFlight, false);
    m_SkinnedDraws.resize(settings.framesInFlight);
-   m_LineVertexBuffers.resize(settings.framesInFlight);
 
    m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, MaterialAsset{.name = "default"}, {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
 
@@ -1065,8 +1050,8 @@ void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
    std::erase_if(m_Materials, [&](const auto& entry) {
       const MaterialSlot& slot = entry.second;
       return slot.resource && std::ranges::any_of(slot.resource->textures, [&](const AssetId texture) {
-         return !m_Textures.contains(texture);
-      });
+                return !m_Textures.contains(texture);
+             });
    });
 }
 
@@ -1166,10 +1151,12 @@ void SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
    // environments is rare (a panorama finishing loading, another being chosen), so waiting
    // is simpler than keeping a set per environment.
    m_Device.WaitIdle();
-   for (DescriptorSet& set : m_FrameSets) {
-      set.SetTexture(FrameBindingIrradiance, maps.GetIrradianceCube());
-      set.SetTexture(FrameBindingSpecular, maps.GetSpecularCube());
-      set.SetTexture(FrameBindingBrdfLookupTable, maps.GetBrdfLookupTable());
+   for (std::vector<ViewResources>& frameViews : m_ViewResources) {
+      for (ViewResources& view : frameViews) {
+         view.frameSet.SetTexture(FrameBindingIrradiance, maps.GetIrradianceCube());
+         view.frameSet.SetTexture(FrameBindingSpecular, maps.GetSpecularCube());
+         view.frameSet.SetTexture(FrameBindingBrdfLookupTable, maps.GetBrdfLookupTable());
+      }
    }
    m_SkyboxSet.SetTexture(0, maps.GetEnvironmentCube());
    m_BoundEnvironment = &maps;
@@ -1212,7 +1199,8 @@ std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) cons
 }
 
 
-void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
+   const uint32_t inFlightIndex = m_InFlightIndex;
    std::unordered_map<uint32_t, SkinnedDraw>& skinnedDraws = m_SkinnedDraws[inFlightIndex];
    skinnedDraws.clear();
 
@@ -1308,7 +1296,8 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList, con
 }
 
 
-std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye, const uint32_t inFlightIndex) {
+std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
+   const uint32_t inFlightIndex = m_InFlightIndex;
    m_OpaqueItems.clear();
    m_BlendedItems.clear();
    std::optional<BoundingBox> bounds;
@@ -1437,14 +1426,56 @@ void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarg
 }
 
 
-void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
-   assert(frame.depthBuffer && "SceneRenderer needs a swap chain with a depth buffer");
-   Render(scene, view, frame.commandList, frame.backBuffer, *frame.depthBuffer, frame.inFlightIndex);
+SceneRenderer::ViewResources& SceneRenderer::AcquireViewResources() {
+   std::vector<ViewResources>& frameViews = m_ViewResources[m_InFlightIndex];
+   if (m_ViewCount == frameViews.size()) {
+      ViewResources view = {
+         .frameConstants = Buffer(m_Device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true}),
+         .frameSet = DescriptorSet(m_Device, m_Pipelines.front(), s_FrameSetIndex),
+      };
+      view.frameSet.SetConstantBuffer(FrameBindingConstants, view.frameConstants);
+      view.frameSet.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
+      view.frameSet.SetTexture(FrameBindingSpotShadowMaps, m_SpotShadowMaps);
+      view.frameSet.SetTexture(FrameBindingPointShadowMaps, m_PointShadowMaps);
+      view.frameSet.SetSampler(FrameBindingSampler, m_EnvironmentSampler);
+      view.frameSet.SetSampler(FrameBindingShadowSampler, m_ShadowSampler);
+      // BeginFrame has bound an environment by now. Later changes reach this set through
+      // BindEnvironment, like every other view's.
+      if (m_BoundEnvironment != nullptr) {
+         view.frameSet.SetTexture(FrameBindingIrradiance, m_BoundEnvironment->GetIrradianceCube());
+         view.frameSet.SetTexture(FrameBindingSpecular, m_BoundEnvironment->GetSpecularCube());
+         view.frameSet.SetTexture(FrameBindingBrdfLookupTable, m_BoundEnvironment->GetBrdfLookupTable());
+      }
+      for (uint32_t pass = 0; pass < s_MaxShadowPasses; ++pass) {
+         const Buffer& passBuffer = view.shadowPassBuffers.emplace_back(m_Device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
+         view.shadowPassSets.emplace_back(m_Device, m_ShadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, passBuffer);
+      }
+      frameViews.push_back(std::move(view));
+   }
+   return frameViews[m_ViewCount++];
 }
 
 
-void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const uint32_t inFlightIndex) {
-   assert(inFlightIndex < m_FrameSets.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+SceneRenderer::EntityIdResources& SceneRenderer::AcquireEntityIdResources() {
+   std::vector<EntityIdResources>& frameResources = m_EntityIdResources[m_InFlightIndex];
+   if (m_EntityIdPassCount == frameResources.size()) {
+      EntityIdResources resources = {
+         .constants = Buffer(m_Device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true}),
+         .set = DescriptorSet(m_Device, m_EntityIdPipelines.front(), s_FrameSetIndex),
+      };
+      resources.set.SetConstantBuffer(0, resources.constants);
+      frameResources.push_back(std::move(resources));
+   }
+   return frameResources[m_EntityIdPassCount++];
+}
+
+
+void SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+   assert(inFlightIndex < m_ViewResources.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+   m_InFlightIndex = inFlightIndex;
+   m_ViewCount = 0;
+   m_EntityIdPassCount = 0;
+   m_HasBegunFrame = true;
 
    // Assets that have finished loading since the last frame are uploaded first, so that
    // they are drawn this frame.
@@ -1455,27 +1486,43 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // depends on the order the scene stores them in.
    static const Environment s_DefaultEnvironment;
    const Environment* environment = &s_DefaultEnvironment;
-   rtm::matrix3x3f worldToEnvironment = rtm::matrix_identity();
+   m_WorldToEnvironment = rtm::matrix_identity();
    std::size_t environmentCount = 0;
    scene.Each<const Environment, const WorldTransform>([&](Entity, const Environment& sceneEnvironment, const WorldTransform& world) {
       if (environmentCount++ == 0) {
          environment = &sceneEnvironment;
-         worldToEnvironment = ComputeWorldToEnvironment(world.Matrix);
+         m_WorldToEnvironment = ComputeWorldToEnvironment(world.Matrix);
       }
    });
    if (environmentCount > 1 && !m_HasWarnedAboutEnvironmentCount) {
       PKZL_LOG_WARN("The scene has {} entities with an Environment. Only one is used.", environmentCount);
       m_HasWarnedAboutEnvironmentCount = true;
    }
-   const EnvironmentMaps& environmentMaps = PrepareEnvironment(*environment);
-   BindEnvironment(environmentMaps);
+   m_EnvironmentIntensity = environment->Intensity;
+   m_IsBackgroundVisible = environment->IsBackgroundVisible;
+   BindEnvironment(PrepareEnvironment(*environment));
 
-   // Skinned meshes first, since every pass below reads their vertices.
-   SkinMeshes(scene, commandList, inFlightIndex);
+   // Skinned meshes, since every view's passes read their vertices.
+   SkinMeshes(scene, commandList);
+}
+
+
+void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
+   assert(frame.depthBuffer && "SceneRenderer needs a swap chain with a depth buffer");
+   assert(frame.inFlightIndex == m_InFlightIndex && "Render needs the frame BeginFrame started");
+   Render(scene, view, frame.commandList, frame.backBuffer, *frame.depthBuffer);
+}
+
+
+void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget) {
+   assert(m_HasBegunFrame && m_BoundEnvironment != nullptr && "Call BeginFrame before Render");
+   ViewResources& resources = AcquireViewResources();
+   const EnvironmentMaps& environmentMaps = *m_BoundEnvironment;
+   const rtm::matrix3x3f& worldToEnvironment = m_WorldToEnvironment;
 
    // What to draw, and the box around it. With nothing to draw, a unit box around the origin
    // stands in, so the shadow setup below still has something to work with.
-   const BoundingBox bounds = GatherDraws(scene, view.position, inFlightIndex).value_or(BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
+   const BoundingBox bounds = GatherDraws(scene, view.position).value_or(BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
    const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min))), 1e-3f);
 
    // The lights. The order the scene gives them in is unspecified, which only matters when
@@ -1496,7 +1543,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    frameConstants.exposure = ComputeExposure(view.ev100);
    frameConstants.specularMipCount = environmentMaps.GetSpecularCube().GetMipCount();
    frameConstants.worldToEnvironment = ToFloat3x4(worldToEnvironment);
-   frameConstants.environmentIntensity = environment->Intensity;
+   frameConstants.environmentIntensity = m_EnvironmentIntensity;
    frameConstants.isCascadeViewEnabled = view.isCascadeViewEnabled ? 1 : 0;
    ChooseShadowLight(frameConstants);
    const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
@@ -1515,12 +1562,9 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
 
    // Each shadow pass's constants go in its own buffer: the cascades in the first
    // s_CascadeCount, then the local lights' passes.
-   const auto getShadowPassSlot = [&](const uint32_t pass) {
-      return inFlightIndex * s_MaxShadowPasses + pass;
-   };
    const auto writeShadowPass = [&](const uint32_t pass, const Float4x4& viewProjection) {
       const ShadowPassConstants constants = {.viewProjection = viewProjection};
-      m_ShadowPassBuffers[getShadowPassSlot(pass)].Write(std::as_bytes(std::span(&constants, 1)));
+      resources.shadowPassBuffers[pass].Write(std::as_bytes(std::span(&constants, 1)));
    };
    if (hasCascades) {
       for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
@@ -1530,7 +1574,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
       writeShadowPass(s_CascadeCount + static_cast<uint32_t>(i), ToFloat4x4(localShadows.passes[i].viewProjection));
    }
-   m_FrameConstantBuffers[inFlightIndex].Write(std::as_bytes(std::span(&frameConstants, 1)));
+   resources.frameConstants.Write(std::as_bytes(std::span(&frameConstants, 1)));
 
    // The cascades: each cascade's map is rendered into its own layer of the shadow map, in a
    // depth-only pass of its own. The cascades follow the camera, so they must be rendered
@@ -1539,11 +1583,12 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    //
    // The first transition must name ShaderResource, not Undefined, even though the maps are
    // about to be cleared: it is what makes these depth writes wait for the previous frame's
-   // fragment shaders to finish reading them. The transitions cover every layer.
+   // fragment shaders to finish reading them, and the previous view's, if this frame has
+   // several. The transitions cover every layer.
    if (hasCascades) {
       commandList.TransitionTexture(m_CascadeShadowMap, TextureState::ShaderResource, TextureState::DepthAttachment);
       for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
-         DrawShadowCasters(commandList, m_CascadeShadowMap.GetRenderTarget(cascade), m_ShadowPassSets[getShadowPassSlot(cascade)], false, [&](const DrawItem& item) {
+         DrawShadowCasters(commandList, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, [&](const DrawItem& item) {
             return IsSphereInShadowCascade(cascades[cascade], item.GetCenter(), item.radius);
          });
       }
@@ -1564,7 +1609,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
       const LocalShadowPassData& pass = localShadows.passes[i];
       const RenderTarget target = (pass.isPointLight ? m_PointShadowMaps : m_SpotShadowMaps).GetRenderTarget(pass.layer);
-      DrawShadowCasters(commandList, target, m_ShadowPassSets[getShadowPassSlot(s_CascadeCount + static_cast<uint32_t>(i))], pass.isMirrored, [&](const DrawItem& item) {
+      DrawShadowCasters(commandList, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, [&](const DrawItem& item) {
          const rtm::vector4f center = item.GetCenter();
          return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(pass.viewProjection, center, item.radius);
       });
@@ -1594,7 +1639,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       const Pipeline& pipeline = m_Pipelines[(material.isBlended ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
-         commandList.BindDescriptorSet(s_FrameSetIndex, m_FrameSets[inFlightIndex]);
+         commandList.BindDescriptorSet(s_FrameSetIndex, resources.frameSet);
          boundPipeline = &pipeline;
          boundMesh = nullptr;
          boundMaterial = nullptr;
@@ -1621,14 +1666,14 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // left out: the environment is infinitely far away. Clip space goes back to a world
    // direction through the inverse view-projection, then into the environment's space; with
    // row vectors the matrix applied first is on the left.
-   if (environment->IsBackgroundVisible) {
+   if (m_IsBackgroundVisible) {
       const rtm::matrix4x4f& viewMatrix = view.viewMatrix;
       const rtm::vector4f noTranslation = rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f);
       const rtm::matrix4x4f viewRotation = rtm::matrix_set(viewMatrix.x_axis, viewMatrix.y_axis, viewMatrix.z_axis, noTranslation);
       const rtm::matrix4x4f toEnvironment = rtm::matrix_set(rtm::vector_set_w(worldToEnvironment.x_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.y_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.z_axis, 0.0f), noTranslation);
       const SkyboxConstants skyboxConstants = {
          .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection)), toEnvironment)),
-         .scale = environment->Intensity * frameConstants.exposure,
+         .scale = m_EnvironmentIntensity * frameConstants.exposure,
       };
       commandList.BindPipeline(m_SkyboxPipeline);
       commandList.BindDescriptorSet(0, m_SkyboxSet);
@@ -1642,14 +1687,14 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    }
 
    if (view.isSkeletonViewEnabled || !view.debugLines.empty()) {
-      DrawLines(scene, view, rtm::matrix_mul(view.viewMatrix, projection), commandList, inFlightIndex);
+      DrawLines(scene, view, rtm::matrix_mul(view.viewMatrix, projection), commandList, resources.lineVertices);
    }
 
    commandList.EndRendering();
 }
 
 
-void SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, const uint32_t inFlightIndex) {
+void SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer) {
    // Every bone (a line from each joint to its parent) and each joint's axes, in world space.
    std::vector<LineVertex> vertices;
    const auto addLine = [&](const rtm::vector4f& from, const rtm::vector4f& to, const std::array<float, 4>& color) {
@@ -1699,22 +1744,21 @@ void SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const r
       return;
    }
 
-   std::optional<Buffer>& buffer = m_LineVertexBuffers[inFlightIndex];
-   ReserveBuffer(m_Device, buffer, vertices.size() * sizeof(LineVertex), {.usage = BufferUsage::Vertex, .isHostWritable = true});
-   buffer->Write(std::as_bytes(std::span(vertices)));
+   ReserveBuffer(m_Device, vertexBuffer, vertices.size() * sizeof(LineVertex), {.usage = BufferUsage::Vertex, .isHostWritable = true});
+   vertexBuffer->Write(std::as_bytes(std::span(vertices)));
    commandList.BindPipeline(m_LinesPipeline);
    commandList.PushConstants(LinesConstants{.viewProjection = ToFloat4x4(viewProjection)});
-   commandList.BindVertexBuffer(*buffer);
+   commandList.BindVertexBuffer(*vertexBuffer);
    commandList.Draw(static_cast<uint32_t>(vertices.size()));
 }
 
 
-void SceneRenderer::RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const uint32_t inFlightIndex) {
-   DrawEntityIds(scene, view, commandList, idTarget, depthTarget, region, {}, inFlightIndex);
+void SceneRenderer::RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region) {
+   DrawEntityIds(scene, view, commandList, idTarget, depthTarget, region, {});
 }
 
 
-void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, const std::span<const Entity> entities, const uint32_t inFlightIndex) {
+void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, const std::span<const Entity> entities) {
    std::vector<uint32_t> ids;
    ids.reserve(entities.size());
    for (const Entity entity : entities) {
@@ -1722,22 +1766,23 @@ void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, 
    }
    std::ranges::sort(ids);
    const ScissorRect everything = {.width = maskTarget.GetWidth(), .height = maskTarget.GetHeight()};
-   DrawEntityIds(scene, view, commandList, maskTarget, depthTarget, everything, ids, inFlightIndex);
+   DrawEntityIds(scene, view, commandList, maskTarget, depthTarget, everything, ids);
 }
 
 
-void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids, const uint32_t inFlightIndex) {
-   assert(inFlightIndex < m_EntityIdPassSets.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids) {
+   assert(m_HasBegunFrame && "Call BeginFrame before rendering entity ids");
+   EntityIdResources& resources = AcquireEntityIdResources();
 
    // The draws are gathered afresh rather than reusing those of the last Render, so that this
    // works on its own. Gathering walks the scene's meshes once, which is cheap next to drawing
    // them.
-   GatherDraws(scene, view.position, inFlightIndex);
+   GatherDraws(scene, view.position);
 
    const float aspectRatio = static_cast<float>(idTarget.GetWidth()) / static_cast<float>(idTarget.GetHeight());
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
    const ShadowPassConstants constants = {.viewProjection = ToFloat4x4(rtm::matrix_mul(view.viewMatrix, projection))};
-   m_EntityIdPassBuffers[inFlightIndex].Write(std::as_bytes(std::span(&constants, 1)));
+   resources.constants.Write(std::as_bytes(std::span(&constants, 1)));
 
    // Clearing to 0 means "no entity". The clear value is given as floats, and 0.0 has the
    // same bits as the integer 0.
@@ -1763,7 +1808,7 @@ void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, Com
       const Pipeline& pipeline = m_EntityIdPipelines[static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
-         commandList.BindDescriptorSet(s_FrameSetIndex, m_EntityIdPassSets[inFlightIndex]);
+         commandList.BindDescriptorSet(s_FrameSetIndex, resources.set);
          boundPipeline = &pipeline;
          boundMesh = nullptr;
          boundMaterial = nullptr;

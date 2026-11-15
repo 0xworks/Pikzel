@@ -44,7 +44,7 @@ public:
    // Records outlining entities over colorTarget, which must be in the ColorAttachment state,
    // and is left in it. depthTarget must be in the DepthAttachment state; it is cleared and
    // drawn into, and is left in that state. outlineWidth is in pixels of the target.
-   void Render(SceneRenderer& sceneRenderer, const Scene& scene, const SceneView& view, std::span<const Entity> entities, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Color& color, float outlineWidth, uint32_t inFlightIndex);
+   void Render(SceneRenderer& sceneRenderer, const Scene& scene, const SceneView& view, std::span<const Entity> entities, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Color& color, float outlineWidth);
 
 private:
    GraphicsDevice& m_Device;

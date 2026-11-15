@@ -536,6 +536,7 @@ void Run(const Options& options) {
       });
       scene.UpdateWorldTransforms();
 
+      renderer.BeginFrame(scene, frame->commandList, frame->inFlightIndex);
       renderer.Render(
          scene,
          {
