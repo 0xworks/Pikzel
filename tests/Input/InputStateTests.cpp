@@ -120,3 +120,37 @@ TEST_CASE("Gamepad buttons are pressed and released by comparing frames", "[inpu
    CHECK(input.IsGamepadButtonReleased(1, pk::GamepadButton::South));
    CHECK_FALSE(input.IsGamepadConnected(1));
 }
+
+
+TEST_CASE("Resuming starts from what is held, with nothing pressed, released or moved", "[input]") {
+   pk::InputState input;
+   input.Update(WithKeyDown(pk::Key::B));
+
+   // The frame after the gap: A held since before it, a click that went down during it, B let go
+   // during it, and the cursor and wheel moved.
+   pk::InputFrame frame = WithKeyDown(pk::Key::A);
+   frame.keysPressed[static_cast<size_t>(pk::Key::A)] = true;
+   frame.mouseButtonsDown[static_cast<size_t>(pk::MouseButton::Left)] = true;
+   frame.mouseButtonsPressed[static_cast<size_t>(pk::MouseButton::Left)] = true;
+   frame.cursorPosition = {.x = 100.0, .y = 50.0};
+   frame.verticalScroll = 2.0;
+   input.Resume(frame);
+
+   CHECK(input.IsKeyDown(pk::Key::A));
+   CHECK_FALSE(input.IsKeyPressed(pk::Key::A));
+   CHECK(input.IsMouseButtonDown(pk::MouseButton::Left));
+   CHECK_FALSE(input.IsMouseButtonPressed(pk::MouseButton::Left));
+   CHECK_FALSE(input.IsKeyReleased(pk::Key::B));
+   CHECK(input.GetCursorDelta().x == 0.0);
+   CHECK(input.GetCursorDelta().y == 0.0);
+   CHECK(input.GetVerticalScroll() == 0.0);
+
+   // From then on, frames compare with it as usual.
+   pk::InputFrame next = WithKeyDown(pk::Key::A);
+   next.cursorPosition = {.x = 110.0, .y = 50.0};
+   input.Update(next);
+   CHECK(input.IsKeyDown(pk::Key::A));
+   CHECK_FALSE(input.IsKeyPressed(pk::Key::A));
+   CHECK(input.IsMouseButtonReleased(pk::MouseButton::Left));
+   CHECK(input.GetCursorDelta().x == 10.0);
+}

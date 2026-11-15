@@ -170,6 +170,14 @@ void InputMap::Update(const InputState& state, const float deltaTime, const uint
 }
 
 
+void InputMap::Resume(const InputState& state, const float deltaTime, const uint32_t gamepad) {
+   Update(state, deltaTime, gamepad);
+   for (ActionState& actionState : m_States) {
+      actionState.wasDown = actionState.isDown;
+   }
+}
+
+
 bool InputMap::IsDown(const std::string_view action) const {
    const ActionState* state = Find(action);
    return state && state->isDown;

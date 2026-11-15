@@ -147,11 +147,11 @@ A game built on the engine owns its window, and every frame of input is the game
 - While captured, the cursor is hidden and held (`CursorMode::Captured`), ImGui ignores the mouse and its keyboard navigation is off, and the editor's own shortcuts are disabled except Ctrl+P, Ctrl+Shift+P and F8 (switch to the editor camera, which also releases the input). Escape and F8 are removed from what the game sees.
 - **Escape** gives the input back, as do pausing, stopping, minimising and switching to another window. Escape belongs to the editor while playing, and the game never sees it.
 
-`GameInput` (`PikzelEd/GameInput.h`) sits between the window and the game. Each frame the editor takes the window's frame (`ConsumeInputFrame`) whoever will get it, so presses made while the editor has the input never reach the game later. After the UI is built, which may capture or release the input, it gives the game the window's frame if the input is captured, and an idle frame with nothing down otherwise. Going idle releases whatever the game saw held, so keys do not stick. Capturing starts from what is held at that moment, with nothing pressed and the cursor not moving.
+The game's input state and actions belong to the runtime's `World` (see [Scene.md](Scene.md#the-world-running-a-scene)), which reads a frame of input at the start of each update. The editor decides which frame that is (`Editor::RouteGameInput`). Each frame it takes the window's frame (`ConsumeInputFrame`) whoever will get it, so presses made while the editor has the input never reach the game later. After the UI is built, which may capture or release the input, it gives the world the window's frame if the input is captured, and an idle frame with nothing down otherwise. Going idle releases whatever the game saw held, so keys do not stick. Capturing calls `World::ResumeInput`, so the game starts from what is held at that moment, with nothing pressed and the cursor not moving (`InputState::Resume`). The input map resumes too (`InputMap::Resume`): it remembers whether each action was down last frame, and would otherwise report an action held through the capture as pressed.
 
 The **Input** panel (View > Input, closed by default) shows whether the game has the input, every action with its live value and its bindings (highlighting the ones being pushed), and what the game can see of each device.
 
-Nothing in the scene reads input yet. Gameplay code that runs while playing, in C++ systems and later C# scripts, is the next step, and will read `GameInput`'s map.
+Nothing in the scene reads input yet. Gameplay code that runs while playing, in C++ systems and later C# scripts, is the next step, and will read the world's input map (`World::GetInputMap`).
 
 ## Not yet
 

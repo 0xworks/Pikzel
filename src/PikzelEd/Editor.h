@@ -8,13 +8,10 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
-#include "Pikzel/Scene/AnimationSystem.h"
-#include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
-#include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Scene/World.h"
 #include "PikzelEd/FileDialogs.h"
-#include "PikzelEd/GameInput.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
 #include "PikzelImGui/ImGuiLayer.h"
@@ -68,15 +65,18 @@ struct EditorSettings {
 // Each frame it
 //  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
 //     which edit the scene and record their edits in the undo history (see UndoHistory.h);
-//  2. updates the scene's animation, and its world transforms, to include any edits just made;
+//  2. runs the scene's world for a frame (see Scene/World.h): previewing it while it is edited,
+//     so that clips play but nothing moves, and simulating it while it plays;
 //  3. begins a frame, renders the scene into the viewport's image, then draws the UI, viewport
 //     image and all, into the window.
 //
 // Play mode
 // ---------
-// Play (Ctrl+P) runs the scene as the game would, in place: root motion moves characters, and
-// later physics, scripts and AI will run here too. Stop puts the scene back exactly as it was
-// when Play was pressed. Pause freezes it, to look around or inspect it.
+// Play (Ctrl+P) runs the scene as the game would, in place: the world simulates it rather than
+// previewing it, so root motion moves characters, and later gameplay, physics, scripts and AI
+// will run too. The frame is the world's, the same one a game runs, so a scene behaves the same
+// in the editor as out of it. Stop puts the scene back exactly as it was when Play was pressed.
+// Pause freezes it, to look around or inspect it, and Step (Ctrl+Alt+P) advances it one frame.
 //
 // The scene is captured whole when play starts (CaptureScene) and restored in place when it
 // stops (RestoreScene), rather than played on a copy: the panels, the renderer and the context
@@ -90,7 +90,7 @@ struct EditorSettings {
 // captured (hidden, and free to turn a camera all the way round), the editor's UI ignores the
 // mouse, and keys go to the game rather than to the editor's shortcuts, except Ctrl+P and
 // Ctrl+Shift+P. Escape gives them back, as do pausing, stopping and switching to another
-// window. Until then the game sees nothing pressed (see GameInput.h).
+// window. Until then the game sees nothing pressed (see RouteGameInput).
 //
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
@@ -114,12 +114,6 @@ private:
       None,
       Open,
       SaveAs,
-   };
-
-   enum class PlayState {
-      Editing,
-      Playing,
-      Paused
    };
 
    // A scene with a sun and a sky in it: what File > New gives.
@@ -162,9 +156,13 @@ private:
    void Stop();
    void DiscardPlay();
    bool IsPlaying() const;
-   // Advances the scene's animation by deltaTime, and when playing (not paused), moves
-   // characters by their root motion.
-   void UpdateScene(float deltaTime);
+   // Pauses a playing scene, if it is not paused already, and advances it by one frame.
+   void StepFrame();
+   // The input the game is given this frame: the window's while it has captured the input, and
+   // an idle frame otherwise.
+   InputFrame RouteGameInput(InputFrame windowInput) const;
+   // Runs the world for a frame, deltaTime seconds after the last, and the clip viewer's preview.
+   void UpdateScene(InputFrame gameInput, float deltaTime);
 
    // Give the game the mouse and keyboard, and take them back (see "Play mode" above).
    void CaptureInput();
@@ -180,7 +178,7 @@ private:
    void SavePanelStates();
    void DrawMenuBar();
    // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
-   void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested);
+   void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
    void RunFileAction();
    void DrawDockSpace();
 
@@ -198,28 +196,23 @@ private:
    ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
-   // Poses the scene's Animators each frame, before the renderer skins their meshes.
-   AnimationSystem m_AnimationSystem;
-   // Which camera the game is seen from while it plays. Before the viewport, which refers to it.
-   CameraSystem m_CameraSystem;
-   // What the game sees of the window's input, and its input actions. Before the panels, which
-   // refer to it.
-   GameInput m_GameInput;
+   // The scene being edited or played, and the runtime systems that update it: animation,
+   // cameras and the game's input. After the asset manager, whose assets it holds, and before
+   // m_Context and the panels, which refer to its scene and systems.
+   World m_World;
 
-   // The component types the editor can save, show and add. Declared, like m_Scene and
-   // m_History, before m_Context, which refers to them.
+   // The component types the editor can save, show and add. Declared, like m_History, before
+   // m_Context, which refers to them.
    ComponentRegistry m_Components;
    // The node types graphs can be made of, for the graph panel. Before the panels, which refer
    // to it.
    NodeRegistry m_GraphNodes;
-   Scene m_Scene;
-   // Cleared whenever m_Scene is replaced (see SetScene).
+   // Cleared whenever the scene is replaced (see SetScene).
    UndoHistory m_History;
    EditorContext m_Context;
    // The file the scene was opened from or last saved to. Empty for a scene never saved.
    std::filesystem::path m_ScenePath;
 
-   PlayState m_PlayState = PlayState::Editing;
    // While playing: the scene as it was when play started, which Stop restores, and the
    // editing history, set aside while m_History records edits made during play.
    std::vector<EntitySnapshot> m_EditSnapshot;
@@ -234,7 +227,7 @@ private:
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
 
-   // When the last frame's animation was updated, to advance clips by the time since.
+   // When the last frame's world was updated, to advance it by the time since.
    std::chrono::steady_clock::time_point m_LastFrameTime = std::chrono::steady_clock::now();
    // Whether the window had the focus last frame, to notice when it regains it.
    bool m_WasFocused = true;

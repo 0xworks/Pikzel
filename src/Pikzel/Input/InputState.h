@@ -85,6 +85,13 @@ public:
    // For when input resumes after a gap, such as the editor handing input back to the game.
    void Reset();
 
+   // Starts again from frame after a gap in the input, such as a game regaining the window's
+   // focus, or the editor handing the input back to the game. What is held in frame is down, but
+   // nothing is pressed or released, the cursor has not moved and the wheel has not scrolled: a
+   // key held since before the gap was not pressed now, and the click that gave the game the focus
+   // is not a shot fired in it.
+   void Resume(InputFrame frame);
+
    bool IsKeyDown(Key key) const;
    bool IsKeyPressed(Key key) const;
    bool IsKeyReleased(Key key) const;

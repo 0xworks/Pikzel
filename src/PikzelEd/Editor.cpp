@@ -56,9 +56,6 @@ constexpr std::array s_NewGraphKinds = {
 // clear sky to go with it.
 constexpr float s_SunIlluminance = 100'000.0f;
 
-// The most a frame advances animation by, in seconds.
-constexpr float s_MaxAnimationStep = 0.1f;
-
 
 // The colors the viewport draws IK with (see AddIKLines), linear.
 constexpr std::array<float, 4> s_IKReachedColor = {0.2f, 0.9f, 0.3f, 1.0f};
@@ -171,24 +168,25 @@ Editor::Editor(const EditorSettings& settings)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
-, m_AnimationSystem(m_AssetManager)
-, m_GameInput(m_ProjectSettings.inputActions)
-, m_Context{.scene = m_Scene, .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
+, m_World(m_AssetManager, m_ProjectSettings.inputActions)
+, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
 , m_FileDialogs(m_Window) {
    RegisterSceneComponents(m_Components);
    // The graphs edited here are those the engine runs: animation graphs, so far.
    RegisterAnimationNodes(m_GraphNodes);
+   // The editor previews the scene while it is edited, and simulates it only while playing.
+   m_World.SetSimulating(false);
 
-   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_CameraSystem, m_SwapChain.GetFramesInFlight());
+   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_World.GetCameras(), m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());
-   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_AnimationSystem));
+   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_World.GetAnimation()));
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
-   m_Panels.push_back(std::make_unique<InputPanel>(m_GameInput));
+   m_Panels.push_back(std::make_unique<InputPanel>(m_World));
    // A saved graph is a changed source: compiling it reloads it into the scene.
-   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_AnimationSystem, m_FileDialogs, [this] {
+   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_World.GetAnimation(), m_FileDialogs, [this] {
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
@@ -274,7 +272,7 @@ EditorExit Editor::Run() {
 
       const bool isEscapePressed = windowInput.keysPressed[static_cast<size_t>(Key::Escape)];
       // Looking around with the editor camera, a click selects, as it does while editing.
-      m_Viewport->SetCapturesOnClick(m_PlayState == PlayState::Playing && !m_Context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
+      m_Viewport->SetCapturesOnClick(IsPlaying() && !m_World.IsPaused() && !m_Context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
       m_ImGui.BeginFrame();
       DrawUi();
       UpdateInputCapture(isEscapePressed);
@@ -285,15 +283,11 @@ EditorExit Editor::Run() {
          windowInput.keysPressed[static_cast<size_t>(key)] = false;
       }
 
-      // A long frame (the window was minimized, or assets compiled) is not allowed to jump the
-      // scene far ahead.
       const auto now = std::chrono::steady_clock::now();
-      const float deltaTime = std::min(std::chrono::duration<float>(now - m_LastFrameTime).count(), s_MaxAnimationStep);
+      const float deltaTime = std::chrono::duration<float>(now - m_LastFrameTime).count();
       m_LastFrameTime = now;
-      // After the UI, which decides who has the focus this frame, and before the scene update,
-      // where the game will read it.
-      m_GameInput.Update(std::move(windowInput), m_Context.isInputCaptured, deltaTime);
-      UpdateScene(deltaTime);
+      // After the UI, which decides who has the input this frame.
+      UpdateScene(RouteGameInput(std::move(windowInput)), deltaTime);
 
       auto frame = m_SwapChain.BeginFrame();
       if (!frame) {
@@ -302,9 +296,9 @@ EditorExit Editor::Run() {
       }
       std::vector<DebugLine> debugLines;
       if (m_Viewport->IsIKViewEnabled()) {
-         AddIKLines(m_Scene, m_AnimationSystem, debugLines);
+         AddIKLines(m_World.GetScene(), m_World.GetAnimation(), debugLines);
       }
-      m_Viewport->Render(m_Scene, debugLines, frame->commandList, frame->inFlightIndex);
+      m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
@@ -324,14 +318,14 @@ void Editor::NewScene() {
 void Editor::OpenScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    SetScene(LoadScene(path, m_Components), ToAbsolute(path));
-   PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_ScenePath), m_Scene.GetEntityCount());
+   PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_ScenePath), m_World.GetScene().GetEntityCount());
 }
 
 
 void Editor::SaveScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    const std::filesystem::path absolutePath = ToAbsolute(path);
-   Pikzel::SaveScene(m_Scene, m_Components, absolutePath);
+   Pikzel::SaveScene(m_World.GetScene(), m_Components, absolutePath);
    m_ScenePath = absolutePath;
    UpdateTitle();
    PKZL_LOG_INFO("Saved scene to '{}'", Filesystem::ToUtf8(m_ScenePath));
@@ -378,24 +372,20 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
    // A scene being played is replaced along with the rest: there is nothing left to stop.
    DiscardPlay();
 
-   // m_Context refers to m_Scene, which stays the same object: only its contents are
-   // replaced. Entity handles from the old scene mean nothing in the new one, so the
-   // selection goes.
-   m_Scene = std::move(scene);
+   // Assets the old scene used and the new one does not are released, rather than kept
+   // loaded for the rest of the session. Loading waits for everything the scene uses, so it
+   // can be framed by the bounds of its meshes. The world does the same for its animation
+   // assets, and poses the new scene.
+   m_SceneRenderer.ReleaseAssets();
+   // m_Context refers to the world's scene, which stays the same object: only its contents are
+   // replaced. Entity handles from the old scene mean nothing in the new one, so the selection
+   // goes.
+   m_World.SetScene(std::move(scene));
    m_ScenePath = std::move(path);
    m_Context.selection = {};
    m_History.Clear();
-
-   // Assets the old scene used and the new one does not are released, rather than kept
-   // loaded for the rest of the session. Loading waits for everything the scene uses, so it
-   // can be framed by the bounds of its meshes.
-   m_AnimationSystem.ReleaseAssets();
-   m_SceneRenderer.ReleaseAssets();
-   m_AnimationSystem.LoadAssets(m_Scene);
-   m_AnimationSystem.Update(m_Scene, 0.0f, false);
-   m_SceneRenderer.LoadAssets(m_Scene);
-   m_Scene.UpdateWorldTransforms();
-   if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_Scene)) {
+   m_SceneRenderer.LoadAssets(m_World.GetScene());
+   if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_World.GetScene())) {
       m_Viewport->FrameBounds(*bounds);
    }
    UpdateTitle();
@@ -405,7 +395,7 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
 void Editor::ReloadProjectSettings() {
    try {
       m_ProjectSettings = LoadProjectSettings(m_AssetDatabase.GetProjectDirectory());
-      m_GameInput.SetActions(m_ProjectSettings.inputActions);
+      m_World.SetInputActions(m_ProjectSettings.inputActions);
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{} The settings loaded before are still in use.", e.what());
    }
@@ -433,21 +423,21 @@ void Editor::ReloadCompiledAssets(const CompileResult& result) {
       m_AssetManager.Invalidate(id);
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
-   m_AnimationSystem.InvalidateAssets(result.changedAssets);
+   m_World.GetAnimation().InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
 }
 
 
 void Editor::Undo() {
    if (m_History.CanUndo() && !IsEditUnderWay()) {
-      m_Context.selection = m_History.Undo(m_Scene, m_Components);
+      m_Context.selection = m_History.Undo(m_World.GetScene(), m_Components);
    }
 }
 
 
 void Editor::Redo() {
    if (m_History.CanRedo() && !IsEditUnderWay()) {
-      m_Context.selection = m_History.Redo(m_Scene, m_Components);
+      m_Context.selection = m_History.Redo(m_World.GetScene(), m_Components);
    }
 }
 
@@ -456,9 +446,9 @@ void Editor::Play() {
    if (IsPlaying()) {
       return;
    }
-   m_EditSnapshot = CaptureScene(m_Scene, m_Components);
+   m_EditSnapshot = CaptureScene(m_World.GetScene(), m_Components);
    m_EditHistory = std::exchange(m_History, UndoHistory());
-   m_PlayState = PlayState::Playing;
+   m_World.SetSimulating(true);
    m_Context.isPlaying = true;
    // Every play starts out showing what the game shows.
    m_Viewport->SetGameCameraEnabled(true);
@@ -471,10 +461,10 @@ void Editor::Stop() {
    if (!IsPlaying()) {
       return;
    }
-   RestoreScene(m_Scene, m_Components, m_EditSnapshot);
+   RestoreScene(m_World.GetScene(), m_Components, m_EditSnapshot);
    // An entity created while playing is gone again. One that survived keeps its handle, and
    // stays selected.
-   if (!m_Scene.IsValid(m_Context.selection)) {
+   if (!m_World.GetScene().IsValid(m_Context.selection)) {
       m_Context.selection = {};
    }
    DiscardPlay();
@@ -487,38 +477,57 @@ void Editor::DiscardPlay() {
       return;
    }
    m_EditSnapshot.clear();
-   // Cameras pushed while playing are runtime state, which restoring the scene does not undo.
-   m_CameraSystem.Clear();
+   // Back to previewing. That also clears the world's runtime state, such as cameras pushed while
+   // playing, which restoring the scene's entities does not undo.
+   m_World.SetSimulating(false);
    m_History = std::exchange(m_EditHistory, UndoHistory());
-   m_PlayState = PlayState::Editing;
    m_Context.isPlaying = false;
    UpdateTitle();
 }
 
 
 bool Editor::IsPlaying() const {
-   return m_PlayState != PlayState::Editing;
+   return m_World.IsSimulating();
 }
 
 
-// Clips play while editing too, as they will in the game, so that characters can be seen
-// moving while the scene is put together. Only playing lets them change the scene, by moving
-// characters with their root motion: while editing, that would change the scene being saved,
-// behind the back of undo. Paused, the clock stops for everything, but the scene is still
-// posed, so that edits made while paused show. IK targets are taken through where root motion
-// will move a character only when it will (see AnimationSystem::Update).
-void Editor::UpdateScene(const float deltaTime) {
-   m_AnimationSystem.Update(m_Scene, m_PlayState == PlayState::Paused ? 0.0f : deltaTime, m_PlayState == PlayState::Playing);
-   if (m_PlayState == PlayState::Playing) {
-      m_AnimationSystem.ApplyRootMotion(m_Scene);
+// A step while playing pauses first, so that the scene is left frozen on the frame stepped to.
+void Editor::StepFrame() {
+   if (!IsPlaying()) {
+      return;
    }
-   m_Scene.UpdateWorldTransforms();
+   m_World.SetPaused(true);
+   m_World.Step();
+}
+
+
+// The game is given the window's frame while it has captured the input, and an idle frame with
+// nothing down otherwise, with the cursor left where the game last saw it, so that it does not
+// move while idle. Going idle releases whatever the game saw held, so keys do not stick. Capturing
+// resumes the world's input (see CaptureInput).
+InputFrame Editor::RouteGameInput(InputFrame windowInput) const {
+   if (m_Context.isInputCaptured) {
+      return windowInput;
+   }
+   InputFrame idle;
+   idle.cursorPosition = m_World.GetInput().GetCursorPosition();
+   return idle;
+}
+
+
+// The world runs the frame: previewing while editing, so that clips play but nothing moves, and
+// simulating while playing (see World.h).
+void Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
+   m_World.Update(std::move(gameInput), deltaTime);
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
-   m_ClipViewer->Update(deltaTime);
+   m_ClipViewer->Update(std::min(deltaTime, World::MaxDeltaTime));
 }
 
 
 void Editor::CaptureInput() {
+   // The game starts again from what is held now, with nothing pressed and the cursor not moving:
+   // the click that gave the viewport the input is the editor's, not a shot fired in the game.
+   m_World.ResumeInput();
    m_Window.SetCursorMode(CursorMode::Captured);
    // The UI must not react to a mouse it cannot show, and keyboard navigation would move ImGui's
    // focus around with the keys meant for the game.
@@ -538,10 +547,10 @@ void Editor::ReleaseInput() {
 
 void Editor::UpdateInputCapture(const bool escapePressed) {
    if (m_Context.isInputCaptured) {
-      if (escapePressed || m_PlayState != PlayState::Playing || !m_Window.IsFocused()) {
+      if (escapePressed || !IsPlaying() || m_World.IsPaused() || !m_Window.IsFocused()) {
          ReleaseInput();
       }
-   } else if (m_Viewport->ConsumeCaptureRequest() && m_PlayState == PlayState::Playing) {
+   } else if (m_Viewport->ConsumeCaptureRequest() && IsPlaying() && !m_World.IsPaused()) {
       CaptureInput();
    }
 }
@@ -680,6 +689,8 @@ void Editor::DrawMenuBar() {
    // As in other engines' editors: Ctrl+P plays and stops, Ctrl+Shift+P pauses and resumes.
    bool isPlayToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
+   // Ctrl+Alt+P advances a playing scene by one frame, as in Unity.
+   bool isStepRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    // F8 switches a playing scene between the game and editor cameras, as Unreal's eject does.
    // It works while the game has the keyboard too: it is how to step out and look around.
    bool isCameraToggleRequested = IsPlaying() && ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_RouteGlobal);
@@ -749,7 +760,7 @@ void Editor::DrawMenuBar() {
       if (ImGui::MenuItem("Create Entity")) {
          CreateEntity(m_Context, {});
       }
-      if (ImGui::MenuItem("Delete", "Del", false, m_Scene.IsValid(m_Context.selection))) {
+      if (ImGui::MenuItem("Delete", "Del", false, m_World.GetScene().IsValid(m_Context.selection))) {
          isDeleteRequested = true;
       }
       ImGui::EndMenu();
@@ -759,7 +770,7 @@ void Editor::DrawMenuBar() {
       Undo();
    } else if (isRedoRequested) {
       Redo();
-   } else if (isDeleteRequested && m_Scene.IsValid(m_Context.selection) && !IsEditUnderWay()) {
+   } else if (isDeleteRequested && m_World.GetScene().IsValid(m_Context.selection) && !IsEditUnderWay()) {
       DeleteEntity(m_Context, m_Context.selection);
    }
 
@@ -784,9 +795,13 @@ void Editor::DrawMenuBar() {
       if (ImGui::MenuItem(IsPlaying() ? "Stop" : "Play", "Ctrl+P")) {
          isPlayToggleRequested = true;
       }
-      if (ImGui::MenuItem(m_PlayState == PlayState::Paused ? "Resume" : "Pause", "Ctrl+Shift+P", false, IsPlaying())) {
+      if (ImGui::MenuItem(m_World.IsPaused() ? "Resume" : "Pause", "Ctrl+Shift+P", false, IsPlaying())) {
          isPauseToggleRequested = true;
       }
+      if (ImGui::MenuItem("Step", "Ctrl+Alt+P", false, IsPlaying())) {
+         isStepRequested = true;
+      }
+      ImGui::SetItemTooltip("Pause, and advance the scene by one frame");
       ImGui::Separator();
       if (ImGui::MenuItem("Editor Camera", "F8", IsPlaying() && !m_Viewport->IsGameCameraEnabled(), IsPlaying())) {
          isCameraToggleRequested = true;
@@ -805,7 +820,7 @@ void Editor::DrawMenuBar() {
       }
    }
 
-   DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested);
+   DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested, isStepRequested);
 
    // Like undo, these wait for an edit under way to finish, so that it is recorded in the
    // history it was started in. Starting or stopping play is safe here, before the panels
@@ -818,7 +833,9 @@ void Editor::DrawMenuBar() {
             Play();
          }
       } else if (isPauseToggleRequested && IsPlaying()) {
-         m_PlayState = m_PlayState == PlayState::Paused ? PlayState::Playing : PlayState::Paused;
+         m_World.SetPaused(!m_World.IsPaused());
+      } else if (isStepRequested) {
+         StepFrame();
       }
    }
 
@@ -826,14 +843,14 @@ void Editor::DrawMenuBar() {
 }
 
 
-// Play and pause buttons in the middle of the menu bar, where they are always to hand, as in
-// other engines' editors. While playing, the play button becomes Stop and takes the accent
+// Play, pause and step buttons in the middle of the menu bar, where they are always to hand, as
+// in other engines' editors. While playing, the play button becomes Stop and takes the accent
 // color, so that it is obvious the scene is not the one being edited.
-void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested) {
+void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested) {
    const ImGuiStyle& style = ImGui::GetStyle();
    // Fixed widths, so that the buttons do not shift as their labels change.
    const float buttonWidth = ImGui::CalcTextSize("Resume").x + 2.0f * style.FramePadding.x;
-   const float width = 2.0f * buttonWidth + style.ItemSpacing.x;
+   const float width = 3.0f * buttonWidth + 2.0f * style.ItemSpacing.x;
    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), 0.5f * (ImGui::GetWindowWidth() - width)));
 
    {
@@ -848,11 +865,19 @@ void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRe
    ImGui::SetItemTooltip("%s", IsPlaying() ? "Stop playing, and put the scene back as it was (Ctrl+P)" : "Play the scene as the game would (Ctrl+P)");
 
    const ScopedDisabled disabled(!IsPlaying());
-   const ScopedColor color(ImGuiCol_Button, m_PlayState == PlayState::Paused ? Theme::Accent : Theme::Background3);
-   if (ImGui::Button(m_PlayState == PlayState::Paused ? "Resume###PauseButton" : "Pause###PauseButton", {buttonWidth, 0.0f})) {
-      isPauseToggleRequested = true;
+   {
+      const ScopedColor color(ImGuiCol_Button, m_World.IsPaused() ? Theme::Accent : Theme::Background3);
+      if (ImGui::Button(m_World.IsPaused() ? "Resume###PauseButton" : "Pause###PauseButton", {buttonWidth, 0.0f})) {
+         isPauseToggleRequested = true;
+      }
    }
    ImGui::SetItemTooltip("Freeze the scene while it plays (Ctrl+Shift+P)");
+
+   const ScopedColor color(ImGuiCol_Button, Theme::Background3);
+   if (ImGui::Button("Step###StepButton", {buttonWidth, 0.0f})) {
+      isStepRequested = true;
+   }
+   ImGui::SetItemTooltip("Pause, and advance the scene by one frame (Ctrl+Alt+P)");
 }
 
 

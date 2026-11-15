@@ -1,0 +1,150 @@
+#pragma once
+
+#include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Input/InputState.h"
+#include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/Scene.h"
+
+#include <vector>
+
+namespace Pikzel {
+
+class AssetManager;
+
+// A running scene: the scene, the runtime systems that update it, and the order they run in.
+//
+// Every program that runs a scene needs the same frame. A game reads its input, runs its gameplay,
+// poses its characters, moves them by their animation's root motion, and works out where
+// everything ended up, in that order, each step reading what the one before it wrote. The editor
+// does the same while it plays a scene, and a standalone player will too. If each program wrote the
+// sequence out itself, the copies would drift apart, and a scene would behave differently in the
+// editor than in the game. World is where the sequence is written once.
+//
+// Each Update runs these steps:
+//
+//  1. Clock. The frame's length is limited to MaxDeltaTime, so a long frame (a window dragged, a
+//     breakpoint, assets compiling) does not throw the scene far ahead, and paused, it is zero
+//     (see "Pausing and stepping" below).
+//  2. Input. The frame of input becomes the current one (see Input/InputState.h), and the input
+//     actions are worked out from it (see Input/InputMap.h).
+//  3. Gameplay. Nothing yet: code that reads the input and moves things will run here, before
+//     animation, so that what it sets (an Animator's inputs, a character's Transform) shows in the
+//     same frame.
+//  4. Animation. Every skeleton is posed (see AnimationSystem::Update).
+//  5. Root motion. Characters are moved by how far their animation moved them.
+//  6. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
+//     the renderer and for the next frame's gameplay.
+//
+// Which camera the scene is seen from is not a step: the renderer asks the camera system for the
+// active camera when it draws (see CameraSystem). Gameplay that switches cameras does it through
+// the camera system during step 3.
+//
+// Simulating and previewing
+// -------------------------
+// A world simulates by default: it is a game, and runs every step. An editor editing a scene wants
+// less. Clips should play, so that characters can be seen moving while the scene is put together,
+// but nothing should change the scene being edited behind the back of undo: no gameplay, and no
+// root motion. That is previewing (SetSimulating(false)). It is a mode of the world, rather than
+// the editor calling the animation system itself, so that the steps and their order stay written
+// in one place.
+//
+// Runtime state is what the world keeps outside the scene's entities: the camera stack, the
+// clock's pause, and (later) gameplay systems' own state. It is not saved with the scene. Stopping
+// the simulation clears it, so that an editor that restores a played scene's entities gets back
+// a world that matches them.
+//
+// Pausing and stepping
+// --------------------
+// Paused, the clock stops for everything: animation holds where it was, gameplay does not run and
+// nothing moves. The scene is still posed and its transforms still worked out every frame, so an
+// edit made while paused (a character dragged in the editor) shows. Step advances a paused world by
+// one frame of StepDeltaTime, so that a problem can be watched frame by frame.
+//
+// Input keeps flowing while paused, at the frame's real length, so the input state never goes
+// stale: whatever is held when the world resumes is already known to be held, not pressed.
+//
+// Threading
+// ---------
+// Update runs on the calling thread, and the steps run one after another. The animation step is
+// the first that will spread across a job system, as characters are independent of each other
+// (see AnimationSystem). The order of the steps will not change when it does.
+class World {
+public:
+   // The longest frame the clock advances by, in seconds.
+   static constexpr float MaxDeltaTime = 0.1f;
+   // How far Step advances a paused world, in seconds: one frame at 60 Hz.
+   static constexpr float StepDeltaTime = 1.0f / 60.0f;
+
+   // Assets are loaded through assets, which must outlive the world. actions are the game's input
+   // actions, such as a project's (see Asset/ProjectSettings.h).
+   World(AssetManager& assets, std::vector<InputAction> actions);
+
+   World(const World&) = delete;
+   World& operator=(const World&) = delete;
+   World(World&&) = delete;
+   World& operator=(World&&) = delete;
+
+   // Makes scene the one that runs, in place of the last. The animation system forgets the old
+   // scene's assets and loads the new one's, waiting until they have loaded, and the scene is posed
+   // and its world transforms worked out, so that it is ready to draw before its first Update.
+   // Clears the runtime state, which belonged to the old scene.
+   //
+   // The world's Scene stays the same object, and only its contents are replaced, so references
+   // to it (GetScene) stay valid.
+   void SetScene(Scene scene);
+
+   // Runs one frame (see above). input is this frame's input, such as a window's
+   // (Window::ConsumeInputFrame). deltaTime is how long the last frame took, in seconds.
+   void Update(InputFrame input, float deltaTime);
+
+   // Whether every step runs (true, the default) or the world previews the scene, playing
+   // animation without changing it (see "Simulating and previewing" above). Turning simulation off
+   // clears the runtime state.
+   void SetSimulating(bool isSimulating);
+   bool IsSimulating() const;
+
+   void SetPaused(bool isPaused);
+   bool IsPaused() const;
+   // Has the next Update of a paused world advance by StepDeltaTime. Does nothing unless paused.
+   void Step();
+
+   // Tells the world that the next Update's input follows a gap, during which the game did not see
+   // the input: it resumes from that frame (see InputState::Resume) instead of comparing it with
+   // the last.
+   void ResumeInput();
+
+   // Replaces the input actions, as when the project's settings change.
+   void SetInputActions(std::vector<InputAction> actions);
+
+   // How far the clock advanced in the last Update, in seconds: zero while paused. What gameplay
+   // moves things by.
+   float GetDeltaTime() const;
+
+   Scene& GetScene();
+   const Scene& GetScene() const;
+   AnimationSystem& GetAnimation();
+   const AnimationSystem& GetAnimation() const;
+   CameraSystem& GetCameras();
+   const CameraSystem& GetCameras() const;
+   const InputState& GetInput() const;
+   const InputMap& GetInputMap() const;
+
+private:
+   // Forgets the runtime state (see above).
+   void ClearRuntimeState();
+
+   Scene m_Scene;
+   AnimationSystem m_Animation;
+   CameraSystem m_Cameras;
+   InputState m_Input;
+   InputMap m_InputMap;
+
+   float m_DeltaTime = 0.0f;
+   bool m_IsSimulating = true;
+   bool m_IsPaused = false;
+   bool m_IsStepRequested = false;
+   bool m_IsInputResuming = false;
+};
+
+}
