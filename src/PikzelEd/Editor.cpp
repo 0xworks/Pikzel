@@ -273,13 +273,17 @@ EditorExit Editor::Run() {
       InputFrame windowInput = m_Window.ConsumeInputFrame();
 
       const bool isEscapePressed = windowInput.keysPressed[static_cast<size_t>(Key::Escape)];
-      m_Viewport->SetCapturesOnClick(m_PlayState == PlayState::Playing && !m_Context.isInputCaptured);
+      // Looking around with the editor camera, a click selects, as it does while editing.
+      m_Viewport->SetCapturesOnClick(m_PlayState == PlayState::Playing && !m_Context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
       m_ImGui.BeginFrame();
       DrawUi();
       UpdateInputCapture(isEscapePressed);
       // Escape belongs to the editor while the game has the input: it is how to get it back.
-      windowInput.keysDown[static_cast<size_t>(Key::Escape)] = false;
-      windowInput.keysPressed[static_cast<size_t>(Key::Escape)] = false;
+      // F8 too, which switches between the game and editor cameras (see DrawMenuBar).
+      for (const Key key : {Key::Escape, Key::F8}) {
+         windowInput.keysDown[static_cast<size_t>(key)] = false;
+         windowInput.keysPressed[static_cast<size_t>(key)] = false;
+      }
 
       // A long frame (the window was minimized, or assets compiled) is not allowed to jump the
       // scene far ahead.
@@ -456,6 +460,8 @@ void Editor::Play() {
    m_EditHistory = std::exchange(m_History, UndoHistory());
    m_PlayState = PlayState::Playing;
    m_Context.isPlaying = true;
+   // Every play starts out showing what the game shows.
+   m_Viewport->SetGameCameraEnabled(true);
    UpdateTitle();
    PKZL_LOG_INFO("Playing the scene. Changes made while it plays are undone when it stops.");
 }
@@ -674,6 +680,9 @@ void Editor::DrawMenuBar() {
    // As in other engines' editors: Ctrl+P plays and stops, Ctrl+Shift+P pauses and resumes.
    bool isPlayToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
+   // F8 switches a playing scene between the game and editor cameras, as Unreal's eject does.
+   // It works while the game has the keyboard too: it is how to step out and look around.
+   bool isCameraToggleRequested = IsPlaying() && ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_RouteGlobal);
 
    if (ImGui::BeginMenu("File")) {
       if (ImGui::MenuItem("New Scene")) {
@@ -778,7 +787,22 @@ void Editor::DrawMenuBar() {
       if (ImGui::MenuItem(m_PlayState == PlayState::Paused ? "Resume" : "Pause", "Ctrl+Shift+P", false, IsPlaying())) {
          isPauseToggleRequested = true;
       }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Editor Camera", "F8", IsPlaying() && !m_Viewport->IsGameCameraEnabled(), IsPlaying())) {
+         isCameraToggleRequested = true;
+      }
+      ImGui::SetItemTooltip("Look around the playing scene with the editor camera, rather than through the game's");
       ImGui::EndMenu();
+   }
+
+   // Switching to the editor camera gives the mouse back, since the editor camera needs it.
+   // Switching back leaves it with the editor: a click in the viewport gives it to the game.
+   if (isCameraToggleRequested) {
+      const bool isGameCamera = !m_Viewport->IsGameCameraEnabled();
+      m_Viewport->SetGameCameraEnabled(isGameCamera);
+      if (!isGameCamera && m_Context.isInputCaptured) {
+         ReleaseInput();
+      }
    }
 
    DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested);

@@ -23,7 +23,7 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 ```
 ModelAsset ──InstantiateModel──► Scene: entities with Transform, MeshInstance{AssetId}, Light
                                     │
-           each frame:  UpdateWorldTransforms, then Render(scene, view, frame)
+           each frame:  UpdateWorldTransforms, BeginFrame, then Render(scene, view, ...) per view
                                     │ reads only: Each<const MeshInstance, const WorldTransform>
                                     │             Each<const Light, const WorldTransform>
                                     ▼
@@ -44,8 +44,21 @@ renderer.LoadAssets(scene); // optional: wait for everything, rather than stream
 
 // Each frame:
 scene.UpdateWorldTransforms();
+renderer.BeginFrame(scene, frame->commandList, frame->inFlightIndex);
 renderer.Render(scene, {.viewMatrix = view, .position = eye, .forward = forward, .ev100 = ev100}, *frame);
 ```
+
+## Several views per frame
+
+A frame can show the scene more than once: the editor's viewport and a preview of the selected camera, say, or later split screen. So a frame is split into two calls. `BeginFrame` does what every view shares, once: it uploads assets that have finished loading, prepares the scene's environment, and skins the skinned meshes. Then each `Render` draws one view, as many times as wanted. `RenderEntityIds` and `RenderEntityMask` are views too, and come after `BeginFrame` in the same way.
+
+The split is forced by how the CPU and GPU share memory. A view's constants (its camera, its shadow cascades, its lines) are written by the CPU into buffers the GPU reads only later, when it runs the frame's commands. Before the split, those buffers existed once per frame in flight, so a second `Render` in a frame overwrote the first view's constants before the GPU had read them, and both views came out as the second. Skinning had the matching problem the other way round: each `Render` skinned into the frame's one skinned vertex buffer.
+
+Now each frame in flight keeps a pool of per-view resources (`ViewResources`: frame constants and their descriptor set, the shadow passes' constants and sets, the lines' vertex buffer), and each `Render` takes the next one, making more the first time a frame needs them. The pool grows to the most views any frame has used and stays there, which matters because descriptor sets come from a fixed-size pool that never takes sets back (see [Renderer.md](Renderer.md#resource-binding)): each view costs a frame set and one set per possible shadow pass, 33 in all, per frame in flight. Entity id passes have a smaller pool of their own.
+
+Every view renders its own shadow maps, into the same textures. The cascades must be: they are fitted to the view's camera. The barriers at the start of each view's shadow passes (from `ShaderResource` to `DepthAttachment`) make its writes wait for the previous view's reads, on the GPU as they already did across frames. The spot and point lights' maps do not depend on the view, so rendering them again is wasted work; moving them into `BeginFrame` would save it, at the cost of splitting the light setup across the two calls, and is left until profiling asks for it.
+
+The alternative was a second `SceneRenderer` per extra view, as the clip viewer has. That works without any of this, but each renderer loads and keeps its own copy of every mesh, material and texture, which is fine for the clip viewer's one model and wasteful for a second view of the same scene.
 
 ## Assets on demand
 
@@ -56,7 +69,7 @@ It keeps three caches, keyed by asset id: meshes (a vertex and an index buffer, 
 Loading proceeds in stages, each started by the one before:
 
 1. Gathering draws meets a `MeshInstance` whose mesh is not in the cache, and asks the asset manager for it. Loading happens on the manager's threads; the frame goes on without it.
-2. At the start of each `Render`, the renderer uploads what has finished loading (`UploadLoadedAssets`). An uploaded mesh asks for its materials.
+2. At the start of each frame (`BeginFrame`), the renderer uploads what has finished loading (`UploadLoadedAssets`). An uploaded mesh asks for its materials.
 3. A loaded material asks for its textures, and is created once they have all been uploaded, since its descriptor set binds them. A texture that failed to load is replaced by white, as a missing one is.
 
 Uploads happen on the main thread, because they record GPU commands, and stop once they have taken 4 ms, so a large scene streams in over several frames rather than stalling one. An upload waits for the GPU to finish copying (`GraphicsDevice::RunCommands`), so a single large texture can still exceed the budget; copying through a staging ring on a transfer queue, without waiting, is the full solution when streaming large worlds needs it.

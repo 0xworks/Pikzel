@@ -31,7 +31,8 @@ struct SceneView;
 // While the scene plays, it is seen through the game's camera instead: the scene's active
 // Camera entity (see CameraSystem), as the game will show it. The toolbar can switch back to
 // the editor camera, to look around a scene mid-play. When the editor camera is in use, every
-// Camera entity's frustum is drawn, so that cameras, which have no mesh, can be seen and placed.
+// Camera entity's frustum is drawn, so that cameras, which have no mesh, can be seen and placed,
+// and a selected camera's view is shown in an inset in the corner (see "Camera preview" below).
 //
 // The scene is rendered off screen, into a texture the size of the panel, and the panel draws
 // that texture as an image. This is how editors put a 3D view inside a 2D layout: the scene
@@ -61,6 +62,15 @@ struct SceneView;
 // buffer is read when its in-flight slot comes round again, by which time the swap chain has
 // waited for the GPU to finish that frame. The selection therefore changes a couple of frames
 // after the click, which is not noticeable, and nothing ever waits for the GPU.
+//
+// Camera preview
+// --------------
+// While a Camera entity is selected (and the scene is not being seen through the game camera),
+// the panel renders the scene a second time, through that camera, into a texture a quarter of
+// the panel's size, and draws it in the bottom-right corner. It has the panel's aspect ratio,
+// which is what the camera would show in a game window of the panel's shape. The second view
+// is a second SceneRenderer::Render in the same frame, which the renderer allows: each view
+// gets constants of its own (see "Several views per frame" in SceneRenderer.h).
 //
 // The alternative, casting a ray from the mouse against every mesh's triangles on the CPU,
 // needs a CPU copy of all geometry (and an acceleration structure to be fast), and must
@@ -93,6 +103,11 @@ public:
    float GetEv100() const;
    void SetEv100(float ev100);
 
+   // Whether a playing scene is seen through its game camera (when it has one) rather than the
+   // editor camera. The toolbar's Game Camera toggle, and the editor's F8, change it.
+   bool IsGameCameraEnabled() const;
+   void SetGameCameraEnabled(bool isEnabled);
+
    // While set, a left click in the viewport (one that does not turn into a drag) asks for the
    // game to be given the mouse and keyboard rather than picking an entity. The editor sets it
    // while the scene plays and the game does not have them yet.
@@ -112,6 +127,16 @@ private:
    bool IsViewingGameCamera(const Scene& scene) const;
    // Adds the frustum of every Camera in the scene to m_DebugLines, the selected one brighter.
    void AddCameraFrustums(const Scene& scene);
+   // The camera the preview inset shows: the selected entity, if it is a camera and the scene
+   // is seen through the editor camera. Null for no preview.
+   Entity GetPreviewCamera(const Scene& scene) const;
+   // Makes the preview's textures width by height, if they are not already.
+   void ResizePreview(uint32_t width, uint32_t height);
+   // Draws the preview inset into the panel at the bottom-right of the image, whose position and
+   // size are given in ImGui's display units.
+   void DrawPreview(const Scene& scene, Entity camera, ImVec2 imagePosition, ImVec2 imageSize);
+   // Renders the scene through camera into the preview's textures.
+   void RenderPreview(const Scene& scene, Entity camera, CommandList& commandList);
    // Records the entity id pass for the requested pick, and the copy of its pixel.
    void RecordPick(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
    // Reads the entity a pick made with this in-flight slot found, if there was one.
@@ -149,6 +174,23 @@ private:
    // See SetCapturesOnClick.
    bool m_CapturesOnClick = false;
    bool m_IsCaptureRequested = false;
+
+   // The camera preview's textures, made the first time a camera is selected, and the image
+   // that shows them. Destroyed in reverse order, so the image goes before the textures it
+   // samples.
+   struct CameraPreview {
+      CameraPreview(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, uint32_t width, uint32_t height);
+
+      Texture color;
+      Texture depth;
+      ImGuiImage image;
+      // The textures hold nothing yet: their first transition comes from Undefined.
+      bool isNew = true;
+   };
+   const ImGuiRenderer& m_ImGuiRenderer;
+   std::optional<CameraPreview> m_Preview;
+   // Whether OnImGui drew the preview this frame, for Render to fill it.
+   bool m_IsPreviewPlaced = false;
 
    EditorCamera m_Camera;
    // Whether the camera was being moved by a drag that started in the viewport, as of the end
