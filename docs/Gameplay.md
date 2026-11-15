@@ -13,12 +13,13 @@ A `World` runs one frame of a scene in a fixed order (see [Scene.md](Scene.md#th
 3. **Gameplay** (`GameplaySystem::Update`)
 4. Animation
 5. Root motion
-6. **Late gameplay** (`GameplaySystem::LateUpdate`)
-7. Transforms
+6. Physics
+7. **Late gameplay** (`GameplaySystem::LateUpdate`)
+8. Transforms
 
 **Update** runs before animation, so that what gameplay sets this frame shows this frame: a speed given to an animation graph poses the character with it, and a trigger fired now is seen by the graph now. Most gameplay belongs here.
 
-**LateUpdate** runs after root motion has moved the characters, and before world transforms are worked out. It exists for code that follows where things ended up. A camera that follows a character is the usual case. If it ran in Update, it would place itself relative to where the character was before its animation moved it, and trail one frame behind; at a run that is a few centimetres every frame, which shows as jitter. Unity's `LateUpdate` exists for the same reason. World transforms are not yet up to date during LateUpdate, so code there that needs an entity's world transform computes it (`Scene::ComputeWorldTransform`).
+**LateUpdate** runs after root motion and physics have moved the characters, and before world transforms are worked out. It exists for code that follows where things ended up. A camera that follows a character is the usual case. If it ran in Update, it would place itself relative to where the character was before its animation moved it, and trail one frame behind; at a run that is a few centimetres every frame, which shows as jitter. Unity's `LateUpdate` exists for the same reason. World transforms are not yet up to date during LateUpdate, so code there that needs an entity's world transform computes it (`Scene::ComputeWorldTransform`).
 
 Gameplay runs only while the world simulates and its clock advances. An editor previewing a scene runs none, so nothing changes the scene being edited, and a paused world runs none, except for the one frame a `Step` advances.
 
@@ -35,7 +36,7 @@ public:
 
 `World::AddGameplaySystem` hands the world a system to own, and the world calls each system's Update, in the order they were added, then each one's LateUpdate. A system overrides only the calls it needs.
 
-**The context** is what a system is given each frame: the scene, the input actions (`actions`, the `InputMap` of [Input.md](Input.md)), the raw input state for the odd thing that is not an action, the camera stack, and how far the clock advanced. That is what gameplay is allowed to touch. A system cannot replace the scene, pause the world or reload assets through it, which keeps those decisions with whoever owns the world, the editor or the game.
+**The context** is what a system is given each frame: the scene, the input actions (`actions`, the `InputMap` of [Input.md](Input.md)), the raw input state for the odd thing that is not an action, the camera stack, the physics world for queries and pushing bodies (see [Physics.md](Physics.md#queries)), and how far the clock advanced. That is what gameplay is allowed to touch. A system cannot replace the scene, pause the world or reload assets through it, which keeps those decisions with whoever owns the world, the editor or the game.
 
 **Systems work on components.** A system is not attached to an entity: it looks for every entity with its component and works on each one. Its settings are the component's fields, so they are saved with the scene and edited in the properties panel like any other component, and registering the component (see [ComponentReflection.md](ComponentReflection.md)) is all it takes. This is the ECS way of organising behaviour: data in components, behaviour in systems that run over them. The per-entity scripts that C# will bring sit on top of it (see [C# later](#c-later)).
 
@@ -66,7 +67,7 @@ The world could add the systems itself. It does not, because the world lives in 
 
 **Speed changes gradually**, by at most `Acceleration` per second, rather than jumping between standing and walking as a key goes down. That also keeps the blend space from popping. A critically damped spring would ease in and out more pleasantly than a constant rate, and can replace it when there is a reason to.
 
-There is no gravity or collision. The character moves over the world at the height it starts at, wherever root motion takes it, and jumping is whatever the jump clip's own root motion does. When there is physics, a character controller will do the moving: it will take the root motion, and the speed and direction worked out here, and decide where the character can actually go.
+On its own there is no gravity or collision: the character moves over the world at the height it starts at, wherever root motion takes it. Give it a `CharacterController` as well and physics resolves each frame's move against the world, so the character is stopped by walls, climbs steps and falls off ledges (see [Physics.md](Physics.md#characters)). Neither the system nor the animation needs to know: they move the Transform as before, and physics moves it back to where the character can actually be. With a controller, the jump action also launches the character upwards at `JumpSpeed`, from the ground only, and gravity brings it back down.
 
 ### Third person camera
 
@@ -123,8 +124,8 @@ So the frame does not change when C# arrives, and nothing in this design is spec
 
 ## Not yet
 
-- **Collision and gravity.** Characters move over a flat world, and cameras pass through walls, until there is physics: a character controller, and a spring arm on the camera.
-- **A fixed time step.** Gameplay runs once per frame with the frame's length. Physics will need a fixed step, and gameplay that drives it may want to run at that step too.
+- **A spring arm on the camera**, pulling it in when something is between it and the character, with `PhysicsWorld::CastSphere`.
+- **A fixed time step for gameplay.** Gameplay runs once per frame with the frame's length, while physics runs at its own fixed step. Gameplay that drives dynamic bodies with forces may want to run at that step too.
 - **Camera smoothing.** The camera follows the pivot exactly. Damping its movement softens a character's bob and sudden stops, and is a small addition once a game wants it.
 - **Structural changes during a system's loop.** A system must not create or destroy entities, or add or remove the components it iterates over, while iterating (see [Scene.md](Scene.md)). Command buffers, which record such changes and apply them after the loop, come with the first gameplay that needs them, and C# scripts will.
 - **A custom editor build** for games with their own C++ components (see above).

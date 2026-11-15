@@ -255,6 +255,33 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(entt)
 
+# Box3D: rigid body physics.
+#
+# Box3D is Erin Catto's 3D successor to Box2D, written in C and MIT licensed. It was chosen over
+# Jolt, the other strong candidate, for three reasons: its solver is the same wide, SIMD,
+# soft-step design as Box2D v3, which Catto documents in talks and blog posts, so the
+# algorithms behind it can be studied; its code is small and readable, which suits a codebase
+# meant to be learned from; and its geometric "mover" (a capsule moved by collision planes
+# rather than forces) is the kind of character controller a game wants. Jolt is more mature
+# and has ragdoll tooling Box3D lacks so far.
+#
+# Box3D is young (0.1), and its API still changes, so it is pinned to an exact commit and
+# upgraded deliberately. Its C API is used only inside src/Pikzel/Physics (see
+# Physics/PhysicsWorld.h), so an upgrade that breaks it touches one subsystem.
+#
+# Box3D's CMake project hides its samples, tests and benchmarks from a project that fetches it,
+# and builds a static library. Its optional double precision positions (for very large worlds)
+# are left off. It has no release after 0.1, so it is pinned to a commit and checked against a
+# hash, like stb.
+FetchContent_Declare(
+   box3d
+   URL "https://github.com/erincatto/box3d/archive/be8c7318901dbb14b9fbb26fe0a7a48850f53b0e.zip"
+   URL_HASH SHA256=15012a73a7e6fe3c59d1496d0270a5dc9a47ff962a8ad0044a7c7ada01a576b1
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SYSTEM
+)
+FetchContent_MakeAvailable(box3d)
+
 # nlohmann/json: JSON reading and writing, for scene files.
 #
 # Scenes are saved as JSON so that they are readable, can be edited by hand in a pinch, and

@@ -50,7 +50,7 @@ void World::Update(InputFrame input, const float deltaTime) {
    // 3. Gameplay, only while simulating and advancing: previewing changes nothing, and paused,
    // nothing moves.
    const bool isRunningGame = m_IsSimulating && isAdvancing;
-   GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .deltaTime = m_DeltaTime};
+   GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .physics = m_Physics, .deltaTime = m_DeltaTime};
    if (isRunningGame) {
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
          system->Update(context);
@@ -66,14 +66,20 @@ void World::Update(InputFrame input, const float deltaTime) {
       m_Animation.ApplyRootMotion(m_Scene);
    }
 
-   // 6. Late gameplay.
+   // 6. Physics. While paused it still runs, with no time passing, to catch up with anything moved
+   // in the meantime (see "Pausing and stepping" in World.h).
+   if (m_IsSimulating) {
+      m_Physics.Update(m_Scene, m_DeltaTime);
+   }
+
+   // 7. Late gameplay.
    if (isRunningGame) {
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
          system->LateUpdate(context);
       }
    }
 
-   // 7. Transforms.
+   // 8. Transforms.
    m_Scene.UpdateWorldTransforms();
 }
 
@@ -157,6 +163,16 @@ const CameraSystem& World::GetCameras() const {
 }
 
 
+PhysicsWorld& World::GetPhysics() {
+   return m_Physics;
+}
+
+
+const PhysicsWorld& World::GetPhysics() const {
+   return m_Physics;
+}
+
+
 const InputState& World::GetInput() const {
    return m_Input;
 }
@@ -169,6 +185,7 @@ const InputMap& World::GetInputMap() const {
 
 void World::ClearRuntimeState() {
    m_Cameras.Clear();
+   m_Physics.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();
    }

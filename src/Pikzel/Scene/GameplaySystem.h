@@ -5,11 +5,13 @@ namespace Pikzel {
 class CameraSystem;
 class InputMap;
 class InputState;
+class PhysicsWorld;
 class Scene;
 
 // What a gameplay system is given each frame: the scene to read and change, the frame's input, the
-// camera stack, and how far the clock advanced. It is what gameplay code is allowed to touch, and
-// no more: a system cannot replace the scene, pause the world or reload assets from here.
+// camera stack, the physics world, and how far the clock advanced. It is what gameplay code is
+// allowed to touch, and no more: a system cannot replace the scene, pause the world or reload
+// assets from here.
 struct GameplayContext {
    Scene& scene;
    // The game's input actions ("Move", "Jump"), which gameplay should read (see Input/InputMap.h).
@@ -18,6 +20,10 @@ struct GameplayContext {
    // such as a debug key.
    const InputState& input;
    CameraSystem& cameras;
+   // For queries (what a ray hits, what is near) and for pushing bodies (see
+   // Physics/PhysicsWorld.h). It shows the simulation as of the last frame: gameplay runs before
+   // physics in a frame.
+   PhysicsWorld& physics;
    // How far the clock advanced this frame, in seconds (see World::GetDeltaTime). Gameplay does
    // not run while the world is paused, so this is the frame's length, or one step's.
    float deltaTime = 0.0f;

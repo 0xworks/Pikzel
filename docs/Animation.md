@@ -126,7 +126,7 @@ which is relative to where the character was at a: the transform to apply *befor
 
 A clip's end is its last frame, so the root track there is exact without sampling between frames. A step of no movement gives nothing, and that is how scrubbing produces no root motion: the step after a time is set starts from the time set (see below).
 
-`AnimationSystem::Update` puts each Animator's movement in `Animator::RootMotion`. **Applying it** is separate: `AnimationSystem::ApplyRootMotion` combines it with the `Transform` of each Animator's own entity, before it, and is called after `Update` and before world transforms are computed. Not everything that plays clips wants the scene changed by them. The editor plays clips while the scene is edited, and moving characters there would change the scene being saved, behind the back of undo; it calls it only while the scene is played (see [Editor.md](Editor.md#play-mode)), so characters with root motion walk in place while the scene is edited, and walk off when it is played. A character controller, once there is physics, will want to take the movement and decide itself where the character can go.
+`AnimationSystem::Update` puts each Animator's movement in `Animator::RootMotion`. **Applying it** is separate: `AnimationSystem::ApplyRootMotion` combines it with the `Transform` of each Animator's own entity, before it, and is called after `Update` and before world transforms are computed. Not everything that plays clips wants the scene changed by them. The editor plays clips while the scene is edited, and moving characters there would change the scene being saved, behind the back of undo; it calls it only while the scene is played (see [Editor.md](Editor.md#play-mode)), so characters with root motion walk in place while the scene is edited, and walk off when it is played. A character with a `CharacterController` is still moved this way: the physics step that follows takes the move as the one the character wants, and puts it where the world allows (see [Physics.md](Physics.md#characters)).
 
 ### From the skeleton's space to the Animator's
 
@@ -506,7 +506,6 @@ The rest of the brief's build order: compression (IK has its own list, in [IK.md
 - **A view of a 2D blend space** in the editor: its samples, triangles and the watched character's point drawn on a plane, with samples dragged to place them, as Unreal's blend space editor does. Positions are typed on the node for now.
 - **Naming a blend space's axes**, and giving them ranges, so that the node says "Speed" and "Direction" rather than X and Y.
 
-- **A character controller** to hand root motion to, once there is physics, rather than writing it straight to the Transform. The animation system should go on producing the motion in the target's space; the physics subsystem, not animation, should decide how a target with a controller takes it.
 - **Dispatching events** to scripts and audio, which do not exist yet. Events are listed on the Animator for whatever reads them.
 - **A preview of the extracted root motion path** in the clip import settings.
 

@@ -22,7 +22,8 @@ void RegisterGameplayComponents(ComponentRegistry& registry) {
       .Field<&PlayerCharacter::RunSpeed>("runSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.05f, .unit = "m/s"})
       .Field<&PlayerCharacter::Acceleration>("acceleration", {.min = 0.0f, .max = 1000.0f, .speed = 0.1f, .unit = "m/s\xC2\xB2"})
       .Field<&PlayerCharacter::TurnRate>("turnRate", {.label = "Turn Rate (\xC2\xB0/s)", .hint = FieldHint::Angle, .min = 0.0f, .max = 100.0f})
-      .Field<&PlayerCharacter::IsMovedByRootMotion>("isMovedByRootMotion", {.label = "Moved by Root Motion"});
+      .Field<&PlayerCharacter::IsMovedByRootMotion>("isMovedByRootMotion", {.label = "Moved by Root Motion"})
+      .Field<&PlayerCharacter::JumpSpeed>("jumpSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.05f, .unit = "m/s"});
 
    registry.Register<ThirdPersonCamera>("ThirdPersonCamera")
       .Field<&ThirdPersonCamera::Target>("target", {.hint = FieldHint::Entity})

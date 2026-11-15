@@ -27,9 +27,12 @@ namespace Pikzel {
 // as a keyboard's input does. That also keeps the graph's blend space from popping when a key is
 // pressed.
 //
-// There is no gravity or collision: the character moves over a flat world at the height it
-// starts at, wherever root motion takes it. A physics character controller will take over the
-// moving when there is physics, and take the speed and direction from here.
+// On its own the character has no gravity or collision: it moves over a flat world at the height
+// it starts at, wherever root motion takes it. Give it a CharacterController (see
+// Physics/PhysicsComponents.h) as well, and physics takes the move this system and root motion
+// ask for and resolves it against the world: the character walks into walls, up steps and off
+// ledges. With a controller, the jump action also launches the character upwards at JumpSpeed
+// while it is on the ground.
 struct PlayerCharacter {
    // The input actions it reads (see Input/InputMap.h): an Axis2D to move by, and Buttons to
    // sprint and to jump. An empty name, or one the project has not defined, reads as no input.
@@ -54,6 +57,10 @@ struct PlayerCharacter {
    float TurnRate = 2.0f * std::numbers::pi_v<float>;
    // Whether the animation's root motion moves the character (true), or the system does.
    bool IsMovedByRootMotion = true;
+   // How fast a jump launches a character with a CharacterController upwards, in metres per
+   // second. With gravity g, it rises JumpSpeed^2 / (2g): 4.5 m/s clears about a metre. Zero for no
+   // jump.
+   float JumpSpeed = 4.5f;
 
    // Runtime state, not saved.
 

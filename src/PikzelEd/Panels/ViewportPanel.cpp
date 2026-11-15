@@ -178,6 +178,11 @@ bool ViewportPanel::IsIKViewEnabled() const {
 }
 
 
+bool ViewportPanel::IsPhysicsViewEnabled() const {
+   return m_IsPhysicsViewEnabled;
+}
+
+
 SceneView ViewportPanel::GetSceneView(const Scene& scene) const {
    if (IsViewingGameCamera(scene)) {
       const Entity camera = m_Cameras.GetActiveCamera(scene);
@@ -659,6 +664,10 @@ void ViewportPanel::DrawOverlay(const Scene& scene) {
       ImGui::SameLine();
       ImGui::Checkbox("IK", &m_IsIKViewEnabled);
       ImGui::SetItemTooltip("Draw each IK chain as solved (green if it reached its target, red if not), its target (cyan) and its pole (magenta).");
+
+      ImGui::SameLine();
+      ImGui::Checkbox("Physics", &m_IsPhysicsViewEnabled);
+      ImGui::SetItemTooltip("Draw every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green. While playing, each character's ground spring: its ray (green if grounded, red if too steep, grey if not grounded) and a yellow cross where the ground would be at the spring's rest length.");
 
       ImGui::SameLine();
       const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);

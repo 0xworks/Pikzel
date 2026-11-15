@@ -1,0 +1,516 @@
+#include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Physics/Box3DConversions.h"
+#include "Pikzel/Physics/CharacterMover.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
+#include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/Scene.h"
+
+#include <box3d/box3d.h>
+#include <box3d/collision.h>
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <ranges>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace Pikzel {
+
+using namespace Box3D;
+
+namespace {
+
+// The settings a body was built from. When any of them changes, the body is rebuilt: Box3D can
+// change some of them in place, but rebuilding handles every change the same way, and edits are
+// rare (a designer adjusting a collider while the game runs).
+struct BodySettings {
+   rtm::vector4f scale = rtm::vector_set(1.0f);
+   Collider collider;
+   std::optional<RigidBody> body;
+};
+
+
+bool AreEqual(const rtm::vector4f a, const rtm::vector4f b) {
+   return rtm::vector_all_equal3(a, b);
+}
+
+
+bool AreEqual(const Collider& a, const Collider& b) {
+   return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution;
+}
+
+
+bool AreEqual(const RigidBody& a, const RigidBody& b) {
+   return a.Type == b.Type && a.LinearDamping == b.LinearDamping && a.AngularDamping == b.AngularDamping && a.GravityScale == b.GravityScale && a.CanSleep == b.CanSleep;
+}
+
+
+bool AreEqual(const BodySettings& a, const BodySettings& b) {
+   if (!AreEqual(a.collider, b.collider) || !AreEqual(a.scale, b.scale) || a.body.has_value() != b.body.has_value()) {
+      return false;
+   }
+   return !a.body || AreEqual(*a.body, *b.body);
+}
+
+
+// Whether two Transforms place an entity the same. Scale is left out: a change of scale changes
+// the body's shape, which BodySettings catches.
+bool IsSamePlacement(const Transform& a, const Transform& b) {
+   return AreEqual(a.Translation, b.Translation) && rtm::vector_all_equal(rtm::quat_to_vector(a.Rotation), rtm::quat_to_vector(b.Rotation));
+}
+
+
+BodyType GetBodyType(const BodySettings& settings) {
+   // A Collider without a RigidBody is scenery.
+   return settings.body ? settings.body->Type : BodyType::Static;
+}
+
+
+b3BodyType ToB3BodyType(const BodyType type) {
+   switch (type) {
+      case BodyType::Static:
+         return b3_staticBody;
+      case BodyType::Kinematic:
+         return b3_kinematicBody;
+      case BodyType::Dynamic:
+         return b3_dynamicBody;
+   }
+   return b3_staticBody;
+}
+
+
+float GetLargestAxis(const rtm::vector4f scale) {
+   return std::max({std::abs(rtm::vector_get_x(scale)), std::abs(rtm::vector_get_y(scale)), std::abs(rtm::vector_get_z(scale))});
+}
+
+
+// Adds the collider's shape to body, sized by the entity's world scale (see Collider).
+void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, void* userData) {
+   b3ShapeDef shapeDef = b3DefaultShapeDef();
+   shapeDef.userData = userData;
+   shapeDef.density = collider.Density;
+   shapeDef.baseMaterial.friction = collider.Friction;
+   shapeDef.baseMaterial.restitution = collider.Restitution;
+
+   const b3Vec3 center = ToB3Vector(rtm::vector_mul(collider.Center, scale));
+   switch (collider.Shape) {
+      case ColliderShape::Box: {
+         // A box is a convex hull with eight corners. b3MakeOffsetBoxHull builds one without
+         // allocating, which Box3D then copies into the shape.
+         const rtm::vector4f halfExtents = rtm::vector_max(rtm::vector_abs(rtm::vector_mul(collider.HalfExtents, scale)), rtm::vector_set(0.001f));
+         const b3BoxHull box = b3MakeOffsetBoxHull(rtm::vector_get_x(halfExtents), rtm::vector_get_y(halfExtents), rtm::vector_get_z(halfExtents), center);
+         b3CreateHullShape(body, &shapeDef, &box.base);
+         break;
+      }
+      case ColliderShape::Sphere: {
+         const b3Sphere sphere{.center = center, .radius = std::max(collider.Radius * GetLargestAxis(scale), 0.001f)};
+         b3CreateSphereShape(body, &shapeDef, &sphere);
+         break;
+      }
+      case ColliderShape::Capsule: {
+         // Only the scale along Y stretches the capsule's length; its radius takes the largest
+         // axis, so that it stays round (see Collider).
+         const float radius = std::max(collider.Radius * GetLargestAxis(scale), 0.001f);
+         const float halfLength = std::max(0.5f * collider.Height * std::abs(rtm::vector_get_y(scale)) - radius, 0.0f);
+         const b3Capsule capsule{.center1 = b3Sub(center, {0.0f, halfLength, 0.0f}), .center2 = b3Add(center, {0.0f, halfLength, 0.0f}), .radius = radius};
+         b3CreateCapsuleShape(body, &shapeDef, &capsule);
+         break;
+      }
+   }
+}
+
+
+// A Box3D body, and the entity it belongs to. Every shape's user data points at its PhysicsBody,
+// which is how a query's hit is turned back into an entity. The map holding them is node based, so
+// they stay where they are as others are added and removed.
+struct PhysicsBody {
+   Entity entity;
+   b3BodyId id = b3_nullBodyId;
+   BodySettings settings;
+   BodyType type = BodyType::Static;
+   // How a change of place is noticed. A dynamic body's local Transform as the simulation last
+   // wrote it: when the Transform differs, something else has set it. A static or kinematic body's
+   // world transform as it was last placed at: when its world transform differs, it, or an
+   // ancestor, has moved, and the body follows.
+   Transform lastTransform;
+   Transform lastWorld;
+   // A dynamic body's pose at the last two steps, in world space, which it is drawn between.
+   b3WorldTransform previousPose;
+   b3WorldTransform currentPose;
+};
+
+}
+
+
+struct PhysicsWorld::Impl {
+   b3WorldId worldId = b3_nullWorldId;
+   std::unordered_map<Entity, PhysicsBody> bodies;
+   std::unordered_map<Entity, CharacterMoverState> characters;
+   // Simulated time not yet stepped, in seconds: less than one step.
+   float accumulator = 0.0f;
+
+   Impl() = default;
+   Impl(const Impl&) = delete;
+   Impl& operator=(const Impl&) = delete;
+
+   ~Impl() {
+      Destroy();
+   }
+
+   void Create() {
+      b3WorldDef worldDef = b3DefaultWorldDef();
+      worldDef.gravity = {0.0f, -Gravity, 0.0f};
+      worldId = b3CreateWorld(&worldDef);
+   }
+
+   void Destroy() {
+      // Destroying the world destroys its bodies and shapes with it.
+      if (B3_IS_NON_NULL(worldId)) {
+         b3DestroyWorld(worldId);
+      }
+      worldId = b3_nullWorldId;
+      bodies.clear();
+      characters.clear();
+      accumulator = 0.0f;
+   }
+
+   void CreateBody(PhysicsBody& body, const Transform& placement) {
+      b3BodyDef bodyDef = b3DefaultBodyDef();
+      bodyDef.type = ToB3BodyType(body.type);
+      bodyDef.position = ToB3Pos(placement.Translation);
+      bodyDef.rotation = ToB3Quat(rtm::quat_normalize(placement.Rotation));
+      if (const std::optional<RigidBody>& rigidBody = body.settings.body) {
+         bodyDef.linearDamping = rigidBody->LinearDamping;
+         bodyDef.angularDamping = rigidBody->AngularDamping;
+         bodyDef.gravityScale = rigidBody->GravityScale;
+         bodyDef.enableSleep = rigidBody->CanSleep;
+      }
+      bodyDef.userData = &body;
+      body.id = b3CreateBody(worldId, &bodyDef);
+      CreateShape(body.id, body.settings.collider, body.settings.scale, &body);
+      body.currentPose = b3Body_GetTransform(body.id);
+      body.previousPose = body.currentPose;
+   }
+
+   // Builds, rebuilds and removes bodies to match the scene, and moves those something else has
+   // moved (see "Runtime state" in PhysicsWorld.h). With isAdvancing false (paused), kinematic
+   // bodies are teleported too, rather than swept.
+   void SyncBodies(Scene& scene, const bool isAdvancing) {
+      std::erase_if(bodies, [&](auto& entry) {
+         PhysicsBody& body = entry.second;
+         if (scene.IsValid(body.entity) && scene.Has<Collider>(body.entity)) {
+            return false;
+         }
+         b3DestroyBody(body.id);
+         return true;
+      });
+
+      scene.Each<const Collider, const Transform>([&](const Entity entity, const Collider& collider, const Transform& transform) {
+         const Transform world = scene.ComputeWorldTransform(entity);
+         const RigidBody* rigidBody = scene.TryGet<RigidBody>(entity);
+         BodySettings settings{.scale = world.Scale, .collider = collider, .body = rigidBody ? std::optional(*rigidBody) : std::nullopt};
+
+         auto [found, isNew] = bodies.try_emplace(entity);
+         PhysicsBody& body = found->second;
+         if (!isNew && !AreEqual(body.settings, settings)) {
+            b3DestroyBody(body.id);
+            isNew = true;
+         }
+         if (isNew) {
+            body.entity = entity;
+            body.settings = std::move(settings);
+            body.type = GetBodyType(body.settings);
+            body.lastTransform = transform;
+            body.lastWorld = world;
+            CreateBody(body, world);
+            return;
+         }
+
+         if (body.type == BodyType::Dynamic) {
+            if (IsSamePlacement(transform, body.lastTransform)) {
+               return;
+            }
+            body.lastTransform = transform;
+         } else {
+            // Kinematic bodies sweep to their new place as the simulation steps (see Step). Static
+            // bodies, and kinematic bodies while paused, are teleported.
+            if (IsSamePlacement(world, body.lastWorld) || (body.type == BodyType::Kinematic && isAdvancing)) {
+               return;
+            }
+            body.lastWorld = world;
+         }
+         b3Body_SetTransform(body.id, ToB3Pos(world.Translation), ToB3Quat(rtm::quat_normalize(world.Rotation)));
+         body.currentPose = b3Body_GetTransform(body.id);
+         body.previousPose = body.currentPose;
+      });
+   }
+
+   // Moves every character by how far its Transform moved since the last frame, or, while paused
+   // (deltaTime zero), teleports it there.
+   void MoveCharacters(Scene& scene, const float deltaTime) {
+      std::erase_if(characters, [&](const auto& entry) {
+         return !scene.IsValid(entry.first) || !scene.Has<CharacterController>(entry.first);
+      });
+
+      scene.Each<CharacterController, Transform>([&](const Entity entity, CharacterController& controller, Transform& transform) {
+         const Transform world = scene.ComputeWorldTransform(entity);
+         auto [found, isNew] = characters.try_emplace(entity);
+         CharacterMoverState& state = found->second;
+         if (isNew || deltaTime <= 0.0f) {
+            // A character placed somewhere new has not looked for ground there yet. One that has
+            // not moved (the world is paused) keeps its last probe, to be inspected.
+            const b3Pos position = ToB3Pos(world.Translation);
+            if (isNew || b3LengthSquared(b3SubPos(position, state.position)) > 0.0f) {
+               state.probe.reset();
+            }
+            state.position = position;
+            return;
+         }
+
+         // Whatever moved the Transform this frame (root motion, gameplay) says where the
+         // character would like to go: the move is from where physics last put it to there.
+         const b3Vec3 move = b3SubPos(ToB3Pos(world.Translation), state.position);
+         MoveCharacter(worldId, controller, state, move, -Gravity, deltaTime);
+
+         // Where the capsule ended up becomes the character's place, relative to its parent.
+         Transform placed = world;
+         placed.Translation = FromB3Pos(state.position);
+         transform = RelativeTransform(placed, scene.ComputeParentWorldTransform(entity), transform);
+      });
+   }
+
+   // Takes as many fixed steps as the accumulated time allows (see "The fixed time step" in
+   // PhysicsWorld.h).
+   void Step(Scene& scene, const float deltaTime) {
+      accumulator += deltaTime;
+      const int stepCount = static_cast<int>(accumulator / FixedDeltaTime);
+      accumulator -= static_cast<float>(stepCount) * FixedDeltaTime;
+      if (stepCount == 0) {
+         return;
+      }
+
+      // Kinematic bodies are given the velocity that carries them to their Transform by the end
+      // of this frame's steps. Box3D moves them by it, and contacts push dynamic bodies out of
+      // their way as they go. A body that has not moved is given zero velocity, and is not woken.
+      for (PhysicsBody& body : bodies | std::views::values) {
+         if (body.type != BodyType::Kinematic) {
+            continue;
+         }
+         const Transform world = scene.ComputeWorldTransform(body.entity);
+         const bool isMoving = !IsSamePlacement(world, body.lastWorld);
+         body.lastWorld = world;
+         const b3WorldTransform target{.p = ToB3Pos(world.Translation), .q = ToB3Quat(rtm::quat_normalize(world.Rotation))};
+         b3Body_SetTargetTransform(body.id, target, static_cast<float>(stepCount) * FixedDeltaTime, isMoving);
+      }
+
+      for (int i = 0; i < stepCount; ++i) {
+         for (PhysicsBody& body : bodies | std::views::values) {
+            body.previousPose = body.currentPose;
+         }
+         b3World_Step(worldId, FixedDeltaTime, SubStepCount);
+         for (PhysicsBody& body : bodies | std::views::values) {
+            if (body.type == BodyType::Dynamic) {
+               body.currentPose = b3Body_GetTransform(body.id);
+            }
+         }
+      }
+   }
+
+   // Writes each dynamic body's pose to its Transform, interpolated between its last two steps
+   // by how far the accumulator is into the next one.
+   void WriteDynamicTransforms(Scene& scene) {
+      const float alpha = accumulator / FixedDeltaTime;
+      for (PhysicsBody& body : bodies | std::views::values) {
+         if (body.type != BodyType::Dynamic) {
+            continue;
+         }
+         Transform world = scene.ComputeWorldTransform(body.entity);
+         // Rotation is interpolated by normalised linear interpolation (nlerp), which is close
+         // enough to a true slerp for the small rotation a body makes in one step.
+         const rtm::vector4f previous = FromB3Pos(body.previousPose.p);
+         world.Translation = rtm::vector_lerp(previous, FromB3Pos(body.currentPose.p), alpha);
+         world.Rotation = rtm::quat_lerp(FromB3Quat(body.previousPose.q), FromB3Quat(body.currentPose.q), alpha);
+
+         Transform& transform = scene.Get<Transform>(body.entity);
+         transform = RelativeTransform(world, scene.ComputeParentWorldTransform(body.entity), transform);
+         body.lastTransform = transform;
+      }
+   }
+
+   const PhysicsBody* FindBody(const Entity entity) const {
+      const auto found = bodies.find(entity);
+      return found != bodies.end() ? &found->second : nullptr;
+   }
+
+   const PhysicsBody* FindDynamicBody(const Entity entity) const {
+      const PhysicsBody* body = FindBody(entity);
+      return body != nullptr && body->type == BodyType::Dynamic ? body : nullptr;
+   }
+};
+
+
+namespace {
+
+// Finds the closest hit of a ray or shape cast, passing over the ignored entity's colliders.
+struct ClosestHit {
+   Entity ignored;
+   std::optional<PhysicsHit> hit;
+   float fraction = 1.0f;
+};
+
+
+Entity GetEntity(const b3ShapeId shape) {
+   return static_cast<const PhysicsBody*>(b3Shape_GetUserData(shape))->entity;
+}
+
+
+float FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const float fraction, uint64_t, int, int, void* context) {
+   ClosestHit& closest = *static_cast<ClosestHit*>(context);
+   const Entity entity = GetEntity(shape);
+   if (entity == closest.ignored) {
+      // Ignore this shape, and carry on.
+      return -1.0f;
+   }
+   if (fraction < closest.fraction) {
+      closest.fraction = fraction;
+      closest.hit = PhysicsHit{.point = FromB3Pos(point), .normal = FromB3Vector(normal), .entity = entity};
+   }
+   // Clip the cast here: only closer hits are wanted from now on.
+   return fraction;
+}
+
+}
+
+
+PhysicsWorld::PhysicsWorld()
+: m_Impl(std::make_unique<Impl>()) {}
+
+
+PhysicsWorld::~PhysicsWorld() = default;
+
+
+void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
+   if (B3_IS_NULL(m_Impl->worldId)) {
+      m_Impl->Create();
+   }
+   const bool isAdvancing = deltaTime > 0.0f;
+   m_Impl->SyncBodies(scene, isAdvancing);
+   // Characters move first, so the impulses they give the bodies they walk into are simulated in
+   // this frame's steps.
+   m_Impl->MoveCharacters(scene, deltaTime);
+   if (isAdvancing) {
+      m_Impl->Step(scene, deltaTime);
+      m_Impl->WriteDynamicTransforms(scene);
+   }
+}
+
+
+void PhysicsWorld::Clear() {
+   m_Impl->Destroy();
+}
+
+
+std::optional<PhysicsHit> PhysicsWorld::CastRay(const rtm::vector4f origin, const rtm::vector4f direction, const float maxDistance, const Entity ignored) const {
+   if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
+      return std::nullopt;
+   }
+   ClosestHit closest{.ignored = ignored};
+   b3World_CastRay(m_Impl->worldId, ToB3Pos(origin), ToB3Vector(rtm::vector_mul(direction, maxDistance)), b3DefaultQueryFilter(), FindClosest, &closest);
+   if (closest.hit) {
+      closest.hit->distance = closest.fraction * maxDistance;
+   }
+   return closest.hit;
+}
+
+
+std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored) const {
+   if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
+      return std::nullopt;
+   }
+   // A shape to cast is a "proxy": a few points, rounded by a radius. A sphere is one point with
+   // the sphere's radius, relative to the origin passed alongside it.
+   const b3Vec3 centre{0.0f, 0.0f, 0.0f};
+   const b3ShapeProxy proxy{.points = &centre, .count = 1, .radius = radius};
+   ClosestHit closest{.ignored = ignored};
+   b3World_CastShape(m_Impl->worldId, ToB3Pos(origin), &proxy, ToB3Vector(rtm::vector_mul(direction, maxDistance)), b3DefaultQueryFilter(), FindClosest, &closest);
+   if (closest.hit) {
+      closest.hit->distance = closest.fraction * maxDistance;
+   }
+   return closest.hit;
+}
+
+
+std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius) const {
+   std::vector<Entity> entities;
+   if (B3_IS_NULL(m_Impl->worldId)) {
+      return entities;
+   }
+   const b3Vec3 point{0.0f, 0.0f, 0.0f};
+   const b3ShapeProxy proxy{.points = &point, .count = 1, .radius = radius};
+   b3World_OverlapShape(
+      m_Impl->worldId, ToB3Pos(center), &proxy, b3DefaultQueryFilter(), [](const b3ShapeId shape, void* context) {
+         auto& found = *static_cast<std::vector<Entity>*>(context);
+         const Entity entity = GetEntity(shape);
+         // An entity has one shape today, but a compound collider would report each of its shapes.
+         if (!std::ranges::contains(found, entity)) {
+            found.push_back(entity);
+         }
+         return true;
+      },
+      &entities
+   );
+   return entities;
+}
+
+
+std::optional<CharacterGroundProbe> PhysicsWorld::InspectGroundProbe(const Entity entity) const {
+   const auto found = m_Impl->characters.find(entity);
+   if (found == m_Impl->characters.end() || !found->second.probe) {
+      return std::nullopt;
+   }
+   const GroundProbe& probe = *found->second.probe;
+   const rtm::vector4f origin = FromB3Pos(probe.origin);
+   const auto below = [&](const float distance) {
+      return rtm::vector_sub(origin, rtm::vector_set(0.0f, distance, 0.0f));
+   };
+   return CharacterGroundProbe{
+      .origin = origin,
+      .end = below(probe.reach),
+      .rest = below(probe.restLength),
+      .hit = probe.isHit ? std::optional(below(probe.fraction * probe.reach)) : std::nullopt,
+      .isWalkable = probe.isWalkable,
+   };
+}
+
+
+bool PhysicsWorld::HasBody(const Entity entity) const {
+   return m_Impl->FindBody(entity) != nullptr;
+}
+
+
+rtm::vector4f PhysicsWorld::GetLinearVelocity(const Entity entity) const {
+   const PhysicsBody* body = m_Impl->FindBody(entity);
+   return body != nullptr ? FromB3Vector(b3Body_GetLinearVelocity(body->id)) : rtm::vector_zero();
+}
+
+
+void PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f velocity) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      b3Body_SetLinearVelocity(body->id, ToB3Vector(velocity));
+      b3Body_SetAwake(body->id, true);
+   }
+}
+
+
+void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      b3Body_ApplyLinearImpulseToCenter(body->id, ToB3Vector(impulse), true);
+   }
+}
+
+}

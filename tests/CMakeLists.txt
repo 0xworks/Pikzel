@@ -49,6 +49,9 @@ target_sources(
       Input/InputCodesTests.cpp
       Input/InputMapTests.cpp
       Input/InputStateTests.cpp
+      Physics/CharacterControllerTests.cpp
+      Physics/PhysicsTestUtils.h
+      Physics/PhysicsWorldTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
