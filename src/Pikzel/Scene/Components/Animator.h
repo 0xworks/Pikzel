@@ -50,7 +50,9 @@ struct AnimationEvent {
 //
 // A clip with root motion plays in place, and the Animator's entity is moved by how far the
 // clip moved instead: RootMotion, which AnimationSystem::ApplyRootMotion adds to its
-// Transform (see Animation/RootMotion.h).
+// Transform (see Animation/RootMotion.h). With IsRootMotionApplied off, the clip still plays in
+// place but the entity is not moved: something else moves the character (a gameplay system at a
+// speed of its own, say), and the animation only shows it.
 //
 // Clip starts as the model's first clip for the skeleton, and can be changed.
 struct Animator {
@@ -62,6 +64,9 @@ struct Animator {
    // graph, it scales the graph's time: every clip in it plays at its own speed times this.
    float Speed = 1.0f;
    bool IsLooping = true;
+   // Whether the clips' root motion moves the entity (see above). Off for a character whose
+   // movement is decided by gameplay rather than by its animation.
+   bool IsRootMotionApplied = true;
    // Values for the graph's Float and Bool inputs, by name, set by the editor (and saved) or by
    // gameplay; a Bool as 1 or 0. An input not named here has the graph's default. Names the graph
    // does not have, because an input was renamed or removed, are kept, so that nothing is lost if

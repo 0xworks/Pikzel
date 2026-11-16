@@ -7,6 +7,7 @@
 #include "GameplayTestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <rtm/quatf.h>
@@ -24,11 +25,11 @@ namespace {
 
 constexpr float Pi = std::numbers::pi_v<float>;
 
-// A character that moves itself, turning and changing speed at once, so that each frame's
-// movement is easy to work out.
+// A character that moves itself (it has no Animator to move it by root motion), turning and
+// changing speed at once, so that each frame's movement is easy to work out.
 pk::Entity AddCharacter(pk::Scene& scene) {
    const pk::Entity entity = scene.CreateEntity("Character");
-   scene.Add<pk::PlayerCharacter>(entity, pk::PlayerCharacter{.WalkSpeed = 2.0f, .RunSpeed = 5.0f, .Acceleration = 0.0f, .TurnRate = 0.0f, .IsMovedByRootMotion = false});
+   scene.Add<pk::PlayerCharacter>(entity, pk::PlayerCharacter{.WalkSpeed = 2.0f, .RunSpeed = 5.0f, .Acceleration = 0.0f, .TurnRate = 0.0f});
    return entity;
 }
 
@@ -142,11 +143,24 @@ TEST_CASE("A player character driven by root motion is turned but not moved", "[
    GameplayFixture fixture;
    pk::Scene& scene = fixture.world.GetScene();
    const pk::Entity character = AddCharacter(scene);
-   scene.Get<pk::PlayerCharacter>(character).IsMovedByRootMotion = true;
+   scene.Add<pk::Animator>(character);
 
    fixture.world.Update(WithKeysDown({pk::Key::W}), 0.1f);
    CheckVector(GetFacing(scene, character), 0.0f, 0.0f, -1.0f);
    CheckVector(scene.Get<pk::Transform>(character).Translation, 0.0f, 0.0f, 0.0f);
+   CHECK_THAT(scene.Get<pk::Animator>(character).Inputs.at("Speed"), WithinAbs(2.0f, 1e-5f));
+}
+
+
+TEST_CASE("A player character whose Animator does not apply root motion moves itself", "[gameplay][character]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   const pk::Entity character = AddCharacter(scene);
+   scene.Add<pk::Animator>(character, pk::Animator{.IsRootMotionApplied = false});
+
+   fixture.world.Update(WithKeysDown({pk::Key::W}), 0.1f);
+   CheckVector(scene.Get<pk::Transform>(character).Translation, 0.0f, 0.0f, -0.2f);
+   CHECK_THAT(scene.Get<pk::Animator>(character).Inputs.at("Speed"), WithinAbs(2.0f, 1e-5f));
 }
 
 
@@ -215,4 +229,36 @@ TEST_CASE("A player character with a controller jumps from the ground", "[gamepl
    }
    CHECK(highest > 0.9f);
    CHECK(highest < 1.1f);
+}
+
+
+TEST_CASE("A player character can give its graph the speed physics measured", "[gameplay][character][physics]") {
+   const pk::CharacterMovement movement = GENERATE(pk::CharacterMovement::Kinematic, pk::CharacterMovement::Dynamic);
+   CAPTURE(movement == pk::CharacterMovement::Dynamic ? "Dynamic" : "Kinematic");
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   AddFloorAndWall(scene);
+   const pk::Entity character = AddCharacter(scene);
+   scene.Get<pk::PlayerCharacter>(character).SpeedInputSource = pk::SpeedSource::Measured;
+   scene.Add<pk::Animator>(character, pk::Animator{.IsRootMotionApplied = false});
+   scene.Add<pk::CharacterController>(character, pk::CharacterController{.Movement = movement});
+   const auto speedInput = [&] {
+      return scene.Get<pk::Animator>(character).Inputs.at("Speed");
+   };
+   for (int frame = 0; frame < 30; ++frame) {
+      fixture.world.Update({}, 1.0f / 60.0f);
+   }
+
+   // On open ground, it goes as fast as it was asked to.
+   for (int frame = 0; frame < 30; ++frame) {
+      fixture.world.Update(WithKeysDown({pk::Key::W}), 1.0f / 60.0f);
+   }
+   CHECK_THAT(speedInput(), WithinAbs(2.0f, 0.1f));
+
+   // Against the wall, it is still asked to walk, but is not going anywhere.
+   for (int frame = 0; frame < 90; ++frame) {
+      fixture.world.Update(WithKeysDown({pk::Key::W}), 1.0f / 60.0f);
+   }
+   CHECK_THAT(scene.Get<pk::PlayerCharacter>(character).Speed, WithinAbs(2.0f, 1e-5f));
+   CHECK_THAT(speedInput(), WithinAbs(0.0f, 0.1f));
 }

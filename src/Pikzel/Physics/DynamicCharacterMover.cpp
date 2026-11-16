@@ -115,6 +115,15 @@ void DynamicCharacterMover::SetVerticalSpeed(const float speed) {
 }
 
 
+b3Vec3 DynamicCharacterMover::GetGroundVelocity() const {
+   const b3Vec3 velocity = b3Body_GetLinearVelocity(m_Body);
+   if (!m_IsOnGround || !b3Body_IsValid(m_Ground.body)) {
+      return velocity;
+   }
+   return b3Sub(velocity, b3Body_GetWorldPointVelocity(m_Ground.body, m_Ground.point));
+}
+
+
 void DynamicCharacterMover::Launch() {
    m_IsOnGround = false;
    m_IsWalkable = false;

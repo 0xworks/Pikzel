@@ -434,6 +434,7 @@ struct PhysicsWorld::Impl {
             if (!AreEqual(world.Translation, character.body.lastWorld.Translation)) {
                character.mover.Teleport(ToB3Pos(world.Translation));
                placeAt(world);
+               controller.GroundVelocity = {0.0f, 0.0f, 0.0f};
             }
             return;
          }
@@ -477,8 +478,12 @@ struct PhysicsWorld::Impl {
 
          // Whatever moved the Transform this frame (root motion, gameplay) says where the
          // character would like to go: the move is from where physics last put it to there.
-         const b3Vec3 move = b3SubPos(ToB3Pos(world.Translation), state.position);
+         const b3Pos start = state.position;
+         const b3Vec3 move = b3SubPos(ToB3Pos(world.Translation), start);
          MoveKinematicCharacter(worldId, controller, state, move, -Gravity, deltaTime);
+         const b3Vec3 velocity = b3MulSV(1.0f / deltaTime, b3SubPos(state.position, start));
+         const b3Vec3 groundVelocity = b3Sub(velocity, state.groundVelocity);
+         controller.GroundVelocity = {groundVelocity.x, groundVelocity.y, groundVelocity.z};
 
          // Where the capsule ended up becomes the character's place, relative to its parent.
          Transform placed = world;
@@ -549,6 +554,8 @@ struct PhysicsWorld::Impl {
          CharacterController& controller = scene.Get<CharacterController>(entity);
          controller.IsGrounded = character.mover.IsGrounded();
          controller.VerticalSpeed = b3Body_GetLinearVelocity(character.body.id).y;
+         const b3Vec3 groundVelocity = character.mover.GetGroundVelocity();
+         controller.GroundVelocity = {groundVelocity.x, groundVelocity.y, groundVelocity.z};
          character.writtenVerticalSpeed = controller.VerticalSpeed;
       }
    }

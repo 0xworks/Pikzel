@@ -241,6 +241,9 @@ TEST_CASE("A dynamic character rides a moving platform", "[physics][character][d
    }
    CHECK_THAT(GetX(fixture, character), WithinAbs(GetX(fixture, platform), 0.1f));
    CHECK_THAT(GetY(fixture, character), WithinAbs(0.5f, 0.02f));
+   // Carried, but not walking: over the platform, it is standing still.
+   CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(character)), WithinAbs(1.0f, 0.05f));
+   CHECK(rtm::vector_length3(rtm::vector_load3(&GetController(fixture, character).GroundVelocity)) < 0.05f);
 }
 
 
