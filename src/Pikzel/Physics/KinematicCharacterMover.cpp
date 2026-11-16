@@ -101,7 +101,7 @@ b3Capsule MakeCharacterCapsule(const CharacterController& controller) {
 }
 
 
-void MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, const b3Vec3 move, const float gravity, const float deltaTime) {
+void MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, const b3Vec3 move, const b3QueryFilter filter, const float gravity, const float deltaTime) {
    const b3Capsule capsule = MakeCharacterCapsule(controller);
    const b3Pos start = state.position;
 
@@ -111,7 +111,7 @@ void MoveKinematicCharacter(const b3WorldId world, CharacterController& controll
    const float reach = restLength + std::max(capsule.center1.y - capsule.radius, s_MinGroundReach);
    const b3Pos rayOrigin = b3OffsetPos(state.position, capsule.center1);
    // The skirt, if needed, faces the way the character is moving: it has no velocity of its own.
-   const CharacterGround ground = FindCharacterGround(world, rayOrigin, reach, restLength, capsule.radius, move, std::cos(controller.MaxSlopeAngle));
+   const CharacterGround ground = FindCharacterGround(world, rayOrigin, reach, restLength, capsule.radius, move, std::cos(controller.MaxSlopeAngle), filter);
    // A character moving up (jumping) leaves the ground, rather than the spring pulling it back.
    const bool isRising = controller.VerticalSpeed > 0.0f;
    controller.IsGrounded = ground.isWalkable && !isRising;
@@ -144,7 +144,6 @@ void MoveKinematicCharacter(const b3WorldId world, CharacterController& controll
    // 3. Collide and slide, towards the target.
    const float verticalMove = (controller.VerticalSpeed + state.springSpeed) * deltaTime;
    const b3Pos target = b3OffsetPos(start, b3Add(groundMove, {0.0f, verticalMove, 0.0f}));
-   const b3QueryFilter filter = b3DefaultQueryFilter();
    PlaneGatherer gatherer;
    for (int iteration = 0; iteration < s_MaxIterations; ++iteration) {
       gatherer.origin = state.position;
@@ -166,6 +165,16 @@ void MoveKinematicCharacter(const b3WorldId world, CharacterController& controll
 
    // 5. Clip the vertical speed against what the capsule touches.
    controller.VerticalSpeed = b3ClipVector({0.0f, controller.VerticalSpeed, 0.0f}, gatherer.planes.data(), gatherer.count).y;
+
+   state.touching.clear();
+   for (int i = 0; i < gatherer.count; ++i) {
+      const b3ShapeId shape = gatherer.shapes[i];
+      if (std::ranges::none_of(state.touching, [&](const b3ShapeId touched) {
+             return B3_ID_EQUALS(touched, shape);
+          })) {
+         state.touching.push_back(shape);
+      }
+   }
 }
 
 }

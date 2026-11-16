@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Pikzel/Physics/CollisionLayers.h"
+
 #include <rtm/types.h>
 #include <rtm/vector4f.h>
 
+#include <cstdint>
 #include <numbers>
 
 // The components that put an entity in the physics simulation (see PhysicsWorld.h).
@@ -14,6 +17,10 @@
 //    animation through their Transform, and push dynamic bodies aside without being pushed back.
 //  - CharacterController: a character that walks, rather than tumbles. It has a capsule of its
 //    own and needs no Collider or RigidBody.
+//
+// Colliders and characters are each on a collision layer, which decides what they collide with
+// (see CollisionLayers.h). A Collider that is a sensor collides with nothing, and instead reports
+// what enters and leaves it (see PhysicsEvents.h).
 //
 // The components hold settings only, plus a little runtime state where marked. The Box3D bodies
 // and shapes built from them live in the PhysicsWorld, which builds them when the simulation
@@ -104,6 +111,12 @@ struct Collider {
    // How much of its speed a body keeps when it bounces off the surface: 0 for none, 1 for all.
    // Two touching surfaces use the larger.
    float Restitution = 0.0f;
+   // The collision layer, by index into the project's layers (see CollisionLayers.h).
+   uint32_t Layer = CollisionLayer::Default;
+   // Whether the shape is a sensor, a trigger volume: nothing collides with it or stops at it,
+   // queries pass through it, and the physics world reports what enters and leaves it instead
+   // (see PhysicsEvents.h). A sensor still has mass, from its density, if it is on a RigidBody.
+   bool IsSensor = false;
 };
 
 // Sizes and centres collider to fit around a box, keeping its Shape: the box around an entity's
@@ -174,6 +187,10 @@ enum class CharacterMovement {
 // changing the kind and back does not lose them.
 struct CharacterController {
    CharacterMovement Movement = CharacterMovement::Kinematic;
+   // The collision layer, by index into the project's layers (see CollisionLayers.h): what the
+   // character walks into, stands on and is noticed by. A player's character is usually moved
+   // to the Player layer.
+   uint32_t Layer = CollisionLayer::Character;
    // The capsule's radius, in metres.
    float Radius = 0.3f;
    // The character's height, from its feet to the top of its capsule.

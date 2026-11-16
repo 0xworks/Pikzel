@@ -41,9 +41,10 @@ float GetCapsuleVolume(const b3Capsule& capsule) {
 }
 
 
-void DynamicCharacterMover::Create(const b3WorldId world, const CharacterController& controller, const b3Pos position, void* shapeUserData) {
+void DynamicCharacterMover::Create(const b3WorldId world, const CharacterController& controller, const b3Pos position, b3ShapeDef shapeDef, const b3QueryFilter queryFilter) {
    *this = DynamicCharacterMover{};
    m_World = world;
+   m_QueryFilter = queryFilter;
    m_Capsule = MakeCharacterCapsule(controller);
 
    b3BodyDef anchorDef = b3DefaultBodyDef();
@@ -61,8 +62,6 @@ void DynamicCharacterMover::Create(const b3WorldId world, const CharacterControl
    bodyDef.name = "character";
    m_Body = b3CreateBody(world, &bodyDef);
 
-   b3ShapeDef shapeDef = b3DefaultShapeDef();
-   shapeDef.userData = shapeUserData;
    // Mass is given directly, which is easier to choose for a character than a density.
    shapeDef.density = std::max(controller.Mass, 0.1f) / GetCapsuleVolume(m_Capsule);
    // Friction against the ground would fight the mover joint, which does the character's
@@ -147,7 +146,7 @@ void DynamicCharacterMover::Step(const CharacterController& controller, const b3
    const float reach = m_IsOnGround ? restLength + stepDown : restLength;
    const b3Pos origin = b3OffsetPos(b3Body_GetPosition(m_Body), m_Capsule.center1);
    // The skirt, if needed, faces the way the body is moving.
-   m_Ground = FindCharacterGround(m_World, origin, reach, restLength, m_Capsule.radius, b3Body_GetLinearVelocity(m_Body), std::cos(controller.MaxSlopeAngle), m_Body);
+   m_Ground = FindCharacterGround(m_World, origin, reach, restLength, m_Capsule.radius, b3Body_GetLinearVelocity(m_Body), std::cos(controller.MaxSlopeAngle), m_QueryFilter, m_Body);
 
    // 2. Ground state. A jump ends once the character is no longer moving away from the ground.
    if (m_IsJumping) {

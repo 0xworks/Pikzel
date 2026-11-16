@@ -141,7 +141,9 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&Collider::TubeRadius>("tubeRadius", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::Density>("density", {.min = 0.001f, .max = 1e5f, .speed = 1.0f, .unit = "kg/m\xC2\xB3"})
       .Field<&Collider::Friction>("friction", {.min = 0.0f, .max = 2.0f, .speed = 0.01f})
-      .Field<&Collider::Restitution>("restitution", {.min = 0.0f, .max = 1.0f, .speed = 0.01f});
+      .Field<&Collider::Restitution>("restitution", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Collider::Layer>("layer", {.hint = FieldHint::CollisionLayer})
+      .Field<&Collider::IsSensor>("isSensor", {.label = "Sensor"});
 
    registry.Register<RigidBody>("RigidBody")
       .Field<&RigidBody::Type>("type", {.enumValues = s_BodyTypeValues})
@@ -152,6 +154,7 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
 
    registry.Register<CharacterController>("CharacterController")
       .Field<&CharacterController::Movement>("movement", {.enumValues = s_CharacterMovementValues})
+      .Field<&CharacterController::Layer>("layer", {.hint = FieldHint::CollisionLayer})
       .Field<&CharacterController::Radius>("radius", {.min = 0.01f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
       .Field<&CharacterController::Height>("height", {.min = 0.02f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
       .Field<&CharacterController::StepHeight>("stepHeight", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "m"})

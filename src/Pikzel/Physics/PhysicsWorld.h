@@ -1,9 +1,12 @@
 #pragma once
 
+#include "Pikzel/Physics/CollisionLayers.h"
+#include "Pikzel/Physics/PhysicsEvents.h"
 #include "Pikzel/Scene/Entity.h"
 
 #include <rtm/types.h>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -91,6 +94,38 @@ struct CharacterGroundProbe {
 // Dynamic characters are bodies, and are stepped and drawn like dynamic bodies (see
 // DynamicCharacterMover.h); the frame's move sets the velocity they aim for in its steps.
 //
+// Collision layers
+// ----------------
+// Every collider and character is on a collision layer, and the project's layers say which
+// layers collide (see CollisionLayers.h). The world turns them into Box3D's filter bits (see
+// CollisionFilters.h). Both character movers move by the same rules: a character walks through
+// whatever its layer does not collide with, and finds no ground on it. Queries take a mask of the
+// layers they may hit. The world starts with CollisionLayers::MakeDefault; a program that runs a
+// project's scenes gives it the project's (SetCollisionLayers).
+//
+// Events
+// ------
+// Each Update collects what happened in it (see PhysicsEvents.h): sensors entered and left,
+// contacts begun and ended, and hits. Box3D buffers its events in the world and keeps them only
+// until its next step, so the world reads them after every fixed step, turns their shapes into
+// entities, and appends them to the frame's list: a frame that takes two steps reports both
+// steps' events, in order, and one that takes none reports none from the simulation.
+//
+// Box3D reports an end when a shape is destroyed, after the next step, by which time the shape is
+// gone and its user data cannot be read. So the world keeps its own map from shape ids to
+// entities, and keeps a destroyed shape in it until that step's events have been read. An entity
+// destroyed in gameplay therefore ends its contacts and sensor overlaps a frame or so later, with
+// events naming the entity's stale handle.
+//
+// A body rebuilt because its settings changed (see "Runtime state") is a new shape: it ends
+// what the old one touched and begins again, in that order, in the same frame.
+//
+// Kinematic characters are not bodies, so Box3D reports nothing about them. Once a frame, after
+// a character moves, the world works out what it is touching (the surfaces its move collided
+// with) and which sensors it is inside (an overlap query for sensors only), and reports the
+// difference from the last frame as begins and ends. These events come before the frame's
+// simulation events.
+//
 // Threading
 // ---------
 // Update, and every other function, must be called from one thread at a time. Box3D can spread a
@@ -111,6 +146,9 @@ public:
    static constexpr int SubStepCount = 4;
    // The world's gravity, in metres per second per second, down the engine's -Y.
    static constexpr float Gravity = 9.81f;
+   // The slowest approach, in metres per second, that is reported as a HitEvent (see
+   // PhysicsEvents.h). Slower contacts, such as a body settling, report only that they began.
+   static constexpr float HitSpeedThreshold = 1.0f;
 
    PhysicsWorld();
    ~PhysicsWorld();
@@ -126,25 +164,36 @@ public:
    // paused, does everything but move and advance.
    void Update(Scene& scene, float deltaTime);
 
-   // Throws the simulation away: every body, and the time accumulated towards the next step.
-   // The next Update builds it again from the scene.
+   // Throws the simulation away: every body, the time accumulated towards the next step, and the
+   // last frame's events. The next Update builds it again from the scene. The collision layers
+   // are settings, and are kept.
    void Clear();
+
+   // Replaces the collision layers (see "Collision layers" above). Bodies whose filters change are
+   // rebuilt by the next Update.
+   void SetCollisionLayers(CollisionLayers layers);
+   const CollisionLayers& GetCollisionLayers() const;
+
+   // What happened in the last Update (see "Events" above). Valid until the next Update or Clear.
+   const PhysicsEvents& GetEvents() const;
 
    // Casts a ray from origin, along direction (unit length) for up to maxDistance metres, and
    // returns the first collider it hits, if any. A ray starting inside a collider does not hit
-   // it. Colliders of ignored, such as the entity casting the ray, are passed through.
+   // it. Colliders of ignored, such as the entity casting the ray, are passed through, as are
+   // colliders on layers not in layerMask (see CollisionLayers.h) and sensors.
    //
    // Queries see the simulation as of its last step, which is where bodies are, not where they
    // are drawn (see "The fixed time step"). Before the first Update, there is nothing to hit.
-   std::optional<PhysicsHit> CastRay(rtm::vector4f origin, rtm::vector4f direction, float maxDistance, Entity ignored = {}) const;
+   std::optional<PhysicsHit> CastRay(rtm::vector4f origin, rtm::vector4f direction, float maxDistance, Entity ignored = {}, uint32_t layerMask = AllCollisionLayers) const;
 
    // Sweeps a sphere of the given radius from origin, along direction (unit length) for up to
    // maxDistance metres, and returns the first collider it touches: a ray with thickness, as for
    // a projectile with size, or checking that a character fits through a gap.
-   std::optional<PhysicsHit> CastSphere(rtm::vector4f origin, float radius, rtm::vector4f direction, float maxDistance, Entity ignored = {}) const;
+   std::optional<PhysicsHit> CastSphere(rtm::vector4f origin, float radius, rtm::vector4f direction, float maxDistance, Entity ignored = {}, uint32_t layerMask = AllCollisionLayers) const;
 
-   // Every entity with a collider that overlaps the sphere, each once, in no particular order.
-   std::vector<Entity> OverlapSphere(rtm::vector4f center, float radius) const;
+   // Every entity with a collider on a layer in layerMask that overlaps the sphere, each once, in
+   // no particular order. Sensors are not included: what is inside a sensor is told by its events.
+   std::vector<Entity> OverlapSphere(rtm::vector4f center, float radius, uint32_t layerMask = AllCollisionLayers) const;
 
    // The ground probe of a character with a CharacterController, as cast in its last move. None
    // before it has moved, or after it was placed somewhere new without moving (teleported while
@@ -164,6 +213,12 @@ public:
    // bodies: a kinematic body moves by its Transform. A dynamic character sent upwards is
    // launched: it leaves the ground rather than being held to it.
    void SetLinearVelocity(Entity entity, rtm::vector4f velocity);
+
+   // Puts the entity at position, in world space, at once, as for a respawn: its Transform is set
+   // and its body or character placed there, at rest, without sweeping through what is in between
+   // (as setting the Transform alone would for a character or kinematic body). Its rotation is
+   // kept. A character's position is its feet. An entity with no body has only its Transform set.
+   void Teleport(Scene& scene, Entity entity, rtm::vector4f position);
 
    // Changes a dynamic body's momentum, at its centre of mass, as a kick or an explosion does:
    // its velocity changes by impulse divided by its mass. In kilogram metres per second. Does

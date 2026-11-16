@@ -15,6 +15,7 @@
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/Panels/ClipViewerPanel.h"
+#include "PikzelEd/Panels/CollisionLayersPanel.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
@@ -173,13 +174,14 @@ Editor::Editor(const EditorSettings& settings)
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_World(m_AssetManager, m_ProjectSettings.inputActions)
-, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager}
+, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers}
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
    AddGameplaySystems(m_World);
+   m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    // The graphs edited here are those the engine runs: animation graphs, so far.
    RegisterAnimationNodes(m_GraphNodes);
    // The editor previews the scene while it is edited, and simulates it only while playing.
@@ -193,6 +195,9 @@ Editor::Editor(const EditorSettings& settings)
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
    m_Panels.push_back(std::make_unique<InputPanel>(m_World));
+   m_Panels.push_back(std::make_unique<CollisionLayersPanel>([this](const CollisionLayers& layers) {
+      SetCollisionLayers(layers);
+   }));
    // A saved graph is a changed source: compiling it reloads it into the scene.
    auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_World.GetAnimation(), m_FileDialogs, [this] {
       CompileChangedAssets();
@@ -407,9 +412,27 @@ void Editor::ReloadProjectSettings() {
    try {
       m_ProjectSettings = LoadProjectSettings(m_AssetDatabase.GetProjectDirectory());
       m_World.SetInputActions(m_ProjectSettings.inputActions);
+      m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{} The settings loaded before are still in use.", e.what());
    }
+}
+
+
+void Editor::SetCollisionLayers(const CollisionLayers& layers) {
+   ProjectSettings settings = m_ProjectSettings;
+   settings.collisionLayers = layers;
+   // Changed only once saved, as for the startup scene, so the editor never shows layers the
+   // file does not have. A scene being played picks them up at once: bodies whose filters change
+   // are rebuilt.
+   try {
+      SaveProjectSettings(m_AssetDatabase.GetProjectDirectory(), settings);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+      return;
+   }
+   m_ProjectSettings = std::move(settings);
+   m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
 }
 
 

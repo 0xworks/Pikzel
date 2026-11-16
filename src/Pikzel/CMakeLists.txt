@@ -86,6 +86,8 @@ target_sources(
       Gameplay/PlayerCharacter.cpp
       Gameplay/ThirdPersonCamera.h
       Gameplay/ThirdPersonCamera.cpp
+      Gameplay/Triggers.h
+      Gameplay/Triggers.cpp
 
       Graph/Diagnostic.h
       Graph/Diagnostic.cpp
@@ -123,6 +125,9 @@ target_sources(
       Input/InputState.cpp
 
       Physics/Box3DConversions.h
+      Physics/CollisionFilters.h
+      Physics/CollisionLayers.h
+      Physics/CollisionLayers.cpp
       Physics/KinematicCharacterMover.h
       Physics/KinematicCharacterMover.cpp
       Physics/CharacterGround.h
@@ -131,6 +136,7 @@ target_sources(
       Physics/DynamicCharacterMover.cpp
       Physics/PhysicsComponents.h
       Physics/PhysicsComponents.cpp
+      Physics/PhysicsEvents.h
       Physics/PhysicsWorld.h
       Physics/PhysicsWorld.cpp
 

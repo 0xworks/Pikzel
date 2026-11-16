@@ -10,6 +10,8 @@ class World;
 //
 //  - PlayerCharacter: a character steered by the move input, relative to the camera.
 //  - ThirdPersonCamera: a camera that orbits a character, turned by the look input.
+//  - Pickup and KillZone: trigger volumes that a character collects, or that remove what falls
+//    in (see Triggers.h).
 //
 // Every program that runs scenes, the editor and a game alike, registers these components and
 // adds these systems, so that a scene saved with them plays the same in each. A game built on the

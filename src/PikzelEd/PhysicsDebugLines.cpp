@@ -23,6 +23,9 @@ constexpr std::array<float, 4> s_StaticColor = {0.6f, 0.6f, 0.6f, 1.0f};
 constexpr std::array<float, 4> s_KinematicColor = {0.3f, 0.6f, 1.0f, 1.0f};
 constexpr std::array<float, 4> s_DynamicColor = {1.0f, 0.6f, 0.2f, 1.0f};
 constexpr std::array<float, 4> s_CharacterColor = {0.3f, 1.0f, 0.4f, 1.0f};
+// Sensors, whatever body they are on: nothing collides with them, so they are told apart from
+// the solid shapes around them.
+constexpr std::array<float, 4> s_SensorColor = {1.0f, 0.3f, 0.9f, 1.0f};
 // The colors of a character's ground probe (see AddGroundProbe).
 constexpr std::array<float, 4> s_ProbeGroundedColor = {0.3f, 1.0f, 0.4f, 1.0f};
 constexpr std::array<float, 4> s_ProbeSteepColor = {1.0f, 0.25f, 0.2f, 1.0f};
@@ -243,7 +246,7 @@ void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vecto
       const Transform world = scene.ComputeWorldTransform(entity);
       const Frame frame{.translation = world.Translation, .rotation = world.Rotation};
       const rtm::vector4f centre = rtm::vector_mul(collider.Center, world.Scale);
-      const std::array<float, 4>& color = GetColor(scene.TryGet<RigidBody>(entity));
+      const std::array<float, 4>& color = collider.IsSensor ? s_SensorColor : GetColor(scene.TryGet<RigidBody>(entity));
       const float radius = collider.Radius * GetLargestAxis(world.Scale);
       switch (collider.Shape) {
          case ColliderShape::Box:

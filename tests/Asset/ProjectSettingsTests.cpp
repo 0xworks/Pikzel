@@ -47,6 +47,45 @@ TEST_CASE("Project settings are saved with forward slashes and read back", "[ass
 }
 
 
+TEST_CASE("Collision layers are saved by name, and left out while they are the defaults", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsLayers");
+   pk::SaveProjectSettings(directory.GetPath(), {});
+   CHECK_FALSE(ReadText(directory.GetPath() / pk::ProjectSettingsFileName).contains("collisionLayers"));
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).collisionLayers == pk::CollisionLayers::MakeDefault());
+
+   pk::ProjectSettings settings;
+   settings.collisionLayers.AddLayer("Water");
+   settings.collisionLayers.SetCollides(pk::CollisionLayer::Player, pk::CollisionLayer::Default, false);
+   settings.collisionLayers.SetCollides(6, 6, false);
+   pk::SaveProjectSettings(directory.GetPath(), settings);
+   CHECK(ReadText(directory.GetPath() / pk::ProjectSettingsFileName).contains(R"("name": "Water")"));
+
+   const pk::ProjectSettings loaded = pk::LoadProjectSettings(directory.GetPath());
+   CHECK(loaded.collisionLayers == settings.collisionLayers);
+   CHECK_FALSE(loaded.collisionLayers.DoCollide(pk::CollisionLayer::Default, pk::CollisionLayer::Player));
+}
+
+
+TEST_CASE("Collision layers listed one way collide both ways, and unknown names are errors", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsLayerNames");
+   const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;
+
+   WriteText(file, R"({"format": "Pikzel Project", "version": 1, "collisionLayers": [
+      {"name": "Ground", "collidesWith": ["Mover"]},
+      {"name": "Mover"}
+   ]})");
+   const pk::CollisionLayers layers = pk::LoadProjectSettings(directory.GetPath()).collisionLayers;
+   REQUIRE(layers.GetLayerCount() == 2);
+   CHECK(layers.DoCollide(1, 0));
+   CHECK_FALSE(layers.DoCollide(1, 1));
+
+   WriteText(file, R"({"format": "Pikzel Project", "version": 1, "collisionLayers": [{"name": "Ground", "collidesWith": ["Grund"]}]})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+   WriteText(file, R"({"format": "Pikzel Project", "version": 1, "collisionLayers": [{"name": "A"}, {"name": "A"}]})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+}
+
+
 TEST_CASE("A settings file that cannot be read is an error, not the defaults", "[asset][project]") {
    const TemporaryDirectory directory("ProjectSettingsInvalid");
    const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;

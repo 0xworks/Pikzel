@@ -23,9 +23,9 @@ Physics is set up with three components (`Physics/PhysicsComponents.h`), registe
 
 | Component | What it does |
 |---|---|
-| `Collider` | The entity's collision shape: a box, ramp, sphere, capsule, cylinder, cone or torus, in the entity's local space, with its density, friction and restitution. On its own it makes the entity static scenery. |
+| `Collider` | The entity's collision shape: a box, ramp, sphere, capsule, cylinder, cone or torus, in the entity's local space, with its density, friction and restitution, its collision layer, and whether it is a sensor (a trigger volume). On its own it makes the entity static scenery. |
 | `RigidBody` | With a `Collider`, makes the entity move: **dynamic** (moved by the simulation) or **kinematic** (moved by its Transform, pushing dynamic bodies aside). Damping, gravity scale and whether it may sleep. |
-| `CharacterController` | A walking character: an upright capsule, the height of step it climbs and the steepest slope it stands on, moved kinematically or dynamically. It needs no `Collider` or `RigidBody`. |
+| `CharacterController` | A walking character: an upright capsule on a collision layer, the height of step it climbs and the steepest slope it stands on, moved kinematically or dynamically. It needs no `Collider` or `RigidBody`. |
 
 The components hold settings. The Box3D bodies built from them are runtime state in the `PhysicsWorld`, which builds them when play starts and throws them away when it stops, so a scene can be saved, copied for undo and edited with no physics world. This is the same split as `MeshInstance` and the renderer's GPU meshes.
 
@@ -167,23 +167,72 @@ Each fixed step, before Box3D's:
 
 **What it is not good at.** The character goes only roughly where it is asked: it takes a moment to reach a speed (about `1 / Acceleration` seconds), and it is slowed by what it pushes. Root motion is therefore followed closely but not exactly, and a character's feet may slide a little against an animation that changes speed sharply. Every character is also a body the solver must handle, with two joints, recreated as the ground under it changes.
 
+## Collision layers
+
+Every `Collider` and `CharacterController` is on a collision layer, and the project says which pairs of layers collide (`Physics/CollisionLayers.h`). A new project has six: Default, Static, Player, Character, Trigger and Debris. Everything collides with everything, except that Debris does not block Player or Character (rubble should not trip a character up), and Trigger notices only Default, Player and Character, the things that move of their own accord. A project renames them, adds more (up to 32) and edits the matrix in the editor's **Collision Layers** panel.
+
+**Layers are project settings.** They live in `Project.json` beside the input actions (`ProjectSettings::collisionLayers`), for the same reason: every scene of a game shares them, so a layer means the same thing in each. Components save a layer's index rather than its name, so renaming a layer keeps every collider on it, and only the last layer can be removed, since removing one in the middle would renumber those after it. A collider left on a layer the project no longer has acts as if on Default rather than colliding with nothing. In the file, each layer lists the layers it collides with by name, so it can be read and edited by hand; a pair listed by either layer collides.
+
+**The matrix is symmetric.** Box3D lets two shapes collide only if each accepts the other, so "Player collides with Debris" without "Debris collides with Player" would do nothing. `CollisionLayers::SetCollides` sets both, and the panel shows the matrix as a triangle.
+
+**How layers become Box3D's filter bits.** Box3D gives each shape a 64-bit `categoryBits` (what it is) and `maskBits` (what it accepts), and two shapes collide when `(a.mask & b.category) && (a.category & b.mask)`. Queries and sensors use the same test. The physics world lays the bits out as one per layer in bits 0 to 31, plus bit 63 for every sensor (`Physics/CollisionFilters.h`):
+
+| | category | mask |
+|---|---|---|
+| Solid shape on layer L | bit L | layers L collides with, and the sensor bit |
+| Sensor on layer S | the sensor bit | layers S collides with |
+| Query with a layer mask | every bit | the layer mask |
+| A character's own queries, on layer C | bit C | layers C collides with |
+
+Working through the test: solid shapes collide when their layers do; a sensor notices a solid shape when their layers do (the solid shape accepts every sensor, and the sensor checks the layer); a sensor never notices another sensor (neither accepts the sensor bit); and a query never hits a sensor, because a layer mask has no bit 63. That last one matters: Box3D's queries do not skip sensors of their own accord, so without it a ray would stop at a trigger volume, and a kinematic character, which is moved by queries, would walk into one as if it were a wall. One shared sensor bit, rather than a second bit per layer, is what leaves room for 32 layers in 64 bits. A query's category has every bit set, so it is accepted by every solid shape whatever that shape's layer collides with: a ray for Debris finds debris, though debris collides with nothing on the ray's side.
+
+**Characters follow their layer too.** A kinematic character's collide, plane and cast queries, and both movers' ground rays, use a filter made as if the query were a solid shape on the character's layer, so a character on Player walks through Debris and finds no ground on it. A dynamic character's capsule is a solid shape on its layer like any other.
+
+**Changing layers while the game runs.** The world compares each body's filter with the one it was built with, and rebuilds the bodies whose filters changed, the same way as for any other change of settings. So does a changed `Layer` field. (Box3D can change a shape's filter in place, but rebuilding handles every change one way.)
+
+## Sensors and events
+
+A `Collider` with `IsSensor` is a trigger volume: a Box3D sensor shape, which nothing collides with, queries pass through, and which reports what enters and leaves it instead. Gameplay reacts to that, and to bodies touching and hitting each other, through `PhysicsWorld::GetEvents` (`Physics/PhysicsEvents.h`):
+
+- `SensorEvent`: the sensor and visitor entities, and whether it began or ended overlapping.
+- `ContactEvent`: two entities that began or ended touching.
+- `HitEvent`: two entities that hit faster than `PhysicsWorld::HitSpeedThreshold` (1 m/s), with the point, the normal and the approach speed, for impact sounds and damage.
+
+**A per-frame list, read when gameplay wants it.** Each `Update` clears the lists and fills them with what happened in it, in order. They are kept until the next `Update`, so a system reading them in `LateUpdate` sees this frame's events, right after the physics step that produced them, and one reading them in `Update` sees last frame's; either way each event is seen once. The alternative, callbacks into gameplay as Box3D reports each event, was not chosen: gameplay reacting to an event often destroys an entity (a collected pickup) or moves one (a respawn), and doing that while the physics world is in the middle of reporting is how use-after-free bugs are made. A list is also the easiest thing to hand to C# scripts later: the events are plain structs with entity handles and no physics types.
+
+**Several steps in a frame.** Box3D buffers events in the world and keeps them only until its next step, so the world reads them after every fixed step and appends them to the frame's lists. A frame that takes three steps reports all three steps' events; a frame that takes none reports none from the simulation. Box3D gives begins and ends in separate arrays; ends are read first, because within one step an end can only have come before a begin (a body rebuilt before the step ends its old shape's contacts and begins its new one's).
+
+**Destroyed entities.** Box3D reports an end when a shape is destroyed, but only after the next step, by which time the shape is gone and its user data, which is how a query's hit becomes an entity, can no longer be read. So the world keeps its own map from shape ids to entities. A Box3D shape id carries a generation, which goes up when a slot is reused, so an old id never finds a new shape. A destroyed body's shapes stay in the map until the step after their destruction has been read, and then go. An entity destroyed in gameplay therefore ends its contacts and overlaps in the next frame that steps, in events naming its old handle. Entity handles are versioned too, so that handle never comes to mean another entity, and gameplay checks `Scene::IsValid` before touching either entity of an event, which it must do anyway: one system may destroy an entity a later event in the same list names.
+
+**Who visits sensors.** Box3D only checks a shape against sensors if the shape has sensor events enabled. The world enables them on sensors (a sensor with them off looks for nothing) and on every dynamic and kinematic shape, but not on static ones: static scenery does not move, so it cannot enter or leave a sensor, and a trigger resting on the floor would otherwise report the floor. Contact and hit events are enabled on every solid shape; Box3D only reports contacts involving a body that moves, so this costs nothing for scenery against scenery, and collecting the events is cheap next to solving the contacts.
+
+**Kinematic characters.** A kinematic character has no body, so Box3D knows nothing of what it touches or which sensors it is inside. The world works both out once a frame, after the character moves: what it touches are the shapes of the collision planes from its last collide, and the sensors it is inside come from an overlap query of its capsule whose filter finds only sensors that accept the character's layer. It reports the difference from the last frame as begins and ends, and ends everything when the character is destroyed or stops being kinematic. Keyed by entity rather than shape, these events are not disturbed by a sensor being rebuilt. Dynamic characters are bodies, and Box3D reports their events like any other's.
+
+**Known rough edges.** A body rebuilt because its settings changed ends and begins its contacts again in the same frame. A torus, being several capsules, could begin the same contact twice if two of its capsules touch the same thing at once. Neither matters to the triggers below, and both could be filtered if a game needs it.
+
+**Teleporting.** Respawning a character by setting its Transform would sweep it there, colliding with everything in between, since a moved Transform is how characters are asked to walk. `PhysicsWorld::Teleport` puts an entity's body or character at a position at once, at rest, and sets its Transform to match.
+
+**The engine's triggers.** `Pickup` and `KillZone` (`Gameplay/Triggers.h`) are trigger volumes that need no code, and the worked example of reading events: a pickup is collected and destroyed when a player character enters it, and a kill zone respawns a character that enters it at another entity, or destroys anything else (see [Gameplay.md](Gameplay.md#trigger-volumes)).
+
 ## Queries
 
 `PhysicsWorld` answers questions about the world, for gameplay (through `GameplayContext::physics`) and anything else that holds the world:
 
-- `CastRay(origin, direction, maxDistance, ignored)`: the first collider a ray hits.
-- `CastSphere(origin, radius, direction, maxDistance, ignored)`: the first collider a moving sphere touches, a ray with thickness.
-- `OverlapSphere(center, radius)`: every entity with a collider touching a sphere.
+- `CastRay(origin, direction, maxDistance, ignored, layerMask)`: the first collider a ray hits.
+- `CastSphere(origin, radius, direction, maxDistance, ignored, layerMask)`: the first collider a moving sphere touches, a ray with thickness.
+- `OverlapSphere(center, radius, layerMask)`: every entity with a collider touching a sphere.
 
-A hit is a `PhysicsHit`: the entity, the point, the surface normal and the distance. Each Box3D shape's user data points at the record of the body it belongs to, which holds the entity, so turning a hit back into an entity costs nothing. The entity to ignore, usually the one asking, is skipped in Box3D's callback rather than by collision filters, which do not exist yet (see below).
+A hit is a `PhysicsHit`: the entity, the point, the surface normal and the distance. Each Box3D shape's user data points at the record of the body it belongs to, which holds the entity, so turning a hit back into an entity costs nothing. The layer mask (all layers by default; `LayerMask(layer)` makes one for one layer) is Box3D's query filter (see "Collision layers"). Sensors are never hit. The entity to ignore, usually the one asking, is skipped in Box3D's callback rather than by a filter, since filters are about kinds of thing, not one entity.
 
 Queries see the simulation as of its last step, which is where bodies really are, not the interpolated poses they are drawn at.
 
 ## The editor
 
-The viewport's **Physics** toggle draws every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green (`PikzelEd/PhysicsDebugLines.cpp`). The wireframes are built from the components, sized as the physics world sizes its shapes, rather than taken from the physics world, so they show while the scene is edited, with no physics world, and follow a collider's fields as they are dragged.
+The viewport's **Physics** toggle draws every collider: static grey, kinematic blue, dynamic orange, sensors magenta whatever body they are on, and characters' capsules green (`PikzelEd/PhysicsDebugLines.cpp`). The wireframes are built from the components, sized as the physics world sizes its shapes, rather than taken from the physics world, so they show while the scene is edited, with no physics world, and follow a collider's fields as they are dragged.
 
 While the scene plays, the view also draws each character's ground spring, from `PhysicsWorld::InspectGroundProbe`: the ray down from the capsule's lower hemisphere to where it hit (green if that grounded the character, red if the ground was too steep, grey if it did not ground it, as while jumping), the rest of its reach in grey, and a yellow cross where the ground would be with the spring at its rest length. The gap between the yellow cross and the hit is how far the spring is squashed or stretched: on flat ground at rest they meet, and stepping up onto a ledge shows the hit jump above the cross for a few frames as the spring lifts the capsule. The ray is drawn where it was cast, at the start of the character's last move (for a dynamic character, its last fixed step), so at a run it trails the capsule by a few centimetres. A character standing on its skirt shows the skirt ray that held it up, off to the side of the capsule's centre.
+
+The properties panel shows a `Layer` field as a dropdown of the project's layer names (the field has `FieldHint::CollisionLayer`, so any component's layer field gets the same), and a collider's **Sensor** checkbox. The **Collision Layers** panel (View menu) edits the layer names and the matrix, saving `Project.json` on each change; a scene being played picks the change up at once, as the bodies concerned are rebuilt.
 
 ## Threading
 
@@ -192,8 +241,6 @@ Everything runs on the calling thread. Box3D can spread a step across worker thr
 ## Not yet
 
 - **Collider cooking:** convex hulls and triangle meshes built from models by the asset pipeline, with no GPU needed.
-- **Collision layers and filtering**, and queries that take them.
-- **Contact and trigger events** delivered to gameplay systems: sensors (Box3D's triggers) and contact begin/end.
 - **Joints and constraints**, then ragdolls and powered ragdolls driven towards an animated pose, once Box3D's joint support is checked.
 - **Moving platforms for kinematic characters** (dynamic characters ride them already), and a spring arm for the third person camera using `CastSphere`.
 - **Editing collider sizes in the viewport**, with handles on the wireframes.

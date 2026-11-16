@@ -1,6 +1,7 @@
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Gameplay/PlayerCharacter.h"
 #include "Pikzel/Gameplay/ThirdPersonCamera.h"
+#include "Pikzel/Gameplay/Triggers.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/World.h"
 
@@ -45,12 +46,19 @@ void RegisterGameplayComponents(ComponentRegistry& registry) {
       .Field<&ThirdPersonCamera::MaxPitch>("maxPitch", {.hint = FieldHint::Angle, .min = -1.5f, .max = 1.5f})
       .Field<&ThirdPersonCamera::LookAction>("lookAction")
       .Field<&ThirdPersonCamera::IsPitchInverted>("isPitchInverted", {.label = "Invert Pitch"});
+
+   registry.Register<Pickup>("Pickup")
+      .Field<&Pickup::Value>("value");
+
+   registry.Register<KillZone>("KillZone")
+      .Field<&KillZone::Respawn>("respawn", {.hint = FieldHint::Entity});
 }
 
 
 void AddGameplaySystems(World& world) {
    world.AddGameplaySystem(std::make_unique<PlayerCharacterSystem>());
    world.AddGameplaySystem(std::make_unique<ThirdPersonCameraSystem>());
+   world.AddGameplaySystem(std::make_unique<TriggerSystem>());
 }
 
 }

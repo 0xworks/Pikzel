@@ -101,6 +101,15 @@ The camera is placed in LateUpdate, after root motion has moved the target this 
 
 Nothing stops the camera passing through walls yet. A spring arm, which pulls the camera in towards the pivot when something is in the way, needs collision queries, and comes with physics.
 
+### Trigger volumes
+
+`Pickup` and `KillZone` (`Gameplay/Triggers.h`) each go on an entity with a `Collider` that is a sensor, usually on the Trigger layer. `TriggerSystem` runs them in LateUpdate, from the physics world's sensor events for the frame (see [Physics.md](Physics.md#sensors-and-events)):
+
+- A **pickup** is collected when an entity with a `PlayerCharacter` enters it: the entity is destroyed, its `Value` added to the total collected since play started, and the total logged.
+- A **kill zone** removes what falls into it. A character that enters is teleported to the position of the zone's `Respawn` entity, at rest (`PhysicsWorld::Teleport`); with no respawn entity, or for anything that is not a character, such as a crate knocked off the edge, the entity is destroyed.
+
+They are also the pattern for a game's own triggers: in LateUpdate, go through `context.physics.GetEvents().sensors`, check that both entities are still valid (a pickup two characters reached in the same step is destroyed by the first event), look at their components, and act.
+
 ### Setting up a playable character
 
 In the editor:
@@ -110,6 +119,7 @@ In the editor:
 3. Add a camera (or use the scene's), make it the primary camera, add a **Third Person Camera** component, and choose the character as its target. Place the camera behind the character.
 4. The project's input settings need the actions the components name: `Move` (Axis2D), `Look` (Delta2D), `Sprint` and `Jump` (Buttons). The names are fields of the components, so a project that calls them something else can say so.
 5. Press Play, click in the viewport to give the game the input, and steer with the keyboard and mouse or a gamepad.
+6. For something to do: add a few small boxes, tick **Sensor** on their colliders, set their layer to Trigger and give them a **Pickup**; and a wide sensor box below the level with a **Kill Zone** whose respawn is an empty entity where the character starts. Put the character's controller on the Player layer.
 
 ## A game's own gameplay in C++
 

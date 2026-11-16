@@ -8,6 +8,7 @@
 #include <box3d/types.h>
 
 #include <optional>
+#include <vector>
 
 // Moving a character's capsule through the physics world: the algorithm behind
 // CharacterController with CharacterMovement::Kinematic. Internal to src/Pikzel/Physics (it works
@@ -85,12 +86,17 @@ struct KinematicCharacterMoverState {
    b3Vec3 groundVelocity = {0.0f, 0.0f, 0.0f};
    // The last ground probe, if the character has moved since it was placed.
    std::optional<GroundProbe> probe;
+   // The shapes the capsule touched at the end of the last move (the planes of the last collide
+   // in step 3), each once: what the character is in contact with, for contact events.
+   std::vector<b3ShapeId> touching;
 };
 
 // Moves the character by one frame (see above) in world, towards state.position + move, and
-// updates state.position to where it got to. gravity is the world's gravity along Y (negative
-// for down), in metres per second per second. Updates controller.VerticalSpeed and
-// controller.IsGrounded. deltaTime must be greater than zero.
-void MoveKinematicCharacter(b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, b3Vec3 move, float gravity, float deltaTime);
+// updates state.position to where it got to. Every query hits only what filter lets it: the
+// shapes the character's collision layer collides with, and never sensors (see
+// CollisionFilters.h). gravity is the world's gravity along Y (negative for down), in metres per
+// second per second. Updates controller.VerticalSpeed and controller.IsGrounded. deltaTime must be
+// greater than zero.
+void MoveKinematicCharacter(b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, b3Vec3 move, b3QueryFilter filter, float gravity, float deltaTime);
 
 }
