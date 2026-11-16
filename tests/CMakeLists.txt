@@ -51,6 +51,8 @@ target_sources(
       Input/InputMapTests.cpp
       Input/InputStateTests.cpp
       Physics/CharacterControllerTests.cpp
+      Physics/DynamicCharacterTests.cpp
+      Physics/CharacterMovementComparisonTests.cpp
       Physics/FitColliderTests.cpp
       Physics/PhysicsTestUtils.h
       Physics/PhysicsWorldTests.cpp

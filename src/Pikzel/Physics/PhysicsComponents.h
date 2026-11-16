@@ -129,20 +129,40 @@ void FitCollider(Collider& collider, rtm::vector4f boundsMin, rtm::vector4f boun
 constexpr int ColliderHullSides = 16;
 constexpr int ColliderTorusSegments = 16;
 
+// How a CharacterController's capsule is moved through the world. The names match BodyType's,
+// because the characters behave as those bodies do: a kinematic character goes where it is told
+// and nothing pushes it back; a dynamic one has a mass and is part of the simulation. (Box3D calls
+// the two its "geometric" and "dynamic" movers.)
+enum class CharacterMovement {
+   // Moved by queries, not simulated (Physics/KinematicCharacterMover.h): the character goes
+   // exactly where gameplay and root motion ask, unless something is in the way. Like a kinematic
+   // body, it pushes any dynamic body touching its capsule out of the way as if it were infinitely
+   // heavy: it shoves a tonne as easily as a crate, holds up a crate dropped on it, and is never
+   // moved by anything that hits it. Unlike one, it has no body in the simulation, so queries do
+   // not find it and moving platforms do not carry it.
+   Kinematic,
+   // A rigid body that cannot rotate, driven towards the velocity gameplay asks for by a joint
+   // with a limited force (Physics/DynamicCharacterMover.h). It is part of the simulation like
+   // anything else, with a mass: a heavy ball knocks it aside, it strains against things too
+   // heavy for its force, it presses down on what it stands on, and it rides moving platforms.
+   // In exchange, it goes only roughly where it is asked: it takes time to speed up, and is
+   // slowed by what it pushes.
+   Dynamic,
+};
+
 // A character that walks over the world, steered by gameplay and animation, rather than a body
-// that the simulation pushes around.
+// that the simulation tumbles around.
 //
-// A rigid body is the wrong tool for a character: friction fights its walking, it topples over,
-// it bounces off steps, and it slides down slopes it should stand on. Games instead move a
-// character's shape themselves and use the physics world only to find what it would hit. That is
-// what this does, with Box3D's mover (see Physics/CharacterMover.h).
+// A plain rigid body is the wrong tool for a character: friction fights its walking, it topples
+// over, it bounces off steps, and it slides down slopes it should stand on. Both kinds of
+// Movement avoid that, in different ways (see CharacterMovement and docs/Physics.md).
 //
 // The character moves by its Transform. Each frame, whatever moved it (root motion, or a gameplay
-// system) says where it would like to be, and the physics step then moves its capsule as far
-// towards there as the world allows: sliding along walls, stepping up onto low ledges, riding
+// system) says where it would like to be, and the physics step then moves its capsule towards
+// there as far as the world allows: sliding along walls, stepping up onto low ledges, riding
 // over bumps and down slopes, and falling when there is nothing beneath it. The Transform is set
-// to where the capsule ended up. Gameplay and animation keep full control of how the character
-// moves; physics only says where it cannot go.
+// to where the capsule ended up. A kinematic character goes where it is told; a dynamic one is
+// given the move's speed (its horizontal part) as the velocity to aim for.
 //
 // The capsule is upright, whichever way the entity faces, and its bottom is StepHeight above the
 // entity's origin, which is the character's feet. The gap is held open by a spring (Box3D's
@@ -150,9 +170,10 @@ constexpr int ColliderTorusSegments = 16;
 // walk up a step instead of being stopped by its edge, and keeps it on the ground going down
 // one.
 //
-// The character pushes dynamic bodies it walks into. It is not itself a body: other bodies do not
-// collide with it, and queries do not find it.
+// Some fields are used by one kind of Movement only, as marked. The others are kept, so that
+// changing the kind and back does not lose them.
 struct CharacterController {
+   CharacterMovement Movement = CharacterMovement::Kinematic;
    // The capsule's radius, in metres.
    float Radius = 0.3f;
    // The character's height, from its feet to the top of its capsule.
@@ -171,10 +192,31 @@ struct CharacterController {
    float SpringFrequency = 5.0f;
    float SpringDampingRatio = 1.0f;
 
+   // Dynamic movement only.
+
+   // The character's mass, in kilograms: how hard it is to knock aside, and how heavily it
+   // presses on what it stands on.
+   float Mass = 80.0f;
+   // How quickly the character reaches the speed it is asked for, as a fraction of that speed
+   // gained per second: at 20, it takes about a twentieth of a second.
+   float Acceleration = 20.0f;
+   // How quickly the character loses speed it is not asked for on the ground (after being
+   // knocked aside, say), as a fraction of its speed lost per second.
+   float Friction = 8.0f;
+   // The fraction of Acceleration the character has in the air, or on ground too steep to stand
+   // on. Low values keep a jump on the course it started on.
+   float AirControl = 0.25f;
+   // The most force, in newtons, the character can use to reach the velocity it is asked for, on
+   // the ground and in the air. It decides how hard the character pushes things, and how hard it
+   // is to knock off course. The air value is small, so that a jump keeps its momentum.
+   float MaxGroundForce = 6000.0f;
+   float MaxAirForce = 1500.0f;
+
    // Runtime state, not saved.
 
    // The character's upward speed in metres per second. Gravity reduces it in the air, and
-   // gameplay sets it to jump (see PlayerCharacter).
+   // gameplay sets it to jump (see PlayerCharacter). A dynamic character's is its body's, as of
+   // the last physics step; setting it changes the body's velocity.
    float VerticalSpeed = 0.0f;
    // Whether the character stood on walkable ground after the last physics step.
    bool IsGrounded = false;

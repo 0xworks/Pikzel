@@ -145,7 +145,7 @@ Animation graphs are built on the engine's node graph framework (see [docs/NodeG
 
 ## Physics
 
-Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get box, sphere and capsule colliders, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's geometric mover: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates.
+Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get box, sphere and capsule colliders, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's character movers: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates. A kinematic character goes exactly where it is told; a dynamic one is a body with mass, knocked aside by heavy things and carried by moving platforms.
 
 Still to come: mesh and convex hull colliders from models, collision layers, contact and trigger events, joints, and ragdolls.
 

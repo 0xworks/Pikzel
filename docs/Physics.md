@@ -9,7 +9,7 @@ The code is in `src/Pikzel/Physics/`. The simulation itself is [Box3D](https://g
 Box3D and Jolt were the candidates. Jolt is mature, has shipped in many games and is Godot's default; Box3D was released in 2026 and is at version 0.1. Box3D was chosen anyway:
 
 - **It can be learned from.** Its solver is the same wide, SIMD, soft-step design as Box2D v3, which Catto explains in talks and on his blog, and its code is small and readable. That suits a codebase meant to be studied, where Jolt's size would hide how things work.
-- **Its character mover is the right model.** Box3D provides the pieces of a geometric character controller (collision planes, a plane solver, a capsule cast) rather than a finished controller class. A character moved by gameplay and root motion, with physics only saying where it cannot go, falls out of them directly (see [Characters](#characters)).
+- **Its character movers are the right model.** Box3D provides the pieces of a kinematic character controller (collision planes, a plane solver, a capsule cast) and of a dynamic one (mover and pogo joints) rather than a finished controller class. A character moved by gameplay and root motion, with physics only saying where it cannot go, falls out of them directly, and so does one that is part of the simulation (see [Characters](#characters)).
 - **It performs well.** Box2D v3's solver is fast, and Box3D carries its design over; published benchmarks put it ahead of Jolt on large scenes.
 
 Being young has costs, managed as follows:
@@ -25,7 +25,7 @@ Physics is set up with three components (`Physics/PhysicsComponents.h`), registe
 |---|---|
 | `Collider` | The entity's collision shape: a box, ramp, sphere, capsule, cylinder, cone or torus, in the entity's local space, with its density, friction and restitution. On its own it makes the entity static scenery. |
 | `RigidBody` | With a `Collider`, makes the entity move: **dynamic** (moved by the simulation) or **kinematic** (moved by its Transform, pushing dynamic bodies aside). Damping, gravity scale and whether it may sleep. |
-| `CharacterController` | A walking character: an upright capsule, the height of step it climbs and the steepest slope it stands on. It needs no `Collider` or `RigidBody`. |
+| `CharacterController` | A walking character: an upright capsule, the height of step it climbs and the steepest slope it stands on, moved kinematically or dynamically. It needs no `Collider` or `RigidBody`. |
 
 The components hold settings. The Box3D bodies built from them are runtime state in the `PhysicsWorld`, which builds them when play starts and throws them away when it stops, so a scene can be saved, copied for undo and edited with no physics world. This is the same split as `MeshInstance` and the renderer's GPU meshes.
 
@@ -94,15 +94,33 @@ The physics world is runtime state, like the camera stack (see [Scene.md](Scene.
 
 ## Characters
 
-A rigid body is the wrong tool for a character. Friction fights its walking, it topples over, it bounces off the edges of steps and slides down slopes it should stand on, and gameplay can only push it with forces and hope. Games instead move a character's shape themselves and use the physics world only to find out what it would hit. Box3D's term is a *geometric mover*; Unity's `CharacterController` and Unreal's `CharacterMovementComponent` work the same way.
+A plain rigid body is the wrong tool for a character. Friction fights its walking, it topples over, it bounces off the edges of steps and slides down slopes it should stand on, and gameplay can only push it with forces and hope. There are two ways round that, and `CharacterController` offers both, chosen by its `Movement` field:
 
-`CharacterController` works with how characters already move. A character's Transform is moved by root motion, or by `PlayerCharacter` for clips made to play in place, exactly as before there was physics. The physics step takes the difference between where the character was and where its Transform now is as the move it *wants*, finds how much of that move the world allows, and puts the Transform there. Animation and gameplay keep full control of how the character moves; physics only says where it cannot go. Neither the animation system nor `PlayerCharacter` knows about physics, apart from the jump.
+- **Kinematic** (the default). Move the character's shape directly and use the physics world only to find out what it would hit: a *kinematic character controller*, as PhysX, Bullet and Godot call it, and as Unity's `CharacterController` and Unreal's `CharacterMovementComponent` work. Box3D's term is a *geometric mover*, since it is built from geometric queries. The character goes exactly where it is told unless something is in the way. It is not part of the simulation, but it pushes whatever touches its capsule out of the way as if it were infinitely heavy (see "Pushing" below).
+- **Dynamic.** Make the character a rigid body after all, but one that cannot rotate, with no friction, steered by joints rather than by forces gameplay applies: a *dynamic mover*. It is part of the simulation, with a mass and a limited strength, so it is knocked aside by a heavy ball, strains against a heavy crate, weighs down a seesaw and rides a lift. In exchange it goes only roughly where it is told.
 
-### Moving the capsule
+The difference is in how the character meets other bodies, not in how it walks: on its own, on static ground, the two move almost the same. Side by side (`tests/Physics/CharacterMovementComparisonTests.cpp`):
 
-The algorithm is in `Physics/CharacterMover.cpp`, after Box3D's own sample movers. Each frame:
+| | Kinematic | Dynamic |
+|---|---|---|
+| A 1 m ball (524 kg) thrown at it at 6 m/s | Does not move; the ball bounces off | Knocked about a metre aside |
+| Walking at 3 m/s into a 1 m cube weighing a tonne, for 2 s | Shoves it over 5 m, at walking speed | Moves it about half a metre, straining |
+| A crate dropped on its head | Holds it up | Holds it up |
+| Standing on a kinematic platform that moves | Left behind | Carried along |
 
-1. **The ground spring.** The capsule floats `StepHeight` above the character's feet. A ray cast down from its lower hemisphere looks for ground; if it finds walkable ground within reach, a spring (Box3D's "pogo") pushes or pulls the capsule towards its rest height above it, and the character is grounded.
+The names are `BodyType`'s, deliberately: a kinematic character behaves as a kinematic body does (it goes where its Transform says, and pushes dynamic bodies aside without being pushed back), and a dynamic character as a dynamic body does. The one way a kinematic character differs from a kinematic body is that it has no body in the simulation, so queries do not find it.
+
+Which to use is a design decision, not a quality one. A game that wants precise, predictable control (a platformer's jumps, a character whose feet must match its animation exactly) wants kinematic movement; one that wants its characters to be part of a physical world wants dynamic.
+
+Both work with how characters already move. A character's Transform is moved by root motion, or by `PlayerCharacter` for clips made to play in place, exactly as before there was physics. The physics step takes the difference between where the character was and where its Transform now is as the move it *wants*. A kinematic character finds how much of that move the world allows; a dynamic character takes the move's horizontal speed as the velocity to aim for. Either way the Transform is then put where the capsule ended up. Neither the animation system nor `PlayerCharacter` knows about physics, apart from the jump, and neither knows which kind of movement a character has.
+
+Both float the capsule above the ground on a spring along a ray, for the same reasons (see "Why float the capsule?" below), find that ray's ground the same way (see "The skirt" below), and share the controller's capsule, step height, slope limit and spring settings. The fields used by one kind only are marked in `PhysicsComponents.h`.
+
+### Moving the capsule kinematically
+
+The algorithm is in `Physics/KinematicCharacterMover.cpp`, after Box3D's own sample movers. Each frame:
+
+1. **The ground spring.** The capsule floats `StepHeight` above the character's feet. A ray cast down from its lower hemisphere looks for ground, with a skirt of rays around it if it finds none walkable (see "The skirt"); if walkable ground is found within reach, a spring (Box3D's "pogo") pushes or pulls the capsule towards its rest height above it, and the character is grounded.
 2. **Gravity**, in the air only. On the ground the vertical speed is zero, and the spring holds the character at the right height.
 3. **Collide and slide.** Find the planes of the surfaces the capsule touches (`b3World_CollideMover`); find the position closest to the target that is on the right side of all of them (`b3SolvePlanes`); sweep the capsule towards it (`b3World_CastMover`), stopping at anything the planes did not know about. Repeat from where it got to, a few times at most.
 4. **Push** dynamic bodies among the planes out of the way.
@@ -110,17 +128,40 @@ The algorithm is in `Physics/CharacterMover.cpp`, after Box3D's own sample mover
 
 **Why float the capsule?** A capsule on the ground is stopped by the edge of every step, and catches on small bumps. Floating it lets a step lower than `StepHeight` pass beneath, and the ray, finding the higher ground, lifts the capsule onto it. The ray reaches `StepHeight` further than the rest height, so walking off a step or down a slope the spring pulls the character down to the ground below, rather than letting it launch off the edge.
 
+**The skirt.** One ray is not always enough. With the character's centre just past the edge of a ledge, or balanced on a rail thinner than the capsule, the ray misses, though most of the capsule is over solid ground: the character drops until its rounded bottom catches the edge, then slides off. So when the central ray finds nothing walkable, eight more are cast from a ring at the capsule's radius around it, and of their walkable hits, the one needing the least spring movement is used. The ring faces the way the character is heading, so a tie goes to the ray in front. With no walkable hit, the central one is kept, and the character slides off the steep ground it found. Box3D's dynamic mover sample introduced it; both movers share it, in `Physics/CharacterGround.cpp`. It costs nothing when the central ray finds ground, which is nearly always. The price is visual: a character can stand with up to its radius hanging over an edge, and walking off one it hovers that much further before it falls.
+
 **Slopes.** Ground steeper than `MaxSlopeAngle` is not walkable: the spring ignores it, so the character falls against it and slides down its plane. On walkable ground the move is tilted to follow the slope, by `-(n.x·x + n.z·z) / n.y` for a ground normal `n` and a move `(x, z)`. Without it the spring alone would carry the character up a slope, lagging behind and leaving the feet a few centimetres into the ground at a run.
 
 **Why no gravity on the ground?** An early version applied gravity all the time, as Box3D's samples do. A spring holding up a constant force settles compressed, by `g·dt·(2ζ + ωdt)/ω`, which left characters standing 1.3 cm into the ground. With the ground holding the character, the spring rests at its rest length.
 
 **The character's velocity.** The character has no velocity of its own apart from falling: its horizontal movement comes from its Transform each frame. That keeps root motion exact, and is why the mover runs once per frame with the frame's length rather than at the fixed step. Moving a character is a series of queries, not a simulation, so the length of the step does not change how it behaves.
 
-**Pushing.** For each dynamic body it touches, the character applies the impulse that makes the body's velocity at the contact point, along the contact normal, match the character's: the solver's contact constraint, with the character treated as infinitely heavy. `impulse = -(v_rel · n) / k`, where `k = 1/m + (r × n) · I⁻¹ (r × n)` is how hard the body is to move along `n` at that point, its mass and its resistance to turning together. The character pushes at the speed it meant to go, not the speed it managed: pressed against a crate it has barely moved, and would push nothing.
+**Pushing.** For each dynamic body it touches, the character applies the impulse that makes the body's velocity at the contact point, along the contact normal, match the character's: the solver's contact constraint, with the character treated as infinitely heavy. `impulse = -(v_rel · n) / k`, where `k = 1/m + (r × n) · I⁻¹ (r × n)` is how hard the body is to move along `n` at that point, its mass and its resistance to turning together. The character pushes at the speed it meant to go, not the speed it managed: pressed against a crate it has barely moved, and would push nothing. The push applies to every dynamic body touching the capsule, whichever side it touches from and whether or not the character is moving: a crate dropped on the character's head is pushed up, against its fall, every frame, and so rests there; a ball thrown at it has its speed into the character cancelled, and bounces off. Nothing the simulation does moves a kinematic character.
 
 **Jumping.** Gameplay sets `VerticalSpeed`, and gravity brings it back down. `PlayerCharacter` does this when the jump action is pressed and the controller says the character is on the ground, at `JumpSpeed` (rising `JumpSpeed² / 2g`, a little less with gravity applied once a frame).
 
-**Limitations.** The character is not a body. Other bodies do not collide with it (it pushes them, but a falling crate passes through it), and queries do not find it. Giving it a kinematic capsule body is the obvious next step, with care that the mover ignores its own shape and does not push things twice. Moving platforms do not carry the character yet either.
+**Limitations.** The character is not a body. Queries do not find it, moving platforms do not carry it, and it has no mass: it pushes a tonne as easily as a crate, and nothing can push it back. Dynamic movement is the answer to all three.
+
+### Moving the capsule dynamically
+
+The algorithm is in `Physics/DynamicCharacterMover.cpp`, after the dynamic mover in Box3D's samples, which follows Tom Waterson's GDC talk on physics-driven characters. The capsule is a dynamic body whose rotation is locked (`b3MotionLocks`), so whatever hits it, it stays upright; the entity faces whichever way gameplay turns its Transform, and only its position is simulated. Two joints steer it:
+
+- **The mover joint** joins the body to an anchor and drives its horizontal velocity towards a target, with no more than a given force (`MaxGroundForce`, or `MaxAirForce` in the air). The force limit is what makes the character physical: a heavy ball rolling into it needs more force to stop than the joint has, and knocks it aside; a crate it can push, it pushes, and is slowed by. The anchor is a static body of the character's own, or, when the character stands on a kinematic body, that body, so the target velocity is relative to it and the character rides moving platforms with no code of its own.
+- **The pogo joint** holds the capsule above the ground, between the ray's origin on the capsule and where it hit, as the kinematic mover's spring does. It is a velocity constraint whose target speed comes from a spring, rather than a spring force: the body is held up rigidly against gravity, so it does not sink into the ground as a spring holding up a weight would (the problem described under "Why no gravity on the ground?"), and eases towards its rest height. It is attached to the body under the ray, so a character on a seesaw pushes its end down with its weight. Its force is limited to many times the character's weight, pushing up and pulling down; while jumping it may cushion a landing but not pull the character down.
+
+Each fixed step, before Box3D's:
+
+1. **The pogo ray**, reaching `StepHeight` past the rest height while grounded, as before. If it finds no walkable ground, the skirt is cast, as for a kinematic character; here the ring faces the way the body is moving.
+2. **Ground state:** on the ground if the ray hit something and the character is not jumping; walkable if that ground is not too steep. On steep ground the joint's force fades out over 0.2 s, so the character slides off rather than walking up it.
+3. **The anchor**, recreating the mover joint if it changed.
+4. **The target velocity**, by Quake's movement model (`PM_Friction` and `PM_Accelerate`): start from the body's velocity relative to the anchor; on the ground, take some away by `Friction`; then add speed towards the direction asked for, at `Acceleration` (scaled by `AirControl` in the air), until the speed that way is what was asked for. Speed the character was not asked for (from being knocked aside, or running off a ledge) is not cancelled outright: friction wears it away on the ground, and in the air it is kept. Quake scales acceleration by the speed asked for; here it is at least 3 m/s, so that, with `Acceleration` at least `Friction`, a slow walk reaches its speed rather than settling where friction and acceleration balance below it.
+5. **The pogo joint**, recreated when the ground body changes (carrying the old joint's spring state over, so stepping from one body onto another does not jolt it), otherwise moved to the new hit.
+
+**Fixed steps.** Unlike the kinematic mover, which moves once a frame, this runs at every fixed step, because it steers a body the simulation moves: the ground under it, and so the pogo and friction, changes between steps. The velocity asked for is worked out once a frame, from the frame's move, and used for each of that frame's steps. The character's position is written to its Transform interpolated between steps, like any dynamic body's, and the next frame's move is measured from there.
+
+**Jumping** works the same from gameplay's side: set `VerticalSpeed`. Physics writes the body's vertical speed to the controller after each update, and notices when gameplay has set something else; it then sets the body's vertical velocity to it, plus that of the ground under the character (jumping off a rising lift goes higher), and *launches* the character, stopping the pogo from pulling it back down. `PhysicsWorld::ApplyImpulse` and `SetLinearVelocity` launch a dynamic character too when they push it upwards, so an explosion can throw it into the air.
+
+**What it is not good at.** The character goes only roughly where it is asked: it takes a moment to reach a speed (about `1 / Acceleration` seconds), and it is slowed by what it pushes. Root motion is therefore followed closely but not exactly, and a character's feet may slide a little against an animation that changes speed sharply. Every character is also a body the solver must handle, with two joints, recreated as the ground under it changes.
 
 ## Queries
 
@@ -138,7 +179,7 @@ Queries see the simulation as of its last step, which is where bodies really are
 
 The viewport's **Physics** toggle draws every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green (`PikzelEd/PhysicsDebugLines.cpp`). The wireframes are built from the components, sized as the physics world sizes its shapes, rather than taken from the physics world, so they show while the scene is edited, with no physics world, and follow a collider's fields as they are dragged.
 
-While the scene plays, the view also draws each character's ground spring, from `PhysicsWorld::InspectGroundProbe`: the ray down from the capsule's lower hemisphere to where it hit (green if that grounded the character, red if the ground was too steep, grey if it did not ground it, as while jumping), the rest of its reach in grey, and a yellow cross where the ground would be with the spring at its rest length. The gap between the yellow cross and the hit is how far the spring is squashed or stretched: on flat ground at rest they meet, and stepping up onto a ledge shows the hit jump above the cross for a few frames as the spring lifts the capsule. The ray is drawn where it was cast, at the start of the character's last move, so at a run it trails the capsule by a few centimetres.
+While the scene plays, the view also draws each character's ground spring, from `PhysicsWorld::InspectGroundProbe`: the ray down from the capsule's lower hemisphere to where it hit (green if that grounded the character, red if the ground was too steep, grey if it did not ground it, as while jumping), the rest of its reach in grey, and a yellow cross where the ground would be with the spring at its rest length. The gap between the yellow cross and the hit is how far the spring is squashed or stretched: on flat ground at rest they meet, and stepping up onto a ledge shows the hit jump above the cross for a few frames as the spring lifts the capsule. The ray is drawn where it was cast, at the start of the character's last move (for a dynamic character, its last fixed step), so at a run it trails the capsule by a few centimetres. A character standing on its skirt shows the skirt ray that held it up, off to the side of the capsule's centre.
 
 ## Threading
 
@@ -150,6 +191,6 @@ Everything runs on the calling thread. Box3D can spread a step across worker thr
 - **Collision layers and filtering**, and queries that take them.
 - **Contact and trigger events** delivered to gameplay systems: sensors (Box3D's triggers) and contact begin/end.
 - **Joints and constraints**, then ragdolls and powered ragdolls driven towards an animated pose, once Box3D's joint support is checked.
-- **The character as a body** (see [Characters](#characters)), moving platforms, and a spring arm for the third person camera using `CastSphere`.
+- **Moving platforms for kinematic characters** (dynamic characters ride them already), and a spring arm for the third person camera using `CastSphere`.
 - **Editing collider sizes in the viewport**, with handles on the wireframes.
 - **Multithreaded stepping** through a job system.

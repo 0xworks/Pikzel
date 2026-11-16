@@ -1,4 +1,4 @@
-#include "Pikzel/Physics/CharacterMover.h"
+#include "Pikzel/Physics/KinematicCharacterMover.h"
 
 #include <box3d/box3d.h>
 #include <box3d/collision.h>
@@ -16,7 +16,7 @@ namespace {
 // once; a mesh can give a plane per triangle touched, so there is room to spare. Planes beyond
 // this are dropped, which at worst lets the capsule press a little into a crowded corner.
 constexpr int s_MaxPlanes = 32;
-// How many times a frame the capsule collides, solves and casts (step 3 in CharacterMover.h).
+// How many times a frame the capsule collides, solves and casts (step 3 in KinematicCharacterMover.h).
 // Each pass resolves what the last ran into; moves that need more than a few are rare, and
 // running out only shortens the move this frame.
 constexpr int s_MaxIterations = 5;
@@ -101,7 +101,7 @@ b3Capsule MakeCharacterCapsule(const CharacterController& controller) {
 }
 
 
-void MoveCharacter(const b3WorldId world, CharacterController& controller, CharacterMoverState& state, const b3Vec3 move, const float gravity, const float deltaTime) {
+void MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, const b3Vec3 move, const float gravity, const float deltaTime) {
    const b3Capsule capsule = MakeCharacterCapsule(controller);
    const b3Pos start = state.position;
 
@@ -110,12 +110,12 @@ void MoveCharacter(const b3WorldId world, CharacterController& controller, Chara
    const float restLength = capsule.center1.y;
    const float reach = restLength + std::max(capsule.center1.y - capsule.radius, s_MinGroundReach);
    const b3Pos rayOrigin = b3OffsetPos(state.position, capsule.center1);
-   const b3RayResult ground = b3World_CastRayClosest(world, rayOrigin, {0.0f, -reach, 0.0f}, b3DefaultQueryFilter());
+   // The skirt, if needed, faces the way the character is moving: it has no velocity of its own.
+   const CharacterGround ground = FindCharacterGround(world, rayOrigin, reach, restLength, capsule.radius, move, std::cos(controller.MaxSlopeAngle));
    // A character moving up (jumping) leaves the ground, rather than the spring pulling it back.
    const bool isRising = controller.VerticalSpeed > 0.0f;
-   const bool isWalkable = ground.hit && ground.normal.y >= std::cos(controller.MaxSlopeAngle);
-   controller.IsGrounded = isWalkable && !isRising;
-   state.probe = GroundProbe{.origin = rayOrigin, .reach = reach, .restLength = restLength, .isHit = ground.hit, .fraction = ground.hit ? ground.fraction : 1.0f, .isWalkable = isWalkable};
+   controller.IsGrounded = ground.isWalkable && !isRising;
+   state.probe = GroundProbe{.origin = ground.origin, .reach = reach, .restLength = restLength, .isHit = ground.isHit, .fraction = ground.fraction, .isWalkable = ground.isWalkable};
    b3Vec3 groundMove = move;
    if (controller.IsGrounded) {
       const float offset = ground.fraction * reach - restLength;

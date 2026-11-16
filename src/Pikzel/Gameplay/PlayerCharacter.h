@@ -32,7 +32,8 @@ namespace Pikzel {
 // Physics/PhysicsComponents.h) as well, and physics takes the move this system and root motion
 // ask for and resolves it against the world: the character walks into walls, up steps and off
 // ledges. With a controller, the jump action also launches the character upwards at JumpSpeed
-// while it is on the ground.
+// while it is on the ground. The system works the same whichever kind of movement the controller
+// has (kinematic or dynamic: see CharacterMovement).
 struct PlayerCharacter {
    // The input actions it reads (see Input/InputMap.h): an Axis2D to move by, and Buttons to
    // sprint and to jump. An empty name, or one the project has not defined, reads as no input.

@@ -17,6 +17,11 @@ constexpr std::array s_BodyTypeValues = {
    EnumValue{"Dynamic", static_cast<int64_t>(BodyType::Dynamic)},
 };
 
+constexpr std::array s_CharacterMovementValues = {
+   EnumValue{"Kinematic", static_cast<int64_t>(CharacterMovement::Kinematic)},
+   EnumValue{"Dynamic", static_cast<int64_t>(CharacterMovement::Dynamic)},
+};
+
 constexpr std::array s_ColliderShapeValues = {
    EnumValue{"Box", static_cast<int64_t>(ColliderShape::Box)},
    EnumValue{"Sphere", static_cast<int64_t>(ColliderShape::Sphere)},
@@ -146,13 +151,20 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&RigidBody::CanSleep>("canSleep");
 
    registry.Register<CharacterController>("CharacterController")
+      .Field<&CharacterController::Movement>("movement", {.enumValues = s_CharacterMovementValues})
       .Field<&CharacterController::Radius>("radius", {.min = 0.01f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
       .Field<&CharacterController::Height>("height", {.min = 0.02f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
       .Field<&CharacterController::StepHeight>("stepHeight", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "m"})
       .Field<&CharacterController::MaxSlopeAngle>("maxSlopeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f})
       .Field<&CharacterController::GravityScale>("gravityScale", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&CharacterController::SpringFrequency>("springFrequency", {.min = 0.1f, .max = 60.0f, .speed = 0.05f, .unit = "Hz"})
-      .Field<&CharacterController::SpringDampingRatio>("springDampingRatio", {.min = 0.0f, .max = 10.0f, .speed = 0.01f});
+      .Field<&CharacterController::SpringDampingRatio>("springDampingRatio", {.min = 0.0f, .max = 10.0f, .speed = 0.01f})
+      .Field<&CharacterController::Mass>("mass", {.min = 0.1f, .max = 1e5f, .speed = 0.5f, .unit = "kg"})
+      .Field<&CharacterController::Acceleration>("acceleration", {.min = 0.0f, .max = 200.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&CharacterController::Friction>("friction", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&CharacterController::AirControl>("airControl", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&CharacterController::MaxGroundForce>("maxGroundForce", {.min = 0.0f, .max = 1e6f, .speed = 10.0f, .unit = "N"})
+      .Field<&CharacterController::MaxAirForce>("maxAirForce", {.min = 0.0f, .max = 1e6f, .speed = 10.0f, .unit = "N"});
 }
 
 }
