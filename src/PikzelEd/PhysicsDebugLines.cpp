@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <numbers>
 #include <optional>
 #include <utility>
@@ -31,6 +32,15 @@ constexpr std::array<float, 4> s_ProbeGroundedColor = {0.3f, 1.0f, 0.4f, 1.0f};
 constexpr std::array<float, 4> s_ProbeSteepColor = {1.0f, 0.25f, 0.2f, 1.0f};
 constexpr std::array<float, 4> s_ProbeIdleColor = {0.5f, 0.5f, 0.5f, 1.0f};
 constexpr std::array<float, 4> s_ProbeRestColor = {1.0f, 0.9f, 0.2f, 1.0f};
+// The colors of joints (see AddJoint): their frame and limits, the line to the body they connect
+// to, and a joint that has broken.
+constexpr std::array<float, 4> s_JointColor = {1.0f, 0.85f, 0.1f, 1.0f};
+constexpr std::array<float, 4> s_JointLimitColor = {0.2f, 0.9f, 1.0f, 1.0f};
+constexpr std::array<float, 4> s_JointLinkColor = {0.55f, 0.5f, 0.3f, 1.0f};
+constexpr std::array<float, 4> s_JointBrokenColor = {1.0f, 0.2f, 0.2f, 1.0f};
+// The size of a joint's drawing in the world, in metres: the length of its axis, and the radius of
+// its limit arcs.
+constexpr float s_JointSize = 0.3f;
 
 // Line segments in a whole circle.
 constexpr int s_CircleSegments = 32;
@@ -221,6 +231,153 @@ void AddGroundProbe(std::vector<DebugLine>& lines, const CharacterGroundProbe& p
 }
 
 
+Frame ToFrame(const JointFrame& frame) {
+   return {.translation = frame.position, .rotation = frame.rotation};
+}
+
+
+// A joint's frames in the world, as the components place them, for when the physics world has
+// none: while the scene is edited, or while the joint waits for its bodies. Both frames are on the
+// entity, as they are when the joint is built, except a distance joint's second end, which is its
+// ConnectedAnchor on the connected entity, or in the world.
+template<typename T>
+JointPose ComputeJointPose(const Scene& scene, const Entity entity, const T& joint, const Entity connected) {
+   const Transform world = scene.ComputeWorldTransform(entity);
+   const JointFrame local = GetJointFrame(joint, world.Scale);
+   const JointFrame frame{.position = rtm::vector_add(world.Translation, rtm::quat_mul_vector3(local.position, world.Rotation)), .rotation = rtm::quat_mul(local.rotation, world.Rotation)};
+   JointPose pose{.connected = frame, .entity = frame};
+   if constexpr (std::same_as<T, DistanceJoint>) {
+      pose.connected.position = joint.ConnectedAnchor;
+      if (!connected.IsNull()) {
+         const Transform connectedWorld = scene.ComputeWorldTransform(connected);
+         pose.connected.position = rtm::vector_add(connectedWorld.Translation, rtm::quat_mul_vector3(rtm::vector_mul(joint.ConnectedAnchor, connectedWorld.Scale), connectedWorld.Rotation));
+      }
+   }
+   return pose;
+}
+
+
+// A small cross of the frame's three axes at its origin: the pivot.
+void AddPivot(std::vector<DebugLine>& lines, const Frame& frame, const float size, const std::array<float, 4>& color) {
+   for (const rtm::vector4f axis : {s_X, s_Y, s_Z}) {
+      lines.push_back({.from = frame.ToWorld(rtm::vector_mul(axis, -size)), .to = frame.ToWorld(rtm::vector_mul(axis, size)), .color = color});
+   }
+}
+
+
+// The lines for one kind of joint's limits, in its frames (see JointPose): the range of angles
+// or translations is drawn on the connected frame, which the limits are measured from, and the
+// entity's frame shows where in it the joint is now.
+
+void AddJointLimits(std::vector<DebugLine>& lines, const HingeJoint& joint, const Frame& connected, const Frame& entity) {
+   // Angles turn about Z, from X towards Y. The line along the entity's X is the hinge's angle.
+   lines.push_back({.from = entity.ToWorld(rtm::vector_zero()), .to = entity.ToWorld(rtm::vector_mul(s_X, s_JointSize)), .color = s_JointColor});
+   if (joint.IsLimitEnabled) {
+      const float lower = std::min(joint.LowerAngle, joint.UpperAngle);
+      AddArc(lines, connected, rtm::vector_zero(), s_X, s_Y, s_JointSize, lower, std::abs(joint.UpperAngle - joint.LowerAngle), s_JointLimitColor);
+   }
+}
+
+
+void AddJointLimits(std::vector<DebugLine>& lines, const SliderJoint& joint, const Frame& connected, const Frame&) {
+   if (joint.IsLimitEnabled) {
+      const rtm::vector4f lower = connected.ToWorld(rtm::vector_mul(s_Z, joint.LowerTranslation));
+      const rtm::vector4f upper = connected.ToWorld(rtm::vector_mul(s_Z, joint.UpperTranslation));
+      lines.push_back({.from = lower, .to = upper, .color = s_JointLimitColor});
+      for (const float end : {joint.LowerTranslation, joint.UpperTranslation}) {
+         AddArc(lines, connected, rtm::vector_mul(s_Z, end), s_X, s_Y, 0.25f * s_JointSize, 0.0f, 2.0f * Pi, s_JointLimitColor);
+      }
+   }
+}
+
+
+void AddJointLimits(std::vector<DebugLine>& lines, const BallJoint& joint, const Frame& connected, const Frame& entity) {
+   // The cone: lines from the pivot at the cone's angle from Z, and the circle they end on.
+   if (joint.IsConeLimitEnabled) {
+      const float angle = std::clamp(joint.ConeAngle, 0.0f, Pi);
+      const rtm::vector4f centre = rtm::vector_mul(s_Z, s_JointSize * std::cos(angle));
+      const float radius = s_JointSize * std::sin(angle);
+      AddArc(lines, connected, centre, s_X, s_Y, radius, 0.0f, 2.0f * Pi, s_JointLimitColor);
+      for (const rtm::vector4f across : {s_X, s_Y, rtm::vector_neg(s_X), rtm::vector_neg(s_Y)}) {
+         lines.push_back({.from = connected.ToWorld(rtm::vector_zero()), .to = connected.ToWorld(rtm::vector_add(centre, rtm::vector_mul(across, radius))), .color = s_JointLimitColor});
+      }
+   }
+   // The twist range about the entity's own axis, with its X axis showing the twist now.
+   lines.push_back({.from = entity.ToWorld(rtm::vector_zero()), .to = entity.ToWorld(rtm::vector_mul(s_X, 0.5f * s_JointSize)), .color = s_JointColor});
+   if (joint.IsTwistLimitEnabled) {
+      const float lower = std::min(joint.LowerTwistAngle, joint.UpperTwistAngle);
+      AddArc(lines, Frame{.translation = entity.translation, .rotation = connected.rotation}, rtm::vector_zero(), s_X, s_Y, 0.5f * s_JointSize, lower, std::abs(joint.UpperTwistAngle - joint.LowerTwistAngle), s_JointLimitColor);
+   }
+}
+
+
+void AddJointLimits(std::vector<DebugLine>&, const FixedJoint&, const Frame&, const Frame&) {
+   // Nothing moves: the pivot is all there is to show.
+}
+
+
+void AddJointLimits(std::vector<DebugLine>& lines, const DistanceJoint& joint, const Frame& connected, const Frame& entity) {
+   // The joint's two ends, joined; with the limit on, a ring around the far end at each length.
+   const rtm::vector4f from = entity.ToWorld(rtm::vector_zero());
+   const rtm::vector4f to = connected.ToWorld(rtm::vector_zero());
+   lines.push_back({.from = from, .to = to, .color = s_JointColor});
+   AddPivot(lines, connected, 0.25f * s_JointSize, s_JointColor);
+   if (joint.IsLimitEnabled) {
+      const rtm::vector4f direction = rtm::vector_normalize3(rtm::vector_sub(from, to), s_Y);
+      const rtm::vector4f across = rtm::vector_normalize3(rtm::vector_cross3(direction, std::abs(rtm::vector_get_y(direction)) < 0.9f ? s_Y : s_X));
+      const rtm::vector4f other = rtm::vector_cross3(direction, across);
+      const Frame world{.translation = to, .rotation = rtm::quat_identity()};
+      for (const float length : {joint.MinLength, joint.MaxLength}) {
+         AddArc(lines, world, rtm::vector_mul(direction, length), across, other, 0.25f * s_JointSize, 0.0f, 2.0f * Pi, s_JointLimitColor);
+      }
+   }
+}
+
+
+void AddJointLimits(std::vector<DebugLine>& lines, const WheelJoint& joint, const Frame& connected, const Frame&) {
+   // The suspension slides along the connected frame's X.
+   if (joint.IsSuspensionLimitEnabled) {
+      lines.push_back({.from = connected.ToWorld(rtm::vector_mul(s_X, joint.LowerSuspension)), .to = connected.ToWorld(rtm::vector_mul(s_X, joint.UpperSuspension)), .color = s_JointLimitColor});
+   }
+}
+
+
+// Draws a joint: a cross at its pivot, its axis (the frame's Z) as a line out of it, its limits,
+// and a dim line from the pivot to the body it connects to. While the scene plays, the frames are
+// the simulation's (PhysicsWorld::InspectJoint), so the limits stay with the connected body and
+// the entity's frame turns within them; otherwise they come from the components, as they would be
+// built. A broken joint, or one that cannot be built yet, is drawn from its components, in red if
+// it is broken.
+template<typename T>
+void AddJoint(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const Entity entity, const T& joint, const JointType type) {
+   const Entity connected = joint.ConnectedBody.Value != 0 ? scene.FindEntity(joint.ConnectedBody) : Entity{};
+   const std::optional<JointPose> simulated = physics.InspectJoint(entity, type);
+   const JointPose pose = simulated ? *simulated : ComputeJointPose(scene, entity, joint, connected);
+   const Frame connectedFrame = ToFrame(pose.connected);
+   const Frame entityFrame = ToFrame(pose.entity);
+   const std::array<float, 4>& color = joint.IsBroken ? s_JointBrokenColor : s_JointColor;
+
+   AddPivot(lines, entityFrame, 0.25f * s_JointSize, color);
+   if constexpr (requires { joint.Axis; }) {
+      lines.push_back({.from = entityFrame.ToWorld(rtm::vector_zero()), .to = entityFrame.ToWorld(rtm::vector_mul(s_Z, s_JointSize)), .color = color});
+   }
+   if (!joint.IsBroken) {
+      AddJointLimits(lines, joint, connectedFrame, entityFrame);
+   }
+   if (!connected.IsNull() && type != JointType::Distance) {
+      lines.push_back({.from = entityFrame.ToWorld(rtm::vector_zero()), .to = scene.ComputeWorldTransform(connected).Translation, .color = s_JointLinkColor});
+   }
+}
+
+
+template<typename T>
+void AddJointsOf(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const JointType type) {
+   scene.Each<const T>([&](const Entity entity, const T& joint) {
+      AddJoint(lines, scene, physics, entity, joint, type);
+   });
+}
+
+
 const std::array<float, 4>& GetColor(const RigidBody* body) {
    if (body == nullptr) {
       return s_StaticColor;
@@ -288,6 +445,13 @@ void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vecto
          AddGroundProbe(lines, *probe, controller.IsGrounded, capsule.radius);
       }
    });
+
+   AddJointsOf<HingeJoint>(lines, scene, physics, JointType::Hinge);
+   AddJointsOf<SliderJoint>(lines, scene, physics, JointType::Slider);
+   AddJointsOf<BallJoint>(lines, scene, physics, JointType::Ball);
+   AddJointsOf<FixedJoint>(lines, scene, physics, JointType::Fixed);
+   AddJointsOf<DistanceJoint>(lines, scene, physics, JointType::Distance);
+   AddJointsOf<WheelJoint>(lines, scene, physics, JointType::Wheel);
 }
 
 }

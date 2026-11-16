@@ -56,6 +56,7 @@ target_sources(
       Physics/CharacterMovementComparisonTests.cpp
       Physics/CollisionLayerTests.cpp
       Physics/FitColliderTests.cpp
+      Physics/JointTests.cpp
       Physics/PhysicsTestUtils.h
       Physics/PhysicsEventTests.cpp
       Physics/PhysicsWorldTests.cpp

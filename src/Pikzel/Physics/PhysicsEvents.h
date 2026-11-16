@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/Entity.h"
 
 #include <rtm/types.h>
@@ -7,7 +8,8 @@
 #include <vector>
 
 // What happened in the physics world during one frame, for gameplay to react to: things entering
-// and leaving trigger volumes, bodies starting and stopping touching, and hard impacts.
+// and leaving trigger volumes, bodies starting and stopping touching, hard impacts, and joints
+// breaking.
 //
 // PhysicsWorld::GetEvents returns the events of its last Update, in the order they happened.
 // They are kept until the next Update, so gameplay sees each frame's events in LateUpdate of that
@@ -60,15 +62,29 @@ struct HitEvent {
    float approachSpeed = 0.0f;
 };
 
+// A joint broke: holding its bodies together took more than its BreakForce or BreakTorque (see
+// "Joints" in PhysicsComponents.h). The joint is gone from the simulation and its component's
+// IsBroken is set, so the bodies come apart from this step on. Reported once, in the step it
+// broke.
+struct JointBreakEvent {
+   // The entity the joint component is on.
+   Entity entity;
+   // The body it was tied to; null for the world.
+   Entity connectedBody;
+   JointType type = JointType::Hinge;
+};
+
 struct PhysicsEvents {
    std::vector<SensorEvent> sensors;
    std::vector<ContactEvent> contacts;
    std::vector<HitEvent> hits;
+   std::vector<JointBreakEvent> jointBreaks;
 
    void Clear() {
       sensors.clear();
       contacts.clear();
       hits.clear();
+      jointBreaks.clear();
    }
 };
 

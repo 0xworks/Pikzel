@@ -1,6 +1,10 @@
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 
+#include <rtm/matrix3x3f.h>
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,6 +35,65 @@ constexpr std::array s_ColliderShapeValues = {
    EnumValue{"Torus", static_cast<int64_t>(ColliderShape::Torus)},
    EnumValue{"Ramp", static_cast<int64_t>(ColliderShape::Ramp)},
 };
+
+constexpr float Pi = std::numbers::pi_v<float>;
+
+
+// The rotation of a joint frame whose Z axis is along axis, and whose X axis is along the part of
+// reference across it (see JointFrame). The axes are given in the entity's local space and scaled
+// with it, as a direction between two points of the body is; then made unit length and square to
+// each other by Gram-Schmidt: X loses its part along Z, and Y is Z cross X.
+rtm::quatf MakeJointRotation(const rtm::vector4f axis, const rtm::vector4f reference, const rtm::vector4f scale) {
+   const rtm::vector4f z = rtm::vector_normalize3(rtm::vector_mul(axis, scale), rtm::vector_set(0.0f, 0.0f, 1.0f));
+   const auto across = [&](const rtm::vector4f direction) {
+      const rtm::vector4f scaled = rtm::vector_mul(direction, scale);
+      return rtm::vector_sub(scaled, rtm::vector_mul(z, rtm::vector_dot3(scaled, z)));
+   };
+   // The reference, or failing that the entity's X axis, or its Y axis when X is along Z too.
+   constexpr float minLength = 1e-3f;
+   rtm::vector4f x = across(reference);
+   for (const rtm::vector4f fallback : {rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 0.0f)}) {
+      if (rtm::vector_length3(x) >= minLength) {
+         break;
+      }
+      x = across(fallback);
+   }
+   x = rtm::vector_normalize3(x);
+   const rtm::vector4f y = rtm::vector_cross3(z, x);
+   return rtm::quat_normalize(rtm::quat_from_matrix(rtm::matrix_set(x, y, z)));
+}
+
+
+// The fields every joint has, first and in the same order on each, so that they line up in the
+// editor.
+template<typename T>
+void AddCommonJointFields(ComponentBuilder<T>& builder) {
+   builder.template Field<&T::ConnectedBody>("connectedBody", {.hint = FieldHint::Entity})
+      .template Vector3Field<&T::Anchor>("anchor", {.speed = 0.01f, .unit = "m"})
+      .template Field<&T::CollideConnected>("collideConnected")
+      .template Field<&T::BreakForce>("breakForce", {.min = 0.0f, .max = 1e9f, .speed = 10.0f, .unit = "N"})
+      .template Field<&T::BreakTorque>("breakTorque", {.min = 0.0f, .max = 1e9f, .speed = 10.0f, .unit = "N\xC2\xB7m"});
+}
+
+
+// IsBroken is runtime state, like the readings, so it is not saved; but it can be cleared in the
+// editor while the scene plays, to mend the joint.
+template<typename T>
+void AddBrokenField(ComponentBuilder<T>& builder) {
+   builder.template Field<&T::IsBroken>("isBroken", {.label = "Broken", .isSaved = false});
+}
+
+
+// A reading the physics world writes (see "Joints" in PhysicsComponents.h): shown, not saved.
+constexpr FieldSettings s_AngleReading = {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false};
+constexpr FieldSettings s_FrequencyField = {.min = 0.0f, .max = 60.0f, .speed = 0.05f, .unit = "Hz"};
+constexpr FieldSettings s_DampingField = {.min = 0.0f, .max = 10.0f, .speed = 0.01f};
+constexpr FieldSettings s_TorqueField = {.min = 0.0f, .max = 1e7f, .speed = 1.0f, .unit = "N\xC2\xB7m"};
+constexpr FieldSettings s_ForceField = {.min = 0.0f, .max = 1e7f, .speed = 1.0f, .unit = "N"};
+constexpr FieldSettings s_LengthField = {.min = 0.0f, .max = 1e4f, .speed = 0.01f, .unit = "m"};
+constexpr FieldSettings s_TranslationField = {.speed = 0.01f, .unit = "m"};
+// Box3D keeps revolute and twist limits within 0.99 of half a turn either way.
+constexpr FieldSettings s_HalfTurnAngle = {.hint = FieldHint::Angle, .min = -0.99f * Pi, .max = 0.99f * Pi};
 
 }
 
@@ -128,6 +191,36 @@ float GetCharacterFootOffset(const rtm::vector4f boundsMin, const rtm::vector4f 
 }
 
 
+JointFrame GetJointFrame(const HingeJoint& joint, const rtm::vector4f scale) {
+   return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, rtm::vector_set(1.0f, 0.0f, 0.0f), scale)};
+}
+
+
+JointFrame GetJointFrame(const SliderJoint& joint, const rtm::vector4f scale) {
+   return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, rtm::vector_set(1.0f, 0.0f, 0.0f), scale)};
+}
+
+
+JointFrame GetJointFrame(const BallJoint& joint, const rtm::vector4f scale) {
+   return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, rtm::vector_set(1.0f, 0.0f, 0.0f), scale)};
+}
+
+
+JointFrame GetJointFrame(const FixedJoint& joint, const rtm::vector4f scale) {
+   return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = rtm::quat_identity()};
+}
+
+
+JointFrame GetJointFrame(const DistanceJoint& joint, const rtm::vector4f scale) {
+   return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = rtm::quat_identity()};
+}
+
+
+JointFrame GetJointFrame(const WheelJoint& joint, const rtm::vector4f scale) {
+   return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, joint.SuspensionAxis, scale)};
+}
+
+
 void RegisterPhysicsComponents(ComponentRegistry& registry) {
    // The runtime state (a body's velocity, a character's vertical speed) is not registered, so it
    // is neither saved nor shown.
@@ -168,6 +261,115 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&CharacterController::AirControl>("airControl", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
       .Field<&CharacterController::MaxGroundForce>("maxGroundForce", {.min = 0.0f, .max = 1e6f, .speed = 10.0f, .unit = "N"})
       .Field<&CharacterController::MaxAirForce>("maxAirForce", {.min = 0.0f, .max = 1e6f, .speed = 10.0f, .unit = "N"});
+
+   // Joints. Angles are stored in radians and shown in degrees (FieldHint::Angle), as everywhere
+   // in the engine; so are angular speeds, per second.
+   {
+      auto builder = registry.Register<HingeJoint>("HingeJoint");
+      AddCommonJointFields(builder);
+      builder.Vector3Field<&HingeJoint::Axis>("axis", {.speed = 0.01f})
+         .Field<&HingeJoint::IsLimitEnabled>("isLimitEnabled", {.label = "Limit"})
+         .Field<&HingeJoint::LowerAngle>("lowerAngle", s_HalfTurnAngle)
+         .Field<&HingeJoint::UpperAngle>("upperAngle", s_HalfTurnAngle)
+         .Field<&HingeJoint::IsSpringEnabled>("isSpringEnabled", {.label = "Spring"})
+         .Field<&HingeJoint::TargetAngle>("targetAngle", s_HalfTurnAngle)
+         .Field<&HingeJoint::SpringFrequency>("springFrequency", s_FrequencyField)
+         .Field<&HingeJoint::SpringDampingRatio>("springDampingRatio", s_DampingField)
+         .Field<&HingeJoint::IsMotorEnabled>("isMotorEnabled", {.label = "Motor"})
+         .Field<&HingeJoint::MotorSpeed>("motorSpeed", {.label = "Motor Speed (\xC2\xB0/s)", .hint = FieldHint::Angle, .min = -100.0f, .max = 100.0f})
+         .Field<&HingeJoint::MaxMotorTorque>("maxMotorTorque", s_TorqueField)
+         .Field<&HingeJoint::CurrentAngle>("currentAngle", s_AngleReading);
+      AddBrokenField(builder);
+   }
+   {
+      auto builder = registry.Register<SliderJoint>("SliderJoint");
+      AddCommonJointFields(builder);
+      builder.Vector3Field<&SliderJoint::Axis>("axis", {.speed = 0.01f})
+         .Field<&SliderJoint::IsLimitEnabled>("isLimitEnabled", {.label = "Limit"})
+         .Field<&SliderJoint::LowerTranslation>("lowerTranslation", s_TranslationField)
+         .Field<&SliderJoint::UpperTranslation>("upperTranslation", s_TranslationField)
+         .Field<&SliderJoint::IsSpringEnabled>("isSpringEnabled", {.label = "Spring"})
+         .Field<&SliderJoint::TargetTranslation>("targetTranslation", s_TranslationField)
+         .Field<&SliderJoint::SpringFrequency>("springFrequency", s_FrequencyField)
+         .Field<&SliderJoint::SpringDampingRatio>("springDampingRatio", s_DampingField)
+         .Field<&SliderJoint::IsMotorEnabled>("isMotorEnabled", {.label = "Motor"})
+         .Field<&SliderJoint::MotorSpeed>("motorSpeed", {.speed = 0.01f, .unit = "m/s"})
+         .Field<&SliderJoint::MaxMotorForce>("maxMotorForce", s_ForceField)
+         .Field<&SliderJoint::CurrentTranslation>("currentTranslation", {.unit = "m", .isSaved = false, .isEditable = false});
+      AddBrokenField(builder);
+   }
+   {
+      auto builder = registry.Register<BallJoint>("BallJoint");
+      AddCommonJointFields(builder);
+      builder.Vector3Field<&BallJoint::Axis>("axis", {.speed = 0.01f})
+         .Field<&BallJoint::IsConeLimitEnabled>("isConeLimitEnabled", {.label = "Cone Limit"})
+         .Field<&BallJoint::ConeAngle>("coneAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = Pi})
+         .Field<&BallJoint::IsTwistLimitEnabled>("isTwistLimitEnabled", {.label = "Twist Limit"})
+         .Field<&BallJoint::LowerTwistAngle>("lowerTwistAngle", s_HalfTurnAngle)
+         .Field<&BallJoint::UpperTwistAngle>("upperTwistAngle", s_HalfTurnAngle)
+         .Field<&BallJoint::IsSpringEnabled>("isSpringEnabled", {.label = "Spring"})
+         .QuaternionField<&BallJoint::TargetRotation>("targetRotation")
+         .Field<&BallJoint::SpringFrequency>("springFrequency", s_FrequencyField)
+         .Field<&BallJoint::SpringDampingRatio>("springDampingRatio", s_DampingField)
+         .Field<&BallJoint::IsMotorEnabled>("isMotorEnabled", {.label = "Motor"})
+         .Vector3Field<&BallJoint::MotorVelocity>("motorVelocity", {.speed = 0.01f, .unit = "rad/s"})
+         .Field<&BallJoint::MaxMotorTorque>("maxMotorTorque", s_TorqueField)
+         .Field<&BallJoint::CurrentConeAngle>("currentConeAngle", s_AngleReading)
+         .Field<&BallJoint::CurrentTwistAngle>("currentTwistAngle", s_AngleReading);
+      AddBrokenField(builder);
+   }
+   {
+      auto builder = registry.Register<FixedJoint>("FixedJoint");
+      AddCommonJointFields(builder);
+      builder.Field<&FixedJoint::LinearFrequency>("linearFrequency", s_FrequencyField)
+         .Field<&FixedJoint::LinearDampingRatio>("linearDampingRatio", s_DampingField)
+         .Field<&FixedJoint::AngularFrequency>("angularFrequency", s_FrequencyField)
+         .Field<&FixedJoint::AngularDampingRatio>("angularDampingRatio", s_DampingField);
+      AddBrokenField(builder);
+   }
+   {
+      auto builder = registry.Register<DistanceJoint>("DistanceJoint");
+      AddCommonJointFields(builder);
+      builder.Vector3Field<&DistanceJoint::ConnectedAnchor>("connectedAnchor", s_TranslationField)
+         .Field<&DistanceJoint::Length>("length", s_LengthField)
+         .Field<&DistanceJoint::IsSpringEnabled>("isSpringEnabled", {.label = "Spring"})
+         .Field<&DistanceJoint::SpringFrequency>("springFrequency", s_FrequencyField)
+         .Field<&DistanceJoint::SpringDampingRatio>("springDampingRatio", s_DampingField)
+         .Field<&DistanceJoint::IsLimitEnabled>("isLimitEnabled", {.label = "Limit"})
+         .Field<&DistanceJoint::MinLength>("minLength", s_LengthField)
+         .Field<&DistanceJoint::MaxLength>("maxLength", s_LengthField)
+         .Field<&DistanceJoint::IsMotorEnabled>("isMotorEnabled", {.label = "Motor"})
+         .Field<&DistanceJoint::MotorSpeed>("motorSpeed", {.speed = 0.01f, .unit = "m/s"})
+         .Field<&DistanceJoint::MaxMotorForce>("maxMotorForce", s_ForceField)
+         .Field<&DistanceJoint::CurrentLength>("currentLength", {.unit = "m", .isSaved = false, .isEditable = false});
+      AddBrokenField(builder);
+   }
+   {
+      auto builder = registry.Register<WheelJoint>("WheelJoint");
+      AddCommonJointFields(builder);
+      builder.Vector3Field<&WheelJoint::Axis>("axis", {.speed = 0.01f})
+         .Vector3Field<&WheelJoint::SuspensionAxis>("suspensionAxis", {.speed = 0.01f})
+         .Field<&WheelJoint::IsSuspensionSpringEnabled>("isSuspensionSpringEnabled", {.label = "Suspension Spring"})
+         .Field<&WheelJoint::SuspensionFrequency>("suspensionFrequency", s_FrequencyField)
+         .Field<&WheelJoint::SuspensionDampingRatio>("suspensionDampingRatio", s_DampingField)
+         .Field<&WheelJoint::IsSuspensionLimitEnabled>("isSuspensionLimitEnabled", {.label = "Suspension Limit"})
+         .Field<&WheelJoint::LowerSuspension>("lowerSuspension", s_TranslationField)
+         .Field<&WheelJoint::UpperSuspension>("upperSuspension", s_TranslationField)
+         .Field<&WheelJoint::IsMotorEnabled>("isMotorEnabled", {.label = "Motor"})
+         .Field<&WheelJoint::MotorSpeed>("motorSpeed", {.label = "Motor Speed (\xC2\xB0/s)", .hint = FieldHint::Angle, .min = -1000.0f, .max = 1000.0f})
+         .Field<&WheelJoint::MaxMotorTorque>("maxMotorTorque", s_TorqueField)
+         .Field<&WheelJoint::IsSteeringEnabled>("isSteeringEnabled", {.label = "Steering"})
+         .Field<&WheelJoint::TargetSteeringAngle>("targetSteeringAngle", s_HalfTurnAngle)
+         .Field<&WheelJoint::SteeringFrequency>("steeringFrequency", s_FrequencyField)
+         .Field<&WheelJoint::SteeringDampingRatio>("steeringDampingRatio", s_DampingField)
+         .Field<&WheelJoint::MaxSteeringTorque>("maxSteeringTorque", s_TorqueField)
+         .Field<&WheelJoint::IsSteeringLimitEnabled>("isSteeringLimitEnabled", {.label = "Steering Limit"})
+         .Field<&WheelJoint::LowerSteeringAngle>("lowerSteeringAngle", s_HalfTurnAngle)
+         .Field<&WheelJoint::UpperSteeringAngle>("upperSteeringAngle", s_HalfTurnAngle)
+         .Field<&WheelJoint::CurrentSteeringAngle>("currentSteeringAngle", s_AngleReading)
+         .Field<&WheelJoint::CurrentSpinSpeed>("currentSpinSpeed", {.unit = "rad/s", .isSaved = false, .isEditable = false});
+      AddBrokenField(builder);
+   }
 }
 
 }

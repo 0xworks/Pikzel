@@ -125,6 +125,8 @@ target_sources(
       Input/InputState.cpp
 
       Physics/Box3DConversions.h
+      Physics/Box3DJoints.h
+      Physics/Box3DJoints.cpp
       Physics/CollisionFilters.h
       Physics/CollisionLayers.h
       Physics/CollisionLayers.cpp

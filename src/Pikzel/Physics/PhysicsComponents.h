@@ -1,7 +1,9 @@
 #pragma once
 
+#include "Pikzel/Core/Id.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 
+#include <rtm/quatf.h>
 #include <rtm/types.h>
 #include <rtm/vector4f.h>
 
@@ -17,6 +19,8 @@
 //    animation through their Transform, and push dynamic bodies aside without being pushed back.
 //  - CharacterController: a character that walks, rather than tumbles. It has a capsule of its
 //    own and needs no Collider or RigidBody.
+//  - HingeJoint, SliderJoint, BallJoint, FixedJoint, DistanceJoint and WheelJoint: tie the
+//    entity's body to another's, or to the world (see "Joints" below).
 //
 // Colliders and characters are each on a collision layer, which decides what they collide with
 // (see CollisionLayers.h). A Collider that is a sensor collides with nothing, and instead reports
@@ -282,6 +286,284 @@ void FitCharacterController(CharacterController& controller, rtm::vector4f bound
 // entity's origin, in metres in the world: how far the model will float above the ground, or sink
 // into it if negative.
 float GetCharacterFootOffset(rtm::vector4f boundsMin, rtm::vector4f scale);
+
+// Joints
+// ------
+// A joint ties two bodies together, taking away some of the ways one can move relative to the
+// other: a hinge leaves one rotation, a slider one direction of travel, a ball joint rotation about
+// a point. There is one component for each kind of joint (see docs/Physics.md for why, rather than
+// one Joint component with a kind), and each goes on the entity whose body it moves:
+//
+//  - The entity needs a body: a Collider, and a RigidBody for it to move (or a CharacterController
+//    with dynamic movement). The joint is built once its body, and the connected one, exist.
+//  - ConnectedBody names the entity it is tied to, which needs a body too. None ties it to the
+//    world, at a fixed place: a door to its frame, a lamp to the ceiling.
+//  - An entity has at most one joint of each kind. A body that needs two hinges, say, is given a
+//    child entity with a Collider and RigidBody of its own, or the second hinge goes on the other
+//    body. A chain is one joint on each link, each connected to the link above.
+//
+// The joint's frame (its pivot, and the axes it turns about or slides along) is given in the
+// entity's local space, as a Collider's Center is: it moves, turns and scales with the entity.
+// When the joint is built, the same place in the world is worked out on the connected body, and
+// from then on the joint holds the two together there. Angles, translations and lengths are
+// measured from how the two bodies were placed when the joint was built: a hinge's angle is zero in
+// the pose the scene was saved in, whichever way that was.
+//
+// The frame's Z axis is the joint's Axis, and its X axis a reference across it: where a hinge's
+// angle is measured from, and where a wheel's suspension slides (see GetJointFrame).
+//
+// Breaking: a joint with a BreakForce or BreakTorque breaks when holding its bodies together takes
+// more than that, like a hinge torn off by a heavy blow. The physics world then destroys it, sets
+// IsBroken, and reports a JointBreakEvent (see PhysicsEvents.h). The component is kept, with its
+// settings, rather than removed: clearing IsBroken mends the joint, pulling the bodies back
+// together, and the editor shows what broke. Zero, or infinity, means it never breaks.
+//
+// Gameplay drives a joint through its component, as it does the rest of the scene: setting
+// MotorSpeed or TargetAngle takes effect in the next physics step, and wakes the bodies. The
+// fields marked as runtime state are written by the physics world after each Update, to read how
+// the joint is now: a hinge's angle, a slider's travel.
+//
+// Units are metres, kilograms, seconds and radians (shown in degrees in the editor). A spring's
+// stiffness is a frequency, in oscillations per second, rather than a spring constant, so that the
+// same setting behaves the same on a light body as a heavy one; its damping ratio is 0 for a
+// spring that bounces forever, 1 for one that settles as fast as it can without overshooting.
+//
+// The vectors come first in each, so that there is no padding between fields.
+
+enum class JointType {
+   Hinge,
+   Slider,
+   Ball,
+   Fixed,
+   Distance,
+   Wheel,
+};
+
+// Lets the bodies turn relative to each other about one axis, through a pivot: a door, a lever, a
+// wheel on a fixed axle. Box3D's revolute joint.
+struct HingeJoint {
+   // The pivot, in the entity's local space.
+   rtm::vector4f Anchor = rtm::vector_zero();
+   // The axis the entity turns about, in its local space. Need not be unit length.
+   rtm::vector4f Axis = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   Id ConnectedBody;
+   bool CollideConnected = false;
+   float BreakForce = 0.0f;
+   float BreakTorque = 0.0f;
+   // Limits on the angle, from the pose the joint was built in, turning right-handed about Axis.
+   // Each within half a turn.
+   bool IsLimitEnabled = false;
+   float LowerAngle = -std::numbers::pi_v<float> / 2.0f;
+   float UpperAngle = std::numbers::pi_v<float> / 2.0f;
+   // A spring turning the hinge towards TargetAngle: a self-closing door.
+   bool IsSpringEnabled = false;
+   float TargetAngle = 0.0f;
+   float SpringFrequency = 2.0f;
+   float SpringDampingRatio = 0.7f;
+   // A motor turning the hinge at MotorSpeed (radians per second), with up to MaxMotorTorque
+   // (newton metres). A motor with a speed of zero is friction: it resists turning, up to its
+   // torque.
+   bool IsMotorEnabled = false;
+   float MotorSpeed = 0.0f;
+   float MaxMotorTorque = 10.0f;
+
+   // Runtime state, not saved.
+
+   float CurrentAngle = 0.0f;
+   bool IsBroken = false;
+};
+
+// Lets the bodies slide relative to each other along one axis, without turning: a drawer, a
+// piston, a lift. Box3D's prismatic joint.
+struct SliderJoint {
+   rtm::vector4f Anchor = rtm::vector_zero();
+   // The direction the entity slides in, in its local space.
+   rtm::vector4f Axis = rtm::vector_set(1.0f, 0.0f, 0.0f);
+   Id ConnectedBody;
+   bool CollideConnected = false;
+   float BreakForce = 0.0f;
+   float BreakTorque = 0.0f;
+   // Limits on how far the entity slides along Axis from where the joint was built, in metres.
+   bool IsLimitEnabled = false;
+   float LowerTranslation = -1.0f;
+   float UpperTranslation = 1.0f;
+   // A spring pulling the entity towards TargetTranslation.
+   bool IsSpringEnabled = false;
+   float TargetTranslation = 0.0f;
+   float SpringFrequency = 2.0f;
+   float SpringDampingRatio = 0.7f;
+   // A motor sliding the entity at MotorSpeed (metres per second), with up to MaxMotorForce
+   // (newtons).
+   bool IsMotorEnabled = false;
+   float MotorSpeed = 0.0f;
+   float MaxMotorForce = 100.0f;
+
+   // Runtime state, not saved.
+
+   float CurrentTranslation = 0.0f;
+   bool IsBroken = false;
+};
+
+// Lets the bodies turn freely relative to each other about a pivot, within a cone and a twist: a
+// shoulder, a hip, a link in a chain. Box3D's spherical joint, which is what a ragdoll is built
+// from. Its spring and motor make it able to drive a body towards a pose: an animated pose for a
+// powered ragdoll, say.
+struct BallJoint {
+   rtm::vector4f Anchor = rtm::vector_zero();
+   // The axis of the cone and the twist, in the entity's local space: along the limb, for a ragdoll.
+   rtm::vector4f Axis = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   // The rotation the spring turns the entity's joint frame towards, relative to the connected
+   // body's. The identity is the pose the joint was built in.
+   rtm::quatf TargetRotation = rtm::quat_identity();
+   // The angular velocity the motor drives the entity at, relative to the connected body, in
+   // radians per second, in world space.
+   rtm::vector4f MotorVelocity = rtm::vector_zero();
+   Id ConnectedBody;
+   bool CollideConnected = false;
+   float BreakForce = 0.0f;
+   float BreakTorque = 0.0f;
+   // How far Axis may swing away from where it was when the joint was built, in any direction.
+   bool IsConeLimitEnabled = false;
+   float ConeAngle = std::numbers::pi_v<float> / 4.0f;
+   // Limits on how far the entity may twist about Axis.
+   bool IsTwistLimitEnabled = false;
+   float LowerTwistAngle = -std::numbers::pi_v<float> / 4.0f;
+   float UpperTwistAngle = std::numbers::pi_v<float> / 4.0f;
+   bool IsSpringEnabled = false;
+   float SpringFrequency = 2.0f;
+   float SpringDampingRatio = 0.7f;
+   // With a MotorVelocity of zero, the motor is friction in the joint, which keeps a ragdoll's
+   // limbs from flopping.
+   bool IsMotorEnabled = false;
+   float MaxMotorTorque = 10.0f;
+
+   // Runtime state, not saved.
+
+   // How far Axis has swung from where it was built, and how far the entity has twisted about it.
+   float CurrentConeAngle = 0.0f;
+   float CurrentTwistAngle = 0.0f;
+   bool IsBroken = false;
+};
+
+// Holds the bodies together as they were placed, as if they were one: a plank nailed to a post,
+// something to break off. Box3D's weld joint. Its springs, at a frequency above zero, let it give
+// a little and spring back, as a sapling does. Box3D's solver holds long chains of welded bodies
+// only approximately: a structure made of one body with several shapes is stiffer.
+struct FixedJoint {
+   rtm::vector4f Anchor = rtm::vector_zero();
+   Id ConnectedBody;
+   bool CollideConnected = false;
+   float BreakForce = 0.0f;
+   float BreakTorque = 0.0f;
+   // Zero for rigid.
+   float LinearFrequency = 0.0f;
+   float LinearDampingRatio = 1.0f;
+   float AngularFrequency = 0.0f;
+   float AngularDampingRatio = 1.0f;
+
+   // Runtime state, not saved.
+
+   bool IsBroken = false;
+};
+
+// Keeps a point on the entity at a distance from a point on the connected body, leaving both free
+// to turn: a rod, a rope, a spring. Box3D's distance joint.
+//
+// Without a spring, it is a rigid rod of Length. With one, it stretches and squashes around Length
+// as a spring; a spring with a frequency of zero pulls not at all, which with the limit on makes a
+// rope: slack up to MaxLength, then taut.
+struct DistanceJoint {
+   // The point on the entity, in its local space.
+   rtm::vector4f Anchor = rtm::vector_zero();
+   // The point on the connected body, in its local space; in world space if there is none.
+   rtm::vector4f ConnectedAnchor = rtm::vector_zero();
+   Id ConnectedBody;
+   bool CollideConnected = false;
+   float BreakForce = 0.0f;
+   float BreakTorque = 0.0f;
+   float Length = 1.0f;
+   bool IsSpringEnabled = false;
+   float SpringFrequency = 2.0f;
+   float SpringDampingRatio = 0.7f;
+   bool IsLimitEnabled = false;
+   float MinLength = 0.0f;
+   float MaxLength = 2.0f;
+   // A motor changing the length at MotorSpeed (metres per second), with up to MaxMotorForce: a
+   // winch. Only with the spring on.
+   bool IsMotorEnabled = false;
+   float MotorSpeed = 0.0f;
+   float MaxMotorForce = 100.0f;
+
+   // Runtime state, not saved.
+
+   float CurrentLength = 0.0f;
+   bool IsBroken = false;
+};
+
+// A wheel on a vehicle: the entity is the wheel, and ConnectedBody the chassis. The wheel spins
+// about Axis, its axle, and slides along SuspensionAxis on a spring, the suspension. A steering
+// wheel turns about SuspensionAxis towards TargetSteeringAngle. Box3D's wheel joint.
+struct WheelJoint {
+   rtm::vector4f Anchor = rtm::vector_zero();
+   // The axle, in the wheel's local space.
+   rtm::vector4f Axis = rtm::vector_set(1.0f, 0.0f, 0.0f);
+   // The direction the suspension slides in, in the wheel's local space, usually up. Made
+   // perpendicular to Axis.
+   rtm::vector4f SuspensionAxis = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   Id ConnectedBody;
+   bool CollideConnected = false;
+   float BreakForce = 0.0f;
+   float BreakTorque = 0.0f;
+   bool IsSuspensionSpringEnabled = true;
+   float SuspensionFrequency = 4.0f;
+   float SuspensionDampingRatio = 0.7f;
+   // How far the wheel may travel along SuspensionAxis, in metres.
+   bool IsSuspensionLimitEnabled = true;
+   float LowerSuspension = -0.2f;
+   float UpperSuspension = 0.2f;
+   // The drive motor, spinning the wheel about its axle at MotorSpeed (radians per second), with up
+   // to MaxMotorTorque.
+   bool IsMotorEnabled = false;
+   float MotorSpeed = 0.0f;
+   float MaxMotorTorque = 50.0f;
+   // Steering: a spring turning the wheel about SuspensionAxis towards TargetSteeringAngle, with
+   // up to MaxSteeringTorque. Without it, the wheel points straight ahead.
+   bool IsSteeringEnabled = false;
+   float TargetSteeringAngle = 0.0f;
+   float SteeringFrequency = 4.0f;
+   float SteeringDampingRatio = 0.7f;
+   float MaxSteeringTorque = 100.0f;
+   bool IsSteeringLimitEnabled = false;
+   float LowerSteeringAngle = -std::numbers::pi_v<float> / 6.0f;
+   float UpperSteeringAngle = std::numbers::pi_v<float> / 6.0f;
+
+   // Runtime state, not saved.
+
+   float CurrentSteeringAngle = 0.0f;
+   // How fast the wheel spins about its axle, in radians per second.
+   float CurrentSpinSpeed = 0.0f;
+   bool IsBroken = false;
+};
+
+// Where a joint's frame is on its entity: its origin is the pivot, its Z axis the joint's axis
+// (normalised), and its X axis a reference across it. In the entity's local space, but scaled, as
+// the body is built (see Collider), and not turned or moved by the entity's transform.
+//
+// X is the joint's reference direction where it has one (a wheel's suspension axis, made
+// perpendicular to its axle). Otherwise it is the entity's X axis, made perpendicular to the joint's
+// axis, or its Y axis if the joint's axis is close to X. A fixed or distance joint, which has no
+// axis, has the entity's own axes.
+struct JointFrame {
+   rtm::vector4f position = rtm::vector_zero();
+   rtm::quatf rotation = rtm::quat_identity();
+};
+
+JointFrame GetJointFrame(const HingeJoint& joint, rtm::vector4f scale);
+JointFrame GetJointFrame(const SliderJoint& joint, rtm::vector4f scale);
+JointFrame GetJointFrame(const BallJoint& joint, rtm::vector4f scale);
+JointFrame GetJointFrame(const FixedJoint& joint, rtm::vector4f scale);
+JointFrame GetJointFrame(const DistanceJoint& joint, rtm::vector4f scale);
+JointFrame GetJointFrame(const WheelJoint& joint, rtm::vector4f scale);
 
 class ComponentRegistry;
 

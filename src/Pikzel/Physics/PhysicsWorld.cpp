@@ -1,6 +1,7 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/Box3DConversions.h"
+#include "Pikzel/Physics/Box3DJoints.h"
 #include "Pikzel/Physics/CollisionFilters.h"
 #include "Pikzel/Physics/KinematicCharacterMover.h"
 #include "Pikzel/Physics/DynamicCharacterMover.h"
@@ -17,12 +18,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Pikzel {
@@ -334,6 +338,118 @@ void ReportChanges(std::vector<Entity>& previous, const std::vector<Entity>& cur
 }
 
 
+// Which JointType each joint component is.
+constexpr JointType GetJointType(const HingeJoint&) {
+   return JointType::Hinge;
+}
+
+
+constexpr JointType GetJointType(const SliderJoint&) {
+   return JointType::Slider;
+}
+
+
+constexpr JointType GetJointType(const BallJoint&) {
+   return JointType::Ball;
+}
+
+
+constexpr JointType GetJointType(const FixedJoint&) {
+   return JointType::Fixed;
+}
+
+
+constexpr JointType GetJointType(const DistanceJoint&) {
+   return JointType::Distance;
+}
+
+
+constexpr JointType GetJointType(const WheelJoint&) {
+   return JointType::Wheel;
+}
+
+
+bool HasJointComponent(const Scene& scene, const Entity entity, const JointType type) {
+   switch (type) {
+      case JointType::Hinge:
+         return scene.Has<HingeJoint>(entity);
+      case JointType::Slider:
+         return scene.Has<SliderJoint>(entity);
+      case JointType::Ball:
+         return scene.Has<BallJoint>(entity);
+      case JointType::Fixed:
+         return scene.Has<FixedJoint>(entity);
+      case JointType::Distance:
+         return scene.Has<DistanceJoint>(entity);
+      case JointType::Wheel:
+         return scene.Has<WheelJoint>(entity);
+   }
+   return false;
+}
+
+
+// Whether two versions of a joint component put the joint in the same place on the same bodies
+// (see Box3DJoints.h): its anchors and axes, what it connects to, and whether those collide. The
+// kinds of joint have different axes, so each is compared if the kind has it.
+template<typename T>
+bool IsSameFrame(const T& a, const T& b) {
+   bool isSame = AreEqual(a.Anchor, b.Anchor) && a.ConnectedBody == b.ConnectedBody && a.CollideConnected == b.CollideConnected;
+   if constexpr (requires { a.Axis; }) {
+      isSame = isSame && AreEqual(a.Axis, b.Axis);
+   }
+   if constexpr (requires { a.SuspensionAxis; }) {
+      isSame = isSame && AreEqual(a.SuspensionAxis, b.SuspensionAxis);
+   }
+   if constexpr (requires { a.ConnectedAnchor; }) {
+      isSame = isSame && AreEqual(a.ConnectedAnchor, b.ConnectedAnchor);
+   }
+   return isSame;
+}
+
+
+// An entity has at most one joint of each kind, so the two together name a joint.
+struct JointKey {
+   Entity entity;
+   JointType type = JointType::Hinge;
+
+   bool operator==(const JointKey&) const = default;
+};
+
+
+struct JointKeyHash {
+   size_t operator()(const JointKey& key) const noexcept {
+      return std::hash<Entity>{}(key.entity) * 8 + static_cast<size_t>(key.type);
+   }
+};
+
+
+// A Box3D joint, and the component it was built from (see "Joints" in PhysicsWorld.h). The Box3D
+// joint's user data points at its PhysicsJoint, which is how a break event is turned back into an
+// entity; the map holding them is node based, so they stay where they are.
+struct PhysicsJoint {
+   // The aligned members come first, so that no padding is needed between the fields.
+   // The component as the joint was last built or changed from.
+   std::variant<HingeJoint, SliderJoint, BallJoint, FixedJoint, DistanceJoint, WheelJoint> settings;
+   // The two entities' world scales when the joint's frames were worked out.
+   rtm::vector4f scale = rtm::vector_set(1.0f);
+   rtm::vector4f connectedScale = rtm::vector_set(1.0f);
+   // Where the joint is on each body.
+   JointFrames frames;
+   Entity entity;
+   // The entity the joint connects to, or null for the world, as of when its frames were found.
+   Entity connected;
+   // Null while the joint waits for its bodies, is broken, or cannot be built.
+   b3JointId id = b3_nullJointId;
+   JointType type = JointType::Hinge;
+   bool hasFrames = false;
+   // Set when the joint breaks in a step, until the component's IsBroken has been set to match.
+   bool isBreaking = false;
+   // Whether the log has been told why the joint cannot be built, so that it is told once rather
+   // than every frame.
+   bool isWarned = false;
+};
+
+
 CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
    const rtm::vector4f origin = FromB3Pos(probe.origin);
    const auto below = [&](const float distance) {
@@ -353,12 +469,15 @@ CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
 
 struct PhysicsWorld::Impl {
    b3WorldId worldId = b3_nullWorldId;
+   // A static body with no shapes at the world's origin, which joints to the world are joined to.
+   b3BodyId groundId = b3_nullBodyId;
    // Settings, not runtime state: kept when the simulation is thrown away.
    CollisionLayers layers = CollisionLayers::MakeDefault();
    std::unordered_map<Entity, PhysicsBody> bodies;
    std::unordered_map<Entity, KinematicCharacter> characters;
    // Node based, as bodies is: each shape's user data points at its character's PhysicsBody.
    std::unordered_map<Entity, DynamicCharacter> dynamicCharacters;
+   std::unordered_map<JointKey, PhysicsJoint, JointKeyHash> joints;
    // Simulated time not yet stepped, in seconds: less than one step.
    float accumulator = 0.0f;
 
@@ -386,6 +505,9 @@ struct PhysicsWorld::Impl {
       worldDef.gravity = {0.0f, -Gravity, 0.0f};
       worldDef.hitEventThreshold = HitSpeedThreshold;
       worldId = b3CreateWorld(&worldDef);
+      b3BodyDef groundDef = b3DefaultBodyDef();
+      groundDef.type = b3_staticBody;
+      groundId = b3CreateBody(worldId, &groundDef);
    }
 
    void Destroy() {
@@ -394,7 +516,9 @@ struct PhysicsWorld::Impl {
          b3DestroyWorld(worldId);
       }
       worldId = b3_nullWorldId;
+      groundId = b3_nullBodyId;
       bodies.clear();
+      joints.clear();
       characters.clear();
       dynamicCharacters.clear();
       accumulator = 0.0f;
@@ -577,6 +701,195 @@ struct PhysicsWorld::Impl {
       });
    }
 
+   // Builds, rebuilds, changes and removes joints to match the scene (see "Joints" in
+   // PhysicsWorld.h). After the bodies, so that a joint finds the bodies it joins.
+   void SyncJoints(Scene& scene) {
+      std::erase_if(joints, [&](auto& entry) {
+         const JointKey& key = entry.first;
+         if (scene.IsValid(key.entity) && HasJointComponent(scene, key.entity, key.type)) {
+            return false;
+         }
+         DestroyJoint(entry.second);
+         return true;
+      });
+      SyncJointsOf<HingeJoint>(scene);
+      SyncJointsOf<SliderJoint>(scene);
+      SyncJointsOf<BallJoint>(scene);
+      SyncJointsOf<FixedJoint>(scene);
+      SyncJointsOf<DistanceJoint>(scene);
+      SyncJointsOf<WheelJoint>(scene);
+   }
+
+   template<typename T>
+   void SyncJointsOf(Scene& scene) {
+      scene.Each<const T>([&](const Entity entity, const T& joint) {
+         SyncJoint(scene, entity, joint);
+      });
+   }
+
+   // Destroys the joint's Box3D joint, if it has one. One whose body was destroyed has already
+   // gone with it, which the id's generation tells.
+   static void DestroyJoint(PhysicsJoint& record) {
+      if (b3Joint_IsValid(record.id)) {
+         b3DestroyJoint(record.id, true);
+      }
+      record.id = b3_nullJointId;
+   }
+
+   // Logs why a joint cannot be built, once.
+   static void WarnJoint(PhysicsJoint& record, const std::string_view reason) {
+      if (!record.isWarned) {
+         PKZL_CORE_LOG_WARN("The joint on entity {} is not built: {}", record.entity, reason);
+         record.isWarned = true;
+      }
+   }
+
+   template<typename T>
+   void SyncJoint(Scene& scene, const Entity entity, const T& joint) {
+      PhysicsJoint& record = joints.try_emplace(JointKey{entity, GetJointType(joint)}).first->second;
+      record.entity = entity;
+      record.type = GetJointType(joint);
+      if (joint.IsBroken) {
+         DestroyJoint(record);
+         return;
+      }
+
+      // Both bodies must exist, unless the joint is to the world. A connected entity that is
+      // missing may be yet to gain its collider, or have been destroyed: either way, the joint
+      // waits.
+      const bool isToWorld = joint.ConnectedBody.Value == 0;
+      const Entity connected = isToWorld ? Entity{} : scene.FindEntity(joint.ConnectedBody);
+      const PhysicsBody* body = FindBody(entity);
+      const PhysicsBody* connectedBody = connected.IsNull() ? nullptr : FindBody(connected);
+      if (body == nullptr || (!isToWorld && connectedBody == nullptr)) {
+         DestroyJoint(record);
+         return;
+      }
+      if (connected == entity) {
+         DestroyJoint(record);
+         WarnJoint(record, "it is connected to its own entity");
+         return;
+      }
+      // Box3D cannot join two bodies that never move, and there would be nothing to hold.
+      const bool isConnectedStatic = connectedBody == nullptr || connectedBody->type == BodyType::Static;
+      if (body->type == BodyType::Static && isConnectedStatic) {
+         DestroyJoint(record);
+         WarnJoint(record, "both of its bodies are static");
+         return;
+      }
+      record.isWarned = false;
+
+      const rtm::vector4f scale = scene.ComputeWorldTransform(entity).Scale;
+      const rtm::vector4f connectedScale = connected.IsNull() ? rtm::vector_set(1.0f) : scene.ComputeWorldTransform(connected).Scale;
+      const T* built = std::get_if<T>(&record.settings);
+      const bool isSameFrame = record.hasFrames && IsSameFrame(*built, joint) && record.connected == connected && AreEqual(record.scale, scale) && AreEqual(record.connectedScale, connectedScale);
+      if (!isSameFrame) {
+         DestroyJoint(record);
+         record.hasFrames = false;
+      }
+
+      const b3BodyId bodyA = connectedBody != nullptr ? connectedBody->id : groundId;
+      if (!b3Joint_IsValid(record.id)) {
+         // New, moved, mended, or destroyed by Box3D along with a body that was rebuilt, which
+         // keeps its frames.
+         if (!record.hasFrames) {
+            record.frames = FindJointFrames(joint, bodyA, body->id, scale, connectedScale);
+            record.hasFrames = true;
+            record.connected = connected;
+            record.scale = scale;
+            record.connectedScale = connectedScale;
+         }
+         record.id = CreateJoint(worldId, bodyA, body->id, record.frames, joint, &record);
+         record.settings = joint;
+         return;
+      }
+      if (!IsSameDrive(*built, joint)) {
+         ApplyDrive(record.id, joint);
+         b3Joint_WakeBodies(record.id);
+         record.settings = joint;
+      }
+   }
+
+   // Where a joint goes on each of its bodies. Its frame on the entity's body (bodyB) is the
+   // component's, scaled with the entity; its frame on the connected body (bodyA) is the same
+   // place in the world, as the two bodies are now:
+   //
+   //    world = poseB * onB,   so   onA = inverse(poseA) * world
+   //
+   // A distance joint is the exception: its two ends are separate points, the second given by
+   // its ConnectedAnchor on the connected body (or in the world, where the ground body is at the
+   // origin, unturned).
+   template<typename T>
+   static JointFrames FindJointFrames(const T& joint, const b3BodyId bodyA, const b3BodyId bodyB, const rtm::vector4f scale, const rtm::vector4f connectedScale) {
+      const b3Transform onB = ToB3JointFrame(GetJointType(joint), GetJointFrame(joint, scale));
+      if constexpr (std::same_as<T, DistanceJoint>) {
+         const b3Transform onA{.p = ToB3Vector(rtm::vector_mul(joint.ConnectedAnchor, connectedScale)), .q = b3Quat_identity};
+         return {.onA = onA, .onB = onB};
+      } else {
+         const b3WorldTransform world = b3MulWorldTransforms(b3Body_GetTransform(bodyB), onB);
+         return {.onA = b3InvMulWorldTransforms(b3Body_GetTransform(bodyA), world), .onB = onB};
+      }
+   }
+
+   // Breaks the joints Box3D reports as having reached their thresholds in the step just taken
+   // (see "Joints" in PhysicsWorld.h). Box3D reports a joint every step its force stays over the
+   // threshold, but it is destroyed at the first.
+   void ReadJointEvents() {
+      const b3JointEvents jointEvents = b3World_GetJointEvents(worldId);
+      for (const b3JointEvent& event : std::span(jointEvents.jointEvents, static_cast<size_t>(jointEvents.count))) {
+         if (!b3Joint_IsValid(event.jointId)) {
+            continue;
+         }
+         PhysicsJoint& record = *static_cast<PhysicsJoint*>(event.userData);
+         DestroyJoint(record);
+         record.isBreaking = true;
+         events.jointBreaks.push_back({.entity = record.entity, .connectedBody = record.connected, .type = record.type});
+      }
+   }
+
+   // Writes each joint's state to its component: IsBroken for the joints that broke in this
+   // frame's steps, and the readings (angle, translation, length) of those that are whole.
+   void WriteJoints(Scene& scene) {
+      for (PhysicsJoint& record : joints | std::views::values) {
+         switch (record.type) {
+            case JointType::Hinge:
+               WriteJoint(scene.Get<HingeJoint>(record.entity), record);
+               break;
+            case JointType::Slider:
+               WriteJoint(scene.Get<SliderJoint>(record.entity), record);
+               break;
+            case JointType::Ball:
+               WriteJoint(scene.Get<BallJoint>(record.entity), record);
+               break;
+            case JointType::Fixed:
+               WriteJoint(scene.Get<FixedJoint>(record.entity), record);
+               break;
+            case JointType::Distance:
+               WriteJoint(scene.Get<DistanceJoint>(record.entity), record);
+               break;
+            case JointType::Wheel:
+               WriteJoint(scene.Get<WheelJoint>(record.entity), record);
+               break;
+         }
+      }
+   }
+
+   template<typename T>
+   static void WriteJoint(T& joint, PhysicsJoint& record) {
+      if (record.isBreaking) {
+         joint.IsBroken = true;
+         record.isBreaking = false;
+      }
+      if (b3Joint_IsValid(record.id)) {
+         ReadState(record.id, joint);
+      }
+   }
+
+   const PhysicsJoint* FindJoint(const Entity entity, const JointType type) const {
+      const auto found = joints.find(JointKey{entity, type});
+      return found != joints.end() && b3Joint_IsValid(found->second.id) ? &found->second : nullptr;
+   }
+
    // Moves every kinematic character by how far its Transform moved since the last frame, or,
    // while paused (deltaTime zero), teleports it there.
    void MoveCharacters(Scene& scene, const float deltaTime) {
@@ -754,6 +1067,7 @@ struct PhysicsWorld::Impl {
          b3World_Step(worldId, FixedDeltaTime, SubStepCount);
          // Box3D's event buffers last only until the next step, so each step's are read now.
          ReadEvents();
+         ReadJointEvents();
          for (PhysicsBody& body : bodies | std::views::values) {
             if (body.type == BodyType::Dynamic) {
                body.currentPose = b3Body_GetTransform(body.id);
@@ -871,6 +1185,7 @@ void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    m_Impl->events.Clear();
    m_Impl->SyncBodies(scene, isAdvancing);
    m_Impl->SyncDynamicCharacters(scene, deltaTime);
+   m_Impl->SyncJoints(scene);
    // Kinematic characters move first, so the impulses they give the bodies they walk into are
    // simulated in this frame's steps.
    m_Impl->MoveCharacters(scene, deltaTime);
@@ -878,6 +1193,7 @@ void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
       m_Impl->Step(scene, deltaTime);
       m_Impl->WriteDynamicTransforms(scene);
       m_Impl->WriteDynamicCharacters(scene);
+      m_Impl->WriteJoints(scene);
    }
 }
 
@@ -972,6 +1288,27 @@ std::optional<CharacterGroundProbe> PhysicsWorld::InspectGroundProbe(const Entit
 
 bool PhysicsWorld::HasBody(const Entity entity) const {
    return m_Impl->FindBody(entity) != nullptr;
+}
+
+
+bool PhysicsWorld::HasJoint(const Entity entity, const JointType type) const {
+   return m_Impl->FindJoint(entity, type) != nullptr;
+}
+
+
+std::optional<JointPose> PhysicsWorld::InspectJoint(const Entity entity, const JointType type) const {
+   const PhysicsJoint* joint = m_Impl->FindJoint(entity, type);
+   if (joint == nullptr) {
+      return std::nullopt;
+   }
+   const auto toWorld = [&](const b3BodyId body, const b3Transform frame) {
+      const b3WorldTransform world = b3MulWorldTransforms(b3Body_GetTransform(body), frame);
+      return FromB3JointFrame(type, {.p = ToB3Vector(FromB3Pos(world.p)), .q = world.q});
+   };
+   return JointPose{
+      .connected = toWorld(b3Joint_GetBodyA(joint->id), b3Joint_GetLocalFrameA(joint->id)),
+      .entity = toWorld(b3Joint_GetBodyB(joint->id), b3Joint_GetLocalFrameB(joint->id)),
+   };
 }
 
 
