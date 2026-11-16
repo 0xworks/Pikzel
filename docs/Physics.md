@@ -19,7 +19,7 @@ Being young has costs, managed as follows:
 
 ## Components
 
-Physics is set up with three components (`Physics/PhysicsComponents.h`), registered by `RegisterPhysicsComponents` so they are saved with scenes and edited in the properties panel like any other:
+Physics is set up with three components, and joints (see "Joints" below) with one more for each kind (`Physics/PhysicsComponents.h`), registered by `RegisterPhysicsComponents` so they are saved with scenes and edited in the properties panel like any other:
 
 | Component | What it does |
 |---|---|
@@ -197,6 +197,7 @@ A `Collider` with `IsSensor` is a trigger volume: a Box3D sensor shape, which no
 - `SensorEvent`: the sensor and visitor entities, and whether it began or ended overlapping.
 - `ContactEvent`: two entities that began or ended touching.
 - `HitEvent`: two entities that hit faster than `PhysicsWorld::HitSpeedThreshold` (1 m/s), with the point, the normal and the approach speed, for impact sounds and damage.
+- `JointBreakEvent`: a joint that broke, with its entity, the body it was tied to and its kind (see "Joints").
 
 **A per-frame list, read when gameplay wants it.** Each `Update` clears the lists and fills them with what happened in it, in order. They are kept until the next `Update`, so a system reading them in `LateUpdate` sees this frame's events, right after the physics step that produced them, and one reading them in `Update` sees last frame's; either way each event is seen once. The alternative, callbacks into gameplay as Box3D reports each event, was not chosen: gameplay reacting to an event often destroys an entity (a collected pickup) or moves one (a respawn), and doing that while the physics world is in the middle of reporting is how use-after-free bugs are made. A list is also the easiest thing to hand to C# scripts later: the events are plain structs with entity handles and no physics types.
 
@@ -213,6 +214,67 @@ A `Collider` with `IsSensor` is a trigger volume: a Box3D sensor shape, which no
 **Teleporting.** Respawning a character by setting its Transform would sweep it there, colliding with everything in between, since a moved Transform is how characters are asked to walk. `PhysicsWorld::Teleport` puts an entity's body or character at a position at once, at rest, and sets its Transform to match.
 
 **The engine's triggers.** `Pickup` and `KillZone` (`Gameplay/Triggers.h`) are trigger volumes that need no code, and the worked example of reading events: a pickup is collected and destroyed when a player character enters it, and a kill zone respawns a character that enters it at another entity, or destroys anything else (see [Gameplay.md](Gameplay.md#trigger-volumes)).
+
+## Joints
+
+A joint ties two bodies together, taking away some of the ways one can move relative to the other. Each kind is its own component, on the entity whose body it moves, naming the entity it is tied to in `ConnectedBody` (none ties it to the world):
+
+| Component | Box3D joint | Leaves free | Limits, springs and motors |
+|---|---|---|---|
+| `HingeJoint` | revolute | turning about one axis | angle limits; a spring towards a target angle; a motor |
+| `SliderJoint` | prismatic | sliding along one axis | translation limits; a spring towards a target translation; a motor |
+| `BallJoint` | spherical | turning about a point | a cone and a twist limit; a spring towards a target rotation; a motor |
+| `FixedJoint` | weld | nothing | optional linear and angular springs, so that it can give |
+| `DistanceJoint` | distance | everything but the distance between two points | a rigid rod, a spring, or a rope (min and max lengths); a motor (a winch) |
+| `WheelJoint` | wheel | spinning about an axle, and travel along a suspension axis | a suspension spring and limits; a drive motor; steering |
+
+Every joint also has `CollideConnected` (whether its two bodies still collide with each other, off by default, as a hinge's door and frame overlap at the pivot) and `BreakForce` and `BreakTorque`. Box3D's mover, pogo, filter and parallel joints are left out: the first two are the dynamic character's (see "Moving the capsule dynamically"), and the others are niche. Its motor joint, which drives one body's position and rotation relative to another's with limited force, is left for the ragdoll work below, where it belongs.
+
+### One component per kind, rather than one Joint component
+
+A single `Joint` component with a kind and the union of every kind's settings was the alternative. It would let an entity's joint change kind without being removed and added, and would make "every joint on this entity" one lookup. But most of its fields would mean nothing for most kinds (a cone angle on a slider), the inspector would have to hide them, and its serialised form would carry them all. One component per kind gives each a struct whose every field means something, documented where it is declared, and reflected and saved like any other component, with no special cases in the editor or the scene format.
+
+What it costs is that an entity has at most one joint of each kind, as it has at most one of any component. A body that needs two hinges, say, puts the second on a child entity with a `Collider` and `RigidBody` of its own, or on the other body (a joint can as well sit on either of the two it joins, as long as it is on one that moves). A chain is one joint per link, each connected to the link above, which is also the shape of a ragdoll: one joint per bone, on the bone, connected to its parent.
+
+### Frames
+
+A joint is placed by its frame: a pivot (`Anchor`), and an `Axis` the joint turns about or slides along. Both are in the owning entity's local space, as a `Collider`'s centre is, so they move, turn and scale with it; a wheel has a second axis, its suspension's, and a distance joint a second point, `ConnectedAnchor`, on the other body. `GetJointFrame` turns them into a frame with Z along the axis and X across it (the axis's reference, where a hinge's angle is measured from), and the editor and the physics world both use it, so what is drawn is what is built. Box3D's slider slides along its frame's X rather than Z, so `Box3DJoints.cpp` turns a slider's frame a quarter turn on the way in, and back on the way out.
+
+Only the owning entity's frame is authored. When the joint is built, the physics world works out the same place in the world on the connected body, from where the two bodies are:
+
+```
+world = poseB * frameB,   frameA = inverse(poseA) * world
+```
+
+So the angles, translations and limits are measured from the pose the bodies were in when the joint was built: the pose the scene was saved in. A door saved closed has an angle of zero closed, whichever way the level designer turned it. The alternative, a frame authored on each body, gives control that is rarely wanted, and means two frames to keep in agreement whenever either body is moved in the editor; Unity and Godot both work one frame out from the other in the same way. Local frames, rather than world ones, keep the joint with its body when the body is moved, duplicated, or saved in a prefab, and are the natural frame for a joint built from a skeleton's bone later.
+
+The frames are kept once they have been worked out. Box3D destroys a body's joints with it, so a joint whose body is rebuilt (a collider edited while the game runs) is built again from its kept frames, holding the bodies as they were first tied rather than as they have drifted to: a door resting against its limit stays there, rather than the limit moving to where the door now is. A change to the frame itself (an anchor, an axis, the connected body, `CollideConnected`, or either entity's scale) builds the joint anew, with new frames from where the bodies are now.
+
+### Keeping joints in step
+
+Joints are kept in step with their components like bodies are, after them, so that each finds the bodies it joins (`PhysicsWorld::Impl::SyncJoints`):
+
+- **Built when both bodies exist.** A joint waits until its entity and its connected entity have bodies, and is built in the first `Update` that they do. Waiting is not an error: entities are added, and given colliders, in any order. A joint between two static bodies (which Box3D does not allow, and which would hold nothing) or connecting an entity to itself is not built, and says why in the log, once.
+- **Changed in place.** A joint's settings fall into its frame, above, and its drive: limits, springs, motors and break thresholds. Box3D changes each of the latter on a joint as it is, and gameplay changes some every frame (a motor's speed, a spring's target), so a change of drive is made to the joint in place and wakes its bodies, so that a sleeping door answers its motor being switched on. Rebuilding instead would throw away the impulses the solver remembers from step to step, and jolt. `Box3DJoints.h` keeps all of Box3D's per-kind joint functions in one place: creating, comparing and applying drives, and reading state.
+- **Destroyed with its component or either body.** Removing the component, or destroying either entity (or removing its collider), destroys the joint. Entity handles are versioned, so a joint is never mistaken for one on a new entity in a reused slot.
+
+Joints to the world are joined to a static body with no shapes at the origin, which the world makes for them: Box3D joints always join two bodies.
+
+### Driving and reading joints
+
+Gameplay drives a joint through its component, as it drives the rest of the scene: setting `MotorSpeed`, `TargetAngle` or `TargetRotation` takes effect in the next step. The physics world writes each joint's state back into runtime fields of its component after every `Update`: a hinge's `CurrentAngle`, a slider's `CurrentTranslation`, a ball joint's `CurrentConeAngle` and `CurrentTwistAngle`, a distance joint's `CurrentLength`, a wheel's `CurrentSteeringAngle` and `CurrentSpinSpeed`. This is how a `CharacterController`'s `IsGrounded` and `GroundVelocity` work too: gameplay reads the scene, not the physics world, and the inspector shows the readings while the scene plays. They are not saved.
+
+Springs are given as a frequency (oscillations per second) and a damping ratio, as Box3D takes them, rather than a stiffness in newtons per metre: the same frequency behaves the same on a light body as a heavy one, which makes settings reusable. A motor with a speed of zero is friction: it resists turning up to its maximum torque, which is how Box3D's ragdoll sample stops limbs flopping.
+
+### Breaking
+
+Box3D compares each awake joint's constraint force and torque with its thresholds as it solves, and reports, after the step, the joints that reached them. A `BreakForce` or `BreakTorque` of zero, or infinity, means never: they are passed to Box3D as `FLT_MAX`, since Box3D's zero means "report every joint, every step". The world reads the reports after every fixed step, destroys each joint reported, sets its component's `IsBroken`, and adds a `JointBreakEvent` to the frame's events. Box3D keeps reporting a joint while its force stays over the threshold, but it is destroyed at the first, so a break is reported once.
+
+A broken joint keeps its component, with `IsBroken` set, rather than losing it. The component is the designer's setup, and removing it in the middle of play would throw that away: the editor would show no trace of the joint that broke, and nothing could mend it. With the flag, the inspector shows what broke, the debug view draws it in red, gameplay can mend it by clearing `IsBroken` (the joint is rebuilt from its kept frames, pulling the bodies back together), and stopping play restores the scene as it was anyway. A game that wants broken joints gone removes the component in reaction to the event. `IsBroken` is runtime state, so it is not saved: a scene saved during play with a broken joint loads whole.
+
+### What the Sandbox shows
+
+The Sandbox project's `Joints` scene has a door on a `HingeJoint` with limits and a spring that swings it shut, which the character pushes open; a chain of `BallJoint` links hanging from a beam, with a weight on the end, to walk into; and a shelf on a breakable `FixedJoint`, strong enough to hold itself up and too weak to take the character walking into it.
 
 ## Queries
 
@@ -232,6 +294,8 @@ The viewport's **Physics** toggle draws every collider: static grey, kinematic b
 
 While the scene plays, the view also draws each character's ground spring, from `PhysicsWorld::InspectGroundProbe`: the ray down from the capsule's lower hemisphere to where it hit (green if that grounded the character, red if the ground was too steep, grey if it did not ground it, as while jumping), the rest of its reach in grey, and a yellow cross where the ground would be with the spring at its rest length. The gap between the yellow cross and the hit is how far the spring is squashed or stretched: on flat ground at rest they meet, and stepping up onto a ledge shows the hit jump above the cross for a few frames as the spring lifts the capsule. The ray is drawn where it was cast, at the start of the character's last move (for a dynamic character, its last fixed step), so at a run it trails the capsule by a few centimetres. A character standing on its skirt shows the skirt ray that held it up, off to the side of the capsule's centre.
 
+With **Physics** on, each joint is drawn too: a yellow cross at its pivot and a line along its axis, its limits in cyan (a hinge's arc of angles, a slider's range of travel, a ball joint's cone and twist, a distance joint's lengths, a wheel's suspension travel), and a dim line from the pivot to the body it connects to. While the scene plays, the joint is drawn as the simulation has it (`PhysicsWorld::InspectJoint`): the limits stay with the connected body, and the entity's frame turns within them. Otherwise it is drawn from the components, as it would be built. A broken joint is drawn red. The connected body is chosen with the same entity picker as any entity reference, angles are shown in degrees (stored in radians, like every angle in the engine), the readings are shown read only, and clearing `Broken` while the scene plays mends a broken joint.
+
 The properties panel shows a `Layer` field as a dropdown of the project's layer names (the field has `FieldHint::CollisionLayer`, so any component's layer field gets the same), and a collider's **Sensor** checkbox. The **Collision Layers** panel (View menu) edits the layer names and the matrix, saving `Project.json` on each change; a scene being played picks the change up at once, as the bodies concerned are rebuilt.
 
 ## Threading
@@ -241,7 +305,9 @@ Everything runs on the calling thread. Box3D can spread a step across worker thr
 ## Not yet
 
 - **Collider cooking:** convex hulls and triangle meshes built from models by the asset pipeline, with no GPU needed.
-- **Joints and constraints**, then ragdolls and powered ragdolls driven towards an animated pose, once Box3D's joint support is checked.
+- **Ragdolls and powered ragdolls:** bodies and joints built from a skeleton (a `BallJoint` per bone, on the bone, connected to its parent, much like the chain above), and a powered ragdoll driven towards an animated pose. Box3D has what that needs: the spherical joint's spring has a target rotation, which an animated pose can set each frame, and its motor joint drives a body's position and rotation towards a target with limited force and torque. The motor joint is not exposed yet.
+- **Viewport handles for joints:** dragging a joint's pivot and axis in the viewport. They are set in the properties panel for now.
 - **Moving platforms for kinematic characters** (dynamic characters ride them already), and a spring arm for the third person camera using `CastSphere`.
 - **Editing collider sizes in the viewport**, with handles on the wireframes.
+- **Joints in the C# scripting layer**, once there is one: the components and `JointBreakEvent` are plain data with no physics types, ready to be handed across.
 - **Multithreaded stepping** through a job system.

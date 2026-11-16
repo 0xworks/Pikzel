@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Physics/CollisionLayers.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsEvents.h"
 #include "Pikzel/Scene/Entity.h"
 
@@ -43,6 +44,16 @@ struct CharacterGroundProbe {
    // Whether what it hit is gentle enough to stand on. A walkable hit grounds the character unless
    // it is moving upwards (jumping).
    bool isWalkable = false;
+};
+
+// A joint's two frames in world space, as the simulation has them, for tools to draw (see
+// PhysicsWorld::InspectJoint). Each is a JointFrame: Z along the joint's axis, X across it.
+struct JointPose {
+   // The frame on the connected body, or fixed in the world: where the joint's angles and
+   // translations are measured from, and so where its limits are.
+   JointFrame connected;
+   // The frame on the entity, which turns or slides relative to the other.
+   JointFrame entity;
 };
 
 // The physics simulation of a running scene: Box3D bodies built from the scene's physics
@@ -106,7 +117,7 @@ struct CharacterGroundProbe {
 // Events
 // ------
 // Each Update collects what happened in it (see PhysicsEvents.h): sensors entered and left,
-// contacts begun and ended, and hits. Box3D buffers its events in the world and keeps them only
+// contacts begun and ended, hits, and joints broken (see "Joints" below). Box3D buffers its events in the world and keeps them only
 // until its next step, so the world reads them after every fixed step, turns their shapes into
 // entities, and appends them to the frame's list: a frame that takes two steps reports both
 // steps' events, in order, and one that takes none reports none from the simulation.
@@ -125,6 +136,32 @@ struct CharacterGroundProbe {
 // with) and which sensors it is inside (an overlap query for sensors only), and reports the
 // difference from the last frame as begins and ends. These events come before the frame's
 // simulation events.
+//
+// Joints
+// ------
+// Joints (see "Joints" in PhysicsComponents.h) are kept in step with their components as bodies
+// are, after them:
+//
+//  - A joint is built once its entity and its connected entity both have bodies. Until then it
+//    waits, and is built in the first Update in which they do. A joint between two static bodies,
+//    or connecting an entity to itself, is never built, and says why in the log, once.
+//  - When it is built, the joint's frame on its entity is taken from the component, and the same
+//    place in the world is found on the connected body; both are kept. Box3D destroys a body's
+//    joints with it, so a joint whose body is rebuilt (its collider edited) is built again from
+//    the kept frames: it holds the bodies as they were tied, not as they have drifted to.
+//  - A change to the frame (an anchor, an axis, the connected body, CollideConnected, either
+//    entity's scale) builds the joint anew, with frames worked out from where the bodies are now.
+//  - A change to anything else, its limits, springs, motors and break thresholds, is made to the
+//    joint in place, and wakes its bodies, so a sleeping door answers its motor being switched on.
+//  - A joint whose component is removed, or whose entity or connected entity is destroyed, is
+//    destroyed.
+//
+// After each fixed step, Box3D reports the joints whose force or torque reached their break
+// thresholds. Each is destroyed, its component's IsBroken is set, and a JointBreakEvent is
+// reported. A joint stays broken, and is not rebuilt, until IsBroken is cleared.
+//
+// Joints to the world are joined to a static body with no shapes, at the world's origin, which
+// the world makes for the purpose: Box3D joints always join two bodies.
 //
 // Threading
 // ---------
@@ -204,6 +241,16 @@ public:
    // Whether the entity has a body in the simulation, since the last Update: a collider, or a
    // character with dynamic movement.
    bool HasBody(Entity entity) const;
+
+   // Whether the entity's joint of the given kind is in the simulation, since the last Update:
+   // both of its bodies exist, and it has not broken.
+   bool HasJoint(Entity entity, JointType type) const;
+
+   // The frames of the entity's joint of the given kind, in world space, as of the last step.
+   // None if the joint is not in the simulation (see HasJoint). The frames are where the bodies
+   // are in the simulation, which leads where they are drawn by up to a step (see "The fixed time
+   // step").
+   std::optional<JointPose> InspectJoint(Entity entity, JointType type) const;
 
    // A body's velocity, in metres per second, in world space. Zero for a static body, or an
    // entity without one.
