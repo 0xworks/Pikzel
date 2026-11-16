@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Physics/CollisionLayers.h"
 
 #include <filesystem>
 #include <string_view>
@@ -14,12 +15,21 @@
 //       "format": "Pikzel Project",
 //       "version": 1,
 //       "startupScene": "Scenes/Main.pkscene",
-//       "inputActions": [ ... ]
+//       "inputActions": [ ... ],
+//       "collisionLayers": [
+//          { "name": "Default", "collidesWith": ["Default", "Static", "Player"] },
+//          ...
+//       ]
 //    }
 //
 // "inputActions" lists the game's input actions and their bindings (see Input/InputMap.h, and
 // Input/InputSerialization.h for their format). They belong to the project rather than to a
 // scene because every scene of a game is played with the same controls.
+//
+// "collisionLayers" lists the collision layers in order, each with the layers it collides with,
+// by name so that the file can be read and edited by hand (see Physics/CollisionLayers.h). A pair
+// collides if either layer lists the other, since collision goes both ways. It is left out while
+// the layers are the defaults.
 //
 // The file is kept in version control, like Assets: everyone working on the project should
 // start in the same scene. Older projects have no file, and get the defaults.
@@ -38,6 +48,9 @@ struct ProjectSettings {
 
    // The game's input actions: what InputMap is built from when the game is played.
    std::vector<InputAction> inputActions;
+
+   // The game's collision layers: what the physics world filters collisions by.
+   CollisionLayers collisionLayers = CollisionLayers::MakeDefault();
 };
 
 // Reads the settings of the project at projectDirectory. A project with no settings file gets

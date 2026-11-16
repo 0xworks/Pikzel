@@ -20,9 +20,10 @@ struct GameplayContext {
    // such as a debug key.
    const InputState& input;
    CameraSystem& cameras;
-   // For queries (what a ray hits, what is near) and for pushing bodies (see
-   // Physics/PhysicsWorld.h). It shows the simulation as of the last frame: gameplay runs before
-   // physics in a frame.
+   // For queries (what a ray hits, what is near), for pushing bodies, and for what happened in
+   // the simulation: sensors entered, contacts begun (GetEvents, see Physics/PhysicsEvents.h).
+   // In Update it shows the simulation as of the last frame, as gameplay runs before physics; in
+   // LateUpdate, as of this frame's physics step, with this frame's events.
    PhysicsWorld& physics;
    // How far the clock advanced this frame, in seconds (see World::GetDeltaTime). Gameplay does
    // not run while the world is paused, so this is the frame's length, or one step's.

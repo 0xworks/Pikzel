@@ -13,6 +13,7 @@ class AssetManager;
 class ComponentRegistry;
 class Scene;
 class UndoHistory;
+struct CollisionLayers;
 
 // What the editor's panels share: the scene being edited (or played), the current selection, the
 // registry describing the component types that can be shown and edited, the undo history
@@ -28,6 +29,8 @@ struct EditorContext {
    UndoHistory& history;
    const AssetDatabase& assetDatabase;
    AssetManager& assetManager;
+   // The project's collision layers (see Physics/CollisionLayers.h), for showing a layer by name.
+   const CollisionLayers& collisionLayers;
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;

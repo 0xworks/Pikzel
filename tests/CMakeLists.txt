@@ -36,6 +36,7 @@ target_sources(
       Gameplay/GameplayTestUtils.h
       Gameplay/PlayerCharacterTests.cpp
       Gameplay/ThirdPersonCameraTests.cpp
+      Gameplay/TriggerTests.cpp
       Graph/GraphAlgorithmsTests.cpp
       Graph/GraphSerializerTests.cpp
       Graph/GraphTests.cpp
@@ -53,8 +54,10 @@ target_sources(
       Physics/CharacterControllerTests.cpp
       Physics/DynamicCharacterTests.cpp
       Physics/CharacterMovementComparisonTests.cpp
+      Physics/CollisionLayerTests.cpp
       Physics/FitColliderTests.cpp
       Physics/PhysicsTestUtils.h
+      Physics/PhysicsEventTests.cpp
       Physics/PhysicsWorldTests.cpp
       Physics/PrimitiveColliderTests.cpp
       Renderer/CameraTests.cpp

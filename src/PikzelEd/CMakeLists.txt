@@ -37,6 +37,8 @@ target_sources(
       Panels/AssetBrowserPanel.cpp
       Panels/ClipViewerPanel.h
       Panels/ClipViewerPanel.cpp
+      Panels/CollisionLayersPanel.h
+      Panels/CollisionLayersPanel.cpp
       Panels/ConsolePanel.h
       Panels/ConsolePanel.cpp
       Panels/GraphPanel.h

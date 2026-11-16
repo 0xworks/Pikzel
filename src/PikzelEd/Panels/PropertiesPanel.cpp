@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Reflection.h"
+#include "Pikzel/Physics/CollisionLayers.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
@@ -334,6 +335,32 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
 }
 
 
+namespace {
+
+// A collision layer, chosen by name from the project's layers. A layer the project no longer has
+// is shown as such, and acts as Default (see CollisionLayers::Resolve).
+EditResult DrawCollisionLayer(const char* label, uint32_t& layer, const CollisionLayers& layers) {
+   std::vector<std::string> names(layers.names.begin(), layers.names.begin() + layers.GetLayerCount());
+   if (layer >= layers.GetLayerCount()) {
+      names.push_back(std::format("<missing layer {}>", layer));
+   }
+   std::vector<const char*> items;
+   for (const std::string& name : names) {
+      items.push_back(name.c_str());
+   }
+   int index = layer < layers.GetLayerCount() ? static_cast<int>(layer) : static_cast<int>(items.size()) - 1;
+   EditResult result = Widgets::Combo(label, index, items);
+   if (result && index >= 0 && static_cast<uint32_t>(index) < layers.GetLayerCount()) {
+      layer = static_cast<uint32_t>(index);
+   } else {
+      result = {};
+   }
+   return result;
+}
+
+}
+
+
 EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, void* component, const EditorContext& context) {
    EditResult result;
    const PropertyTable table(description.label.c_str());
@@ -346,6 +373,10 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
          Widgets::Row(field.label.c_str());
          const bool isChanged = ChooseEntity(field.Get<Id>(component), context.scene);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+         continue;
+      }
+      if (field.type == FieldType::Uint32 && field.settings.hint == FieldHint::CollisionLayer && field.settings.isEditable) {
+         result |= DrawCollisionLayer(field.label.c_str(), field.Get<uint32_t>(component), context.collisionLayers);
          continue;
       }
       result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);

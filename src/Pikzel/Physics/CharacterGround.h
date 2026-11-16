@@ -2,6 +2,7 @@
 
 #include <box3d/id.h>
 #include <box3d/math_functions.h>
+#include <box3d/types.h>
 
 // Finding the ground under a character: the ray its spring stands on, shared by both character
 // movers (KinematicCharacterMover.h and DynamicCharacterMover.h). Internal to src/Pikzel/Physics.
@@ -63,8 +64,9 @@ struct GroundProbe {
 // the ray finds no walkable ground (see above). restLength is the spring's, for choosing between
 // skirt hits. heading is the way the character is going, along the ground; if it has no length,
 // the ring is not turned. Ground is walkable if its normal's Y is at least minGroundNormalY (the
-// cosine of the steepest slope). The ignored body's shapes are passed through (a dynamic
-// character's own capsule, which the rays start inside), as are sensors.
-CharacterGround FindCharacterGround(b3WorldId world, b3Pos origin, float reach, float restLength, float radius, b3Vec3 heading, float minGroundNormalY, b3BodyId ignored = b3_nullBodyId);
+// cosine of the steepest slope). The rays hit what filter lets them (the character's collision
+// layer, see CollisionFilters.h), which never includes sensors. The ignored body's shapes are
+// passed through: a dynamic character's own capsule, which the rays start inside.
+CharacterGround FindCharacterGround(b3WorldId world, b3Pos origin, float reach, float restLength, float radius, b3Vec3 heading, float minGroundNormalY, b3QueryFilter filter, b3BodyId ignored = b3_nullBodyId);
 
 }

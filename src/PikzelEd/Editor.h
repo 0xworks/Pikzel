@@ -142,6 +142,8 @@ private:
    // was in the background, and gives the game the input actions they now define. Settings that
    // cannot be read are reported, and the ones already loaded kept.
    void ReloadProjectSettings();
+   // Saves the project's collision layers, and has the world use them.
+   void SetCollisionLayers(const CollisionLayers& layers);
    // Has whatever holds a loaded copy of an asset the compile changed reload it.
    void ReloadCompiledAssets(const CompileResult& result);
 

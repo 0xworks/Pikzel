@@ -58,9 +58,11 @@ namespace Pikzel {
 
 class DynamicCharacterMover {
 public:
-   // Creates the character's body and anchor in world, with its feet at position. Every shape's
-   // user data is set to shapeUserData, which is how queries find the entity.
-   void Create(b3WorldId world, const CharacterController& controller, b3Pos position, void* shapeUserData);
+   // Creates the character's body and anchor in world, with its feet at position. The capsule is
+   // made from shapeDef, which says its user data (how queries find the entity), collision filter
+   // and events; the mover sets its density and material. The ground rays hit what queryFilter
+   // lets them (see CollisionFilters.h).
+   void Create(b3WorldId world, const CharacterController& controller, b3Pos position, b3ShapeDef shapeDef, b3QueryFilter queryFilter);
 
    // Destroys the body and anchor, and the joints with them. Not needed if the world itself is
    // being destroyed, which takes everything in it along.
@@ -110,6 +112,7 @@ private:
    void UpdatePogo(const CharacterController& controller, float restLength);
 
    b3WorldId m_World = b3_nullWorldId;
+   b3QueryFilter m_QueryFilter = {};
    // The static body the mover joint holds to when the character is not on a moving platform.
    b3BodyId m_Anchor = b3_nullBodyId;
    b3BodyId m_Body = b3_nullBodyId;

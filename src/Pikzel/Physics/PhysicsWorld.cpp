@@ -1,6 +1,7 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/Box3DConversions.h"
+#include "Pikzel/Physics/CollisionFilters.h"
 #include "Pikzel/Physics/KinematicCharacterMover.h"
 #include "Pikzel/Physics/DynamicCharacterMover.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
@@ -19,6 +20,7 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -36,6 +38,9 @@ struct BodySettings {
    rtm::vector4f scale = rtm::vector_set(1.0f);
    Collider collider;
    std::optional<RigidBody> body;
+   // The collider's layer as Box3D's filter bits, which also change when the project's collision
+   // layers do (see SetCollisionLayers).
+   b3Filter filter = b3DefaultFilter();
 };
 
 
@@ -45,7 +50,12 @@ bool AreEqual(const rtm::vector4f a, const rtm::vector4f b) {
 
 
 bool AreEqual(const Collider& a, const Collider& b) {
-   return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.TubeRadius == b.TubeRadius && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution;
+   return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.TubeRadius == b.TubeRadius && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution && a.Layer == b.Layer && a.IsSensor == b.IsSensor;
+}
+
+
+bool AreEqual(const b3Filter& a, const b3Filter& b) {
+   return a.categoryBits == b.categoryBits && a.maskBits == b.maskBits && a.groupIndex == b.groupIndex;
 }
 
 
@@ -55,7 +65,7 @@ bool AreEqual(const RigidBody& a, const RigidBody& b) {
 
 
 bool AreEqual(const BodySettings& a, const BodySettings& b) {
-   if (!AreEqual(a.collider, b.collider) || !AreEqual(a.scale, b.scale) || a.body.has_value() != b.body.has_value()) {
+   if (!AreEqual(a.collider, b.collider) || !AreEqual(a.scale, b.scale) || !AreEqual(a.filter, b.filter) || a.body.has_value() != b.body.has_value()) {
       return false;
    }
    return !a.body || AreEqual(*a.body, *b.body);
@@ -134,10 +144,32 @@ std::vector<b3Vec3> MakeRoundHullPoints(const float bottomRadius, const float to
 }
 
 
-// Adds the collider's shape to body, sized by the entity's world scale (see Collider).
-void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, void* userData) {
+// The settings every shape the world makes starts from: its user data (the PhysicsBody it belongs
+// to, which is how a query's hit becomes an entity), its collision filter, and which events it
+// reports (see "Events" in PhysicsWorld.h).
+//
+//  - Solid shapes report contacts and hits. Box3D reports a contact if either shape asks, and
+//    only where a dynamic or kinematic body is involved, so asking on every shape costs nothing
+//    for static scenery against static scenery.
+//  - A sensor must have sensor events enabled to look for anything at all, and every shape that
+//    should be noticed by sensors (a visitor) must too. Static shapes are not visitors: they do
+//    not move, so they cannot enter or leave a sensor, and a trigger placed on the floor would
+//    otherwise report the floor.
+b3ShapeDef MakeShapeDef(void* userData, const b3Filter& filter, const bool isSensor, const bool isStatic) {
    b3ShapeDef shapeDef = b3DefaultShapeDef();
    shapeDef.userData = userData;
+   shapeDef.filter = filter;
+   shapeDef.isSensor = isSensor;
+   shapeDef.enableSensorEvents = isSensor || !isStatic;
+   shapeDef.enableContactEvents = !isSensor;
+   shapeDef.enableHitEvents = !isSensor;
+   return shapeDef;
+}
+
+
+// Adds the collider's shape to body, sized by the entity's world scale (see Collider), starting
+// from shapeDef (see MakeShapeDef).
+void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, b3ShapeDef shapeDef) {
    shapeDef.density = collider.Density;
    shapeDef.baseMaterial.friction = collider.Friction;
    shapeDef.baseMaterial.restitution = collider.Restitution;
@@ -234,6 +266,14 @@ struct PhysicsBody {
 };
 
 
+// The entity a shape belongs to. Only for a shape that is still alive, as a query's hits are:
+// Box3D's events can name destroyed shapes, which the world looks up in its own map instead (see
+// Impl::shapeEntities).
+Entity GetEntity(const b3ShapeId shape) {
+   return static_cast<const PhysicsBody*>(b3Shape_GetUserData(shape))->entity;
+}
+
+
 bool IsKinematic(const CharacterController& controller) {
    return controller.Movement == CharacterMovement::Kinematic;
 }
@@ -254,14 +294,44 @@ struct DynamicCharacter {
    // measured from.
    PhysicsBody body;
    DynamicCharacterMover mover;
-   // The settings the body was built with.
+   // The settings the body was built with, and its collision filter.
    CharacterController built;
+   b3Filter builtFilter = b3DefaultFilter();
    // The horizontal velocity gameplay asked for this frame, from how far it moved the Transform.
    b3Vec3 desiredVelocity = {0.0f, 0.0f, 0.0f};
    // The VerticalSpeed physics last wrote to the controller. When the controller's differs,
    // gameplay has set it (to jump), and the body is given it.
    float writtenVerticalSpeed = 0.0f;
 };
+
+
+// A character with kinematic movement. It has no body, so Box3D knows nothing of what it touches
+// or which sensors it is in: the world works that out from its queries once a frame (see
+// UpdateKinematicEvents), and remembers it here to report changes.
+struct KinematicCharacter {
+   KinematicCharacterMoverState mover;
+   // The entities the capsule touched, and the sensors it was inside, as of its last move.
+   std::vector<Entity> touching;
+   std::vector<Entity> sensors;
+};
+
+
+// Reports what has changed between the entities in previous and those in current, as an End for
+// each that has gone and a Begin for each that is new, and makes previous current.
+template<typename Report>
+void ReportChanges(std::vector<Entity>& previous, const std::vector<Entity>& current, const Report& report) {
+   for (const Entity entity : previous) {
+      if (!std::ranges::contains(current, entity)) {
+         report(entity, TouchPhase::End);
+      }
+   }
+   for (const Entity entity : current) {
+      if (!std::ranges::contains(previous, entity)) {
+         report(entity, TouchPhase::Begin);
+      }
+   }
+   previous = current;
+}
 
 
 CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
@@ -283,12 +353,25 @@ CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
 
 struct PhysicsWorld::Impl {
    b3WorldId worldId = b3_nullWorldId;
+   // Settings, not runtime state: kept when the simulation is thrown away.
+   CollisionLayers layers = CollisionLayers::MakeDefault();
    std::unordered_map<Entity, PhysicsBody> bodies;
-   std::unordered_map<Entity, KinematicCharacterMoverState> characters;
+   std::unordered_map<Entity, KinematicCharacter> characters;
    // Node based, as bodies is: each shape's user data points at its character's PhysicsBody.
    std::unordered_map<Entity, DynamicCharacter> dynamicCharacters;
    // Simulated time not yet stepped, in seconds: less than one step.
    float accumulator = 0.0f;
+
+   // The entity each shape belongs to, by its id (b3StoreShapeId). A shape's user data would do,
+   // but Box3D's end events name shapes that may have been destroyed (that is often why they
+   // ended), whose user data can no longer be read. An id includes a generation, which Box3D
+   // increases when it reuses a destroyed shape's slot, so an old id never finds a new shape.
+   std::unordered_map<uint64_t, Entity> shapeEntities;
+   // Shapes destroyed since the last step. Box3D reports their end events after the next step, so
+   // they stay in shapeEntities until then.
+   std::vector<uint64_t> retiredShapes;
+   // This frame's events (see PhysicsEvents.h).
+   PhysicsEvents events;
 
    Impl() = default;
    Impl(const Impl&) = delete;
@@ -301,6 +384,7 @@ struct PhysicsWorld::Impl {
    void Create() {
       b3WorldDef worldDef = b3DefaultWorldDef();
       worldDef.gravity = {0.0f, -Gravity, 0.0f};
+      worldDef.hitEventThreshold = HitSpeedThreshold;
       worldId = b3CreateWorld(&worldDef);
    }
 
@@ -314,6 +398,41 @@ struct PhysicsWorld::Impl {
       characters.clear();
       dynamicCharacters.clear();
       accumulator = 0.0f;
+      shapeEntities.clear();
+      retiredShapes.clear();
+      events.Clear();
+   }
+
+   static std::vector<b3ShapeId> GetShapes(const b3BodyId body) {
+      std::vector<b3ShapeId> shapes(static_cast<size_t>(b3Body_GetShapeCount(body)));
+      const int count = b3Body_GetShapes(body, shapes.data(), static_cast<int>(shapes.size()));
+      shapes.resize(static_cast<size_t>(count));
+      return shapes;
+   }
+
+   // Records which entity the body's shapes belong to, once they have been made.
+   void RegisterShapes(const b3BodyId body, const Entity entity) {
+      for (const b3ShapeId shape : GetShapes(body)) {
+         shapeEntities[b3StoreShapeId(shape)] = entity;
+      }
+   }
+
+   // Marks the body's shapes as about to be destroyed, keeping their entities until their end
+   // events have been read (see ReadEvents).
+   void RetireShapes(const b3BodyId body) {
+      for (const b3ShapeId shape : GetShapes(body)) {
+         retiredShapes.push_back(b3StoreShapeId(shape));
+      }
+   }
+
+   void DestroyBody(const b3BodyId body) {
+      RetireShapes(body);
+      b3DestroyBody(body);
+   }
+
+   Entity FindShapeEntity(const b3ShapeId shape) const {
+      const auto found = shapeEntities.find(b3StoreShapeId(shape));
+      return found != shapeEntities.end() ? found->second : Entity{};
    }
 
    void CreateBody(PhysicsBody& body, const Transform& placement) {
@@ -329,7 +448,9 @@ struct PhysicsWorld::Impl {
       }
       bodyDef.userData = &body;
       body.id = b3CreateBody(worldId, &bodyDef);
-      CreateShape(body.id, body.settings.collider, body.settings.scale, &body);
+      const Collider& collider = body.settings.collider;
+      CreateShape(body.id, collider, body.settings.scale, MakeShapeDef(&body, body.settings.filter, collider.IsSensor, body.type == BodyType::Static));
+      RegisterShapes(body.id, body.entity);
       body.currentPose = b3Body_GetTransform(body.id);
       body.previousPose = body.currentPose;
    }
@@ -343,19 +464,19 @@ struct PhysicsWorld::Impl {
          if (scene.IsValid(body.entity) && scene.Has<Collider>(body.entity)) {
             return false;
          }
-         b3DestroyBody(body.id);
+         DestroyBody(body.id);
          return true;
       });
 
       scene.Each<const Collider, const Transform>([&](const Entity entity, const Collider& collider, const Transform& transform) {
          const Transform world = scene.ComputeWorldTransform(entity);
          const RigidBody* rigidBody = scene.TryGet<RigidBody>(entity);
-         BodySettings settings{.scale = world.Scale, .collider = collider, .body = rigidBody ? std::optional(*rigidBody) : std::nullopt};
+         BodySettings settings{.scale = world.Scale, .collider = collider, .body = rigidBody ? std::optional(*rigidBody) : std::nullopt, .filter = MakeShapeFilter(layers, collider.Layer, collider.IsSensor)};
 
          auto [found, isNew] = bodies.try_emplace(entity);
          PhysicsBody& body = found->second;
          if (!isNew && !AreEqual(body.settings, settings)) {
-            b3DestroyBody(body.id);
+            DestroyBody(body.id);
             isNew = true;
          }
          if (isNew) {
@@ -397,6 +518,7 @@ struct PhysicsWorld::Impl {
          if (controller != nullptr && !IsKinematic(*controller)) {
             return false;
          }
+         RetireShapes(entry.second.body.id);
          entry.second.mover.Destroy();
          return true;
       });
@@ -408,7 +530,9 @@ struct PhysicsWorld::Impl {
          const Transform world = scene.ComputeWorldTransform(entity);
          auto [found, isNew] = dynamicCharacters.try_emplace(entity);
          DynamicCharacter& character = found->second;
-         if (!isNew && !IsSameBuild(character.built, controller)) {
+         const b3Filter filter = MakeShapeFilter(layers, controller.Layer, false);
+         if (!isNew && (!IsSameBuild(character.built, controller) || !AreEqual(character.builtFilter, filter))) {
+            RetireShapes(character.body.id);
             character.mover.Destroy();
             isNew = true;
          }
@@ -423,8 +547,11 @@ struct PhysicsWorld::Impl {
             character.body.entity = entity;
             character.body.type = BodyType::Dynamic;
             character.built = controller;
-            character.mover.Create(worldId, controller, ToB3Pos(world.Translation), &character.body);
+            character.builtFilter = filter;
+            const b3ShapeDef shapeDef = MakeShapeDef(&character.body, filter, false, false);
+            character.mover.Create(worldId, controller, ToB3Pos(world.Translation), shapeDef, MakeCharacterQueryFilter(layers, controller.Layer));
             character.body.id = character.mover.GetBodyId();
+            RegisterShapes(character.body.id, entity);
             character.writtenVerticalSpeed = controller.VerticalSpeed;
             placeAt(world);
             return;
@@ -453,9 +580,14 @@ struct PhysicsWorld::Impl {
    // Moves every kinematic character by how far its Transform moved since the last frame, or,
    // while paused (deltaTime zero), teleports it there.
    void MoveCharacters(Scene& scene, const float deltaTime) {
-      std::erase_if(characters, [&](const auto& entry) {
+      std::erase_if(characters, [&](auto& entry) {
          const CharacterController* controller = scene.IsValid(entry.first) ? scene.TryGet<CharacterController>(entry.first) : nullptr;
-         return controller == nullptr || !IsKinematic(*controller);
+         if (controller != nullptr && IsKinematic(*controller)) {
+            return false;
+         }
+         // Whatever it touched and was inside, it no longer is.
+         UpdateKinematicEvents(entry.first, entry.second, {}, {});
+         return true;
       });
 
       scene.Each<CharacterController, Transform>([&](const Entity entity, CharacterController& controller, Transform& transform) {
@@ -464,7 +596,8 @@ struct PhysicsWorld::Impl {
          }
          const Transform world = scene.ComputeWorldTransform(entity);
          auto [found, isNew] = characters.try_emplace(entity);
-         KinematicCharacterMoverState& state = found->second;
+         KinematicCharacter& character = found->second;
+         KinematicCharacterMoverState& state = character.mover;
          if (isNew || deltaTime <= 0.0f) {
             // A character placed somewhere new has not looked for ground there yet. One that has
             // not moved (the world is paused) keeps its last probe, to be inspected.
@@ -480,7 +613,7 @@ struct PhysicsWorld::Impl {
          // character would like to go: the move is from where physics last put it to there.
          const b3Pos start = state.position;
          const b3Vec3 move = b3SubPos(ToB3Pos(world.Translation), start);
-         MoveKinematicCharacter(worldId, controller, state, move, -Gravity, deltaTime);
+         MoveKinematicCharacter(worldId, controller, state, move, MakeCharacterQueryFilter(layers, controller.Layer), -Gravity, deltaTime);
          const b3Vec3 velocity = b3MulSV(1.0f / deltaTime, b3SubPos(state.position, start));
          const b3Vec3 groundVelocity = b3Sub(velocity, state.groundVelocity);
          controller.GroundVelocity = {groundVelocity.x, groundVelocity.y, groundVelocity.z};
@@ -489,7 +622,99 @@ struct PhysicsWorld::Impl {
          Transform placed = world;
          placed.Translation = FromB3Pos(state.position);
          transform = RelativeTransform(placed, scene.ComputeParentWorldTransform(entity), transform);
+
+         std::vector<Entity> touching;
+         for (const b3ShapeId shape : state.touching) {
+            if (const Entity touched = GetEntity(shape); !std::ranges::contains(touching, touched)) {
+               touching.push_back(touched);
+            }
+         }
+         UpdateKinematicEvents(entity, character, touching, FindSensorsAround(controller, state.position));
       });
+   }
+
+   // The sensors a kinematic character's capsule, with its feet at position, is inside. Box3D's
+   // sensors only notice shapes, and the character has none, so the world asks instead: an overlap
+   // query whose filter finds only the sensors that accept the character's layer (see
+   // CollisionFilters.h).
+   std::vector<Entity> FindSensorsAround(const CharacterController& controller, const b3Pos position) const {
+      const b3Capsule capsule = MakeCharacterCapsule(controller);
+      const std::array<b3Vec3, 2> points = {capsule.center1, capsule.center2};
+      const b3ShapeProxy proxy{.points = points.data(), .count = 2, .radius = capsule.radius};
+      std::vector<Entity> sensors;
+      b3World_OverlapShape(
+         worldId, position, &proxy, MakeSensorQueryFilter(layers, controller.Layer), [](const b3ShapeId shape, void* context) {
+            auto& found = *static_cast<std::vector<Entity>*>(context);
+            if (const Entity entity = GetEntity(shape); !std::ranges::contains(found, entity)) {
+               found.push_back(entity);
+            }
+            return true;
+         },
+         &sensors
+      );
+      return sensors;
+   }
+
+   // Reports what a kinematic character has started and stopped touching, and the sensors it has
+   // entered and left, since its last move, and remembers them for the next.
+   void UpdateKinematicEvents(const Entity entity, KinematicCharacter& character, const std::vector<Entity>& touching, const std::vector<Entity>& sensors) {
+      ReportChanges(character.touching, touching, [&](const Entity touched, const TouchPhase phase) {
+         events.contacts.push_back({.entityA = entity, .entityB = touched, .phase = phase});
+      });
+      ReportChanges(character.sensors, sensors, [&](const Entity sensor, const TouchPhase phase) {
+         events.sensors.push_back({.sensor = sensor, .visitor = entity, .phase = phase});
+      });
+   }
+
+   // Turns Box3D's events from the step just taken into the engine's, and then forgets the
+   // shapes destroyed before it, whose end events those were.
+   //
+   // Box3D keeps each kind of event in two arrays, begins and ends, valid until the next step. A
+   // step cannot begin and end the same pair, but an end can come from a shape destroyed before
+   // the step (a body rebuilt with new settings ends its old shape's contacts and begins its new
+   // one's), so ends are read first, to keep the order things happened in.
+   void ReadEvents() {
+      const auto addSensorEvent = [&](const b3ShapeId sensorShape, const b3ShapeId visitorShape, const TouchPhase phase) {
+         const Entity sensor = FindShapeEntity(sensorShape);
+         const Entity visitor = FindShapeEntity(visitorShape);
+         if (!sensor.IsNull() && !visitor.IsNull()) {
+            events.sensors.push_back({.sensor = sensor, .visitor = visitor, .phase = phase});
+         }
+      };
+      const b3SensorEvents sensorEvents = b3World_GetSensorEvents(worldId);
+      for (const b3SensorEndTouchEvent& event : std::span(sensorEvents.endEvents, static_cast<size_t>(sensorEvents.endCount))) {
+         addSensorEvent(event.sensorShapeId, event.visitorShapeId, TouchPhase::End);
+      }
+      for (const b3SensorBeginTouchEvent& event : std::span(sensorEvents.beginEvents, static_cast<size_t>(sensorEvents.beginCount))) {
+         addSensorEvent(event.sensorShapeId, event.visitorShapeId, TouchPhase::Begin);
+      }
+
+      const auto addContactEvent = [&](const b3ShapeId shapeA, const b3ShapeId shapeB, const TouchPhase phase) {
+         const Entity entityA = FindShapeEntity(shapeA);
+         const Entity entityB = FindShapeEntity(shapeB);
+         if (!entityA.IsNull() && !entityB.IsNull()) {
+            events.contacts.push_back({.entityA = entityA, .entityB = entityB, .phase = phase});
+         }
+      };
+      const b3ContactEvents contactEvents = b3World_GetContactEvents(worldId);
+      for (const b3ContactEndTouchEvent& event : std::span(contactEvents.endEvents, static_cast<size_t>(contactEvents.endCount))) {
+         addContactEvent(event.shapeIdA, event.shapeIdB, TouchPhase::End);
+      }
+      for (const b3ContactBeginTouchEvent& event : std::span(contactEvents.beginEvents, static_cast<size_t>(contactEvents.beginCount))) {
+         addContactEvent(event.shapeIdA, event.shapeIdB, TouchPhase::Begin);
+      }
+      for (const b3ContactHitEvent& event : std::span(contactEvents.hitEvents, static_cast<size_t>(contactEvents.hitCount))) {
+         const Entity entityA = FindShapeEntity(event.shapeIdA);
+         const Entity entityB = FindShapeEntity(event.shapeIdB);
+         if (!entityA.IsNull() && !entityB.IsNull()) {
+            events.hits.push_back({.point = FromB3Pos(event.point), .normal = FromB3Vector(event.normal), .entityA = entityA, .entityB = entityB, .approachSpeed = event.approachSpeed});
+         }
+      }
+
+      for (const uint64_t shape : retiredShapes) {
+         shapeEntities.erase(shape);
+      }
+      retiredShapes.clear();
    }
 
    // Takes as many fixed steps as the accumulated time allows (see "The fixed time step" in
@@ -527,6 +752,8 @@ struct PhysicsWorld::Impl {
             character.mover.Step(scene.Get<CharacterController>(character.body.entity), character.desiredVelocity, FixedDeltaTime);
          }
          b3World_Step(worldId, FixedDeltaTime, SubStepCount);
+         // Box3D's event buffers last only until the next step, so each step's are read now.
+         ReadEvents();
          for (PhysicsBody& body : bodies | std::views::values) {
             if (body.type == BodyType::Dynamic) {
                body.currentPose = b3Body_GetTransform(body.id);
@@ -611,11 +838,6 @@ struct ClosestHit {
 };
 
 
-Entity GetEntity(const b3ShapeId shape) {
-   return static_cast<const PhysicsBody*>(b3Shape_GetUserData(shape))->entity;
-}
-
-
 float FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const float fraction, uint64_t, int, int, void* context) {
    ClosestHit& closest = *static_cast<ClosestHit*>(context);
    const Entity entity = GetEntity(shape);
@@ -646,6 +868,7 @@ void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
       m_Impl->Create();
    }
    const bool isAdvancing = deltaTime > 0.0f;
+   m_Impl->events.Clear();
    m_Impl->SyncBodies(scene, isAdvancing);
    m_Impl->SyncDynamicCharacters(scene, deltaTime);
    // Kinematic characters move first, so the impulses they give the bodies they walk into are
@@ -664,12 +887,29 @@ void PhysicsWorld::Clear() {
 }
 
 
-std::optional<PhysicsHit> PhysicsWorld::CastRay(const rtm::vector4f origin, const rtm::vector4f direction, const float maxDistance, const Entity ignored) const {
+void PhysicsWorld::SetCollisionLayers(CollisionLayers layers) {
+   // Bodies whose filters this changes are rebuilt by the next Update, as for any change of
+   // settings (see SyncBodies).
+   m_Impl->layers = std::move(layers);
+}
+
+
+const CollisionLayers& PhysicsWorld::GetCollisionLayers() const {
+   return m_Impl->layers;
+}
+
+
+const PhysicsEvents& PhysicsWorld::GetEvents() const {
+   return m_Impl->events;
+}
+
+
+std::optional<PhysicsHit> PhysicsWorld::CastRay(const rtm::vector4f origin, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
    if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
       return std::nullopt;
    }
    ClosestHit closest{.ignored = ignored};
-   b3World_CastRay(m_Impl->worldId, ToB3Pos(origin), ToB3Vector(rtm::vector_mul(direction, maxDistance)), b3DefaultQueryFilter(), FindClosest, &closest);
+   b3World_CastRay(m_Impl->worldId, ToB3Pos(origin), ToB3Vector(rtm::vector_mul(direction, maxDistance)), MakeQueryFilter(layerMask), FindClosest, &closest);
    if (closest.hit) {
       closest.hit->distance = closest.fraction * maxDistance;
    }
@@ -677,7 +917,7 @@ std::optional<PhysicsHit> PhysicsWorld::CastRay(const rtm::vector4f origin, cons
 }
 
 
-std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored) const {
+std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
    if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
       return std::nullopt;
    }
@@ -686,7 +926,7 @@ std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, c
    const b3Vec3 centre{0.0f, 0.0f, 0.0f};
    const b3ShapeProxy proxy{.points = &centre, .count = 1, .radius = radius};
    ClosestHit closest{.ignored = ignored};
-   b3World_CastShape(m_Impl->worldId, ToB3Pos(origin), &proxy, ToB3Vector(rtm::vector_mul(direction, maxDistance)), b3DefaultQueryFilter(), FindClosest, &closest);
+   b3World_CastShape(m_Impl->worldId, ToB3Pos(origin), &proxy, ToB3Vector(rtm::vector_mul(direction, maxDistance)), MakeQueryFilter(layerMask), FindClosest, &closest);
    if (closest.hit) {
       closest.hit->distance = closest.fraction * maxDistance;
    }
@@ -694,7 +934,7 @@ std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, c
 }
 
 
-std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius) const {
+std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, const uint32_t layerMask) const {
    std::vector<Entity> entities;
    if (B3_IS_NULL(m_Impl->worldId)) {
       return entities;
@@ -702,7 +942,7 @@ std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, cons
    const b3Vec3 point{0.0f, 0.0f, 0.0f};
    const b3ShapeProxy proxy{.points = &point, .count = 1, .radius = radius};
    b3World_OverlapShape(
-      m_Impl->worldId, ToB3Pos(center), &proxy, b3DefaultQueryFilter(), [](const b3ShapeId shape, void* context) {
+      m_Impl->worldId, ToB3Pos(center), &proxy, MakeQueryFilter(layerMask), [](const b3ShapeId shape, void* context) {
          auto& found = *static_cast<std::vector<Entity>*>(context);
          const Entity entity = GetEntity(shape);
          // An entity has one shape today, but a compound collider would report each of its shapes.
@@ -723,10 +963,10 @@ std::optional<CharacterGroundProbe> PhysicsWorld::InspectGroundProbe(const Entit
       return probe ? std::optional(ToCharacterGroundProbe(*probe)) : std::nullopt;
    }
    const auto found = m_Impl->characters.find(entity);
-   if (found == m_Impl->characters.end() || !found->second.probe) {
+   if (found == m_Impl->characters.end() || !found->second.mover.probe) {
       return std::nullopt;
    }
-   return ToCharacterGroundProbe(*found->second.probe);
+   return ToCharacterGroundProbe(*found->second.mover.probe);
 }
 
 
@@ -749,6 +989,48 @@ void PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f ve
    // A dynamic character sent upwards leaves the ground, rather than its pogo pulling it back.
    if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity); character != nullptr && rtm::vector_get_y(velocity) > 0.0f) {
       character->mover.Launch();
+   }
+}
+
+
+void PhysicsWorld::Teleport(Scene& scene, const Entity entity, const rtm::vector4f position) {
+   if (!scene.IsValid(entity)) {
+      return;
+   }
+   Transform world = scene.ComputeWorldTransform(entity);
+   world.Translation = position;
+   Transform& transform = scene.Get<Transform>(entity);
+   transform = RelativeTransform(world, scene.ComputeParentWorldTransform(entity), transform);
+
+   // Each kind of body is told where it now is, so that the next Update sees no move to sweep.
+   if (const auto found = m_Impl->characters.find(entity); found != m_Impl->characters.end()) {
+      found->second.mover.position = ToB3Pos(position);
+      found->second.mover.springSpeed = 0.0f;
+      found->second.mover.probe.reset();
+   }
+   if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity)) {
+      character->mover.Teleport(ToB3Pos(position));
+      character->body.lastWorld = world;
+      character->body.currentPose = b3Body_GetTransform(character->body.id);
+      character->body.previousPose = character->body.currentPose;
+      character->desiredVelocity = {0.0f, 0.0f, 0.0f};
+   }
+   if (CharacterController* controller = scene.TryGet<CharacterController>(entity)) {
+      controller->VerticalSpeed = 0.0f;
+      controller->GroundVelocity = {0.0f, 0.0f, 0.0f};
+      if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity)) {
+         character->writtenVerticalSpeed = 0.0f;
+      }
+   }
+   if (const auto found = m_Impl->bodies.find(entity); found != m_Impl->bodies.end()) {
+      PhysicsBody& body = found->second;
+      b3Body_SetTransform(body.id, ToB3Pos(position), ToB3Quat(rtm::quat_normalize(world.Rotation)));
+      b3Body_SetLinearVelocity(body.id, {0.0f, 0.0f, 0.0f});
+      b3Body_SetAngularVelocity(body.id, {0.0f, 0.0f, 0.0f});
+      body.lastTransform = transform;
+      body.lastWorld = world;
+      body.currentPose = b3Body_GetTransform(body.id);
+      body.previousPose = body.currentPose;
    }
 }
 
