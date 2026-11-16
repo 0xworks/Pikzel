@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Physics/CharacterGround.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 
 #include <box3d/id.h>
@@ -9,10 +10,11 @@
 #include <optional>
 
 // Moving a character's capsule through the physics world: the algorithm behind
-// CharacterController. Internal to src/Pikzel/Physics (it works on Box3D types); PhysicsWorld
-// calls it once a frame for each character.
+// CharacterController with CharacterMovement::Kinematic. Internal to src/Pikzel/Physics (it works
+// on Box3D types); PhysicsWorld calls it once a frame for each kinematic character.
 //
-// A character is moved geometrically, not simulated: it has no mass, no velocity of its own
+// A character is moved by geometric queries, not simulated (Box3D calls this a "geometric
+// mover"; most engines, a kinematic character controller): it has no mass, no velocity of its own
 // apart from falling, and no forces. Each frame it is given a move (where gameplay and root
 // motion would like it to go) and finds how much of that move the world allows. This is the
 // approach of most character controllers in games, from Quake's to Unreal's, because it gives
@@ -24,7 +26,9 @@
 //     a spring along a ray cast straight down from the capsule's lower hemisphere: Box3D calls it
 //     a pogo stick. If the ray hits walkable ground within reach, the spring pushes or pulls the
 //     capsule towards its rest height above it, and the character is grounded. If not, or if it
-//     is moving upwards (jumping), it is in the air.
+//     is moving upwards (jumping), it is in the air. If the ray finds nothing walkable, a ring of
+//     rays around the capsule's edge is tried (see CharacterGround.h), so the character can stand
+//     on a ledge with its centre over the edge.
 //
 //     Floating the capsule is what lets the character climb steps: the edge of a step lower than
 //     StepHeight passes beneath the capsule rather than stopping it, and the ray, finding the
@@ -69,23 +73,8 @@ namespace Pikzel {
 // The capsule of controller (see GetCharacterCapsule), relative to the character's feet.
 b3Capsule MakeCharacterCapsule(const CharacterController& controller);
 
-// The ground spring's ray as it was last cast (step 1 above), kept for tools to show.
-struct GroundProbe {
-   // Where the ray starts: the centre of the capsule's lower hemisphere, in world space.
-   b3Pos origin;
-   // How far down the ray reaches, and how far down the ground is at the spring's rest length:
-   // where the feet are when the spring is neither squashed nor stretched.
-   float reach = 0.0f;
-   float restLength = 0.0f;
-   // Whether the ray hit anything, how far along its reach (0 to 1), and whether what it hit is
-   // walkable (not steeper than MaxSlopeAngle).
-   bool isHit = false;
-   float fraction = 1.0f;
-   bool isWalkable = false;
-};
-
 // What a character keeps between frames that is not in its component.
-struct CharacterMoverState {
+struct KinematicCharacterMoverState {
    // Where the character's feet are, in world space.
    b3Pos position;
    // How fast the ground spring is moving the capsule up (negative for down), in metres per
@@ -99,6 +88,6 @@ struct CharacterMoverState {
 // updates state.position to where it got to. gravity is the world's gravity along Y (negative
 // for down), in metres per second per second. Updates controller.VerticalSpeed and
 // controller.IsGrounded. deltaTime must be greater than zero.
-void MoveCharacter(b3WorldId world, CharacterController& controller, CharacterMoverState& state, b3Vec3 move, float gravity, float deltaTime);
+void MoveKinematicCharacter(b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, b3Vec3 move, float gravity, float deltaTime);
 
 }

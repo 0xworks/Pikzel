@@ -175,6 +175,26 @@ TEST_CASE("A character pushes dynamic bodies it walks into", "[physics][characte
 }
 
 
+TEST_CASE("A character stands on a ledge with its centre past the edge", "[physics][character]") {
+   PhysicsFixture fixture;
+   fixture.AddGround();
+   // A ledge 1 m high, its edge at x = 0.
+   fixture.AddBox(rtm::vector_set(-2.0f, 0.5f, 0.0f), rtm::vector_set(2.0f, 0.5f, 2.0f));
+   // Centred 0.15 m past the edge: the central ray misses, but the skirt, at the capsule's radius
+   // (0.3 m), finds the ledge.
+   const pk::Entity character = AddCharacter(fixture, rtm::vector_set(0.15f, 1.0f, 0.0f));
+   fixture.Simulate(2.0f);
+   CHECK_THAT(GetY(fixture, character), WithinAbs(1.0f, 0.02f));
+   CHECK(fixture.scene.Get<pk::CharacterController>(character).IsGrounded);
+
+   SECTION("and falls once its centre is further out than its radius") {
+      Walk(fixture, character, rtm::vector_set(1.0f, 0.0f, 0.0f), 0.5f);
+      fixture.Simulate(1.0f);
+      CHECK_THAT(GetY(fixture, character), WithinAbs(0.0f, 0.02f));
+   }
+}
+
+
 TEST_CASE("A character given an upward speed jumps and lands", "[physics][character]") {
    PhysicsFixture fixture;
    fixture.AddGround();

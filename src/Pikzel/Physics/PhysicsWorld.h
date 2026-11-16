@@ -26,7 +26,7 @@ struct PhysicsHit {
 };
 
 // The ray a CharacterController's ground spring cast down in its last move (see
-// Physics/CharacterMover.h), for tools to draw. All points are in world space, on a vertical line
+// Physics/KinematicCharacterMover.h), for tools to draw. All points are in world space, on a vertical line
 // below origin. The spring pushes or pulls the capsule to bring hit to rest.
 struct CharacterGroundProbe {
    // Where the ray starts: the centre of the capsule's lower hemisphere.
@@ -83,11 +83,13 @@ struct CharacterGroundProbe {
 // draws them up to one step (16 ms) behind the simulation, which is not noticeable, and moves
 // them smoothly at any frame rate.
 //
-// Characters (CharacterController) are not stepped at the fixed rate: they move once per frame,
-// by however far gameplay and root motion moved them that frame. Their movement then matches
-// the frame it was asked for in, and the animation driving it, exactly. Moving a character is a
-// series of queries against the world (see CharacterMover.h), not a simulation, so the length of
-// the step does not change how it behaves.
+// Kinematic characters (CharacterController with CharacterMovement::Kinematic) are not stepped
+// at the fixed rate: they move once per frame, by however far gameplay and root motion moved them
+// that frame. Their movement then matches the frame it was asked for in, and the animation
+// driving it, exactly. Moving one is a series of queries against the world (see
+// KinematicCharacterMover.h), not a simulation, so the length of the step does not change how it behaves.
+// Dynamic characters are bodies, and are stepped and drawn like dynamic bodies (see
+// DynamicCharacterMover.h); the frame's move sets the velocity they aim for in its steps.
 //
 // Threading
 // ---------
@@ -150,7 +152,8 @@ public:
    // character by that move.
    std::optional<CharacterGroundProbe> InspectGroundProbe(Entity entity) const;
 
-   // Whether the entity has a body in the simulation: a collider, since the last Update.
+   // Whether the entity has a body in the simulation, since the last Update: a collider, or a
+   // character with dynamic movement.
    bool HasBody(Entity entity) const;
 
    // A body's velocity, in metres per second, in world space. Zero for a static body, or an
@@ -158,12 +161,13 @@ public:
    rtm::vector4f GetLinearVelocity(Entity entity) const;
 
    // Sets a dynamic body's velocity, as for a body thrown or launched. Does nothing to other
-   // bodies: a kinematic body moves by its Transform.
+   // bodies: a kinematic body moves by its Transform. A dynamic character sent upwards is
+   // launched: it leaves the ground rather than being held to it.
    void SetLinearVelocity(Entity entity, rtm::vector4f velocity);
 
    // Changes a dynamic body's momentum, at its centre of mass, as a kick or an explosion does:
    // its velocity changes by impulse divided by its mass. In kilogram metres per second. Does
-   // nothing to other bodies.
+   // nothing to other bodies. A dynamic character pushed upwards is launched, as above.
    void ApplyImpulse(Entity entity, rtm::vector4f impulse);
 
 private:

@@ -1,7 +1,8 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/Box3DConversions.h"
-#include "Pikzel/Physics/CharacterMover.h"
+#include "Pikzel/Physics/KinematicCharacterMover.h"
+#include "Pikzel/Physics/DynamicCharacterMover.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
@@ -232,13 +233,60 @@ struct PhysicsBody {
    b3WorldTransform currentPose;
 };
 
+
+bool IsKinematic(const CharacterController& controller) {
+   return controller.Movement == CharacterMovement::Kinematic;
+}
+
+
+// Whether a dynamic character's body must be rebuilt for a change of settings: its capsule, mass
+// or gravity. The others are read by the mover at every step.
+bool IsSameBuild(const CharacterController& a, const CharacterController& b) {
+   return a.Radius == b.Radius && a.Height == b.Height && a.StepHeight == b.StepHeight && a.Mass == b.Mass && a.GravityScale == b.GravityScale;
+}
+
+
+// A character with dynamic movement (see DynamicCharacterMover.h). Its body is described by a
+// PhysicsBody, like any other, which its shape's user data points at: queries then find the
+// character, and the velocity and impulse functions work on it.
+struct DynamicCharacter {
+   // body.lastWorld is the character's world transform as physics last wrote it, which a move is
+   // measured from.
+   PhysicsBody body;
+   DynamicCharacterMover mover;
+   // The settings the body was built with.
+   CharacterController built;
+   // The horizontal velocity gameplay asked for this frame, from how far it moved the Transform.
+   b3Vec3 desiredVelocity = {0.0f, 0.0f, 0.0f};
+   // The VerticalSpeed physics last wrote to the controller. When the controller's differs,
+   // gameplay has set it (to jump), and the body is given it.
+   float writtenVerticalSpeed = 0.0f;
+};
+
+
+CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
+   const rtm::vector4f origin = FromB3Pos(probe.origin);
+   const auto below = [&](const float distance) {
+      return rtm::vector_sub(origin, rtm::vector_set(0.0f, distance, 0.0f));
+   };
+   return CharacterGroundProbe{
+      .origin = origin,
+      .end = below(probe.reach),
+      .rest = below(probe.restLength),
+      .hit = probe.isHit ? std::optional(below(probe.fraction * probe.reach)) : std::nullopt,
+      .isWalkable = probe.isWalkable,
+   };
+}
+
 }
 
 
 struct PhysicsWorld::Impl {
    b3WorldId worldId = b3_nullWorldId;
    std::unordered_map<Entity, PhysicsBody> bodies;
-   std::unordered_map<Entity, CharacterMoverState> characters;
+   std::unordered_map<Entity, KinematicCharacterMoverState> characters;
+   // Node based, as bodies is: each shape's user data points at its character's PhysicsBody.
+   std::unordered_map<Entity, DynamicCharacter> dynamicCharacters;
    // Simulated time not yet stepped, in seconds: less than one step.
    float accumulator = 0.0f;
 
@@ -264,6 +312,7 @@ struct PhysicsWorld::Impl {
       worldId = b3_nullWorldId;
       bodies.clear();
       characters.clear();
+      dynamicCharacters.clear();
       accumulator = 0.0f;
    }
 
@@ -338,17 +387,83 @@ struct PhysicsWorld::Impl {
       });
    }
 
-   // Moves every character by how far its Transform moved since the last frame, or, while paused
-   // (deltaTime zero), teleports it there.
+   // Builds, rebuilds and removes dynamic characters' bodies to match the scene, and takes from
+   // each character's Transform and controller what gameplay asked of it this frame: the move,
+   // as a velocity to aim for, and a jump. While paused (deltaTime zero), a character whose
+   // Transform has been moved is teleported there.
+   void SyncDynamicCharacters(Scene& scene, const float deltaTime) {
+      std::erase_if(dynamicCharacters, [&](auto& entry) {
+         const CharacterController* controller = scene.IsValid(entry.first) ? scene.TryGet<CharacterController>(entry.first) : nullptr;
+         if (controller != nullptr && !IsKinematic(*controller)) {
+            return false;
+         }
+         entry.second.mover.Destroy();
+         return true;
+      });
+
+      scene.Each<CharacterController, const Transform>([&](const Entity entity, CharacterController& controller, const Transform&) {
+         if (IsKinematic(controller)) {
+            return;
+         }
+         const Transform world = scene.ComputeWorldTransform(entity);
+         auto [found, isNew] = dynamicCharacters.try_emplace(entity);
+         DynamicCharacter& character = found->second;
+         if (!isNew && !IsSameBuild(character.built, controller)) {
+            character.mover.Destroy();
+            isNew = true;
+         }
+
+         const auto placeAt = [&](const Transform& placed) {
+            character.body.lastWorld = placed;
+            character.body.currentPose = b3Body_GetTransform(character.body.id);
+            character.body.previousPose = character.body.currentPose;
+            character.desiredVelocity = {0.0f, 0.0f, 0.0f};
+         };
+         if (isNew) {
+            character.body.entity = entity;
+            character.body.type = BodyType::Dynamic;
+            character.built = controller;
+            character.mover.Create(worldId, controller, ToB3Pos(world.Translation), &character.body);
+            character.body.id = character.mover.GetBodyId();
+            character.writtenVerticalSpeed = controller.VerticalSpeed;
+            placeAt(world);
+            return;
+         }
+
+         if (deltaTime <= 0.0f) {
+            if (!AreEqual(world.Translation, character.body.lastWorld.Translation)) {
+               character.mover.Teleport(ToB3Pos(world.Translation));
+               placeAt(world);
+            }
+            return;
+         }
+
+         // Whatever moved the Transform this frame (root motion, gameplay) asks the character to
+         // go at the speed of that move. Its vertical part is dropped: the pogo and gravity own
+         // the character's height.
+         const rtm::vector4f move = rtm::vector_sub(world.Translation, character.body.lastWorld.Translation);
+         character.desiredVelocity = {rtm::vector_get_x(move) / deltaTime, 0.0f, rtm::vector_get_z(move) / deltaTime};
+         if (controller.VerticalSpeed != character.writtenVerticalSpeed) {
+            character.mover.SetVerticalSpeed(controller.VerticalSpeed);
+         }
+      });
+   }
+
+   // Moves every kinematic character by how far its Transform moved since the last frame, or,
+   // while paused (deltaTime zero), teleports it there.
    void MoveCharacters(Scene& scene, const float deltaTime) {
       std::erase_if(characters, [&](const auto& entry) {
-         return !scene.IsValid(entry.first) || !scene.Has<CharacterController>(entry.first);
+         const CharacterController* controller = scene.IsValid(entry.first) ? scene.TryGet<CharacterController>(entry.first) : nullptr;
+         return controller == nullptr || !IsKinematic(*controller);
       });
 
       scene.Each<CharacterController, Transform>([&](const Entity entity, CharacterController& controller, Transform& transform) {
+         if (!IsKinematic(controller)) {
+            return;
+         }
          const Transform world = scene.ComputeWorldTransform(entity);
          auto [found, isNew] = characters.try_emplace(entity);
-         CharacterMoverState& state = found->second;
+         KinematicCharacterMoverState& state = found->second;
          if (isNew || deltaTime <= 0.0f) {
             // A character placed somewhere new has not looked for ground there yet. One that has
             // not moved (the world is paused) keeps its last probe, to be inspected.
@@ -363,7 +478,7 @@ struct PhysicsWorld::Impl {
          // Whatever moved the Transform this frame (root motion, gameplay) says where the
          // character would like to go: the move is from where physics last put it to there.
          const b3Vec3 move = b3SubPos(ToB3Pos(world.Translation), state.position);
-         MoveCharacter(worldId, controller, state, move, -Gravity, deltaTime);
+         MoveKinematicCharacter(worldId, controller, state, move, -Gravity, deltaTime);
 
          // Where the capsule ended up becomes the character's place, relative to its parent.
          Transform placed = world;
@@ -400,12 +515,41 @@ struct PhysicsWorld::Impl {
          for (PhysicsBody& body : bodies | std::views::values) {
             body.previousPose = body.currentPose;
          }
+         // Dynamic characters steer their joints before every step, as Box3D's sample does: the
+         // ground under them, and so the pogo and the friction, changes from step to step.
+         for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
+            character.body.previousPose = character.body.currentPose;
+            character.mover.Step(scene.Get<CharacterController>(character.body.entity), character.desiredVelocity, FixedDeltaTime);
+         }
          b3World_Step(worldId, FixedDeltaTime, SubStepCount);
          for (PhysicsBody& body : bodies | std::views::values) {
             if (body.type == BodyType::Dynamic) {
                body.currentPose = b3Body_GetTransform(body.id);
             }
          }
+         for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
+            character.body.currentPose = b3Body_GetTransform(character.body.id);
+         }
+      }
+   }
+
+   // Writes each dynamic character's position to its Transform, interpolated as dynamic bodies
+   // are, and its state to its controller. Only the position: the body cannot turn, and the
+   // character faces whichever way gameplay turned its Transform.
+   void WriteDynamicCharacters(Scene& scene) {
+      const float alpha = accumulator / FixedDeltaTime;
+      for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
+         const Entity entity = character.body.entity;
+         Transform world = scene.ComputeWorldTransform(entity);
+         world.Translation = rtm::vector_lerp(FromB3Pos(character.body.previousPose.p), FromB3Pos(character.body.currentPose.p), alpha);
+         Transform& transform = scene.Get<Transform>(entity);
+         transform = RelativeTransform(world, scene.ComputeParentWorldTransform(entity), transform);
+         character.body.lastWorld = world;
+
+         CharacterController& controller = scene.Get<CharacterController>(entity);
+         controller.IsGrounded = character.mover.IsGrounded();
+         controller.VerticalSpeed = b3Body_GetLinearVelocity(character.body.id).y;
+         character.writtenVerticalSpeed = controller.VerticalSpeed;
       }
    }
 
@@ -431,8 +575,16 @@ struct PhysicsWorld::Impl {
    }
 
    const PhysicsBody* FindBody(const Entity entity) const {
-      const auto found = bodies.find(entity);
-      return found != bodies.end() ? &found->second : nullptr;
+      if (const auto found = bodies.find(entity); found != bodies.end()) {
+         return &found->second;
+      }
+      const auto found = dynamicCharacters.find(entity);
+      return found != dynamicCharacters.end() ? &found->second.body : nullptr;
+   }
+
+   DynamicCharacter* FindDynamicCharacter(const Entity entity) {
+      const auto found = dynamicCharacters.find(entity);
+      return found != dynamicCharacters.end() ? &found->second : nullptr;
    }
 
    const PhysicsBody* FindDynamicBody(const Entity entity) const {
@@ -488,12 +640,14 @@ void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    }
    const bool isAdvancing = deltaTime > 0.0f;
    m_Impl->SyncBodies(scene, isAdvancing);
-   // Characters move first, so the impulses they give the bodies they walk into are simulated in
-   // this frame's steps.
+   m_Impl->SyncDynamicCharacters(scene, deltaTime);
+   // Kinematic characters move first, so the impulses they give the bodies they walk into are
+   // simulated in this frame's steps.
    m_Impl->MoveCharacters(scene, deltaTime);
    if (isAdvancing) {
       m_Impl->Step(scene, deltaTime);
       m_Impl->WriteDynamicTransforms(scene);
+      m_Impl->WriteDynamicCharacters(scene);
    }
 }
 
@@ -557,22 +711,15 @@ std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, cons
 
 
 std::optional<CharacterGroundProbe> PhysicsWorld::InspectGroundProbe(const Entity entity) const {
+   if (const auto found = m_Impl->dynamicCharacters.find(entity); found != m_Impl->dynamicCharacters.end()) {
+      const std::optional<GroundProbe>& probe = found->second.mover.GetProbe();
+      return probe ? std::optional(ToCharacterGroundProbe(*probe)) : std::nullopt;
+   }
    const auto found = m_Impl->characters.find(entity);
    if (found == m_Impl->characters.end() || !found->second.probe) {
       return std::nullopt;
    }
-   const GroundProbe& probe = *found->second.probe;
-   const rtm::vector4f origin = FromB3Pos(probe.origin);
-   const auto below = [&](const float distance) {
-      return rtm::vector_sub(origin, rtm::vector_set(0.0f, distance, 0.0f));
-   };
-   return CharacterGroundProbe{
-      .origin = origin,
-      .end = below(probe.reach),
-      .rest = below(probe.restLength),
-      .hit = probe.isHit ? std::optional(below(probe.fraction * probe.reach)) : std::nullopt,
-      .isWalkable = probe.isWalkable,
-   };
+   return ToCharacterGroundProbe(*found->second.probe);
 }
 
 
@@ -592,12 +739,19 @@ void PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f ve
       b3Body_SetLinearVelocity(body->id, ToB3Vector(velocity));
       b3Body_SetAwake(body->id, true);
    }
+   // A dynamic character sent upwards leaves the ground, rather than its pogo pulling it back.
+   if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity); character != nullptr && rtm::vector_get_y(velocity) > 0.0f) {
+      character->mover.Launch();
+   }
 }
 
 
 void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse) {
    if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       b3Body_ApplyLinearImpulseToCenter(body->id, ToB3Vector(impulse), true);
+   }
+   if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity); character != nullptr && rtm::vector_get_y(impulse) > 0.0f) {
+      character->mover.Launch();
    }
 }
 

@@ -123,8 +123,12 @@ target_sources(
       Input/InputState.cpp
 
       Physics/Box3DConversions.h
-      Physics/CharacterMover.h
-      Physics/CharacterMover.cpp
+      Physics/KinematicCharacterMover.h
+      Physics/KinematicCharacterMover.cpp
+      Physics/CharacterGround.h
+      Physics/CharacterGround.cpp
+      Physics/DynamicCharacterMover.h
+      Physics/DynamicCharacterMover.cpp
       Physics/PhysicsComponents.h
       Physics/PhysicsComponents.cpp
       Physics/PhysicsWorld.h
