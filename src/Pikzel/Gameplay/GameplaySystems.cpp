@@ -4,9 +4,21 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/World.h"
 
+#include <array>
+#include <cstdint>
 #include <memory>
 
 namespace Pikzel {
+
+namespace {
+
+constexpr std::array s_SpeedSourceValues = {
+   EnumValue{"Requested", static_cast<int64_t>(SpeedSource::Requested)},
+   EnumValue{"Measured", static_cast<int64_t>(SpeedSource::Measured)},
+};
+
+}
+
 
 void RegisterGameplayComponents(ComponentRegistry& registry) {
    // Runtime state (the character's current speed, the camera's orbit) is not registered, so it
@@ -17,12 +29,12 @@ void RegisterGameplayComponents(ComponentRegistry& registry) {
       .Field<&PlayerCharacter::SprintAction>("sprintAction")
       .Field<&PlayerCharacter::JumpAction>("jumpAction")
       .Field<&PlayerCharacter::SpeedInput>("speedInput")
+      .Field<&PlayerCharacter::SpeedInputSource>("speedInputSource", {.enumValues = s_SpeedSourceValues})
       .Field<&PlayerCharacter::JumpTrigger>("jumpTrigger")
       .Field<&PlayerCharacter::WalkSpeed>("walkSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.05f, .unit = "m/s"})
       .Field<&PlayerCharacter::RunSpeed>("runSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.05f, .unit = "m/s"})
       .Field<&PlayerCharacter::Acceleration>("acceleration", {.min = 0.0f, .max = 1000.0f, .speed = 0.1f, .unit = "m/s\xC2\xB2"})
       .Field<&PlayerCharacter::TurnRate>("turnRate", {.label = "Turn Rate (\xC2\xB0/s)", .hint = FieldHint::Angle, .min = 0.0f, .max = 100.0f})
-      .Field<&PlayerCharacter::IsMovedByRootMotion>("isMovedByRootMotion", {.label = "Moved by Root Motion"})
       .Field<&PlayerCharacter::JumpSpeed>("jumpSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.05f, .unit = "m/s"});
 
    registry.Register<ThirdPersonCamera>("ThirdPersonCamera")

@@ -544,7 +544,7 @@ bool AnimationSystem::PlayGraph(const Scene& scene, const Entity entity, const E
             continue;
          }
          Transform model = RelativeTransform(*world, skeletonWorld, Transform{});
-         if (willApplyRootMotion) {
+         if (willApplyRootMotion && animator.IsRootMotionApplied) {
             model = CombineTransforms(model, inverseMotion);
          }
          m_GraphTargets[i] = rtm::vqv_set(model.Rotation, model.Translation, model.Scale);
@@ -705,8 +705,9 @@ std::vector<IKDebugChain> AnimationSystem::InspectIK(const Scene& scene, const E
 // entities in between.
 void AnimationSystem::ApplyRootMotion(Scene& scene) const {
    scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
-      // Most characters are not moving: leave their Transforms exactly as they are.
-      if (rtm::vector_all_equal3(animator.RootMotion.translation, rtm::vector_zero()) && rtm::quat_get_w(animator.RootMotion.rotation) == 1.0f) {
+      // Most characters are not moving, and some are moved by something else: leave their
+      // Transforms exactly as they are.
+      if (!animator.IsRootMotionApplied || rtm::vector_all_equal3(animator.RootMotion.translation, rtm::vector_zero()) && rtm::quat_get_w(animator.RootMotion.rotation) == 1.0f) {
          return;
       }
       Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};

@@ -116,6 +116,7 @@ void MoveKinematicCharacter(const b3WorldId world, CharacterController& controll
    const bool isRising = controller.VerticalSpeed > 0.0f;
    controller.IsGrounded = ground.isWalkable && !isRising;
    state.probe = GroundProbe{.origin = ground.origin, .reach = reach, .restLength = restLength, .isHit = ground.isHit, .fraction = ground.fraction, .isWalkable = ground.isWalkable};
+   state.groundVelocity = controller.IsGrounded ? b3Body_GetWorldPointVelocity(ground.body, ground.point) : b3Vec3{0.0f, 0.0f, 0.0f};
    b3Vec3 groundMove = move;
    if (controller.IsGrounded) {
       const float offset = ground.fraction * reach - restLength;

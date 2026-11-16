@@ -148,7 +148,7 @@ TEST_CASE("Pushing forward walks a player character away from its third person c
    pk::Scene& scene = fixture.world.GetScene();
    // The camera to the character's right (+X), looking towards -X.
    const Rig rig = AddRig(scene, rtm::vector_set(4.0f, 1.5f, 0.0f));
-   scene.Add<pk::PlayerCharacter>(rig.target, pk::PlayerCharacter{.WalkSpeed = 2.0f, .Acceleration = 0.0f, .TurnRate = 0.0f, .IsMovedByRootMotion = false});
+   scene.Add<pk::PlayerCharacter>(rig.target, pk::PlayerCharacter{.WalkSpeed = 2.0f, .Acceleration = 0.0f, .TurnRate = 0.0f});
    // The first frame places the camera; the character steers by where it is from then on.
    fixture.world.Update({}, 0.1f);
 

@@ -669,6 +669,9 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
 
    result |= Widgets::Float("Speed", animator.Speed, {.speed = 0.01f, .min = -10.0f, .max = 10.0f, .format = "%.2fx"});
    ImGui::SetItemTooltip("1 plays the clip, or the graph, as authored; a negative speed plays it backwards.");
+
+   result |= Widgets::Checkbox("Apply Root Motion", animator.IsRootMotionApplied);
+   ImGui::SetItemTooltip("Whether the animation's root motion moves the entity in play mode. Off, clips play in place and gameplay moves the character (see PlayerCharacter's Speed Input Source).");
    return result;
 }
 

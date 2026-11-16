@@ -134,10 +134,11 @@ public:
    // willApplyRootMotion says whether ApplyRootMotion will move the characters by this update's
    // root motion, so that IK targets can be converted through where the characters will be (see
    // "IK" above): true for a game, false for an editor that plays animation without moving
-   // anything.
+   // anything. An Animator whose IsRootMotionApplied is off is never moved, either way.
    void Update(Scene& scene, float deltaTime, bool willApplyRootMotion = true);
 
-   // Moves each Animator's entity by the RootMotion from the last Update. The motion is taken
+   // Moves each Animator's entity by the RootMotion from the last Update, unless the Animator's
+   // IsRootMotionApplied is off. The motion is taken
    // from the skeleton's model space (its SkeletonPose entity's) to the Animator entity's,
    // and applied before its Transform, so that the character moves the way it faces, and scaled
    // with it. Call it after Update and before Scene::UpdateWorldTransforms.

@@ -73,6 +73,7 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Animator::Clip>("clip", {.hint = FieldHint::Asset})
       .Field<&Animator::Speed>("speed", {.min = -10.0f, .max = 10.0f})
       .Field<&Animator::IsLooping>("isLooping", {.label = "Loop"})
+      .Field<&Animator::IsRootMotionApplied>("isRootMotionApplied", {.label = "Apply Root Motion"})
       .Field<&Animator::Inputs>("inputs")
       .Vector3MapField<&Animator::Vector3Inputs>("vector3Inputs")
       .QuaternionMapField<&Animator::QuaternionInputs>("quaternionInputs")

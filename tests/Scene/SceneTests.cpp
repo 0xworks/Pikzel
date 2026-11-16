@@ -975,6 +975,15 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
    animation.ApplyRootMotion(scene);
    CHECK(rtm::vector_all_equal3(scene.Get<pk::Transform>(modelRoot).Translation, before.Translation));
    CHECK(rtm::quat_get_w(scene.Get<pk::Transform>(modelRoot).Rotation) == rtm::quat_get_w(before.Rotation));
+
+   // With root motion not applied, it is still reported, for gameplay to use, but the model is
+   // not moved by it.
+   animator.PlaybackRate = 1.0f;
+   animator.IsRootMotionApplied = false;
+   animation.Update(scene, 0.5f);
+   CHECK_THAT(rtm::vector_get_y(animator.RootMotion.translation), WithinAbs(0.5f, 1e-5f));
+   animation.ApplyRootMotion(scene);
+   CHECK(rtm::vector_all_equal3(scene.Get<pk::Transform>(modelRoot).Translation, before.Translation));
 }
 
 

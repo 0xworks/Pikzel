@@ -89,6 +89,11 @@ public:
    // each b3World_Step.
    void Step(const CharacterController& controller, b3Vec3 desiredVelocity, float timeStep);
 
+   // The body's velocity less that of the ground under it, where the pogo stands on it: how fast
+   // the character is moving over the ground, not counting a platform carrying it. In the air,
+   // the body's velocity.
+   b3Vec3 GetGroundVelocity() const;
+
    // Whether the character stood on walkable ground at the last step, and is not jumping.
    bool IsGrounded() const {
       return m_IsOnGround && m_IsWalkable;

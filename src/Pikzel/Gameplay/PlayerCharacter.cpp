@@ -125,8 +125,9 @@ void PlayerCharacterSystem::Update(GameplayContext& context) {
 
       // Without root motion, move the way the character faces, as root motion would: it then
       // curves round as it turns, rather than sliding sideways.
-      if (!character.IsMovedByRootMotion) {
-         const rtm::vector4f forward = FlattenOntoGround(rtm::quat_mul_vector3(localForward, transform.Rotation));
+      Animator* animator = scene.TryGet<Animator>(entity);
+      const rtm::vector4f forward = FlattenOntoGround(rtm::quat_mul_vector3(localForward, transform.Rotation));
+      if (animator == nullptr || !animator->IsRootMotionApplied) {
          transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_mul(forward, character.Speed * deltaTime));
       }
 
@@ -134,14 +135,24 @@ void PlayerCharacterSystem::Update(GameplayContext& context) {
       // from the ground: the controller says whether the character stood on any after the last
       // frame's physics.
       const bool isJumping = IsPressed(context.actions, character.JumpAction);
-      if (CharacterController* controller = scene.TryGet<CharacterController>(entity); controller != nullptr && isJumping && controller->IsGrounded && character.JumpSpeed > 0.0f) {
+      CharacterController* controller = scene.TryGet<CharacterController>(entity);
+      if (controller != nullptr && isJumping && controller->IsGrounded && character.JumpSpeed > 0.0f) {
          controller->VerticalSpeed = character.JumpSpeed;
          controller->IsGrounded = false;
       }
 
-      if (Animator* animator = scene.TryGet<Animator>(entity)) {
+      if (animator != nullptr) {
          if (!character.SpeedInput.empty()) {
-            animator->Inputs[character.SpeedInput] = character.Speed;
+            float speed = character.Speed;
+            // The part of the measured velocity along the way the character faces. Physics has not
+            // run yet this frame, so this is how fast it went last frame: the graph is a frame
+            // behind, which is not visible. Moving backwards (shoved by something) reads as
+            // standing still, as a forward-only blend space has nothing slower than its idle.
+            if (character.SpeedInputSource == SpeedSource::Measured && controller != nullptr) {
+               const rtm::vector4f velocity = rtm::quat_mul_vector3(rtm::vector_load3(&controller->GroundVelocity), rtm::quat_conjugate(scene.ComputeParentWorldTransform(entity).Rotation));
+               speed = std::max(static_cast<float>(rtm::vector_dot3(velocity, forward)), 0.0f);
+            }
+            animator->Inputs[character.SpeedInput] = speed;
          }
          if (!character.JumpTrigger.empty() && isJumping) {
             animator->Triggers.push_back(character.JumpTrigger);

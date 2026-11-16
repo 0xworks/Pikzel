@@ -5,6 +5,7 @@
 #include "PhysicsTestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <rtm/vector4f.h>
 
@@ -12,6 +13,8 @@
 // CharacterMovement). Each case runs both, so that the difference is checked, not just each
 // behaviour on its own.
 namespace pk = Pikzel;
+
+using Catch::Matchers::WithinAbs;
 
 namespace {
 
@@ -51,8 +54,21 @@ float KnockedDistance(const pk::CharacterMovement movement) {
 }
 
 
-// How far a character walking at 3 m/s for 2 s pushes a 1 m cube weighing a tonne.
-float PushedDistance(const pk::CharacterMovement movement) {
+// How fast the character measured itself going along X at the last physics step.
+float GetGroundSpeed(const PhysicsFixture& fixture, const pk::Entity character) {
+   return fixture.scene.Get<pk::CharacterController>(character).GroundVelocity.x;
+}
+
+
+struct PushResult {
+   float distance;
+   float groundSpeed;
+};
+
+
+// How far a character walking at 3 m/s for 2 s pushes a 1 m cube weighing a tonne, and how fast
+// it measured itself going at the end.
+PushResult Push(const pk::CharacterMovement movement) {
    PhysicsFixture fixture;
    fixture.AddGround();
    const pk::Entity character = AddCharacter(fixture, movement);
@@ -63,7 +79,7 @@ float PushedDistance(const pk::CharacterMovement movement) {
       transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(3.0f * FrameTime, 0.0f, 0.0f));
       fixture.physics.Update(fixture.scene, FrameTime);
    }
-   return GetX(fixture, cube) - 1.5f;
+   return {.distance = GetX(fixture, cube) - 1.5f, .groundSpeed = GetGroundSpeed(fixture, character)};
 }
 
 }
@@ -94,7 +110,30 @@ TEST_CASE("A kinematic character is immovable; a dynamic one is knocked aside", 
 
 TEST_CASE("A kinematic character shoves anything; a dynamic one strains against heavy things", "[physics][character]") {
    // The kinematic character moves the tonne at the speed it walks: 6 m in 2 s, less the gap.
-   CHECK(PushedDistance(pk::CharacterMovement::Kinematic) > 4.5f);
-   // The dynamic character's 6000 N barely beats the cube's 5900 N of friction with the floor.
-   CHECK(PushedDistance(pk::CharacterMovement::Dynamic) < 1.5f);
+   const PushResult kinematic = Push(pk::CharacterMovement::Kinematic);
+   CHECK(kinematic.distance > 4.5f);
+   // Nearly the speed it walks at: the cube's contact lets it fall a little behind each frame.
+   CHECK_THAT(kinematic.groundSpeed, WithinAbs(3.0f, 0.2f));
+   // The dynamic character's 6000 N barely beats the cube's 5900 N of friction with the floor,
+   // and its measured speed says so: animation driven by it shows a slow, straining walk.
+   const PushResult dynamic = Push(pk::CharacterMovement::Dynamic);
+   CHECK(dynamic.distance < 1.5f);
+   CHECK(dynamic.groundSpeed < 1.0f);
+}
+
+
+TEST_CASE("Both kinds of character measure how fast they walk over open ground", "[physics][character]") {
+   for (const pk::CharacterMovement movement : {pk::CharacterMovement::Kinematic, pk::CharacterMovement::Dynamic}) {
+      PhysicsFixture fixture;
+      fixture.AddGround();
+      const pk::Entity character = AddCharacter(fixture, movement);
+      fixture.Simulate(0.5f);
+      CHECK_THAT(GetGroundSpeed(fixture, character), WithinAbs(0.0f, 1e-3f));
+      for (float time = 0.0f; time < 1.0f; time += FrameTime) {
+         pk::Transform& transform = fixture.scene.Get<pk::Transform>(character);
+         transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(2.0f * FrameTime, 0.0f, 0.0f));
+         fixture.physics.Update(fixture.scene, FrameTime);
+      }
+      CHECK_THAT(GetGroundSpeed(fixture, character), WithinAbs(2.0f, 0.1f));
+   }
 }

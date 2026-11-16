@@ -220,6 +220,14 @@ struct CharacterController {
    float VerticalSpeed = 0.0f;
    // Whether the character stood on walkable ground after the last physics step.
    bool IsGrounded = false;
+   // How fast the character is really moving over the ground under it, in metres per second, in
+   // world space, as of the last physics step: where it went, less how the ground there moved. A
+   // character standing still on a moving platform has none; one pushing against something
+   // heavy has less than it asked for. In the air, its velocity in the world. For animation that
+   // shows the movement physics allowed, rather than the movement asked for (see
+   // PlayerCharacter::SpeedInputSource).
+   // A float3f rather than a vector4f, which would pad the struct to its 16-byte alignment.
+   rtm::float3f GroundVelocity = {0.0f, 0.0f, 0.0f};
 };
 
 // The capsule a CharacterController moves, as heights above the character's feet: the centres of

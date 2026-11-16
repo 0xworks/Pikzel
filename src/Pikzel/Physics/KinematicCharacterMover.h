@@ -80,6 +80,9 @@ struct KinematicCharacterMoverState {
    // How fast the ground spring is moving the capsule up (negative for down), in metres per
    // second.
    float springSpeed = 0.0f;
+   // How fast the ground under the character was moving at the last move, where the ray hit it,
+   // in metres per second: zero in the air, or on ground that does not move.
+   b3Vec3 groundVelocity = {0.0f, 0.0f, 0.0f};
    // The last ground probe, if the character has moved since it was placed.
    std::optional<GroundProbe> probe;
 };
