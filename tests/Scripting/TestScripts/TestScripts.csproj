@@ -1,0 +1,31 @@
+<!--
+   Scripts for the scripting tests (tests/Scripting/ScriptSystemTests.cpp): a small game script
+   assembly, built by CMake into the TestScripts directory next to the test program, and set up
+   as a game's is (see docs/Scripting.md): it references the engine's Pikzel.Managed.dll without
+   copying it, as the engine's own copy is the one that runs.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <TargetFramework>net10.0</TargetFramework>
+      <Nullable>enable</Nullable>
+      <ImplicitUsings>disable</ImplicitUsings>
+      <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+      <RootNamespace>Tests</RootNamespace>
+      <!--
+         The build puts its intermediate files in the build tree, but an IDE building the project
+         on its own puts them in bin and obj here. Those hold generated sources (assembly
+         attributes) that would otherwise be compiled a second time.
+      -->
+      <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <!-- PikzelManagedDirectory is set by CMake: the engine's Managed directory. -->
+      <Reference Include="Pikzel.Managed">
+         <HintPath>$(PikzelManagedDirectory)/Pikzel.Managed.dll</HintPath>
+         <Private>false</Private>
+      </Reference>
+   </ItemGroup>
+
+</Project>

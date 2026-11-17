@@ -84,14 +84,30 @@ if(NOT WIN32)
    set_property(TARGET nethost PROPERTY INTERFACE_LINK_LIBRARIES ${CMAKE_DL_LIBS})
 endif()
 
-# pikzel_add_dotnet_project(<target> PROJECT <csproj> OUTPUT_DIRECTORY <dir> SOURCES <files>...)
+# pikzel_add_dotnet_project(<target> PROJECT <csproj> OUTPUT_DIRECTORY <dir> SOURCES <files>...
+#                           [PROPERTIES <name=value>...] [DEPENDS <targets>...])
 #
 # Adds a target that builds a C# project with `dotnet build`, putting the assembly in
 # OUTPUT_DIRECTORY. The project's intermediate files go into the build tree rather than next to
 # the sources. SOURCES are the files the build depends on: MSBuild compiles every .cs file in
-# the project's directory, but CMake has to be told which ones to watch.
+# the project's directory, but CMake has to be told which ones to watch. PROPERTIES are passed
+# to MSBuild (-property:name=value). DEPENDS are targets built first, such as the assembly this
+# one references; the project is rebuilt whenever they are.
 function(pikzel_add_dotnet_project target)
-   cmake_parse_arguments(PARSE_ARGV 1 arg "" "PROJECT;OUTPUT_DIRECTORY" "SOURCES")
+   cmake_parse_arguments(PARSE_ARGV 1 arg "" "PROJECT;OUTPUT_DIRECTORY" "SOURCES;PROPERTIES;DEPENDS")
+
+   set(propertyArguments "")
+   foreach(property IN LISTS arg_PROPERTIES)
+      list(APPEND propertyArguments "-property:${property}")
+   endforeach()
+
+   # A dependency's stamp (see below) changes whenever it is rebuilt, so depending on it rebuilds
+   # this project too.
+   set(dependencyStamps "")
+   foreach(dependency IN LISTS arg_DEPENDS)
+      get_target_property(dependencyStamp ${dependency} PKZL_DOTNET_STAMP)
+      list(APPEND dependencyStamps "${dependencyStamp}" ${dependency})
+   endforeach()
 
    cmake_path(GET arg_PROJECT STEM LAST_ONLY projectName)
    set(intermediateDirectory "${CMAKE_CURRENT_BINARY_DIR}/${projectName}/obj/")
@@ -105,11 +121,12 @@ function(pikzel_add_dotnet_project target)
    # CMake whether the build is up to date. A stamp file, touched after every build, does that.
    add_custom_command(
       OUTPUT "${stamp}"
-      COMMAND "${PKZL_DOTNET_EXECUTABLE}" build "${arg_PROJECT}" --nologo --disable-build-servers --verbosity quiet --configuration $<IF:$<CONFIG:Debug>,Debug,Release> --output "${arg_OUTPUT_DIRECTORY}" "-property:BaseIntermediateOutputPath=${intermediateDirectory}"
+      COMMAND "${PKZL_DOTNET_EXECUTABLE}" build "${arg_PROJECT}" --nologo --disable-build-servers --verbosity quiet --configuration $<IF:$<CONFIG:Debug>,Debug,Release> --output "${arg_OUTPUT_DIRECTORY}" "-property:BaseIntermediateOutputPath=${intermediateDirectory}" ${propertyArguments}
       COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
-      DEPENDS "${arg_PROJECT}" ${arg_SOURCES}
+      DEPENDS "${arg_PROJECT}" ${arg_SOURCES} ${dependencyStamps}
       COMMENT "Building ${projectName} with dotnet"
       VERBATIM
    )
    add_custom_target(${target} ALL DEPENDS "${stamp}" SOURCES "${arg_PROJECT}" ${arg_SOURCES})
+   set_target_properties(${target} PROPERTIES PKZL_DOTNET_STAMP "${stamp}")
 endfunction()

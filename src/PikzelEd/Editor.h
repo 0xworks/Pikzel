@@ -11,8 +11,10 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/World.h"
+#include "Pikzel/Scripting/ScriptHost.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/ScriptProject.h"
 #include "PikzelEd/UndoHistory.h"
 #include "PikzelImGui/ImGuiLayer.h"
 
@@ -73,8 +75,7 @@ struct EditorSettings {
 // Play mode
 // ---------
 // Play (Ctrl+P) runs the scene as the game would, in place: the world simulates it rather than
-// previewing it, so root motion moves characters, and later gameplay, physics, scripts and AI
-// will run too. The frame is the world's, the same one a game runs, so a scene behaves the same
+// previewing it, so gameplay, root motion, physics and C# scripts run, and later AI will too. The frame is the world's, the same one a game runs, so a scene behaves the same
 // in the editor as out of it. Stop puts the scene back exactly as it was when Play was pressed.
 // Pause freezes it, to look around or inspect it, and Step (Ctrl+Alt+P) advances it one frame.
 //
@@ -91,6 +92,15 @@ struct EditorSettings {
 // mouse, and keys go to the game rather than to the editor's shortcuts, except Ctrl+P and
 // Ctrl+Shift+P. Escape gives them back, as do pausing, stopping and switching to another
 // window. Until then the game sees nothing pressed (see RouteGameInput).
+//
+// Scripts
+// -------
+// The editor hosts .NET (see Scripting/ScriptHost.h) and runs the project's C# scripts while
+// playing, through a ScriptSystem in the world. It builds the project's Scripts folder (see
+// ScriptProject.h) when it opens the project, when its window regains the focus and when play
+// starts, each time only if the scripts changed, and loads the result, whose script classes the
+// properties panel offers for Script components. Play does not start if they fail to build: the
+// errors are in the console. If .NET cannot be started, the editor works without scripts.
 //
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
@@ -138,6 +148,10 @@ private:
 
    // Looks for changed sources in the project and compiles them (see AssetDatabase).
    void CompileChangedAssets();
+   // Builds the project's scripts if they changed since they were last built, and loads them (see
+   // "Scripts" above). Returns false if they failed to build or load, which is reported. Does
+   // nothing, successfully, for a project without scripts or if .NET is unavailable.
+   bool BuildScripts();
    // Reads the project's settings again, as they may have been edited by hand while the editor
    // was in the background, and gives the game the input actions they now define. Settings that
    // cannot be read are reported, and the ones already loaded kept.
@@ -198,6 +212,12 @@ private:
    ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
+   // Null if .NET could not be started. Before the world, whose script system uses it.
+   std::unique_ptr<ScriptHost> m_ScriptHost;
+   ScriptProject m_ScriptProject;
+   // The script classes of the loaded scripts, for the properties panel. Before m_Context.
+   std::vector<std::string> m_ScriptClasses;
+   bool m_AreScriptsLoaded = false;
    // The scene being edited or played, and the runtime systems that update it: animation,
    // cameras and the game's input. After the asset manager, whose assets it holds, and before
    // m_Context and the panels, which refer to its scene and systems.

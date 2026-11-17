@@ -151,9 +151,9 @@ Still to come: mesh and convex hull colliders from models, collision layers, con
 
 ## Scripting
 
-The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. The host, the boundary and logging from C# are in place.
+The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), transforms, input actions and the clock.
 
-Still to come: script components and their lifecycle, the entity, transform, input and physics APIs, hot reload, and script fields in the editor.
+Still to come: the physics API and events, hot reload during play, and script fields in the editor.
 
 ## Development Philosophy
 
@@ -382,12 +382,16 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 
 ### Scripting
 
-- [ ] CoreCLR hosting
-- [ ] Native/managed interop layer
-- [ ] Entity and component API
-- [ ] Script lifecycle and events (including animation events)
-- [ ] Exception propagation
+- [x] CoreCLR hosting
+- [x] Native/managed interop layer
+- [x] Game script assemblies, built by the editor
+- [x] Script components and lifecycle
+- [x] Entity, transform, input and time API
+- [ ] Physics API
+- [ ] Events (physics, animation)
+- [x] Exceptions contained at the boundary, and per script
 - [ ] Hot reload
+- [ ] Script fields in the editor
 
 ### AI
 

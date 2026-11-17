@@ -1,0 +1,398 @@
+#include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Input/InputState.h"
+#include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/World.h"
+#include "Pikzel/Scripting/ScriptApi.h"
+#include "Pikzel/Scripting/ScriptHost.h"
+#include "Pikzel/Scripting/ScriptSystem.h"
+
+#include "Scripting/ScriptTestUtils.h"
+#include "TemporaryDirectory.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+// Scripts on entities, run by the ScriptSystem in a World, with the test script assembly built
+// from tests/Scripting/TestScripts. The scripts report what they see through Log, which the tests
+// capture. Like the ScriptHost tests, these start the real .NET runtime.
+
+using namespace Pikzel;
+using Catch::Matchers::Equals;
+
+namespace {
+
+std::filesystem::path GetTestScriptsPath() {
+   return Filesystem::GetExecutableDirectory() / "TestScripts" / "TestScripts.dll";
+}
+
+
+// A world running scripts, with the test script assembly loaded. The host is declared first, so
+// that it outlives the world, whose script system destroys its instances when it goes.
+struct ScriptFixture {
+   static std::vector<InputAction> MakeActions() {
+      return {
+         {.name = "Jump", .bindings = {{.source = Key::Space}}},
+         {.name = "Throttle", .type = InputActionType::Axis, .deadZone = 0.0f, .bindings = {{.source = Key::W}, {.source = Key::S, .scale = -1.0f}}},
+         {.name = "Move", .type = InputActionType::Axis2D, .deadZone = 0.0f, .bindings = {
+                                                                                {.source = Key::D, .component = InputAxisComponent::X},
+                                                                                {.source = Key::A, .scale = -1.0f, .component = InputAxisComponent::X},
+                                                                             }},
+      };
+   }
+
+   ScriptHost host;
+   TemporaryDirectory directory{"ScriptSystemTests"};
+   AssetManager assets{{.directory = directory.GetPath()}};
+   World world{assets, MakeActions()};
+   ScriptSystem* scripts = nullptr;
+
+   ScriptFixture() {
+      REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
+      auto system = std::make_unique<ScriptSystem>(host);
+      scripts = system.get();
+      world.AddGameplaySystem(std::move(system));
+   }
+
+   Scene& GetScene() {
+      return world.GetScene();
+   }
+
+   Entity AddScripted(const std::string& name, const std::string& className, const Entity parent = {}) {
+      const Entity entity = GetScene().CreateEntity(name, parent);
+      GetScene().Add<Script>(entity, Script{.ClassName = className});
+      return entity;
+   }
+
+   void Frame(InputFrame input = {}, const float deltaTime = 1.0f / 60.0f) {
+      world.Update(std::move(input), deltaTime);
+   }
+};
+
+
+InputFrame WithKeysDown(std::initializer_list<Key> keys) {
+   InputFrame frame;
+   for (const Key key : keys) {
+      frame.keysDown[static_cast<size_t>(key)] = true;
+   }
+   return frame;
+}
+
+
+bool AreClose(const float a, const float b) {
+   return std::abs(a - b) < 1e-5f;
+}
+
+}
+
+
+TEST_CASE("Script classes are discovered in the game assembly", "[Scripting]") {
+   ScriptHost host;
+   CHECK(host.GetScriptClasses().empty());
+   REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
+
+   const auto& classes = host.GetScriptClasses();
+   CHECK(std::ranges::is_sorted(classes));
+   for (const char* className : {"Tests.LifecycleScript", "Tests.EmptyScript", "Tests.TransformScript", "Tests.ThrowingScript"}) {
+      CHECK(std::ranges::contains(classes, className));
+   }
+   // Abstract classes cannot be instantiated, so they are not offered.
+   CHECK_FALSE(std::ranges::contains(classes, "Tests.AbstractScript"));
+
+   // Loading again replaces the assembly, rather than adding to it.
+   const std::size_t count = classes.size();
+   REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
+   CHECK(host.GetScriptClasses().size() == count);
+}
+
+
+TEST_CASE("A missing game assembly fails to load cleanly", "[Scripting]") {
+   ScriptHost host;
+   const LogCapture capture;
+   CHECK_FALSE(host.LoadGameAssembly(GetTestScriptsPath().parent_path() / "Missing.dll"));
+   CHECK(host.GetScriptClasses().empty());
+   CHECK(capture.Contains("LoadGameAssembly"));
+}
+
+
+TEST_CASE("Scripts are created, updated and destroyed in order", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   const Entity cube = fixture.AddScripted("Cube", "Tests.LifecycleScript");
+
+   fixture.Frame();
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("Lifecycle"), Equals(std::vector<std::string>{"Lifecycle Cube OnCreate", "Lifecycle Cube OnUpdate", "Lifecycle Cube OnUpdate"}));
+
+   SECTION("Removing the component destroys the instance") {
+      fixture.GetScene().Remove<Script>(cube);
+      fixture.Frame();
+      CHECK(capture.GetMessages("Lifecycle").back() == "Lifecycle Cube OnDestroy");
+      fixture.Frame();
+      CHECK(capture.GetMessages("Lifecycle").size() == 4);
+   }
+
+   SECTION("Destroying the entity destroys the instance, after the entity has gone") {
+      fixture.GetScene().DestroyEntity(cube);
+      fixture.Frame();
+      // The entity is gone by the time OnDestroy runs, so its name reads as empty.
+      CHECK(capture.GetMessages("Lifecycle").back() == "Lifecycle  OnDestroy");
+   }
+
+   SECTION("Changing the class replaces the instance") {
+      fixture.GetScene().Get<Script>(cube).ClassName = "Tests.EmptyScript";
+      fixture.Frame();
+      CHECK(capture.GetMessages("Lifecycle").back() == "Lifecycle Cube OnDestroy");
+      CHECK(fixture.scripts->GetStatistics().createdCount == 1);
+      CHECK(fixture.scripts->GetStatistics().destroyedCount == 1);
+   }
+
+   SECTION("Within a frame, instances are destroyed, then created, then updated") {
+      fixture.GetScene().Remove<Script>(cube);
+      fixture.AddScripted("Sphere", "Tests.LifecycleScript");
+      fixture.Frame();
+      const auto messages = capture.GetMessages("Lifecycle");
+      REQUIRE(messages.size() == 6);
+      CHECK_THAT(std::vector(messages.begin() + 3, messages.end()), Equals(std::vector<std::string>{"Lifecycle Cube OnDestroy", "Lifecycle Sphere OnCreate", "Lifecycle Sphere OnUpdate"}));
+   }
+
+   SECTION("Stopping play destroys every instance, while the scene is still there") {
+      fixture.world.SetSimulating(false);
+      CHECK(capture.GetMessages("Lifecycle").back() == "Lifecycle Cube OnDestroy");
+
+      // Playing again creates a new instance.
+      fixture.world.SetSimulating(true);
+      fixture.Frame();
+      CHECK_THAT(capture.GetMessages("Lifecycle"), Equals(std::vector<std::string>{"Lifecycle Cube OnCreate", "Lifecycle Cube OnUpdate", "Lifecycle Cube OnUpdate", "Lifecycle Cube OnDestroy", "Lifecycle Cube OnCreate", "Lifecycle Cube OnUpdate"}));
+   }
+
+   SECTION("Replacing the scene destroys every instance before the old scene goes") {
+      fixture.world.SetScene(Scene{});
+      CHECK(capture.GetMessages("Lifecycle").back() == "Lifecycle Cube OnDestroy");
+   }
+}
+
+
+TEST_CASE("Scripts are run in one call per frame, however many there are", "[Scripting]") {
+   ScriptFixture fixture;
+   const ScriptStatistics& statistics = fixture.scripts->GetStatistics();
+
+   // Nothing to run, nothing called.
+   fixture.Frame();
+   CHECK(statistics.managedCallCount == 0);
+
+   constexpr uint32_t count = 200;
+   for (uint32_t i = 0; i < count; ++i) {
+      fixture.AddScripted("Entity", "Tests.EmptyScript");
+   }
+   fixture.Frame();
+   CHECK(statistics.managedCallCount == 1);
+   CHECK(statistics.createdCount == count);
+   CHECK(statistics.updatedCount == count);
+   CHECK(statistics.destroyedCount == 0);
+
+   fixture.Frame();
+   CHECK(statistics.managedCallCount == 2);
+   CHECK(statistics.createdCount == 0);
+   CHECK(statistics.updatedCount == count);
+
+   // Stopping destroys them all in one call too.
+   fixture.world.SetSimulating(false);
+   CHECK(statistics.managedCallCount == 3);
+   CHECK(statistics.destroyedCount == count);
+}
+
+
+TEST_CASE("A stale entity handle is rejected", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   Scene& scene = fixture.GetScene();
+   fixture.AddScripted("Holder", "Tests.StaleHandleScript");
+   const Entity target = scene.CreateEntity("Target");
+
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("StaleHandle"), Equals(std::vector<std::string>{"StaleHandle found=True", "StaleHandle valid=True name='Target'"}));
+   CHECK(rtm::vector_get_x(scene.Get<Transform>(target).Translation) == 5.0f);
+
+   // A new entity takes the destroyed one's slot, with a new version.
+   scene.DestroyEntity(target);
+   const Entity other = scene.CreateEntity("Other");
+   REQUIRE(other.GetIndex() == target.GetIndex());
+
+   fixture.Frame();
+   fixture.Frame();
+   CHECK(capture.GetMessages("StaleHandle").back() == "StaleHandle valid=False name=''");
+   CHECK(rtm::vector_get_x(scene.Get<Transform>(other).Translation) == 0.0f);
+   // Reported once, not every frame.
+   CHECK(capture.GetMessages("stale entity handle").size() == 1);
+}
+
+
+TEST_CASE("Script handles from another session are stale", "[Scripting]") {
+   Scene scene;
+   const InputMap actions;
+   std::unordered_set<uint64_t> reported;
+   const Entity entity = scene.CreateEntity();
+
+   const ScriptContext context{.scene = scene, .actions = actions, .session = 2, .reportedStaleHandles = reported};
+   CHECK(FromScriptHandle(context, ToScriptHandle(entity, 2)) == entity);
+   CHECK(FromScriptHandle(context, ToScriptHandle(entity, 1)).IsNull());
+   CHECK(FromScriptHandle(context, 0).IsNull());
+   CHECK(ToScriptHandle({}, 2) == 0);
+}
+
+
+TEST_CASE("Transforms round-trip between C# and the engine", "[Scripting]") {
+   // The shared types are packed floats, in System.Numerics' order (checked again by the managed
+   // side when the host starts, against System.Numerics itself).
+   STATIC_CHECK(sizeof(ScriptTransform) == 40);
+   STATIC_CHECK(offsetof(ScriptQuaternion, w) == 12);
+
+   ScriptFixture fixture;
+   const LogCapture capture;
+   Scene& scene = fixture.GetScene();
+   const Entity parent = scene.CreateEntity("Parent");
+   scene.Get<Transform>(parent).Translation = rtm::vector_set(10.0f, 0.0f, 0.0f);
+   const Entity child = fixture.AddScripted("Child", "Tests.TransformScript", parent);
+
+   fixture.Frame();
+
+   // What the script set in OnCreate, component by component. The rotation was combined in C#
+   // with Quaternion.Concatenate(first, second), which must be the engine's quat_mul(first,
+   // second): first, then second.
+   const Transform& transform = scene.Get<Transform>(child);
+   CHECK(rtm::vector_get_x(transform.Translation) == 1.0f);
+   CHECK(rtm::vector_get_y(transform.Translation) == 2.0f);
+   CHECK(rtm::vector_get_z(transform.Translation) == 3.0f);
+   CHECK(rtm::vector_get_x(transform.Scale) == 2.0f);
+   CHECK(rtm::vector_get_y(transform.Scale) == 3.0f);
+   CHECK(rtm::vector_get_z(transform.Scale) == 4.0f);
+
+   const rtm::quatf first = rtm::quat_normalize(rtm::quat_set(0.1f, 0.2f, 0.3f, 0.9f));
+   const rtm::quatf second = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.5f);
+   const rtm::quatf expected = rtm::quat_mul(first, second);
+   CHECK(AreClose(rtm::quat_get_x(transform.Rotation), rtm::quat_get_x(expected)));
+   CHECK(AreClose(rtm::quat_get_y(transform.Rotation), rtm::quat_get_y(expected)));
+   CHECK(AreClose(rtm::quat_get_z(transform.Rotation), rtm::quat_get_z(expected)));
+   CHECK(AreClose(rtm::quat_get_w(transform.Rotation), rtm::quat_get_w(expected)));
+
+   // What the script read back in OnUpdate: its local transform, and its world one, offset by the
+   // parent's translation.
+   const auto messages = capture.GetMessages("Transform ");
+   REQUIRE(messages.size() == 2);
+   CHECK(messages[0].starts_with("Transform local T=(1.000,2.000,3.000)"));
+   CHECK(messages[0].ends_with("S=(2.000,3.000,4.000)"));
+   CHECK(messages[1].starts_with("Transform world T=(11.000,2.000,3.000)"));
+
+   // A change made by the engine is what the script reads next.
+   scene.Get<Transform>(child).Translation = rtm::vector_set(7.0f, 8.0f, 9.0f);
+   scene.Get<Transform>(child).Rotation = rtm::quat_set(0.0f, 0.0f, 0.0f, 1.0f);
+   fixture.Frame();
+   CHECK(capture.GetMessages("Transform local").back() == "Transform local T=(7.000,8.000,9.000) R=(0.000,0.000,0.000,1.000) S=(2.000,3.000,4.000)");
+
+   SECTION("Setting a world translation sets the local one that gives it") {
+      const Entity mover = fixture.AddScripted("MoveInWorld", "Tests.TransformScript", parent);
+      fixture.Frame();
+      const Transform world = scene.ComputeWorldTransform(mover);
+      CHECK(AreClose(rtm::vector_get_x(world.Translation), 0.0f));
+      CHECK(AreClose(rtm::vector_get_y(world.Translation), 10.0f));
+      CHECK(AreClose(rtm::vector_get_z(world.Translation), 0.0f));
+      CHECK(AreClose(rtm::vector_get_x(scene.Get<Transform>(mover).Translation), -10.0f));
+   }
+}
+
+
+TEST_CASE("Scripts read input actions", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Player", "Tests.InputScript");
+
+   fixture.Frame(WithKeysDown({Key::Space, Key::W, Key::D}));
+   fixture.Frame(WithKeysDown({Key::Space, Key::S}));
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("Input "), Equals(std::vector<std::string>{
+                                                "Input down=True pressed=True released=False throttle=1.00 move=(1.00,0.00)",
+                                                "Input down=True pressed=False released=False throttle=-1.00 move=(0.00,0.00)",
+                                                "Input down=False pressed=False released=True throttle=0.00 move=(0.00,0.00)",
+                                             }));
+}
+
+
+TEST_CASE("Scripts read the clock", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Clock", "Tests.TimeScript");
+
+   fixture.Frame({}, 0.05f);
+   fixture.Frame({}, 0.05f);
+   CHECK(capture.GetMessages("Time ").back() == "Time delta=0.050 argument=0.050 elapsed=0.100");
+}
+
+
+TEST_CASE("A script that throws is disabled, and the others keep running", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Bad", "Tests.ThrowingScript");
+   fixture.AddScripted("Good", "Tests.LifecycleScript");
+   fixture.AddScripted("Unknown", "Tests.NoSuchScript");
+
+   fixture.Frame();
+   fixture.Frame();
+   fixture.Frame();
+   fixture.Frame();
+
+   // It threw in its second update, and was never called again.
+   CHECK_THAT(capture.GetMessages("Throwing update"), Equals(std::vector<std::string>{"Throwing update 1", "Throwing update 2"}));
+   const auto errors = capture.GetMessages("has been disabled");
+   REQUIRE(errors.size() == 1);
+   CHECK(errors[0].starts_with("Script Tests.ThrowingScript on entity 'Bad' threw in OnUpdate, and has been disabled: System.InvalidOperationException: Deliberate failure"));
+
+   // An unknown class is reported once, and runs nothing.
+   CHECK(capture.GetMessages("Tests.NoSuchScript").size() == 1);
+
+   // The other script ran every frame, and stopping still reaches it, but not the disabled one.
+   CHECK(capture.GetMessages("Lifecycle Good OnUpdate").size() == 4);
+   fixture.world.SetSimulating(false);
+   CHECK(capture.GetMessages("Lifecycle Good OnDestroy").size() == 1);
+}
+
+
+TEST_CASE("Scripts do not run in edit mode, or while paused", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Cube", "Tests.LifecycleScript");
+
+   // Previewing, as an editor does while a scene is edited.
+   fixture.world.SetSimulating(false);
+   fixture.Frame();
+   fixture.Frame();
+   CHECK(fixture.scripts->GetStatistics().managedCallCount == 0);
+   CHECK(capture.GetMessages("Lifecycle").empty());
+
+   // Playing, then paused: created and updated once, then frozen.
+   fixture.world.SetSimulating(true);
+   fixture.Frame();
+   fixture.world.SetPaused(true);
+   fixture.Frame();
+   fixture.Frame();
+   CHECK(capture.GetMessages("Lifecycle").size() == 2);
+
+   // A step runs one frame.
+   fixture.world.Step();
+   fixture.Frame();
+   CHECK(capture.GetMessages("Lifecycle").size() == 3);
+}

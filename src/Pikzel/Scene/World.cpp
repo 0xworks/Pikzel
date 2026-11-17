@@ -11,11 +11,13 @@ World::World(AssetManager& assets, std::vector<InputAction> actions)
 
 
 void World::SetScene(Scene scene) {
+   // Cleared while the old scene is still there, as gameplay systems may tidy up against it
+   // (scripts get OnDestroy, see Scripting/ScriptSystem.h).
+   ClearRuntimeState();
    // Released before the new scene loads, so that assets only the old scene used are not kept
    // loaded alongside the new scene's while it loads.
    m_Animation.ReleaseAssets();
    m_Scene = std::move(scene);
-   ClearRuntimeState();
    m_Animation.LoadAssets(m_Scene);
    m_Animation.Update(m_Scene, 0.0f, false);
    m_Scene.UpdateWorldTransforms();

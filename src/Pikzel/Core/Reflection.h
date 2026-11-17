@@ -87,6 +87,7 @@ enum class FieldHint {
    GraphInput,     // a String naming a graph input of the node graph it is in (see Graph/Graph.h)
    Joint,          // a String naming a joint of a skeleton, which tools may know of and list
    CollisionLayer, // a Uint32 naming a collision layer by index, which tools show by its name
+   ScriptClass,    // a String naming a script class by its full name, which tools may know of and list
 };
 
 // The name of one value of an enum, for saving it as text and choosing it from a list.

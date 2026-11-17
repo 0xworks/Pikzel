@@ -142,6 +142,8 @@ target_sources(
       Physics/PhysicsWorld.h
       Physics/PhysicsWorld.cpp
 
+      Platform/Process.h
+      Platform/Process.cpp
       Platform/Window.h
       Platform/Window.cpp
 
@@ -230,9 +232,13 @@ target_sources(
       Scene/World.h
       Scene/World.cpp
 
+      Scripting/ScriptApi.h
+      Scripting/ScriptApi.cpp
       Scripting/ScriptHost.h
       Scripting/ScriptHost.cpp
       Scripting/ScriptInterop.h
+      Scripting/ScriptSystem.h
+      Scripting/ScriptSystem.cpp
 )
 
 # The renderer's shaders. They are compiled into the shared runtime output directory's

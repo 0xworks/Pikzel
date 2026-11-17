@@ -1,0 +1,175 @@
+using System;
+using System.Numerics;
+using System.Text;
+
+using Pikzel.Interop;
+
+namespace Pikzel {
+
+// A handle to an entity in the scene that is playing.
+//
+// An Entity is a small value: a 64-bit handle, made of the engine's entity handle (its slot and
+// the slot's version) and the play session it was made in. It refers to the entity without
+// keeping it alive, so a script can hold one in a field for as long as it likes. If the entity
+// is destroyed, or play stops and starts again, the handle goes stale: IsValid is false, and
+// the engine ignores any call made with it (logging it, once), returning defaults. A stale
+// handle never reaches another entity, even one that has taken the same slot.
+//
+// Transforms
+// ----------
+// Translation, Rotation and Scale are the entity's own Transform, relative to its parent (or to
+// the scene, for a root). The World ones are relative to the scene, worked out when read from
+// the entity's and its ancestors' transforms (and set by working out the local transform that
+// gives them). Units are metres. The scene is right-handed, with +Y up; a camera, or a
+// character, looks down its -Z axis.
+//
+// Rotations are System.Numerics quaternions, whose X, Y, Z, W are the engine's x, y, z, w, W
+// being the scalar part. Scale applies first, then rotation, then translation. Combining two
+// rotations follows System.Numerics: Quaternion.Concatenate(first, second) is the rotation first,
+// then second, as the engine's rtm::quat_mul(first, second) is; written with *, that is
+// second * first.
+//
+// Every property reads or writes the engine's scene at once, so reading the same property twice
+// in a frame asks the engine twice. Keep a value in a local while working with it.
+public readonly struct Entity : IEquatable<Entity> {
+   // No entity.
+   public static readonly Entity Null = default;
+
+   internal Entity(ulong handle) {
+      Handle = handle;
+   }
+
+   // The raw handle, for logging and comparing. Zero for Null.
+   public ulong Handle { get; }
+
+   public bool IsNull => Handle == 0;
+
+   // Whether the entity is still in the scene, and the handle from this play.
+   public unsafe bool IsValid => Handle != 0 && Bootstrap.Native.IsEntityValid(ScriptRuntime.RequireContext(), Handle) != 0;
+
+   // The entity's Name component, or an empty string if it has none or the handle is stale.
+   public unsafe string Name {
+      get {
+         byte* name = null;
+         int length = 0;
+         if (Handle == 0 || Bootstrap.Native.GetEntityName(ScriptRuntime.RequireContext(), Handle, &name, &length) == 0) {
+            return string.Empty;
+         }
+         return Bootstrap.StringFromNative(name, length);
+      }
+   }
+
+   // The first entity named name, or Null if there is none. This searches every named entity, so
+   // find what a script needs once, in OnCreate, and keep it.
+   public static unsafe Entity FindByName(string name) {
+      Span<byte> buffer = stackalloc byte[NativeText.StackBufferSize];
+      ReadOnlySpan<byte> utf8 = NativeText.Encode(name, buffer);
+      fixed (byte* text = utf8) {
+         return new Entity(Bootstrap.Native.FindEntityByName(ScriptRuntime.RequireContext(), text, utf8.Length));
+      }
+   }
+
+   public Vector3 Translation {
+      get => GetTransform(ScriptSpace.Local).Translation;
+      set {
+         if (BeginChange(ScriptSpace.Local, out TransformData transform)) {
+            transform.Translation = value;
+            EndChange(ScriptSpace.Local, transform);
+         }
+      }
+   }
+
+   public Quaternion Rotation {
+      get => GetTransform(ScriptSpace.Local).Rotation;
+      set {
+         if (BeginChange(ScriptSpace.Local, out TransformData transform)) {
+            transform.Rotation = value;
+            EndChange(ScriptSpace.Local, transform);
+         }
+      }
+   }
+
+   public Vector3 Scale {
+      get => GetTransform(ScriptSpace.Local).Scale;
+      set {
+         if (BeginChange(ScriptSpace.Local, out TransformData transform)) {
+            transform.Scale = value;
+            EndChange(ScriptSpace.Local, transform);
+         }
+      }
+   }
+
+   public Vector3 WorldTranslation {
+      get => GetTransform(ScriptSpace.World).Translation;
+      set {
+         if (BeginChange(ScriptSpace.World, out TransformData transform)) {
+            transform.Translation = value;
+            EndChange(ScriptSpace.World, transform);
+         }
+      }
+   }
+
+   public Quaternion WorldRotation {
+      get => GetTransform(ScriptSpace.World).Rotation;
+      set {
+         if (BeginChange(ScriptSpace.World, out TransformData transform)) {
+            transform.Rotation = value;
+            EndChange(ScriptSpace.World, transform);
+         }
+      }
+   }
+
+   // The world transform has no shear, so its scale is always along the entity's own axes (see
+   // CombineTransforms in Scene/Components/Transform.h).
+   public Vector3 WorldScale {
+      get => GetTransform(ScriptSpace.World).Scale;
+      set {
+         if (BeginChange(ScriptSpace.World, out TransformData transform)) {
+            transform.Scale = value;
+            EndChange(ScriptSpace.World, transform);
+         }
+      }
+   }
+
+   public bool Equals(Entity other) => Handle == other.Handle;
+
+   public override bool Equals(object? other) => other is Entity entity && Equals(entity);
+
+   public override int GetHashCode() => Handle.GetHashCode();
+
+   public override string ToString() => IsNull ? "Entity(null)" : $"Entity({Handle:x16})";
+
+   public static bool operator ==(Entity left, Entity right) => left.Equals(right);
+
+   public static bool operator !=(Entity left, Entity right) => !left.Equals(right);
+
+
+   // The identity, if the handle is stale.
+   private unsafe TransformData GetTransform(ScriptSpace space) {
+      TransformData transform = TransformData.Identity;
+      if (Handle != 0) {
+         Bootstrap.Native.GetTransform(ScriptRuntime.RequireContext(), Handle, space, &transform);
+      }
+      return transform;
+   }
+
+
+   // A property is set by reading the whole transform, changing one part and writing it back, as
+   // the engine takes a transform whole. Nothing is written if the handle is stale.
+   private unsafe bool BeginChange(ScriptSpace space, out TransformData transform) {
+      transform = TransformData.Identity;
+      if (Handle == 0) {
+         return false;
+      }
+      fixed (TransformData* data = &transform) {
+         return Bootstrap.Native.GetTransform(ScriptRuntime.RequireContext(), Handle, space, data) != 0;
+      }
+   }
+
+
+   private unsafe void EndChange(ScriptSpace space, TransformData transform) {
+      Bootstrap.Native.SetTransform(ScriptRuntime.RequireContext(), Handle, space, &transform);
+   }
+}
+
+}

@@ -1,4 +1,5 @@
 #include "PikzelEd/ProjectLauncher.h"
+#include "PikzelEd/ScriptProject.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
@@ -354,6 +355,7 @@ void ProjectLauncher::DrawNewProjectPopup() {
       if (ImGui::Button("Create", ImVec2(90_lp, 0.0f)) || isCreateRequested) {
          try {
             AssetDatabase::CreateProject(directory);
+            ScriptProject::Create(directory);
             PKZL_LOG_INFO("Created project '{}'", Filesystem::ToUtf8(directory));
             ImGui::CloseCurrentPopup();
             Choose(directory);

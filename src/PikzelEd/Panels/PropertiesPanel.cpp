@@ -358,6 +358,40 @@ EditResult DrawCollisionLayer(const char* label, uint32_t& layer, const Collisio
    return result;
 }
 
+
+// A script class, chosen by name from the classes in the project's scripts (see
+// Scripting/ScriptSystem.h), or none. A class the scripts no longer have, as after it is renamed,
+// is shown as such, and kept until another is chosen, so that the name can be put right in the
+// scripts instead.
+EditResult DrawScriptClass(const char* label, std::string& className, const std::vector<std::string>& classes) {
+   std::vector<const char*> items = {"<none>"};
+   for (const std::string& name : classes) {
+      items.push_back(name.c_str());
+   }
+   const auto found = std::ranges::find(classes, className);
+   std::string missing;
+   int index = 0;
+   if (found != classes.end()) {
+      index = static_cast<int>(found - classes.begin()) + 1;
+   } else if (!className.empty()) {
+      missing = std::format("{} <missing>", className);
+      items.push_back(missing.c_str());
+      index = static_cast<int>(items.size()) - 1;
+   }
+   EditResult result = Widgets::Combo(label, index, items);
+   if (result && index == 0) {
+      className.clear();
+   } else if (result && static_cast<size_t>(index) <= classes.size()) {
+      className = classes[static_cast<size_t>(index) - 1];
+   } else {
+      result = {};
+   }
+   if (classes.empty()) {
+      ImGui::SetItemTooltip("No script classes: the project has no scripts, or they have not built. Classes are public subclasses of Pikzel.Script in the project's Scripts folder.");
+   }
+   return result;
+}
+
 }
 
 
@@ -377,6 +411,10 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
       }
       if (field.type == FieldType::Uint32 && field.settings.hint == FieldHint::CollisionLayer && field.settings.isEditable) {
          result |= DrawCollisionLayer(field.label.c_str(), field.Get<uint32_t>(component), context.collisionLayers);
+         continue;
+      }
+      if (field.type == FieldType::String && field.settings.hint == FieldHint::ScriptClass && field.settings.isEditable) {
+         result |= DrawScriptClass(field.label.c_str(), field.Get<std::string>(component), context.scriptClasses);
          continue;
       }
       result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);
