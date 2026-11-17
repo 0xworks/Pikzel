@@ -151,9 +151,9 @@ Still to come: mesh and convex hull colliders from models, collision layers, con
 
 ## Scripting
 
-The engine will support C# scripting through an embedded .NET runtime.
+The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. The host, the boundary and logging from C# are in place.
 
-The native/managed integration will be implemented specifically for the engine, with an emphasis on explicit ownership, stable entity handles and a well-defined scripting API.
+Still to come: script components and their lifecycle, the entity, transform, input and physics APIs, hot reload, and script fields in the editor.
 
 ## Development Philosophy
 
@@ -176,6 +176,7 @@ Requirements:
 - Ninja
 - A C++23 compiler (currently developed with MSVC from Visual Studio 2026)
 - A GPU and driver with Vulkan support, to run the rendering examples (or D3D12 support, see below)
+- The [.NET 10 SDK](https://dotnet.microsoft.com/download) or later, for C# scripting (programs need the .NET 10 runtime or later to run)
 - Optionally, the [Vulkan SDK](https://vulkan.lunarg.com/), for the Vulkan validation layers used in debug builds
 
 Third-party dependencies are fetched automatically by CMake during the first configure (see `cmake/Dependencies.cmake`).
@@ -239,7 +240,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md) and [`docs/Editor.md`](docs/Editor.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md) and [`docs/Editor.md`](docs/Editor.md)) |
 
 
 ## Project Status
