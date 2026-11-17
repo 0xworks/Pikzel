@@ -229,6 +229,10 @@ target_sources(
       Scene/SceneSerializer.cpp
       Scene/World.h
       Scene/World.cpp
+
+      Scripting/ScriptHost.h
+      Scripting/ScriptHost.cpp
+      Scripting/ScriptInterop.h
 )
 
 # The renderer's shaders. They are compiled into the shared runtime output directory's
@@ -256,7 +260,8 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # fastgltf, ufbx, stb_image, dds-ktx and MikkTSpace are details of the asset importers, which produce
 # engine types, nlohmann/json is a detail of the serializers (see
 # Core/FieldSerialization.h), and Box3D is a detail of the physics subsystem (see
-# Physics/PhysicsWorld.h).
+# Physics/PhysicsWorld.h). nethost, which finds the .NET runtime, is a detail of the script host
+# (see Scripting/ScriptHost.h).
 target_link_libraries(
    Pikzel
    PUBLIC
@@ -273,6 +278,7 @@ target_link_libraries(
       mikktspace::mikktspace
       nlohmann_json::nlohmann_json
       box3d::box3d
+      Dotnet::nethost
 )
 
 # The Vulkan binding offsets are defined once, in cmake/Shaders.cmake, and shared with
@@ -286,6 +292,10 @@ target_compile_definitions(
       PKZL_VK_BINDING_OFFSET_SHADER_RESOURCE=${PKZL_VK_BINDING_OFFSET_SHADER_RESOURCE}
       $<$<BOOL:${PKZL_ENABLE_D3D12}>:PKZL_HAS_D3D12>
 )
+
+# The managed assembly is loaded at run time, not linked, but every program using the engine
+# needs it built, so building the engine builds it.
+add_dependencies(Pikzel PikzelManaged)
 
 pikzel_set_compile_options(Pikzel)
 pikzel_use_precompiled_headers(Pikzel)

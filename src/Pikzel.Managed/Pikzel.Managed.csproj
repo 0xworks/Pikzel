@@ -1,0 +1,31 @@
+<!--
+   Pikzel.Managed: the engine's managed assembly, hosted by the native ScriptHost
+   (src/Pikzel/Scripting/ScriptHost.h, docs/Scripting.md).
+
+   It is built by CMake (cmake/Dotnet.cmake), which puts it in the Managed directory next to the
+   executables, and its intermediate files in the build tree.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <TargetFramework>net10.0</TargetFramework>
+      <Nullable>enable</Nullable>
+      <ImplicitUsings>disable</ImplicitUsings>
+      <!-- Function pointers (delegate* unmanaged) and raw pointers to native memory need unsafe code. -->
+      <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+      <!--
+         A class library is not normally given a runtimeconfig.json, since it runs in whichever
+         runtime the application started. Here the native host starts the runtime, and hostfxr
+         reads which runtime to start from this assembly's runtimeconfig.json, so ask for one.
+      -->
+      <EnableDynamicLoading>true</EnableDynamicLoading>
+      <!--
+         Run on .NET 10, or on a later major version if 10 is not installed. The default, Minor,
+         would refuse to start on a machine with only .NET 11.
+      -->
+      <RollForward>Major</RollForward>
+      <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+      <RootNamespace>Pikzel</RootNamespace>
+   </PropertyGroup>
+
+</Project>

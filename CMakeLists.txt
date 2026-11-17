@@ -56,7 +56,9 @@ include(CompilerOptions)
 include(PrecompiledHeaders)
 include(Dependencies)
 include(Shaders)
+include(Dotnet)
 
+add_subdirectory(src/Pikzel.Managed)
 add_subdirectory(src/Pikzel)
 
 # The shared ImGui library is built for anything with a user interface: the editor, and some
