@@ -1,16 +1,11 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 
+#include "Scripting/ScriptTestUtils.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-#include <spdlog/sinks/ringbuffer_sink.h>
-
-#include <algorithm>
-#include <memory>
-#include <string>
-#include <vector>
 
 #if defined(_M_X64) || defined(__x86_64__)
    #include <xmmintrin.h>
@@ -29,42 +24,6 @@
 // That is expected, and harmless.
 
 using namespace Pikzel;
-
-namespace {
-
-// Collects the application logger's messages while it exists.
-class LogCapture {
-public:
-   LogCapture()
-   : m_Sink(std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64)) {
-      m_Sink->set_pattern("%l: %v");
-      Log::GetAppLogger().sinks().push_back(m_Sink);
-   }
-
-   ~LogCapture() {
-      auto& sinks = Log::GetAppLogger().sinks();
-      std::erase(sinks, m_Sink);
-   }
-
-   LogCapture(const LogCapture&) = delete;
-   LogCapture& operator=(const LogCapture&) = delete;
-
-   std::vector<std::string> GetMessages() const {
-      return m_Sink->last_formatted();
-   }
-
-   bool Contains(const std::string_view text) const {
-      const auto messages = GetMessages();
-      return std::ranges::any_of(messages, [text](const std::string& message) {
-         return message.find(text) != std::string::npos;
-      });
-   }
-
-private:
-   std::shared_ptr<spdlog::sinks::ringbuffer_sink_mt> m_Sink;
-};
-
-}
 
 
 TEST_CASE("ScriptHost starts and stops", "[Scripting]") {

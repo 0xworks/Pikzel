@@ -18,7 +18,7 @@ namespace Pikzel.Interop {
 // function pointer calls.
 internal static unsafe class Bootstrap {
    // The engine's functions, copied from the table Initialize was given. The managed API (Log,
-   // and later Entity, Physics and the rest) is static, with no engine object to reach the engine
+   // Entity, Input and the rest) is static, with no engine object to reach the engine
    // through, so the table is kept here. It is only set and cleared by Initialize and Shutdown,
    // on the main thread.
    internal static NativeApi Native;
@@ -31,10 +31,10 @@ internal static unsafe class Bootstrap {
    // must be blittable, and an exception must not escape it: there is no managed caller to catch
    // it, so it would terminate the process. Every entry point therefore catches everything.
    [UnmanagedCallersOnly]
-   internal static ScriptResult Initialize(NativeApi* nativeApi, int nativeApiSize, ManagedApi* managedApi, int managedApiSize) {
-      // Checked before the tables are touched: if the sizes differ, reading or writing them
+   internal static ScriptResult Initialize(InteropLayout* layout, NativeApi* nativeApi, ManagedApi* managedApi) {
+      // Checked before the tables are touched: if the layouts differ, reading or writing them
       // would read or write the wrong memory. Nothing can be logged yet, so the engine reports it.
-      if (nativeApiSize != sizeof(NativeApi) || managedApiSize != sizeof(ManagedApi)) {
+      if (!layout->Equals(InteropLayout.Expected) || !InteropLayout.AreMathTypesPacked()) {
          return ScriptResult.LayoutMismatch;
       }
 
@@ -46,6 +46,9 @@ internal static unsafe class Bootstrap {
             MultiplyThroughNative = &Diagnostics.MultiplyThroughNative,
             Log = &Diagnostics.Log,
             ThrowException = &Diagnostics.ThrowException,
+            LoadGameAssembly = &ScriptRuntime.LoadGameAssembly,
+            GetScriptClasses = &ScriptRuntime.GetScriptClasses,
+            UpdateScripts = &ScriptRuntime.UpdateScripts,
          };
          return ScriptResult.Success;
       } catch (Exception exception) {
@@ -57,6 +60,9 @@ internal static unsafe class Bootstrap {
    [UnmanagedCallersOnly]
    internal static ScriptResult Shutdown() {
       try {
+         // Instances are dropped without OnDestroy: the engine has no scene to give them now. The
+         // script system destroys them properly before the host goes.
+         ScriptRuntime.Release();
          Native = default;
          return ScriptResult.Success;
       } catch (Exception exception) {

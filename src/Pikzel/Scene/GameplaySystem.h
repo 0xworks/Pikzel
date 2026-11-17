@@ -50,8 +50,8 @@ struct GameplayContext {
 // scene is runtime state (see World.h), which Reset forgets.
 //
 // Why an interface? A world runs systems it did not write: the engine's own (see
-// Gameplay/GameplaySystems.h), a game's, and later the system that runs C# scripts, which is one
-// more system to the world. Each is a different implementation of the same two calls.
+// Gameplay/GameplaySystems.h), a game's, and the system that runs C# scripts
+// (Scripting/ScriptSystem.h), which is one more system to the world. Each is a different implementation of the same two calls.
 class GameplaySystem {
 public:
    virtual ~GameplaySystem() = default;
@@ -61,7 +61,8 @@ public:
 
    // Forgets anything the system keeps outside the scene, as when play stops or the scene is
    // replaced, so that the next frame starts as from a freshly loaded scene. A system that keeps
-   // nothing has nothing to do.
+   // nothing has nothing to do. The world resets its systems before it replaces the scene, so the
+   // scene they last ran against is still there.
    virtual void Reset() {}
 };
 

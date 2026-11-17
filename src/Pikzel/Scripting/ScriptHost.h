@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace Pikzel {
 
@@ -58,12 +60,30 @@ public:
    // Makes managed code throw an exception with the message. Always returns false.
    bool ThrowException(std::string_view message);
 
+   // Game scripts (see "Game scripts" in docs/Scripting.md).
+
+   // Loads a game's script assembly into a collectible AssemblyLoadContext of its own, in place of
+   // the one loaded before, and finds its script classes. The assembly is read into memory rather
+   // than loaded from the file, so the file is not locked and can be rebuilt while the program
+   // runs. No script instances may exist: load between plays, not during one. Returns false, with
+   // the reason logged, if it cannot be loaded, in which case no game assembly is loaded.
+   bool LoadGameAssembly(const std::filesystem::path& path);
+
+   // The full names of the script classes in the game assembly, sorted: what a Script component
+   // can name. Empty until an assembly is loaded.
+   const std::vector<std::string>& GetScriptClasses() const;
+
+   // Runs one frame of scripts (see ScriptSystem). Returns false if the managed side failed as a
+   // whole, which is logged; an exception in one script does not fail it.
+   bool UpdateScripts(const ScriptUpdate& update);
+
 private:
    void AssertOwnerThread() const;
 
 private:
    std::thread::id m_OwnerThread;
    ManagedApi m_ManagedApi = {};
+   std::vector<std::string> m_ScriptClasses;
 };
 
 }

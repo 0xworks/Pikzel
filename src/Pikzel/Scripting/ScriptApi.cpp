@@ -1,0 +1,306 @@
+#include "Pikzel/Scripting/ScriptApi.h"
+
+#include "Pikzel/Core/Log.h"
+#include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/Scene.h"
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <cmath>
+#include <format>
+#include <string>
+#include <string_view>
+
+// The engine functions C# scripts call, through NativeApi (see ScriptInterop.h).
+//
+// Each is called from managed code through a function pointer, so none may let an exception
+// escape (see "Exceptions never cross" in docs/Scripting.md): each catches everything, logs it and
+// returns the failure value. None trusts what it is given: a null context, a negative length or a
+// stale handle is reported and refused, never followed.
+namespace Pikzel {
+
+namespace {
+
+// Logs an exception caught at the boundary. Logging itself may throw (it allocates), and there is
+// nothing to be done about that, so it is swallowed.
+void ReportException(const std::string_view function) {
+   try {
+      throw;
+   } catch (const std::exception& exception) {
+      try {
+         PKZL_CORE_LOG_ERROR("Script API {} failed: {}", function, exception.what());
+      } catch (...) {
+      }
+   } catch (...) {
+      try {
+         PKZL_CORE_LOG_ERROR("Script API {} failed", function);
+      } catch (...) {
+      }
+   }
+}
+
+
+// A UTF-8 string from managed code, or nothing if the pointer and length do not make one.
+bool ToStringView(const char* text, const int32_t length, std::string_view& view) {
+   if (length < 0 || (!text && length > 0)) {
+      PKZL_CORE_LOG_ERROR("Script API was given a string with an invalid length ({})", length);
+      return false;
+   }
+   view = std::string_view(text, static_cast<size_t>(length));
+   return true;
+}
+
+
+bool IsContextValid(const ScriptContext* context) {
+   if (!context) {
+      // Managed code checks before it calls, so this is a mistake in Pikzel.Managed.
+      PKZL_CORE_LOG_ERROR("Script API called with no context: the engine API is only available while scripts run");
+      return false;
+   }
+   return true;
+}
+
+
+// The live entity a handle refers to, or null, having reported a stale handle (once per handle).
+Entity ResolveEntity(ScriptContext& context, const uint64_t handle) {
+   const Entity entity = FromScriptHandle(context, handle);
+   if (entity.IsNull() && handle != 0 && context.reportedStaleHandles.insert(handle).second) {
+      PKZL_LOG_ERROR("A script used a stale entity handle ({:016x}): the entity was destroyed, or belongs to an earlier play. The call was ignored.", handle);
+   }
+   return entity;
+}
+
+
+ScriptVector3 ToScriptVector3(const rtm::vector4f vector) {
+   return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)};
+}
+
+
+ScriptQuaternion ToScriptQuaternion(const rtm::quatf rotation) {
+   return {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)};
+}
+
+
+ScriptTransform ToScriptTransform(const Transform& transform) {
+   return {.translation = ToScriptVector3(transform.Translation), .rotation = ToScriptQuaternion(transform.Rotation), .scale = ToScriptVector3(transform.Scale)};
+}
+
+
+bool IsFinite(const ScriptTransform& transform) {
+   const float values[] = {
+      transform.translation.x, transform.translation.y, transform.translation.z,
+      transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
+      transform.scale.x, transform.scale.y, transform.scale.z
+   };
+   for (const float value : values) {
+      if (!std::isfinite(value)) {
+         return false;
+      }
+   }
+   return true;
+}
+
+
+// Component by component, as the layouts differ (see ScriptVector3). The rotation is taken as
+// given, not normalised, so that a value round-trips exactly; scripts pass unit quaternions, as
+// System.Numerics' own rotation functions produce.
+Transform FromScriptTransform(const ScriptTransform& transform) {
+   return {
+      .Translation = rtm::vector_set(transform.translation.x, transform.translation.y, transform.translation.z),
+      .Rotation = rtm::quat_set(transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w),
+      .Scale = rtm::vector_set(transform.scale.x, transform.scale.y, transform.scale.z),
+   };
+}
+
+
+int32_t IsEntityValid(ScriptContext* context, const uint64_t entity) {
+   try {
+      return IsContextValid(context) && !FromScriptHandle(*context, entity).IsNull() ? 1 : 0;
+   } catch (...) {
+      ReportException("IsEntityValid");
+      return 0;
+   }
+}
+
+
+int32_t GetEntityName(ScriptContext* context, const uint64_t entity, const char** name, int32_t* length) {
+   try {
+      if (!IsContextValid(context) || !name || !length) {
+         return 0;
+      }
+      const Entity resolved = ResolveEntity(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      const Name* component = context->scene.TryGet<Name>(resolved);
+      *name = component ? component->Value.data() : "";
+      *length = component ? static_cast<int32_t>(component->Value.size()) : 0;
+      return 1;
+   } catch (...) {
+      ReportException("GetEntityName");
+      return 0;
+   }
+}
+
+
+uint64_t FindEntityByName(ScriptContext* context, const char* name, const int32_t length) {
+   try {
+      std::string_view wanted;
+      if (!IsContextValid(context) || !ToStringView(name, length, wanted)) {
+         return 0;
+      }
+      Entity found;
+      context->scene.Each<const Name>([&](const Entity entity, const Name& entityName) {
+         if (found.IsNull() && entityName.Value == wanted) {
+            found = entity;
+         }
+      });
+      return found.IsNull() ? 0 : ToScriptHandle(found, context->session);
+   } catch (...) {
+      ReportException("FindEntityByName");
+      return 0;
+   }
+}
+
+
+int32_t GetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace space, ScriptTransform* transform) {
+   try {
+      if (!IsContextValid(context) || !transform) {
+         return 0;
+      }
+      const Entity resolved = ResolveEntity(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      // The world transform is computed now, rather than read from WorldTransform, so that it
+      // reflects changes scripts made earlier in the frame (see Scene::ComputeWorldTransform).
+      const Scene& scene = context->scene;
+      *transform = ToScriptTransform(space == ScriptSpace::World ? scene.ComputeWorldTransform(resolved) : scene.Get<Transform>(resolved));
+      return 1;
+   } catch (...) {
+      ReportException("GetTransform");
+      return 0;
+   }
+}
+
+
+int32_t SetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace space, const ScriptTransform* transform) {
+   try {
+      if (!IsContextValid(context) || !transform) {
+         return 0;
+      }
+      const Entity resolved = ResolveEntity(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      if (!IsFinite(*transform)) {
+         PKZL_LOG_ERROR("A script set a transform that is not finite (NaN or infinity). It was ignored.");
+         return 0;
+      }
+      Scene& scene = context->scene;
+      Transform& local = scene.Get<Transform>(resolved);
+      const Transform value = FromScriptTransform(*transform);
+      local = space == ScriptSpace::World ? RelativeTransform(value, scene.ComputeParentWorldTransform(resolved), local) : value;
+      return 1;
+   } catch (...) {
+      ReportException("SetTransform");
+      return 0;
+   }
+}
+
+
+int32_t IsActionDown(ScriptContext* context, const char* action, const int32_t length) {
+   try {
+      std::string_view name;
+      return IsContextValid(context) && ToStringView(action, length, name) && context->actions.IsDown(name) ? 1 : 0;
+   } catch (...) {
+      ReportException("IsActionDown");
+      return 0;
+   }
+}
+
+
+int32_t IsActionPressed(ScriptContext* context, const char* action, const int32_t length) {
+   try {
+      std::string_view name;
+      return IsContextValid(context) && ToStringView(action, length, name) && context->actions.IsPressed(name) ? 1 : 0;
+   } catch (...) {
+      ReportException("IsActionPressed");
+      return 0;
+   }
+}
+
+
+int32_t IsActionReleased(ScriptContext* context, const char* action, const int32_t length) {
+   try {
+      std::string_view name;
+      return IsContextValid(context) && ToStringView(action, length, name) && context->actions.IsReleased(name) ? 1 : 0;
+   } catch (...) {
+      ReportException("IsActionReleased");
+      return 0;
+   }
+}
+
+
+float GetActionAxis(ScriptContext* context, const char* action, const int32_t length) {
+   try {
+      std::string_view name;
+      return IsContextValid(context) && ToStringView(action, length, name) ? context->actions.GetAxis(name) : 0.0f;
+   } catch (...) {
+      ReportException("GetActionAxis");
+      return 0.0f;
+   }
+}
+
+
+void GetActionAxis2D(ScriptContext* context, const char* action, const int32_t length, ScriptVector2* value) {
+   try {
+      std::string_view name;
+      if (!value || !IsContextValid(context) || !ToStringView(action, length, name)) {
+         return;
+      }
+      const rtm::float2f axis = context->actions.GetAxis2D(name);
+      *value = {axis.x, axis.y};
+   } catch (...) {
+      ReportException("GetActionAxis2D");
+   }
+}
+
+}
+
+
+uint64_t ToScriptHandle(const Entity entity, const uint32_t session) {
+   if (entity.IsNull()) {
+      return 0;
+   }
+   return (static_cast<uint64_t>(session) << 32) | entity.GetHandle();
+}
+
+
+Entity FromScriptHandle(const ScriptContext& context, const uint64_t handle) {
+   if (static_cast<uint32_t>(handle >> 32) != context.session) {
+      return {};
+   }
+   // FindEntityByHandle checks the version too, so a handle to a destroyed entity does not find a
+   // new entity that has since taken its slot.
+   return context.scene.FindEntityByHandle(static_cast<uint32_t>(handle));
+}
+
+
+void SetScriptApiFunctions(NativeApi& api) {
+   api.isEntityValid = &IsEntityValid;
+   api.getEntityName = &GetEntityName;
+   api.findEntityByName = &FindEntityByName;
+   api.getTransform = &GetTransform;
+   api.setTransform = &SetTransform;
+   api.isActionDown = &IsActionDown;
+   api.isActionPressed = &IsActionPressed;
+   api.isActionReleased = &IsActionReleased;
+   api.getActionAxis = &GetActionAxis;
+   api.getActionAxis2D = &GetActionAxis2D;
+}
+
+}

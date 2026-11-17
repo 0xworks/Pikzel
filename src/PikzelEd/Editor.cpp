@@ -12,6 +12,7 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
+#include "Pikzel/Scripting/ScriptSystem.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/Panels/ClipViewerPanel.h"
@@ -173,13 +174,15 @@ Editor::Editor(const EditorSettings& settings)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
+, m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_World(m_AssetManager, m_ProjectSettings.inputActions)
-, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers}
+, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses}
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
+   RegisterScriptComponents(m_Components);
    AddGameplaySystems(m_World);
    m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    // The graphs edited here are those the engine runs: animation graphs, so far.
@@ -194,6 +197,14 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::make_unique<PropertiesPanel>(m_World.GetAnimation()));
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>());
+   // After the console, so that it shows why, if .NET cannot be started. Scripts run after the
+   // engine's own gameplay, as a game's systems do.
+   try {
+      m_ScriptHost = std::make_unique<ScriptHost>();
+      m_World.AddGameplaySystem(std::make_unique<ScriptSystem>(*m_ScriptHost));
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("C# scripting is unavailable: {}", e.what());
+   }
    m_Panels.push_back(std::make_unique<InputPanel>(m_World));
    m_Panels.push_back(std::make_unique<CollisionLayersPanel>([this](const CollisionLayers& layers) {
       SetCollisionLayers(layers);
@@ -228,6 +239,7 @@ Editor::Editor(const EditorSettings& settings)
    // or after Library has been deleted), before a scene needs it.
    PKZL_LOG_INFO("Opened project '{}'", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory()));
    CompileChangedAssets();
+   BuildScripts();
 
    // Failing to open what was asked for on the command line ends the program, rather than
    // leaving the user looking at an empty scene they might mistake for theirs. A startup
@@ -268,6 +280,11 @@ EditorExit Editor::Run() {
       if (isFocused && !m_WasFocused) {
          ReloadProjectSettings();
          CompileChangedAssets();
+         // Scripts edited while playing are picked up when play next starts: the running
+         // instances belong to the assembly loaded now.
+         if (!IsPlaying()) {
+            BuildScripts();
+         }
       }
       m_WasFocused = isFocused;
 
@@ -436,6 +453,24 @@ void Editor::SetCollisionLayers(const CollisionLayers& layers) {
 }
 
 
+bool Editor::BuildScripts() {
+   if (!m_ScriptHost || !m_ScriptProject.Exists()) {
+      return true;
+   }
+   if (m_ScriptProject.IsBuildNeeded()) {
+      if (!m_ScriptProject.Build()) {
+         return false;
+      }
+      m_AreScriptsLoaded = false;
+   }
+   if (!m_AreScriptsLoaded) {
+      m_AreScriptsLoaded = m_ScriptHost->LoadGameAssembly(m_ScriptProject.GetAssemblyPath());
+      m_ScriptClasses = m_ScriptHost->GetScriptClasses();
+   }
+   return m_AreScriptsLoaded;
+}
+
+
 void Editor::CompileChangedAssets() {
    m_AssetDatabase.Refresh();
    ReloadCompiledAssets(m_AssetDatabase.CompileStale());
@@ -480,6 +515,10 @@ void Editor::Play() {
    if (IsPlaying()) {
       return;
    }
+   if (!BuildScripts()) {
+      PKZL_LOG_ERROR("Not playing: the project's scripts failed to build or load. Fix the errors above, then play again.");
+      return;
+   }
    m_EditSnapshot = CaptureScene(m_World.GetScene(), m_Components);
    m_EditHistory = std::exchange(m_History, UndoHistory());
    m_World.SetSimulating(true);
@@ -495,13 +534,16 @@ void Editor::Stop() {
    if (!IsPlaying()) {
       return;
    }
-   RestoreScene(m_World.GetScene(), m_Components, m_EditSnapshot);
+   // Play ends before the scene is put back, so that scripts' OnDestroy runs against the scene
+   // they played in.
+   const std::vector<EntitySnapshot> snapshot = std::move(m_EditSnapshot);
+   DiscardPlay();
+   RestoreScene(m_World.GetScene(), m_Components, snapshot);
    // An entity created while playing is gone again. One that survived keeps its handle, and
    // stays selected.
    if (!m_World.GetScene().IsValid(m_Context.selection)) {
       m_Context.selection = {};
    }
-   DiscardPlay();
    PKZL_LOG_INFO("Stopped playing");
 }
 

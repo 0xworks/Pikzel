@@ -75,6 +75,8 @@ target_sources(
       Scene/SceneTests.cpp
       Scene/WorldTests.cpp
       Scripting/ScriptHostTests.cpp
+      Scripting/ScriptSystemTests.cpp
+      Scripting/ScriptTestUtils.h
 )
 
 # The math nodes live with the NodeGraph example, which edits graphs of them; the graph tests
@@ -99,6 +101,19 @@ target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain 
 pikzel_set_compile_options(PikzelTests)
 pikzel_use_precompiled_headers(PikzelTests <catch2/catch_test_macros.hpp>)
 set_target_properties(PikzelTests PROPERTIES FOLDER "Tests")
+
+# A small game script assembly for the scripting tests, set up as a game's is, built into the
+# TestScripts directory next to the test program.
+pikzel_add_dotnet_project(
+   PikzelTestScripts
+   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TestScripts.csproj"
+   OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/TestScripts"
+   SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TestScripts.cs"
+   PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
+   DEPENDS PikzelManaged
+)
+set_target_properties(PikzelTestScripts PROPERTIES FOLDER "Tests")
+add_dependencies(PikzelTests PikzelTestScripts)
 
 include(Catch)
 catch_discover_tests(PikzelTests)

@@ -26,6 +26,12 @@
       <RollForward>Major</RollForward>
       <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
       <RootNamespace>Pikzel</RootNamespace>
+      <!--
+         The build puts its intermediate files in the build tree, but an IDE building the project
+         on its own puts them in bin and obj here. Those hold generated sources (assembly
+         attributes) that would otherwise be compiled a second time.
+      -->
+      <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
    </PropertyGroup>
 
 </Project>

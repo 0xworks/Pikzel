@@ -11,3 +11,9 @@ AGENTS.md
 /.idea/
 CMakeUserPresets.json
 *.user
+
+# C# projects built by an IDE on their own, rather than by CMake
+/src/Pikzel.Managed/bin/
+/src/Pikzel.Managed/obj/
+/tests/Scripting/TestScripts/bin/
+/tests/Scripting/TestScripts/obj/

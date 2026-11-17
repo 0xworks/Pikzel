@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <string>
+#include <vector>
 
 namespace Pikzel {
 
@@ -31,6 +32,9 @@ struct EditorContext {
    AssetManager& assetManager;
    // The project's collision layers (see Physics/CollisionLayers.h), for showing a layer by name.
    const CollisionLayers& collisionLayers;
+   // The full names of the script classes in the project's scripts, sorted, for choosing a Script
+   // component's class (see Scripting/ScriptSystem.h). Empty if they have not been built.
+   const std::vector<std::string>& scriptClasses;
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;

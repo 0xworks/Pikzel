@@ -6,9 +6,16 @@ pikzel_add_dotnet_project(
    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Pikzel.Managed.csproj"
    OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    SOURCES
+      "${CMAKE_CURRENT_SOURCE_DIR}/Entity.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Input.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Log.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Script.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Time.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/Bootstrap.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/Diagnostics.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Interop/GameLoadContext.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/InteropTypes.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Interop/NativeText.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Interop/ScriptRuntime.cs"
 )
 set_target_properties(PikzelManaged PROPERTIES FOLDER "Engine")

@@ -2,6 +2,7 @@
 
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Scripting/ScriptApi.h"
 
 #include <coreclr_delegates.h>
 #include <hostfxr.h>
@@ -13,6 +14,7 @@
    #include <dlfcn.h>
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <cfenv>
 #include <format>
@@ -305,10 +307,30 @@ int32_t Multiply(const int32_t a, const int32_t b) {
 }
 
 
-constexpr NativeApi NativeFunctions = {
-   .log = &LogFromManaged,
-   .multiply = &Multiply,
-};
+NativeApi MakeNativeFunctions() {
+   NativeApi api = {
+      .log = &LogFromManaged,
+      .multiply = &Multiply,
+   };
+   SetScriptApiFunctions(api);
+   return api;
+}
+
+
+const NativeApi NativeFunctions = MakeNativeFunctions();
+
+
+// Collects the class names getScriptClasses reports (see ScriptClassReceiver).
+void ReceiveScriptClass(void* receiver, const char* className, const int32_t length) {
+   try {
+      if (length < 0 || (!className && length > 0)) {
+         return;
+      }
+      static_cast<std::vector<std::string>*>(receiver)->emplace_back(className, static_cast<size_t>(length));
+   } catch (...) {
+      // Out of memory: the class is left out of the list.
+   }
+}
 
 
 int32_t ToLength(const std::string_view text) {
@@ -350,7 +372,8 @@ ScriptHost::ScriptHost(const ScriptHostSettings& settings)
    }
    const auto initialize = reinterpret_cast<ManagedInitializeFn>(initializeFunction);
 
-   const ScriptResult result = initialize(&NativeFunctions, static_cast<int32_t>(sizeof(NativeApi)), &m_ManagedApi, static_cast<int32_t>(sizeof(ManagedApi)));
+   const InteropLayout layout;
+   const ScriptResult result = initialize(&layout, &NativeFunctions, &m_ManagedApi);
    if (result == ScriptResult::LayoutMismatch) {
       throw std::runtime_error(std::format("{} does not match the engine: its interop tables differ from ScriptInterop.h", AssemblyName));
    }
@@ -399,6 +422,34 @@ bool ScriptHost::Log(const ScriptLogLevel level, const std::string_view message)
 bool ScriptHost::ThrowException(const std::string_view message) {
    AssertOwnerThread();
    return m_ManagedApi.throwException(message.data(), ToLength(message)) == ScriptResult::Success;
+}
+
+
+bool ScriptHost::LoadGameAssembly(const std::filesystem::path& path) {
+   AssertOwnerThread();
+   m_ScriptClasses.clear();
+   const std::string utf8Path = Filesystem::ToUtf8(path);
+   if (m_ManagedApi.loadGameAssembly(utf8Path.data(), ToLength(utf8Path)) != ScriptResult::Success) {
+      return false;
+   }
+   if (m_ManagedApi.getScriptClasses(&m_ScriptClasses, &ReceiveScriptClass) != ScriptResult::Success) {
+      m_ScriptClasses.clear();
+      return false;
+   }
+   std::ranges::sort(m_ScriptClasses);
+   PKZL_CORE_LOG_INFO("Loaded game scripts from {}: {} script classes", utf8Path, m_ScriptClasses.size());
+   return true;
+}
+
+
+const std::vector<std::string>& ScriptHost::GetScriptClasses() const {
+   return m_ScriptClasses;
+}
+
+
+bool ScriptHost::UpdateScripts(const ScriptUpdate& update) {
+   AssertOwnerThread();
+   return m_ManagedApi.updateScripts(&update) == ScriptResult::Success;
 }
 
 

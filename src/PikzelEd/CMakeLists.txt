@@ -24,6 +24,8 @@ target_sources(
       ProjectLauncher.cpp
       RecentProjects.h
       RecentProjects.cpp
+      ScriptProject.h
+      ScriptProject.cpp
       SelectionOutline.h
       SelectionOutline.cpp
       TransformGizmo.h
