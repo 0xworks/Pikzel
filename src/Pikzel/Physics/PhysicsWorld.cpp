@@ -492,6 +492,9 @@ struct PhysicsWorld::Impl {
    // ended), whose user data can no longer be read. An id includes a generation, which Box3D
    // increases when it reuses a destroyed shape's slot, so an old id never finds a new shape.
    std::unordered_map<uint64_t, Entity> shapeEntities;
+   // Room for a sensor's visitors, kept from call to call so that GetSensorOverlaps, which
+   // scripts may call every frame, does not allocate once it has grown to fit.
+   std::vector<b3ShapeId> sensorVisitors;
    // Shapes destroyed since the last step. Box3D reports their end events after the next step, so
    // they stay in shapeEntities until then.
    std::vector<uint64_t> retiredShapes;
@@ -1317,6 +1320,41 @@ void PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius,
       },
       &entities
    );
+}
+
+
+void PhysicsWorld::GetSensorOverlaps(const Entity sensor, std::vector<Entity>& visitors) const {
+   visitors.clear();
+   const auto found = m_Impl->bodies.find(sensor);
+   if (found == m_Impl->bodies.end() || B3_IS_NULL(found->second.id)) {
+      return;
+   }
+   const auto add = [&visitors](const Entity visitor) {
+      if (!visitor.IsNull() && !std::ranges::contains(visitors, visitor)) {
+         visitors.push_back(visitor);
+      }
+   };
+   // Box3D keeps each sensor shape's visitors as of its last step: bodies' shapes, dynamic
+   // characters' included. They may name shapes destroyed since, which are passed over.
+   std::array<b3ShapeId, 8> shapes;
+   const int shapeCount = b3Body_GetShapes(found->second.id, shapes.data(), static_cast<int>(shapes.size()));
+   std::vector<b3ShapeId>& shapeVisitors = m_Impl->sensorVisitors;
+   for (int i = 0; i < shapeCount; ++i) {
+      shapeVisitors.resize(static_cast<size_t>(b3Shape_GetSensorCapacity(shapes[i])));
+      const int count = b3Shape_GetSensorData(shapes[i], shapeVisitors.data(), static_cast<int>(shapeVisitors.size()));
+      for (int j = 0; j < count; ++j) {
+         if (b3Shape_IsValid(shapeVisitors[j])) {
+            add(GetEntity(shapeVisitors[j]));
+         }
+      }
+   }
+   // A kinematic character has no shape for Box3D's sensors to see; the world finds the sensors
+   // it is in itself, after each move (see Impl::FindSensorsAround).
+   for (const auto& [entity, character] : m_Impl->characters) {
+      if (std::ranges::contains(character.sensors, sensor)) {
+         add(entity);
+      }
+   }
 }
 
 

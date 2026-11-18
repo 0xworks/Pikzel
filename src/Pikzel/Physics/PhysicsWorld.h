@@ -238,6 +238,13 @@ public:
    // call, as the scripting layer does, allocates nothing once it has grown to fit.
    void OverlapSphere(rtm::vector4f center, float radius, std::vector<Entity>& entities, uint32_t layerMask = AllCollisionLayers) const;
 
+   // The entities inside sensor (an entity whose Collider is a sensor) as of the last physics
+   // step, each once, into visitors, which is cleared first: those it has told of entering and
+   // not yet of leaving (see GetEvents). Empty for an entity that is not a sensor, or before its
+   // first step. A query rather than a per-frame "stay" event, so that only gameplay that wants to
+   // know pays for it.
+   void GetSensorOverlaps(Entity sensor, std::vector<Entity>& visitors) const;
+
    // The ground probe of a character with a CharacterController, as cast in its last move. None
    // before it has moved, or after it was placed somewhere new without moving (teleported while
    // paused). The ray is where it was cast from, at the start of the last move, so it trails the

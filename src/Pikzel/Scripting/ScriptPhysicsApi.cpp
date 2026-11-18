@@ -331,6 +331,34 @@ int32_t OverlapSphere(ScriptContext* context, const ScriptVector3* center, const
 }
 
 
+// As OverlapSphere, for the entities inside a sensor (PhysicsWorld::GetSensorOverlaps). A
+// stale sensor handle is reported, as for any other; an entity that is not a sensor has nothing
+// inside it.
+int32_t GetSensorOverlaps(ScriptContext* context, const uint64_t sensor, uint64_t* entities, const int32_t capacity) {
+   return CallSafely("GetSensorOverlaps", 0, [&] {
+      if (!IsScriptContextValid(context) || capacity < 0 || (!entities && capacity > 0)) {
+         return 0;
+      }
+      const Entity resolved = ResolveScriptEntity(*context, sensor);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      std::vector<Entity>& found = context->queryResults;
+      context->physics.GetSensorOverlaps(resolved, found);
+      // A visitor destroyed since the step (by a script this frame, say) is left out, as it is
+      // from events: a script is never handed an entity that is already gone.
+      std::erase_if(found, [&](const Entity visitor) {
+         return !context->scene.IsValid(visitor);
+      });
+      const size_t written = std::min(found.size(), static_cast<size_t>(capacity));
+      for (size_t i = 0; i < written; ++i) {
+         entities[i] = ToScriptHandle(found[i], context->session);
+      }
+      return static_cast<int32_t>(found.size());
+   });
+}
+
+
 int32_t FindCollisionLayer(ScriptContext* context, const char* name, const int32_t length) {
    return CallSafely("FindCollisionLayer", -1, [&] {
       std::string_view layerName;
@@ -556,6 +584,32 @@ int32_t AccessJoint(ScriptContext* context, const uint64_t handle, const ScriptJ
 int32_t RefuseField(const ScriptJointType type, const ScriptJointField field, const std::string_view why) {
    PKZL_LOG_ERROR("A script asked a {} for field {}, which it {}. The call was ignored.", GetJointName(type), static_cast<int32_t>(field), why);
    return 0;
+}
+
+
+// Whether the entity has the component T. Asking is not using, so a missing component is not
+// reported; a stale handle is, as for any call.
+template<typename T>
+int32_t HasComponent(ScriptContext* context, const uint64_t entity) {
+   if (!IsScriptContextValid(context)) {
+      return 0;
+   }
+   const Entity resolved = ResolveScriptEntity(*context, entity);
+   return !resolved.IsNull() && context->scene.Has<T>(resolved) ? 1 : 0;
+}
+
+
+int32_t HasRigidBody(ScriptContext* context, const uint64_t entity) {
+   return CallSafely("HasRigidBody", 0, [&] {
+      return HasComponent<RigidBody>(context, entity);
+   });
+}
+
+
+int32_t HasCharacterController(ScriptContext* context, const uint64_t entity) {
+   return CallSafely("HasCharacterController", 0, [&] {
+      return HasComponent<CharacterController>(context, entity);
+   });
 }
 
 
@@ -794,6 +848,7 @@ int32_t JumpCharacter(ScriptContext* context, const uint64_t entity, const float
 
 
 void SetScriptPhysicsApiFunctions(NativeApi& api) {
+   api.hasRigidBody = &HasRigidBody;
    api.getBodyType = &GetBodyType;
    api.getMass = &GetMass;
    api.getLinearVelocity = &GetLinearVelocity;
@@ -809,6 +864,7 @@ void SetScriptPhysicsApiFunctions(NativeApi& api) {
    api.castRay = &CastRay;
    api.castSphere = &CastSphere;
    api.overlapSphere = &OverlapSphere;
+   api.getSensorOverlaps = &GetSensorOverlaps;
    api.findCollisionLayer = &FindCollisionLayer;
 
    api.hasJoint = &HasJoint;
@@ -821,6 +877,7 @@ void SetScriptPhysicsApiFunctions(NativeApi& api) {
    api.getJointQuaternion = &GetJointQuaternion;
    api.setJointQuaternion = &SetJointQuaternion;
 
+   api.hasCharacterController = &HasCharacterController;
    api.getCharacterState = &GetCharacterState;
    api.setCharacterVerticalSpeed = &SetCharacterVerticalSpeed;
    api.jumpCharacter = &JumpCharacter;

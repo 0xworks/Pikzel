@@ -99,6 +99,46 @@ public class ThrowingScript : Script {
 }
 
 
+// Something a script can be hit through, to show GetScript finding a script by an interface.
+public interface IHittable {
+   int Hit();
+}
+
+
+// The script SeekerScript looks up. It counts how often it is hit.
+public class TargetScript : Script, IHittable {
+   public int Hits { get; private set; }
+
+   public int Hit() => ++Hits;
+}
+
+
+// Looks up the scripts on the entities named "Target" (a TargetScript), "Thrower" (a
+// ThrowingScript, disabled by its second update) and "Bare" (no script) every frame, hits the
+// target through its class, and logs what it found:
+// "Seek 1 typed=True hits=1 interface=True base=True wrong=False thrower=True bare=False null=False".
+public class SeekerScript : Script {
+   private Entity _target;
+   private Entity _thrower;
+   private Entity _bare;
+   private int _frame;
+
+   protected override void OnCreate() {
+      _target = Entity.FindByName("Target");
+      _thrower = Entity.FindByName("Thrower");
+      _bare = Entity.FindByName("Bare");
+   }
+
+   protected override void OnUpdate(float deltaTime) {
+      ++_frame;
+      bool isTyped = _target.TryGetScript(out TargetScript? target);
+      int hits = isTyped ? target!.Hit() : 0;
+      IHittable? hittable = _target.GetScript<IHittable>();
+      Log.Info($"Seek {_frame} typed={isTyped} hits={hits} interface={hittable != null} base={_target.HasScript<Script>()} wrong={_target.HasScript<SeekerScript>()} thrower={_thrower.HasScript<ThrowingScript>()} bare={_bare.HasScript<Script>()} null={Entity.Null.HasScript<Script>()}");
+   }
+}
+
+
 // Not a script class: abstract, so it cannot be named by a Script component.
 public abstract class AbstractScript : Script {
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
 
@@ -31,6 +32,17 @@ namespace Pikzel {
 //
 // Every property reads or writes the engine's scene at once, so reading the same property twice
 // in a frame asks the engine twice. Keep a value in a local while working with it.
+//
+// Scripts
+// -------
+// GetScript<T>() finds the script running on another entity, to call it: a coin telling the game
+// it was collected, say. T is the script's class, a base class of it, or an interface it
+// implements. The instances are kept on the managed side, so this is a dictionary lookup, plus one
+// call to the engine to check that the entity is still alive.
+//
+// Hold the Entity, not the script: look the script up when it is needed. Hot reload (planned)
+// replaces every script instance with a new one of the rebuilt class, and a script kept in a field
+// would be the old one, cut off from the game. An Entity stays the same across a reload.
 //
 // Physics
 // -------
@@ -83,6 +95,23 @@ public readonly partial struct Entity : IEquatable<Entity> {
          Bootstrap.Native.DestroyEntity(ScriptRuntime.RequireContext(), Handle);
       }
    }
+
+   // The script running on the entity, if it is a T: null if the entity has no script, a script
+   // of another class, one disabled by an exception, or if the entity has been destroyed (a script
+   // whose entity is destroyed this frame gets its OnDestroy next frame, but is not found
+   // meanwhile). A script created this frame is found once its instance exists: in OnCreate,
+   // scripts created later in the same frame are not there yet, so look others up when they are
+   // first needed rather than in OnCreate.
+   public T? GetScript<T>() where T : class {
+      return ScriptRuntime.FindScript(Handle) is T script && IsValid ? script : null;
+   }
+
+   public bool TryGetScript<T>([NotNullWhen(true)] out T? script) where T : class {
+      script = GetScript<T>();
+      return script != null;
+   }
+
+   public bool HasScript<T>() where T : class => GetScript<T>() != null;
 
    public Vector3 Translation {
       get => GetTransform(ScriptSpace.Local).Translation;

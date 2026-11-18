@@ -338,6 +338,65 @@ TEST_CASE("Scripts move characters and make them jump", "[Scripting][Physics]") 
 }
 
 
+TEST_CASE("Scripts ask whether bodies and characters exist", "[Scripting][Physics]") {
+   PhysicsScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddFloor();
+   fixture.AddDynamicBox("Box", rtm::vector_set(0.0f, 2.0f, 0.0f), 0.5f, "Tests.ExistsScript");
+   const Entity character = fixture.GetScene().CreateEntity("Character");
+   fixture.GetScene().Add<CharacterController>(character);
+
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("Exists "), Equals(std::vector<std::string>{
+                                                 "Exists self body=True character=False hinge=False",
+                                                 // A collider without a RigidBody is static: there is no RigidBody to drive.
+                                                 "Exists floor body=False character=False",
+                                                 "Exists character body=False character=True",
+                                                 "Exists null body=False character=False",
+                                              }));
+   // Asking about a missing component does not report it missing.
+   CHECK_FALSE(capture.Contains("which it does not have"));
+}
+
+
+TEST_CASE("Scripts list what is inside a sensor", "[Scripting][Physics]") {
+   PhysicsScriptFixture fixture;
+   const LogCapture capture;
+   const Entity floor = fixture.AddFloor();
+   // A 2 m sensor on the floor; two boxes dropped into it; a kinematic character standing in it,
+   // which Box3D's sensors cannot see; and a static rock in it, which sensors do not report.
+   const Entity zone = fixture.AddSensor("Zone", rtm::vector_set(0.0f, 1.0f, 0.0f), 1.0f, "Tests.SensorWatchScript");
+   const Entity boxA = fixture.AddDynamicBox("Box A", rtm::vector_set(-0.5f, 1.5f, 0.0f), 0.2f);
+   fixture.AddDynamicBox("Box B", rtm::vector_set(0.5f, 1.5f, 0.0f), 0.2f);
+   fixture.AddBox("Rock", rtm::vector_set(0.0f, 0.2f, 0.5f), rtm::vector_set(0.2f));
+   const Entity character = fixture.GetScene().CreateEntity("Character");
+   fixture.GetScene().Get<Transform>(character).Translation = rtm::vector_set(0.0f, 0.0f, -0.7f);
+   fixture.GetScene().Add<CharacterController>(character, CharacterController{.Radius = 0.3f, .Height = 1.5f});
+
+   fixture.Simulate(0.5f);
+   // The same for C++ gameplay, from the physics world.
+   std::vector<Entity> inside;
+   fixture.GetPhysics().GetSensorOverlaps(zone, inside);
+   CHECK(inside.size() == 3);
+   fixture.GetPhysics().GetSensorOverlaps(floor, inside);
+   CHECK(inside.empty());
+
+   // A visitor destroyed is gone from the list at once, before the step that ends its overlap.
+   fixture.GetScene().DestroyEntity(boxA);
+   fixture.Frame();
+   fixture.Frame();
+
+   const std::vector<std::string> messages = capture.GetMessages("Inside ");
+   REQUIRE(messages.size() >= 4);
+   // Before the first step, nothing; then everything, however many frames each took to arrive.
+   CHECK(messages.front() == "Inside count=0 names=");
+   CHECK(std::ranges::contains(messages, "Inside count=3 names=Box A,Box B,Character"));
+   CHECK(std::ranges::contains(messages, "Inside small=3 floor=0"));
+   CHECK(messages[messages.size() - 2] == "Inside count=2 names=Box B,Character");
+   CHECK(messages.back() == "Inside small=2 floor=0");
+}
+
+
 TEST_CASE("An exception in an event handler disables only that script", "[Scripting][Physics]") {
    PhysicsScriptFixture fixture;
    const LogCapture capture;

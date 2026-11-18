@@ -31,6 +31,10 @@ public readonly partial struct CharacterController {
 
    public Entity Entity { get; }
 
+   // Whether the entity has a CharacterController component. Unlike using a missing one, asking
+   // does not log.
+   public unsafe bool Exists => Entity.Handle != 0 && Bootstrap.Native.HasCharacterController(ScriptRuntime.RequireContext(), Entity.Handle) != 0;
+
    // The readings, in one call.
    public unsafe CharacterState State {
       get {
