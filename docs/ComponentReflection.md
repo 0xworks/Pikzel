@@ -76,5 +76,5 @@ Registration happens at startup. Afterwards the registry is only read, which is 
 ## Not yet
 
 - **Entity references.** A field holding an `Entity` (a constraint's target, say) must be saved as the target's `Id` and translated back on loading, after every entity exists. That needs an `Entity` field type and a fix-up pass in the loader.
-- **Scripting.** The C# layer can expose components' fields from the same descriptions.
+- **Scripting.** Typed C# wrappers for components will be generated from these descriptions, with a few generic native functions, one get and set per `FieldType`, reaching fields through the descriptions' access functions. The registry becomes the source for the scripting API as it is for scene files and the properties panel, and a new `FieldSettings::isScriptVisible` will choose which fields scripts see. See [Scripting.md](Scripting.md#component-access-planned).
 - **Default values for resetting.** Resetting a field to its default needs a default-constructed instance of the component to read it from.
