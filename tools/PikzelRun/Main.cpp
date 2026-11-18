@@ -1,6 +1,6 @@
 // PikzelRun: plays a project's scene headlessly, with no window or graphics device.
 //
-//    PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]...
+//    PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]
 //
 // Loads the project's settings (input actions and collision layers), its compiled assets, and
 // its built C# scripts, then plays the scene, relative to the project's Assets folder, for N
@@ -15,6 +15,10 @@
 // that a scene still plays through: it exits with 1 if anything fails to load. The scripts must
 // already be built (the editor builds them when it plays, or "dotnet build" in the project's
 // Scripts folder does).
+//
+// --watch runs the frames in real time, 60 a second, and watches the project's scripts as the
+// editor does: when a script is saved, they are rebuilt in the background and hot reloaded
+// between frames, while the scene plays on (see "Hot reload" in docs/Scripting.md).
 
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
@@ -30,10 +34,12 @@
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scene/World.h"
+#include "Pikzel/Scripting/ScriptBuilder.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
 
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -43,14 +49,14 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
-#include <system_error>
+#include <thread>
 #include <vector>
 
 namespace pk = Pikzel;
 
 namespace {
 
-constexpr std::string_view s_Usage = "Usage: PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]...";
+constexpr std::string_view s_Usage = "Usage: PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]";
 constexpr float s_DeltaTime = 1.0f / 60.0f;
 
 // A key held down over the frames [start, end).
@@ -65,6 +71,7 @@ struct Arguments {
    std::filesystem::path scenePath;
    int frameCount = 600;
    std::vector<KeyHold> holds;
+   bool isWatching = false;
 };
 
 
@@ -103,6 +110,8 @@ Arguments ParseArguments(const std::span<char*> arguments) {
          result.frameCount = ParseInteger(arguments[++i], "frame count");
       } else if (argument == "--hold" && hasValue) {
          result.holds.push_back(ParseHold(arguments[++i]));
+      } else if (argument == "--watch") {
+         result.isWatching = true;
       } else if (argument.starts_with("--")) {
          throw std::runtime_error(std::format("Unknown option, or one without its value: '{}'. {}", argument, s_Usage));
       } else if (result.projectPath.empty()) {
@@ -118,19 +127,6 @@ Arguments ParseArguments(const std::span<char*> arguments) {
       throw std::runtime_error(std::format("No project or scene given. {}", s_Usage));
    }
    return result;
-}
-
-
-// Where the editor's script build puts the project's assembly: Library/Scripts/bin/Debug, named
-// after the one .csproj in the project's Scripts folder (see PikzelEd/ScriptProject.h).
-std::optional<std::filesystem::path> FindScriptAssembly(const std::filesystem::path& projectDirectory) {
-   std::error_code error;
-   for (const auto& entry : std::filesystem::directory_iterator(projectDirectory / "Scripts", error)) {
-      if (entry.path().extension() == ".csproj") {
-         return projectDirectory / "Library" / "Scripts" / "bin" / "Debug" / entry.path().stem().concat(".dll");
-      }
-   }
-   return std::nullopt;
 }
 
 
@@ -171,17 +167,41 @@ bool Run(const Arguments& arguments) {
 
    // As in the editor, scripts run after the engine's own gameplay. A project with no scripts
    // plays without them.
-   if (const std::optional<std::filesystem::path> assembly = FindScriptAssembly(database.GetProjectDirectory())) {
-      if (!scripts.LoadGameAssembly(*assembly)) {
+   pk::ScriptBuilder builder(database.GetProjectDirectory());
+   if (builder.HasScripts()) {
+      if (!scripts.LoadGameAssembly(builder.GetOutputAssemblyPath())) {
          return false;
       }
    }
-   world.AddGameplaySystem(std::make_unique<pk::ScriptSystem>(scripts));
+   auto scriptSystem = std::make_unique<pk::ScriptSystem>(scripts);
+   pk::ScriptSystem& scriptRunner = *scriptSystem;
+   world.AddGameplaySystem(std::move(scriptSystem));
 
    world.SetScene(pk::LoadScene(database.GetAssetsDirectory() / arguments.scenePath, components));
    world.SetSimulating(true);
-   PKZL_LOG_INFO("Playing '{}' for {} frames", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount);
+   PKZL_LOG_INFO("Playing '{}' for {} frames{}", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount, arguments.isWatching ? ", in real time, reloading the scripts when they change" : "");
+   const auto start = std::chrono::steady_clock::now();
    for (int frame = 0; frame < arguments.frameCount; ++frame) {
+      if (arguments.isWatching) {
+         // Between frames, as a reload must be (see ScriptSystem::ReloadScripts). The first
+         // poll's sources count as changed, as nothing has been built yet, so the scripts are
+         // built once at the start.
+         if (std::optional<pk::ScriptBuildResult> result = builder.TakeResult()) {
+            pk::LogScriptBuildResult(*result);
+            if (result->isSuccess) {
+               if (const auto load = scriptRunner.ReloadScripts(result->assemblyPath)) {
+                  PKZL_LOG_INFO("Reloaded scripts at frame {}: {} carried over, {} new, {} missing their class, {} failed; previous build {}", frame, load->restoredCount, load->createdCount, load->missingCount, load->failedCount, load->isPreviousUnloaded ? "unloaded" : "still in memory");
+                  if (load->isPreviousUnloaded) {
+                     builder.RemoveUnusedCopies(result->assemblyPath);
+                  }
+               }
+            }
+         }
+         if (!builder.IsBuilding() && builder.PollForChanges()) {
+            builder.StartBuild();
+         }
+         std::this_thread::sleep_until(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(static_cast<float>(frame) * s_DeltaTime)));
+      }
       world.Update(MakeInput(arguments.holds, frame), s_DeltaTime);
    }
    PKZL_LOG_INFO("Stopped after {} frames ({:.1f} s)", arguments.frameCount, static_cast<float>(arguments.frameCount) * s_DeltaTime);

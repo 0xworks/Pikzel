@@ -60,16 +60,22 @@ void ScriptsPanel::OnImGui(EditorContext& context) {
    }
    ImGui::SetItemTooltip("Open the scripts' C# project in the code editor (Scripts > Code Editor)");
    ImGui::SameLine();
+   const bool isBuilding = m_Project.GetBuilder().IsBuilding();
    {
-      const ScopedDisabled disabled(context.isPlaying);
+      const ScopedDisabled disabled(isBuilding);
       if (ImGui::Button("Build")) {
          m_Callbacks.onBuild();
       }
    }
-   ImGui::SetItemTooltip("Build the scripts now, if they changed. The editor also builds them when play starts and when its window regains focus.");
+   ImGui::SetItemTooltip("Build the scripts now. The editor builds them by itself whenever a file in the Scripts folder is saved, and reloads them, while playing too.");
    ImGui::SameLine();
    if (ImGui::Button("Refresh")) {
       Refresh();
+   }
+   if (isBuilding) {
+      ImGui::SameLine();
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextUnformatted("Building...");
    }
    ImGui::Separator();
 

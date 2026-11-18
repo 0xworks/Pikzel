@@ -40,9 +40,9 @@ namespace Pikzel {
 // implements. The instances are kept on the managed side, so this is a dictionary lookup, plus one
 // call to the engine to check that the entity is still alive.
 //
-// Hold the Entity, not the script: look the script up when it is needed. Hot reload (planned)
-// replaces every script instance with a new one of the rebuilt class, and a script kept in a field
-// would be the old one, cut off from the game. An Entity stays the same across a reload.
+// Hold the Entity, not the script: look the script up when it is needed. Hot reload replaces
+// every script instance with a new one of the rebuilt class, and does not carry a field holding a
+// script over: it is null afterwards. An Entity stays the same across a reload.
 //
 // Physics
 // -------

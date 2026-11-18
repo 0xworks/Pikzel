@@ -9,7 +9,7 @@ namespace Pikzel.Interop {
 //
 // It is collectible: once nothing refers to anything loaded into it (no script instances, no
 // Types kept in tables, no delegates), Unload lets the garbage collector free the whole context,
-// assemblies and all. That is what hot reload is built on (phase 4). This assembly,
+// assemblies and all. That is what hot reload is built on (see ScriptRuntime.LoadGameAssembly). This assembly,
 // Pikzel.Managed, is never loaded into it: a game's reference to Pikzel.Managed resolves to the
 // copy the engine already loaded, so the game's scripts derive from the same Script class the
 // engine creates them through, and the engine's side outlives every game context.

@@ -76,6 +76,7 @@ target_sources(
       Scene/WorldTests.cpp
       Scripting/ScriptHostTests.cpp
       Scripting/ScriptPhysicsTests.cpp
+      Scripting/ScriptReloadTests.cpp
       Scripting/ScriptSystemTests.cpp
       Scripting/ScriptTestUtils.h
 )
@@ -117,6 +118,21 @@ pikzel_add_dotnet_project(
 )
 set_target_properties(PikzelTestScripts PROPERTIES FOLDER "Tests")
 add_dependencies(PikzelTests PikzelTestScripts)
+
+# Two builds of one script assembly, before and after an edit, for the hot reload tests: both are
+# named ReloadScripts, and each is built into a directory of its own.
+foreach(version IN ITEMS V1 V2)
+   pikzel_add_dotnet_project(
+      PikzelReloadScripts${version}
+      PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/ReloadScripts/${version}/ReloadScripts${version}.csproj"
+      OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/TestScripts/Reload${version}"
+      SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/ReloadScripts/${version}/ReloadScripts.cs"
+      PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
+      DEPENDS PikzelManaged
+   )
+   set_target_properties(PikzelReloadScripts${version} PROPERTIES FOLDER "Tests")
+   add_dependencies(PikzelTests PikzelReloadScripts${version})
+endforeach()
 
 include(Catch)
 catch_discover_tests(PikzelTests)

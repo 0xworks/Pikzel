@@ -334,9 +334,14 @@ void ReceiveScriptClass(void* receiver, const char* className, const int32_t len
 }
 
 
+int32_t ToLength(const size_t size) {
+   assert(size <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "too long to pass to managed code");
+   return static_cast<int32_t>(size);
+}
+
+
 int32_t ToLength(const std::string_view text) {
-   assert(text.size() <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "string too long to pass to managed code");
-   return static_cast<int32_t>(text.size());
+   return ToLength(text.size());
 }
 
 }
@@ -427,19 +432,34 @@ bool ScriptHost::ThrowException(const std::string_view message) {
 
 
 bool ScriptHost::LoadGameAssembly(const std::filesystem::path& path) {
+   return LoadGameAssembly(path, nullptr, {}).has_value();
+}
+
+
+std::optional<ScriptLoadResult> ScriptHost::LoadGameAssembly(const std::filesystem::path& path, ScriptContext* context, const std::span<const ScriptCreate> instances) {
    AssertOwnerThread();
-   m_ScriptClasses.clear();
    const std::string utf8Path = Filesystem::ToUtf8(path);
-   if (m_ManagedApi.loadGameAssembly(utf8Path.data(), ToLength(utf8Path)) != ScriptResult::Success) {
-      return false;
+   const ScriptLoad load{
+      .context = context,
+      .path = utf8Path.data(),
+      .instances = instances.data(),
+      .pathLength = ToLength(utf8Path),
+      .instanceCount = ToLength(instances.size()),
+   };
+   ScriptLoadResult result;
+   if (m_ManagedApi.loadGameAssembly(&load, &result) != ScriptResult::Success) {
+      return std::nullopt;
    }
-   if (m_ManagedApi.getScriptClasses(&m_ScriptClasses, &ReceiveScriptClass) != ScriptResult::Success) {
+   std::vector<std::string> classes;
+   if (m_ManagedApi.getScriptClasses(&classes, &ReceiveScriptClass) != ScriptResult::Success) {
+      // The assembly is loaded, but its classes cannot be listed: none can be chosen.
       m_ScriptClasses.clear();
-      return false;
+      return std::nullopt;
    }
-   std::ranges::sort(m_ScriptClasses);
+   std::ranges::sort(classes);
+   m_ScriptClasses = std::move(classes);
    PKZL_CORE_LOG_INFO("Loaded game scripts from {}: {} script classes", utf8Path, m_ScriptClasses.size());
-   return true;
+   return result;
 }
 
 

@@ -207,7 +207,9 @@ Editor::Editor(const EditorSettings& settings)
    // engine's own gameplay, as a game's systems do.
    try {
       m_ScriptHost = std::make_unique<ScriptHost>();
-      m_World.AddGameplaySystem(std::make_unique<ScriptSystem>(*m_ScriptHost));
+      auto scriptSystem = std::make_unique<ScriptSystem>(*m_ScriptHost);
+      m_ScriptSystem = scriptSystem.get();
+      m_World.AddGameplaySystem(std::move(scriptSystem));
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("C# scripting is unavailable: {}", e.what());
    }
@@ -249,15 +251,13 @@ Editor::Editor(const EditorSettings& settings)
             OpenScriptProject();
          },
          .onBuild = [this] {
-            BuildScripts();
+            StartScriptBuild();
          },
-         // A new script opens for editing, and is built so that its class can be chosen at once.
+         // A new script opens for editing. Watching the Scripts folder notices the new file, and
+         // builds it, so that its class can be chosen.
          .onCreated = [this](const std::filesystem::path& path) {
             PKZL_LOG_INFO("Created script '{}'", Filesystem::ToUtf8(path));
             OpenInCodeEditor({.file = path});
-            if (!IsPlaying()) {
-               BuildScripts();
-            }
          },
       }
    );
@@ -270,7 +270,7 @@ Editor::Editor(const EditorSettings& settings)
    // or after Library has been deleted), before a scene needs it.
    PKZL_LOG_INFO("Opened project '{}'", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory()));
    CompileChangedAssets();
-   BuildScripts();
+   StartScriptBuild();
 
    // Failing to open what was asked for on the command line ends the program, rather than
    // leaving the user looking at an empty scene they might mistake for theirs. A startup
@@ -311,13 +311,10 @@ EditorExit Editor::Run() {
       if (isFocused && !m_WasFocused) {
          ReloadProjectSettings();
          CompileChangedAssets();
-         // Scripts edited while playing are picked up when play next starts: the running
-         // instances belong to the assembly loaded now.
-         if (!IsPlaying()) {
-            BuildScripts();
-         }
       }
       m_WasFocused = isFocused;
+      // Here, between frames, as a reload must be: no script is running.
+      UpdateScripts();
 
       if (m_Window.IsMinimized()) {
          if (m_Context.isInputCaptured) {
@@ -484,31 +481,71 @@ void Editor::SetCollisionLayers(const CollisionLayers& layers) {
 }
 
 
-bool Editor::BuildAndLoadScripts() {
-   if (!m_ScriptHost || !m_ScriptProject.Exists()) {
-      return true;
+void Editor::StartScriptBuild() {
+   ScriptBuilder& builder = m_ScriptProject.GetBuilder();
+   if (m_ScriptHost && builder.HasScripts() && !builder.IsBuilding()) {
+      builder.StartBuild();
    }
-   if (m_ScriptProject.IsBuildNeeded()) {
-      if (!m_ScriptProject.Build()) {
-         return false;
-      }
-      m_AreScriptsLoaded = false;
-   }
-   if (!m_AreScriptsLoaded) {
-      m_AreScriptsLoaded = m_ScriptHost->LoadGameAssembly(m_ScriptProject.GetAssemblyPath());
-      m_ScriptClasses = m_ScriptHost->GetScriptClasses();
-   }
-   return m_AreScriptsLoaded;
 }
 
 
-bool Editor::BuildScripts() {
-   const bool isBuilt = BuildAndLoadScripts();
+void Editor::UpdateScripts() {
+   if (!m_ScriptHost) {
+      return;
+   }
+   ScriptBuilder& builder = m_ScriptProject.GetBuilder();
+   if (std::optional<ScriptBuildResult> result = builder.TakeResult()) {
+      FinishScriptBuild(*result);
+   }
+   // A change saved during a build is built once that build has been dealt with.
+   if (!builder.IsBuilding() && builder.PollForChanges()) {
+      builder.StartBuild();
+   }
+}
+
+
+void Editor::FinishScriptBuild(const ScriptBuildResult& result) {
+   LogScriptBuildResult(result);
+   m_HasScriptBuildFailed = !result.isSuccess;
+   if (result.isSuccess) {
+      const std::optional<ScriptLoadResult> load = m_ScriptSystem->ReloadScripts(result.assemblyPath);
+      if (load) {
+         m_AreScriptsLoaded = true;
+         m_ScriptClasses = m_ScriptHost->GetScriptClasses();
+         if (IsPlaying()) {
+            PKZL_LOG_INFO("Reloaded scripts while playing: {} carried over, {} new, {} missing their class, {} failed", load->restoredCount, load->createdCount, load->missingCount, load->failedCount);
+         }
+         // An earlier build's copy can go once nothing is loaded from it.
+         if (load->isPreviousUnloaded) {
+            m_ScriptProject.GetBuilder().RemoveUnusedCopies(result.assemblyPath);
+         }
+      } else {
+         m_HasScriptBuildFailed = true;
+         PKZL_LOG_ERROR("The rebuilt scripts could not be loaded (see above){}", m_AreScriptsLoaded ? ": the scripts loaded before carry on" : "");
+      }
+   }
    // Files may have been added, removed or changed, whether or not they built.
    if (m_ScriptsPanel != nullptr) {
       m_ScriptsPanel->Refresh();
    }
-   return isBuilt;
+}
+
+
+bool Editor::EnsureScriptsBuilt() {
+   ScriptBuilder& builder = m_ScriptProject.GetBuilder();
+   if (!m_ScriptHost || !builder.HasScripts()) {
+      return true;
+   }
+   if (builder.IsBuilding()) {
+      FinishScriptBuild(builder.WaitForResult());
+   }
+   if (builder.IsBuildNeeded()) {
+      if (!builder.StartBuild()) {
+         return false;
+      }
+      FinishScriptBuild(builder.WaitForResult());
+   }
+   return m_AreScriptsLoaded && !m_HasScriptBuildFailed;
 }
 
 
@@ -580,7 +617,7 @@ void Editor::Play() {
    if (IsPlaying()) {
       return;
    }
-   if (!BuildScripts()) {
+   if (!EnsureScriptsBuilt()) {
       PKZL_LOG_ERROR("Not playing: the project's scripts failed to build or load. Fix the errors above, then play again.");
       return;
    }
@@ -1019,6 +1056,7 @@ void Editor::DrawMenuBar() {
    }
 
    DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested, isStepRequested);
+   DrawScriptStatus();
 
    // Like undo, these wait for an edit under way to finish, so that it is recorded in the
    // history it was started in. Starting or stopping play is safe here, before the panels
@@ -1055,10 +1093,10 @@ void Editor::DrawScriptsMenu() {
       OpenScriptProject();
    }
    ImGui::SetItemTooltip("Open the project's Scripts folder in the code editor");
-   if (ImGui::MenuItem("Build Scripts", nullptr, false, m_ScriptHost != nullptr && !IsPlaying())) {
-      BuildScripts();
+   if (ImGui::MenuItem("Build Scripts", nullptr, false, m_ScriptHost != nullptr && !m_ScriptProject.GetBuilder().IsBuilding())) {
+      StartScriptBuild();
    }
-   ImGui::SetItemTooltip("Build the scripts now, if they changed, rather than when play starts");
+   ImGui::SetItemTooltip("Build the scripts now. The editor builds them by itself whenever a file in the Scripts folder is saved, and reloads them, while playing too.");
    ImGui::Separator();
 
    if (ImGui::BeginMenu("Code Editor")) {
@@ -1131,6 +1169,20 @@ void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRe
       isStepRequested = true;
    }
    ImGui::SetItemTooltip("Pause, and advance the scene by one frame (Ctrl+Alt+P)");
+}
+
+
+void Editor::DrawScriptStatus() {
+   const bool isBuilding = m_ScriptProject.GetBuilder().IsBuilding();
+   if (!isBuilding && !m_HasScriptBuildFailed) {
+      return;
+   }
+   const char* text = isBuilding ? "Building scripts..." : "Scripts failed to build";
+   const ImGuiStyle& style = ImGui::GetStyle();
+   ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - ImGui::CalcTextSize(text).x - 2.0f * style.ItemSpacing.x));
+   const ScopedColor color(ImGuiCol_Text, isBuilding ? Theme::TextMuted : Theme::Warning);
+   ImGui::TextUnformatted(text);
+   ImGui::SetItemTooltip("%s", isBuilding ? "The scripts changed, and are being built. They are loaded when the build finishes, and replace the running ones if the game is playing." : "The latest build of the scripts failed, so the scripts loaded before carry on. The errors are in the console.");
 }
 
 

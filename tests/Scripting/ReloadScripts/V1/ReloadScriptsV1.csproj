@@ -1,0 +1,29 @@
+<!--
+   The first version of the hot reload tests' scripts (tests/Scripting/ScriptReloadTests.cpp). V2,
+   beside it, is the same assembly rebuilt after edits: both are named ReloadScripts, as two builds
+   of a game's scripts are, and the tests reload one in place of the other. Built by CMake into
+   TestScripts/ReloadV1, set up as the other test scripts are (see TestScripts.csproj).
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <TargetFramework>net10.0</TargetFramework>
+      <Nullable>enable</Nullable>
+      <ImplicitUsings>disable</ImplicitUsings>
+      <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+      <AssemblyName>ReloadScripts</AssemblyName>
+      <RootNamespace>Tests.Reload</RootNamespace>
+      <!-- Fields only hot reload reads or writes, through reflection, look unused to the compiler. -->
+      <NoWarn>$(NoWarn);CS0414;CS0649</NoWarn>
+      <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <!-- PikzelManagedDirectory is set by CMake: the engine's Managed directory. -->
+      <Reference Include="Pikzel.Managed">
+         <HintPath>$(PikzelManagedDirectory)/Pikzel.Managed.dll</HintPath>
+         <Private>false</Private>
+      </Reference>
+   </ItemGroup>
+
+</Project>

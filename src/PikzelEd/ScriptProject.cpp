@@ -2,11 +2,9 @@
 
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Platform/Process.h"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <format>
 #include <fstream>
 #include <regex>
@@ -23,11 +21,6 @@ namespace {
 
 constexpr std::string_view ProjectFileName = "GameScripts.csproj";
 
-// The configuration the editor builds and runs the scripts in. Debug, so that the JIT compiles
-// them unoptimised and Visual Studio, attached to the editor with managed debugging, can step
-// through them and show every local, and so that exceptions' stack traces have every frame.
-constexpr std::string_view BuildConfiguration = "Debug";
-
 // The project file of a new project's scripts. It imports the props file the editor writes (see
 // ScriptProject.h), and keeps everything a build writes out of the Scripts folder (see "Keeping
 // Scripts clean" in docs/Scripting.md).
@@ -38,7 +31,7 @@ constexpr std::string_view BuildConfiguration = "Debug";
 // beside or above the project to set them in. Importing the SDK explicitly, with Sdk.props and
 // Sdk.targets, puts the project's own properties first instead, and keeps it one file.
 constexpr std::string_view ProjectFileText = R"xml(<!--
-   The project's C# scripts, built by the Pikzel editor when play starts (see docs/Scripting.md in
+   The project's C# scripts, built by the Pikzel editor whenever they change (see docs/Scripting.md in
    the engine). Pikzel.props, written by the editor, says where the engine's Pikzel.Managed.dll is.
 
    The SDK is imported explicitly, rather than with <Project Sdk="...">, so that the build's
@@ -84,15 +77,6 @@ constexpr std::string_view SolutionFileFormat = R"xml(<!-- Written by the Pikzel
 <Solution>
   <Project Path="{}" />
 </Solution>
-)xml";
-
-// Library/Scripts/Pikzel.props, which tells the project where the engine's assembly is.
-constexpr std::string_view PropsFileFormat = R"xml(<!-- Written by the Pikzel editor before each build of the scripts: where the engine is. -->
-<Project>
-   <PropertyGroup>
-      <PikzelManagedDirectory>{}</PikzelManagedDirectory>
-   </PropertyGroup>
-</Project>
 )xml";
 
 constexpr std::string_view ExampleScriptText = R"cs(using System.Numerics;
@@ -290,51 +274,12 @@ void WriteTextFile(const std::filesystem::path& path, const std::string_view tex
 }
 
 
-bool IsSourceFile(const std::filesystem::path& path) {
-   static constexpr std::array extensions = {".cs", ".csproj", ".props", ".targets", ".json"};
-   const std::string extension = path.extension().string();
-   return std::ranges::contains(extensions, extension);
-}
-
-
-// Logs dotnet's output: its errors and warnings, one message each, as MSBuild prints them:
-//    X:\Game\Scripts\Spinner.cs(12,7): error CS1002: ; expected [X:\Game\Scripts\GameScripts.csproj]
-// The project in brackets at the end is dropped, as there is only one. Returns how many errors
-// there were.
-size_t LogBuildOutput(const std::string_view output) {
-   size_t errorCount = 0;
-   size_t start = 0;
-   while (start < output.size()) {
-      size_t end = output.find('\n', start);
-      if (end == std::string_view::npos) {
-         end = output.size();
-      }
-      std::string_view line = output.substr(start, end - start);
-      start = end + 1;
-
-      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
-         line.remove_suffix(1);
-      }
-      if (line.ends_with(".csproj]")) {
-         if (const size_t bracket = line.rfind(" ["); bracket != std::string_view::npos) {
-            line = line.substr(0, bracket);
-         }
-      }
-      if (line.find(": error ") != std::string_view::npos) {
-         PKZL_LOG_ERROR("{}", line);
-         ++errorCount;
-      } else if (line.find(": warning ") != std::string_view::npos) {
-         PKZL_LOG_WARN("{}", line);
-      }
-   }
-   return errorCount;
-}
-
 }
 
 
 ScriptProject::ScriptProject(std::filesystem::path projectDirectory)
-: m_ProjectDirectory(std::move(projectDirectory)) {}
+: m_ProjectDirectory(std::move(projectDirectory))
+, m_Builder(m_ProjectDirectory) {}
 
 
 void ScriptProject::Create(const std::filesystem::path& projectDirectory) {
@@ -354,69 +299,13 @@ bool ScriptProject::Exists() const {
 }
 
 
-bool ScriptProject::IsBuildNeeded() const {
-   return m_BuiltFingerprint.empty() || ComputeFingerprint() != m_BuiltFingerprint;
+ScriptBuilder& ScriptProject::GetBuilder() {
+   return m_Builder;
 }
 
 
-bool ScriptProject::Build() {
-   const std::filesystem::path projectFile = FindProjectFile();
-   if (projectFile.empty()) {
-      PKZL_LOG_ERROR("The project's Scripts folder must hold exactly one .csproj");
-      return false;
-   }
-   const std::string fingerprint = ComputeFingerprint();
-
-   try {
-      WriteProps();
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("Failed to prepare the scripts' build: {}", e.what());
-      return false;
-   }
-
-   // As CMake builds the engine's own assembly (see cmake/Dotnet.cmake): --disable-build-servers
-   // so that no MSBuild or compiler server is left running holding the output pipe open, which
-   // would keep RunProcess waiting. The project itself puts the build in Library (see
-   // ProjectFileText), where GetAssemblyPath expects it.
-   PKZL_LOG_INFO("Building scripts: {}", Filesystem::ToUtf8(projectFile));
-   const auto start = std::chrono::steady_clock::now();
-   const std::vector<std::string> arguments = {
-      "build",
-      Filesystem::ToUtf8(projectFile),
-      "--nologo",
-      "--disable-build-servers",
-      "--verbosity",
-      "quiet",
-      "-consoleLoggerParameters:NoSummary",
-      "--configuration",
-      std::string(BuildConfiguration),
-   };
-   ProcessResult result;
-   try {
-      result = RunProcess("dotnet", arguments, GetScriptsDirectory());
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("Failed to run dotnet to build the scripts. Building scripts needs the .NET 10 SDK (or later) on the PATH. {}", e.what());
-      return false;
-   }
-
-   const size_t errorCount = LogBuildOutput(result.output);
-   if (result.exitCode != 0) {
-      if (errorCount == 0) {
-         PKZL_LOG_ERROR("{}", result.output);
-      }
-      PKZL_LOG_ERROR("The scripts failed to build ({} errors)", errorCount);
-      return false;
-   }
-   const auto seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
-   PKZL_LOG_INFO("Built scripts in {:.1f} s", seconds);
-   m_BuiltFingerprint = fingerprint;
-   return true;
-}
-
-
-std::filesystem::path ScriptProject::GetAssemblyPath() const {
-   const std::filesystem::path projectFile = FindProjectFile();
-   return GetBuildDirectory() / "bin" / BuildConfiguration / projectFile.stem().concat(".dll");
+const ScriptBuilder& ScriptProject::GetBuilder() const {
+   return m_Builder;
 }
 
 
@@ -513,73 +402,22 @@ std::filesystem::path ScriptProject::PrepareSolution() const {
       throw std::runtime_error("The project has no C# project to open: its Scripts folder must hold exactly one .csproj. Scripts > New Script makes one.");
    }
    // Before any build, the IDE needs the props too, to find the engine's assembly.
-   WriteProps();
-   const std::filesystem::path solution = GetBuildDirectory() / projectFile.stem().concat(".slnx");
-   const std::string relativeProject = Filesystem::ToUtf8(projectFile.lexically_relative(GetBuildDirectory()).generic_string());
+   m_Builder.WriteProps();
+   const std::filesystem::path libraryDirectory = m_Builder.GetLibraryDirectory();
+   const std::filesystem::path solution = libraryDirectory / projectFile.stem().concat(".slnx");
+   const std::string relativeProject = Filesystem::ToUtf8(projectFile.lexically_relative(libraryDirectory).generic_string());
    WriteTextFile(solution, std::format(SolutionFileFormat, relativeProject));
    return solution;
 }
 
 
 std::filesystem::path ScriptProject::GetScriptsDirectory() const {
-   return m_ProjectDirectory / "Scripts";
-}
-
-
-std::filesystem::path ScriptProject::GetBuildDirectory() const {
-   return m_ProjectDirectory / "Library" / "Scripts";
-}
-
-
-void ScriptProject::WriteProps() const {
-   const std::filesystem::path buildDirectory = GetBuildDirectory();
-   const std::filesystem::path managedDirectory = Filesystem::GetExecutableDirectory() / "Managed";
-   std::error_code error;
-   std::filesystem::create_directories(buildDirectory, error);
-   if (error) {
-      throw std::runtime_error(std::format("Failed to create '{}': {}", Filesystem::ToUtf8(buildDirectory), error.message()));
-   }
-   WriteTextFile(buildDirectory / "Pikzel.props", std::format(PropsFileFormat, Filesystem::ToUtf8(managedDirectory)));
+   return m_Builder.GetScriptsDirectory();
 }
 
 
 std::filesystem::path ScriptProject::FindProjectFile() const {
-   std::error_code error;
-   std::filesystem::path found;
-   for (const auto& entry : std::filesystem::directory_iterator(GetScriptsDirectory(), error)) {
-      if (entry.is_regular_file(error) && entry.path().extension() == ".csproj") {
-         if (!found.empty()) {
-            return {};
-         }
-         found = entry.path();
-      }
-   }
-   return found;
-}
-
-
-std::string ScriptProject::ComputeFingerprint() const {
-   std::vector<std::string> entries;
-   std::error_code error;
-   const std::filesystem::path scripts = GetScriptsDirectory();
-   for (auto it = std::filesystem::recursive_directory_iterator(scripts, std::filesystem::directory_options::skip_permission_denied, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
-      const std::filesystem::path relative = it->path().lexically_relative(scripts);
-      if (!it->is_regular_file(error) || !IsSourceFile(it->path())) {
-         continue;
-      }
-      entries.push_back(std::format("{}|{}|{}", Filesystem::ToUtf8(relative), it->file_size(error), it->last_write_time(error).time_since_epoch().count()));
-   }
-   // The scripts are built against the engine's assembly, so a new engine needs them rebuilt.
-   const std::filesystem::path engineAssembly = Filesystem::GetExecutableDirectory() / "Managed" / "Pikzel.Managed.dll";
-   entries.push_back(std::format("engine|{}", std::filesystem::last_write_time(engineAssembly, error).time_since_epoch().count()));
-
-   std::ranges::sort(entries);
-   std::string fingerprint;
-   for (const std::string& entry : entries) {
-      fingerprint += entry;
-      fingerprint += '\n';
-   }
-   return fingerprint;
+   return m_Builder.FindProjectFile();
 }
 
 }

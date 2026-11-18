@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -31,10 +32,21 @@ internal static unsafe class ScriptRuntime {
       OnCreate,
       OnUpdate,
       OnDestroy,
+      OnBeforeReload,
+      OnAfterReload,
    }
 
+   // How many garbage collections to wait for an old assembly's context to be freed. Unloading
+   // takes two at least: one to find the context unreferenced and run its finalisation, which
+   // releases the assembly's own handles, and one to collect what they held.
+   private const int MaxUnloadCollections = 10;
+
    private static GameLoadContext? s_gameContext;
-   private static readonly Dictionary<string, Type> s_classes = new();
+   // The contexts of earlier assemblies, until they are freed: one that never is, because
+   // something still refers to it, stays here, and is counted in CountLiveContexts.
+   // (AssemblyLoadContext.All stops listing a context as soon as it starts unloading.)
+   private static readonly List<WeakReference> s_unloadingContexts = new();
+   private static Dictionary<string, Type> s_classes = new();
    private static readonly Dictionary<ulong, Instance> s_instances = new();
 
    // The engine's ScriptContext, while it is inside UpdateScripts, and null otherwise. Every
@@ -63,29 +75,51 @@ internal static unsafe class ScriptRuntime {
    }
 
 
+   // Loads the game's script assembly, or a rebuilt one in place of the one running: hot reload
+   // (see "Hot reload" in docs/Scripting.md). In order:
+   //
+   //  1. The new assembly is loaded into a context of its own, and its classes found. If that
+   //     fails, nothing else has changed: the old assembly, and every instance, carry on.
+   //  2. Each instance has OnBeforeReload, and its fields are saved as text (ScriptFields).
+   //  3. Every reference to the old assembly is dropped: the instances, the classes, the context.
+   //     Its context is told to unload.
+   //  4. The engine's list of instances is recreated from the new classes: fields restored, then
+   //     OnAfterReload. An instance that had none to restore (it was disabled by an exception, or
+   //     its class was missing before) is new, and gets OnCreate.
+   //  5. Garbage collections run until the old context has been freed, a bounded number of times,
+   //     with a warning if it was not.
+   //
+   // The engine calls this between frames, never from inside a batch, so no script code is on the
+   // stack: a method of the old assembly still running would keep it loaded, and could find
+   // itself running against new instances.
    [UnmanagedCallersOnly]
-   internal static ScriptResult LoadGameAssembly(byte* path, int length) {
+   internal static ScriptResult LoadGameAssembly(ScriptLoad* load, ScriptLoadResult* result) {
       try {
-         if (s_instances.Count > 0) {
-            throw new InvalidOperationException("The game's scripts cannot be loaded while script instances exist");
+         *result = default;
+         if (load->Context == null && s_instances.Count > 0) {
+            throw new InvalidOperationException("The game's scripts cannot be replaced while script instances exist, except by the script system, which recreates them");
          }
-         ReleaseGameAssembly();
+         string assemblyPath = Bootstrap.StringFromNative(load->Path, load->PathLength);
+         (GameLoadContext context, Dictionary<string, Type> classes) = LoadContext(assemblyPath);
 
-         string assemblyPath = Bootstrap.StringFromNative(path, length);
-         var context = new GameLoadContext(assemblyPath);
+         s_context = load->Context;
          try {
-            Assembly assembly = context.LoadGameAssembly(assemblyPath);
-            foreach (Type type in GetLoadableTypes(assembly)) {
-               if (IsScriptClass(type)) {
-                  s_classes.Add(type.FullName!, type);
-               }
+            Dictionary<ulong, string?> states = ReleaseGameScripts(out WeakReference? previous);
+            s_gameContext = context;
+            s_classes = classes;
+            for (int i = 0; i < load->InstanceCount; ++i) {
+               ScriptCreate* instance = &load->Instances[i];
+               Recreate(instance->Entity, Bootstrap.StringFromNative(instance->ClassName, instance->ClassNameLength), states, result);
             }
-         } catch {
-            s_classes.Clear();
-            context.Unload();
-            throw;
+            if (previous != null) {
+               WaitForUnload(previous, result);
+            } else {
+               result->IsPreviousUnloaded = 1;
+            }
+            result->LiveContextCount = CountLiveContexts();
+         } finally {
+            s_context = null;
          }
-         s_gameContext = context;
          return ScriptResult.Success;
       } catch (Exception exception) {
          return Bootstrap.ReportException(nameof(LoadGameAssembly), exception);
@@ -168,15 +202,24 @@ internal static unsafe class ScriptRuntime {
 
 
    private static void Create(ulong handle, string className) {
-      var entity = new Entity(handle);
       if (s_instances.Remove(handle)) {
          // The engine destroys an instance before creating another for the same entity, so this
          // is a mistake in the engine's bookkeeping. The old instance is dropped.
-         Log.Error($"A script instance was created for entity '{entity.Name}' while it still had one");
+         Log.Error($"A script instance was created for entity '{new Entity(handle).Name}' while it still had one");
       }
+      if (Construct(handle, className) is Instance instance) {
+         Run(instance, Phase.OnCreate, 0.0f);
+      }
+   }
+
+
+   // Makes an instance of the class for the entity, and adds it to the table. Returns null, with
+   // the reason logged, if the class does not exist or its constructor throws.
+   private static Instance? Construct(ulong handle, string className) {
+      var entity = new Entity(handle);
       if (!s_classes.TryGetValue(className, out Type? type)) {
          Log.Error($"Entity '{entity.Name}' has script class '{className}', which the game's scripts do not have. It will not run.");
-         return;
+         return null;
       }
 
       Script script;
@@ -187,13 +230,138 @@ internal static unsafe class ScriptRuntime {
          // A constructor that throws reaches here wrapped in a TargetInvocationException.
          Exception cause = exception is TargetInvocationException { InnerException: Exception inner } ? inner : exception;
          Log.Error($"Script {className} on entity '{entity.Name}' threw in its constructor, and has been disabled: {cause}");
-         return;
+         return null;
       } finally {
          ConstructingEntity = Entity.Null;
       }
       var instance = new Instance { Script = script, ClassName = className };
       s_instances.Add(handle, instance);
-      Run(instance, Phase.OnCreate, 0.0f);
+      return instance;
+   }
+
+
+   // Loads an assembly into a new context, and finds its script classes. If either fails, the
+   // context is unloaded again and the exception passed on.
+   private static (GameLoadContext, Dictionary<string, Type>) LoadContext(string assemblyPath) {
+      var context = new GameLoadContext(assemblyPath);
+      try {
+         Assembly assembly = context.LoadGameAssembly(assemblyPath);
+         var classes = new Dictionary<string, Type>();
+         foreach (Type type in GetLoadableTypes(assembly)) {
+            if (IsScriptClass(type)) {
+               classes.Add(type.FullName!, type);
+            }
+         }
+         return (context, classes);
+      } catch {
+         context.Unload();
+         throw;
+      }
+   }
+
+
+   // Steps 2 and 3 of a reload: saves every instance's fields, then drops every reference to the
+   // old assembly and has its context unload. Returns the saved fields by entity handle (null for
+   // an instance whose fields could not be saved), and a weak reference to the old context, which
+   // is null if there was none.
+   //
+   // Not inlined, and the only place that touches the old instances, so that no reference to them
+   // can linger in a local of the caller while it waits for the context to be collected: in
+   // unoptimised code, the JIT keeps locals alive to the end of their method.
+   [MethodImpl(MethodImplOptions.NoInlining)]
+   private static Dictionary<ulong, string?> ReleaseGameScripts(out WeakReference? previous) {
+      var states = new Dictionary<ulong, string?>();
+      foreach ((ulong handle, Instance instance) in s_instances) {
+         // A disabled instance has had its last call, and its state is suspect: it starts again.
+         if (instance.IsDisabled) {
+            continue;
+         }
+         Run(instance, Phase.OnBeforeReload, 0.0f);
+         try {
+            states[handle] = ScriptFields.Capture(instance.Script);
+         } catch (Exception exception) {
+            Log.Error($"The fields of script {instance.ClassName} on entity '{SafeName(instance.Script.Entity)}' could not be saved for the reload, and will start from their initial values: {exception}");
+            states[handle] = null;
+         }
+      }
+      s_instances.Clear();
+      s_classes = new Dictionary<string, Type>();
+
+      previous = null;
+      if (s_gameContext != null) {
+         s_gameContext.Unload();
+         // trackResurrection, so the reference reads as alive until the context is really gone,
+         // not just finalised.
+         previous = new WeakReference(s_gameContext, trackResurrection: true);
+         s_unloadingContexts.Add(previous);
+         s_gameContext = null;
+      }
+      return states;
+   }
+
+
+   // Step 4 of a reload, for one instance the engine had asked for.
+   private static void Recreate(ulong handle, string className, Dictionary<ulong, string?> states, ScriptLoadResult* result) {
+      if (!s_classes.ContainsKey(className)) {
+         ++result->MissingCount;
+         Log.Warn($"Entity '{SafeName(new Entity(handle))}' has script class '{className}', which the rebuilt scripts do not have. It will not run until a class of that name is back.");
+         return;
+      }
+      if (Construct(handle, className) is not Instance instance) {
+         ++result->FailedCount;
+         return;
+      }
+      if (states.TryGetValue(handle, out string? state)) {
+         if (state != null) {
+            try {
+               ScriptFields.Restore(instance.Script, state);
+            } catch (Exception exception) {
+               Log.Error($"The fields of script {className} on entity '{SafeName(instance.Script.Entity)}' could not be restored after the reload: {exception}");
+            }
+         }
+         Run(instance, Phase.OnAfterReload, 0.0f);
+         if (instance.IsDisabled) {
+            ++result->FailedCount;
+         } else {
+            ++result->RestoredCount;
+         }
+      } else {
+         Run(instance, Phase.OnCreate, 0.0f);
+         if (instance.IsDisabled) {
+            ++result->FailedCount;
+         } else {
+            ++result->CreatedCount;
+         }
+      }
+   }
+
+
+   // Step 5 of a reload. A collectible context is freed by the garbage collector once nothing
+   // refers into it, so this collects, and waits for finalisers, until the weak reference to the
+   // context dies or the limit is reached. If it is still alive then, something holds it, and it
+   // and every assembly in it stay in memory, which happens again at each reload.
+   [MethodImpl(MethodImplOptions.NoInlining)]
+   private static void WaitForUnload(WeakReference previous, ScriptLoadResult* result) {
+      int collections = 0;
+      while (previous.IsAlive && collections < MaxUnloadCollections) {
+         GC.Collect();
+         GC.WaitForPendingFinalizers();
+         ++collections;
+      }
+      result->CollectionCount = collections;
+      result->IsPreviousUnloaded = previous.IsAlive ? 0 : 1;
+      if (previous.IsAlive) {
+         Log.Warn($"The previous build of the game's scripts did not unload after {collections} garbage collections: something still refers to it, so it stays in memory. "
+            + "Likely causes are a thread, Task or timer a script started and did not stop (stop them in OnBeforeReload or OnDestroy), a handler a script added to a static event outside its own code (remove it in OnBeforeReload), "
+            + "a GCHandle a script allocated, or a debugger attached to the editor. Static fields of the scripts' own classes do not count: they go with the assembly.");
+      }
+   }
+
+
+   // Game contexts not yet freed, whether in use or unloading.
+   private static int CountLiveContexts() {
+      s_unloadingContexts.RemoveAll(context => !context.IsAlive);
+      return s_unloadingContexts.Count + (s_gameContext != null ? 1 : 0);
    }
 
 
@@ -221,6 +389,12 @@ internal static unsafe class ScriptRuntime {
                break;
             case Phase.OnDestroy:
                instance.Script.OnDestroy();
+               break;
+            case Phase.OnBeforeReload:
+               instance.Script.OnBeforeReload();
+               break;
+            case Phase.OnAfterReload:
+               instance.Script.OnAfterReload();
                break;
          }
       } catch (Exception exception) {
@@ -298,11 +472,10 @@ internal static unsafe class ScriptRuntime {
    }
 
 
-   // Drops every reference to the game's classes and asks for its context to be unloaded. The
-   // context is freed by a later garbage collection, once nothing refers into it; phase 4 (hot
-   // reload) adds waiting for that, and reloading during play.
+   // Drops every reference to the game's classes and asks for its context to be unloaded, as the
+   // host shuts down. The context is freed by a later garbage collection; nothing waits for it.
    private static void ReleaseGameAssembly() {
-      s_classes.Clear();
+      s_classes = new Dictionary<string, Type>();
       s_gameContext?.Unload();
       s_gameContext = null;
    }

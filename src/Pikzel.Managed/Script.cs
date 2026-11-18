@@ -39,6 +39,23 @@ namespace Pikzel {
 // joint breaks). An event about an entity that has since been destroyed is not delivered, so
 // other is always valid when a handler is called.
 //
+// When the game's scripts are rebuilt while it plays, hot reload replaces every instance with one
+// of the rebuilt class (see "Hot reload" in docs/Scripting.md). That is neither a destroy nor a
+// create: OnDestroy and OnCreate do not run, the entity is the same, and the instance's fields
+// are carried over to the new one. Instead:
+//
+//  - OnBeforeReload runs on the old instance, just before its fields are saved: stop anything
+//    that would keep the old code alive (a thread, a timer, a handler added to a static event),
+//    and put anything else worth keeping into fields.
+//  - OnAfterReload runs on the new instance, once its fields have been restored: start again
+//    what OnBeforeReload stopped, and set up whatever the fields could not carry.
+//
+// Fields are carried over by name, when their type is still the same: every instance field of a
+// supported type (numbers, bool, string, enums, the System.Numerics vectors and Quaternion,
+// Entity, and the physics views of one, such as RigidBody), public or private, except readonly ones and those marked [NonSerialized]. Everything
+// else, including static fields and references to other scripts, starts again from what the new
+// class's constructor gives it.
+//
 // An exception thrown from any of them is logged, with the entity and class, and the instance is
 // disabled: it gets no more calls, OnDestroy included. Other scripts carry on.
 public abstract class Script {
@@ -59,6 +76,10 @@ public abstract class Script {
    protected internal virtual void OnUpdate(float deltaTime) {}
 
    protected internal virtual void OnDestroy() {}
+
+   protected internal virtual void OnBeforeReload() {}
+
+   protected internal virtual void OnAfterReload() {}
 
    protected internal virtual void OnSensorEnter(Entity other) {}
 
