@@ -428,8 +428,14 @@ public:
    OverrideRows()
    : m_ButtonWidth(ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f) {}
 
-   void BeginRow(const char* label) {
+   // tooltip, if any, is shown on hovering over the label. It is set here, before the value's
+   // width: showing a tooltip begins a window, which clears the width set for the next item, so a
+   // tooltip set between the two would widen the value over the button while it shows.
+   void BeginRow(const char* label, const char* tooltip = nullptr) {
       Widgets::Row(label);
+      if (tooltip != nullptr && *tooltip != '\0') {
+         ImGui::SetItemTooltip("%s", tooltip);
+      }
       m_ButtonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - m_ButtonWidth;
       ImGui::SetNextItemWidth(-(m_ButtonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
    }
@@ -569,11 +575,13 @@ EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& cont
       result |= DrawScriptClassRow("Class", script.ClassName, context);
    }
 
-   const std::optional<std::vector<ScriptFieldEntry>> saved = ReadScriptFields(script.Fields);
+   // Fields is always a JSON object, or empty: scene loading refuses anything else, and the editor
+   // writes it only through SetScriptField and RemoveScriptField.
+   const std::vector<ScriptFieldEntry> saved = ReadScriptFields(script.Fields).value_or(std::vector<ScriptFieldEntry>{});
    const auto found = std::ranges::find(context.scriptClassDescriptions, script.ClassName, &ScriptClassDescription::name);
    const ScriptClassDescription* description = found != context.scriptClassDescriptions.end() ? &*found : nullptr;
    const bool hasFields = description != nullptr && !description->fields.empty();
-   if (!hasFields && saved && saved->empty()) {
+   if (!hasFields && saved.empty()) {
       return result;
    }
    // A heading of their own, as for a graph's inputs: the fields are named by the script, and one
@@ -584,23 +592,6 @@ EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& cont
       return result;
    }
    OverrideRows rows;
-
-   if (!saved) {
-      // Only a hand-edited scene can get here: the editor writes nothing else.
-      rows.BeginRow("Fields");
-      {
-         const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);
-         std::string text = script.Fields;
-         ImGui::InputText("##Value", &text, ImGuiInputTextFlags_ReadOnly);
-      }
-      const bool isRemoved = rows.DrawButton("Remove", true);
-      ImGui::SetItemTooltip("The saved values are not a JSON object, so none of them is used. Remove them.");
-      if (isRemoved) {
-         script.Fields.clear();
-         result |= GetInstantResult(true);
-      }
-      return result;
-   }
 
    std::vector<ScriptFieldEntry> live;
    const bool isLive = context.isPlaying && context.scriptSystem != nullptr;
@@ -616,7 +607,7 @@ EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& cont
 
    if (description != nullptr) {
       for (const ScriptFieldDescription& field : description->fields) {
-         const ScriptFieldEntry* entry = findEntry(*saved, field.name);
+         const ScriptFieldEntry* entry = findEntry(saved, field.name);
          const bool isSet = entry != nullptr && field.Accepts(*entry);
          ScriptFieldValue value = isSet ? *entry->value : field.defaultValue;
          if (const ScriptFieldEntry* liveEntry = findEntry(live, field.name); liveEntry != nullptr && liveEntry->value && liveEntry->value->type == field.type) {
@@ -624,16 +615,13 @@ EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& cont
          }
 
          const ScopedId id(field.name.c_str());
-         rows.BeginRow(field.label.c_str());
-         if (!field.tooltip.empty()) {
-            ImGui::SetItemTooltip("%s", field.tooltip.c_str());
-         }
+         rows.BeginRow(field.label.c_str(), field.tooltip.c_str());
          EditResult edit;
          {
-            std::optional<ScopedColor> muted;
-            if (!isSet) {
-               muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-            }
+            // std::optional<ScopedColor> muted;
+            // if (!isSet) {
+            //    muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+            // }
             edit = DrawScriptFieldValue(field, value, context);
          }
          const bool isReset = rows.DrawButton("Reset", isSet);
@@ -661,15 +649,14 @@ EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& cont
    }
 
    // Saved values the class does not take, shown as saved, with a button each to remove them.
-   for (const ScriptFieldEntry& entry : *saved) {
+   for (const ScriptFieldEntry& entry : saved) {
       const ScriptFieldDescription* field = description != nullptr ? description->FindField(entry.name) : nullptr;
       if (field != nullptr && field->Accepts(entry)) {
          continue;
       }
       const ScopedId id(entry.name.c_str());
       const std::string reason = DescribeStaleScriptField(entry, script.ClassName, description);
-      rows.BeginRow(entry.name.c_str());
-      ImGui::SetItemTooltip("%s", reason.c_str());
+      rows.BeginRow(entry.name.c_str(), reason.c_str());
       {
          const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);
          std::string text = std::format("{} {}", entry.tag, entry.text);
@@ -1186,10 +1173,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         std::optional<ScopedColor> muted;
-         if (isMuted) {
-            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         }
+         //std::optional<ScopedColor> muted;
+         //if (isMuted) {
+         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         //}
          if (input != nullptr && input->type == AnimationValueType::Bool) {
             bool isOn = value != 0.0f;
             const bool isChanged = ImGui::Checkbox("##Value", &isOn);
@@ -1217,10 +1204,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         std::optional<ScopedColor> muted;
-         if (isMuted) {
-            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         }
+         //std::optional<ScopedColor> muted;
+         //if (isMuted) {
+         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         //}
          if (type == AnimationVectorType::Vector3) {
             std::array<float, 3> xyz = {value[0], value[1], value[2]};
             const EditResult edit = Widgets::Vec3Value(xyz, 0.0f, {.speed = 0.01f});
@@ -1247,10 +1234,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         std::optional<ScopedColor> muted;
-         if (isMuted) {
-            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         }
+         //std::optional<ScopedColor> muted;
+         //if (isMuted) {
+         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         //}
          const bool isChanged = ChooseClip(clip, "None (rest pose)", skeleton, context.assetDatabase);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
@@ -1262,10 +1249,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         std::optional<ScopedColor> muted;
-         if (isMuted) {
-            muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         }
+         //std::optional<ScopedColor> muted;
+         //if (isMuted) {
+         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         //}
          const bool isChanged = ChooseEntity(target, context.scene);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
