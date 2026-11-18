@@ -112,8 +112,9 @@ internal unsafe struct ScriptEvents {
 internal unsafe struct ScriptCreate {
    public ulong Entity;
    public byte* ClassName;
+   public byte* Fields;
    public int ClassNameLength;
-   public int Reserved;
+   public int FieldsLength;
 }
 
 // Matches Pikzel::ScriptUpdate. Context is the engine's ScriptContext, which managed code only
@@ -173,6 +174,8 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, byte**, int*, int> GetEntityName;
    public delegate* unmanaged<void*, byte*, int, ulong> FindEntityByName;
    public delegate* unmanaged<void*, ulong, int> DestroyEntity;
+   public delegate* unmanaged<void*, ulong, ulong*, int> GetEntityId;
+   public delegate* unmanaged<void*, ulong, ulong> FindEntityById;
 
    public delegate* unmanaged<void*, ulong, ScriptSpace, TransformData*, int> GetTransform;
    public delegate* unmanaged<void*, ulong, ScriptSpace, TransformData*, int> SetTransform;
@@ -230,9 +233,12 @@ internal unsafe struct ManagedApi {
    public delegate* unmanaged<byte*, int, ScriptResult> ThrowException;
 
    public delegate* unmanaged<ScriptLoad*, ScriptLoadResult*, ScriptResult> LoadGameAssembly;
-   public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetScriptClasses;
+   public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, byte*, int, void>, ScriptResult> GetScriptClasses;
    public delegate* unmanaged<ScriptUpdate*, ScriptResult> UpdateScripts;
    public delegate* unmanaged<ScriptEvents*, ScriptResult> DeliverPhysicsEvents;
+
+   public delegate* unmanaged<void*, ulong, void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetScriptFields;
+   public delegate* unmanaged<void*, ulong, byte*, int, byte*, int, int*, ScriptResult> SetScriptField;
 }
 
 // The size of each shared type, and the offsets most likely to differ. Matches

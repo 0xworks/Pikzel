@@ -1,6 +1,6 @@
 # Scripting
 
-Pikzel runs C# scripts on the .NET runtime, hosted inside the engine process. This document covers the foundation that everything else in scripting is built on (how the engine starts .NET and loads its managed assembly, and how native and managed code call each other), then game scripts: how a project's C# is built and loaded, how scripts run on entities and reach the engine, how they use physics and are told what it did, and how they are rebuilt and reloaded while the game plays. Script fields in the editor and access to components come in later phases (see [Phases](#phases)).
+Pikzel runs C# scripts on the .NET runtime, hosted inside the engine process. This document covers the foundation that everything else in scripting is built on (how the engine starts .NET and loads its managed assembly, and how native and managed code call each other), then game scripts: how a project's C# is built and loaded, how scripts run on entities and reach the engine, how they use physics and are told what it did, how they are rebuilt and reloaded while the game plays, and how their fields are set in the editor and saved with the scene. Access to components comes in a later phase (see [Phases](#phases)).
 
 The native side is in `src/Pikzel/Scripting/`: `ScriptHost` starts .NET and owns the connection, `ScriptInterop.h` defines everything that crosses the boundary, `ScriptApi` is the engine API scripts call, `ScriptSystem` runs scripts as a gameplay system, and `ScriptBuilder` builds a project's scripts and notices when they change. The managed side is the `Pikzel.Managed` assembly in `src/Pikzel.Managed/`, whose `Interop` directory mirrors `ScriptInterop.h` and runs scripts (`ScriptRuntime`), and whose public classes (`Script`, `Entity`, `Input`, `Time`, `Log`, and in `Physics/` the physics API) are the C# API. `ScriptPhysicsApi.cpp` holds the engine functions behind the physics API.
 
@@ -563,7 +563,7 @@ The saved state of one instance is a JSON object, field name to type tag and val
 }
 ```
 
-It is JSON, like the scene files, and the encoder (`ScriptFields`) is separate from the reload, because phase 5 needs the same thing: a script's fields shown in the properties panel and saved with the scene. That will save a narrower set of fields (public ones, and private ones marked for it), in this format, so a scene file's script fields and a reload's are one format with one reader. The tag, rather than the C# type's name, decides whether a value still fits, so renaming an enum type keeps its values, and the format does not depend on how a game names its types. Floats that are not finite are written as strings (`"NaN"`), since JSON has no such numbers.
+It is JSON, like the scene files, and the encoder (`ScriptFields`) is separate from the reload, because script fields in the editor use the same format: a scene saves a narrower set of fields (public ones, and private ones marked for it) in it, with entities as Ids, so a scene file's script fields and a reload's are one format with one reader (see [Script fields](#script-fields)). The tag, rather than the C# type's name, decides whether a value still fits, so renaming an enum type keeps its values, and the format does not depend on how a game names its types. Floats that are not finite are written as strings (`"NaN"`), since JSON has no such numbers.
 
 ### Loading a copy
 
@@ -599,13 +599,104 @@ A change starts a build once the fingerprint has stayed the same for a whole pol
 
 `tests/Scripting/ScriptReloadTests.cpp` reloads between two builds of one test assembly, made by CMake from `tests/Scripting/ReloadScripts/V1` and `V2` (both named `ReloadScripts`, as two builds of a game's scripts are): behaviour swaps without `OnDestroy` or `OnCreate`; fields of every supported type carry over, while changed, removed, new, readonly, `[NonSerialized]`, static and unsupported fields take their initial values; the old context is freed, even after a script threw; a script keeping it alive is reported; a deleted class's entities stop, and start again when it is back; `OnAfterReload` throwing disables only that script; and twenty reloads leave no more contexts in memory than one. `ScriptBuilder` is tested by building a small project in a temporary folder: it builds into a copy, notices a change, and a build with a syntax error reports it with its file and line, while the scripts loaded before keep running.
 
+## Script fields
+
+A script's tuning values are fields of its class, shown in the properties panel and saved with the scene, so one class can serve many entities set up differently: three coins spinning at three speeds, a door switch told which door it drives.
+
+```csharp
+public class Coin : Script {
+   [Range(0.0f, 10.0f), Units("rad/s"), Tooltip("How fast it spins")]
+   public float TurnSpeed = 3.0f;
+}
+```
+
+### Which fields
+
+Public instance fields, and private or protected ones marked `[SerializeField]` (an auto-property's hidden field is marked with `[field: SerializeField]`), of the class and the classes between it and `Script`, base classes first, each in the order it declares them. Not readonly or `const` fields, not static ones, not those marked `[NonSerialized]`. The types are hot reload's closed set (see [Carrying state over](#carrying-state-over)): numbers, `bool`, `string`, the vectors and `Quaternion`, enums, `Entity`, and the physics views (`RigidBody`, `CharacterController` and the joints). A public field of another type, a `List<int>` say, is not shown.
+
+That is a narrower set than hot reload carries, on purpose. A reload keeps everything it can because it replaces a running instance. Fields in the editor are the script's settings, which its author chooses to expose, while its working state (an entity found in `OnCreate`, a timer) stays private and out of the scene file.
+
+The attributes are in `ScriptAttributes.cs`. Three have Unity's names, which most C# game programmers already know:
+
+- **`[SerializeField]`** exposes a private field. Public is exposed by default, rather than nothing until marked, because a script's public field is nearly always meant to be set, and marking each one would be noise.
+- **`[Range(min, max)]`** limits a number to a range, which also tells whoever sets it what makes sense.
+- **`[Tooltip(text)]`** is shown on hovering over the field's name, for what the name cannot say.
+
+The fourth, **`[Units(text)]`**, is the engine's own: a unit shown after the value ("m/s", "rad", "N·m"), as the engine's components and a graph's inputs show theirs, for numbers and vectors. Unity has no equivalent, and puts units in tooltips, where they are seen only on hovering; a unit beside the number is read every time the value is. It only labels the value: nothing is converted, so the field holds its value in that unit.
+
+`[NonSerialized]` is .NET's own, and already meant "not saved" to hot reload. Nothing else was added: headers, spacing and custom drawers are presentation, which can wait until scripts have enough fields to need them.
+
+### Defaults
+
+When the game's scripts are loaded, or reloaded, the managed side describes each class: for each exposed field, its name, type tag and default value, an enum's value names, and the attributes' range, units and tooltip, as JSON (`ScriptFields.Describe`). The default is read from an instance made for the purpose with the class's constructor, so field initialisers and assignments in the constructor both count. The engine keeps the descriptions (`ScriptHost::GetScriptClassDescriptions`), and the editor draws fields from them, needing nothing from .NET while it draws.
+
+That instance has no entity, and is made outside any frame, so its constructor cannot use the engine. A constructor that tries (`Entity.FindByName` in a field initialiser, say) throws; the class's fields are then shown with their types' own defaults, 0, false or empty, and a warning names the class, once per load. The rule is the one for scripts in general: find things in `OnCreate`, where the engine is there to use.
+
+### Only overrides are stored
+
+A `Script` component holds, beside its class name, `Fields`: the values that differ from the class's defaults, as a JSON object in hot reload's format. In a scene file it is a nested object:
+
+```json
+"Script": {
+   "className": "Sandbox.DoorSwitch",
+   "fields": {
+      "Door": { "type": "HingeJoint", "value": "5c9a0000000c0013" },
+      "OpenSpeed": { "type": "float", "value": 3 }
+   }
+}
+```
+
+A component with nothing set has no `fields` at all. The alternative was to save every field's value. Storing only overrides means:
+
+- **A default changed in code reaches every entity that has not set the field.** Tuning `TurnSpeed` in the class changes every coin left at the default, as you would expect, rather than only coins placed afterwards. With every value saved, the scene would hold a copy of the old default for each entity, and the code's default would only matter to new ones.
+- **The scene file says what was chosen.** A diff of a scene shows the values someone set, not every field of every script.
+- **A component means something without .NET.** Saving and loading a scene does not need the scripts loaded: the overrides are kept as text.
+
+The cost is that the editor must know the defaults to show the fields, which is why classes are described when they are loaded.
+
+Each entry is written as hot reload writes it, with one difference: an entity, or a physics view of one, is saved as the entity's Id (16 hex digits, `""` for none), as scene files write entities everywhere else, not as the script handle a reload uses, which means nothing outside the running session. The managed side converts between the two through the engine (`getEntityId` and `findEntityById` in `NativeApi`). Scene files keep numbers as `float`s (see [SceneSerialization.md](SceneSerialization.md)), so a `double` field's override is saved to float precision.
+
+`Fields` uses a field type added for it, `JsonObject` (see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)): a string that the serializer writes as a nested JSON object rather than as quoted text, and leaves out when empty. The component registry knows nothing of scripts; the type is generic, for any component holding data whose shape only another system knows.
+
+### Applying them
+
+When an instance is created, the script system passes the component's `Fields` with the class name (`ScriptCreate`), and the managed side sets them after the constructor and before `OnCreate`, so `OnCreate` sees the scene's values (`ScriptFields.ApplyOverrides`). An entry is applied only if it still fits, by hot reload's rules: a field of that name, exposed, whose type has the same tag, and for an enum a value of that name. An entity Id that is not in the scene leaves the field null. Anything else leaves the field with its default.
+
+Overrides are applied when an instance is created, and only then. A hot reload carries the running values over and does not apply them again: they were applied when the instance was made, and may have changed in play since. An instance that a reload creates (one that had been disabled, or whose class was missing) gets them as any new instance does.
+
+### Stale values are kept
+
+An entry that no longer fits is never dropped. If a field is renamed, removed, or changes type (an `int` that is now a `float`), or an enum value is renamed, the value stays in the component, and in the scene file, unused. The properties panel lists it after the class's fields, as saved, with the reason in its tooltip (no such field; it is a float now; no such value) and Remove, as it lists a value for an input the Animator's graph does not have. A component whose class is missing shows its values in the same way, until the class is back or someone removes them.
+
+Why not drop them when the class changes? Because a class changes often while it is being written, and a rename undone, or a type changed back, would otherwise have reset the value on every entity without anyone noticing. Losing a value should be someone's decision, and keeping it costs a line in the panel. If the field comes back as it was, the value applies again.
+
+### In the properties panel
+
+Each exposed field gets a widget for its type: a checkbox, a drag for numbers (limited to `[Range]` when it has one, with its `[Units]` after the value), a text box, two to four numbers for the vectors, Euler angles in degrees for a `Quaternion`, as for a transform's rotation, a dropdown of an enum's values, and a picker for an `Entity`. A physics view's picker lists only the entities that have the component it needs: a `HingeJoint` field offers entities with a `HingeJoint`.
+
+The fields are under a heading of their own, Script Fields, and laid out as a graph's inputs are on an Animator, since both are values that override defaults set elsewhere (`OverrideRows` in `PropertiesPanel.cpp` draws both): a value at its default is muted, and each row ends with Reset, enabled once the value is set, which removes the override. A `[Tooltip]` is shown on hovering over the field's name. Edits are recorded for undo as any component edit is (`EntityEditRecorder`).
+
+The classes' descriptions are refreshed after each build, so a new field appears, and a removed one becomes stale, as soon as the scripts are rebuilt.
+
+### While playing
+
+While the game plays, the panel shows the selected entity's live values, read from its instance once a frame (`ScriptSystem::GetScriptFields`: one call into .NET, however many fields), rather than the scene's. Editing a field then does two things: it sets that one field on the running instance (`ScriptSystem::SetScriptField`), which the script sees on its next update, without `OnCreate` running again; and it writes the override into the component, as in edit mode.
+
+That edit is discarded when play stops, as every change made while playing is: the editor restores the scene it saved when play began. It is the same simple rule for script fields as for a transform. Tuning a value while playing, then entering it again after stopping, is a small price for never having play mode's state leak into the scene by accident. A way to keep chosen values (copy while playing, paste after) can be added if it is missed.
+
+Undo while playing restores the component's value but does not set it on the running instance, which carries on with the value it has until the next edit, or until play stops.
+
+### Testing
+
+`tests/Scripting/ScriptFieldTests.cpp`, with the scripts in `tests/Scripting/TestScripts/FieldTestScripts.cs`, checks: which fields are exposed, and how they are labelled; that every type's default is reported, including one set in the constructor, with `[Range]`, `[Units]` and `[Tooltip]`; that a constructor using the engine is reported and leaves the types' defaults; that overrides of every kind (numbers, strings, enums, vectors, entities and physics views by Id) are set before `OnCreate`; that values which no longer fit leave their fields' defaults, while the component keeps them and the editor sees them as stale; that a scene saves only the overrides, as a nested object, and plays with them once loaded; that a default changed in code (between the reload tests' two builds) reaches entities that do not set it, while a retyped field's saved value is kept, and applies again when the type changes back; and that a playing instance's fields can be read and set, refusing a wrong type, an unknown field or an unknown enum value.
+
 ## Phases
 
-Scripting is being built in six phases. This document covers the first four, and the design of the sixth.
+Scripting is being built in six phases. This document covers the first five, and the design of the sixth.
 
 1. **Hosting and the boundary** (done): starting .NET through hostfxr, the managed assembly, function tables in both directions, exception and string rules, logging from C#.
 2. **Scripts on entities** (done): the game's script project, built by the editor and loaded into a collectible `AssemblyLoadContext`; a `Script` component naming a C# class; instances created and destroyed with their entities, with `OnCreate`, `OnUpdate` and `OnDestroy` from a gameplay system, in one batched call per frame; and the first engine API: entities by stable handle, transforms, input actions and time.
 3. **Physics** (done): bodies, forces, joints and character movement from C#; ray, sphere and overlap queries with layer masks, allocating nothing per call; sensor, contact, hit and joint break events delivered to both sides' scripts in one batched call after the physics step; deferred `Entity.Destroy`. See [Physics from scripts](#physics-from-scripts).
-4. **Hot reload** (done): the Scripts folder watched and rebuilt in the background, into a copy that is loaded; the running assembly replaced between frames, with every instance's fields carried over in a JSON format phase 5 will reuse, `OnBeforeReload` and `OnAfterReload`, and the old context's unload verified. See [Hot reload](#hot-reload).
-5. **Editor integration**: a script's public fields shown in the properties panel, and saved with the scene, in hot reload's field format (see [Carrying state over](#carrying-state-over)).
+4. **Hot reload** (done): the Scripts folder watched and rebuilt in the background, into a copy that is loaded; the running assembly replaced between frames, with every instance's fields carried over in a JSON format phase 5 reuses, `OnBeforeReload` and `OnAfterReload`, and the old context's unload verified. See [Hot reload](#hot-reload).
+5. **Editor integration** (done): a script's exposed fields (public, or `[SerializeField]`) described with their defaults when the scripts load, shown in the properties panel with a widget per type, `[Range]` and `[Tooltip]`, and saved with the scene as overrides only, in hot reload's field format; overrides set before `OnCreate`, stale values kept and shown, and live values read and set while playing. See [Script fields](#script-fields).
 6. **Component access**: typed C# wrappers for components, generated from the `ComponentRegistry`, with `Entity.Get<T>()` and its relatives, and hand-written methods where a component's behaviour needs them, starting with the Animator's inputs and triggers (see [Component access](#component-access-planned)). It depends on none of phases 3 to 5, so it may come before them.

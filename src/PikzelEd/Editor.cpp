@@ -178,7 +178,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_World(m_AssetManager, m_ProjectSettings.inputActions)
-, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses}
+, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
@@ -209,6 +209,7 @@ Editor::Editor(const EditorSettings& settings)
       m_ScriptHost = std::make_unique<ScriptHost>();
       auto scriptSystem = std::make_unique<ScriptSystem>(*m_ScriptHost);
       m_ScriptSystem = scriptSystem.get();
+      m_Context.scriptSystem = m_ScriptSystem;
       m_World.AddGameplaySystem(std::move(scriptSystem));
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("C# scripting is unavailable: {}", e.what());
@@ -512,6 +513,7 @@ void Editor::FinishScriptBuild(const ScriptBuildResult& result) {
       if (load) {
          m_AreScriptsLoaded = true;
          m_ScriptClasses = m_ScriptHost->GetScriptClasses();
+         m_ScriptClassDescriptions = m_ScriptHost->GetScriptClassDescriptions();
          if (IsPlaying()) {
             PKZL_LOG_INFO("Reloaded scripts while playing: {} carried over, {} new, {} missing their class, {} failed", load->restoredCount, load->createdCount, load->missingCount, load->failedCount);
          }

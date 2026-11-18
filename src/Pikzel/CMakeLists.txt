@@ -236,6 +236,8 @@ target_sources(
       Scripting/ScriptApi.cpp
       Scripting/ScriptBuilder.h
       Scripting/ScriptBuilder.cpp
+      Scripting/ScriptFields.h
+      Scripting/ScriptFields.cpp
       Scripting/ScriptHost.h
       Scripting/ScriptHost.cpp
       Scripting/ScriptInterop.h

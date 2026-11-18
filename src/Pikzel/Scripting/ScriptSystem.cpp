@@ -44,7 +44,8 @@ ScriptPhysicsEventKind ToContactKind(const TouchPhase phase) {
 
 void RegisterScriptComponents(ComponentRegistry& registry) {
    registry.Register<Script>("Script")
-      .Field<&Script::ClassName>("className", {.label = "Class", .hint = FieldHint::ScriptClass});
+      .Field<&Script::ClassName>("className", {.label = "Class", .hint = FieldHint::ScriptClass})
+      .JsonObjectField<&Script::Fields>("fields");
 }
 
 
@@ -65,6 +66,7 @@ void ScriptSystem::Update(GameplayContext& context) {
 
    m_Destroyed.clear();
    m_Created.clear();
+   m_CreatedFields.clear();
    m_Updated.clear();
 
    // Instances whose entity, or Script, has gone, or now names another class.
@@ -81,7 +83,8 @@ void ScriptSystem::Update(GameplayContext& context) {
 
    // New instances, and the update list. The class names are passed as views of the strings in
    // m_Instances, whose elements stay put until they are erased, which nothing does during the
-   // call.
+   // call. The fields are copied, and pointed at once every copy is made, as m_CreatedFields
+   // moves its strings while it grows.
    scene.Each<const Script>([&](const Entity entity, const Script& script) {
       if (script.ClassName.empty()) {
          return;
@@ -91,9 +94,14 @@ void ScriptSystem::Update(GameplayContext& context) {
       if (isNew) {
          const std::string& className = instance->second;
          m_Created.push_back({.entity = handle, .className = className.data(), .classNameLength = ToCount(className.size())});
+         m_CreatedFields.push_back(script.Fields);
       }
       m_Updated.push_back(handle);
    });
+   for (size_t i = 0; i < m_Created.size(); ++i) {
+      m_Created[i].fields = m_CreatedFields[i].data();
+      m_Created[i].fieldsLength = ToCount(m_CreatedFields[i].size());
+   }
 
    RunScripts(context.deltaTime);
 }
@@ -218,17 +226,47 @@ std::optional<ScriptLoadResult> ScriptSystem::ReloadScripts(const std::filesyste
    std::ranges::sort(instances, {}, [](const auto& instance) {
       return instance.first.GetHandle();
    });
+   // An instance the reload makes new, rather than carrying over (its class was missing, or it
+   // had been disabled), gets the fields of its Script, as at any creation.
    m_Created.clear();
+   m_CreatedFields.clear();
    for (const auto& [entity, className] : instances) {
+      const Script* script = m_Scene->IsValid(entity) ? m_Scene->TryGet<Script>(entity) : nullptr;
       m_Created.push_back({.entity = ToScriptHandle(entity, m_Session), .className = className->data(), .classNameLength = ToCount(className->size())});
+      m_CreatedFields.push_back(script && script->ClassName == *className ? script->Fields : std::string());
+   }
+   for (size_t i = 0; i < m_Created.size(); ++i) {
+      m_Created[i].fields = m_CreatedFields[i].data();
+      m_Created[i].fieldsLength = ToCount(m_CreatedFields[i].size());
    }
 
    ScriptContext context = MakeContext();
    std::optional<ScriptLoadResult> result = m_Host.LoadGameAssembly(path, &context, m_Created);
    ++m_Statistics.managedCallCount;
    m_Created.clear();
+   m_CreatedFields.clear();
    DestroyPending();
    return result;
+}
+
+
+std::optional<std::string> ScriptSystem::GetScriptFields(const Entity entity) {
+   if (m_Scene == nullptr || !m_Instances.contains(entity)) {
+      return std::nullopt;
+   }
+   ScriptContext context = MakeContext();
+   ++m_Statistics.managedCallCount;
+   return m_Host.GetScriptFields(context, ToScriptHandle(entity, m_Session));
+}
+
+
+bool ScriptSystem::SetScriptField(const Entity entity, const std::string_view name, const ScriptFieldValue& value) {
+   if (m_Scene == nullptr || !m_Instances.contains(entity)) {
+      return false;
+   }
+   ScriptContext context = MakeContext();
+   ++m_Statistics.managedCallCount;
+   return m_Host.SetScriptField(context, ToScriptHandle(entity, m_Session), name, WriteScriptFieldValue(value));
 }
 
 

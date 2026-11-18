@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 
 #include <cstdint>
@@ -84,6 +85,11 @@ public:
    // can name. Empty until an assembly is loaded.
    const std::vector<std::string>& GetScriptClasses() const;
 
+   // The same classes, in the same order, with the fields each exposes and their defaults (see
+   // Scripting/ScriptFields.h), as the managed side reported them when the assembly was loaded.
+   const std::vector<ScriptClassDescription>& GetScriptClassDescriptions() const;
+   const ScriptClassDescription* FindScriptClass(std::string_view className) const;
+
    // Runs one frame of scripts (see ScriptSystem). Returns false if the managed side failed as a
    // whole, which is logged; an exception in one script does not fail it.
    bool UpdateScripts(const ScriptUpdate& update);
@@ -92,6 +98,14 @@ public:
    // if the managed side failed as a whole; an exception in one handler does not fail it.
    bool DeliverPhysicsEvents(const ScriptEvents& events);
 
+   // The current values of the exposed fields of the entity's script instance, as a JSON object
+   // in the Script component's format, or nothing if it has no instance (see ScriptSystem).
+   std::optional<std::string> GetScriptFields(ScriptContext& context, uint64_t entity);
+
+   // Sets one exposed field of the entity's script instance from a value written by
+   // WriteScriptFieldValue. Returns whether the instance has that field, of that type.
+   bool SetScriptField(ScriptContext& context, uint64_t entity, std::string_view name, std::string_view value);
+
 private:
    void AssertOwnerThread() const;
 
@@ -99,6 +113,7 @@ private:
    std::thread::id m_OwnerThread;
    ManagedApi m_ManagedApi = {};
    std::vector<std::string> m_ScriptClasses;
+   std::vector<ScriptClassDescription> m_ScriptClassDescriptions;
 };
 
 }

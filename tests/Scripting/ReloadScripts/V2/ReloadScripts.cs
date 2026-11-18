@@ -100,4 +100,14 @@ public class Holder : Script {
    public int[] Numbers = new int[3];
 }
 
+
+// Exposes fields for the script field tests (ScriptFieldTests.cpp): Speed's default has changed
+// since V1, Count is now a float, and Label has gone.
+public class Tuned : Script {
+   public float Speed = 2.0f;
+   public float Count = 1.5f;
+
+   protected override void OnCreate() => Log.Info(string.Format(CultureInfo.InvariantCulture, "Tuned v2 {0} Speed={1:F2} Count={2:F2}", Entity.Name, Speed, Count));
+}
+
 }

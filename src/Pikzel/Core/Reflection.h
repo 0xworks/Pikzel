@@ -71,6 +71,7 @@ enum class FieldType {
    Vector3Map,    // std::map<std::string, rtm::vector4f>, Vector3s by name, such as values for a graph's Vector3 inputs
    QuaternionMap, // std::map<std::string, rtm::quatf>, rotations by name, likewise
    List,          // std::vector of a struct whose own fields are described (FieldDescription::elementFields)
+   JsonObject,    // std::string holding the text of a JSON object, saved as the object itself; empty means {}
 };
 
 // The FieldType's name as written in its declaration, such as "Float3". Node graphs use these
@@ -345,6 +346,8 @@ constexpr bool IsValueTypeOf(const FieldType type) {
          return std::same_as<T, std::map<std::string, rtm::quatf>>;
       case FieldType::List:
          return s_IsVector<T>;
+      case FieldType::JsonObject:
+         return std::same_as<T, std::string>;
    }
    return false;
 }
@@ -403,6 +406,16 @@ template<auto... Members>
 FieldDescription MakeQuaternionMapField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, std::map<std::string, rtm::quatf>>, "A QuaternionMap field must be a std::map<std::string, rtm::quatf>");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::QuaternionMap, settings);
+}
+
+// Describes a std::string member that holds the text of a JSON object, for data whose shape is
+// decided by something other than the engine's C++ types, such as a C# script's fields (see
+// Scripting/ScriptFields.h). Files hold the object itself, not a string containing it, so they
+// stay readable and diff cleanly; an empty string is an empty object.
+template<auto... Members>
+FieldDescription MakeJsonObjectField(const std::string_view name, const FieldSettings& settings = {}) {
+   static_assert(std::same_as<Detail::FieldValueType<Members...>, std::string>, "A JsonObject field must be a std::string");
+   return Detail::MakeFieldDescription<Members...>(name, FieldType::JsonObject, settings);
 }
 
 // Describes a std::vector member whose elements are a struct, with the fields of that struct:

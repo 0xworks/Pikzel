@@ -47,11 +47,15 @@ void RequireObject(const Json& value, std::string_view what);
 // The value of one field of object (an instance of the struct the field belongs to), as JSON.
 // Paths are written relative to baseDirectory, the directory of the file being written, so that
 // a project can be moved; an empty baseDirectory writes them as they are. An OptionalFloat must
-// hold a value: callers leave absent ones out of the file.
+// hold a value: callers leave absent ones out of the file (see IsFieldValueAbsent).
 Json WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory);
 
 // Reads value into the field of object. Throws a std::runtime_error, naming the field by what,
 // if the value is not of the field's type.
 void ReadField(const FieldDescription& field, const Json& value, void* object, std::string_view what, const std::filesystem::path& baseDirectory);
+
+// Whether the field of object has nothing to save, and is left out of the file: an OptionalFloat
+// that is not set, or an empty JsonObject. Reading a file without it gives the same value back.
+bool IsFieldValueAbsent(const FieldDescription& field, const void* object);
 
 }

@@ -7,7 +7,10 @@
 #include "PikzelImGui/JointPicker.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <rtm/quatf.h>
+
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,6 +26,9 @@ struct CharacterController;
 struct Collider;
 struct Environment;
 struct Light;
+struct Script;
+struct ScriptFieldDescription;
+struct ScriptFieldValue;
 struct Socket;
 struct Transform;
 
@@ -47,7 +53,8 @@ struct Transform;
 // are saved and undone like the rest of the Animator.
 //
 // A Script's section has Edit Script, which reports the script's class to onEditScript, for the
-// editor to open its source in the code editor.
+// editor to open its source in the code editor, and a row for each field the class exposes (see
+// DrawScript, and "Script fields" in docs/Scripting.md).
 class PropertiesPanel final : public Panel {
 public:
    using EditScriptCallback = std::function<void(const std::string& className)>;
@@ -72,6 +79,9 @@ private:
    EditResult DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context);
    bool FitCharacter(const EditorContext& context, CharacterController& controller);
    EditResult DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context);
+   EditResult DrawScriptClassRow(const char* label, std::string& className, const EditorContext& context);
+   EditResult DrawScript(Script& script, const EditorContext& context);
+   EditResult DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context);
    static void DrawPrimaryCameraWarning(const Scene& scene);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
@@ -80,6 +90,10 @@ private:
    EditScriptCallback m_OnEditScript;
    // Edits Transform's rotation, and Quaternion fields, as Euler angles.
    RotationEditor m_RotationEditor;
+   // The rotations of Quaternion script fields being shown, by field name. RotationEditor knows a
+   // rotation by its address, so each is copied into a place of its own that stays put from frame
+   // to frame, rather than into a local.
+   std::map<std::string, rtm::quatf, std::less<>> m_ScriptRotations;
 
    EntityEditRecorder m_EditRecorder;
 

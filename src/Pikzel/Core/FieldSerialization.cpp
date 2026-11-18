@@ -262,18 +262,32 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
       }
       case FieldType::List: {
          // As a JSON array, one object per element, holding the element's saved fields by name,
-         // as a struct's fields are saved anywhere else. An absent OptionalFloat is left out.
+         // as a struct's fields are saved anywhere else. An absent value is left out.
          Json json = Json::array();
          for (std::size_t i = 0; i < field.GetListSize(object); ++i) {
             const void* element = field.GetListElement(object, i);
             Json elementJson = Json::object();
             for (const FieldDescription& elementField : field.elementFields) {
-               if (!elementField.settings.isSaved || (elementField.type == FieldType::OptionalFloat && !elementField.Get<std::optional<float>>(element))) {
+               if (!elementField.settings.isSaved || IsFieldValueAbsent(elementField, element)) {
                   continue;
                }
                elementJson[elementField.name] = WriteField(elementField, element, baseDirectory);
             }
             json.push_back(std::move(elementJson));
+         }
+         return json;
+      }
+      case FieldType::JsonObject: {
+         // The object itself, parsed from the text, so that the file holds JSON rather than a
+         // string of escaped JSON. Text that is not an object is a bug in whatever wrote it, and
+         // fails the save rather than losing the data.
+         const std::string& text = field.Get<std::string>(object);
+         if (text.empty()) {
+            return Json::object();
+         }
+         Json json = Json::parse(text, nullptr, false);
+         if (!json.is_object()) {
+            throw std::runtime_error(std::format("'{}' holds text that is not a JSON object: {}", field.name, text));
          }
          return json;
       }
@@ -415,6 +429,25 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
          }
          return;
       }
+      case FieldType::JsonObject:
+         // Whatever the object holds is kept, as text: its meaning is for the field's owner.
+         RequireObject(value, what);
+         field.Get<std::string>(object) = value.empty() ? std::string() : value.dump();
+         return;
+   }
+}
+
+
+bool IsFieldValueAbsent(const FieldDescription& field, const void* object) {
+   switch (field.type) {
+      case FieldType::OptionalFloat:
+         return !field.Get<std::optional<float>>(object).has_value();
+      case FieldType::JsonObject: {
+         const std::string& text = field.Get<std::string>(object);
+         return text.empty() || text == "{}";
+      }
+      default:
+         return false;
    }
 }
 

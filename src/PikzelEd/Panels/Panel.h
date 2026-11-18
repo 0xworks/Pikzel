@@ -13,8 +13,10 @@ class AssetDatabase;
 class AssetManager;
 class ComponentRegistry;
 class Scene;
+class ScriptSystem;
 class UndoHistory;
 struct CollisionLayers;
+struct ScriptClassDescription;
 
 // What the editor's panels share: the scene being edited (or played), the current selection, the
 // registry describing the component types that can be shown and edited, the undo history
@@ -35,6 +37,11 @@ struct EditorContext {
    // The full names of the script classes in the project's scripts, sorted, for choosing a Script
    // component's class (see Scripting/ScriptSystem.h). Empty if they have not been built.
    const std::vector<std::string>& scriptClasses;
+   // The same classes, with the fields each exposes for editing (see Scripting/ScriptFields.h).
+   const std::vector<ScriptClassDescription>& scriptClassDescriptions;
+   // The system running the scripts, for their live values while playing; null if .NET could not
+   // be started.
+   ScriptSystem* scriptSystem = nullptr;
    // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
    // the one selected.
    Entity selection;

@@ -104,7 +104,7 @@ Json WriteFields(const std::span<const FieldDescription> fields, const void* obj
       if (!field.settings.isSaved) {
          continue;
       }
-      if (field.type == FieldType::OptionalFloat && !field.Get<std::optional<float>>(object)) {
+      if (IsFieldValueAbsent(field, object)) {
          continue;
       }
       json[field.name] = WriteField(field, object, baseDirectory);

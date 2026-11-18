@@ -2,6 +2,7 @@
 
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scene/GameplaySystem.h"
+#include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -33,9 +35,20 @@ class ScriptHost;
 // an entity's script found without a search; several scripts per entity would need a list
 // component with its own identity for each entry, for little gain while the scene hierarchy
 // already groups behaviour (see "One script per entity" in docs/Scripting.md).
+//
+// Fields holds the values chosen in the editor for the class's exposed fields (public ones, and
+// those marked [SerializeField]), and only those that differ from the class's defaults: a JSON
+// object, by field name, in the format of Scripting/ScriptFields.h. A field not in it takes
+// whatever the class's constructor gives it, so changing a default in the code changes it for
+// every entity that has not chosen its own. Each instance gets these values after its
+// constructor, before OnCreate. A value for a field the class no longer has, or now has with
+// another type, is kept, and has no effect, until it is removed in the editor (see "Script
+// fields" in docs/Scripting.md).
 struct Script {
    // The class's full name, namespace included: "Sandbox.Spinner". Empty for none.
    std::string ClassName;
+   // The fields' values that differ from the class's defaults, as JSON text; empty for none.
+   std::string Fields;
 };
 
 // Registers Script with the registry.
@@ -121,6 +134,18 @@ public:
    // if the new assembly cannot be loaded, in which case the old one carries on.
    std::optional<ScriptLoadResult> ReloadScripts(const std::filesystem::path& path);
 
+   // Script fields while the game plays, for the editor (see "Script fields" in
+   // docs/Scripting.md). Call these between frames, outside World::Update.
+
+   // The current values of the exposed fields of the entity's script instance, as a JSON object
+   // in the format of Scripting/ScriptFields.h, or nothing if it has no instance. One call into
+   // managed code: an editor asks for the selected entity's, once a frame.
+   std::optional<std::string> GetScriptFields(Entity entity);
+
+   // Sets one exposed field of the entity's script instance, without any other call to it.
+   // Returns whether the instance has the field, with value's type.
+   bool SetScriptField(Entity entity, std::string_view name, const ScriptFieldValue& value);
+
 private:
    // Sends the frame's lists to the managed side, if there is anything in them.
    void RunScripts(float deltaTime);
@@ -154,6 +179,8 @@ private:
    // This frame's lists, kept to reuse their memory.
    std::vector<uint64_t> m_Destroyed;
    std::vector<ScriptCreate> m_Created;
+   // The Fields of the entities in m_Created, copied, for the call to point at.
+   std::vector<std::string> m_CreatedFields;
    std::vector<uint64_t> m_Updated;
    std::vector<ScriptPhysicsEvent> m_Events;
    std::vector<Entity> m_PendingDestroys;

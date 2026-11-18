@@ -81,8 +81,9 @@ Json WriteComponent(const ComponentDescription& description, const void* compone
       if (!field.settings.isSaved) {
          continue;
       }
-      // An optional value that is absent is left out of the file, and reads back as absent.
-      if (field.type == FieldType::OptionalFloat && !field.Get<std::optional<float>>(component)) {
+      // An optional value that is absent, or an empty object, is left out of the file, and reads
+      // back the same.
+      if (IsFieldValueAbsent(field, component)) {
          continue;
       }
       json[field.name] = WriteField(field, component, baseDirectory);
