@@ -22,6 +22,8 @@ struct FieldDescription;
 // The ImGui format string for a float value: three decimals, then the unit if it has one, as
 // float fields are shown.
 std::string MakeFloatFormat(std::string_view unit);
+// The same for any printf format of a number: MakeNumberFormat("%d", "m") is "%d m".
+std::string MakeNumberFormat(std::string_view number, std::string_view unit);
 
 // Edits a rotation as three Euler angles, in degrees.
 //

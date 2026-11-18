@@ -246,6 +246,7 @@ private:
    ScriptProject m_ScriptProject;
    // The script classes of the loaded scripts, for the properties panel. Before m_Context.
    std::vector<std::string> m_ScriptClasses;
+   std::vector<ScriptClassDescription> m_ScriptClassDescriptions;
    bool m_AreScriptsLoaded = false;
    // Whether the latest build, or the load of what it built, failed.
    bool m_HasScriptBuildFailed = false;

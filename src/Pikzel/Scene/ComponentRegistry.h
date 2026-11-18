@@ -108,6 +108,12 @@ public:
       return Add(MakeQuaternionMapField<Members...>(name, settings));
    }
 
+   template<auto... Members>
+   ComponentBuilder& JsonObjectField(const std::string_view name, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeJsonObjectField<Members...>(name, settings));
+   }
+
 private:
    template<auto... Members>
    static constexpr void CheckOwner() {

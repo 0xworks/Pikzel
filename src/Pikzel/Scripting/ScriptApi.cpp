@@ -118,6 +118,40 @@ uint64_t FindEntityByName(ScriptContext* context, const char* name, const int32_
 }
 
 
+// For script fields saved in scenes, which hold entities by Id. A stale handle is not reported:
+// a field holding an entity that has since been destroyed is no mistake.
+int32_t GetEntityId(ScriptContext* context, const uint64_t entity, uint64_t* id) {
+   try {
+      if (!IsScriptContextValid(context) || id == nullptr) {
+         return 0;
+      }
+      const Entity resolved = FromScriptHandle(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      *id = context->scene.Get<const Id>(resolved).Value;
+      return 1;
+   } catch (...) {
+      ReportScriptApiException("GetEntityId");
+      return 0;
+   }
+}
+
+
+uint64_t FindEntityById(ScriptContext* context, const uint64_t id) {
+   try {
+      if (!IsScriptContextValid(context) || id == 0) {
+         return 0;
+      }
+      const Entity found = context->scene.FindEntity(Id{id});
+      return found.IsNull() ? 0 : ToScriptHandle(found, context->session);
+   } catch (...) {
+      ReportScriptApiException("FindEntityById");
+      return 0;
+   }
+}
+
+
 int32_t DestroyEntity(ScriptContext* context, const uint64_t entity) {
    try {
       if (!IsScriptContextValid(context)) {
@@ -324,6 +358,8 @@ void SetScriptApiFunctions(NativeApi& api) {
    api.getEntityName = &GetEntityName;
    api.findEntityByName = &FindEntityByName;
    api.destroyEntity = &DestroyEntity;
+   api.getEntityId = &GetEntityId;
+   api.findEntityById = &FindEntityById;
    api.getTransform = &GetTransform;
    api.setTransform = &SetTransform;
    api.isActionDown = &IsActionDown;

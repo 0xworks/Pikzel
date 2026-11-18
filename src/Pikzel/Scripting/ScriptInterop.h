@@ -216,6 +216,12 @@ struct NativeApi {
    // returns: scripts later in the same batch, and events about it in the same batch, still find
    // it whole.
    int32_t (*destroyEntity)(ScriptContext* context, uint64_t entity);
+   // An entity's Id (see Scene/Components/Identity.h), which, unlike its handle, is saved with
+   // the scene, and the entity with a given Id, or 0. Script fields that hold entities are saved
+   // as Ids (see "Script fields" in docs/Scripting.md). getEntityId fails, without logging, for a
+   // stale handle: a field may well hold an entity that has since been destroyed.
+   int32_t (*getEntityId)(ScriptContext* context, uint64_t entity, uint64_t* id);
+   uint64_t (*findEntityById)(ScriptContext* context, uint64_t id);
 
    // Transforms.
    int32_t (*getTransform)(ScriptContext* context, uint64_t entity, ScriptSpace space, ScriptTransform* transform);
@@ -278,12 +284,15 @@ struct NativeApi {
    int32_t (*jumpCharacter)(ScriptContext* context, uint64_t entity, float speed);
 };
 
-// A script instance to create: on entity, of the class named className (a C# type's full name).
+// A script instance to create: on entity, of the class named className (a C# type's full name),
+// with the values in fields (the Script component's Fields, a JSON object, see
+// Scripting/ScriptFields.h) set before its OnCreate. fields may be empty.
 struct ScriptCreate {
    uint64_t entity = 0;
    const char* className = nullptr;
+   const char* fields = nullptr;
    int32_t classNameLength = 0;
-   int32_t reserved = 0; // makes the padding the compilers would add explicit
+   int32_t fieldsLength = 0;
 };
 
 // One frame's work for the managed side, given to UpdateScripts in a single call (see "Batching"
@@ -347,9 +356,13 @@ struct ScriptLoadResult {
    int32_t reserved = 0;
 };
 
-// Receives the script classes found in a game assembly, one call per class (see
-// ManagedApi::getScriptClasses).
-using ScriptClassReceiver = void (*)(void* receiver, const char* className, int32_t length);
+// Receives the script classes found in a game assembly, one call per class, with a description of
+// the class's fields as a JSON array (see ManagedApi::getScriptClasses, and
+// ParseScriptClassDescription in Scripting/ScriptFields.h).
+using ScriptClassReceiver = void (*)(void* receiver, const char* className, int32_t length, const char* fields, int32_t fieldsLength);
+
+// Receives a piece of UTF-8 text from managed code, valid only for the call.
+using ScriptTextReceiver = void (*)(void* receiver, const char* text, int32_t length);
 
 // The managed functions the engine can call (Pikzel.Interop.ManagedApi), filled in by
 // Initialize. Each returns a ScriptResult, with any other result through an out pointer.
@@ -370,7 +383,9 @@ struct ManagedApi {
    // context, no script instances may exist.
    ScriptResult (*loadGameAssembly)(const ScriptLoad* load, ScriptLoadResult* result);
    // Calls receive once for each script class in the game assembly: every public, non-abstract
-   // subclass of Pikzel.Script with a parameterless constructor.
+   // subclass of Pikzel.Script with a parameterless constructor. Each comes with its exposed
+   // fields, their types and their defaults, which the class's constructor gives them: the
+   // managed side makes an instance of each class, with no entity, to read them.
    ScriptResult (*getScriptClasses)(void* receiver, ScriptClassReceiver receive);
    // Runs one frame of scripts (see ScriptUpdate). An exception in a script does not fail the
    // call: the instance is disabled and the rest carry on.
@@ -378,6 +393,15 @@ struct ManagedApi {
    // Calls each event's handler on its receiver's script, in order (see ScriptEvents). As with
    // updateScripts, an exception in a handler disables only that script.
    ScriptResult (*deliverPhysicsEvents)(const ScriptEvents* events);
+
+   // Script fields, for the editor while the game plays (see "Script fields" in
+   // docs/Scripting.md). getScriptFields calls receive once, with the current values of the
+   // exposed fields of the entity's script instance, as a JSON object in the Script component's
+   // format; not at all if the entity has no instance. setScriptField sets one exposed field of
+   // the instance from a value in that format, {"type": ..., "value": ...}, and sets isSet to 1 if
+   // the instance has the field, with that type, and the value fits it.
+   ScriptResult (*getScriptFields)(ScriptContext* context, uint64_t entity, void* receiver, ScriptTextReceiver receive);
+   ScriptResult (*setScriptField)(ScriptContext* context, uint64_t entity, const char* name, int32_t nameLength, const char* value, int32_t valueLength, int32_t* isSet);
 };
 
 // The size of every type shared across the boundary, and the offsets most likely to differ, for

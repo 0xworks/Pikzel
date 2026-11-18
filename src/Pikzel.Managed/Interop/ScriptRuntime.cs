@@ -108,8 +108,7 @@ internal static unsafe class ScriptRuntime {
             s_gameContext = context;
             s_classes = classes;
             for (int i = 0; i < load->InstanceCount; ++i) {
-               ScriptCreate* instance = &load->Instances[i];
-               Recreate(instance->Entity, Bootstrap.StringFromNative(instance->ClassName, instance->ClassNameLength), states, result);
+               Recreate(&load->Instances[i], states, result);
             }
             if (previous != null) {
                WaitForUnload(previous, result);
@@ -127,18 +126,67 @@ internal static unsafe class ScriptRuntime {
    }
 
 
+   // Reports each script class, with a description of its exposed fields and their defaults
+   // (ScriptFields.Describe). The engine asks once after each load, so the editor's field lists
+   // follow the scripts as they are rebuilt.
    [UnmanagedCallersOnly]
-   internal static ScriptResult GetScriptClasses(void* receiver, delegate* unmanaged<void*, byte*, int, void> receive) {
+   internal static ScriptResult GetScriptClasses(void* receiver, delegate* unmanaged<void*, byte*, int, byte*, int, void> receive) {
       try {
-         foreach (string className in s_classes.Keys) {
-            byte[] utf8 = Encoding.UTF8.GetBytes(className);
-            fixed (byte* text = utf8) {
-               receive(receiver, text, utf8.Length);
+         foreach ((string className, Type type) in s_classes) {
+            byte[] name = Encoding.UTF8.GetBytes(className);
+            byte[] fields = Encoding.UTF8.GetBytes(DescribeClass(type));
+            fixed (byte* nameText = name)
+            fixed (byte* fieldsText = fields) {
+               receive(receiver, nameText, name.Length, fieldsText, fields.Length);
             }
          }
          return ScriptResult.Success;
       } catch (Exception exception) {
          return Bootstrap.ReportException(nameof(GetScriptClasses), exception);
+      }
+   }
+
+
+   // The current values of the exposed fields of the entity's script instance, for the editor
+   // while the game plays. Called between frames, with a context of its own, since entities are
+   // written by their Ids, which takes the engine.
+   [UnmanagedCallersOnly]
+   internal static ScriptResult GetScriptFields(void* context, ulong handle, void* receiver, delegate* unmanaged<void*, byte*, int, void> receive) {
+      try {
+         s_context = context;
+         if (s_instances.TryGetValue(handle, out Instance? instance)) {
+            byte[] values = Encoding.UTF8.GetBytes(ScriptFields.CaptureExposed(instance.Script));
+            fixed (byte* text = values) {
+               receive(receiver, text, values.Length);
+            }
+         }
+         return ScriptResult.Success;
+      } catch (Exception exception) {
+         return Bootstrap.ReportException(nameof(GetScriptFields), exception);
+      } finally {
+         s_context = null;
+      }
+   }
+
+
+   // Sets one exposed field of the entity's script instance, as the editor does when a field is
+   // edited while the game plays. Nothing else is called: the script sees the new value the next
+   // time it reads the field.
+   [UnmanagedCallersOnly]
+   internal static ScriptResult SetScriptField(void* context, ulong handle, byte* name, int nameLength, byte* value, int valueLength, int* isSet) {
+      try {
+         *isSet = 0;
+         s_context = context;
+         if (s_instances.TryGetValue(handle, out Instance? instance)) {
+            string fieldName = Bootstrap.StringFromNative(name, nameLength);
+            string fieldValue = Bootstrap.StringFromNative(value, valueLength);
+            *isSet = ScriptFields.SetExposedField(instance.Script, fieldName, fieldValue) ? 1 : 0;
+         }
+         return ScriptResult.Success;
+      } catch (Exception exception) {
+         return Bootstrap.ReportException(nameof(SetScriptField), exception);
+      } finally {
+         s_context = null;
       }
    }
 
@@ -155,7 +203,7 @@ internal static unsafe class ScriptRuntime {
          }
          for (int i = 0; i < update->CreatedCount; ++i) {
             ScriptCreate* create = &update->Created[i];
-            Create(create->Entity, Bootstrap.StringFromNative(create->ClassName, create->ClassNameLength));
+            Create(create->Entity, Bootstrap.StringFromNative(create->ClassName, create->ClassNameLength), Bootstrap.StringFromNative(create->Fields, create->FieldsLength));
          }
          float deltaTime = update->DeltaTime;
          for (int i = 0; i < update->UpdatedCount; ++i) {
@@ -201,14 +249,43 @@ internal static unsafe class ScriptRuntime {
    }
 
 
-   private static void Create(ulong handle, string className) {
+   // Makes the instance, sets the fields its Script component overrides, then calls OnCreate, so
+   // that OnCreate sees the values chosen in the editor.
+   private static void Create(ulong handle, string className, string overrides) {
       if (s_instances.Remove(handle)) {
          // The engine destroys an instance before creating another for the same entity, so this
          // is a mistake in the engine's bookkeeping. The old instance is dropped.
          Log.Error($"A script instance was created for entity '{new Entity(handle).Name}' while it still had one");
       }
       if (Construct(handle, className) is Instance instance) {
+         ApplyOverrides(instance, overrides);
          Run(instance, Phase.OnCreate, 0.0f);
+      }
+   }
+
+
+   // Values that cannot be read at all (a hand-edited scene) are reported, and the instance runs
+   // with its defaults: the component keeps the values, for someone to put right.
+   private static void ApplyOverrides(Instance instance, string overrides) {
+      if (overrides.Length == 0) {
+         return;
+      }
+      try {
+         ScriptFields.ApplyOverrides(instance.Script, overrides);
+      } catch (Exception exception) {
+         Log.Error($"The field values of script {instance.ClassName} on entity '{SafeName(instance.Script.Entity)}' could not be read, so it starts with its defaults: {exception.Message}");
+      }
+   }
+
+
+   // A class's description, or an empty one if describing it fails, which is reported: the class
+   // can still be chosen and run, without fields to edit.
+   private static string DescribeClass(Type type) {
+      try {
+         return ScriptFields.Describe(type);
+      } catch (Exception exception) {
+         Log.Error($"The fields of script {type.FullName} could not be described for the editor: {exception}");
+         return "[]";
       }
    }
 
@@ -300,8 +377,11 @@ internal static unsafe class ScriptRuntime {
    }
 
 
-   // Step 4 of a reload, for one instance the engine had asked for.
-   private static void Recreate(ulong handle, string className, Dictionary<ulong, string?> states, ScriptLoadResult* result) {
+   // Step 4 of a reload, for one instance the engine had asked for. One that is made new, rather
+   // than carried over, gets its Script component's field values, as at any creation.
+   private static void Recreate(ScriptCreate* create, Dictionary<ulong, string?> states, ScriptLoadResult* result) {
+      ulong handle = create->Entity;
+      string className = Bootstrap.StringFromNative(create->ClassName, create->ClassNameLength);
       if (!s_classes.ContainsKey(className)) {
          ++result->MissingCount;
          Log.Warn($"Entity '{SafeName(new Entity(handle))}' has script class '{className}', which the rebuilt scripts do not have. It will not run until a class of that name is back.");
@@ -326,6 +406,7 @@ internal static unsafe class ScriptRuntime {
             ++result->RestoredCount;
          }
       } else {
+         ApplyOverrides(instance, Bootstrap.StringFromNative(create->Fields, create->FieldsLength));
          Run(instance, Phase.OnCreate, 0.0f);
          if (instance.IsDisabled) {
             ++result->FailedCount;

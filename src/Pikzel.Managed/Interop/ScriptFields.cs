@@ -1,14 +1,21 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Text.Json.Nodes;
 
 namespace Pikzel.Interop {
 
-// A script instance's fields as JSON, and back: what hot reload carries from an old instance to
-// the new one that replaces it (see "Hot reload" in docs/Scripting.md).
+// A script instance's fields as JSON, and back. Two things use it, with one format:
+//
+//  - Hot reload carries every field it can from an old instance to the new one that replaces it
+//    (see "Hot reload" in docs/Scripting.md): Capture and Restore.
+//  - The editor shows a script's exposed fields, and the Script component saves the values
+//    changed there with the scene, which are set on each new instance before its OnCreate (see
+//    "Script fields" in docs/Scripting.md): Describe, CaptureExposed, ApplyOverrides and
+//    SetExposedField.
 //
 //    {
 //       "Speed":   { "type": "float",   "value": 2.5 },
@@ -17,35 +24,41 @@ namespace Pikzel.Interop {
 //       "Mode":    { "type": "enum",    "value": "Chasing" }
 //    }
 //
-// Each field is named as it is in C#, and its value is tagged with its type. A value is restored
-// only into a field of the same name whose type has the same tag, so a field whose type changed
-// keeps what the new class's constructor gave it, as does a field that is new; a value for a
-// field that no longer exists is ignored.
+// Each field is named as it is in C#, and its value is tagged with its type. A value is set only
+// on a field of the same name whose type has the same tag, so a field whose type changed keeps
+// what the class's constructor gave it, as does a field that is new; a value for a field that no
+// longer exists is ignored (and, in a scene, kept, for the editor to show as stale).
+//
+// The two uses differ only in how they write entities (Entity, and the physics views of one).
+// A reload is within one play, and writes the script handle, a number. A scene outlives the play
+// session, and handles with it, so the scene form writes the entity's Id instead, as 16
+// hexadecimal digits, as a scene file writes Ids everywhere else, or "" for none (FieldForm).
 //
 // The state is captured as text, not kept as objects: nothing in it can refer to the old
-// assembly's types (a boxed enum would), which would stop the old assembly unloading. The same
-// format, of the same encoder, is meant for script fields shown in the editor and saved with the
-// scene (phase 5), which is why it is JSON, like the scene files, rather than something private to
-// reloading. Phase 5 will save a narrower set of fields (public ones, and those marked to be
-// saved), but in this format.
+// assembly's types (a boxed enum would), which would stop the old assembly unloading.
 //
 // The types are a closed set, as the engine's component fields are (see ComponentReflection.md):
 // bool, int, uint, long, ulong, float, double, string, Vector2, Vector3, Vector4, Quaternion,
 // Entity, any enum, stored by name, and the engine's views of an entity's physics (RigidBody,
-// CharacterController and the joints), which are an Entity and nothing else, and are stored as
-// its handle. Fields of other types (arrays, lists, classes, other scripts) are not carried, and
-// start again from the new constructor's value.
+// CharacterController and the joints), which are an Entity and nothing else. Fields of other types
+// (arrays, lists, classes, other scripts) are neither carried nor exposed.
 internal static class ScriptFields {
+   // How entities are written: as script handles, for a reload, or as Ids, for a scene.
+   internal enum FieldForm {
+      Reload,
+      Scene,
+   }
+
    // Fields already reported as not carried over, by "Class.field", so each is reported once.
    // Strings only: nothing here refers to a game type.
    private static readonly HashSet<string> s_reportedFields = new();
 
 
-   // The fields that make up an instance's state: every instance field declared by its class and
-   // the classes between it and Script, public or private, except readonly fields (the
-   // constructor sets those, and the new constructor's value is the right one) and fields marked
-   // [NonSerialized]. A private field of a base class with the name of one further down is left
-   // out, as the names identify the fields.
+   // The fields that make up an instance's state, for a reload: every instance field declared by
+   // its class and the classes between it and Script, public or private, except readonly fields
+   // (the constructor sets those, and the new constructor's value is the right one) and fields
+   // marked [NonSerialized]. A private field of a base class with the name of one further down is
+   // left out, as the names identify the fields.
    internal static List<FieldInfo> GetStateFields(Type type) {
       var fields = new List<FieldInfo>();
       var names = new HashSet<string>();
@@ -64,6 +77,40 @@ internal static class ScriptFields {
    }
 
 
+   // The fields the editor shows and a scene saves: public instance fields, and private or
+   // protected ones marked [SerializeField], of a supported type, except readonly ones and those
+   // marked [NonSerialized]. Narrower than a reload's, which carries private state too: these are
+   // the script's settings, chosen by whoever wrote it, not its workings.
+   //
+   // In the order they are declared, base classes' first, as an inspector lists them. (Reflection
+   // does not promise declaration order, but metadata tokens follow it.) A field hidden by one of
+   // the same name further down is left out.
+   internal static List<FieldInfo> GetExposedFields(Type type) {
+      var declared = new List<List<FieldInfo>>();
+      var names = new HashSet<string>();
+      const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+      for (Type? current = type; current != null && current != typeof(Script); current = current.BaseType) {
+         var fields = new List<FieldInfo>();
+         foreach (FieldInfo field in current.GetFields(flags).OrderBy(field => field.MetadataToken)) {
+            if (IsExposed(field) && names.Add(field.Name)) {
+               fields.Add(field);
+            }
+         }
+         declared.Add(fields);
+      }
+      declared.Reverse();
+      return declared.SelectMany(fields => fields).ToList();
+   }
+
+
+   private static bool IsExposed(FieldInfo field) {
+      bool isChosen = field.IsPublic || field.IsDefined(typeof(SerializeFieldAttribute), false);
+      return isChosen && !field.IsInitOnly && !field.IsLiteral && !field.IsDefined(typeof(NonSerializedAttribute), false) && GetTypeTag(field.FieldType) != null;
+   }
+
+
+   // --- Hot reload ---
+
    // The script's state fields as JSON text. A field of a type that cannot be carried is left out,
    // and reported once (as a warning if it holds another script, which the rules say not to do).
    internal static string Capture(Script script) {
@@ -75,10 +122,7 @@ internal static class ScriptFields {
             ReportNotCarried(type, field);
             continue;
          }
-         state[field.Name] = new JsonObject {
-            ["type"] = tag,
-            ["value"] = ToJson(field.GetValue(script), field.FieldType),
-         };
+         state[field.Name] = MakeEntry(tag, ToJson(field.GetValue(script), field.FieldType, FieldForm.Reload));
       }
       return state.ToJsonString();
    }
@@ -87,21 +131,130 @@ internal static class ScriptFields {
    // Sets the script's fields from state, where the name and type tag both match. A value that
    // cannot be read as its type (a hand-edited file, say) leaves its field as it was.
    internal static void Restore(Script script, string state) {
-      if (JsonNode.Parse(state) is not JsonObject fields) {
-         return;
+      if (JsonNode.Parse(state) is JsonObject fields) {
+         SetFields(script, GetStateFields(script.GetType()), fields, FieldForm.Reload);
       }
-      foreach (FieldInfo field in GetStateFields(script.GetType())) {
-         string? tag = GetTypeTag(field.FieldType);
-         if (tag == null || fields[field.Name] is not JsonObject saved || (string?)saved["type"] != tag) {
-            continue;
+   }
+
+
+   // --- Exposed fields ---
+
+   // The class's exposed fields, as a JSON array for the engine, which keeps it as plain data:
+   //
+   //    [{ "name": "Speed", "type": "float", "default": 2.5, "min": 0, "max": 10, "units": "m/s", "tooltip": "..." },
+   //     { "name": "Mode", "type": "enum", "default": "Idle", "enumValues": ["Idle", "Chasing"] }]
+   //
+   // The defaults are what the class's constructor and field initialisers give, read from an
+   // instance made for the purpose, with no entity, and dropped at once. A constructor that needs
+   // the engine cannot run then (the engine API is only usable from OnCreate on): the defaults
+   // are the types' own (0, false, null), and the class is reported, once.
+   internal static string Describe(Type type) {
+      List<FieldInfo> fields = GetExposedFields(type);
+      object? instance = fields.Count > 0 ? MakeDefaultInstance(type) : null;
+      var description = new JsonArray();
+      foreach (FieldInfo field in fields) {
+         object? value = instance != null ? field.GetValue(instance) : (field.FieldType.IsValueType ? Activator.CreateInstance(field.FieldType) : null);
+         var entry = new JsonObject {
+            ["name"] = field.Name,
+            ["type"] = GetTypeTag(field.FieldType),
+            ["default"] = ToJson(value, field.FieldType, FieldForm.Scene),
+         };
+         if (field.FieldType.IsEnum) {
+            entry["enumValues"] = new JsonArray(Enum.GetNames(field.FieldType).Select(name => (JsonNode)JsonValue.Create(name)).ToArray());
          }
-         try {
-            if (TryFromJson(saved["value"], field.FieldType, out object? value)) {
-               field.SetValue(script, value);
-            }
-         } catch (Exception exception) when (exception is FormatException or InvalidOperationException or OverflowException) {
-            // Left as the constructor set it.
+         if (field.GetCustomAttribute<RangeAttribute>() is RangeAttribute range) {
+            entry["min"] = range.Min;
+            entry["max"] = range.Max;
          }
+         if (field.GetCustomAttribute<UnitsAttribute>() is UnitsAttribute units) {
+            entry["units"] = units.Text;
+         }
+         if (field.GetCustomAttribute<TooltipAttribute>() is TooltipAttribute tooltip) {
+            entry["tooltip"] = tooltip.Text;
+         }
+         description.Add(entry);
+      }
+      return description.ToJsonString();
+   }
+
+
+   // The current values of the script's exposed fields, as an object in the scene's form.
+   internal static string CaptureExposed(Script script) {
+      var values = new JsonObject();
+      foreach (FieldInfo field in GetExposedFields(script.GetType())) {
+         values[field.Name] = MakeEntry(GetTypeTag(field.FieldType)!, ToJson(field.GetValue(script), field.FieldType, FieldForm.Scene));
+      }
+      return values.ToJsonString();
+   }
+
+
+   // Sets the script's exposed fields from a Script component's Fields (an object in the scene's
+   // form), where the name and type tag both match. Values that do not match any field are left
+   // alone: the component keeps them, and the editor shows them as stale.
+   internal static void ApplyOverrides(Script script, string overrides) {
+      if (JsonNode.Parse(overrides) is JsonObject fields) {
+         SetFields(script, GetExposedFields(script.GetType()), fields, FieldForm.Scene);
+      }
+   }
+
+
+   // Sets one exposed field from a value in the scene's form, { "type": ..., "value": ... }.
+   // Returns whether the script has the field, with that type, and the value fits it.
+   internal static bool SetExposedField(Script script, string name, string value) {
+      FieldInfo? field = GetExposedFields(script.GetType()).Find(field => field.Name == name);
+      if (field == null || JsonNode.Parse(value) is not JsonObject entry) {
+         return false;
+      }
+      return TrySetField(script, field, entry, FieldForm.Scene);
+   }
+
+
+   // --- Shared ---
+
+   private static JsonObject MakeEntry(string tag, JsonNode? value) {
+      return new JsonObject {
+         ["type"] = tag,
+         ["value"] = value,
+      };
+   }
+
+
+   private static void SetFields(Script script, List<FieldInfo> fields, JsonObject values, FieldForm form) {
+      foreach (FieldInfo field in fields) {
+         if (values[field.Name] is JsonObject entry) {
+            TrySetField(script, field, entry, form);
+         }
+      }
+   }
+
+
+   private static bool TrySetField(Script script, FieldInfo field, JsonObject entry, FieldForm form) {
+      string? tag = GetTypeTag(field.FieldType);
+      if (tag == null || (string?)entry["type"] != tag) {
+         return false;
+      }
+      try {
+         if (TryFromJson(entry["value"], field.FieldType, form, out object? value)) {
+            field.SetValue(script, value);
+            return true;
+         }
+      } catch (Exception exception) when (exception is FormatException or InvalidOperationException or OverflowException) {
+         // Left as it was.
+      }
+      return false;
+   }
+
+
+   // An instance of the class made only to read its fields' initial values, or null, reported, if
+   // its constructor throws. It has no entity, and no context to reach the engine with. Classes
+   // are described once each time the scripts are loaded, so this is reported once per build.
+   private static object? MakeDefaultInstance(Type type) {
+      try {
+         return Activator.CreateInstance(type);
+      } catch (Exception exception) {
+         Exception cause = exception is TargetInvocationException { InnerException: Exception inner } ? inner : exception;
+         Log.Warn($"The constructor of script {type.FullName} threw when making an instance to read its fields' defaults, so the editor shows them as 0, false or empty. Constructors run with no entity, before the engine API can be used: find entities in OnCreate instead. ({cause.GetType().Name}: {cause.Message})");
+         return null;
       }
    }
 
@@ -142,6 +295,7 @@ internal static class ScriptFields {
 
    private static object FromEntity(Entity entity, Type type) {
       return type switch {
+         _ when type == typeof(Entity) => entity,
          _ when type == typeof(RigidBody) => entity.RigidBody,
          _ when type == typeof(CharacterController) => entity.CharacterController,
          _ when type == typeof(HingeJoint) => entity.HingeJoint,
@@ -155,7 +309,26 @@ internal static class ScriptFields {
    }
 
 
-   private static JsonNode? ToJson(object? value, Type type) {
+   private static Entity? ToEntity(object value) {
+      return value switch {
+         Entity e => e,
+         RigidBody view => view.Entity,
+         CharacterController view => view.Entity,
+         HingeJoint view => view.Entity,
+         SliderJoint view => view.Entity,
+         BallJoint view => view.Entity,
+         FixedJoint view => view.Entity,
+         DistanceJoint view => view.Entity,
+         WheelJoint view => view.Entity,
+         _ => null,
+      };
+   }
+
+
+   private static JsonNode? ToJson(object? value, Type type, FieldForm form) {
+      if (value != null && ToEntity(value) is Entity entity) {
+         return form == FieldForm.Reload ? JsonValue.Create(entity.Handle) : JsonValue.Create(EntityToId(entity));
+      }
       return value switch {
          null => null,
          Enum enumValue => JsonValue.Create(enumValue.ToString()),
@@ -171,21 +344,12 @@ internal static class ScriptFields {
          Vector3 v => new JsonArray(FloatToJson(v.X), FloatToJson(v.Y), FloatToJson(v.Z)),
          Vector4 v => new JsonArray(FloatToJson(v.X), FloatToJson(v.Y), FloatToJson(v.Z), FloatToJson(v.W)),
          Quaternion q => new JsonArray(FloatToJson(q.X), FloatToJson(q.Y), FloatToJson(q.Z), FloatToJson(q.W)),
-         Entity e => JsonValue.Create(e.Handle),
-         RigidBody view => JsonValue.Create(view.Entity.Handle),
-         CharacterController view => JsonValue.Create(view.Entity.Handle),
-         HingeJoint view => JsonValue.Create(view.Entity.Handle),
-         SliderJoint view => JsonValue.Create(view.Entity.Handle),
-         BallJoint view => JsonValue.Create(view.Entity.Handle),
-         FixedJoint view => JsonValue.Create(view.Entity.Handle),
-         DistanceJoint view => JsonValue.Create(view.Entity.Handle),
-         WheelJoint view => JsonValue.Create(view.Entity.Handle),
          _ => throw new ArgumentException($"{type} cannot be saved as a script field"),
       };
    }
 
 
-   private static bool TryFromJson(JsonNode? node, Type type, out object? value) {
+   private static bool TryFromJson(JsonNode? node, Type type, FieldForm form, out object? value) {
       value = null;
       if (type.IsEnum) {
          return node != null && Enum.TryParse(type, (string?)node, ignoreCase: false, out value);
@@ -196,6 +360,11 @@ internal static class ScriptFields {
       }
       if (node == null) {
          return false;
+      }
+      if (type == typeof(Entity) || IsEntityView(type)) {
+         var entity = new Entity(form == FieldForm.Reload ? (ulong)node : IdToEntity((string)node!));
+         value = FromEntity(entity, type);
+         return true;
       }
       value = type switch {
          _ when type == typeof(bool) => (bool)node,
@@ -209,11 +378,33 @@ internal static class ScriptFields {
          _ when type == typeof(Vector3) => new Vector3(Component(node, 0, 3), Component(node, 1, 3), Component(node, 2, 3)),
          _ when type == typeof(Vector4) => new Vector4(Component(node, 0, 4), Component(node, 1, 4), Component(node, 2, 4), Component(node, 3, 4)),
          _ when type == typeof(Quaternion) => new Quaternion(Component(node, 0, 4), Component(node, 1, 4), Component(node, 2, 4), Component(node, 3, 4)),
-         _ when type == typeof(Entity) => new Entity((ulong)node),
-         _ when IsEntityView(type) => FromEntity(new Entity((ulong)node), type),
          _ => null,
       };
       return value != null;
+   }
+
+
+   // An entity's Id, as a scene file writes it: 16 hexadecimal digits, or "" for none. An entity
+   // that has been destroyed has none.
+   private static unsafe string EntityToId(Entity entity) {
+      if (entity.IsNull) {
+         return "";
+      }
+      ulong id = 0;
+      if (Bootstrap.Native.GetEntityId(ScriptRuntime.RequireContext(), entity.Handle, &id) == 0 || id == 0) {
+         return "";
+      }
+      return id.ToString("x16", CultureInfo.InvariantCulture);
+   }
+
+
+   // The script handle of the entity with an Id, or 0 if there is none (it was deleted since).
+   private static unsafe ulong IdToEntity(string id) {
+      if (id.Length == 0) {
+         return 0;
+      }
+      ulong value = ulong.Parse(id, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+      return Bootstrap.Native.FindEntityById(ScriptRuntime.RequireContext(), value);
    }
 
 

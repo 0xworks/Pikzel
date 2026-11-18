@@ -14,17 +14,21 @@
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/MeshBounds.h"
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Scripting/ScriptFields.h"
+#include "Pikzel/Scripting/ScriptSystem.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <imgui_stdlib.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -162,9 +166,11 @@ bool ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, cons
 
 
 // A combo choosing an entity of the scene, by Id, or none; an entity dragged from the hierarchy
-// can be dropped on it too. Entities are listed by name, in the order of their names. An Id that
-// names no entity (deleted since) is shown as missing, until another is chosen.
-bool ChooseEntity(Id& id, const Scene& scene) {
+// can be dropped on it too. Entities are listed by name, in the order of their names, and with
+// required, only those that have that component (a dropped one is taken regardless, as the
+// component may be added to it later). An Id that names no entity (deleted since) is shown as
+// missing, until another is chosen.
+bool ChooseEntity(Id& id, const Scene& scene, const ComponentDescription* required = nullptr) {
    const Entity chosen = id.Value == 0 ? Entity{} : scene.FindEntity(id);
    const std::string preview = id.Value == 0 ? std::string("None") : (chosen.IsNull() ? std::string("<missing entity>") : GetEntityLabel(scene, chosen));
    bool isChanged = false;
@@ -175,7 +181,9 @@ bool ChooseEntity(Id& id, const Scene& scene) {
       }
       std::vector<std::pair<std::string, Id>> entities;
       scene.Each<const Id>([&](const Entity entity, const Id& entityId) {
-         entities.emplace_back(GetEntityLabel(scene, entity), entityId);
+         if (required == nullptr || required->has(scene, entity)) {
+            entities.emplace_back(GetEntityLabel(scene, entity), entityId);
+         }
       });
       std::ranges::sort(entities, {}, &std::pair<std::string, Id>::first);
       for (const auto& [label, entityId] : entities) {
@@ -325,6 +333,9 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    if (description.type == typeid(CharacterController)) {
       return DrawCharacterController(description, *static_cast<CharacterController*>(component), context);
    }
+   if (description.type == typeid(Script)) {
+      return DrawScript(*static_cast<Script*>(component), context);
+   }
    if (description.type == typeid(Animator)) {
       Animator& animator = *static_cast<Animator*>(component);
       EditResult result = DrawAnimator(animator, context);
@@ -393,6 +404,101 @@ EditResult DrawScriptClass(const char* label, std::string& className, const std:
    return result;
 }
 
+
+// What a widget reports, for one that is edited over several frames (a drag, typing).
+EditResult GetItemResult(const bool isChanged) {
+   return {.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
+}
+
+
+// What a widget reports, for one that is edited in a single click (a checkbox, a choice).
+EditResult GetInstantResult(const bool isChanged) {
+   return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+}
+
+
+// Rows of values that each override a default, as a graph's inputs on an Animator and a script's
+// fields on a Script do, drawn the same way for both: the value, muted while it is the default,
+// and a button at the right of the cell, Reset for a value that is set, or Remove for one that
+// nothing uses any more. BeginRow starts a row and sizes the value to leave room for the button,
+// wherever the value ends; DrawButton then draws the button, a single click, and so a whole edit
+// at once.
+class OverrideRows {
+public:
+   OverrideRows()
+   : m_ButtonWidth(ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f) {}
+
+   void BeginRow(const char* label) {
+      Widgets::Row(label);
+      m_ButtonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - m_ButtonWidth;
+      ImGui::SetNextItemWidth(-(m_ButtonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
+   }
+
+   bool DrawButton(const char* label, const bool isEnabled) const {
+      ImGui::SameLine();
+      ImGui::SetCursorPosX(m_ButtonX);
+      ImGui::BeginDisabled(!isEnabled);
+      const bool isClicked = ImGui::Button(label, {m_ButtonWidth, 0.0f});
+      ImGui::EndDisabled();
+      return isClicked;
+   }
+
+private:
+   float m_ButtonWidth = 0.0f;
+   float m_ButtonX = 0.0f;
+};
+
+
+// A script field's default, for the tooltip of its Reset button. Empty for vectors and rotations,
+// which are too long to read in one.
+std::string DescribeScriptFieldDefault(const ScriptFieldValue& value) {
+   switch (value.type) {
+      case ScriptFieldType::Bool:
+         return std::get<bool>(value.value) ? "on" : "off";
+      case ScriptFieldType::Int:
+      case ScriptFieldType::Long:
+         return std::format("{}", std::get<int64_t>(value.value));
+      case ScriptFieldType::Uint:
+      case ScriptFieldType::Ulong:
+         return std::format("{}", std::get<uint64_t>(value.value));
+      case ScriptFieldType::Float:
+      case ScriptFieldType::Double:
+         return std::format("{:g}", std::get<double>(value.value));
+      case ScriptFieldType::String:
+         return std::format("\"{}\"", std::get<std::string>(value.value));
+      case ScriptFieldType::Enum:
+         return std::get<std::string>(value.value);
+      case ScriptFieldType::Vector2:
+      case ScriptFieldType::Vector3:
+      case ScriptFieldType::Vector4:
+      case ScriptFieldType::Quaternion:
+         return {};
+      default:
+         // The defaults of entities and views of them are always none: a class cannot know the
+         // scene's entities.
+         return "none";
+   }
+}
+
+
+// Why a saved value no longer applies to its script (see ScriptFieldDescription::Accepts).
+std::string DescribeStaleScriptField(const ScriptFieldEntry& entry, const std::string& className, const ScriptClassDescription* description) {
+   if (description == nullptr) {
+      return std::format("The scripts have no class {}, so this value is not used. It is kept until the class is back, or it is removed.", className);
+   }
+   const ScriptFieldDescription* field = description->FindField(entry.name);
+   if (field == nullptr) {
+      return std::format("{} has no exposed field {}: it was renamed or removed, or is no longer public or [SerializeField]. The value is not used.", className, entry.name);
+   }
+   if (!entry.value) {
+      return std::format("The value cannot be read as a {}, so it is not used.", entry.tag.empty() ? std::string("value") : entry.tag);
+   }
+   if (entry.value->type != field->type) {
+      return std::format("{} is now a {}, not a {}, so this value is not used.", entry.name, GetScriptFieldTag(field->type), entry.tag);
+   }
+   return std::format("The enum of {} has no value named {} any more, so this value is not used.", entry.name, entry.text);
+}
+
 }
 
 
@@ -415,20 +521,295 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
          continue;
       }
       if (field.type == FieldType::String && field.settings.hint == FieldHint::ScriptClass && field.settings.isEditable) {
-         std::string& className = field.Get<std::string>(component);
-         result |= DrawScriptClass(field.label.c_str(), className, context.scriptClasses);
-         const ScopedId id("EditScript");
-         Widgets::Row("");
-         const ScopedDisabled disabled(className.empty());
-         if (ImGui::Button("Edit Script")) {
-            m_OnEditScript(className);
-         }
-         ImGui::SetItemTooltip("Open the class's source in the code editor (Scripts > Code Editor)");
+         result |= DrawScriptClassRow(field.label.c_str(), field.Get<std::string>(component), context);
          continue;
       }
       result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);
    }
    return result;
+}
+
+
+// A script class, chosen from the built scripts' classes, and Edit Script to open its source.
+EditResult PropertiesPanel::DrawScriptClassRow(const char* label, std::string& className, const EditorContext& context) {
+   const EditResult result = DrawScriptClass(label, className, context.scriptClasses);
+   const ScopedId id("EditScript");
+   Widgets::Row("");
+   const ScopedDisabled disabled(className.empty());
+   if (ImGui::Button("Edit Script")) {
+      m_OnEditScript(className);
+   }
+   ImGui::SetItemTooltip("Open the class's source in the code editor (Scripts > Code Editor)");
+   return result;
+}
+
+
+// A Script's class, then, under a heading of their own, a row for each field the class exposes,
+// and any saved values the class no longer takes (see "Script fields" in docs/Scripting.md). The
+// fields are laid out as a graph's inputs are on an Animator (see DrawGraphInputs and
+// OverrideRows), since both are values that override defaults set elsewhere.
+//
+// The component keeps only the values that differ from the class's defaults. A field it has no
+// value for shows its default, muted, and editing it adds one; Reset removes it again. While the
+// game plays, each row shows the instance's live value instead, read once a frame for the
+// selected entity, and an edit is also set on the instance at once. The component is changed as
+// it would be in edit mode, and so is undone, and put back when play stops, like any other edit
+// made while playing.
+//
+// A value the class no longer takes (its field was renamed, removed or retyped, or the class
+// itself is missing) is listed after the fields, with what changed in its tooltip, and kept until
+// it is removed here: nothing is dropped just because the scripts changed.
+EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
+   EditResult result;
+   {
+      const PropertyTable table("Script");
+      if (!table) {
+         return result;
+      }
+      result |= DrawScriptClassRow("Class", script.ClassName, context);
+   }
+
+   const std::optional<std::vector<ScriptFieldEntry>> saved = ReadScriptFields(script.Fields);
+   const auto found = std::ranges::find(context.scriptClassDescriptions, script.ClassName, &ScriptClassDescription::name);
+   const ScriptClassDescription* description = found != context.scriptClassDescriptions.end() ? &*found : nullptr;
+   const bool hasFields = description != nullptr && !description->fields.empty();
+   if (!hasFields && saved && saved->empty()) {
+      return result;
+   }
+   // A heading of their own, as for a graph's inputs: the fields are named by the script, and one
+   // called "Class" must not be mistaken for the component's own.
+   ImGui::SeparatorText("Script Fields");
+   const PropertyTable table("ScriptFields");
+   if (!table) {
+      return result;
+   }
+   OverrideRows rows;
+
+   if (!saved) {
+      // Only a hand-edited scene can get here: the editor writes nothing else.
+      rows.BeginRow("Fields");
+      {
+         const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);
+         std::string text = script.Fields;
+         ImGui::InputText("##Value", &text, ImGuiInputTextFlags_ReadOnly);
+      }
+      const bool isRemoved = rows.DrawButton("Remove", true);
+      ImGui::SetItemTooltip("The saved values are not a JSON object, so none of them is used. Remove them.");
+      if (isRemoved) {
+         script.Fields.clear();
+         result |= GetInstantResult(true);
+      }
+      return result;
+   }
+
+   std::vector<ScriptFieldEntry> live;
+   const bool isLive = context.isPlaying && context.scriptSystem != nullptr;
+   if (isLive) {
+      if (const std::optional<std::string> values = context.scriptSystem->GetScriptFields(context.selection)) {
+         live = ReadScriptFields(*values).value_or(std::vector<ScriptFieldEntry>{});
+      }
+   }
+   const auto findEntry = [](const std::vector<ScriptFieldEntry>& entries, const std::string& name) -> const ScriptFieldEntry* {
+      const auto entry = std::ranges::find(entries, name, &ScriptFieldEntry::name);
+      return entry != entries.end() ? &*entry : nullptr;
+   };
+
+   if (description != nullptr) {
+      for (const ScriptFieldDescription& field : description->fields) {
+         const ScriptFieldEntry* entry = findEntry(*saved, field.name);
+         const bool isSet = entry != nullptr && field.Accepts(*entry);
+         ScriptFieldValue value = isSet ? *entry->value : field.defaultValue;
+         if (const ScriptFieldEntry* liveEntry = findEntry(live, field.name); liveEntry != nullptr && liveEntry->value && liveEntry->value->type == field.type) {
+            value = *liveEntry->value;
+         }
+
+         const ScopedId id(field.name.c_str());
+         rows.BeginRow(field.label.c_str());
+         if (!field.tooltip.empty()) {
+            ImGui::SetItemTooltip("%s", field.tooltip.c_str());
+         }
+         EditResult edit;
+         {
+            std::optional<ScopedColor> muted;
+            if (!isSet) {
+               muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+            }
+            edit = DrawScriptFieldValue(field, value, context);
+         }
+         const bool isReset = rows.DrawButton("Reset", isSet);
+         const std::string defaultText = DescribeScriptFieldDefault(field.defaultValue);
+         if (defaultText.empty()) {
+            ImGui::SetItemTooltip("Use the class's default again.");
+         } else {
+            ImGui::SetItemTooltip("Use the class's default (%s) again.", defaultText.c_str());
+         }
+
+         if (isReset) {
+            script.Fields = RemoveScriptField(script.Fields, field.name);
+            if (isLive) {
+               context.scriptSystem->SetScriptField(context.selection, field.name, field.defaultValue);
+            }
+            result |= GetInstantResult(true);
+         } else if (edit) {
+            script.Fields = SetScriptField(script.Fields, field.name, value);
+            if (isLive) {
+               context.scriptSystem->SetScriptField(context.selection, field.name, value);
+            }
+            result |= edit;
+         }
+      }
+   }
+
+   // Saved values the class does not take, shown as saved, with a button each to remove them.
+   for (const ScriptFieldEntry& entry : *saved) {
+      const ScriptFieldDescription* field = description != nullptr ? description->FindField(entry.name) : nullptr;
+      if (field != nullptr && field->Accepts(entry)) {
+         continue;
+      }
+      const ScopedId id(entry.name.c_str());
+      const std::string reason = DescribeStaleScriptField(entry, script.ClassName, description);
+      rows.BeginRow(entry.name.c_str());
+      ImGui::SetItemTooltip("%s", reason.c_str());
+      {
+         const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);
+         std::string text = std::format("{} {}", entry.tag, entry.text);
+         ImGui::InputText("##Value", &text, ImGuiInputTextFlags_ReadOnly);
+      }
+      ImGui::SetItemTooltip("%s", reason.c_str());
+      const bool isRemoved = rows.DrawButton("Remove", true);
+      ImGui::SetItemTooltip("%s", reason.c_str());
+      if (isRemoved) {
+         script.Fields = RemoveScriptField(script.Fields, entry.name);
+         result |= GetInstantResult(true);
+      }
+   }
+   return result;
+}
+
+
+// The value column of a script field's row (see DrawScript), with the widget its type
+// takes: the same ones as component fields, for numbers, vectors, rotations (as Euler angles),
+// choices of enum values, and entities, chosen by name, and for a physics view, only from those
+// with the component it needs.
+EditResult PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context) {
+   const bool hasRange = field.min < field.max;
+   const ImGuiSliderFlags clamp = hasRange ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+   const float speed = hasRange ? (field.max - field.min) / 200.0f : 0.01f;
+   // The value's format, with the field's unit after it, as a graph input's or a component field's.
+   const auto format = [&](const char* number) {
+      return MakeNumberFormat(number, field.units);
+   };
+   switch (field.type) {
+      case ScriptFieldType::Bool: {
+         bool flag = std::get<bool>(value.value);
+         const bool isChanged = ImGui::Checkbox("##Value", &flag);
+         value.value = flag;
+         return GetInstantResult(isChanged);
+      }
+      case ScriptFieldType::Int: {
+         int32_t number = static_cast<int32_t>(std::get<int64_t>(value.value));
+         const int32_t min = static_cast<int32_t>(std::ceil(field.min));
+         const int32_t max = static_cast<int32_t>(std::floor(field.max));
+         const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_S32, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%d").c_str(), clamp);
+         value.value = int64_t{number};
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Long: {
+         int64_t number = std::get<int64_t>(value.value);
+         const int64_t min = static_cast<int64_t>(std::ceil(field.min));
+         const int64_t max = static_cast<int64_t>(std::floor(field.max));
+         const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_S64, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%lld").c_str(), clamp);
+         value.value = number;
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Uint: {
+         uint32_t number = static_cast<uint32_t>(std::get<uint64_t>(value.value));
+         const uint32_t min = static_cast<uint32_t>(std::max(0.0f, std::ceil(field.min)));
+         const uint32_t max = static_cast<uint32_t>(std::max(0.0f, std::floor(field.max)));
+         const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U32, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%u").c_str(), clamp);
+         value.value = uint64_t{number};
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Ulong: {
+         uint64_t number = std::get<uint64_t>(value.value);
+         const uint64_t min = static_cast<uint64_t>(std::max(0.0f, std::ceil(field.min)));
+         const uint64_t max = static_cast<uint64_t>(std::max(0.0f, std::floor(field.max)));
+         const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U64, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%llu").c_str(), clamp);
+         value.value = number;
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Float: {
+         float number = static_cast<float>(std::get<double>(value.value));
+         const bool isChanged = ImGui::DragFloat("##Value", &number, speed, field.min, field.max, format("%.3f").c_str(), clamp);
+         value.value = static_cast<double>(number);
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Double: {
+         double number = std::get<double>(value.value);
+         const double min = field.min;
+         const double max = field.max;
+         const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_Double, &number, speed, hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%.6g").c_str(), clamp);
+         value.value = number;
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::String: {
+         std::string text = std::get<std::string>(value.value);
+         const bool isChanged = ImGui::InputText("##Value", &text);
+         value.value = std::move(text);
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Enum: {
+         std::string& name = std::get<std::string>(value.value);
+         bool isChanged = false;
+         if (ImGui::BeginCombo("##Value", name.c_str())) {
+            for (const std::string& enumName : field.enumValues) {
+               if (ImGui::Selectable(enumName.c_str(), enumName == name)) {
+                  name = enumName;
+                  isChanged = true;
+               }
+            }
+            ImGui::EndCombo();
+         }
+         return GetInstantResult(isChanged);
+      }
+      case ScriptFieldType::Vector2:
+      case ScriptFieldType::Vector4: {
+         std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
+         const std::string vectorFormat = format("%.3f");
+         const bool isChanged = field.type == ScriptFieldType::Vector2 ? ImGui::DragFloat2("##Value", components.data(), speed, 0.0f, 0.0f, vectorFormat.c_str()) : ImGui::DragFloat4("##Value", components.data(), speed, 0.0f, 0.0f, vectorFormat.c_str());
+         return GetItemResult(isChanged);
+      }
+      case ScriptFieldType::Vector3: {
+         std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
+         std::array<float, 3> vector = {components[0], components[1], components[2]};
+         const std::string vectorFormat = format("%.3f");
+         const EditResult edit = Widgets::Vec3Value(vector, 0.0f, {.format = vectorFormat.c_str()});
+         components = {vector[0], vector[1], vector[2], 0.0f};
+         return edit;
+      }
+      case ScriptFieldType::Quaternion: {
+         std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
+         auto rotation = m_ScriptRotations.find(field.name);
+         if (rotation == m_ScriptRotations.end()) {
+            rotation = m_ScriptRotations.emplace(field.name, rtm::quat_identity()).first;
+         }
+         rotation->second = rtm::quat_load(components.data());
+         const EditResult edit = m_RotationEditor.EditValue(rotation->second);
+         rtm::quat_store(rotation->second, components.data());
+         return edit;
+      }
+      default: {
+         // An Entity, or a view of one, chosen from the scene's entities.
+         Id& id = std::get<Id>(value.value);
+         const std::string_view component = GetScriptViewComponent(field.type);
+         const ComponentDescription* required = component.empty() ? nullptr : context.components.Find(component);
+         const bool isChanged = ChooseEntity(id, context.scene, required);
+         if (required != nullptr) {
+            ImGui::SetItemTooltip("Entities with a %s", required->label.c_str());
+         }
+         return GetInstantResult(isChanged);
+      }
+   }
 }
 
 
@@ -790,23 +1171,11 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       return result;
    }
 
-   // Every row is a value with a button after it, at the right of the cell, whatever the width
-   // of the value before it. beginRow starts the row and sizes the value to leave room for the
-   // button; drawButton draws the button, a single click and so a whole edit at once.
-   const float buttonWidth = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-   const auto beginRow = [&](const std::string& name) {
-      Widgets::Row(name.c_str());
-      const float buttonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth;
-      ImGui::SetNextItemWidth(-(buttonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
-      return buttonX;
-   };
-   const auto drawButton = [&](const float buttonX, const char* label, const bool isEnabled) {
-      ImGui::SameLine();
-      ImGui::SetCursorPosX(buttonX);
-      ImGui::BeginDisabled(!isEnabled);
-      const bool isClicked = ImGui::Button(label, {buttonWidth, 0.0f});
-      ImGui::EndDisabled();
-      result |= EditResult{.isChanged = isClicked, .isStarted = isClicked, .isFinished = isClicked};
+   // Every row is a value with a button after it, Reset or Remove (see OverrideRows).
+   OverrideRows rows;
+   const auto drawButton = [&](const char* label, const bool isEnabled) {
+      const bool isClicked = rows.DrawButton(label, isEnabled);
+      result |= GetInstantResult(isClicked);
       return isClicked;
    };
 
@@ -815,7 +1184,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    // its default. A Bool input's value, held as 1 or 0, is shown as a checkbox.
    const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
-      const float buttonX = beginRow(name);
+      rows.BeginRow(name.c_str());
       {
          std::optional<ScopedColor> muted;
          if (isMuted) {
@@ -839,14 +1208,14 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
             result |= EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
          }
       }
-      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+      return drawButton(buttonLabel, isButtonEnabled);
    };
 
    // Draws one Vector3 or Quaternion, held as four floats (see AnimationVectorInput), and reports
    // the edit. A Quaternion is shown as angles in degrees, as a Transform's rotation is.
    const auto drawVectorRow = [&](const std::string& name, std::array<float, 4>& value, const AnimationVectorType type, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
-      const float buttonX = beginRow(name);
+      rows.BeginRow(name.c_str());
       {
          std::optional<ScopedColor> muted;
          if (isMuted) {
@@ -868,7 +1237,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
             result |= edit;
          }
       }
-      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+      return drawButton(buttonLabel, isButtonEnabled);
    };
 
    // Draws one clip, chosen from those made for the skeleton the Animator plays, and reports the
@@ -876,7 +1245,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection);
    const auto drawClipRow = [&](const std::string& name, AssetId& clip, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
-      const float buttonX = beginRow(name);
+      rows.BeginRow(name.c_str());
       {
          std::optional<ScopedColor> muted;
          if (isMuted) {
@@ -885,13 +1254,13 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
          const bool isChanged = ChooseClip(clip, "None (rest pose)", skeleton, context.assetDatabase);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
-      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+      return drawButton(buttonLabel, isButtonEnabled);
    };
 
    // Draws one IK target, the entity it follows, and reports the edit.
    const auto drawTargetRow = [&](const std::string& name, Id& target, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
-      const float buttonX = beginRow(name);
+      rows.BeginRow(name.c_str());
       {
          std::optional<ScopedColor> muted;
          if (isMuted) {
@@ -900,7 +1269,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
          const bool isChanged = ChooseEntity(target, context.scene);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
-      return drawButton(buttonX, buttonLabel, isButtonEnabled);
+      return drawButton(buttonLabel, isButtonEnabled);
    };
 
    for (const AnimationGraphInput& input : inputs) {

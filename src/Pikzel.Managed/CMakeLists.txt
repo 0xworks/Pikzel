@@ -10,6 +10,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Input.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Log.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Script.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/ScriptAttributes.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Time.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/Bootstrap.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/Diagnostics.cs"

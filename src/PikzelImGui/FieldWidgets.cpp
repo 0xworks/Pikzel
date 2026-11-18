@@ -86,7 +86,12 @@ std::string ToUtf8(const std::filesystem::path& path) {
 
 // ImGui formats are printf formats, so a % in the unit is doubled to print as itself.
 std::string MakeFloatFormat(const std::string_view unit) {
-   std::string format = "%.3f";
+   return MakeNumberFormat("%.3f", unit);
+}
+
+
+std::string MakeNumberFormat(const std::string_view number, const std::string_view unit) {
+   std::string format(number);
    if (!unit.empty()) {
       format += ' ';
       for (const char c : unit) {
@@ -429,6 +434,14 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
          if ((result = Widgets::Combo(label, index, names)) && index >= 0) {
             field.SetEnum(object, settings.enumValues[static_cast<std::size_t>(index)].value);
          }
+         break;
+      }
+
+      // What the object holds is known only to its owner (a Script's fields, say), which draws
+      // its own rows: here it is shown as it is.
+      case FieldType::JsonObject: {
+         const std::string& text = field.Get<std::string>(object);
+         Widgets::Text(label, text.empty() ? std::string("{}") : text);
          break;
       }
    }

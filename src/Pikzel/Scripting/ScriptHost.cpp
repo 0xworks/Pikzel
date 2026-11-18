@@ -321,15 +321,30 @@ NativeApi MakeNativeFunctions() {
 const NativeApi NativeFunctions = MakeNativeFunctions();
 
 
-// Collects the class names getScriptClasses reports (see ScriptClassReceiver).
-void ReceiveScriptClass(void* receiver, const char* className, const int32_t length) {
+// Collects the classes getScriptClasses reports, each with the description of its fields (see
+// ScriptClassReceiver).
+void ReceiveScriptClass(void* receiver, const char* className, const int32_t length, const char* fields, const int32_t fieldsLength) {
    try {
-      if (length < 0 || (!className && length > 0)) {
+      if (length < 0 || (!className && length > 0) || fieldsLength < 0 || (!fields && fieldsLength > 0)) {
          return;
       }
-      static_cast<std::vector<std::string>*>(receiver)->emplace_back(className, static_cast<size_t>(length));
+      auto& classes = *static_cast<std::vector<ScriptClassDescription>*>(receiver);
+      classes.push_back(ParseScriptClassDescription(std::string(className, static_cast<size_t>(length)), std::string_view(fields, static_cast<size_t>(fieldsLength))));
    } catch (...) {
       // Out of memory: the class is left out of the list.
+   }
+}
+
+
+// Keeps the text managed code passes to a ScriptTextReceiver.
+void ReceiveText(void* receiver, const char* text, const int32_t length) {
+   try {
+      if (length < 0 || (!text && length > 0)) {
+         return;
+      }
+      static_cast<std::optional<std::string>*>(receiver)->emplace(text, static_cast<size_t>(length));
+   } catch (...) {
+      // Out of memory: nothing is received.
    }
 }
 
@@ -450,14 +465,19 @@ std::optional<ScriptLoadResult> ScriptHost::LoadGameAssembly(const std::filesyst
    if (m_ManagedApi.loadGameAssembly(&load, &result) != ScriptResult::Success) {
       return std::nullopt;
    }
-   std::vector<std::string> classes;
+   std::vector<ScriptClassDescription> classes;
    if (m_ManagedApi.getScriptClasses(&classes, &ReceiveScriptClass) != ScriptResult::Success) {
       // The assembly is loaded, but its classes cannot be listed: none can be chosen.
       m_ScriptClasses.clear();
+      m_ScriptClassDescriptions.clear();
       return std::nullopt;
    }
-   std::ranges::sort(classes);
-   m_ScriptClasses = std::move(classes);
+   std::ranges::sort(classes, {}, &ScriptClassDescription::name);
+   m_ScriptClassDescriptions = std::move(classes);
+   m_ScriptClasses.clear();
+   for (const ScriptClassDescription& description : m_ScriptClassDescriptions) {
+      m_ScriptClasses.push_back(description.name);
+   }
    PKZL_CORE_LOG_INFO("Loaded game scripts from {}: {} script classes", utf8Path, m_ScriptClasses.size());
    return result;
 }
@@ -465,6 +485,17 @@ std::optional<ScriptLoadResult> ScriptHost::LoadGameAssembly(const std::filesyst
 
 const std::vector<std::string>& ScriptHost::GetScriptClasses() const {
    return m_ScriptClasses;
+}
+
+
+const std::vector<ScriptClassDescription>& ScriptHost::GetScriptClassDescriptions() const {
+   return m_ScriptClassDescriptions;
+}
+
+
+const ScriptClassDescription* ScriptHost::FindScriptClass(const std::string_view className) const {
+   const auto found = std::ranges::lower_bound(m_ScriptClassDescriptions, className, {}, &ScriptClassDescription::name);
+   return found != m_ScriptClassDescriptions.end() && found->name == className ? &*found : nullptr;
 }
 
 
@@ -477,6 +508,26 @@ bool ScriptHost::UpdateScripts(const ScriptUpdate& update) {
 bool ScriptHost::DeliverPhysicsEvents(const ScriptEvents& events) {
    AssertOwnerThread();
    return m_ManagedApi.deliverPhysicsEvents(&events) == ScriptResult::Success;
+}
+
+
+std::optional<std::string> ScriptHost::GetScriptFields(ScriptContext& context, const uint64_t entity) {
+   AssertOwnerThread();
+   std::optional<std::string> fields;
+   if (m_ManagedApi.getScriptFields(&context, entity, &fields, &ReceiveText) != ScriptResult::Success) {
+      return std::nullopt;
+   }
+   return fields;
+}
+
+
+bool ScriptHost::SetScriptField(ScriptContext& context, const uint64_t entity, const std::string_view name, const std::string_view value) {
+   AssertOwnerThread();
+   int32_t isSet = 0;
+   if (m_ManagedApi.setScriptField(&context, entity, name.data(), ToLength(name), value.data(), ToLength(value), &isSet) != ScriptResult::Success) {
+      return false;
+   }
+   return isSet != 0;
 }
 
 

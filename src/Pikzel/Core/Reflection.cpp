@@ -57,6 +57,8 @@ std::string_view GetFieldTypeName(const FieldType type) {
          return "QuaternionMap";
       case FieldType::List:
          return "List";
+      case FieldType::JsonObject:
+         return "JsonObject";
    }
    return {};
 }

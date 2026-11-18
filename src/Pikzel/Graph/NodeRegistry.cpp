@@ -70,6 +70,7 @@ std::array<float, 3> GetFieldTypeColor(const FieldType type) {
       case FieldType::Vector3Map:
       case FieldType::QuaternionMap:
       case FieldType::List:
+      case FieldType::JsonObject:
          return {0.75f, 0.6f, 0.4f};
    }
    return {0.75f, 0.6f, 0.4f};
@@ -132,6 +133,8 @@ std::any MakeDefaultValue(const FieldType type) {
       case FieldType::List:
          // As for an enum, the FieldType does not say what the elements are.
          return {};
+      case FieldType::JsonObject:
+         return std::string();
    }
    return {};
 }
@@ -180,6 +183,8 @@ FieldAccess GetAnyAccess(const FieldType type) {
          return &AccessAny<std::map<std::string, rtm::vector4f>>;
       case FieldType::QuaternionMap:
          return &AccessAny<std::map<std::string, rtm::quatf>>;
+      case FieldType::JsonObject:
+         return &AccessAny<std::string>;
       case FieldType::Enum:
       case FieldType::List:
          return nullptr;

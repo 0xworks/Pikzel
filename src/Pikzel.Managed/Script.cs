@@ -56,6 +56,12 @@ namespace Pikzel {
 // else, including static fields and references to other scripts, starts again from what the new
 // class's constructor gives it.
 //
+// Public fields, and private ones marked [SerializeField], are exposed: the editor shows them,
+// and values changed there are saved with the scene and set on the instance after its constructor
+// and before OnCreate (see ScriptAttributes.cs). The constructor and field initialisers give the
+// defaults, which the editor reads by making an instance with no entity: a constructor must not
+// use the engine API, which is only usable from OnCreate on.
+//
 // An exception thrown from any of them is logged, with the entity and class, and the instance is
 // disabled: it gets no more calls, OnDestroy included. Other scripts carry on.
 public abstract class Script {
