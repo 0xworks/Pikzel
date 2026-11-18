@@ -21,4 +21,19 @@ struct ProcessResult {
 // Blocks until the program exits. Throws std::runtime_error if the program cannot be started.
 ProcessResult RunProcess(const std::filesystem::path& program, std::span<const std::string> arguments, const std::filesystem::path& workingDirectory = {});
 
+// Starts a program, as a user would start an application, and returns without waiting for it:
+// the program carries on after this one exits, and nothing is read from it. The program is found
+// as RunProcess finds it, and its arguments are passed as RunProcess passes them.
+//
+// Throws std::runtime_error if the program cannot be started.
+void StartProcess(const std::filesystem::path& program, std::span<const std::string> arguments, const std::filesystem::path& workingDirectory = {});
+
+// Opens a file, folder or URL with whatever the operating system opens it with when it is
+// double-clicked: the program associated with a file's type, the file manager for a folder, the
+// program registered for a URL's scheme (a browser for https, an IDE for vscode:, and so on).
+// target is UTF-8. Returns without waiting.
+//
+// Throws std::runtime_error if nothing could be started to open it.
+void OpenWithDefaultApplication(const std::string& target);
+
 }

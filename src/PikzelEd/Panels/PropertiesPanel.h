@@ -7,6 +7,7 @@
 #include "PikzelImGui/JointPicker.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -44,10 +45,15 @@ struct Transform;
 // The Animator's section also lists the inputs of the graph it plays, read from the graph's
 // instance, which the animation system owns, with the values the Animator gives them, which
 // are saved and undone like the rest of the Animator.
+//
+// A Script's section has Edit Script, which reports the script's class to onEditScript, for the
+// editor to open its source in the code editor.
 class PropertiesPanel final : public Panel {
 public:
+   using EditScriptCallback = std::function<void(const std::string& className)>;
+
    // animation is the system playing the scene's Animators, for the inputs of their graphs.
-   explicit PropertiesPanel(AnimationSystem& animation);
+   PropertiesPanel(AnimationSystem& animation, EditScriptCallback onEditScript);
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -71,6 +77,7 @@ private:
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
 
    AnimationSystem& m_Animation;
+   EditScriptCallback m_OnEditScript;
    // Edits Transform's rotation, and Quaternion fields, as Euler angles.
    RotationEditor m_RotationEditor;
 

@@ -12,6 +12,7 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptHost.h"
+#include "PikzelEd/CodeEditor.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/ScriptProject.h"
@@ -31,6 +32,7 @@
 namespace Pikzel {
 
 class ClipViewerPanel;
+class ScriptsPanel;
 class ViewportPanel;
 
 // How the editor was left: quitting ends the program, closing the project goes back to the
@@ -102,6 +104,11 @@ struct EditorSettings {
 // properties panel offers for Script components. Play does not start if they fail to build: the
 // errors are in the console. If .NET cannot be started, the editor works without scripts.
 //
+// The editor shows the scripts but does not edit them: it opens them in the user's code editor
+// (see CodeEditor.h), chosen in Scripts > Code Editor and saved with the editor's settings. The
+// scripts panel lists them and makes new ones, the Script component's Edit Script opens its
+// class, and a compiler error in the console opens its file at the error.
+//
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
 // before the window.
@@ -152,6 +159,13 @@ private:
    // "Scripts" above). Returns false if they failed to build or load, which is reported. Does
    // nothing, successfully, for a project without scripts or if .NET is unavailable.
    bool BuildScripts();
+   // BuildScripts, without refreshing the scripts panel afterwards.
+   bool BuildAndLoadScripts();
+   // Open a file, a script class's source, or the scripts' whole C# project, in the code editor.
+   // Failures, such as a code editor that cannot be found, are reported in the console.
+   void OpenInCodeEditor(const SourceLocation& location);
+   void OpenScriptClass(const std::string& className);
+   void OpenScriptProject();
    // Reads the project's settings again, as they may have been edited by hand while the editor
    // was in the background, and gives the game the input actions they now define. Settings that
    // cannot be read are reported, and the ones already loaded kept.
@@ -191,8 +205,10 @@ private:
    void DrawUi();
    void DockNewPanel(const Panel& panel);
    void AddPanelSettingsHandler();
+   void AddCodeEditorSettingsHandler();
    void SavePanelStates();
    void DrawMenuBar();
+   void DrawScriptsMenu();
    // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
    void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
    void RunFileAction();
@@ -218,6 +234,9 @@ private:
    // The script classes of the loaded scripts, for the properties panel. Before m_Context.
    std::vector<std::string> m_ScriptClasses;
    bool m_AreScriptsLoaded = false;
+   // Which program opens source files, as saved in the editor's settings file (see
+   // AddCodeEditorSettingsHandler).
+   CodeEditorSettings m_CodeEditor;
    // The scene being edited or played, and the runtime systems that update it: animation,
    // cameras and the game's input. After the asset manager, whose assets it holds, and before
    // m_Context and the panels, which refer to its scene and systems.
@@ -245,6 +264,8 @@ private:
    ViewportPanel* m_Viewport = nullptr;
    // Also in m_Panels. Updated and rendered each frame, as its preview is a scene of its own.
    ClipViewerPanel* m_ClipViewer = nullptr;
+   // Also in m_Panels. Refreshed whenever the scripts are built.
+   ScriptsPanel* m_ScriptsPanel = nullptr;
 
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
