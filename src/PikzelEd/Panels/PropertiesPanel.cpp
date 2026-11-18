@@ -200,9 +200,10 @@ bool ChooseEntity(Id& id, const Scene& scene) {
 }
 
 
-PropertiesPanel::PropertiesPanel(AnimationSystem& animation)
+PropertiesPanel::PropertiesPanel(AnimationSystem& animation, EditScriptCallback onEditScript)
 : Panel("Properties")
-, m_Animation(animation) {}
+, m_Animation(animation)
+, m_OnEditScript(std::move(onEditScript)) {}
 
 
 void PropertiesPanel::OnImGui(EditorContext& context) {
@@ -414,7 +415,15 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
          continue;
       }
       if (field.type == FieldType::String && field.settings.hint == FieldHint::ScriptClass && field.settings.isEditable) {
-         result |= DrawScriptClass(field.label.c_str(), field.Get<std::string>(component), context.scriptClasses);
+         std::string& className = field.Get<std::string>(component);
+         result |= DrawScriptClass(field.label.c_str(), className, context.scriptClasses);
+         const ScopedId id("EditScript");
+         Widgets::Row("");
+         const ScopedDisabled disabled(className.empty());
+         if (ImGui::Button("Edit Script")) {
+            m_OnEditScript(className);
+         }
+         ImGui::SetItemTooltip("Open the class's source in the code editor (Scripts > Code Editor)");
          continue;
       }
       result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);

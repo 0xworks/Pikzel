@@ -22,6 +22,7 @@
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/InputPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
+#include "PikzelEd/Panels/ScriptsPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelEd/TransformGizmo.h"
@@ -32,6 +33,7 @@
 // internal API: stable in practice, and the documented way to do this, but not covered by
 // ImGui's compatibility promises.
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
@@ -194,9 +196,13 @@ Editor::Editor(const EditorSettings& settings)
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());
-   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_World.GetAnimation()));
+   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_World.GetAnimation(), [this](const std::string& className) {
+      OpenScriptClass(className);
+   }));
    // Before compiling and loading, so the console shows what they log.
-   m_Panels.push_back(std::make_unique<ConsolePanel>());
+   m_Panels.push_back(std::make_unique<ConsolePanel>([this](const SourceLocation& location) {
+      OpenInCodeEditor(location);
+   }));
    // After the console, so that it shows why, if .NET cannot be started. Scripts run after the
    // engine's own gameplay, as a game's systems do.
    try {
@@ -233,7 +239,32 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::move(assetBrowser));
    m_Panels.push_back(std::move(graphPanel));
    m_Panels.push_back(std::move(clipViewer));
+   auto scriptsPanel = std::make_unique<ScriptsPanel>(
+      m_ScriptProject,
+      ScriptsPanel::Callbacks{
+         .onOpen = [this](const SourceLocation& location) {
+            OpenInCodeEditor(location);
+         },
+         .onOpenProject = [this] {
+            OpenScriptProject();
+         },
+         .onBuild = [this] {
+            BuildScripts();
+         },
+         // A new script opens for editing, and is built so that its class can be chosen at once.
+         .onCreated = [this](const std::filesystem::path& path) {
+            PKZL_LOG_INFO("Created script '{}'", Filesystem::ToUtf8(path));
+            OpenInCodeEditor({.file = path});
+            if (!IsPlaying()) {
+               BuildScripts();
+            }
+         },
+      }
+   );
+   m_ScriptsPanel = scriptsPanel.get();
+   m_Panels.push_back(std::move(scriptsPanel));
    AddPanelSettingsHandler();
+   AddCodeEditorSettingsHandler();
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it.
@@ -453,7 +484,7 @@ void Editor::SetCollisionLayers(const CollisionLayers& layers) {
 }
 
 
-bool Editor::BuildScripts() {
+bool Editor::BuildAndLoadScripts() {
    if (!m_ScriptHost || !m_ScriptProject.Exists()) {
       return true;
    }
@@ -468,6 +499,40 @@ bool Editor::BuildScripts() {
       m_ScriptClasses = m_ScriptHost->GetScriptClasses();
    }
    return m_AreScriptsLoaded;
+}
+
+
+bool Editor::BuildScripts() {
+   const bool isBuilt = BuildAndLoadScripts();
+   // Files may have been added, removed or changed, whether or not they built.
+   if (m_ScriptsPanel != nullptr) {
+      m_ScriptsPanel->Refresh();
+   }
+   return isBuilt;
+}
+
+
+void Editor::OpenInCodeEditor(const SourceLocation& location) {
+   TryFileAction([&] {
+      Pikzel::OpenInCodeEditor(m_CodeEditor, location);
+   });
+}
+
+
+void Editor::OpenScriptClass(const std::string& className) {
+   if (const std::optional<SourceLocation> location = m_ScriptProject.FindClass(className)) {
+      OpenInCodeEditor(*location);
+   } else {
+      PKZL_LOG_ERROR("No source file in the project's Scripts folder declares class '{}'", className);
+   }
+}
+
+
+void Editor::OpenScriptProject() {
+   TryFileAction([&] {
+      const std::filesystem::path solution = m_ScriptProject.PrepareSolution();
+      OpenProjectInCodeEditor(m_CodeEditor, {.folder = m_ScriptProject.GetScriptsDirectory(), .projectFile = m_ScriptProject.FindProjectFile(), .solutionFile = solution});
+   });
 }
 
 
@@ -699,6 +764,53 @@ void Editor::AddPanelSettingsHandler() {
 }
 
 
+// The code editor is the user's choice for the machine, like the layout, so it is saved in the
+// same file, in a section of its own:
+//
+//    [CodeEditor][Settings]
+//    Kind=Custom
+//    Program=C:\Program Files\JetBrains\JetBrains Rider 2026.2\bin\rider64.exe
+//    FileArguments=--line {line} --column {column} {file}
+//    ProjectArguments={project}
+void Editor::AddCodeEditorSettingsHandler() {
+   ImGuiSettingsHandler handler;
+   handler.TypeName = "CodeEditor";
+   handler.TypeHash = ImHashStr(handler.TypeName);
+   handler.UserData = this;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char*) -> void* {
+      return &static_cast<Editor*>(handler->UserData)->m_CodeEditor;
+   };
+   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+      CodeEditorSettings& settings = *static_cast<CodeEditorSettings*>(entry);
+      const std::string_view setting = line;
+      const size_t equals = setting.find('=');
+      if (equals == std::string_view::npos) {
+         return;
+      }
+      const std::string_view key = setting.substr(0, equals);
+      const std::string_view value = setting.substr(equals + 1);
+      if (key == "Kind") {
+         settings.kind = FindCodeEditorKind(value).value_or(CodeEditorKind::SystemDefault);
+      } else if (key == "Program") {
+         settings.program = value;
+      } else if (key == "FileArguments") {
+         settings.fileArguments = value;
+      } else if (key == "ProjectArguments") {
+         settings.projectArguments = value;
+      }
+   };
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
+      const CodeEditorSettings& settings = static_cast<const Editor*>(handler->UserData)->m_CodeEditor;
+      out->appendf("[%s][Settings]\n", handler->TypeName);
+      out->appendf("Kind=%s\n", GetCodeEditorKindName(settings.kind));
+      out->appendf("Program=%s\n", settings.program.c_str());
+      out->appendf("FileArguments=%s\n", settings.fileArguments.c_str());
+      out->appendf("ProjectArguments=%s\n\n", settings.projectArguments.c_str());
+   };
+   ImGui::AddSettingsHandler(&handler);
+}
+
+
 // Records which panels are open, after they have drawn: closing one from its tab or the View
 // menu, or a panel opening itself to show something, all change it. A change marks ImGui's
 // settings as needing saving, as moving a panel does.
@@ -875,6 +987,8 @@ void Editor::DrawMenuBar() {
       ImGui::EndMenu();
    }
 
+   DrawScriptsMenu();
+
    if (ImGui::BeginMenu("Play")) {
       if (ImGui::MenuItem(IsPlaying() ? "Stop" : "Play", "Ctrl+P")) {
          isPlayToggleRequested = true;
@@ -924,6 +1038,61 @@ void Editor::DrawMenuBar() {
    }
 
    ImGui::EndMainMenuBar();
+}
+
+
+// Making and opening scripts, and choosing the code editor that opens them. A custom editor's
+// program and arguments are typed into the menu itself. Changing the choice marks ImGui's
+// settings as needing saving, which saves it (see AddCodeEditorSettingsHandler).
+void Editor::DrawScriptsMenu() {
+   if (!ImGui::BeginMenu("Scripts")) {
+      return;
+   }
+   if (ImGui::MenuItem("New Script...")) {
+      m_ScriptsPanel->RequestNewScript();
+   }
+   if (ImGui::MenuItem("Open C# Project", nullptr, false, m_ScriptProject.Exists())) {
+      OpenScriptProject();
+   }
+   ImGui::SetItemTooltip("Open the project's Scripts folder in the code editor");
+   if (ImGui::MenuItem("Build Scripts", nullptr, false, m_ScriptHost != nullptr && !IsPlaying())) {
+      BuildScripts();
+   }
+   ImGui::SetItemTooltip("Build the scripts now, if they changed, rather than when play starts");
+   ImGui::Separator();
+
+   if (ImGui::BeginMenu("Code Editor")) {
+      for (const CodeEditorKind kind : AllCodeEditorKinds) {
+#ifndef _WIN32
+         if (kind == CodeEditorKind::VisualStudio) {
+            continue;
+         }
+#endif
+         if (ImGui::MenuItem(GetCodeEditorKindName(kind), nullptr, m_CodeEditor.kind == kind)) {
+            m_CodeEditor.kind = kind;
+            ImGui::MarkIniSettingsDirty();
+         }
+      }
+      if (m_CodeEditor.kind == CodeEditorKind::Custom) {
+         ImGui::Separator();
+         ImGui::TextDisabled("Placeholders: {file} {line} {column} {folder} {project} {solution}");
+         const float width = ImGui::GetFontSize() * 28.0f;
+         bool isChanged = false;
+         ImGui::SetNextItemWidth(width);
+         isChanged |= ImGui::InputTextWithHint("Program", "Path to the editor's executable", &m_CodeEditor.program);
+         ImGui::SetNextItemWidth(width);
+         isChanged |= ImGui::InputText("File Arguments", &m_CodeEditor.fileArguments);
+         ImGui::SetItemTooltip("For opening a file, such as: --line {line} {file}");
+         ImGui::SetNextItemWidth(width);
+         isChanged |= ImGui::InputText("Project Arguments", &m_CodeEditor.projectArguments);
+         ImGui::SetItemTooltip("For opening the scripts' project: {folder} for the Scripts folder, {project} for its .csproj, or {solution} for a solution in Library that keeps the IDE's files out of Scripts");
+         if (isChanged) {
+            ImGui::MarkIniSettingsDirty();
+         }
+      }
+      ImGui::EndMenu();
+   }
+   ImGui::EndMenu();
 }
 
 
@@ -1048,6 +1217,7 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("Properties", leftBottom);
       ImGui::DockBuilderDockWindow("Assets", bottom);
       ImGui::DockBuilderDockWindow("Console", bottom);
+      ImGui::DockBuilderDockWindow("Scripts", bottom);
       // The graph panel and clip viewer share the centre with the viewport, as tabs behind it.
       ImGui::DockBuilderDockWindow("Graph", center);
       ImGui::DockBuilderDockWindow("Clip Viewer", center);

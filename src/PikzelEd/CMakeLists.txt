@@ -10,6 +10,8 @@ target_sources(
    PikzelEd
    PRIVATE
       Main.cpp
+      CodeEditor.h
+      CodeEditor.cpp
       Editor.h
       Editor.cpp
       EditorCamera.h
@@ -51,6 +53,8 @@ target_sources(
       Panels/InputPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
+      Panels/ScriptsPanel.h
+      Panels/ScriptsPanel.cpp
       Panels/Panel.h
       Panels/Panel.cpp
       Panels/ViewportPanel.h
