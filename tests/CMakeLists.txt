@@ -75,6 +75,7 @@ target_sources(
       Scene/SceneTests.cpp
       Scene/WorldTests.cpp
       Scripting/ScriptHostTests.cpp
+      Scripting/ScriptPhysicsTests.cpp
       Scripting/ScriptSystemTests.cpp
       Scripting/ScriptTestUtils.h
 )
@@ -108,7 +109,9 @@ pikzel_add_dotnet_project(
    PikzelTestScripts
    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TestScripts.csproj"
    OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/TestScripts"
-   SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TestScripts.cs"
+   SOURCES
+      "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TestScripts.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/PhysicsTestScripts.cs"
    PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    DEPENDS PikzelManaged
 )

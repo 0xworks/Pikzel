@@ -72,9 +72,22 @@ That last point is what makes editing during play work without special cases: dr
 
 - **Static** bodies never move in the simulation. Moving one teleports it.
 - **Kinematic** bodies follow their Transform, which gameplay or animation sets. Before the frame's steps, each is given the velocity that takes it from where it is to its Transform by the end of them (`b3Body_SetTargetTransform`), so it sweeps there, and contacts push dynamic bodies out of its way with unlimited force, as a moving platform or door should. While the world is paused they are teleported instead.
-- **Dynamic** bodies are moved by the simulation, and their poses are written to their Transforms. Gameplay moves them with `SetLinearVelocity` and `ApplyImpulse`, or teleports them by setting the Transform.
+- **Dynamic** bodies are moved by the simulation, and their poses are written to their Transforms. Gameplay moves them with velocities, impulses and forces (below), or teleports them by setting the Transform.
 
 A body is placed by its entity's world transform and its results written back relative to the parent, so bodies can be children of other entities. A dynamic body is simulated in world space, though: a parent that moves does not carry it along.
+
+### Moving dynamic bodies
+
+`PhysicsWorld` reads and drives a dynamic body by its entity, for gameplay and for scripts (see "Physics from scripts" in [Scripting.md](Scripting.md)):
+
+- `GetBodyType` (empty for an entity with no body) and `GetMass`, as Box3D worked it out from the colliders' densities.
+- `GetLinearVelocity`, `SetLinearVelocity`, `GetAngularVelocity`, `SetAngularVelocity`.
+- `ApplyImpulse`, at the centre of mass or at a world point, and `ApplyAngularImpulse`: an instant change of momentum, for a kick or a jump.
+- `ApplyForce`, at the centre of mass or at a world point, and `ApplyTorque`: a push over time, for thrust or wind.
+
+Impulses change the velocity at once. Forces need care, because of the fixed step: Box3D clears a body's forces at the end of every step, so a force applied once between frames would act for only the first of the frame's steps, and how far it pushed would depend on how many steps the frame took. Instead the world **accumulates** the forces and torques applied during a frame on the body's record, applies the total before *each* of the next Update's steps, and clears it at the end of that Update. A force applied every frame is therefore a steady force, whatever the frame rate, and one applied for one frame acts for that frame's time. A force at a point adds the torque `(point - centre of mass) x force` about where the centre of mass is when it is applied.
+
+Each does nothing to an entity without a dynamic body: static and kinematic bodies are moved by their Transforms. A dynamic character's body (see "Characters") takes linear velocities and impulses, an upward one launching it off the ground; angular ones do nothing, since its rotation is locked.
 
 ### The fixed time step
 
@@ -207,6 +220,8 @@ A `Collider` with `IsSensor` is a trigger volume: a Box3D sensor shape, which no
 
 **Who visits sensors.** Box3D only checks a shape against sensors if the shape has sensor events enabled. The world enables them on sensors (a sensor with them off looks for nothing) and on every dynamic and kinematic shape, but not on static ones: static scenery does not move, so it cannot enter or leave a sensor, and a trigger resting on the floor would otherwise report the floor. Contact and hit events are enabled on every solid shape; Box3D only reports contacts involving a body that moves, so this costs nothing for scenery against scenery, and collecting the events is cheap next to solving the contacts.
 
+**Sensors at floor level.** A character's capsule does not reach its feet: its bottom is held its step height above the ground by the ground spring (see "Characters"). A pressure plate or a pool made as a thin sensor lying on the floor is therefore never entered by a character walking over it. Make the sensor tall enough to reach into the capsule, a metre say, and draw the plate or pool as a separate thin mesh, as the Sandbox's `ScriptGame` scene does.
+
 **Kinematic characters.** A kinematic character has no body, so Box3D knows nothing of what it touches or which sensors it is inside. The world works both out once a frame, after the character moves: what it touches are the shapes of the collision planes from its last collide, and the sensors it is inside come from an overlap query of its capsule whose filter finds only sensors that accept the character's layer. It reports the difference from the last frame as begins and ends, and ends everything when the character is destroyed or stops being kinematic. Keyed by entity rather than shape, these events are not disturbed by a sensor being rebuilt. Dynamic characters are bodies, and Box3D reports their events like any other's.
 
 **Known rough edges.** A body rebuilt because its settings changed ends and begins its contacts again in the same frame. A torus, being several capsules, could begin the same contact twice if two of its capsules touch the same thing at once. Neither matters to the triggers below, and both could be filtered if a game needs it.
@@ -282,7 +297,7 @@ The Sandbox project's `Joints` scene has a door on a `HingeJoint` with limits an
 
 - `CastRay(origin, direction, maxDistance, ignored, layerMask)`: the first collider a ray hits.
 - `CastSphere(origin, radius, direction, maxDistance, ignored, layerMask)`: the first collider a moving sphere touches, a ray with thickness.
-- `OverlapSphere(center, radius, layerMask)`: every entity with a collider touching a sphere.
+- `OverlapSphere(center, radius, layerMask)`: every entity with a collider touching a sphere. An overload fills a vector the caller keeps, clearing it first, so a query made every frame need not allocate.
 
 A hit is a `PhysicsHit`: the entity, the point, the surface normal and the distance. Each Box3D shape's user data points at the record of the body it belongs to, which holds the entity, so turning a hit back into an entity costs nothing. The layer mask (all layers by default; `LayerMask(layer)` makes one for one layer) is Box3D's query filter (see "Collision layers"). Sensors are never hit. The entity to ignore, usually the one asking, is skipped in Box3D's callback rather than by a filter, since filters are about kinds of thing, not one entity.
 
@@ -309,5 +324,4 @@ Everything runs on the calling thread. Box3D can spread a step across worker thr
 - **Viewport handles for joints:** dragging a joint's pivot and axis in the viewport. They are set in the properties panel for now.
 - **Moving platforms for kinematic characters** (dynamic characters ride them already), and a spring arm for the third person camera using `CastSphere`.
 - **Editing collider sizes in the viewport**, with handles on the wireframes.
-- **Joints in the C# scripting layer**, once there is one: the components and `JointBreakEvent` are plain data with no physics types, ready to be handed across.
 - **Multithreaded stepping** through a job system.

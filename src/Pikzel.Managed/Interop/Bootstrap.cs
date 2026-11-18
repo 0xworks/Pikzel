@@ -34,7 +34,9 @@ internal static unsafe class Bootstrap {
    internal static ScriptResult Initialize(InteropLayout* layout, NativeApi* nativeApi, ManagedApi* managedApi) {
       // Checked before the tables are touched: if the layouts differ, reading or writing them
       // would read or write the wrong memory. Nothing can be logged yet, so the engine reports it.
-      if (!layout->Equals(InteropLayout.Expected) || !InteropLayout.AreMathTypesPacked()) {
+      // Entity must be exactly its 64-bit handle, as queries write handles straight into spans of
+      // entities (see Physics.OverlapSphere).
+      if (!layout->Equals(InteropLayout.Expected) || !InteropLayout.AreMathTypesPacked() || sizeof(Entity) != sizeof(ulong)) {
          return ScriptResult.LayoutMismatch;
       }
 
@@ -49,6 +51,7 @@ internal static unsafe class Bootstrap {
             LoadGameAssembly = &ScriptRuntime.LoadGameAssembly,
             GetScriptClasses = &ScriptRuntime.GetScriptClasses,
             UpdateScripts = &ScriptRuntime.UpdateScripts,
+            DeliverPhysicsEvents = &ScriptRuntime.DeliverPhysicsEvents,
          };
          return ScriptResult.Success;
       } catch (Exception exception) {

@@ -31,7 +31,12 @@ namespace Pikzel {
 //
 // Every property reads or writes the engine's scene at once, so reading the same property twice
 // in a frame asks the engine twice. Keep a value in a local while working with it.
-public readonly struct Entity : IEquatable<Entity> {
+//
+// Physics
+// -------
+// An entity's body, character controller and joints are reached through it (RigidBody,
+// CharacterController, HingeJoint and the rest; see Physics/EntityPhysics.cs).
+public readonly partial struct Entity : IEquatable<Entity> {
    // No entity.
    public static readonly Entity Null = default;
 
@@ -66,6 +71,16 @@ public readonly struct Entity : IEquatable<Entity> {
       ReadOnlySpan<byte> utf8 = NativeText.Encode(name, buffer);
       fixed (byte* text = utf8) {
          return new Entity(Bootstrap.Native.FindEntityByName(ScriptRuntime.RequireContext(), text, utf8.Length));
+      }
+   }
+
+   // Destroys the entity, and everything below it in the hierarchy, at the end of the current
+   // batch: once every script has had its OnUpdate this frame, or every physics event handler has
+   // run. Until then it is whole, so scripts and events later in the same batch still find it.
+   // Its own script's OnDestroy follows next frame, when the entity has gone.
+   public unsafe void Destroy() {
+      if (Handle != 0) {
+         Bootstrap.Native.DestroyEntity(ScriptRuntime.RequireContext(), Handle);
       }
    }
 

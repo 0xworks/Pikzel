@@ -237,6 +237,7 @@ target_sources(
       Scripting/ScriptHost.h
       Scripting/ScriptHost.cpp
       Scripting/ScriptInterop.h
+      Scripting/ScriptPhysicsApi.cpp
       Scripting/ScriptSystem.h
       Scripting/ScriptSystem.cpp
 )

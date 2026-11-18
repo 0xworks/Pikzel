@@ -34,6 +34,79 @@ internal struct TransformData {
    public static readonly TransformData Identity = new() { Translation = Vector3.Zero, Rotation = Quaternion.Identity, Scale = Vector3.One };
 }
 
+// Matches Pikzel::ScriptHit. Pikzel.PhysicsHit is the public form.
+[StructLayout(LayoutKind.Sequential)]
+internal struct HitData {
+   public ulong Entity;
+   public Vector3 Point;
+   public Vector3 Normal;
+   public float Distance;
+   public int Reserved;
+}
+
+// Matches Pikzel::ScriptJointField: what a joint wrapper reads or sets, which the engine maps to
+// each kind of joint's own field.
+internal enum JointField : int {
+   IsBroken = 0,
+   IsMotorEnabled = 1,
+   IsSpringEnabled = 2,
+   IsSteeringEnabled = 3,
+   MotorSpeed = 10,
+   MaxMotorForce = 11,
+   SpringTarget = 12,
+   TargetSteeringAngle = 13,
+   Current = 14,
+   CurrentTwistAngle = 15,
+   CurrentSpinSpeed = 16,
+   MotorVelocity = 20,
+   TargetRotation = 30,
+}
+
+// Matches Pikzel::ScriptCharacterState.
+[StructLayout(LayoutKind.Sequential)]
+internal struct CharacterStateData {
+   public Vector3 GroundVelocity;
+   public Vector3 GroundNormal;
+   public float VerticalSpeed;
+   public int IsGrounded;
+   public int HasGround;
+   public int Movement;
+}
+
+// Matches Pikzel::ScriptPhysicsEventKind.
+internal enum PhysicsEventKind : int {
+   SensorEnter = 0,
+   SensorExit = 1,
+   ContactBegin = 2,
+   ContactEnd = 3,
+   ContactHit = 4,
+   JointBreak = 5,
+}
+
+// One handler to call on one script. Matches Pikzel::ScriptPhysicsEvent, which says what each
+// field holds for each kind.
+[StructLayout(LayoutKind.Sequential)]
+internal struct PhysicsEventData {
+   public ulong Receiver;
+   public ulong Other;
+   public ulong Joint;
+   public Vector3 Point;
+   public Vector3 Normal;
+   public float ApproachSpeed;
+   public PhysicsEventKind Kind;
+   public JointType JointType;
+   public int Reserved;
+}
+
+// Matches Pikzel::ScriptEvents.
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ScriptEvents {
+   public void* Context;
+   public PhysicsEventData* Events;
+   public int EventCount;
+   public int Reserved;
+}
+
 // Matches Pikzel::ScriptCreate.
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ScriptCreate {
@@ -75,6 +148,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, int> IsEntityValid;
    public delegate* unmanaged<void*, ulong, byte**, int*, int> GetEntityName;
    public delegate* unmanaged<void*, byte*, int, ulong> FindEntityByName;
+   public delegate* unmanaged<void*, ulong, int> DestroyEntity;
 
    public delegate* unmanaged<void*, ulong, ScriptSpace, TransformData*, int> GetTransform;
    public delegate* unmanaged<void*, ulong, ScriptSpace, TransformData*, int> SetTransform;
@@ -84,6 +158,37 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, byte*, int, int> IsActionReleased;
    public delegate* unmanaged<void*, byte*, int, float> GetActionAxis;
    public delegate* unmanaged<void*, byte*, int, Vector2*, void> GetActionAxis2D;
+
+   public delegate* unmanaged<void*, ulong, BodyType*, int> GetBodyType;
+   public delegate* unmanaged<void*, ulong, float*, int> GetMass;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> GetLinearVelocity;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> SetLinearVelocity;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> GetAngularVelocity;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> SetAngularVelocity;
+   public delegate* unmanaged<void*, ulong, Vector3*, Vector3*, int> ApplyForce;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> ApplyTorque;
+   public delegate* unmanaged<void*, ulong, Vector3*, Vector3*, int> ApplyImpulse;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> ApplyAngularImpulse;
+   public delegate* unmanaged<void*, ulong, Vector3*, int> Teleport;
+
+   public delegate* unmanaged<void*, Vector3*, Vector3*, float, ulong, uint, HitData*, int> CastRay;
+   public delegate* unmanaged<void*, Vector3*, float, Vector3*, float, ulong, uint, HitData*, int> CastSphere;
+   public delegate* unmanaged<void*, Vector3*, float, uint, ulong*, int, int> OverlapSphere;
+   public delegate* unmanaged<void*, byte*, int, int> FindCollisionLayer;
+
+   public delegate* unmanaged<void*, ulong, JointType, int> HasJoint;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, int*, int> GetJointFlag;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, int, int> SetJointFlag;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, float*, int> GetJointFloat;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, float, int> SetJointFloat;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, Vector3*, int> GetJointVector3;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, Vector3*, int> SetJointVector3;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, Quaternion*, int> GetJointQuaternion;
+   public delegate* unmanaged<void*, ulong, JointType, JointField, Quaternion*, int> SetJointQuaternion;
+
+   public delegate* unmanaged<void*, ulong, CharacterStateData*, int> GetCharacterState;
+   public delegate* unmanaged<void*, ulong, float, int> SetCharacterVerticalSpeed;
+   public delegate* unmanaged<void*, ulong, float, int> JumpCharacter;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
@@ -100,6 +205,7 @@ internal unsafe struct ManagedApi {
    public delegate* unmanaged<byte*, int, ScriptResult> LoadGameAssembly;
    public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetScriptClasses;
    public delegate* unmanaged<ScriptUpdate*, ScriptResult> UpdateScripts;
+   public delegate* unmanaged<ScriptEvents*, ScriptResult> DeliverPhysicsEvents;
 }
 
 // The size of each shared type, and the offsets most likely to differ. Matches
@@ -117,11 +223,19 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int CreateSize;
    public int UpdateSize;
    public int UpdateDeltaTimeOffset;
+   public int HitSize;
+   public int HitDistanceOffset;
+   public int CharacterStateSize;
+   public int PhysicsEventSize;
+   public int PhysicsEventKindOffset;
+   public int EventsSize;
 
    public static InteropLayout Expected {
       get {
          TransformData transform = default;
          ScriptUpdate update = default;
+         HitData hit = default;
+         PhysicsEventData physicsEvent = default;
          return new InteropLayout {
             NativeApiSize = sizeof(NativeApi),
             ManagedApiSize = sizeof(ManagedApi),
@@ -134,6 +248,12 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             CreateSize = sizeof(ScriptCreate),
             UpdateSize = sizeof(ScriptUpdate),
             UpdateDeltaTimeOffset = (int)((byte*)&update.DeltaTime - (byte*)&update),
+            HitSize = sizeof(HitData),
+            HitDistanceOffset = (int)((byte*)&hit.Distance - (byte*)&hit),
+            CharacterStateSize = sizeof(CharacterStateData),
+            PhysicsEventSize = sizeof(PhysicsEventData),
+            PhysicsEventKindOffset = (int)((byte*)&physicsEvent.Kind - (byte*)&physicsEvent),
+            EventsSize = sizeof(ScriptEvents),
          };
       }
    }
@@ -154,7 +274,9 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
       return NativeApiSize == other.NativeApiSize && ManagedApiSize == other.ManagedApiSize && Vector2Size == other.Vector2Size
          && Vector3Size == other.Vector3Size && QuaternionSize == other.QuaternionSize && TransformSize == other.TransformSize
          && TransformRotationOffset == other.TransformRotationOffset && TransformScaleOffset == other.TransformScaleOffset
-         && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset;
+         && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset
+         && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && CharacterStateSize == other.CharacterStateSize
+         && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize;
    }
 
    public override bool Equals(object? other) => other is InteropLayout layout && Equals(layout);

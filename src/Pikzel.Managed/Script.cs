@@ -23,6 +23,22 @@ namespace Pikzel {
 //  - OnDestroy, once, when the entity or its Script goes, or play stops. If the entity was
 //    destroyed during the last frame, it is already gone, and Entity.IsValid is false.
 //
+// and, after the frame's physics step, for what happened in it (see "Physics events" in
+// docs/Scripting.md):
+//
+//  - OnSensorEnter and OnSensorExit, when something enters or leaves a sensor (a Collider marked
+//    as one). Both sides are told: the sensor's script, with the visitor as other, and the
+//    visitor's, with the sensor.
+//  - OnContactBegin and OnContactEnd, when two colliders start or stop touching, and
+//    OnContactHit when they hit hard. Both entities' scripts are told.
+//  - OnJointBreak, when a joint breaks: the script of the entity with the joint, and of the
+//    entity it was tied to.
+//
+// Events come in one batch a frame, after every OnUpdate of that frame and the physics step, in
+// the order physics reported them within each kind (sensors, then contacts, then hits, then
+// joint breaks). An event about an entity that has since been destroyed is not delivered, so
+// other is always valid when a handler is called.
+//
 // An exception thrown from any of them is logged, with the entity and class, and the instance is
 // disabled: it gets no more calls, OnDestroy included. Other scripts carry on.
 public abstract class Script {
@@ -43,6 +59,18 @@ public abstract class Script {
    protected internal virtual void OnUpdate(float deltaTime) {}
 
    protected internal virtual void OnDestroy() {}
+
+   protected internal virtual void OnSensorEnter(Entity other) {}
+
+   protected internal virtual void OnSensorExit(Entity other) {}
+
+   protected internal virtual void OnContactBegin(Entity other) {}
+
+   protected internal virtual void OnContactEnd(Entity other) {}
+
+   protected internal virtual void OnContactHit(ContactHit hit) {}
+
+   protected internal virtual void OnJointBreak(JointBreak jointBreak) {}
 }
 
 }

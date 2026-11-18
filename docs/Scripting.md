@@ -1,8 +1,8 @@
 # Scripting
 
-Pikzel runs C# scripts on the .NET runtime, hosted inside the engine process. This document covers the foundation that everything else in scripting is built on (how the engine starts .NET and loads its managed assembly, and how native and managed code call each other), then game scripts: how a project's C# is built and loaded, and how scripts run on entities and reach the engine. The physics API, hot reload, script fields in the editor and access to components come in later phases (see [Phases](#phases)).
+Pikzel runs C# scripts on the .NET runtime, hosted inside the engine process. This document covers the foundation that everything else in scripting is built on (how the engine starts .NET and loads its managed assembly, and how native and managed code call each other), then game scripts: how a project's C# is built and loaded, how scripts run on entities and reach the engine, and how they use physics and are told what it did. Hot reload, script fields in the editor and access to components come in later phases (see [Phases](#phases)).
 
-The native side is in `src/Pikzel/Scripting/`: `ScriptHost` starts .NET and owns the connection, `ScriptInterop.h` defines everything that crosses the boundary, `ScriptApi` is the engine API scripts call, and `ScriptSystem` runs scripts as a gameplay system. The managed side is the `Pikzel.Managed` assembly in `src/Pikzel.Managed/`, whose `Interop` directory mirrors `ScriptInterop.h` and runs scripts (`ScriptRuntime`), and whose public classes (`Script`, `Entity`, `Input`, `Time`, `Log`) are the C# API.
+The native side is in `src/Pikzel/Scripting/`: `ScriptHost` starts .NET and owns the connection, `ScriptInterop.h` defines everything that crosses the boundary, `ScriptApi` is the engine API scripts call, and `ScriptSystem` runs scripts as a gameplay system. The managed side is the `Pikzel.Managed` assembly in `src/Pikzel.Managed/`, whose `Interop` directory mirrors `ScriptInterop.h` and runs scripts (`ScriptRuntime`), and whose public classes (`Script`, `Entity`, `Input`, `Time`, `Log`, and in `Physics/` the physics API) are the C# API. `ScriptPhysicsApi.cpp` holds the engine functions behind the physics API.
 
 ## Hosting .NET
 
@@ -210,7 +210,7 @@ If games turn out to need several, it can change later; going from one to many i
 
 ### The lifecycle
 
-The managed base class, `Pikzel.Script` (`src/Pikzel.Managed/Script.cs`), has three virtual methods and an `Entity`:
+The managed base class, `Pikzel.Script` (`src/Pikzel.Managed/Script.cs`), has three lifecycle methods and an `Entity` (and physics event handlers, described in [Physics events](#physics-events)):
 
 ```csharp
 public class Spinner : Script {
@@ -284,7 +284,7 @@ Every engine function that takes an entity resolves the handle first (`FromScrip
 
 ### Calling the engine
 
-Every native API function takes a `ScriptContext*` first: the scene and input actions the scripts are running against, and the session, made on the stack by the script system for the duration of one `updateScripts` call (`Scripting/ScriptApi.h`). Managed code keeps the pointer only while it is inside that call, and passes it back with every call to the engine. The functions therefore need no global state to find the scene, and the engine API simply cannot be used at any other time: called from a static constructor, a timer or another thread, it throws an `InvalidOperationException` in the script, rather than reaching a scene that may be mid-update or gone.
+Every native API function takes a `ScriptContext*` first: the scene, input actions and physics world the scripts are running against, the session, and the script system's per-frame bookkeeping (handles already reported stale, entities waiting to be destroyed), made on the stack by the script system for the duration of one call into managed code, `updateScripts` or `deliverPhysicsEvents` (`Scripting/ScriptApi.h`). Managed code keeps the pointer only while it is inside that call, and passes it back with every call to the engine. The functions therefore need no global state to find the scene, and the engine API simply cannot be used at any other time: called from a static constructor, a timer or another thread, it throws an `InvalidOperationException` in the script, rather than reaching a scene that may be mid-update or gone.
 
 The table stays flat and explicit: each function does one thing, takes plain values and returns a result code, and the C# API in `Pikzel.Managed` (`Entity`, `Input`, `Time`) is a thin layer over it, written by hand. Component wrappers will be the exception: generated, over a few generic native functions (see [Component access](#component-access-planned)).
 
@@ -292,11 +292,12 @@ The table stays flat and explicit: each function does one thing, takes plain val
 
 All in namespace `Pikzel`:
 
-- **`Entity`**: `IsValid`, `IsNull`, `Name`, and `Entity.FindByName(name)`, which returns the first entity with that `Name`, or `Entity.Null`. Finding by name is a linear search over named entities: something to do once, in `OnCreate`, not every frame.
+- **`Entity`**: `IsValid`, `IsNull`, `Name`, `Destroy()`, and `Entity.FindByName(name)`, which returns the first entity with that `Name`, or `Entity.Null`. Finding by name is a linear search over named entities: something to do once, in `OnCreate`, not every frame. `Destroy` is deferred to the end of the current batch (see [Destroying entities](#destroying-entities)).
 - **Transform**, on `Entity`: `Translation`, `Rotation`, `Scale` (local, relative to the parent) and `WorldTranslation`, `WorldRotation`, `WorldScale`, each get and set. World values are worked out when read, from the entity's and its ancestors' current transforms (`Scene::ComputeWorldTransform`), so they reflect changes made earlier in the same frame; setting one stores the local transform that gives it (`RelativeTransform`). Each property is a call to the engine, which reads or writes the whole transform, so a script that works with several parts reads them into locals first.
 - **`Input`**: `IsDown`, `IsPressed`, `IsReleased`, `GetAxis` and `GetAxis2D` of an action by name, the same queries as the engine's `InputMap` (see [Input.md](Input.md)). The name is encoded to UTF-8 on the stack, so reading input every frame does not allocate.
 - **`Time`**: `DeltaTime`, as passed to `OnUpdate`, and `ElapsedTime` since play started. Both are part of the frame's batch, so reading them costs no call.
 - **`Log`**: `Info`, `Warn` and `Error`, to the engine's log and the editor's console.
+- **Physics**: `Entity.RigidBody`, `Entity.CharacterController`, the joints (`Entity.HingeJoint` and the rest), `Entity.Teleport`, and the static `Physics` queries. See [Physics from scripts](#physics-from-scripts).
 
 ### Math across the boundary
 
@@ -384,13 +385,85 @@ with names encoded to UTF-8 on the stack, as `Input` does, so setting an input e
 
 Everything here runs on the main thread, in the world's gameplay step, like the rest of gameplay. Scripts may start threads or tasks of their own, but the engine API is only usable from inside the frame's call: from anywhere else it throws (see [Calling the engine](#calling-the-engine)).
 
+## Physics from scripts
+
+Scripts reach the physics world through the same flat function table as everything else (`ScriptPhysicsApi.cpp` on the native side, `src/Pikzel.Managed/Physics/` on the managed side), and are told what happened in each frame's physics step through event handlers on `Script`. The C# API mirrors `PhysicsWorld` (see [Physics.md](Physics.md)): where the engine has no behaviour, neither do scripts.
+
+### Bodies, characters and joints
+
+Each is a small `readonly struct` holding the entity, got from a property on `Entity`. They hold no state of their own: every property is a call to the engine, made when it is read, so a struct kept in a field stays correct as the body changes. A `RigidBody` whose entity has no dynamic body reads zeros and ignores pushes, as `PhysicsWorld` does; a character or joint struct whose entity lacks the component does nothing, and logs that it is missing, once per entity and kind.
+
+- **`RigidBody`**: `Type` (`BodyType.None` before the body is built, on the first physics step after the entity gets its collider), `Mass`, `LinearVelocity` and `AngularVelocity` (get and set), `ApplyForce`, `ApplyImpulse` (each at the centre of mass, or at a world point), `ApplyTorque` and `ApplyAngularImpulse`. Forces are accumulated over the frame and applied at each of the next physics update's fixed steps, so a force applied every frame is a steady force whatever the frame rate (see "Moving dynamic bodies" in [Physics.md](Physics.md)).
+- **`Entity.Teleport(position)`** puts a body or character somewhere at rest, with no sweep: a respawn.
+- **`CharacterController`**: `Move(displacement)` asks to move this frame, by moving the Transform, the way the engine's `PlayerCharacter` does, so physics sweeps the capsule there (kinematic) or takes the move as the velocity to reach (dynamic). `Jump(speed)` launches it if it is on the ground, and returns whether it did. `State` reads, in one call, what the last physics step found: `IsGrounded`, `HasGround`, `GroundNormal`, `GroundVelocity`, `VerticalSpeed` and `IsDynamic`; `VerticalSpeed` can also be set. The ground normal comes from the character's ground probe (`PhysicsWorld::InspectGroundProbe`).
+- **Joints**: `HingeJoint`, `SliderJoint`, `BallJoint`, `FixedJoint`, `DistanceJoint` and `WheelJoint`, with `Exists`, `IsBroken`, and each kind's motor, spring target and current reading: a hinge's `IsMotorEnabled`, `MotorSpeed`, `MaxMotorTorque`, `TargetAngle` and `CurrentAngle`, for example. Setting `IsBroken` to false mends a broken joint, as clearing it in the editor does; setting it to true breaks it, without an `OnJointBreak` (the script did it, and knows).
+
+The joint settings go through four native functions rather than one per field: `getJointFlag`, `getJointFloat`, `getJointVector3` and `getJointQuaternion`, and their setters, each taking the joint's kind and a `ScriptJointField`. `ScriptPhysicsApi.cpp` maps each (kind, field) pair to the component's member, so the table stays small, and a field a kind does not have (a slider's angle) is refused and logged rather than reaching the wrong member. The `Current` readings are read only. Settings are written to the component, and the physics world passes them to Box3D before its next step, as it does for an edit in the editor.
+
+All of these are partial structs, so that the component wrappers generated in phase 6 (see [Component access](#component-access-planned)) can add the components' other settings to the same types.
+
+### Queries
+
+`Physics.CastRay(origin, direction, maxDistance, out PhysicsHit hit, layerMask, ignored)` and `Physics.CastSphere(origin, radius, direction, maxDistance, out hit, layerMask, ignored)` return whether something was hit, with the entity, point, normal and distance in a plain struct. `Physics.OverlapSphere(center, radius, Span<Entity> results, layerMask)` writes the entities it finds into the caller's span and returns how many there are, which may be more than the span holds: only that many are written.
+
+Why a span rather than returning an array or a list? A query run every frame, such as a character looking for things to grab, would otherwise allocate every frame, and garbage made every frame is what makes a .NET game stutter when the collector runs. With a span the caller chooses the storage: `stackalloc Entity[16]`, or an array kept in a field, allocated once. The native side fills a vector it keeps for the purpose (`ScriptContext::queryResults`) and copies the handles out, so neither side allocates per call in steady use. `Entity` is exactly its 64-bit handle (checked when the host starts), so the native side writes handles straight into the span's memory, pinned for the call. Returning the full count lets a caller with too small a span notice, and try again with a larger one.
+
+Layers are named in the project (see "Collision layers" in [Physics.md](Physics.md)); queries take masks, with all layers the default. `Physics.GetLayerMask("Player", "Enemy")` turns names into a mask, warning about a name the project does not have (which adds nothing to the mask), and `Physics.GetLayer(name)` gives one layer's index, or -1. Each name is a call to the engine, so a script resolves its masks once, in `OnCreate`, and keeps them in fields.
+
+`ignored`, usually the script's own entity, is skipped, so a ray cast from inside a body does not hit that body. A stale handle there is ignored silently, as nothing can be hit by a destroyed entity anyway.
+
+### Physics events
+
+`Script` has a virtual method for each kind of physics event:
+
+```csharp
+protected virtual void OnSensorEnter(Entity other);
+protected virtual void OnSensorExit(Entity other);
+protected virtual void OnContactBegin(Entity other);
+protected virtual void OnContactEnd(Entity other);
+protected virtual void OnContactHit(ContactHit hit);      // other, point, normal, approach speed
+protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, connected body, kind
+```
+
+**Who is told.** Both sides of every event, if they have a script:
+
+- A sensor event goes to the sensor's script, with the visitor as `other`, *and* to the visitor's, with the sensor as `other`. A coin wants to know that the player touched it; a player may equally want to know which zone it walked into. Telling only the sensor would force the second kind of script to be written backwards, as a script on every zone reporting to the player.
+- A contact begin, end or hit goes to both entities' scripts. A hit's normal is given pointing from the receiver towards `other`, so each side reads it the same way; the approach speed is the same for both. Hits are contacts that closed faster than `PhysicsWorld::HitSpeedThreshold` (1 m/s).
+- A joint break goes to the script of the entity with the joint, and to that of the body it connected, unless that is the world. `JointBreak.JointEntity` says which one has the joint, and `ConnectedBody` the other.
+
+**When.** Events are delivered once a frame, after the physics step, in the gameplay systems' late update (see [Scene.md](Scene.md#the-world-running-a-scene)). So a frame runs every script's `OnUpdate`, then animation and physics, then the frame's events, and the next frame's `OnUpdate` sees what the handlers did. A handler sees the bodies where the step left them, and a change it makes (a velocity, a teleport, a destroyed coin) takes effect at the next step. Within a frame, events come by kind, sensor events first, then contact begins and ends, then hits, then joint breaks, and within each kind in the order physics reported them; each event goes to its first entity's script, then the second's. Physics reports every fixed step's events together, so a frame that took two steps delivers both steps' events.
+
+**One call.** All of a frame's events go to managed code in one call, `ManagedApi::deliverPhysicsEvents`, with an array of plain `ScriptPhysicsEvent` records, each naming its receiver; the managed side looks up the receiver's instance and calls the handler. That keeps the reasoning of [Batching](#batching): a frame costs at most two transitions into managed code, one for the lifecycle and `OnUpdate` and one for events, however many scripts and events there are. A frame with no events makes no second call. The events cannot ride in the first call, as phase 3 was first planned, because they do not exist yet when it is made: `OnUpdate` runs before physics steps. Delivering them in the next frame's call instead would save a transition, but would make every handler a frame late, and would have scripts react to a contact after their own `OnUpdate` had already acted as if it had not happened.
+
+**Stale entities.** An event is built only for an entity with a script instance, and only while both its entities are alive. One whose entity was destroyed after the step (by a gameplay system, or a script) is dropped on the native side, so `other` is always a valid entity when a handler runs. A `JointBreak` with the world as its other side has a null `ConnectedBody`.
+
+**Exceptions** in a handler are treated like those in `OnUpdate`: logged with the script's class, its entity and the handler's name, and that instance is disabled. The rest of the frame's events still go to every other script.
+
+### Destroying entities
+
+`Entity.Destroy()` destroys an entity, and everything below it in the hierarchy, at the end of the current call into managed code: once every script has had its `OnUpdate`, or every event handler has run. Destroying at once would pull an entity out from under scripts later in the same batch, which may still hold it (another coin's handler, told about the same contact) and would then see it vanish mid-frame, depending on the order scripts happen to run in. Deferred, every script in the batch sees the same world, and the destroyed entity's own script gets its `OnDestroy` in the next frame, as for any entity destroyed by the engine.
+
+### Running a game headlessly
+
+`PikzelRun` (`tools/PikzelRun`) plays a project's scene with no window or graphics device, with keys held down from the command line:
+
+```
+PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]...
+```
+
+It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. The Sandbox project's `ScriptGame` scene is a small game written entirely in C# (`Scripts/ScriptGame/`): a character walked and jumped by a `PlayerController`, a script orbit camera, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor (the door's motor at rest holds it shut until then), and an exit that logs the win. Holding W walks it straight through:
+
+```
+PikzelRun X:/PikzelProjects/Sandbox ScriptGame.pkscene --frames 600 --hold W:0-600
+```
+
 ## Phases
 
-Scripting is being built in six phases. This document covers the first two, and the design of the sixth.
+Scripting is being built in six phases. This document covers the first three, and the design of the sixth.
 
 1. **Hosting and the boundary** (done): starting .NET through hostfxr, the managed assembly, function tables in both directions, exception and string rules, logging from C#.
 2. **Scripts on entities** (done): the game's script project, built by the editor and loaded into a collectible `AssemblyLoadContext`; a `Script` component naming a C# class; instances created and destroyed with their entities, with `OnCreate`, `OnUpdate` and `OnDestroy` from a gameplay system, in one batched call per frame; and the first engine API: entities by stable handle, transforms, input actions and time.
-3. **Physics**: queries, forces and character movement from C#, and contact and trigger events delivered to scripts, in the same batched call.
+3. **Physics** (done): bodies, forces, joints and character movement from C#; ray, sphere and overlap queries with layer masks, allocating nothing per call; sensor, contact, hit and joint break events delivered to both sides' scripts in one batched call after the physics step; deferred `Entity.Destroy`. See [Physics from scripts](#physics-from-scripts).
 4. **Hot reload**: reloading the game's scripts while playing, when they are rebuilt. The context is already collectible and all references into it are in `ScriptRuntime`, so this phase adds unloading between frames (when no script code is on the stack), waiting for the old context to be collected, and carrying instance state across.
 5. **Editor integration**: a script's public fields shown in the properties panel, and saved with the scene.
 6. **Component access**: typed C# wrappers for components, generated from the `ComponentRegistry`, with `Entity.Get<T>()` and its relatives, and hand-written methods where a component's behaviour needs them, starting with the Animator's inputs and triggers (see [Component access](#component-access-planned)). It depends on none of phases 3 to 5, so it may come before them.

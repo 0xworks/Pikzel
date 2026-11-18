@@ -53,10 +53,11 @@ struct GroundProbe {
    // where the feet are when the spring is neither squashed nor stretched.
    float reach = 0.0f;
    float restLength = 0.0f;
-   // Whether the ray hit anything, how far along its reach (0 to 1), and whether what it hit is
-   // walkable (not steeper than MaxSlopeAngle).
+   // Whether the ray hit anything, how far along its reach (0 to 1), the surface's normal there
+   // (up if it hit nothing), and whether what it hit is walkable (not steeper than MaxSlopeAngle).
    bool isHit = false;
    float fraction = 1.0f;
+   b3Vec3 normal = {0.0f, 1.0f, 0.0f};
    bool isWalkable = false;
 };
 

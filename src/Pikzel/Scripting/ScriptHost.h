@@ -77,6 +77,10 @@ public:
    // whole, which is logged; an exception in one script does not fail it.
    bool UpdateScripts(const ScriptUpdate& update);
 
+   // Calls the scripts' handlers for one frame's physics events (see ScriptSystem). Returns false
+   // if the managed side failed as a whole; an exception in one handler does not fail it.
+   bool DeliverPhysicsEvents(const ScriptEvents& events);
+
 private:
    void AssertOwnerThread() const;
 

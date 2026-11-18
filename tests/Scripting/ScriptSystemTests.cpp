@@ -2,6 +2,7 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
+#include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
@@ -22,9 +23,11 @@
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // Scripts on entities, run by the ScriptSystem in a World, with the test script assembly built
@@ -245,10 +248,14 @@ TEST_CASE("A stale entity handle is rejected", "[Scripting]") {
 TEST_CASE("Script handles from another session are stale", "[Scripting]") {
    Scene scene;
    const InputMap actions;
+   PhysicsWorld physics;
    std::unordered_set<uint64_t> reported;
+   std::set<std::pair<uint64_t, int32_t>> reportedMissing;
+   std::vector<Entity> pendingDestroys;
+   std::vector<Entity> queryResults;
    const Entity entity = scene.CreateEntity();
 
-   const ScriptContext context{.scene = scene, .actions = actions, .session = 2, .reportedStaleHandles = reported};
+   const ScriptContext context{.scene = scene, .actions = actions, .physics = physics, .session = 2, .reportedStaleHandles = reported, .reportedMissingComponents = reportedMissing, .pendingDestroys = pendingDestroys, .queryResults = queryResults};
    CHECK(FromScriptHandle(context, ToScriptHandle(entity, 2)) == entity);
    CHECK(FromScriptHandle(context, ToScriptHandle(entity, 1)).IsNull());
    CHECK(FromScriptHandle(context, 0).IsNull());

@@ -80,6 +80,112 @@ enum class ScriptSpace : int32_t {
    World = 1,
 };
 
+// The kind of an entity's physics body (Pikzel.BodyType). The values after None match
+// Pikzel::BodyType's.
+enum class ScriptBodyType : int32_t {
+   None = -1,
+   Static = 0,
+   Kinematic = 1,
+   Dynamic = 2,
+};
+
+// What a ray or sphere cast hit (Pikzel.PhysicsHit): the entity whose collider it hit, the point
+// on its surface and the surface's normal there, in world space, and how far the cast travelled.
+struct ScriptHit {
+   uint64_t entity = 0;
+   ScriptVector3 point;
+   ScriptVector3 normal;
+   float distance = 0.0f;
+   int32_t reserved = 0; // makes the padding the compilers would add explicit
+};
+
+static_assert(offsetof(ScriptHit, point) == 8 && offsetof(ScriptHit, distance) == 32 && sizeof(ScriptHit) == 40, "ScriptHit must have no hidden padding");
+
+// A kind of joint component (Pikzel::JointType, in the same order).
+enum class ScriptJointType : int32_t {
+   Hinge = 0,
+   Slider = 1,
+   Ball = 2,
+   Fixed = 3,
+   Distance = 4,
+   Wheel = 5,
+};
+
+// What a script reads or sets on a joint component, through the joint functions of NativeApi.
+// The names are general, and each kind maps them to its own fields, where it has them (see
+// ScriptPhysicsApi.cpp): MaxMotorForce is a hinge's MaxMotorTorque, SpringTarget its TargetAngle,
+// a slider's TargetTranslation and a distance joint's Length; Current is the reading physics writes
+// back (a hinge's CurrentAngle, a slider's CurrentTranslation, a distance joint's CurrentLength,
+// a ball joint's CurrentConeAngle, a wheel's CurrentSteeringAngle), and cannot be set.
+enum class ScriptJointField : int32_t {
+   // Flags: getJointFlag and setJointFlag.
+   IsBroken = 0,
+   IsMotorEnabled = 1,
+   IsSpringEnabled = 2,
+   IsSteeringEnabled = 3,
+   // Numbers: getJointFloat and setJointFloat.
+   MotorSpeed = 10,
+   MaxMotorForce = 11,
+   SpringTarget = 12,
+   TargetSteeringAngle = 13,
+   Current = 14,
+   CurrentTwistAngle = 15,
+   CurrentSpinSpeed = 16,
+   // Vectors: getJointVector3 and setJointVector3.
+   MotorVelocity = 20,
+   // Rotations: getJointQuaternion and setJointQuaternion.
+   TargetRotation = 30,
+};
+
+// What a CharacterController and physics say about a character (Pikzel.CharacterController).
+struct ScriptCharacterState {
+   // How fast the character really moved over the ground, as physics measured it.
+   ScriptVector3 groundVelocity;
+   // The normal of the ground its spring's ray last hit, and whether it hit anything.
+   ScriptVector3 groundNormal = {0.0f, 1.0f, 0.0f};
+   float verticalSpeed = 0.0f;
+   int32_t isGrounded = 0;
+   int32_t hasGround = 0;
+   // 0 for kinematic movement, 1 for dynamic (Pikzel::CharacterMovement).
+   int32_t movement = 0;
+};
+
+static_assert(offsetof(ScriptCharacterState, groundNormal) == 12 && sizeof(ScriptCharacterState) == 40, "ScriptCharacterState must have no hidden padding");
+
+// What happened to an entity in the physics world, for its script (see ScriptPhysicsEvent).
+enum class ScriptPhysicsEventKind : int32_t {
+   SensorEnter = 0,
+   SensorExit = 1,
+   ContactBegin = 2,
+   ContactEnd = 3,
+   ContactHit = 4,
+   JointBreak = 5,
+};
+
+// One call to make on one script: receiver's script is told kind, about other. An event between
+// two scripted entities becomes two of these, one for each (see ScriptSystem::LateUpdate).
+//
+//  - Sensor events: other is the visitor, for the sensor's script, and the sensor, for the
+//    visitor's.
+//  - Contacts and hits: other is the other entity. A hit's point is in world space, and its
+//    normal points from the receiver towards other.
+//  - Joint breaks: joint is the entity the joint component is on, other is the entity it was
+//    tied to (0 for the world) if the receiver is the joint's own entity, or the joint's entity if
+//    the receiver is the one it was tied to.
+struct ScriptPhysicsEvent {
+   uint64_t receiver = 0;
+   uint64_t other = 0;
+   uint64_t joint = 0;
+   ScriptVector3 point;
+   ScriptVector3 normal;
+   float approachSpeed = 0.0f;
+   ScriptPhysicsEventKind kind = ScriptPhysicsEventKind::SensorEnter;
+   ScriptJointType jointType = ScriptJointType::Hinge;
+   int32_t reserved = 0;
+};
+
+static_assert(offsetof(ScriptPhysicsEvent, point) == 24 && offsetof(ScriptPhysicsEvent, kind) == 52 && sizeof(ScriptPhysicsEvent) == 64, "ScriptPhysicsEvent must have no hidden padding");
+
 // What a native API function is called with, as its first argument: the scene and input the
 // script system is running scripts against (see ScriptApi.h). Managed code never looks inside it.
 // It holds it only while the engine is inside UpdateScripts, so a script cannot call the engine
@@ -106,6 +212,10 @@ struct NativeApi {
    // The first entity with the given Name, or 0. A linear search: for finding things once, in
    // OnCreate, not every frame.
    uint64_t (*findEntityByName)(ScriptContext* context, const char* name, int32_t length);
+   // Destroys the entity, and everything below it, once the current call into managed code
+   // returns: scripts later in the same batch, and events about it in the same batch, still find
+   // it whole.
+   int32_t (*destroyEntity)(ScriptContext* context, uint64_t entity);
 
    // Transforms.
    int32_t (*getTransform)(ScriptContext* context, uint64_t entity, ScriptSpace space, ScriptTransform* transform);
@@ -118,6 +228,48 @@ struct NativeApi {
    int32_t (*isActionReleased)(ScriptContext* context, const char* action, int32_t length);
    float (*getActionAxis)(ScriptContext* context, const char* action, int32_t length);
    void (*getActionAxis2D)(ScriptContext* context, const char* action, int32_t length, ScriptVector2* value);
+
+   // Physics bodies (see Physics/PhysicsWorld.h). Vectors are in world space. An entity without a
+   // body has type None, mass and velocities of zero, and ignores what is applied to it, as the
+   // physics world does; only a stale handle fails. point may be null, for the centre of mass.
+   int32_t (*getBodyType)(ScriptContext* context, uint64_t entity, ScriptBodyType* type);
+   int32_t (*getMass)(ScriptContext* context, uint64_t entity, float* mass);
+   int32_t (*getLinearVelocity)(ScriptContext* context, uint64_t entity, ScriptVector3* velocity);
+   int32_t (*setLinearVelocity)(ScriptContext* context, uint64_t entity, const ScriptVector3* velocity);
+   int32_t (*getAngularVelocity)(ScriptContext* context, uint64_t entity, ScriptVector3* velocity);
+   int32_t (*setAngularVelocity)(ScriptContext* context, uint64_t entity, const ScriptVector3* velocity);
+   int32_t (*applyForce)(ScriptContext* context, uint64_t entity, const ScriptVector3* force, const ScriptVector3* point);
+   int32_t (*applyTorque)(ScriptContext* context, uint64_t entity, const ScriptVector3* torque);
+   int32_t (*applyImpulse)(ScriptContext* context, uint64_t entity, const ScriptVector3* impulse, const ScriptVector3* point);
+   int32_t (*applyAngularImpulse)(ScriptContext* context, uint64_t entity, const ScriptVector3* impulse);
+   int32_t (*teleport)(ScriptContext* context, uint64_t entity, const ScriptVector3* position);
+
+   // Queries. A cast returns 1 and fills in hit if it hit something. ignored may be 0. A stale
+   // ignored handle ignores nothing. overlapSphere writes up to capacity entities and returns how
+   // many it found, which may be more. findCollisionLayer returns a layer's index, or -1.
+   int32_t (*castRay)(ScriptContext* context, const ScriptVector3* origin, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
+   int32_t (*castSphere)(ScriptContext* context, const ScriptVector3* origin, float radius, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
+   int32_t (*overlapSphere)(ScriptContext* context, const ScriptVector3* center, float radius, uint32_t layerMask, uint64_t* entities, int32_t capacity);
+   int32_t (*findCollisionLayer)(ScriptContext* context, const char* name, int32_t length);
+
+   // Joint components, by kind (see ScriptJointField). Setting writes the component, which the
+   // physics world takes up in its next step, as it does a change made in the editor.
+   int32_t (*hasJoint)(ScriptContext* context, uint64_t entity, ScriptJointType type);
+   int32_t (*getJointFlag)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, int32_t* value);
+   int32_t (*setJointFlag)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, int32_t value);
+   int32_t (*getJointFloat)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, float* value);
+   int32_t (*setJointFloat)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, float value);
+   int32_t (*getJointVector3)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, ScriptVector3* value);
+   int32_t (*setJointVector3)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, const ScriptVector3* value);
+   int32_t (*getJointQuaternion)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, ScriptQuaternion* value);
+   int32_t (*setJointQuaternion)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, const ScriptQuaternion* value);
+
+   // Characters (CharacterController). jumpCharacter does what PlayerCharacter does for its jump
+   // action: if the character is on the ground, it sets VerticalSpeed and marks it no longer
+   // grounded, and returns 1; otherwise it returns 0.
+   int32_t (*getCharacterState)(ScriptContext* context, uint64_t entity, ScriptCharacterState* state);
+   int32_t (*setCharacterVerticalSpeed)(ScriptContext* context, uint64_t entity, float speed);
+   int32_t (*jumpCharacter)(ScriptContext* context, uint64_t entity, float speed);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name).
@@ -142,6 +294,16 @@ struct ScriptUpdate {
    // How far the clock advanced this frame, and since play started, in seconds (Pikzel.Time).
    float deltaTime = 0.0f;
    float elapsedTime = 0.0f;
+   int32_t reserved = 0;
+};
+
+// One frame's physics events for the managed side, given to DeliverPhysicsEvents in a single call,
+// after the frame's physics steps (see "Physics events" in docs/Scripting.md). Only events whose
+// receiver has a script instance, and whose entities are all still alive, are included.
+struct ScriptEvents {
+   ScriptContext* context = nullptr;
+   const ScriptPhysicsEvent* events = nullptr;
+   int32_t eventCount = 0;
    int32_t reserved = 0;
 };
 
@@ -170,6 +332,9 @@ struct ManagedApi {
    // Runs one frame of scripts (see ScriptUpdate). An exception in a script does not fail the
    // call: the instance is disabled and the rest carry on.
    ScriptResult (*updateScripts)(const ScriptUpdate* update);
+   // Calls each event's handler on its receiver's script, in order (see ScriptEvents). As with
+   // updateScripts, an exception in a handler disables only that script.
+   ScriptResult (*deliverPhysicsEvents)(const ScriptEvents* events);
 };
 
 // The size of every type shared across the boundary, and the offsets most likely to differ, for
@@ -187,6 +352,12 @@ struct InteropLayout {
    int32_t createSize = sizeof(ScriptCreate);
    int32_t updateSize = sizeof(ScriptUpdate);
    int32_t updateDeltaTimeOffset = offsetof(ScriptUpdate, deltaTime);
+   int32_t hitSize = sizeof(ScriptHit);
+   int32_t hitDistanceOffset = offsetof(ScriptHit, distance);
+   int32_t characterStateSize = sizeof(ScriptCharacterState);
+   int32_t physicsEventSize = sizeof(ScriptPhysicsEvent);
+   int32_t physicsEventKindOffset = offsetof(ScriptPhysicsEvent, kind);
+   int32_t eventsSize = sizeof(ScriptEvents);
 };
 
 // The managed entry point fetched through hostfxr (Pikzel.Interop.Bootstrap.Initialize). Every

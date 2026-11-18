@@ -83,7 +83,7 @@ bool IsSamePlacement(const Transform& a, const Transform& b) {
 }
 
 
-BodyType GetBodyType(const BodySettings& settings) {
+BodyType GetSettingsBodyType(const BodySettings& settings) {
    // A Collider without a RigidBody is scenery.
    return settings.body ? settings.body->Type : BodyType::Static;
 }
@@ -267,6 +267,11 @@ struct PhysicsBody {
    // A dynamic body's pose at the last two steps, in world space, which it is drawn between.
    b3WorldTransform previousPose;
    b3WorldTransform currentPose;
+   // The force and torque gameplay has applied since the last Update, in world space, applied at
+   // each of the next Update's steps (see PhysicsWorld::ApplyForce). Box3D forgets its own after
+   // every step.
+   b3Vec3 force = {0.0f, 0.0f, 0.0f};
+   b3Vec3 torque = {0.0f, 0.0f, 0.0f};
 };
 
 
@@ -459,6 +464,7 @@ CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
       .origin = origin,
       .end = below(probe.reach),
       .rest = below(probe.restLength),
+      .normal = FromB3Vector(probe.normal),
       .hit = probe.isHit ? std::optional(below(probe.fraction * probe.reach)) : std::nullopt,
       .isWalkable = probe.isWalkable,
    };
@@ -606,7 +612,7 @@ struct PhysicsWorld::Impl {
          if (isNew) {
             body.entity = entity;
             body.settings = std::move(settings);
-            body.type = GetBodyType(body.settings);
+            body.type = GetSettingsBodyType(body.settings);
             body.lastTransform = transform;
             body.lastWorld = world;
             CreateBody(body, world);
@@ -1057,11 +1063,13 @@ struct PhysicsWorld::Impl {
       for (int i = 0; i < stepCount; ++i) {
          for (PhysicsBody& body : bodies | std::views::values) {
             body.previousPose = body.currentPose;
+            ApplyForces(body);
          }
          // Dynamic characters steer their joints before every step, as Box3D's sample does: the
          // ground under them, and so the pogo and the friction, changes from step to step.
          for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
             character.body.previousPose = character.body.currentPose;
+            ApplyForces(character.body);
             character.mover.Step(scene.Get<CharacterController>(character.body.entity), character.desiredVelocity, FixedDeltaTime);
          }
          b3World_Step(worldId, FixedDeltaTime, SubStepCount);
@@ -1076,6 +1084,32 @@ struct PhysicsWorld::Impl {
          for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
             character.body.currentPose = b3Body_GetTransform(character.body.id);
          }
+      }
+   }
+
+   // Gives a body the force and torque gathered for this Update's steps (see
+   // PhysicsWorld::ApplyForce). Box3D clears them after each step, so this is done before each.
+   static void ApplyForces(const PhysicsBody& body) {
+      if (body.type != BodyType::Dynamic) {
+         return;
+      }
+      if (b3LengthSquared(body.force) > 0.0f) {
+         b3Body_ApplyForceToCenter(body.id, body.force, true);
+      }
+      if (b3LengthSquared(body.torque) > 0.0f) {
+         b3Body_ApplyTorque(body.id, body.torque, true);
+      }
+   }
+
+   // Forgets the forces gathered for the Update just finished.
+   void ClearForces() {
+      for (PhysicsBody& body : bodies | std::views::values) {
+         body.force = {0.0f, 0.0f, 0.0f};
+         body.torque = {0.0f, 0.0f, 0.0f};
+      }
+      for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
+         character.body.force = {0.0f, 0.0f, 0.0f};
+         character.body.torque = {0.0f, 0.0f, 0.0f};
       }
    }
 
@@ -1139,6 +1173,10 @@ struct PhysicsWorld::Impl {
       const PhysicsBody* body = FindBody(entity);
       return body != nullptr && body->type == BodyType::Dynamic ? body : nullptr;
    }
+
+   PhysicsBody* FindDynamicBody(const Entity entity) {
+      return const_cast<PhysicsBody*>(std::as_const(*this).FindDynamicBody(entity));
+   }
 };
 
 
@@ -1195,6 +1233,9 @@ void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
       m_Impl->WriteDynamicCharacters(scene);
       m_Impl->WriteJoints(scene);
    }
+   // While paused nothing steps, and a force is for the steps of the frame it was applied in, so
+   // forces are forgotten either way.
+   m_Impl->ClearForces();
 }
 
 
@@ -1252,8 +1293,15 @@ std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, c
 
 std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, const uint32_t layerMask) const {
    std::vector<Entity> entities;
+   OverlapSphere(center, radius, entities, layerMask);
+   return entities;
+}
+
+
+void PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, std::vector<Entity>& entities, const uint32_t layerMask) const {
+   entities.clear();
    if (B3_IS_NULL(m_Impl->worldId)) {
-      return entities;
+      return;
    }
    const b3Vec3 point{0.0f, 0.0f, 0.0f};
    const b3ShapeProxy proxy{.points = &point, .count = 1, .radius = radius};
@@ -1269,7 +1317,6 @@ std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, cons
       },
       &entities
    );
-   return entities;
 }
 
 
@@ -1309,6 +1356,36 @@ std::optional<JointPose> PhysicsWorld::InspectJoint(const Entity entity, const J
       .connected = toWorld(b3Joint_GetBodyA(joint->id), b3Joint_GetLocalFrameA(joint->id)),
       .entity = toWorld(b3Joint_GetBodyB(joint->id), b3Joint_GetLocalFrameB(joint->id)),
    };
+}
+
+
+std::optional<BodyType> PhysicsWorld::GetBodyType(const Entity entity) const {
+   const PhysicsBody* body = m_Impl->FindBody(entity);
+   return body != nullptr ? std::optional(body->type) : std::nullopt;
+}
+
+
+float PhysicsWorld::GetMass(const Entity entity) const {
+   const PhysicsBody* body = m_Impl->FindDynamicBody(entity);
+   return body != nullptr ? b3Body_GetMass(body->id) : 0.0f;
+}
+
+
+rtm::vector4f PhysicsWorld::GetAngularVelocity(const Entity entity) const {
+   const PhysicsBody* body = m_Impl->FindBody(entity);
+   return body != nullptr ? FromB3Vector(b3Body_GetAngularVelocity(body->id)) : rtm::vector_zero();
+}
+
+
+void PhysicsWorld::SetAngularVelocity(const Entity entity, const rtm::vector4f velocity) {
+   // A dynamic character's body cannot turn (its rotation is locked), so there is nothing to set.
+   if (m_Impl->FindDynamicCharacter(entity) != nullptr) {
+      return;
+   }
+   if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      b3Body_SetAngularVelocity(body->id, ToB3Vector(velocity));
+      b3Body_SetAwake(body->id, true);
+   }
 }
 
 
@@ -1378,6 +1455,60 @@ void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse
    }
    if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity); character != nullptr && rtm::vector_get_y(impulse) > 0.0f) {
       character->mover.Launch();
+   }
+}
+
+
+void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse, const rtm::vector4f point) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      b3Body_ApplyLinearImpulse(body->id, ToB3Vector(impulse), ToB3Pos(point), true);
+   }
+   if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity); character != nullptr && rtm::vector_get_y(impulse) > 0.0f) {
+      character->mover.Launch();
+   }
+}
+
+
+void PhysicsWorld::ApplyAngularImpulse(const Entity entity, const rtm::vector4f impulse) {
+   if (m_Impl->FindDynamicCharacter(entity) != nullptr) {
+      return;
+   }
+   if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      b3Body_ApplyAngularImpulse(body->id, ToB3Vector(impulse), true);
+   }
+}
+
+
+void PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force) {
+   if (PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      body->force = b3Add(body->force, ToB3Vector(force));
+   }
+}
+
+
+void PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force, const rtm::vector4f point) {
+   PhysicsBody* body = m_Impl->FindDynamicBody(entity);
+   if (body == nullptr) {
+      return;
+   }
+   const b3Vec3 b3Force = ToB3Vector(force);
+   body->force = b3Add(body->force, b3Force);
+   // The torque about the centre of mass where it is now. The body moves a little over the
+   // frame's steps, which the torque does not follow, as Box3D's own b3Body_ApplyForce does not
+   // between its calls.
+   if (m_Impl->FindDynamicCharacter(entity) == nullptr) {
+      const b3Vec3 arm = b3SubPos(ToB3Pos(point), b3Body_GetWorldCenter(body->id));
+      body->torque = b3Add(body->torque, b3Cross(arm, b3Force));
+   }
+}
+
+
+void PhysicsWorld::ApplyTorque(const Entity entity, const rtm::vector4f torque) {
+   if (m_Impl->FindDynamicCharacter(entity) != nullptr) {
+      return;
+   }
+   if (PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
+      body->torque = b3Add(body->torque, ToB3Vector(torque));
    }
 }
 
