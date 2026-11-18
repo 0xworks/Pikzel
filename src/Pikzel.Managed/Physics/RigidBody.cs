@@ -33,6 +33,10 @@ public readonly partial struct RigidBody {
 
    public Entity Entity { get; }
 
+   // Whether the entity has a RigidBody component. A collider without one is a static body, and
+   // has no RigidBody to drive. Asking does not log, as using a missing body does not either.
+   public unsafe bool Exists => Entity.Handle != 0 && Bootstrap.Native.HasRigidBody(ScriptRuntime.RequireContext(), Entity.Handle) != 0;
+
    public unsafe BodyType Type {
       get {
          BodyType type = BodyType.None;

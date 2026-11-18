@@ -245,6 +245,37 @@ TEST_CASE("A stale entity handle is rejected", "[Scripting]") {
 }
 
 
+TEST_CASE("Scripts find each other's scripts", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Seeker", "Tests.SeekerScript");
+   const Entity target = fixture.AddScripted("Target", "Tests.TargetScript");
+   fixture.AddScripted("Thrower", "Tests.ThrowingScript");
+   fixture.GetScene().CreateEntity("Bare");
+
+   for (int frame = 0; frame < 3; ++frame) {
+      fixture.Frame();
+   }
+   // A destroyed entity's script is no longer found.
+   fixture.GetScene().DestroyEntity(target);
+   fixture.Frame();
+
+   std::vector<std::string> messages = capture.GetMessages("Seek ");
+   REQUIRE(messages.size() == 4);
+   // Whether the thrower is found on frame 2 depends on whether it has thrown yet that frame.
+   messages[1] = messages[1].substr(0, messages[1].find(" thrower="));
+   CHECK_THAT(messages, Equals(std::vector<std::string>{
+                           "Seek 1 typed=True hits=1 interface=True base=True wrong=False thrower=True bare=False null=False",
+                           "Seek 2 typed=True hits=2 interface=True base=True wrong=False",
+                           // The thrower has been disabled: its script is no longer offered.
+                           "Seek 3 typed=True hits=3 interface=True base=True wrong=False thrower=False bare=False null=False",
+                           "Seek 4 typed=False hits=0 interface=False base=False wrong=False thrower=False bare=False null=False",
+                        }));
+   // Looking up is not using: nothing about stale handles or missing scripts is logged.
+   CHECK_FALSE(capture.Contains("stale entity handle"));
+}
+
+
 TEST_CASE("Script handles from another session are stale", "[Scripting]") {
    Scene scene;
    const InputMap actions;

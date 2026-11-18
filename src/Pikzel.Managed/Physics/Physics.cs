@@ -67,6 +67,21 @@ public static class Physics {
       }
    }
 
+   // The entities inside sensor (an entity whose Collider is a sensor) as of the last physics step:
+   // those it has had OnSensorEnter for and not yet OnSensorExit. Written into results as
+   // OverlapSphere writes, returning how many there are. Nothing for an entity that is not a
+   // sensor. Polling this in OnUpdate is how a script asks "who is standing on the plate?", rather
+   // than an event every frame for everything inside every sensor (see "Physics events" in
+   // docs/Scripting.md).
+   public static unsafe int GetSensorOverlaps(Entity sensor, Span<Entity> results) {
+      if (sensor.IsNull) {
+         return 0;
+      }
+      fixed (Entity* entities = results) {
+         return Bootstrap.Native.GetSensorOverlaps(ScriptRuntime.RequireContext(), sensor.Handle, (ulong*)entities, results.Length);
+      }
+   }
+
    // The index of the project's collision layer with this name, or -1 if there is none.
    public static unsafe int GetLayer(string name) {
       Span<byte> buffer = stackalloc byte[NativeText.StackBufferSize];

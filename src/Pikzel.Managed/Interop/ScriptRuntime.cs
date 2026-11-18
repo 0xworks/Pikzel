@@ -48,6 +48,13 @@ internal static unsafe class ScriptRuntime {
    internal static Entity ConstructingEntity { get; private set; }
 
 
+   // The enabled script instance on the entity with this handle, if there is one. Handles carry
+   // the play session, so one from an earlier play finds nothing.
+   internal static Script? FindScript(ulong handle) {
+      return handle != 0 && s_instances.TryGetValue(handle, out Instance? instance) && !instance.IsDisabled ? instance.Script : null;
+   }
+
+
    internal static void* RequireContext() {
       if (s_context == null) {
          throw new InvalidOperationException("The engine API can only be used while scripts run: in OnCreate, OnUpdate or OnDestroy, on the main thread.");

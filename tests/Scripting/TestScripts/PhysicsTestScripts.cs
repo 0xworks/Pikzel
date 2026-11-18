@@ -186,6 +186,51 @@ public class HingeScript : Script {
 }
 
 
+// Logs, on its first update, which physics components its own entity and the entities named
+// "Floor" and "Character" have: "Exists self body=True character=False hinge=False ...".
+public class ExistsScript : Script {
+   private bool _isLogged;
+
+   protected override void OnUpdate(float deltaTime) {
+      if (_isLogged) {
+         return;
+      }
+      _isLogged = true;
+      Entity floor = Entity.FindByName("Floor");
+      Entity character = Entity.FindByName("Character");
+      Log.Info($"Exists self body={Entity.RigidBody.Exists} character={Entity.CharacterController.Exists} hinge={Entity.HingeJoint.Exists}");
+      Log.Info($"Exists floor body={floor.RigidBody.Exists} character={floor.CharacterController.Exists}");
+      Log.Info($"Exists character body={character.RigidBody.Exists} character={character.CharacterController.Exists}");
+      Log.Info($"Exists null body={Entity.Null.RigidBody.Exists} character={Entity.Null.CharacterController.Exists}");
+   }
+}
+
+
+// A sensor that logs what is inside it whenever that changes: "Inside count=2 names=Box A,Box B",
+// with names sorted. It also checks that a span too small for them all is given the full count,
+// and that an entity that is not a sensor has nothing inside it.
+public class SensorWatchScript : Script {
+   private string _last = "";
+
+   protected override void OnUpdate(float deltaTime) {
+      Span<Entity> inside = stackalloc Entity[8];
+      int count = Physics.GetSensorOverlaps(Entity, inside);
+      var names = new string[Math.Min(count, inside.Length)];
+      for (int i = 0; i < names.Length; ++i) {
+         names[i] = inside[i].Name;
+      }
+      Array.Sort(names, StringComparer.Ordinal);
+      string report = $"Inside count={count} names={string.Join(",", names)}";
+      if (report != _last) {
+         _last = report;
+         Log.Info(report);
+         Span<Entity> one = stackalloc Entity[1];
+         Log.Info($"Inside small={Physics.GetSensorOverlaps(Entity, one)} floor={Physics.GetSensorOverlaps(Entity.FindByName("Floor"), inside)}");
+      }
+   }
+}
+
+
 // Moves its character at 2 m/s along -Z, and jumps on its tenth frame, logging what the
 // controller reports.
 public class CharacterScript : Script {

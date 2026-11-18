@@ -246,6 +246,26 @@ The alternative is the one many engines use: the native side holds a `GCHandle` 
 
 The cost is a dictionary lookup per instance per frame, which is small next to the call itself, and is paid on the managed side, where the batch is processed.
 
+### Finding other scripts
+
+A script often needs another entity's script: a coin telling the player it was collected, a switch asking a door to open. `Entity.GetScript<T>()` returns the script on an entity if it is a `T` (its class, a base class, or an interface it implements), or null; `TryGetScript<T>(out T script)` and `HasScript<T>()` are the same lookup in the forms C# code usually wants:
+
+```csharp
+protected override void OnSensorEnter(Entity other) {
+   if (other.TryGetScript(out PlayerController? player)) {
+      player.Game?.CollectCoin(Entity);
+   }
+}
+```
+
+Since instances live in the managed table, this is a dictionary lookup by handle, with no call into the engine when there is no script, and one when there is: to check that the entity is still alive. That check matters in the window between an entity being destroyed and its instance's `OnDestroy`, which comes at the start of the next frame's batch; a destroyed entity's script is not found, as a stale handle finds nothing else. A handle from an earlier play finds nothing, since the session is part of the key. An instance disabled by an exception is not found either: it gets no more calls from the engine, and should get none from other scripts.
+
+A script created this frame is in the table from just before its `OnCreate`, and the frame's instances are created in turn. In `OnCreate`, then, a script created later in the same frame is not there yet. Look others up when they are first needed, which is also the rule that suits hot reload.
+
+**Hold the entity, not the script.** Hot reload (phase 4) will replace every instance with one of the rebuilt class. A script kept in another script's field would then be the old object: still alive, since the field keeps it so, but no longer called by the engine, and holding the old assembly in memory, which stops it unloading. So keep the `Entity` and look the script up when it is needed, as the Sandbox's `PlayerController.Game` does. The lookup costs a dictionary access and one engine call, small enough to make wherever it is wanted. The alternative, patching every field that refers to a script during a reload, would need reflection over every instance's fields and still miss references in locals, lambdas and collections; a rule that scripts follow is simpler and cannot half-work.
+
+Why not a non-generic lookup by class name, or a component-style `Get<T>`? A class name is a string that a rename breaks silently, while a type argument is checked by the compiler. And scripts are not components: an entity has one `Script` component naming one class (see [One script per entity](#one-script-per-entity)), so asking for "the script, as a `T`" is all there is to ask.
+
 ### Batching
 
 The `ScriptSystem` works out each frame's changes on the native side, where the scene is:
@@ -292,7 +312,7 @@ The table stays flat and explicit: each function does one thing, takes plain val
 
 All in namespace `Pikzel`:
 
-- **`Entity`**: `IsValid`, `IsNull`, `Name`, `Destroy()`, and `Entity.FindByName(name)`, which returns the first entity with that `Name`, or `Entity.Null`. Finding by name is a linear search over named entities: something to do once, in `OnCreate`, not every frame. `Destroy` is deferred to the end of the current batch (see [Destroying entities](#destroying-entities)).
+- **`Entity`**: `IsValid`, `IsNull`, `Name`, `Destroy()`, `GetScript<T>()`, `TryGetScript<T>(out T)` and `HasScript<T>()` (see [Finding other scripts](#finding-other-scripts)), and `Entity.FindByName(name)`, which returns the first entity with that `Name`, or `Entity.Null`. Finding by name is a linear search over named entities: something to do once, in `OnCreate`, not every frame. `Destroy` is deferred to the end of the current batch (see [Destroying entities](#destroying-entities)).
 - **Transform**, on `Entity`: `Translation`, `Rotation`, `Scale` (local, relative to the parent) and `WorldTranslation`, `WorldRotation`, `WorldScale`, each get and set. World values are worked out when read, from the entity's and its ancestors' current transforms (`Scene::ComputeWorldTransform`), so they reflect changes made earlier in the same frame; setting one stores the local transform that gives it (`RelativeTransform`). Each property is a call to the engine, which reads or writes the whole transform, so a script that works with several parts reads them into locals first.
 - **`Input`**: `IsDown`, `IsPressed`, `IsReleased`, `GetAxis` and `GetAxis2D` of an action by name, the same queries as the engine's `InputMap` (see [Input.md](Input.md)). The name is encoded to UTF-8 on the stack, so reading input every frame does not allocate.
 - **`Time`**: `DeltaTime`, as passed to `OnUpdate`, and `ElapsedTime` since play started. Both are part of the frame's batch, so reading them costs no call.
@@ -393,6 +413,8 @@ Scripts reach the physics world through the same flat function table as everythi
 
 Each is a small `readonly struct` holding the entity, got from a property on `Entity`. They hold no state of their own: every property is a call to the engine, made when it is read, so a struct kept in a field stays correct as the body changes. A `RigidBody` whose entity has no dynamic body reads zeros and ignores pushes, as `PhysicsWorld` does; a character or joint struct whose entity lacks the component does nothing, and logs that it is missing, once per entity and kind.
 
+Each has `Exists`, which says whether the entity has the component (a `RigidBody`, a `CharacterController`, a joint of that kind) without logging when it does not: asking is not a mistake, using is. For a `RigidBody` that is the component, not the body: a collider without a `RigidBody` is a static body, which scripts have nothing to drive on, and a `RigidBody` exists from the frame it is added, before the physics step builds its body (when `Type` is still `None`).
+
 - **`RigidBody`**: `Type` (`BodyType.None` before the body is built, on the first physics step after the entity gets its collider), `Mass`, `LinearVelocity` and `AngularVelocity` (get and set), `ApplyForce`, `ApplyImpulse` (each at the centre of mass, or at a world point), `ApplyTorque` and `ApplyAngularImpulse`. Forces are accumulated over the frame and applied at each of the next physics update's fixed steps, so a force applied every frame is a steady force whatever the frame rate (see "Moving dynamic bodies" in [Physics.md](Physics.md)).
 - **`Entity.Teleport(position)`** puts a body or character somewhere at rest, with no sweep: a respawn.
 - **`CharacterController`**: `Move(displacement)` asks to move this frame, by moving the Transform, the way the engine's `PlayerCharacter` does, so physics sweeps the capsule there (kinematic) or takes the move as the velocity to reach (dynamic). `Jump(speed)` launches it if it is on the ground, and returns whether it did. `State` reads, in one call, what the last physics step found: `IsGrounded`, `HasGround`, `GroundNormal`, `GroundVelocity`, `VerticalSpeed` and `IsDynamic`; `VerticalSpeed` can also be set. The ground normal comes from the character's ground probe (`PhysicsWorld::InspectGroundProbe`).
@@ -407,6 +429,8 @@ All of these are partial structs, so that the component wrappers generated in ph
 `Physics.CastRay(origin, direction, maxDistance, out PhysicsHit hit, layerMask, ignored)` and `Physics.CastSphere(origin, radius, direction, maxDistance, out hit, layerMask, ignored)` return whether something was hit, with the entity, point, normal and distance in a plain struct. `Physics.OverlapSphere(center, radius, Span<Entity> results, layerMask)` writes the entities it finds into the caller's span and returns how many there are, which may be more than the span holds: only that many are written.
 
 Why a span rather than returning an array or a list? A query run every frame, such as a character looking for things to grab, would otherwise allocate every frame, and garbage made every frame is what makes a .NET game stutter when the collector runs. With a span the caller chooses the storage: `stackalloc Entity[16]`, or an array kept in a field, allocated once. The native side fills a vector it keeps for the purpose (`ScriptContext::queryResults`) and copies the handles out, so neither side allocates per call in steady use. `Entity` is exactly its 64-bit handle (checked when the host starts), so the native side writes handles straight into the span's memory, pinned for the call. Returning the full count lets a caller with too small a span notice, and try again with a larger one.
+
+`Physics.GetSensorOverlaps(sensor, Span<Entity> results)` lists what is inside a sensor as of the last physics step, in the same way: everything it has told of entering and not yet of leaving, kinematic characters included (Box3D's sensors cannot see them, as they have no shape; the physics world finds the sensors each one is in as it moves it, and the query adds those). An entity destroyed since the step is left out, as it would be from events. A pressure plate asking whether the player is on it when a button is pressed is the typical use (the Sandbox's `DoorSwitch`).
 
 Layers are named in the project (see "Collision layers" in [Physics.md](Physics.md)); queries take masks, with all layers the default. `Physics.GetLayerMask("Player", "Enemy")` turns names into a mask, warning about a name the project does not have (which adds nothing to the mask), and `Physics.GetLayer(name)` gives one layer's index, or -1. Each name is a call to the engine, so a script resolves its masks once, in `OnCreate`, and keeps them in fields.
 
@@ -437,6 +461,8 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 
 **Stale entities.** An event is built only for an entity with a script instance, and only while both its entities are alive. One whose entity was destroyed after the step (by a gameplay system, or a script) is dropped on the native side, so `other` is always a valid entity when a handler runs. A `JointBreak` with the world as its other side has a null `ConnectedBody`.
 
+**No "stay" event.** There is no `OnSensorStay` called every frame for everything inside every sensor. A script that wants to know what is inside asks, with `Physics.GetSensorOverlaps`, when it wants to know: every frame if it must, or only when a button is pressed. A stay event would cost every sensor with a scripted visitor an event, and a handler call, every frame, whether or not anything listens, and would turn the one batched call of rare events into a steady stream; most sensors (pickups, kill zones, exits) only care about entering. A query also cannot fall out of step with the scene, as a script's own list kept from enter and exit events can when a visitor is destroyed or teleported away between them. Enter and exit stay events, for the moment something changes.
+
 **Exceptions** in a handler are treated like those in `OnUpdate`: logged with the script's class, its entity and the handler's name, and that instance is disabled. The rest of the frame's events still go to every other script.
 
 ### Destroying entities
@@ -451,11 +477,18 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]...
 ```
 
-It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. The Sandbox project's `ScriptGame` scene is a small game written entirely in C# (`Scripts/ScriptGame/`): a character walked and jumped by a `PlayerController`, a script orbit camera, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor (the door's motor at rest holds it shut until then), and an exit that logs the win. Holding W walks it straight through:
+It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. The Sandbox project's `ScriptGame` scene is a small game written entirely in C# (`Scripts/ScriptGame/`): a character walked and jumped by a `PlayerController`, a script orbit camera, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor (the door's motor at rest holds it shut until then; Interact while on the plate closes it again), and an exit that logs the win. The sensors know the player by its script (`TryGetScript<PlayerController>`), and reach the game's `GameManager` through it. Holding W walks it straight through:
 
 ```
 PikzelRun X:/PikzelProjects/Sandbox ScriptGame.pkscene --frames 600 --hold W:0-600
 ```
+
+### Known gaps
+
+Found while writing the Sandbox game, and left for later:
+
+- **Kinematic characters push without limit.** A kinematic character pushes any dynamic body in its way as if infinitely heavy (see "Characters" in [Physics.md](Physics.md)), so a hinged door held shut by its motor needs an enormous motor torque to resist a character walking into it; the Sandbox's door uses 200 kN m. A limit on how hard a character pushes would let doors and heavy crates resist.
+- **Thin floor sensors miss characters.** A character's capsule rides its step height above the ground, so a sensor lying flat on the floor never sees it (see "Sensors at floor level" in [Physics.md](Physics.md)). Sensors meant for characters are made tall.
 
 ## Phases
 

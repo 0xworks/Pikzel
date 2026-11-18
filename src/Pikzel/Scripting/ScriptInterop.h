@@ -232,6 +232,8 @@ struct NativeApi {
    // Physics bodies (see Physics/PhysicsWorld.h). Vectors are in world space. An entity without a
    // body has type None, mass and velocities of zero, and ignores what is applied to it, as the
    // physics world does; only a stale handle fails. point may be null, for the centre of mass.
+   // hasRigidBody says whether the entity has a RigidBody component, without reporting it missing.
+   int32_t (*hasRigidBody)(ScriptContext* context, uint64_t entity);
    int32_t (*getBodyType)(ScriptContext* context, uint64_t entity, ScriptBodyType* type);
    int32_t (*getMass)(ScriptContext* context, uint64_t entity, float* mass);
    int32_t (*getLinearVelocity)(ScriptContext* context, uint64_t entity, ScriptVector3* velocity);
@@ -245,11 +247,13 @@ struct NativeApi {
    int32_t (*teleport)(ScriptContext* context, uint64_t entity, const ScriptVector3* position);
 
    // Queries. A cast returns 1 and fills in hit if it hit something. ignored may be 0. A stale
-   // ignored handle ignores nothing. overlapSphere writes up to capacity entities and returns how
-   // many it found, which may be more. findCollisionLayer returns a layer's index, or -1.
+   // ignored handle ignores nothing. overlapSphere and getSensorOverlaps write up to capacity
+   // entities and return how many they found, which may be more. findCollisionLayer returns a
+   // layer's index, or -1.
    int32_t (*castRay)(ScriptContext* context, const ScriptVector3* origin, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
    int32_t (*castSphere)(ScriptContext* context, const ScriptVector3* origin, float radius, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
    int32_t (*overlapSphere)(ScriptContext* context, const ScriptVector3* center, float radius, uint32_t layerMask, uint64_t* entities, int32_t capacity);
+   int32_t (*getSensorOverlaps)(ScriptContext* context, uint64_t sensor, uint64_t* entities, int32_t capacity);
    int32_t (*findCollisionLayer)(ScriptContext* context, const char* name, int32_t length);
 
    // Joint components, by kind (see ScriptJointField). Setting writes the component, which the
@@ -266,7 +270,9 @@ struct NativeApi {
 
    // Characters (CharacterController). jumpCharacter does what PlayerCharacter does for its jump
    // action: if the character is on the ground, it sets VerticalSpeed and marks it no longer
-   // grounded, and returns 1; otherwise it returns 0.
+   // grounded, and returns 1; otherwise it returns 0. hasCharacterController reports nothing
+   // missing.
+   int32_t (*hasCharacterController)(ScriptContext* context, uint64_t entity);
    int32_t (*getCharacterState)(ScriptContext* context, uint64_t entity, ScriptCharacterState* state);
    int32_t (*setCharacterVerticalSpeed)(ScriptContext* context, uint64_t entity, float speed);
    int32_t (*jumpCharacter)(ScriptContext* context, uint64_t entity, float speed);

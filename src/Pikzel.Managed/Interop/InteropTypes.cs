@@ -159,6 +159,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, byte*, int, float> GetActionAxis;
    public delegate* unmanaged<void*, byte*, int, Vector2*, void> GetActionAxis2D;
 
+   public delegate* unmanaged<void*, ulong, int> HasRigidBody;
    public delegate* unmanaged<void*, ulong, BodyType*, int> GetBodyType;
    public delegate* unmanaged<void*, ulong, float*, int> GetMass;
    public delegate* unmanaged<void*, ulong, Vector3*, int> GetLinearVelocity;
@@ -174,6 +175,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, Vector3*, Vector3*, float, ulong, uint, HitData*, int> CastRay;
    public delegate* unmanaged<void*, Vector3*, float, Vector3*, float, ulong, uint, HitData*, int> CastSphere;
    public delegate* unmanaged<void*, Vector3*, float, uint, ulong*, int, int> OverlapSphere;
+   public delegate* unmanaged<void*, ulong, ulong*, int, int> GetSensorOverlaps;
    public delegate* unmanaged<void*, byte*, int, int> FindCollisionLayer;
 
    public delegate* unmanaged<void*, ulong, JointType, int> HasJoint;
@@ -186,6 +188,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, JointType, JointField, Quaternion*, int> GetJointQuaternion;
    public delegate* unmanaged<void*, ulong, JointType, JointField, Quaternion*, int> SetJointQuaternion;
 
+   public delegate* unmanaged<void*, ulong, int> HasCharacterController;
    public delegate* unmanaged<void*, ulong, CharacterStateData*, int> GetCharacterState;
    public delegate* unmanaged<void*, ulong, float, int> SetCharacterVerticalSpeed;
    public delegate* unmanaged<void*, ulong, float, int> JumpCharacter;
