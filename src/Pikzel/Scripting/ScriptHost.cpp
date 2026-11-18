@@ -313,6 +313,7 @@ NativeApi MakeNativeFunctions() {
       .multiply = &Multiply,
    };
    SetScriptApiFunctions(api);
+   SetScriptPhysicsApiFunctions(api);
    return api;
 }
 
@@ -450,6 +451,12 @@ const std::vector<std::string>& ScriptHost::GetScriptClasses() const {
 bool ScriptHost::UpdateScripts(const ScriptUpdate& update) {
    AssertOwnerThread();
    return m_ManagedApi.updateScripts(&update) == ScriptResult::Success;
+}
+
+
+bool ScriptHost::DeliverPhysicsEvents(const ScriptEvents& events) {
+   AssertOwnerThread();
+   return m_ManagedApi.deliverPhysicsEvents(&events) == ScriptResult::Success;
 }
 
 

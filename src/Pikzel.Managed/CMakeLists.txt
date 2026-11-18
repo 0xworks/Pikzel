@@ -17,5 +17,11 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/InteropTypes.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/NativeText.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/ScriptRuntime.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Physics/CharacterController.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Physics/EntityPhysics.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Physics/Joints.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Physics/Physics.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Physics/PhysicsTypes.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Physics/RigidBody.cs"
 )
 set_target_properties(PikzelManaged PROPERTIES FOLDER "Engine")

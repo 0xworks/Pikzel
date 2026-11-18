@@ -131,6 +131,28 @@ internal static unsafe class ScriptRuntime {
    }
 
 
+   // Calls each event's handler on its receiver's script, in the order given. The engine has
+   // already left out events for entities without an instance and events naming destroyed
+   // entities (see ScriptSystem::LateUpdate); a disabled instance is skipped here.
+   [UnmanagedCallersOnly]
+   internal static ScriptResult DeliverPhysicsEvents(ScriptEvents* events) {
+      try {
+         s_context = events->Context;
+         for (int i = 0; i < events->EventCount; ++i) {
+            PhysicsEventData* physicsEvent = &events->Events[i];
+            if (s_instances.TryGetValue(physicsEvent->Receiver, out Instance? instance) && !instance.IsDisabled) {
+               RunEvent(instance, *physicsEvent);
+            }
+         }
+         return ScriptResult.Success;
+      } catch (Exception exception) {
+         return Bootstrap.ReportException(nameof(DeliverPhysicsEvents), exception);
+      } finally {
+         s_context = null;
+      }
+   }
+
+
    // Forgets every instance, without OnDestroy, and the game assembly, as the host shuts down.
    internal static void Release() {
       s_instances.Clear();
@@ -197,6 +219,42 @@ internal static unsafe class ScriptRuntime {
       } catch (Exception exception) {
          instance.IsDisabled = true;
          Log.Error($"Script {instance.ClassName} on entity '{SafeName(instance.Script.Entity)}' threw in {phase}, and has been disabled: {exception}");
+      }
+   }
+
+
+   // Calls one physics event's handler. An exception it throws disables the instance, as in Run.
+   private static void RunEvent(Instance instance, in PhysicsEventData physicsEvent) {
+      var other = new Entity(physicsEvent.Other);
+      try {
+         switch (physicsEvent.Kind) {
+            case PhysicsEventKind.SensorEnter:
+               instance.Script.OnSensorEnter(other);
+               break;
+            case PhysicsEventKind.SensorExit:
+               instance.Script.OnSensorExit(other);
+               break;
+            case PhysicsEventKind.ContactBegin:
+               instance.Script.OnContactBegin(other);
+               break;
+            case PhysicsEventKind.ContactEnd:
+               instance.Script.OnContactEnd(other);
+               break;
+            case PhysicsEventKind.ContactHit:
+               instance.Script.OnContactHit(new ContactHit(other, physicsEvent.Point, physicsEvent.Normal, physicsEvent.ApproachSpeed));
+               break;
+            case PhysicsEventKind.JointBreak: {
+               // For the joint's own entity, other is what it was tied to; for that entity, other
+               // is the joint's.
+               var joint = new Entity(physicsEvent.Joint);
+               Entity connected = joint == instance.Script.Entity ? other : instance.Script.Entity;
+               instance.Script.OnJointBreak(new JointBreak(joint, connected, physicsEvent.JointType));
+               break;
+            }
+         }
+      } catch (Exception exception) {
+         instance.IsDisabled = true;
+         Log.Error($"Script {instance.ClassName} on entity '{SafeName(instance.Script.Entity)}' threw in On{physicsEvent.Kind}, and has been disabled: {exception}");
       }
    }
 

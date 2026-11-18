@@ -9,7 +9,9 @@
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <cmath>
+#include <exception>
 #include <format>
 #include <string>
 #include <string_view>
@@ -23,56 +25,6 @@
 namespace Pikzel {
 
 namespace {
-
-// Logs an exception caught at the boundary. Logging itself may throw (it allocates), and there is
-// nothing to be done about that, so it is swallowed.
-void ReportException(const std::string_view function) {
-   try {
-      throw;
-   } catch (const std::exception& exception) {
-      try {
-         PKZL_CORE_LOG_ERROR("Script API {} failed: {}", function, exception.what());
-      } catch (...) {
-      }
-   } catch (...) {
-      try {
-         PKZL_CORE_LOG_ERROR("Script API {} failed", function);
-      } catch (...) {
-      }
-   }
-}
-
-
-// A UTF-8 string from managed code, or nothing if the pointer and length do not make one.
-bool ToStringView(const char* text, const int32_t length, std::string_view& view) {
-   if (length < 0 || (!text && length > 0)) {
-      PKZL_CORE_LOG_ERROR("Script API was given a string with an invalid length ({})", length);
-      return false;
-   }
-   view = std::string_view(text, static_cast<size_t>(length));
-   return true;
-}
-
-
-bool IsContextValid(const ScriptContext* context) {
-   if (!context) {
-      // Managed code checks before it calls, so this is a mistake in Pikzel.Managed.
-      PKZL_CORE_LOG_ERROR("Script API called with no context: the engine API is only available while scripts run");
-      return false;
-   }
-   return true;
-}
-
-
-// The live entity a handle refers to, or null, having reported a stale handle (once per handle).
-Entity ResolveEntity(ScriptContext& context, const uint64_t handle) {
-   const Entity entity = FromScriptHandle(context, handle);
-   if (entity.IsNull() && handle != 0 && context.reportedStaleHandles.insert(handle).second) {
-      PKZL_LOG_ERROR("A script used a stale entity handle ({:016x}): the entity was destroyed, or belongs to an earlier play. The call was ignored.", handle);
-   }
-   return entity;
-}
-
 
 ScriptVector3 ToScriptVector3(const rtm::vector4f vector) {
    return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)};
@@ -118,9 +70,9 @@ Transform FromScriptTransform(const ScriptTransform& transform) {
 
 int32_t IsEntityValid(ScriptContext* context, const uint64_t entity) {
    try {
-      return IsContextValid(context) && !FromScriptHandle(*context, entity).IsNull() ? 1 : 0;
+      return IsScriptContextValid(context) && !FromScriptHandle(*context, entity).IsNull() ? 1 : 0;
    } catch (...) {
-      ReportException("IsEntityValid");
+      ReportScriptApiException("IsEntityValid");
       return 0;
    }
 }
@@ -128,10 +80,10 @@ int32_t IsEntityValid(ScriptContext* context, const uint64_t entity) {
 
 int32_t GetEntityName(ScriptContext* context, const uint64_t entity, const char** name, int32_t* length) {
    try {
-      if (!IsContextValid(context) || !name || !length) {
+      if (!IsScriptContextValid(context) || !name || !length) {
          return 0;
       }
-      const Entity resolved = ResolveEntity(*context, entity);
+      const Entity resolved = ResolveScriptEntity(*context, entity);
       if (resolved.IsNull()) {
          return 0;
       }
@@ -140,7 +92,7 @@ int32_t GetEntityName(ScriptContext* context, const uint64_t entity, const char*
       *length = component ? static_cast<int32_t>(component->Value.size()) : 0;
       return 1;
    } catch (...) {
-      ReportException("GetEntityName");
+      ReportScriptApiException("GetEntityName");
       return 0;
    }
 }
@@ -149,7 +101,7 @@ int32_t GetEntityName(ScriptContext* context, const uint64_t entity, const char*
 uint64_t FindEntityByName(ScriptContext* context, const char* name, const int32_t length) {
    try {
       std::string_view wanted;
-      if (!IsContextValid(context) || !ToStringView(name, length, wanted)) {
+      if (!IsScriptContextValid(context) || !ToScriptStringView(name, length, wanted)) {
          return 0;
       }
       Entity found;
@@ -160,7 +112,28 @@ uint64_t FindEntityByName(ScriptContext* context, const char* name, const int32_
       });
       return found.IsNull() ? 0 : ToScriptHandle(found, context->session);
    } catch (...) {
-      ReportException("FindEntityByName");
+      ReportScriptApiException("FindEntityByName");
+      return 0;
+   }
+}
+
+
+int32_t DestroyEntity(ScriptContext* context, const uint64_t entity) {
+   try {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      const Entity resolved = ResolveScriptEntity(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      // Deferred until the call into managed code returns (see ScriptContext::pendingDestroys).
+      if (!std::ranges::contains(context->pendingDestroys, resolved)) {
+         context->pendingDestroys.push_back(resolved);
+      }
+      return 1;
+   } catch (...) {
+      ReportScriptApiException("DestroyEntity");
       return 0;
    }
 }
@@ -168,10 +141,10 @@ uint64_t FindEntityByName(ScriptContext* context, const char* name, const int32_
 
 int32_t GetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace space, ScriptTransform* transform) {
    try {
-      if (!IsContextValid(context) || !transform) {
+      if (!IsScriptContextValid(context) || !transform) {
          return 0;
       }
-      const Entity resolved = ResolveEntity(*context, entity);
+      const Entity resolved = ResolveScriptEntity(*context, entity);
       if (resolved.IsNull()) {
          return 0;
       }
@@ -181,7 +154,7 @@ int32_t GetTransform(ScriptContext* context, const uint64_t entity, const Script
       *transform = ToScriptTransform(space == ScriptSpace::World ? scene.ComputeWorldTransform(resolved) : scene.Get<Transform>(resolved));
       return 1;
    } catch (...) {
-      ReportException("GetTransform");
+      ReportScriptApiException("GetTransform");
       return 0;
    }
 }
@@ -189,10 +162,10 @@ int32_t GetTransform(ScriptContext* context, const uint64_t entity, const Script
 
 int32_t SetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace space, const ScriptTransform* transform) {
    try {
-      if (!IsContextValid(context) || !transform) {
+      if (!IsScriptContextValid(context) || !transform) {
          return 0;
       }
-      const Entity resolved = ResolveEntity(*context, entity);
+      const Entity resolved = ResolveScriptEntity(*context, entity);
       if (resolved.IsNull()) {
          return 0;
       }
@@ -206,7 +179,7 @@ int32_t SetTransform(ScriptContext* context, const uint64_t entity, const Script
       local = space == ScriptSpace::World ? RelativeTransform(value, scene.ComputeParentWorldTransform(resolved), local) : value;
       return 1;
    } catch (...) {
-      ReportException("SetTransform");
+      ReportScriptApiException("SetTransform");
       return 0;
    }
 }
@@ -215,9 +188,9 @@ int32_t SetTransform(ScriptContext* context, const uint64_t entity, const Script
 int32_t IsActionDown(ScriptContext* context, const char* action, const int32_t length) {
    try {
       std::string_view name;
-      return IsContextValid(context) && ToStringView(action, length, name) && context->actions.IsDown(name) ? 1 : 0;
+      return IsScriptContextValid(context) && ToScriptStringView(action, length, name) && context->actions.IsDown(name) ? 1 : 0;
    } catch (...) {
-      ReportException("IsActionDown");
+      ReportScriptApiException("IsActionDown");
       return 0;
    }
 }
@@ -226,9 +199,9 @@ int32_t IsActionDown(ScriptContext* context, const char* action, const int32_t l
 int32_t IsActionPressed(ScriptContext* context, const char* action, const int32_t length) {
    try {
       std::string_view name;
-      return IsContextValid(context) && ToStringView(action, length, name) && context->actions.IsPressed(name) ? 1 : 0;
+      return IsScriptContextValid(context) && ToScriptStringView(action, length, name) && context->actions.IsPressed(name) ? 1 : 0;
    } catch (...) {
-      ReportException("IsActionPressed");
+      ReportScriptApiException("IsActionPressed");
       return 0;
    }
 }
@@ -237,9 +210,9 @@ int32_t IsActionPressed(ScriptContext* context, const char* action, const int32_
 int32_t IsActionReleased(ScriptContext* context, const char* action, const int32_t length) {
    try {
       std::string_view name;
-      return IsContextValid(context) && ToStringView(action, length, name) && context->actions.IsReleased(name) ? 1 : 0;
+      return IsScriptContextValid(context) && ToScriptStringView(action, length, name) && context->actions.IsReleased(name) ? 1 : 0;
    } catch (...) {
-      ReportException("IsActionReleased");
+      ReportScriptApiException("IsActionReleased");
       return 0;
    }
 }
@@ -248,9 +221,9 @@ int32_t IsActionReleased(ScriptContext* context, const char* action, const int32
 float GetActionAxis(ScriptContext* context, const char* action, const int32_t length) {
    try {
       std::string_view name;
-      return IsContextValid(context) && ToStringView(action, length, name) ? context->actions.GetAxis(name) : 0.0f;
+      return IsScriptContextValid(context) && ToScriptStringView(action, length, name) ? context->actions.GetAxis(name) : 0.0f;
    } catch (...) {
-      ReportException("GetActionAxis");
+      ReportScriptApiException("GetActionAxis");
       return 0.0f;
    }
 }
@@ -259,13 +232,13 @@ float GetActionAxis(ScriptContext* context, const char* action, const int32_t le
 void GetActionAxis2D(ScriptContext* context, const char* action, const int32_t length, ScriptVector2* value) {
    try {
       std::string_view name;
-      if (!value || !IsContextValid(context) || !ToStringView(action, length, name)) {
+      if (!value || !IsScriptContextValid(context) || !ToScriptStringView(action, length, name)) {
          return;
       }
       const rtm::float2f axis = context->actions.GetAxis2D(name);
       *value = {axis.x, axis.y};
    } catch (...) {
-      ReportException("GetActionAxis2D");
+      ReportScriptApiException("GetActionAxis2D");
    }
 }
 
@@ -290,10 +263,67 @@ Entity FromScriptHandle(const ScriptContext& context, const uint64_t handle) {
 }
 
 
+void ReportScriptApiException(const std::string_view function) noexcept {
+   // Logging itself may throw (it allocates), and there is nothing to be done about that, so it is
+   // swallowed.
+   try {
+      throw;
+   } catch (const std::exception& exception) {
+      try {
+         PKZL_CORE_LOG_ERROR("Script API {} failed: {}", function, exception.what());
+      } catch (...) {
+      }
+   } catch (...) {
+      try {
+         PKZL_CORE_LOG_ERROR("Script API {} failed", function);
+      } catch (...) {
+      }
+   }
+}
+
+
+bool ToScriptStringView(const char* text, const int32_t length, std::string_view& view) {
+   if (length < 0 || (!text && length > 0)) {
+      PKZL_CORE_LOG_ERROR("Script API was given a string with an invalid length ({})", length);
+      return false;
+   }
+   view = std::string_view(text, static_cast<size_t>(length));
+   return true;
+}
+
+
+bool IsScriptContextValid(const ScriptContext* context) {
+   if (!context) {
+      // Managed code checks before it calls, so this is a mistake in Pikzel.Managed.
+      PKZL_CORE_LOG_ERROR("Script API called with no context: the engine API is only available while scripts run");
+      return false;
+   }
+   return true;
+}
+
+
+Entity ResolveScriptEntity(ScriptContext& context, const uint64_t handle) {
+   const Entity entity = FromScriptHandle(context, handle);
+   if (entity.IsNull() && handle != 0 && context.reportedStaleHandles.insert(handle).second) {
+      PKZL_LOG_ERROR("A script used a stale entity handle ({:016x}): the entity was destroyed, or belongs to an earlier play. The call was ignored.", handle);
+   }
+   return entity;
+}
+
+
+void ReportMissingComponent(ScriptContext& context, const uint64_t handle, const int32_t kind, const std::string_view component) {
+   if (context.reportedMissingComponents.insert({handle, kind}).second) {
+      const Name* name = context.scene.TryGet<Name>(FromScriptHandle(context, handle));
+      PKZL_LOG_ERROR("A script used entity '{}' as a {}, which it does not have. The call was ignored.", name ? name->Value : std::string(), component);
+   }
+}
+
+
 void SetScriptApiFunctions(NativeApi& api) {
    api.isEntityValid = &IsEntityValid;
    api.getEntityName = &GetEntityName;
    api.findEntityByName = &FindEntityByName;
+   api.destroyEntity = &DestroyEntity;
    api.getTransform = &GetTransform;
    api.setTransform = &SetTransform;
    api.isActionDown = &IsActionDown;

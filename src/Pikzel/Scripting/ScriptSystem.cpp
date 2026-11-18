@@ -1,10 +1,15 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Physics/PhysicsEvents.h"
+#include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/GameplaySystem.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scripting/ScriptApi.h"
 #include "Pikzel/Scripting/ScriptHost.h"
+
+#include <rtm/vector4f.h>
 
 #include <cassert>
 #include <limits>
@@ -16,6 +21,21 @@ namespace {
 int32_t ToCount(const size_t count) {
    assert(count <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "too many scripts for one batch");
    return static_cast<int32_t>(count);
+}
+
+
+ScriptVector3 ToScriptVector3(const rtm::vector4f vector) {
+   return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)};
+}
+
+
+ScriptPhysicsEventKind ToSensorKind(const TouchPhase phase) {
+   return phase == TouchPhase::Begin ? ScriptPhysicsEventKind::SensorEnter : ScriptPhysicsEventKind::SensorExit;
+}
+
+
+ScriptPhysicsEventKind ToContactKind(const TouchPhase phase) {
+   return phase == TouchPhase::Begin ? ScriptPhysicsEventKind::ContactBegin : ScriptPhysicsEventKind::ContactEnd;
 }
 
 }
@@ -39,6 +59,7 @@ ScriptSystem::~ScriptSystem() {
 void ScriptSystem::Update(GameplayContext& context) {
    m_Scene = &context.scene;
    m_Actions = &context.actions;
+   m_Physics = &context.physics;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -77,8 +98,85 @@ void ScriptSystem::Update(GameplayContext& context) {
 }
 
 
+// The physics world's events of this frame, turned into calls on scripts, in one batch. The
+// events are read here, in LateUpdate, right after the physics step that produced them, so a
+// script reacts to a collision in the frame it happened, before the frame is drawn: a collected
+// pickup is gone, and a respawned player is at the start, in the frame they touched.
+//
+// The order is the physics world's within each kind of event, and the kinds in turn: sensor
+// events, then contacts, then hits, then joint breaks (see "Physics events" in
+// docs/Scripting.md). Each event is told to the first entity's script, then the second's.
+void ScriptSystem::LateUpdate(GameplayContext& context) {
+   m_Events.clear();
+   m_Statistics.eventCount = 0;
+   if (m_Instances.empty() || m_Scene == nullptr) {
+      return;
+   }
+
+   const PhysicsEvents& events = context.physics.GetEvents();
+   const auto tell = [&](const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
+      AddEvent(ToScriptHandle(receiver, m_Session), receiver, other, event);
+   };
+   for (const SensorEvent& event : events.sensors) {
+      const ScriptPhysicsEventKind kind = ToSensorKind(event.phase);
+      tell(event.sensor, event.visitor, {.other = ToScriptHandle(event.visitor, m_Session), .kind = kind});
+      tell(event.visitor, event.sensor, {.other = ToScriptHandle(event.sensor, m_Session), .kind = kind});
+   }
+   for (const ContactEvent& event : events.contacts) {
+      const ScriptPhysicsEventKind kind = ToContactKind(event.phase);
+      tell(event.entityA, event.entityB, {.other = ToScriptHandle(event.entityB, m_Session), .kind = kind});
+      tell(event.entityB, event.entityA, {.other = ToScriptHandle(event.entityA, m_Session), .kind = kind});
+   }
+   for (const HitEvent& event : events.hits) {
+      // The normal points from A towards B. Each script is given it pointing towards the other.
+      const ScriptVector3 point = ToScriptVector3(event.point);
+      const ScriptVector3 normal = ToScriptVector3(event.normal);
+      const ScriptVector3 reversed = {-normal.x, -normal.y, -normal.z};
+      tell(event.entityA, event.entityB, {.other = ToScriptHandle(event.entityB, m_Session), .point = point, .normal = normal, .approachSpeed = event.approachSpeed, .kind = ScriptPhysicsEventKind::ContactHit});
+      tell(event.entityB, event.entityA, {.other = ToScriptHandle(event.entityA, m_Session), .point = point, .normal = reversed, .approachSpeed = event.approachSpeed, .kind = ScriptPhysicsEventKind::ContactHit});
+   }
+   for (const JointBreakEvent& event : events.jointBreaks) {
+      const ScriptPhysicsEvent jointBreak{.joint = ToScriptHandle(event.entity, m_Session), .kind = ScriptPhysicsEventKind::JointBreak, .jointType = static_cast<ScriptJointType>(event.type)};
+      ScriptPhysicsEvent toEntity = jointBreak;
+      toEntity.other = ToScriptHandle(event.connectedBody, m_Session);
+      tell(event.entity, event.connectedBody, toEntity);
+      if (!event.connectedBody.IsNull()) {
+         ScriptPhysicsEvent toConnected = jointBreak;
+         toConnected.other = jointBreak.joint;
+         tell(event.connectedBody, event.entity, toConnected);
+      }
+   }
+   if (m_Events.empty()) {
+      return;
+   }
+
+   ScriptContext scriptContext = MakeContext();
+   const ScriptEvents delivery{.context = &scriptContext, .events = m_Events.data(), .eventCount = ToCount(m_Events.size())};
+   if (!m_Host.DeliverPhysicsEvents(delivery)) {
+      PKZL_CORE_LOG_ERROR("Delivering physics events to scripts failed (see the exception above)");
+   }
+   ++m_Statistics.managedCallCount;
+   m_Statistics.eventCount = static_cast<uint32_t>(m_Events.size());
+   DestroyPending();
+}
+
+
+void ScriptSystem::AddEvent(const uint64_t receiverHandle, const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
+   // An event goes only to an entity with a script instance, and only while both entities live:
+   // an event about an entity destroyed since the physics step (by a C++ system, or a script) is
+   // stale, and a script must never be handed an Entity that is already gone. The same check also
+   // drops the ends physics reports, a step late, for entities destroyed in earlier frames.
+   const Scene& scene = *m_Scene;
+   if (!m_Instances.contains(receiver) || !scene.IsValid(receiver) || (!other.IsNull() && !scene.IsValid(other))) {
+      return;
+   }
+   event.receiver = receiverHandle;
+   m_Events.push_back(event);
+}
+
+
 void ScriptSystem::Reset() {
-   if (!m_Instances.empty() && m_Scene && m_Actions) {
+   if (!m_Instances.empty() && m_Scene && m_Actions && m_Physics) {
       m_Destroyed.clear();
       m_Created.clear();
       m_Updated.clear();
@@ -89,6 +187,8 @@ void ScriptSystem::Reset() {
    }
    m_Instances.clear();
    m_ReportedStaleHandles.clear();
+   m_ReportedMissingComponents.clear();
+   m_PendingDestroys.clear();
    m_ElapsedTime = 0.0f;
    // Session 0 is never used, so that no live entity's script handle is ever 0, the null handle.
    m_Session = m_Session == std::numeric_limits<uint32_t>::max() ? 1 : m_Session + 1;
@@ -105,7 +205,7 @@ void ScriptSystem::RunScripts(const float deltaTime) {
       return;
    }
 
-   ScriptContext context{.scene = *m_Scene, .actions = *m_Actions, .session = m_Session, .reportedStaleHandles = m_ReportedStaleHandles};
+   ScriptContext context = MakeContext();
    const ScriptUpdate update{
       .context = &context,
       .destroyed = m_Destroyed.data(),
@@ -125,6 +225,32 @@ void ScriptSystem::RunScripts(const float deltaTime) {
    m_Statistics.createdCount = static_cast<uint32_t>(m_Created.size());
    m_Statistics.updatedCount = static_cast<uint32_t>(m_Updated.size());
    m_Statistics.destroyedCount = static_cast<uint32_t>(m_Destroyed.size());
+   DestroyPending();
+}
+
+
+ScriptContext ScriptSystem::MakeContext() {
+   return ScriptContext{
+      .scene = *m_Scene,
+      .actions = *m_Actions,
+      .physics = *m_Physics,
+      .session = m_Session,
+      .reportedStaleHandles = m_ReportedStaleHandles,
+      .reportedMissingComponents = m_ReportedMissingComponents,
+      .pendingDestroys = m_PendingDestroys,
+      .queryResults = m_QueryResults,
+   };
+}
+
+
+void ScriptSystem::DestroyPending() {
+   // An entity may already be gone: destroyed with an ancestor that was destroyed before it.
+   for (const Entity entity : m_PendingDestroys) {
+      if (m_Scene->IsValid(entity)) {
+         m_Scene->DestroyEntity(entity);
+      }
+   }
+   m_PendingDestroys.clear();
 }
 
 }

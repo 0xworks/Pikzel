@@ -5,9 +5,11 @@
 #include "Pikzel/Scripting/ScriptInterop.h"
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // C# scripts on entities: the Script component, and the gameplay system that runs the scripts it
@@ -16,6 +18,7 @@ namespace Pikzel {
 
 class ComponentRegistry;
 class InputMap;
+class PhysicsWorld;
 class Scene;
 class ScriptHost;
 
@@ -38,12 +41,16 @@ void RegisterScriptComponents(ComponentRegistry& registry);
 
 // What the script system did in the last frame, and in all, for tests and tools.
 struct ScriptStatistics {
-   // Calls into managed code to run scripts, since the system was made. One per frame at most.
+   // Calls into managed code, since the system was made: at most two a frame, one to run the
+   // scripts and one to deliver physics events, each made only if there is something to do.
    uint64_t managedCallCount = 0;
    // In the last frame that ran scripts.
    uint32_t createdCount = 0;
    uint32_t updatedCount = 0;
    uint32_t destroyedCount = 0;
+   // Physics events delivered to scripts in the last frame, one per script told (see
+   // ScriptPhysicsEvent).
+   uint32_t eventCount = 0;
 };
 
 // Runs the C# scripts of every entity with a Script component, as a gameplay system (see
@@ -63,6 +70,19 @@ struct ScriptStatistics {
 // why one call rather than one per entity). Reset, as play stops or the scene is replaced,
 // destroys every instance, while the scene they ran in is still there.
 //
+// Physics events
+// --------------
+// In LateUpdate, after the frame's physics steps, the system turns the physics world's events
+// (see Physics/PhysicsEvents.h) into calls on scripts, and hands them all to the managed side in
+// a second call (ScriptHost::DeliverPhysicsEvents). An event goes to the script of each entity
+// it is about: a sensor event to the sensor's and the visitor's, a contact or hit to both
+// entities', a joint break to the joint's entity's and the connected entity's. One whose other
+// entity has been destroyed is dropped, as is one for an entity with no instance. See "Physics
+// events" in docs/Scripting.md for the order, and why the events are delivered when they are.
+//
+// Entities a script destroys (Entity.Destroy) go once the call they were destroyed in returns,
+// so that nothing disappears from under a batch half way through.
+//
 // Each Reset starts a new session. Script handles carry the session they were made in (see
 // NativeApi in ScriptInterop.h), so an Entity a script kept from an earlier play is stale, even
 // if an entity now has the same handle.
@@ -78,6 +98,7 @@ public:
    ScriptSystem& operator=(const ScriptSystem&) = delete;
 
    void Update(GameplayContext& context) override;
+   void LateUpdate(GameplayContext& context) override;
    void Reset() override;
 
    const ScriptStatistics& GetStatistics() const;
@@ -86,6 +107,16 @@ private:
    // Sends the frame's lists to the managed side, if there is anything in them.
    void RunScripts(float deltaTime);
 
+   // Adds an event for receiver's script about other, if receiver has an instance, and other is
+   // null or alive (see "Physics events" above).
+   void AddEvent(uint64_t receiverHandle, Entity receiver, Entity other, ScriptPhysicsEvent event);
+
+   // What the native API works against during a call into managed code.
+   ScriptContext MakeContext();
+
+   // Destroys the entities scripts destroyed during the last call into managed code.
+   void DestroyPending();
+
    ScriptHost& m_Host;
 
    // The scene and actions of the last Update: what Reset runs OnDestroy against. A World's scene
@@ -93,17 +124,22 @@ private:
    // replaces the scene's contents.
    Scene* m_Scene = nullptr;
    const InputMap* m_Actions = nullptr;
+   PhysicsWorld* m_Physics = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.
    std::unordered_map<Entity, std::string> m_Instances;
    uint32_t m_Session = 1;
    float m_ElapsedTime = 0.0f;
    std::unordered_set<uint64_t> m_ReportedStaleHandles;
+   std::set<std::pair<uint64_t, int32_t>> m_ReportedMissingComponents;
 
    // This frame's lists, kept to reuse their memory.
    std::vector<uint64_t> m_Destroyed;
    std::vector<ScriptCreate> m_Created;
    std::vector<uint64_t> m_Updated;
+   std::vector<ScriptPhysicsEvent> m_Events;
+   std::vector<Entity> m_PendingDestroys;
+   std::vector<Entity> m_QueryResults;
 
    ScriptStatistics m_Statistics;
 };

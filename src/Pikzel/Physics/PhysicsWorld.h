@@ -39,6 +39,8 @@ struct CharacterGroundProbe {
    rtm::vector4f end;
    // Where the ground would be with the spring at its rest length: under the character's feet.
    rtm::vector4f rest;
+   // The surface's outward normal where the ray hit, unit length; straight up if it hit nothing.
+   rtm::vector4f normal = rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f);
    // Where the ray hit, if it hit anything within reach.
    std::optional<rtm::vector4f> hit;
    // Whether what it hit is gentle enough to stand on. A walkable hit grounds the character unless
@@ -232,6 +234,10 @@ public:
    // no particular order. Sensors are not included: what is inside a sensor is told by its events.
    std::vector<Entity> OverlapSphere(rtm::vector4f center, float radius, uint32_t layerMask = AllCollisionLayers) const;
 
+   // As above, into entities, which is cleared first. A caller that keeps the vector from call to
+   // call, as the scripting layer does, allocates nothing once it has grown to fit.
+   void OverlapSphere(rtm::vector4f center, float radius, std::vector<Entity>& entities, uint32_t layerMask = AllCollisionLayers) const;
+
    // The ground probe of a character with a CharacterController, as cast in its last move. None
    // before it has moved, or after it was placed somewhere new without moving (teleported while
    // paused). The ray is where it was cast from, at the start of the last move, so it trails the
@@ -252,6 +258,15 @@ public:
    // step").
    std::optional<JointPose> InspectJoint(Entity entity, JointType type) const;
 
+   // The kind of the entity's body, since the last Update: none if it has no body (see HasBody).
+   // A Collider without a RigidBody is Static; a character with dynamic movement is Dynamic.
+   std::optional<BodyType> GetBodyType(Entity entity) const;
+
+   // A dynamic body's mass in kilograms, worked out from its collider's density and volume, or a
+   // dynamic character's Mass. Zero for static and kinematic bodies, which the solver treats as
+   // immovable, and for an entity without a body.
+   float GetMass(Entity entity) const;
+
    // A body's velocity, in metres per second, in world space. Zero for a static body, or an
    // entity without one.
    rtm::vector4f GetLinearVelocity(Entity entity) const;
@@ -260,6 +275,15 @@ public:
    // bodies: a kinematic body moves by its Transform. A dynamic character sent upwards is
    // launched: it leaves the ground rather than being held to it.
    void SetLinearVelocity(Entity entity, rtm::vector4f velocity);
+
+   // A body's angular velocity, in world space: its direction is the axis it turns about
+   // (right-handed), its length the rate, in radians per second. Zero for a static body, or an
+   // entity without one.
+   rtm::vector4f GetAngularVelocity(Entity entity) const;
+
+   // Sets a dynamic body's angular velocity. Does nothing to other bodies, or to a dynamic
+   // character, whose body cannot turn.
+   void SetAngularVelocity(Entity entity, rtm::vector4f velocity);
 
    // Puts the entity at position, in world space, at once, as for a respawn: its Transform is set
    // and its body or character placed there, at rest, without sweeping through what is in between
@@ -271,6 +295,31 @@ public:
    // its velocity changes by impulse divided by its mass. In kilogram metres per second. Does
    // nothing to other bodies. A dynamic character pushed upwards is launched, as above.
    void ApplyImpulse(Entity entity, rtm::vector4f impulse);
+
+   // As above, at point, in world space. Away from the centre of mass, the impulse also sets the
+   // body turning, as a kick to the corner of a crate does.
+   void ApplyImpulse(Entity entity, rtm::vector4f impulse, rtm::vector4f point);
+
+   // Changes a dynamic body's angular momentum, as a sudden twist does, in kilogram square metres
+   // per second about the world axis it points along. Does nothing to other bodies.
+   void ApplyAngularImpulse(Entity entity, rtm::vector4f impulse);
+
+   // Pushes a dynamic body with a force, in newtons, at its centre of mass or at point (in world
+   // space), throughout the next Update's steps; a force away from the centre of mass also
+   // turns it, by the torque (point - centre of mass) x force. Does nothing to other bodies.
+   //
+   // A force acts over time, but gameplay runs once a frame and the simulation in fixed steps:
+   // a frame may take none, one or several. So forces are gathered until the next Update and
+   // applied, in full, at each of its steps, then forgotten. A script that pushes every frame
+   // therefore pushes steadily at every step, however frames and steps fall, and two calls in a
+   // frame add up. A push for one frame only is better made an impulse (force times the frame's
+   // length), which changes the velocity at once rather than depending on how many steps follow.
+   void ApplyForce(Entity entity, rtm::vector4f force);
+   void ApplyForce(Entity entity, rtm::vector4f force, rtm::vector4f point);
+
+   // Turns a dynamic body with a torque, in newton metres about the world axis it points along,
+   // throughout the next Update's steps, as ApplyForce does.
+   void ApplyTorque(Entity entity, rtm::vector4f torque);
 
 private:
    struct Impl;

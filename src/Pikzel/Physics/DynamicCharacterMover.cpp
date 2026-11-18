@@ -166,7 +166,7 @@ void DynamicCharacterMover::Step(const CharacterController& controller, const b3
       m_IsWalkable = false;
       m_TimeSliding = std::max(m_TimeSliding - timeStep, 0.0f);
    }
-   m_Probe = GroundProbe{.origin = m_Ground.origin, .reach = reach, .restLength = restLength, .isHit = m_Ground.isHit, .fraction = m_Ground.fraction, .isWalkable = m_Ground.isWalkable};
+   m_Probe = GroundProbe{.origin = m_Ground.origin, .reach = reach, .restLength = restLength, .isHit = m_Ground.isHit, .fraction = m_Ground.fraction, .normal = m_Ground.normal, .isWalkable = m_Ground.isWalkable};
 
    // 3. The anchor: a moving platform under the character, or its own static body. The mover
    // joint is recreated when it changes, or if the platform it held to has been destroyed.

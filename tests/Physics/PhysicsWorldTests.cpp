@@ -11,6 +11,7 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -266,4 +267,89 @@ TEST_CASE("Dynamic bodies are drawn between the last two steps", "[physics]") {
    const float after = rtm::vector_get_y(fixture.GetPosition(box));
    CHECK(halfway < before);
    CHECK(after < halfway);
+}
+
+
+TEST_CASE("Gameplay can read a body's kind and mass, and turn it", "[physics]") {
+   PhysicsFixture fixture;
+   const pk::Entity floor = fixture.AddGround();
+   const pk::Entity box = fixture.AddDynamicBox(rtm::vector_set(0.0f, 5.0f, 0.0f));
+   const pk::Entity nothing = fixture.scene.CreateEntity();
+   CHECK_FALSE(fixture.physics.GetBodyType(box).has_value());
+
+   fixture.physics.Update(fixture.scene, 1.0f / 60.0f);
+   CHECK(fixture.physics.GetBodyType(box) == pk::BodyType::Dynamic);
+   CHECK(fixture.physics.GetBodyType(floor) == pk::BodyType::Static);
+   CHECK_FALSE(fixture.physics.GetBodyType(nothing).has_value());
+   // A 1 m box of water.
+   CHECK_THAT(fixture.physics.GetMass(box), WithinAbs(1000.0f, 0.1f));
+   CHECK(fixture.physics.GetMass(floor) == 0.0f);
+
+   fixture.physics.SetAngularVelocity(box, rtm::vector_set(0.0f, 2.0f, 0.0f));
+   CHECK_THAT(rtm::vector_get_y(fixture.physics.GetAngularVelocity(box)), WithinAbs(2.0f, 1e-4f));
+   fixture.physics.SetAngularVelocity(floor, rtm::vector_set(0.0f, 2.0f, 0.0f));
+   CHECK(rtm::vector_get_y(fixture.physics.GetAngularVelocity(floor)) == 0.0f);
+
+   // An angular impulse changes the spin at once, by impulse over the moment of inertia about the
+   // axis (m (a^2 + b^2) / 12 for a box: 1000 * 2 / 12 for a 1 m cube).
+   fixture.physics.SetAngularVelocity(box, rtm::vector_zero());
+   fixture.physics.ApplyAngularImpulse(box, rtm::vector_set(0.0f, 1000.0f * 2.0f / 12.0f, 0.0f));
+   CHECK_THAT(rtm::vector_get_y(fixture.physics.GetAngularVelocity(box)), WithinAbs(1.0f, 1e-3f));
+
+   // An impulse off the centre of mass sets the box turning as well as moving.
+   fixture.physics.SetAngularVelocity(box, rtm::vector_zero());
+   fixture.physics.ApplyImpulse(box, rtm::vector_set(0.0f, 0.0f, -100.0f), rtm::vector_set(0.5f, 5.0f, 0.0f));
+   CHECK_THAT(rtm::vector_get_z(fixture.physics.GetLinearVelocity(box)), WithinAbs(-0.1f, 1e-4f));
+   CHECK(std::abs(rtm::vector_get_y(fixture.physics.GetAngularVelocity(box))) > 0.1f);
+}
+
+
+TEST_CASE("A force acts at every step of the next Update, and is then forgotten", "[physics]") {
+   PhysicsFixture fixture;
+   const pk::Entity box = fixture.AddDynamicBox(rtm::vector_set(0.0f, 5.0f, 0.0f));
+   fixture.scene.Get<pk::RigidBody>(box).GravityScale = 0.0f;
+   constexpr float step = pk::PhysicsWorld::FixedDeltaTime;
+   fixture.physics.Update(fixture.scene, step);
+   const float mass = fixture.physics.GetMass(box);
+
+   SECTION("Several steps in one Update") {
+      // 1 m/s^2 over a frame of three steps (and half of one, carried over).
+      fixture.physics.ApplyForce(box, rtm::vector_set(mass, 0.0f, 0.0f));
+      fixture.physics.Update(fixture.scene, 3.5f * step);
+      CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(box)), WithinAbs(3.0f * step, 1e-4f));
+   }
+
+   SECTION("Forces add up within a frame") {
+      fixture.physics.ApplyForce(box, rtm::vector_set(mass, 0.0f, 0.0f));
+      fixture.physics.ApplyForce(box, rtm::vector_set(mass, 0.0f, 0.0f));
+      fixture.physics.Update(fixture.scene, step);
+      CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(box)), WithinAbs(2.0f * step, 1e-4f));
+   }
+
+   SECTION("A frame with no step keeps nothing for the next") {
+      fixture.physics.ApplyForce(box, rtm::vector_set(mass, 0.0f, 0.0f));
+      fixture.physics.Update(fixture.scene, 0.25f * step);
+      fixture.physics.Update(fixture.scene, step);
+      CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(box)), WithinAbs(0.0f, 1e-6f));
+   }
+
+   SECTION("Once applied, a force is forgotten") {
+      fixture.physics.ApplyForce(box, rtm::vector_set(mass, 0.0f, 0.0f));
+      fixture.physics.Update(fixture.scene, step);
+      fixture.physics.Update(fixture.scene, step);
+      CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(box)), WithinAbs(step, 1e-4f));
+   }
+
+   SECTION("A force away from the centre of mass turns the body, as a torque does") {
+      fixture.physics.ApplyForce(box, rtm::vector_set(0.0f, 0.0f, -mass), rtm::vector_set(0.5f, 5.0f, 0.0f));
+      fixture.physics.Update(fixture.scene, step);
+      const float turnFromForce = rtm::vector_get_y(fixture.physics.GetAngularVelocity(box));
+      CHECK(std::abs(turnFromForce) > 0.0f);
+
+      // The same turn from the torque (point - centre) x force = (0.5, 0, 0) x (0, 0, -m).
+      fixture.physics.SetAngularVelocity(box, rtm::vector_zero());
+      fixture.physics.ApplyTorque(box, rtm::vector_set(0.0f, 0.5f * mass, 0.0f));
+      fixture.physics.Update(fixture.scene, step);
+      CHECK_THAT(rtm::vector_get_y(fixture.physics.GetAngularVelocity(box)), WithinAbs(turnFromForce, 1e-3f));
+   }
 }

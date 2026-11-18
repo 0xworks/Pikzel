@@ -151,9 +151,13 @@ Still to come: mesh and convex hull colliders from models, collision layers, con
 
 ## Scripting
 
-The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), transforms, input actions and the clock.
+The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), transforms, input actions and the clock. They drive rigid bodies, joints and characters, run ray, sphere and overlap queries without allocating, and are told of sensor, contact, hit and joint break events in one batched call after the physics step. `PikzelRun` plays a scene headlessly, with scripted key presses:
 
-Still to come: the physics API and events, hot reload during play, and script fields in the editor.
+```bash
+build/windows-x64-debug/bin/PikzelRun path/to/MyGame Level.pkscene --frames 600 --hold W:0-600
+```
+
+Still to come: hot reload during play, and script fields in the editor.
 
 ## Development Philosophy
 
@@ -387,8 +391,9 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Game script assemblies, built by the editor
 - [x] Script components and lifecycle
 - [x] Entity, transform, input and time API
-- [ ] Physics API
-- [ ] Events (physics, animation)
+- [x] Physics API
+- [x] Physics events
+- [ ] Animation events
 - [x] Exceptions contained at the boundary, and per script
 - [ ] Hot reload
 - [ ] Script fields in the editor
