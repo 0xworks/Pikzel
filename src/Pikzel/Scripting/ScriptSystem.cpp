@@ -11,6 +11,7 @@
 
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <cassert>
 #include <limits>
 
@@ -197,6 +198,37 @@ void ScriptSystem::Reset() {
 
 const ScriptStatistics& ScriptSystem::GetStatistics() const {
    return m_Statistics;
+}
+
+
+std::optional<ScriptLoadResult> ScriptSystem::ReloadScripts(const std::filesystem::path& path) {
+   if (m_Instances.empty() || m_Scene == nullptr) {
+      return m_Host.LoadGameAssembly(path, nullptr, {});
+   }
+
+   // Every instance this system has asked for, in the order the entities were created, so that
+   // OnAfterReload runs in a predictable order. Entities whose Script has gone since the last
+   // frame are included: they get their instance back, and the next Update destroys it properly,
+   // with OnDestroy.
+   std::vector<std::pair<Entity, const std::string*>> instances;
+   instances.reserve(m_Instances.size());
+   for (const auto& [entity, className] : m_Instances) {
+      instances.emplace_back(entity, &className);
+   }
+   std::ranges::sort(instances, {}, [](const auto& instance) {
+      return instance.first.GetHandle();
+   });
+   m_Created.clear();
+   for (const auto& [entity, className] : instances) {
+      m_Created.push_back({.entity = ToScriptHandle(entity, m_Session), .className = className->data(), .classNameLength = ToCount(className->size())});
+   }
+
+   ScriptContext context = MakeContext();
+   std::optional<ScriptLoadResult> result = m_Host.LoadGameAssembly(path, &context, m_Created);
+   ++m_Statistics.managedCallCount;
+   m_Created.clear();
+   DestroyPending();
+   return result;
 }
 
 

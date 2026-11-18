@@ -21,8 +21,8 @@ namespace Pikzel {
 // marked as such; other classes, such as helpers, are listed but muted.
 //
 // New Script writes a new script from a template and reports it to onCreated, for the editor to
-// open and build. Open Project opens the whole C# project, and Build builds it now rather than
-// when play starts; both are the editor's to do, through callbacks.
+// open. Open Project opens the whole C# project, and Build builds it now, rather than waiting for
+// a saved file to set off a build; both are the editor's to do, through callbacks.
 //
 // The files and classes are read from disk when Refresh is called, which the editor does
 // whenever it builds the scripts, and on the panel's Refresh button, not every frame.

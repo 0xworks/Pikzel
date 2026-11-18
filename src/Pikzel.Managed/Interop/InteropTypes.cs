@@ -132,6 +132,30 @@ internal unsafe struct ScriptUpdate {
    public int Reserved;
 }
 
+// Matches Pikzel::ScriptLoad. Instances lists every script instance the engine has asked for,
+// for a reload during play; Context is null, and InstanceCount 0, when there are none.
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ScriptLoad {
+   public void* Context;
+   public byte* Path;
+   public ScriptCreate* Instances;
+   public int PathLength;
+   public int InstanceCount;
+}
+
+// Matches Pikzel::ScriptLoadResult.
+[StructLayout(LayoutKind.Sequential)]
+internal struct ScriptLoadResult {
+   public int RestoredCount;
+   public int CreatedCount;
+   public int MissingCount;
+   public int FailedCount;
+   public int IsPreviousUnloaded;
+   public int CollectionCount;
+   public int LiveContextCount;
+   public int Reserved;
+}
+
 // The engine functions managed code can call. Matches Pikzel::NativeApi.
 //
 // delegate* unmanaged<...> is a C# function pointer to native code. The compiler checks every
@@ -205,7 +229,7 @@ internal unsafe struct ManagedApi {
    public delegate* unmanaged<LogLevel, byte*, int, ScriptResult> Log;
    public delegate* unmanaged<byte*, int, ScriptResult> ThrowException;
 
-   public delegate* unmanaged<byte*, int, ScriptResult> LoadGameAssembly;
+   public delegate* unmanaged<ScriptLoad*, ScriptLoadResult*, ScriptResult> LoadGameAssembly;
    public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetScriptClasses;
    public delegate* unmanaged<ScriptUpdate*, ScriptResult> UpdateScripts;
    public delegate* unmanaged<ScriptEvents*, ScriptResult> DeliverPhysicsEvents;
@@ -232,6 +256,8 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int PhysicsEventSize;
    public int PhysicsEventKindOffset;
    public int EventsSize;
+   public int LoadSize;
+   public int LoadResultSize;
 
    public static InteropLayout Expected {
       get {
@@ -257,6 +283,8 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             PhysicsEventSize = sizeof(PhysicsEventData),
             PhysicsEventKindOffset = (int)((byte*)&physicsEvent.Kind - (byte*)&physicsEvent),
             EventsSize = sizeof(ScriptEvents),
+            LoadSize = sizeof(ScriptLoad),
+            LoadResultSize = sizeof(ScriptLoadResult),
          };
       }
    }
@@ -279,7 +307,8 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && TransformRotationOffset == other.TransformRotationOffset && TransformScaleOffset == other.TransformScaleOffset
          && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && CharacterStateSize == other.CharacterStateSize
-         && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize;
+         && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize
+         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize;
    }
 
    public override bool Equals(object? other) => other is InteropLayout layout && Equals(layout);

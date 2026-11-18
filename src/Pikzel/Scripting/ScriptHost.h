@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -65,9 +66,19 @@ public:
    // Loads a game's script assembly into a collectible AssemblyLoadContext of its own, in place of
    // the one loaded before, and finds its script classes. The assembly is read into memory rather
    // than loaded from the file, so the file is not locked and can be rebuilt while the program
-   // runs. No script instances may exist: load between plays, not during one. Returns false, with
-   // the reason logged, if it cannot be loaded, in which case no game assembly is loaded.
+   // runs. No script instances may exist: this is for loading between plays, or in edit mode;
+   // during play, ScriptSystem::ReloadScripts reloads, through the overload below. Returns false,
+   // with the reason logged, if it cannot be loaded, in which case the assembly loaded before (if
+   // any) is still the one in use.
    bool LoadGameAssembly(const std::filesystem::path& path);
+
+   // Hot reload: loads a game's script assembly in place of the one loaded before, and recreates
+   // the listed script instances from it, with their fields carried over, through context. Then
+   // waits for the old assembly to be freed. Must be called between frames, never from inside a
+   // call to the scripts. Returns nothing, with the reason logged, if the new assembly cannot be
+   // loaded, in which case the old one and its instances carry on as they were. See "Hot reload"
+   // in docs/Scripting.md.
+   std::optional<ScriptLoadResult> LoadGameAssembly(const std::filesystem::path& path, ScriptContext* context, std::span<const ScriptCreate> instances);
 
    // The full names of the script classes in the game assembly, sorted: what a Script component
    // can name. Empty until an assembly is loaded.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Pikzel/Scripting/ScriptBuilder.h"
+
 #include "PikzelEd/CodeEditor.h"
 
 #include <filesystem>
@@ -17,17 +19,19 @@ struct ScriptClassDeclaration {
    SourceLocation location;
 };
 
-// A project's C# scripts, as the editor builds them (see "Game scripts" in docs/Scripting.md).
+// A project's C# scripts, as the editor sees them (see "Game scripts" in docs/Scripting.md).
 //
 // The scripts live in the project's Scripts folder, beside Assets, as an ordinary C# project: a
 // .csproj that references the engine's Pikzel.Managed.dll, and .cs files beside it, which can be
-// opened and edited in any C# IDE. The editor builds it with `dotnet build` into the project's
-// Library (Library/Scripts), which, like the compiled assets there, can always be rebuilt and is
-// not kept in version control. The game assembly is named after the .csproj.
+// opened and edited in any C# IDE. The engine's ScriptBuilder builds it with `dotnet build` into
+// the project's Library (Library/Scripts), which, like the compiled assets there, can always be
+// rebuilt and is not kept in version control, and notices when it changes. This class adds what
+// only the editor needs: making a new project's scripts and new scripts, finding the classes in
+// the sources, and the solution an IDE opens. The game assembly is named after the .csproj.
 //
 // The path to Pikzel.Managed.dll differs between machines and builds of the engine, so the
-// project does not name it: it imports Library/Scripts/Pikzel.props, which the editor writes
-// before each build. That also gives an IDE the reference, once the editor has built the scripts.
+// project does not name it: it imports Library/Scripts/Pikzel.props, which is written before each
+// build. That also gives an IDE the reference, once the scripts have been built.
 //
 // Everything a build writes goes in Library, the IDE's builds included (the .csproj moves its bin
 // and obj there), and so does the solution the editor opens it through (see PrepareSolution), so
@@ -43,16 +47,9 @@ public:
    // Whether the project has scripts: a Scripts folder holding a .csproj.
    bool Exists() const;
 
-   // Whether the scripts, or the engine's assembly, have changed since the last successful Build
-   // (or there has been none).
-   bool IsBuildNeeded() const;
-
-   // Builds the scripts with dotnet. Compiler errors and warnings are logged, each on its own
-   // line, so that they show in the console. Returns whether the build succeeded.
-   bool Build();
-
-   // Where Build puts the game assembly.
-   std::filesystem::path GetAssemblyPath() const;
+   // Builds the scripts, and notices when they change.
+   ScriptBuilder& GetBuilder();
+   const ScriptBuilder& GetBuilder() const;
 
    // The Scripts folder, which may not exist.
    std::filesystem::path GetScriptsDirectory() const;
@@ -96,15 +93,8 @@ public:
    std::filesystem::path PrepareSolution() const;
 
 private:
-   std::filesystem::path GetBuildDirectory() const;
-   // Writes Library/Scripts/Pikzel.props. Throws std::runtime_error on failure.
-   void WriteProps() const;
-   // Every source file's name, size and time of last change, and the engine assembly's, as text:
-   // when it differs from the last build's, something changed.
-   std::string ComputeFingerprint() const;
-
    std::filesystem::path m_ProjectDirectory;
-   std::string m_BuiltFingerprint;
+   ScriptBuilder m_Builder;
 };
 
 }

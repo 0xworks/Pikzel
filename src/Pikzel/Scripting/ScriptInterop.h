@@ -313,6 +313,40 @@ struct ScriptEvents {
    int32_t reserved = 0;
 };
 
+// A game script assembly to load (see ManagedApi::loadGameAssembly), and, when it replaces one
+// during play, every script instance the engine has asked for: the managed side recreates them
+// from the new assembly (see "Hot reload" in docs/Scripting.md). context is null, and
+// instanceCount 0, when there are none, as in edit mode.
+struct ScriptLoad {
+   ScriptContext* context = nullptr;
+   const char* path = nullptr;
+   const ScriptCreate* instances = nullptr;
+   int32_t pathLength = 0;
+   int32_t instanceCount = 0;
+};
+
+// What loading a game script assembly did (Pikzel.Interop.ScriptLoadResult).
+struct ScriptLoadResult {
+   // Instances recreated with their fields carried over, and OnAfterReload.
+   int32_t restoredCount = 0;
+   // Instances made new, with OnCreate: ones that had no state to carry (disabled before, or
+   // their class was missing before).
+   int32_t createdCount = 0;
+   // Instances whose class the new assembly does not have, which have none now.
+   int32_t missingCount = 0;
+   // Instances whose constructor, OnAfterReload or OnCreate threw, now disabled.
+   int32_t failedCount = 0;
+   // 1 if the assembly loaded before has been freed (or there was none), 0 if something still
+   // refers to it.
+   int32_t isPreviousUnloaded = 0;
+   // The garbage collections it took to free it.
+   int32_t collectionCount = 0;
+   // Game assembly contexts still in memory, the new one included: 1 when every earlier one has
+   // been freed.
+   int32_t liveContextCount = 0;
+   int32_t reserved = 0;
+};
+
 // Receives the script classes found in a game assembly, one call per class (see
 // ManagedApi::getScriptClasses).
 using ScriptClassReceiver = void (*)(void* receiver, const char* className, int32_t length);
@@ -330,8 +364,11 @@ struct ManagedApi {
    ScriptResult (*throwException)(const char* message, int32_t length);
 
    // Loads a game's script assembly (a UTF-8 path) into a collectible AssemblyLoadContext of its
-   // own, releasing the one loaded before. No script instances may exist.
-   ScriptResult (*loadGameAssembly)(const char* path, int32_t length);
+   // own, in place of the one loaded before, recreating the instances listed from the new
+   // assembly's classes, and waits for the old context to be freed (see ScriptLoad). If the new
+   // assembly cannot be loaded, the old one, and its instances, carry on untouched. Without a
+   // context, no script instances may exist.
+   ScriptResult (*loadGameAssembly)(const ScriptLoad* load, ScriptLoadResult* result);
    // Calls receive once for each script class in the game assembly: every public, non-abstract
    // subclass of Pikzel.Script with a parameterless constructor.
    ScriptResult (*getScriptClasses)(void* receiver, ScriptClassReceiver receive);
@@ -364,6 +401,8 @@ struct InteropLayout {
    int32_t physicsEventSize = sizeof(ScriptPhysicsEvent);
    int32_t physicsEventKindOffset = offsetof(ScriptPhysicsEvent, kind);
    int32_t eventsSize = sizeof(ScriptEvents);
+   int32_t loadSize = sizeof(ScriptLoad);
+   int32_t loadResultSize = sizeof(ScriptLoadResult);
 };
 
 // The managed entry point fetched through hostfxr (Pikzel.Interop.Bootstrap.Initialize). Every

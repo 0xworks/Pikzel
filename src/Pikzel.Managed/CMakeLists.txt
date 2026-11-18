@@ -16,6 +16,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/GameLoadContext.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/InteropTypes.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/NativeText.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Interop/ScriptFields.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/ScriptRuntime.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Physics/CharacterController.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Physics/EntityPhysics.cs"

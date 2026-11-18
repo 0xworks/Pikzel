@@ -1,8 +1,8 @@
 # Scripting
 
-Pikzel runs C# scripts on the .NET runtime, hosted inside the engine process. This document covers the foundation that everything else in scripting is built on (how the engine starts .NET and loads its managed assembly, and how native and managed code call each other), then game scripts: how a project's C# is built and loaded, how scripts run on entities and reach the engine, and how they use physics and are told what it did. Hot reload, script fields in the editor and access to components come in later phases (see [Phases](#phases)).
+Pikzel runs C# scripts on the .NET runtime, hosted inside the engine process. This document covers the foundation that everything else in scripting is built on (how the engine starts .NET and loads its managed assembly, and how native and managed code call each other), then game scripts: how a project's C# is built and loaded, how scripts run on entities and reach the engine, how they use physics and are told what it did, and how they are rebuilt and reloaded while the game plays. Script fields in the editor and access to components come in later phases (see [Phases](#phases)).
 
-The native side is in `src/Pikzel/Scripting/`: `ScriptHost` starts .NET and owns the connection, `ScriptInterop.h` defines everything that crosses the boundary, `ScriptApi` is the engine API scripts call, and `ScriptSystem` runs scripts as a gameplay system. The managed side is the `Pikzel.Managed` assembly in `src/Pikzel.Managed/`, whose `Interop` directory mirrors `ScriptInterop.h` and runs scripts (`ScriptRuntime`), and whose public classes (`Script`, `Entity`, `Input`, `Time`, `Log`, and in `Physics/` the physics API) are the C# API. `ScriptPhysicsApi.cpp` holds the engine functions behind the physics API.
+The native side is in `src/Pikzel/Scripting/`: `ScriptHost` starts .NET and owns the connection, `ScriptInterop.h` defines everything that crosses the boundary, `ScriptApi` is the engine API scripts call, `ScriptSystem` runs scripts as a gameplay system, and `ScriptBuilder` builds a project's scripts and notices when they change. The managed side is the `Pikzel.Managed` assembly in `src/Pikzel.Managed/`, whose `Interop` directory mirrors `ScriptInterop.h` and runs scripts (`ScriptRuntime`), and whose public classes (`Script`, `Entity`, `Input`, `Time`, `Log`, and in `Physics/` the physics API) are the C# API. `ScriptPhysicsApi.cpp` holds the engine functions behind the physics API.
 
 ## Hosting .NET
 
@@ -29,7 +29,7 @@ While these run, hostfxr's error messages (which say, for example, which runtime
 
 ### Lifetime
 
-**CoreCLR cannot be unloaded.** Once started, the runtime and hostfxr stay loaded until the process exits. Destroying a `ScriptHost` calls the managed `Shutdown`, which clears the managed side's table of engine functions and releases any game scripts, but the runtime itself keeps running. A later `ScriptHost` finds it already started (hostfxr reports `Success_HostAlreadyInitialized`) and initialises the managed side again. Unloading *scripts*, as opposed to the runtime, is possible and is how hot reload will work (phase 4).
+**CoreCLR cannot be unloaded.** Once started, the runtime and hostfxr stay loaded until the process exits. Destroying a `ScriptHost` calls the managed `Shutdown`, which clears the managed side's table of engine functions and releases any game scripts, but the runtime itself keeps running. A later `ScriptHost` finds it already started (hostfxr reports `Success_HostAlreadyInitialized`) and initialises the managed side again. Unloading *scripts*, as opposed to the runtime, is possible and is how hot reload works (see [Hot reload](#hot-reload)).
 
 Only one `ScriptHost` may exist at a time, because the managed side keeps the engine's function table in a static field: the C# API (`Log.Info(...)`) is static, so there is no object to reach the engine through. That is the one piece of process-wide state on the managed side, and it mirrors the engine's logging, which is process-wide for the same reason (see `Core/Log.h`).
 
@@ -157,17 +157,17 @@ The `Scripts` folder holds only the `.csproj` and the `.cs` files, so that what 
 
 ### Building
 
-The editor builds the scripts by running `dotnet build` (`RunProcess`, in `Platform/Process.h`) when it opens a project, when its window regains the focus, and when play starts, each time only if something changed: it keeps a fingerprint of the sources' names, sizes and times, and of the engine's own assembly, from the last successful build. It builds the Debug configuration, into `Library/Scripts/bin/Debug` (see [Keeping Scripts clean](#keeping-scripts-clean)): unoptimised, so that Visual Studio attached to the editor with managed debugging can step through scripts, and exceptions' stack traces keep every frame. It passes `--disable-build-servers`, as CMake does for the engine's assembly, for the same reason: a compiler server left running would hold the output pipe open. Each error and warning MSBuild prints is logged as a message of its own, so the console shows them one per line. If the build fails, play does not start.
+`ScriptBuilder` (`Scripting/ScriptBuilder.h`) builds the scripts by running `dotnet build` (`RunProcess`, in `Platform/Process.h`) on a background thread, so the editor stays responsive while it runs, and shows "Building scripts..." in its menu bar. The editor builds whenever the scripts change: it watches the Scripts folder (see [Noticing changes](#noticing-changes)), so saving a file in the IDE starts a build within half a second, while editing or while playing, and play waits for a build that is under way, or needed, before it starts. The build is the Debug configuration, into `Library/Scripts/bin/Debug` (see [Keeping Scripts clean](#keeping-scripts-clean)): unoptimised, so that Visual Studio attached to the editor with managed debugging can step through scripts, and exceptions' stack traces keep every frame. It passes `--disable-build-servers`, as CMake does for the engine's assembly, for the same reason: a compiler server left running would hold the output pipe open. Each error and warning MSBuild prints is logged as a message of its own, so the console shows them one per line, each a link to its file and line. A build that fails changes nothing: the scripts loaded before carry on, and play does not start until the errors are fixed.
 
 Building out of process, with the SDK's own `dotnet`, is the honest choice: it is exactly what a developer's IDE does, NuGet packages and project references work, and the engine contains no compiler. Compiling in-process with Roslyn would avoid starting a process, but would mean shipping Roslyn and reimplementing what MSBuild does with packages and references.
 
 ### Loading into a collectible context
 
-`ScriptHost::LoadGameAssembly` loads the built assembly into an `AssemblyLoadContext` of its own, created collectible (`Interop/GameLoadContext.cs`). A collectible context, and every assembly in it, is freed by the garbage collector once nothing refers into it and `Unload` has been called. That is what hot reload (phase 4) is built on, and doing it from the start means phase 4 adds reloading during play, not a new way of loading. Three details matter:
+`ScriptHost::LoadGameAssembly` loads the built assembly into an `AssemblyLoadContext` of its own, created collectible (`Interop/GameLoadContext.cs`). A collectible context, and every assembly in it, is freed by the garbage collector once nothing refers into it and `Unload` has been called. That is what hot reload is built on, and doing it from the start meant hot reload added reloading during play, not a new way of loading. Three details matter:
 
 - **One `Pikzel.Managed`.** The context's `Load` resolves the game's reference to `Pikzel.Managed` to the copy the engine already loaded. Two copies would mean two `Pikzel.Script` types: the engine would not recognise the game's classes as scripts. Every other dependency (NuGet packages, other projects) is resolved by an `AssemblyDependencyResolver` from the game's `deps.json`, as .NET resolves an application's, and framework assemblies fall through to the default context.
 - **Loaded from memory.** The assembly (and its `.pdb`, for line numbers in stack traces) is read into memory and loaded from there, not from the file. A file loaded by path stays locked on Windows, and the next `dotnet build` could not replace it.
-- **References stay in one place.** Everything on the managed side that refers to the game's code (the table of script classes, the instances) is in `ScriptRuntime`. Releasing a game assembly clears both and calls `Unload`. Loading a new assembly between plays already releases the old one; what phase 4 adds is doing it during play, preserving state, and waiting for the unload to finish.
+- **References stay in one place.** Everything on the managed side that refers to the game's code (the table of script classes, the instances) is in `ScriptRuntime`. Releasing a game assembly clears both and calls `Unload`, and hot reload waits for the unload to finish (see [Hot reload](#hot-reload)).
 
 Script classes are found when the assembly loads: every public, non-abstract subclass of `Pikzel.Script` with a parameterless constructor, by full name. The managed side reports them to the engine as plain data, one UTF-8 name per call to a native callback passed in (`ManagedApi::getScriptClasses`), and the editor's properties panel offers them for a `Script` component's class.
 
@@ -182,7 +182,7 @@ The editor shows scripts but does not edit them. It opens them in the user's cod
 
 What the editor adds is getting to the right file:
 
-- **The scripts panel** (`ScriptsPanel`) lists the `.cs` files in `Scripts` and the classes each declares. Double-clicking a file or class opens it. Classes the built assembly reports as script classes are shown normally; other classes, such as helpers, are muted. **New Script** writes a class deriving from `Pikzel.Script` from a template, in the project's `RootNamespace`, opens it, and builds the scripts so that it can be chosen for a `Script` component straight away. A project without scripts is given its `Scripts` folder first. **Open Project** opens the whole C# project.
+- **The scripts panel** (`ScriptsPanel`) lists the `.cs` files in `Scripts` and the classes each declares. Double-clicking a file or class opens it. Classes the built assembly reports as script classes are shown normally; other classes, such as helpers, are muted. **New Script** writes a class deriving from `Pikzel.Script` from a template, in the project's `RootNamespace`, and opens it; the editor notices the new file and builds it, so that the class can be chosen for a `Script` component a moment later. A project without scripts is given its `Scripts` folder first. **Open Project** opens the whole C# project.
 - **Edit Script** on a `Script` component opens the file that declares its class, at the declaration.
 - **Compiler errors in the console** are links. MSBuild writes them as `X:\Game\Scripts\Spinner.cs(12,7): error CS1002: ; expected`, and the console recognises any message that starts with an absolute path followed by `(line[,column]):`, so clicking one opens the file at the error. The format is the one compilers have shared for decades, so other tools' errors logged the same way become links too.
 
@@ -240,7 +240,7 @@ Script instances are managed objects, kept on the managed side in a table keyed 
 
 The alternative is the one many engines use: the native side holds a `GCHandle` per instance, in the component or beside it, and passes it back on every call. That works, but:
 
-- **Unloading needs every reference gone.** A collectible context is only freed when nothing refers into it. A `GCHandle` held by native code is a reference the garbage collector cannot see past; each one must be freed, at the right moment, by code on the other side of the boundary. With the table on the managed side, clearing one dictionary drops every reference, and phase 4's reload is about one class, not about native bookkeeping.
+- **Unloading needs every reference gone.** A collectible context is only freed when nothing refers into it. A `GCHandle` held by native code is a reference the garbage collector cannot see past; each one must be freed, at the right moment, by code on the other side of the boundary. With the table on the managed side, clearing one dictionary drops every reference, and hot reload is about one class, not about native bookkeeping.
 - **The component stays a plain value.** A `Script` component holding a handle would no longer be a value that can be copied, saved, undone and restored: copying it would alias an instance, and restoring a snapshot would bring back a freed handle. As it is, the editor's play snapshot and undo treat it like any other component.
 - **Entity handles are already the identity.** Scripts are found by entity, which is what the engine passes anyway.
 
@@ -262,7 +262,7 @@ Since instances live in the managed table, this is a dictionary lookup by handle
 
 A script created this frame is in the table from just before its `OnCreate`, and the frame's instances are created in turn. In `OnCreate`, then, a script created later in the same frame is not there yet. Look others up when they are first needed, which is also the rule that suits hot reload.
 
-**Hold the entity, not the script.** Hot reload (phase 4) will replace every instance with one of the rebuilt class. A script kept in another script's field would then be the old object: still alive, since the field keeps it so, but no longer called by the engine, and holding the old assembly in memory, which stops it unloading. So keep the `Entity` and look the script up when it is needed, as the Sandbox's `PlayerController.Game` does. The lookup costs a dictionary access and one engine call, small enough to make wherever it is wanted. The alternative, patching every field that refers to a script during a reload, would need reflection over every instance's fields and still miss references in locals, lambdas and collections; a rule that scripts follow is simpler and cannot half-work.
+**Hold the entity, not the script.** Hot reload replaces every instance with one of the rebuilt class. A script kept in another script's field would be the old object, no longer called by the engine and holding the old assembly in memory, so reload does not carry such a field over: it is null afterwards (see [Carrying state over](#carrying-state-over)). So keep the `Entity` and look the script up when it is needed, as the Sandbox's `PlayerController.Game` does. The lookup costs a dictionary access and one engine call, small enough to make wherever it is wanted. The alternative, patching every field that refers to a script during a reload, would need reflection over every instance's fields and still miss references in locals, lambdas and collections; a rule that scripts follow is simpler and cannot half-work.
 
 Why not a non-generic lookup by class name, or a component-style `Get<T>`? A class name is a string that a rename breaks silently, while a type argument is checked by the compiler. And scripts are not components: an entity has one `Script` component naming one class (see [One script per entity](#one-script-per-entity)), so asking for "the script, as a `T`" is all there is to ask.
 
@@ -474,7 +474,7 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 `PikzelRun` (`tools/PikzelRun`) plays a project's scene with no window or graphics device, with keys held down from the command line:
 
 ```
-PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]...
+PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]
 ```
 
 It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. The Sandbox project's `ScriptGame` scene is a small game written entirely in C# (`Scripts/ScriptGame/`): a character walked and jumped by a `PlayerController`, a script orbit camera, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor (the door's motor at rest holds it shut until then; Interact while on the plate closes it again), and an exit that logs the win. The sensors know the player by its script (`TryGetScript<PlayerController>`), and reach the game's `GameManager` through it. Holding W walks it straight through:
@@ -483,6 +483,8 @@ It loads the project's settings, compiled assets and built scripts as the editor
 PikzelRun X:/PikzelProjects/Sandbox ScriptGame.pkscene --frames 600 --hold W:0-600
 ```
 
+`--watch` plays in real time, 60 frames a second, and watches and rebuilds the scripts as the editor does, hot reloading them between frames: a way to see a reload, and its log, without the editor.
+
 ### Known gaps
 
 Found while writing the Sandbox game, and left for later:
@@ -490,13 +492,120 @@ Found while writing the Sandbox game, and left for later:
 - **Kinematic characters push without limit.** A kinematic character pushes any dynamic body in its way as if infinitely heavy (see "Characters" in [Physics.md](Physics.md)), so a hinged door held shut by its motor needs an enormous motor torque to resist a character walking into it; the Sandbox's door uses 200 kN m. A limit on how hard a character pushes would let doors and heavy crates resist.
 - **Thin floor sensors miss characters.** A character's capsule rides its step height above the ground, so a sensor lying flat on the floor never sees it (see "Sensors at floor level" in [Physics.md](Physics.md)). Sensors meant for characters are made tall.
 
+## Hot reload
+
+Scripts are rebuilt and reloaded while the game plays: save a script in the IDE, and within a couple of seconds the running game is using the new code, with every script's fields as they were. In edit mode the same reload just updates the script classes the properties panel offers.
+
+### The sequence
+
+1. **Notice the change.** `ScriptBuilder::PollForChanges` looks at the Scripts folder at most four times a second (see [Noticing changes](#noticing-changes)).
+2. **Build in the background.** `StartBuild` runs `dotnet build` on a thread of its own, and copies the output to a folder of its own (see [Loading a copy](#loading-a-copy)). The game carries on running the old scripts meanwhile.
+3. **Take the result between frames.** The editor (and `PikzelRun --watch`) checks for a finished build at the top of its loop, before the frame's `World::Update`. A failed build is logged, and nothing else happens: the old scripts carry on.
+4. **Reload.** `ScriptSystem::ReloadScripts` makes one call into managed code, `ManagedApi::loadGameAssembly`, with the new assembly's path and the list of every instance the system has asked for (`ScriptLoad`). On the managed side (`ScriptRuntime.LoadGameAssembly`):
+   1. The new assembly is loaded into a new `GameLoadContext`, and its script classes found. If that fails, the call fails here, and nothing has changed.
+   2. Each enabled instance gets `OnBeforeReload`, and its fields are saved as JSON text (`ScriptFields.Capture`).
+   3. Every reference to the old assembly is dropped: the instance table, the class table, the context. The context is told to `Unload`.
+   4. The engine's list is recreated from the new classes: constructor, fields restored (`ScriptFields.Restore`), `OnAfterReload`. An instance that had nothing saved (it had been disabled by an exception, or its class was missing before) is new instead, and gets `OnCreate`.
+   5. Garbage collections run, waiting for finalisers, until a weak reference to the old context dies, or ten have run. If it is still alive, a warning says so, with the likely causes.
+5. **Clean up.** The class list the editor offers is updated, and once the old context has gone, its copy of the build is deleted.
+
+The reload counts as neither a destroy nor a create. `OnDestroy` and `OnCreate` are game events (a pickup awarding points as it goes, a spawner creating its children, a manager resetting the score), and running them for a code change would do those things again, and `OnCreate` would overwrite the state just carried over. Instead, `OnBeforeReload` and `OnAfterReload` are for what only a reload needs: stopping what would keep the old code alive, and setting up again whatever fields could not carry. Most scripts need neither. The entity is the same before and after, and so is the script system's session, so every `Entity` a script holds stays valid.
+
+### Why only between frames
+
+A reload never happens inside a call to the scripts, only between frames, when no script code is on the stack:
+
+- **A running method keeps its assembly.** A frame of an old method on the stack is a reference into the old context, so it could not be freed, and when that method returned it would carry on running old code against new instances.
+- **A batch must see one version.** Halfway through a frame's batch, some scripts would have run the old `OnUpdate` and some the new, and events would be delivered to instances that did not exist when the frame began.
+- **It is the only safe time anyway.** The engine API needs the `ScriptContext` that only exists during a call into managed code. Between frames the reload makes its own call, with its own context, so `OnBeforeReload` and `OnAfterReload` can use the whole engine API, and entities they destroy go once the reload returns, as in any batch.
+
+The build itself does not need to wait for anything: it only reads source files and writes into the project's Library, so it runs on its own thread while frames go on.
+
+### What keeps a context alive
+
+A collectible `AssemblyLoadContext` is freed only once nothing refers to anything in it: no object of one of its types, no `Type` or `MethodInfo` of them, no delegate to their methods, no frame of their methods on any thread's stack. `Unload` only says it may now be freed. On the engine's side, everything that refers to game code is in `ScriptRuntime`, and the reload clears it:
+
+- the instances (the table, and nothing else holds them: the engine keeps entity handles, not `GCHandle`s, see [Where instances live](#where-instances-live));
+- the class table, of `Type`s;
+- the context itself;
+- nothing else in `Pikzel.Managed` is static and refers to game types. The field encoder keeps only strings. `Entity.GetScript<T>` instantiated for a game type `T` is code that belongs to the game's context, and goes with it.
+
+Two details of how .NET runs code matter. In unoptimised code (scripts are built Debug), the JIT keeps a local variable alive until its method returns, not just until its last use, so the method that saves and drops the old instances (`ReleaseGameScripts`) is a separate method, not inlined, and the waiting is done after it has returned. And the state is saved as text, not objects: a boxed enum of a game type, or a struct of one, would be a reference into the old context.
+
+What can still keep it alive is in the scripts themselves:
+
+- **Threads, tasks and timers** a script started and did not stop. A timer's callback, a `Task`'s continuation, or a thread's delegate refers to the script, which refers to its type. Stop them in `OnBeforeReload` (and in `OnDestroy`).
+- **Handlers added to static events** outside the scripts' own code (`AppDomain.CurrentDomain.ProcessExit`, a library's static event). The event's owner, which is not unloaded, holds a delegate to the script. Remove them in `OnBeforeReload`.
+- **`GCHandle`s** a script allocated and did not free.
+- **A debugger** attached to the editor may hold onto code it has seen.
+
+Static fields of the scripts' own classes do not count: they belong to the old assembly and go with it. If the context is still alive after ten collections, the reload has worked anyway, but the warning names these causes: the old assembly stays in memory, and if the cause is in every build, a copy more stays at each reload. A test script that keeps itself alive with a one-second `Task.Delay` checks the warning, and that the context is freed by a later reload once the timer has fired.
+
+### Carrying state over
+
+An instance's fields are carried to the new instance of its class when a field of the same name has a type with the same tag:
+
+- **Which fields.** Every instance field declared by the script's class, and the classes between it and `Script`: public and private alike, including the hidden fields behind auto-properties. Not readonly fields, which the constructor sets, and the new constructor's value is right; not fields marked `[NonSerialized]`; not static fields.
+- **Which types.** A closed set, as for components (see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)): `bool`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `string`, `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Entity`, any enum (by name), and the engine's views of an entity's physics, `RigidBody`, `CharacterController` and the joints, which are an `Entity` and nothing else.
+- **What changed.** A field that is new, or whose type changed (an `int` that is now a `float`), keeps what the new class's constructor gave it. A saved field the new class lacks is ignored. An enum value whose name has gone keeps the constructor's value too.
+- **What is not carried.** Fields of other types (arrays, lists, dictionaries, classes) start again from the constructor's value, and are pointed out in the log the first time, once each. A field holding another script is null afterwards, with a warning: carried over, it would be the old instance, holding the old assembly (see [Finding other scripts](#finding-other-scripts)). Hold the `Entity`, and look the script up.
+
+Why every field, private ones included, and not only public fields and those marked to be saved, as an inspector would show? Because `OnCreate` does not run again. A script typically finds what it needs in `OnCreate` and keeps it in private fields, an entity, a body, a count; if those reset at each reload, nearly every script would need an `OnAfterReload` that redid its `OnCreate`, and a reload would be a restart. Carrying everything that can be carried makes a reload keep the game where it was, which is the point of it.
+
+The saved state of one instance is a JSON object, field name to type tag and value:
+
+```json
+{
+   "Speed":   { "type": "float",   "value": 2.5 },
+   "_target": { "type": "Entity",  "value": 4294967297 },
+   "Offset":  { "type": "Vector3", "value": [0, 1.5, 0] },
+   "Mode":    { "type": "enum",    "value": "Chasing" }
+}
+```
+
+It is JSON, like the scene files, and the encoder (`ScriptFields`) is separate from the reload, because phase 5 needs the same thing: a script's fields shown in the properties panel and saved with the scene. That will save a narrower set of fields (public ones, and private ones marked for it), in this format, so a scene file's script fields and a reload's are one format with one reader. The tag, rather than the C# type's name, decides whether a value still fits, so renaming an enum type keeps its values, and the format does not depend on how a game names its types. Floats that are not finite are written as strings (`"NaN"`), since JSON has no such numbers.
+
+### Loading a copy
+
+The build's output is copied to `Library/Scripts/Loaded/<n>`, and the copy is loaded, rather than the output itself. The game assembly is read into memory to load it, so its own file is never locked, but that is not enough:
+
+- **Dependencies are locked.** NuGet packages and other projects the scripts use are loaded from their files, which Windows then locks: a build that had to replace one would fail while the game ran.
+- **Dependencies are found late.** A dependency is loaded the first time code needs it, through the `deps.json` beside the assembly. If the output folder were rebuilt in the meantime, the running game could load a dependency from a newer build than its own.
+
+The copy is the build the game runs, and nothing writes to it. The alternative was to build straight into a new folder each time (`dotnet build --output`). That avoids the copy, but the editor's builds would then no longer be the IDE's (an IDE builds into `bin/Debug`), and the IDE's and the editor's builds would no longer share the output that `PikzelRun` and debuggers look for. A copy of a few small files costs milliseconds. Old copies are deleted once their context has been freed (`ScriptBuilder::RemoveUnusedCopies`); one that is still loaded is left, and deleted by a later reload, or when the editor next starts.
+
+### Noticing changes
+
+The builder polls: every quarter of a second, it lists the Scripts folder and makes a fingerprint of every source file's name, size and time of last change (and of the engine's own assembly, since the scripts are built against it). A directory of scripts takes well under a millisecond to list. The operating systems' own change notifications (`ReadDirectoryChangesW`, inotify, FSEvents) would avoid even that, but are different on each platform, and need care with editors that save by writing a temporary file and renaming it; polling behaves the same whichever program saved the file.
+
+A change starts a build once the fingerprint has stayed the same for a whole poll, so that an IDE saving several files at once starts one build, not one per file. The fingerprint is taken as a build starts, so a file saved during a build is noticed, and built next. A build that fails is not retried until the sources change again.
+
+### Failures
+
+- **A build fails.** Its errors are in the console, as links to their file and line, and the old scripts carry on. The menu bar says the scripts failed to build until a build succeeds.
+- **The new assembly cannot be loaded.** Nothing has changed yet when that is found out (step 4.1), so the old scripts carry on, as for a failed build.
+- **An instance throws** in its constructor, `OnAfterReload` or `OnCreate`. That instance is disabled, like one that throws in `OnUpdate`, and the rest carry on. One that throws in `OnBeforeReload` still has its fields carried over: it is being replaced anyway.
+- **A class is gone** (deleted, or renamed). Its entities keep their `Script` component, naming the class, which the properties panel shows as missing, and they have no instance and get no calls. The reload logs a warning for each. When a later build has the class again, its entities get new instances, with `OnCreate`.
+- **An instance was disabled** by an exception before the reload. It is recreated as new, with `OnCreate`: the usual reason to reload is to fix the exception, and its fields, left as they were when it threw, are not worth keeping.
+
+### Known limitations
+
+- **Static fields reset.** They belong to the old assembly, and the new one starts with its own. A game that keeps state in statics (a score, a singleton) loses it at each reload. Keep state in scripts' instance fields, which are carried, or on an entity.
+- **Threads and tasks started by scripts are not stopped.** The engine does not know about them. They keep running old code, and keep the old assembly in memory (see [What keeps a context alive](#what-keeps-a-context-alive)). Stop them in `OnBeforeReload`.
+- **Collections and references are not carried.** Lists, arrays and objects start again from their initial values; a script that keeps, say, a list of entities it has seen should rebuild it in `OnAfterReload`.
+- **Only scripts reload.** The engine's own C# (`Pikzel.Managed`) and the engine itself cannot be reloaded while running.
+
+### Testing
+
+`tests/Scripting/ScriptReloadTests.cpp` reloads between two builds of one test assembly, made by CMake from `tests/Scripting/ReloadScripts/V1` and `V2` (both named `ReloadScripts`, as two builds of a game's scripts are): behaviour swaps without `OnDestroy` or `OnCreate`; fields of every supported type carry over, while changed, removed, new, readonly, `[NonSerialized]`, static and unsupported fields take their initial values; the old context is freed, even after a script threw; a script keeping it alive is reported; a deleted class's entities stop, and start again when it is back; `OnAfterReload` throwing disables only that script; and twenty reloads leave no more contexts in memory than one. `ScriptBuilder` is tested by building a small project in a temporary folder: it builds into a copy, notices a change, and a build with a syntax error reports it with its file and line, while the scripts loaded before keep running.
+
 ## Phases
 
-Scripting is being built in six phases. This document covers the first three, and the design of the sixth.
+Scripting is being built in six phases. This document covers the first four, and the design of the sixth.
 
 1. **Hosting and the boundary** (done): starting .NET through hostfxr, the managed assembly, function tables in both directions, exception and string rules, logging from C#.
 2. **Scripts on entities** (done): the game's script project, built by the editor and loaded into a collectible `AssemblyLoadContext`; a `Script` component naming a C# class; instances created and destroyed with their entities, with `OnCreate`, `OnUpdate` and `OnDestroy` from a gameplay system, in one batched call per frame; and the first engine API: entities by stable handle, transforms, input actions and time.
 3. **Physics** (done): bodies, forces, joints and character movement from C#; ray, sphere and overlap queries with layer masks, allocating nothing per call; sensor, contact, hit and joint break events delivered to both sides' scripts in one batched call after the physics step; deferred `Entity.Destroy`. See [Physics from scripts](#physics-from-scripts).
-4. **Hot reload**: reloading the game's scripts while playing, when they are rebuilt. The context is already collectible and all references into it are in `ScriptRuntime`, so this phase adds unloading between frames (when no script code is on the stack), waiting for the old context to be collected, and carrying instance state across.
-5. **Editor integration**: a script's public fields shown in the properties panel, and saved with the scene.
+4. **Hot reload** (done): the Scripts folder watched and rebuilt in the background, into a copy that is loaded; the running assembly replaced between frames, with every instance's fields carried over in a JSON format phase 5 will reuse, `OnBeforeReload` and `OnAfterReload`, and the old context's unload verified. See [Hot reload](#hot-reload).
+5. **Editor integration**: a script's public fields shown in the properties panel, and saved with the scene, in hot reload's field format (see [Carrying state over](#carrying-state-over)).
 6. **Component access**: typed C# wrappers for components, generated from the `ComponentRegistry`, with `Entity.Get<T>()` and its relatives, and hand-written methods where a component's behaviour needs them, starting with the Animator's inputs and triggers (see [Component access](#component-access-planned)). It depends on none of phases 3 to 5, so it may come before them.

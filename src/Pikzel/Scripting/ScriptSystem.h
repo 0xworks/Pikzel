@@ -5,6 +5,8 @@
 #include "Pikzel/Scripting/ScriptInterop.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -87,6 +89,16 @@ struct ScriptStatistics {
 // NativeApi in ScriptInterop.h), so an Entity a script kept from an earlier play is stale, even
 // if an entity now has the same handle.
 //
+// Hot reload
+// ----------
+// ReloadScripts loads a rebuilt game assembly in place of the running one, between frames. The
+// managed side saves each instance's fields, drops the old assembly, and recreates every instance
+// this system has asked for from the new classes, with OnBeforeReload and OnAfterReload rather
+// than OnDestroy and OnCreate (see "Hot reload" in docs/Scripting.md). The session does not
+// change, so script handles, and the entities scripts hold, stay valid. This system's own record
+// of instances is unchanged too: an entity whose class the new assembly lacks keeps its entry and
+// gets no calls, and is recreated by a later reload that brings the class back.
+//
 // The host must outlive the system. One system runs scripts per host: the managed instance table
 // is the host's, keyed by entity handle, so two worlds sharing a host would mix up their entities.
 class ScriptSystem final : public GameplaySystem {
@@ -102,6 +114,12 @@ public:
    void Reset() override;
 
    const ScriptStatistics& GetStatistics() const;
+
+   // Loads the game assembly at path in place of the running one, recreating every script
+   // instance from it (see "Hot reload" above). Call it between frames, outside World::Update.
+   // Works in edit mode too, when there are no instances. Returns nothing, with the reason logged,
+   // if the new assembly cannot be loaded, in which case the old one carries on.
+   std::optional<ScriptLoadResult> ReloadScripts(const std::filesystem::path& path);
 
 private:
    // Sends the frame's lists to the managed side, if there is anything in them.

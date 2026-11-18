@@ -17,3 +17,5 @@ CMakeUserPresets.json
 /src/Pikzel.Managed/obj/
 /tests/Scripting/TestScripts/bin/
 /tests/Scripting/TestScripts/obj/
+/tests/Scripting/ReloadScripts/*/bin/
+/tests/Scripting/ReloadScripts/*/obj/

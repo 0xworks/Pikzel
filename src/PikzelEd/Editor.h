@@ -32,6 +32,7 @@
 namespace Pikzel {
 
 class ClipViewerPanel;
+class ScriptSystem;
 class ScriptsPanel;
 class ViewportPanel;
 
@@ -98,11 +99,14 @@ struct EditorSettings {
 // Scripts
 // -------
 // The editor hosts .NET (see Scripting/ScriptHost.h) and runs the project's C# scripts while
-// playing, through a ScriptSystem in the world. It builds the project's Scripts folder (see
-// ScriptProject.h) when it opens the project, when its window regains the focus and when play
-// starts, each time only if the scripts changed, and loads the result, whose script classes the
-// properties panel offers for Script components. Play does not start if they fail to build: the
-// errors are in the console. If .NET cannot be started, the editor works without scripts.
+// playing, through a ScriptSystem in the world. It watches the project's Scripts folder (see
+// ScriptProject.h and Scripting/ScriptBuilder.h), and when a file there is saved, from any
+// program, builds the scripts in the background and loads the result between frames, whose
+// script classes the properties panel offers for Script components. While playing, that is hot
+// reload: the running scripts are replaced by the rebuilt ones, keeping their fields (see "Hot
+// reload" in docs/Scripting.md). A build that fails changes nothing, and its errors are in the
+// console; play does not start while the latest build has failed. If .NET cannot be started,
+// the editor works without scripts.
 //
 // The editor shows the scripts but does not edit them: it opens them in the user's code editor
 // (see CodeEditor.h), chosen in Scripts > Code Editor and saved with the editor's settings. The
@@ -155,12 +159,19 @@ private:
 
    // Looks for changed sources in the project and compiles them (see AssetDatabase).
    void CompileChangedAssets();
-   // Builds the project's scripts if they changed since they were last built, and loads them (see
-   // "Scripts" above). Returns false if they failed to build or load, which is reported. Does
-   // nothing, successfully, for a project without scripts or if .NET is unavailable.
-   bool BuildScripts();
-   // BuildScripts, without refreshing the scripts panel afterwards.
-   bool BuildAndLoadScripts();
+   // Starts building the project's scripts in the background, if there are scripts, .NET is
+   // available, and no build is running already.
+   void StartScriptBuild();
+   // Called once a frame, between frames: starts a build when the scripts have changed, and loads
+   // the result of one that has finished (see "Scripts" above).
+   void UpdateScripts();
+   // Logs a finished build, and if it succeeded, loads its assembly in place of the one running.
+   void FinishScriptBuild(const ScriptBuildResult& result);
+   // Makes sure the scripts are built and loaded, for play to start: waits for a build under way,
+   // and builds, waiting for it, if the scripts changed since. Returns false if the latest build
+   // or load failed, which has been reported. True, with nothing done, for a project without
+   // scripts or if .NET is unavailable.
+   bool EnsureScriptsBuilt();
    // Open a file, a script class's source, or the scripts' whole C# project, in the code editor.
    // Failures, such as a code editor that cannot be found, are reported in the console.
    void OpenInCodeEditor(const SourceLocation& location);
@@ -209,6 +220,8 @@ private:
    void SavePanelStates();
    void DrawMenuBar();
    void DrawScriptsMenu();
+   // Whether the scripts are building, or failed to, at the right of the menu bar.
+   void DrawScriptStatus();
    // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
    void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
    void RunFileAction();
@@ -234,6 +247,10 @@ private:
    // The script classes of the loaded scripts, for the properties panel. Before m_Context.
    std::vector<std::string> m_ScriptClasses;
    bool m_AreScriptsLoaded = false;
+   // Whether the latest build, or the load of what it built, failed.
+   bool m_HasScriptBuildFailed = false;
+   // Owned by the world. Null if .NET could not be started.
+   ScriptSystem* m_ScriptSystem = nullptr;
    // Which program opens source files, as saved in the editor's settings file (see
    // AddCodeEditorSettingsHandler).
    CodeEditorSettings m_CodeEditor;
