@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 
@@ -81,6 +82,11 @@ public:
    // in docs/Scripting.md.
    std::optional<ScriptLoadResult> LoadGameAssembly(const std::filesystem::path& path, ScriptContext* context, std::span<const ScriptCreate> instances);
 
+   // The components Pikzel.Managed's generated wrappers know, with their fields, by name, at the
+   // indices the wrappers pass to the engine: what the script system resolves against its
+   // ComponentRegistry (see ScriptComponents.h).
+   const std::vector<ScriptComponentName>& GetComponentTable() const;
+
    // The full names of the script classes in the game assembly, sorted: what a Script component
    // can name. Empty until an assembly is loaded.
    const std::vector<std::string>& GetScriptClasses() const;
@@ -114,6 +120,7 @@ private:
    ManagedApi m_ManagedApi = {};
    std::vector<std::string> m_ScriptClasses;
    std::vector<ScriptClassDescription> m_ScriptClassDescriptions;
+   std::vector<ScriptComponentName> m_ComponentTable;
 };
 
 }

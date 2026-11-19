@@ -7,5 +7,8 @@ target_sources(PikzelRun PRIVATE Main.cpp)
 
 target_link_libraries(PikzelRun PRIVATE Pikzel::Pikzel)
 
+# Runs C# scripts, so needs the engine's managed assembly built.
+add_dependencies(PikzelRun PikzelManaged)
+
 pikzel_set_compile_options(PikzelRun)
 set_target_properties(PikzelRun PROPERTIES FOLDER "Tools")

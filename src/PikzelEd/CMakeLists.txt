@@ -74,6 +74,9 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # nlohmann/json reads and writes the list of recent projects (see RecentProjects.h).
 target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelImGui imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
 
+# Runs C# scripts, so needs the engine's managed assembly built.
+add_dependencies(PikzelEd PikzelManaged)
+
 pikzel_set_compile_options(PikzelEd)
 pikzel_use_precompiled_headers(PikzelEd <imgui.h>)
 set_target_properties(PikzelEd PROPERTIES FOLDER "Editor")

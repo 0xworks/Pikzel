@@ -173,7 +173,7 @@ bool Run(const Arguments& arguments) {
          return false;
       }
    }
-   auto scriptSystem = std::make_unique<pk::ScriptSystem>(scripts);
+   auto scriptSystem = std::make_unique<pk::ScriptSystem>(scripts, components);
    pk::ScriptSystem& scriptRunner = *scriptSystem;
    world.AddGameplaySystem(std::move(scriptSystem));
 

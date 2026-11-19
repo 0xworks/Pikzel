@@ -53,7 +53,7 @@ struct FieldFixture {
 
    explicit FieldFixture(const std::filesystem::path& assembly = GetScriptsPath("TestScripts.dll")) {
       REQUIRE(host.LoadGameAssembly(assembly));
-      auto system = std::make_unique<ScriptSystem>(host);
+      auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());
       scripts = system.get();
       world.AddGameplaySystem(std::move(system));
    }

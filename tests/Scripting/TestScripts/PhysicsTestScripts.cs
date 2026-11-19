@@ -12,6 +12,8 @@ internal static class Format {
    public static string Vector(Vector3 vector) => string.Format(CultureInfo.InvariantCulture, "({0:F2},{1:F2},{2:F2})", vector.X, vector.Y, vector.Z);
 
    public static string Number(float value) => value.ToString("F2", CultureInfo.InvariantCulture);
+
+   public static string Quaternion(Quaternion rotation) => string.Format(CultureInfo.InvariantCulture, "({0:F2},{1:F2},{2:F2},{3:F2})", rotation.X, rotation.Y, rotation.Z, rotation.W);
 }
 
 
@@ -30,10 +32,10 @@ public class BodyScript : Script {
       RigidBody body = Entity.RigidBody;
       switch (_frame) {
          case 1:
-            Log.Info($"Body 1 type={body.Type}");
+            Log.Info($"Body 1 type={body.SimulatedType}");
             break;
          case 2:
-            Log.Info($"Body 2 type={body.Type} mass={Format.Number(body.Mass)}");
+            Log.Info($"Body 2 type={body.SimulatedType} mass={Format.Number(body.Mass)}");
             body.LinearVelocity = new Vector3(1.0f, 2.0f, 3.0f);
             body.AngularVelocity = new Vector3(0.0f, 1.0f, 0.0f);
             Log.Info($"Body 2 linear={Format.Vector(body.LinearVelocity)} angular={Format.Vector(body.AngularVelocity)}");

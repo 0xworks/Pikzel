@@ -66,7 +66,7 @@ struct ScriptFixture {
 
    ScriptFixture() {
       REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
-      auto system = std::make_unique<ScriptSystem>(host);
+      auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());
       scripts = system.get();
       world.AddGameplaySystem(std::move(system));
    }

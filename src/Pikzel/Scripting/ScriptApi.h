@@ -1,10 +1,13 @@
 #pragma once
 
 #include "Pikzel/Scene/Entity.h"
+#include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 
 #include <cstdint>
 #include <set>
+#include <span>
+#include <type_traits>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -13,7 +16,8 @@
 // The engine API that C# scripts call (the functions of NativeApi), and the context it works in.
 // Internal to src/Pikzel/Scripting: the script system makes the context, and the script host puts
 // the functions in the table it gives managed code. ScriptApi.cpp has the entity, transform and
-// input functions; ScriptPhysicsApi.cpp the physics ones.
+// input functions; ScriptPhysicsApi.cpp the physics ones; ScriptComponentApi.cpp the component
+// ones.
 namespace Pikzel {
 
 class InputMap;
@@ -40,6 +44,9 @@ struct ScriptContext {
    std::vector<Entity>& pendingDestroys;
    // Reused by queries that find many entities, so that they do not allocate every call.
    std::vector<Entity>& queryResults;
+   // The components scripts know, at the indices the generated C# wrappers use (see
+   // ScriptComponents.h), resolved against the script system's registry.
+   std::span<const ScriptComponentBinding> components;
 };
 
 // A script handle for entity in the given session, and back. FromScriptHandle returns null for a
@@ -50,14 +57,31 @@ Entity FromScriptHandle(const ScriptContext& context, uint64_t handle);
 // Fills in the entity, transform and input functions of api.
 void SetScriptApiFunctions(NativeApi& api);
 
-// Fills in the physics functions of api: bodies, queries, joints and characters.
+// Fills in the physics functions of api: bodies, queries and characters.
 void SetScriptPhysicsApiFunctions(NativeApi& api);
+
+// Fills in the component functions of api: has, add and remove, the fields, and the Animator's
+// inputs and triggers.
+void SetScriptComponentApiFunctions(NativeApi& api);
 
 // Helpers shared by the API's functions.
 
 // Logs the exception being handled, caught at the boundary while running function. Must be
 // called from a catch block. Never throws.
 void ReportScriptApiException(std::string_view function) noexcept;
+
+// Runs function, returning its result, or failure if it throws, having logged the exception.
+// Every API function is called from managed code and must not let an exception escape; this keeps
+// each one's body to what it does.
+template<typename Function>
+auto CallSafely(const std::string_view name, const std::invoke_result_t<Function> failure, Function&& function) noexcept {
+   try {
+      return function();
+   } catch (...) {
+      ReportScriptApiException(name);
+      return failure;
+   }
+}
 
 // Whether the context is there; logs if not.
 bool IsScriptContextValid(const ScriptContext* context);

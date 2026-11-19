@@ -107,7 +107,7 @@ To add a function: add the field to both definitions of the table, in the same p
 
 [Coral](https://github.com/StudioCherno/Coral) is an MIT-licensed .NET host for game engines, and was considered. Pikzel has its own layer instead:
 
-- **The API is narrow and fixed.** Coral is general: native code can find any type by name, create instances, and call methods and get or set fields and properties by name, with arguments described at run time. Pikzel's scripting API is a deliberate list of engine functions with stable entity handles, not arbitrary objects, so that generality would go unused. Even the planned access to components, though generated, is typed C# over a fixed set of native functions, not lookup by name (see [Component access](#component-access-planned)).
+- **The API is narrow and fixed.** Coral is general: native code can find any type by name, create instances, and call methods and get or set fields and properties by name, with arguments described at run time. Pikzel's scripting API is a deliberate list of engine functions with stable entity handles, not arbitrary objects, so that generality would go unused. Even access to components, though generated, is typed C# over a fixed set of native functions, not lookup by name (see [Component access](#component-access)).
 - **Calls are compile-time typed.** Coral matches methods by name and signature strings when it calls them. Here, both sides call through function pointers whose signatures the compilers check, the only name lookup is the one `Initialize`, and a mismatch between the two tables is caught at startup.
 - **The boundary is visible.** This is a codebase to learn from. The whole boundary is two short files, mirroring each other, and the hosting sequence is one constructor. Someone reading it sees what crosses, how, and why.
 - **Hot reload stays simple.** Unloading scripts means every reference into their `AssemblyLoadContext` must be gone. With a fixed table owned by the engine assembly, which is never unloaded, and scripts behind it, there is one place to get that right. A general layer that hands out handles to arbitrary managed objects makes that much harder to reason about.
@@ -306,7 +306,7 @@ Every engine function that takes an entity resolves the handle first (`FromScrip
 
 Every native API function takes a `ScriptContext*` first: the scene, input actions and physics world the scripts are running against, the session, and the script system's per-frame bookkeeping (handles already reported stale, entities waiting to be destroyed), made on the stack by the script system for the duration of one call into managed code, `updateScripts` or `deliverPhysicsEvents` (`Scripting/ScriptApi.h`). Managed code keeps the pointer only while it is inside that call, and passes it back with every call to the engine. The functions therefore need no global state to find the scene, and the engine API simply cannot be used at any other time: called from a static constructor, a timer or another thread, it throws an `InvalidOperationException` in the script, rather than reaching a scene that may be mid-update or gone.
 
-The table stays flat and explicit: each function does one thing, takes plain values and returns a result code, and the C# API in `Pikzel.Managed` (`Entity`, `Input`, `Time`) is a thin layer over it, written by hand. Component wrappers will be the exception: generated, over a few generic native functions (see [Component access](#component-access-planned)).
+The table stays flat and explicit: each function does one thing, takes plain values and returns a result code, and the C# API in `Pikzel.Managed` (`Entity`, `Input`, `Time`) is a thin layer over it, written by hand. Component wrappers are the exception: generated, over a few generic native functions (see [Component access](#component-access)).
 
 ### The C# API
 
@@ -317,6 +317,7 @@ All in namespace `Pikzel`:
 - **`Input`**: `IsDown`, `IsPressed`, `IsReleased`, `GetAxis` and `GetAxis2D` of an action by name, the same queries as the engine's `InputMap` (see [Input.md](Input.md)). The name is encoded to UTF-8 on the stack, so reading input every frame does not allocate.
 - **`Time`**: `DeltaTime`, as passed to `OnUpdate`, and `ElapsedTime` since play started. Both are part of the frame's batch, so reading them costs no call.
 - **`Log`**: `Info`, `Warn` and `Error`, to the engine's log and the editor's console.
+- **Components**: `Entity.Has<T>()`, `Get<T>()`, `TryGet<T>(out T)`, `Add<T>()` and `Remove<T>()`, with a generated struct for each engine component (`Light`, `Animator`, `Collider` and the rest) whose properties are its fields, and the Animator's graph inputs and triggers. See [Component access](#component-access).
 - **Physics**: `Entity.RigidBody`, `Entity.CharacterController`, the joints (`Entity.HingeJoint` and the rest), `Entity.Teleport`, and the static `Physics` queries. See [Physics from scripts](#physics-from-scripts).
 
 ### Math across the boundary
@@ -330,76 +331,86 @@ Scripts use `System.Numerics`: `Vector2`, `Vector3` and `Quaternion`. They are w
 
 Rotations are passed as they are, not normalised, so values round-trip exactly; scripts pass unit quaternions, as `System.Numerics`' rotation functions make. A transform with a NaN or infinity in it is refused and logged, rather than written into the scene.
 
-### Component access (planned)
+### Component access
 
-Not built yet; this is the design (phase 6 in [Phases](#phases)). Today a script reaches an entity's transform and name and nothing else of its components.
-
-Scripts will reach components through typed C# wrappers, generated from the `ComponentRegistry` (see [ComponentReflection.md](ComponentReflection.md)) rather than written by hand:
+Scripts reach components through typed C# wrappers, generated from the `ComponentRegistry` (see [ComponentReflection.md](ComponentReflection.md)) rather than written by hand:
 
 ```csharp
 public class Runner : Script {
-   Animator m_Animator;
+   private Animator _animator;
 
-   public override void OnCreate() {
-      if (!Entity.TryGet(out m_Animator))
+   protected override void OnCreate() {
+      if (!Entity.TryGet(out _animator)) {
          Log.Warn("Runner needs an Animator");
+      }
    }
 
-   public override void OnUpdate(float deltaTime) {
-      m_Animator.Speed = Input.IsDown("Sprint") ? 1.5f : 1.0f; // generated property
-      m_Animator.SetInput("Speed", currentSpeed);              // hand-written method
-      if (Input.IsPressed("Jump"))
-         m_Animator.FireTrigger("Jump");
+   protected override void OnUpdate(float deltaTime) {
+      _animator.Speed = Input.IsDown("Sprint") ? 1.5f : 1.0f; // generated property
+      _animator.SetInput("Speed", _currentSpeed);              // hand-written method
+      if (Input.IsPressed("Jump")) {
+         _animator.FireTrigger("Jump");
+      }
    }
 }
 ```
+
+A complete example is the Sandbox's `ThirdPersonPlayer` script (in the Sandbox project's `Scripts` folder, outside this repository): the C++ `PlayerCharacter` ([PlayerCharacter.cpp](../src/Pikzel/Gameplay/PlayerCharacter.cpp)) rewritten in C#, walking relative to the camera, turning, running, jumping and driving a locomotion graph's `Speed` input and `Jump` trigger, with root motion or without.
 
 **Typed, not by name.** The alternative was a generic API over reflection, `entity.SetField("Animator", "speed", 1.5f)`, which covers every component with one mechanism. But it is checked only at run time, looks names up on every call, and makes every field of every component part of the scripting API. Typed wrappers are checked by the C# compiler, show up in an IDE's completion, and keep the API something the engine decides. Generic access by name suits editor and debugging tools better than gameplay code.
 
 **The registry is the only source.** The registry already describes each component's fields, with their types, enum value names and whether they may be edited, and the serializer and the properties panel are built from it. The generator walks the same descriptions:
 
 ```
-ComponentRegistry ──► generator ──► Components.g.cs   typed C# wrappers, generated
+ComponentRegistry ──► GenerateScriptComponents ──► Components.g.cs   typed C# wrappers, generated
         │
-        └──► native field functions, one pair per FieldType, written once
+        └──► native field functions, one pair per kind of value, written once (ScriptComponentApi.cpp)
 ```
 
-- **The native side is generic, written once.** A get and a set function per supported `FieldType` (`GetFloatField(context, entity, component, field, float*)` and so on): each resolves the entity, reaches the component through the description's `tryGet` and the field through its access function, and checks the type. A new component needs no new native code.
-- **The C# side is generated.** For each registered component, a struct with a typed property per field, each calling the matching native function with the component's and field's indices.
-- **Indices are verified, not trusted.** The generated file carries a table of component, field and type names. At startup the engine resolves each to its indices in the registry once, and refuses to start scripts on any mismatch, as it does for the math types' layouts (see [Math across the boundary](#math-across-the-boundary)). Each access then passes two integers, with no names looked up per call.
+- **The native side is generic, written once.** A get and a set function per kind of value (`getFloatField(context, entity, component, field, float*)` and so on, in `NativeApi`): each resolves the entity, reaches the component through the description's `tryGet` and the field through its access function, and checks that the field holds that kind of value. A new component needs no new native code.
+- **The C# side is generated.** For each registered component with a field scripts see, a `readonly partial struct` with a typed property per field, each calling `ComponentAccess` with the component's and field's indices in the generated table (`src/Pikzel.Managed/Generated/Components.g.cs`, written by `GenerateScriptComponents` in `Scripting/ScriptComponentGenerator.cpp`). A component with nothing scripts see (`Name`, whose one field is a string, and `Script`) gets no struct.
+- **Indices are verified, not trusted.** The generated file carries a table of every component, field and type name it was generated from, as JSON (`ComponentTable.Json`), which managed code hands the engine when scripting starts (`ManagedApi::getComponentTable`). The `ScriptSystem`, when it is made with a registry, resolves each name to that registry's description once (`ResolveScriptComponents`, `Scripting/ScriptComponents.h`), and each access then passes two integers, with no names looked up per call. A field that the table has and the registry does not, or has as another type, other enum values, or a different editability, makes the constructor throw, naming every mismatch, so scripting does not start (the editor then shows that C# scripting is unavailable), as it does for the math types' layouts (see [Math across the boundary](#math-across-the-boundary)). A *component* the registry lacks is not a mismatch: a program that does not register the gameplay components (a tool, a test) still runs scripts, and a script using one is told the program does not register it, once, as for any missing component.
 
 The alternative was to generate a native function per field as well, as engines that bind by parsing C++ headers (with libclang, say) can. That saves one `switch` per access, but the generator would need each component's C++ type and headers, so a header parser or C++26 reflection, and leaves a large amount of generated C++ to compile. The registry already holds everything needed at run time.
 
-**Getting a component.** `Entity` gains `Has<T>()`, `Get<T>()`, `TryGet<T>(out T)`, `Add<T>()` and `Remove<T>()`, generic in C# only: each passes the generated component index to a native function that calls the description's `has`, `add` or `remove`. `TryGet` makes one call to check; `Get` checks nothing, and an access to a component the entity lacks logs an error and gives the default, as a stale entity handle does (see [Entity handles](#entity-handles)).
+**Getting a component.** `Entity` has `Has<T>()`, `Get<T>()`, `TryGet<T>(out T)`, `Add<T>()` and `Remove<T>()`, generic in C# only: each passes the generated component index to a native function that calls the description's `has`, `add` or `remove`. The wrappers implement `IComponent<T>`, whose static abstract members (`ComponentIndex`, `Create`) let the generic methods find a type's index and make one without reflection or boxing; they are internal, so only the generated structs implement it. `Has` and `TryGet` make one call to check, and do not log, since asking is not a mistake; `Get` checks nothing, and an access to a component the entity lacks logs an error, once per entity and component, and gives the default, as a stale entity handle does (see [Entity handles](#entity-handles)).
+
+**Adding and removing.** These are safe, so they are included. The script runs inside the gameplay step, between systems, and nothing holds a pointer into component storage across a script call: the script system's own loop works from a list of entities it collected first, and every other system looks components up when it runs. EnTT moving storage when a component is added is therefore invisible, as it is when a C++ gameplay system adds one. Systems that keep derived state notice: physics builds a body for a collider added by a script at its next step, and removes the body of one removed. `Add<T>()` gives the component its default settings, and on an entity that already has a `T` keeps the one it has, returning it; `Remove<T>()` returns whether there was one to remove. A core component, which every entity has (`Transform`), can be neither added nor removed; trying is reported and ignored.
 
 **The wrapper holds the entity, not the component.** `Animator` is a struct holding the `Entity` it came from; it copies nothing and points at nothing. Every property reads or writes the live value through the engine. So it is safe to keep in a field from `OnCreate` on: if EnTT moves the component's storage, or the component is removed, the next access looks it up again and fails cleanly. A wrapper pointing at the component's memory would save the lookup, and be left dangling by either.
 
-**Field types map directly.** `Bool`, `Float` and `Uint32` become `bool`, `float` and `uint`; `Vector3` and `Float3` become `Vector3`, `Quaternion` `Quaternion`; an `Enum` becomes a generated C# enum from its value names; an `Id` with `FieldHint::Entity` becomes `Entity`; a `Guid` with `FieldHint::Asset` an `AssetId`, a type the C# API does not have yet. Strings (which allocate), the maps and `List` are left out until a script needs them, as the field types themselves were added (see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)).
+**Field types map directly.** `Bool`, `Float` and `Uint32` become `bool`, `float` and `uint`; `Vector3` and `Float3` become `Vector3`, `Quaternion` `Quaternion`; an `Enum` becomes a generated C# enum named after the component and field (`LightType`, `RigidBodyType`), from its value names; an `Id` with `FieldHint::Entity` becomes `Entity`, converted between the field's `Id` and a script handle at the boundary; a `Guid` with `FieldHint::Asset` an `AssetId` (`Components/AssetId.cs`), a pair of 64-bit halves written as 32 hex digits, as the engine writes it. A Guid or Id without such a hint is left out, as only the hint says what C# type it should be. Strings (which allocate on every read), `OptionalFloat`, the maps and `List` are left out until a script needs them, as the field types themselves were added (see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)).
 
-**What is exposed is chosen.** A field setting, `isScriptVisible`, true by default, leaves runtime state out; a field that is not `isEditable` gets a getter only.
+**What is exposed is chosen.** A field setting, `isScriptVisible`, true by default, leaves a field out; a field that is not `isEditable` (a joint's `CurrentAngle`, a `MeshInstance`'s `Mesh`) gets a getter only, so setting it does not compile. The native setter checks again, so a mismatched or hand-written caller is refused too. A setter also refuses a float that is not finite and an enum value the enum does not name, as the properties panel cannot produce either.
 
-**Generated data, hand-written behaviour.** Generation covers fields. What a component *does* stays written by hand, as `partial` additions to the generated struct. The Animator shows why both are needed: generated, it has `Speed`, `IsLooping`, `IsRootMotionApplied`, `Graph` and `Clip`, but what gameplay actually changes is the graph's inputs and triggers ([PlayerCharacter.cpp](../src/Pikzel/Gameplay/PlayerCharacter.cpp) sets `Inputs` and pushes to `Triggers`), which are maps the generator leaves out and runtime state it never sees. So the hand-written half adds:
+**Generated data, hand-written behaviour.** Generation covers fields. What a component *does* stays written by hand, as `partial` additions to the generated struct. The Animator shows why both are needed: generated, it has `Speed`, `IsLooping`, `IsRootMotionApplied`, `Graph` and `Clip`, but what gameplay actually changes is the graph's inputs and triggers ([PlayerCharacter.cpp](../src/Pikzel/Gameplay/PlayerCharacter.cpp) sets `Inputs` and pushes to `Triggers`), which are maps the generator leaves out and runtime state it never sees. So the hand-written half (`Components/Animator.cs`) adds:
 
 ```csharp
-public partial struct Animator {
-   public void SetInput(string name, float value) { ... }
-   public void SetInput(string name, Vector3 value) { ... }
-   public void SetInput(string name, Quaternion value) { ... }
+public readonly partial struct Animator {
+   public void SetInput(string name, float value) { ... }   // and bool, Vector3, Quaternion
+   public bool TryGetInput(string name, out float value) { ... }   // and Vector3, Quaternion
    public void FireTrigger(string name) { ... }
    public void SetTarget(string name, Entity target) { ... }
 }
 ```
 
-with names encoded to UTF-8 on the stack, as `Input` does, so setting an input each frame does not allocate. The same holds beyond components: physics forces, queries and character movement (phase 3), and transforms, with their whole-transform reads and world space, stay hand-written.
+over six native functions that do what `PlayerCharacter` does to the component, with names encoded to UTF-8 on the stack, as `Input` does, so setting an input each frame does not allocate. As scripts run before animation in the frame, an input set or trigger fired in `OnUpdate` reaches the graph in the same frame's update. The same split holds for physics: the `RigidBody`, `CharacterController` and joint structs are generated with the components' settings, and the hand-written halves in `Physics/` add what the simulation does (see [Physics from scripts](#physics-from-scripts)). Transforms, with their whole-transform reads and world space, stay hand-written on `Entity`; the generated `Transform` struct has the same local fields, for symmetry with the other components.
 
 **Side effects need no hooks.** A setter writes the component and nothing else. Systems that keep derived state already notice changes: physics compares each body with the components it was built from every step and rebuilds it when they differ (see [Physics.md](Physics.md)). That also means a script setting a collider's field every frame rebuilds its body every frame.
 
-**Cost.** Each access is one call through a function pointer, an entity check, `tryGet`, and a switch and indirect call to reach the field: about what a transform property costs now. A script that touches many fields of one component each frame could later have a whole-component get and set, copying a generated struct.
+**Cost.** Each access is one call through a function pointer, an entity check, `tryGet`, and a type check and indirect call to reach the field: about what a transform property costs. A script that touches many fields of one component each frame could later have a whole-component get and set, copying a generated struct.
 
-**When it is generated.**
+**When it is generated.** A small tool, `tools/PikzelScriptComponents`, registers the engine's components as the editor and `PikzelRun` do and writes `Components.g.cs`. The build runs it before building `Pikzel.Managed` (a custom command in `src/Pikzel.Managed/CMakeLists.txt`); the tool links the engine, so it is rebuilt, and runs again, whenever the engine changes, and a changed registration changes the C# API in the same build. It writes the file only when its contents differ, so an unchanged engine does not rebuild the managed assembly; the build tracks a stamp file rather than the output for the same reason. The executables that host scripts depend on `Pikzel.Managed`, rather than the engine library: the engine depending on the managed assembly, built by a tool that links the engine, would be a cycle.
 
-- **The engine's components**: a small tool target builds a registry as the editor does and writes `Components.g.cs` into `Pikzel.Managed`, as a build step before the managed project is built. The generated file is committed, so that it can be read without building, and a test regenerates it and fails if it differs.
-- **A game's own components**: the editor already builds the game's script project, so it writes that project's bindings from its own registry first, with the same function.
+The generated file is checked in rather than only built. It can be read, and reviewed in a diff when a component changes, without building; it lets `Pikzel.Managed` build with the tools turned off (`PKZL_BUILD_TOOLS`); and a test regenerates it from the engine's registry and fails if it differs from the checked-in file, so a component changed without rebuilding is caught.
+
+**Not done yet.** A game's own components are not generated: a game that registers components of its own would need the editor, which already builds the game's script project, to write that project's wrappers from its own registry first, with the same function, and the ScriptSystem to resolve a second table. Nothing in the native side would change.
+
+**Gaps found writing the C# character.** Rewriting the C++ `PlayerCharacter` as a script went through without new engine code, but showed what is still missing:
+
+- **No active camera.** `PlayerCharacter` steers by the camera the `CameraSystem` renders through; a script cannot ask for it, so `ThirdPersonPlayer` has a `Camera` field set in the editor.
+- **The graph is opaque.** A script can set an Animator's inputs, but cannot list the graph's inputs, read their defaults, see which state a state machine is in, or read the playing time (`Time` and `PlaybackRate` are runtime fields that are not registered), and `SkeletonPose` has no fields scripts see. A misspelt input name is silently ignored, as it is in C++.
+- **`Environment` hides `System.Environment`.** The generated `Pikzel.Environment` component clashes with `System.Environment` in a file with `using System;` and `using Pikzel;`, where using either needs its namespace written out.
 
 ### Threading
 
@@ -413,16 +424,16 @@ Scripts reach the physics world through the same flat function table as everythi
 
 Each is a small `readonly struct` holding the entity, got from a property on `Entity`. They hold no state of their own: every property is a call to the engine, made when it is read, so a struct kept in a field stays correct as the body changes. A `RigidBody` whose entity has no dynamic body reads zeros and ignores pushes, as `PhysicsWorld` does; a character or joint struct whose entity lacks the component does nothing, and logs that it is missing, once per entity and kind.
 
-Each has `Exists`, which says whether the entity has the component (a `RigidBody`, a `CharacterController`, a joint of that kind) without logging when it does not: asking is not a mistake, using is. For a `RigidBody` that is the component, not the body: a collider without a `RigidBody` is a static body, which scripts have nothing to drive on, and a `RigidBody` exists from the frame it is added, before the physics step builds its body (when `Type` is still `None`).
+Each has `Exists`, which says whether the entity has the component (a `RigidBody`, a `CharacterController`, a joint of that kind) without logging when it does not: asking is not a mistake, using is. For a `RigidBody` that is the component, not the body: a collider without a `RigidBody` is a static body, which scripts have nothing to drive on, and a `RigidBody` exists from the frame it is added, before the physics step builds its body (when `SimulatedType` is still `None`).
 
-- **`RigidBody`**: `Type` (`BodyType.None` before the body is built, on the first physics step after the entity gets its collider), `Mass`, `LinearVelocity` and `AngularVelocity` (get and set), `ApplyForce`, `ApplyImpulse` (each at the centre of mass, or at a world point), `ApplyTorque` and `ApplyAngularImpulse`. Forces are accumulated over the frame and applied at each of the next physics update's fixed steps, so a force applied every frame is a steady force whatever the frame rate (see "Moving dynamic bodies" in [Physics.md](Physics.md)).
+- **`RigidBody`**: `SimulatedType` (`BodyType.None` before the body is built, on the first physics step after the entity gets its collider; `Type` is the component's setting, which the body follows from the next step), `Mass`, `LinearVelocity` and `AngularVelocity` (get and set), `ApplyForce`, `ApplyImpulse` (each at the centre of mass, or at a world point), `ApplyTorque` and `ApplyAngularImpulse`. Forces are accumulated over the frame and applied at each of the next physics update's fixed steps, so a force applied every frame is a steady force whatever the frame rate (see "Moving dynamic bodies" in [Physics.md](Physics.md)).
 - **`Entity.Teleport(position)`** puts a body or character somewhere at rest, with no sweep: a respawn.
 - **`CharacterController`**: `Move(displacement)` asks to move this frame, by moving the Transform, the way the engine's `PlayerCharacter` does, so physics sweeps the capsule there (kinematic) or takes the move as the velocity to reach (dynamic). `Jump(speed)` launches it if it is on the ground, and returns whether it did. `State` reads, in one call, what the last physics step found: `IsGrounded`, `HasGround`, `GroundNormal`, `GroundVelocity`, `VerticalSpeed` and `IsDynamic`; `VerticalSpeed` can also be set. The ground normal comes from the character's ground probe (`PhysicsWorld::InspectGroundProbe`).
 - **Joints**: `HingeJoint`, `SliderJoint`, `BallJoint`, `FixedJoint`, `DistanceJoint` and `WheelJoint`, with `Exists`, `IsBroken`, and each kind's motor, spring target and current reading: a hinge's `IsMotorEnabled`, `MotorSpeed`, `MaxMotorTorque`, `TargetAngle` and `CurrentAngle`, for example. Setting `IsBroken` to false mends a broken joint, as clearing it in the editor does; setting it to true breaks it, without an `OnJointBreak` (the script did it, and knows).
 
-The joint settings go through four native functions rather than one per field: `getJointFlag`, `getJointFloat`, `getJointVector3` and `getJointQuaternion`, and their setters, each taking the joint's kind and a `ScriptJointField`. `ScriptPhysicsApi.cpp` maps each (kind, field) pair to the component's member, so the table stays small, and a field a kind does not have (a slider's angle) is refused and logged rather than reaching the wrong member. The `Current` readings are read only. Settings are written to the component, and the physics world passes them to Box3D before its next step, as it does for an edit in the editor.
+Each of these structs is the component's generated wrapper (see [Component access](#component-access)), with a hand-written half in `src/Pikzel.Managed/Physics/`. The generated half has the component's fields: a `RigidBody`'s `Type`, damping and `GravityScale`, a `CharacterController`'s shape and movement settings, and every joint setting and reading, with the `Current` readings read only. The hand-written half has what the simulation does: velocities, forces, `Move`, `Jump`, `State`. Joints need nothing hand-written beyond `Exists`. Settings are written to the component, and the physics world passes them to Box3D before its next step, as it does for an edit in the editor.
 
-All of these are partial structs, so that the component wrappers generated in phase 6 (see [Component access](#component-access-planned)) can add the components' other settings to the same types.
+Before phase 6, the joint settings went through native functions of their own, taking the joint's kind and a field enum that the engine mapped to the component's member. The generic field functions replaced them: they reach the same members through the registry's descriptions, refuse a read-only field in the same way, and cover every other component's settings too, so the physics API keeps only what is not a field.
 
 ### Queries
 
@@ -692,11 +703,11 @@ Undo while playing restores the component's value but does not set it on the run
 
 ## Phases
 
-Scripting is being built in six phases. This document covers the first five, and the design of the sixth.
+Scripting was built in six phases, all done.
 
 1. **Hosting and the boundary** (done): starting .NET through hostfxr, the managed assembly, function tables in both directions, exception and string rules, logging from C#.
 2. **Scripts on entities** (done): the game's script project, built by the editor and loaded into a collectible `AssemblyLoadContext`; a `Script` component naming a C# class; instances created and destroyed with their entities, with `OnCreate`, `OnUpdate` and `OnDestroy` from a gameplay system, in one batched call per frame; and the first engine API: entities by stable handle, transforms, input actions and time.
 3. **Physics** (done): bodies, forces, joints and character movement from C#; ray, sphere and overlap queries with layer masks, allocating nothing per call; sensor, contact, hit and joint break events delivered to both sides' scripts in one batched call after the physics step; deferred `Entity.Destroy`. See [Physics from scripts](#physics-from-scripts).
 4. **Hot reload** (done): the Scripts folder watched and rebuilt in the background, into a copy that is loaded; the running assembly replaced between frames, with every instance's fields carried over in a JSON format phase 5 reuses, `OnBeforeReload` and `OnAfterReload`, and the old context's unload verified. See [Hot reload](#hot-reload).
 5. **Editor integration** (done): a script's exposed fields (public, or `[SerializeField]`) described with their defaults when the scripts load, shown in the properties panel with a widget per type, `[Range]` and `[Tooltip]`, and saved with the scene as overrides only, in hot reload's field format; overrides set before `OnCreate`, stale values kept and shown, and live values read and set while playing. See [Script fields](#script-fields).
-6. **Component access**: typed C# wrappers for components, generated from the `ComponentRegistry`, with `Entity.Get<T>()` and its relatives, and hand-written methods where a component's behaviour needs them, starting with the Animator's inputs and triggers (see [Component access](#component-access-planned)). It depends on none of phases 3 to 5, so it may come before them.
+6. **Component access** (done): typed C# wrappers for the engine's components, generated from the `ComponentRegistry` by a build step and checked in, over one generic native get and set per kind of value; `Entity.Has<T>()`, `Get<T>()`, `TryGet<T>()`, `Add<T>()` and `Remove<T>()`; the table of names verified against the registry when scripting starts; the Animator's inputs, triggers and targets written by hand; the physics wrappers folded into the generated structs. Tested with a C# third-person character in the Sandbox. A game's own components are not generated yet. See [Component access](#component-access).

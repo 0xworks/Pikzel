@@ -47,7 +47,7 @@ struct ReloadFixture {
 
    ReloadFixture() {
       REQUIRE(host.LoadGameAssembly(GetReloadScriptsPath("V1")));
-      auto system = std::make_unique<ScriptSystem>(host);
+      auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());
       scripts = system.get();
       world.AddGameplaySystem(std::move(system));
    }
@@ -379,7 +379,7 @@ TEST_CASE("The script builder builds in the background, into a copy, and notices
    TemporaryDirectory assetDirectory("ScriptBuilderAssets");
    AssetManager assets({.directory = assetDirectory.GetPath()});
    World world(assets, {});
-   auto system = std::make_unique<ScriptSystem>(host);
+   auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());
    ScriptSystem& scripts = *system;
    world.AddGameplaySystem(std::move(system));
    REQUIRE(scripts.ReloadScripts(built.assemblyPath));

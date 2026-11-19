@@ -73,8 +73,9 @@ Registration happens at startup. Afterwards the registry is only read, which is 
 
 **Entity snapshots** copy each registered component an entity has, as a whole value in a `std::any`, through the description's `copy` function, and put it back with `assign`, which adds the component if the entity lacks it. The editor's undo history is built on them, and they work for any registered component without knowing its type. Registered components must therefore be copyable, which `Register` checks. See [Scene.md](Scene.md#entity-snapshots) and [Editor.md](Editor.md#undo-and-redo).
 
+**Scripting** generates typed C# wrappers for components from these descriptions, and reaches their fields with a few generic native functions, one get and set per kind of value, through the descriptions' access functions. The registry is the source for the scripting API as it is for scene files and the properties panel: `FieldSettings::isScriptVisible` (true by default) chooses which fields scripts see, and a field that is not `isEditable` gets a getter only. See [Scripting.md](Scripting.md#component-access).
+
 ## Not yet
 
 - **Entity references.** A field holding an `Entity` (a constraint's target, say) must be saved as the target's `Id` and translated back on loading, after every entity exists. That needs an `Entity` field type and a fix-up pass in the loader.
-- **Scripting.** Typed C# wrappers for components will be generated from these descriptions, with a few generic native functions, one get and set per `FieldType`, reaching fields through the descriptions' access functions. The registry becomes the source for the scripting API as it is for scene files and the properties panel, and a new `FieldSettings::isScriptVisible` will choose which fields scripts see. See [Scripting.md](Scripting.md#component-access-planned).
 - **Default values for resetting.** Resetting a field to its default needs a default-constructed instance of the component to read it from.
