@@ -1,6 +1,11 @@
 #pragma once
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Gameplay/GameplaySystems.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
+#include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/SceneComponents.h"
+#include "Pikzel/Scripting/ScriptSystem.h"
 
 #include <spdlog/sinks/ringbuffer_sink.h>
 
@@ -71,3 +76,18 @@ private:
    std::shared_ptr<spdlog::sinks::ringbuffer_sink_mt> m_Sink;
    std::size_t m_Capacity;
 };
+
+
+// The components the scripting tests' script systems run with: the engine's, registered as the
+// editor registers them, which is what Pikzel.Managed's component wrappers were generated from.
+inline const Pikzel::ComponentRegistry& GetScriptTestComponents() {
+   static const Pikzel::ComponentRegistry registry = [] {
+      Pikzel::ComponentRegistry components;
+      Pikzel::RegisterSceneComponents(components);
+      Pikzel::RegisterPhysicsComponents(components);
+      Pikzel::RegisterGameplayComponents(components);
+      Pikzel::RegisterScriptComponents(components);
+      return components;
+   }();
+   return registry;
+}

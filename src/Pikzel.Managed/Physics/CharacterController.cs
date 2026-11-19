@@ -22,18 +22,13 @@ namespace Pikzel {
 // The rest are readings physics writes after each frame's step, so OnUpdate sees them as of the
 // last frame. Every property asks the engine when read; read State once for several.
 //
-// Partial, so that the generated component wrapper planned for its settings can join it (see
-// "Component access" in docs/Scripting.md).
+// This is the hand-written half of the CharacterController component: moving, jumping and what
+// physics found. Its settings (Movement, Radius, Height, StepHeight and the rest) are in the
+// generated half (Generated/Components.g.cs).
 public readonly partial struct CharacterController {
-   internal CharacterController(Entity entity) {
-      Entity = entity;
-   }
-
-   public Entity Entity { get; }
-
-   // Whether the entity has a CharacterController component. Unlike using a missing one, asking
-   // does not log.
-   public unsafe bool Exists => Entity.Handle != 0 && Bootstrap.Native.HasCharacterController(ScriptRuntime.RequireContext(), Entity.Handle) != 0;
+   // Whether the entity has a CharacterController component, as Entity.Has<CharacterController>()
+   // says. Unlike using a missing one, asking does not log.
+   public bool Exists => Entity.Has<CharacterController>();
 
    // The readings, in one call.
    public unsafe CharacterState State {

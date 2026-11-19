@@ -16,7 +16,7 @@ namespace Pikzel {
 //    per second, angular velocity and torque about the world axis they point along (radians per
 //    second, newton metres).
 //  - A body exists from the first physics step after its entity gains a Collider, so in the
-//    OnCreate of the first frame of play an entity has no body yet: Type is None.
+//    OnCreate of the first frame of play an entity has no body yet: SimulatedType is None.
 //  - A dynamic character (CharacterController with dynamic movement) is a dynamic body that
 //    cannot turn. Pushing it upwards with SetLinearVelocity or an impulse launches it off the
 //    ground, as an explosion would.
@@ -24,20 +24,20 @@ namespace Pikzel {
 // Like Entity, it holds only the entity's handle, so it can be kept in a field. Every property
 // asks the engine when read.
 //
-// Partial, so that the generated component wrapper planned for RigidBody's settings (damping,
-// gravity scale; see "Component access" in docs/Scripting.md) can join it.
+// This is the hand-written half of the RigidBody component: what the simulation does. The
+// component's settings (Type, LinearDamping, AngularDamping, GravityScale, CanSleep) are in the
+// generated half (Generated/Components.g.cs), and changing one rebuilds the body at the next
+// physics step, as an edit in the editor does.
 public readonly partial struct RigidBody {
-   internal RigidBody(Entity entity) {
-      Entity = entity;
-   }
+   // Whether the entity has a RigidBody component, as Entity.Has<RigidBody>() says. A collider
+   // without one is a static body, and has no RigidBody to drive. Asking does not log, as using a
+   // missing body does not either.
+   public bool Exists => Entity.Has<RigidBody>();
 
-   public Entity Entity { get; }
-
-   // Whether the entity has a RigidBody component. A collider without one is a static body, and
-   // has no RigidBody to drive. Asking does not log, as using a missing body does not either.
-   public unsafe bool Exists => Entity.Handle != 0 && Bootstrap.Native.HasRigidBody(ScriptRuntime.RequireContext(), Entity.Handle) != 0;
-
-   public unsafe BodyType Type {
+   // The kind of body the simulation has for the entity: None until the first physics step
+   // after it gained its collider builds it, and then the component's Type. Type itself is the
+   // setting, which the next step takes up.
+   public unsafe BodyType SimulatedType {
       get {
          BodyType type = BodyType.None;
          Bootstrap.Native.GetBodyType(ScriptRuntime.RequireContext(), Entity.Handle, &type);

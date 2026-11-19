@@ -2,6 +2,7 @@
 
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scene/GameplaySystem.h"
+#include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 
@@ -112,11 +113,20 @@ struct ScriptStatistics {
 // of instances is unchanged too: an entity whose class the new assembly lacks keeps its entry and
 // gets no calls, and is recreated by a later reload that brings the class back.
 //
-// The host must outlive the system. One system runs scripts per host: the managed instance table
-// is the host's, keyed by entity handle, so two worlds sharing a host would mix up their entities.
+// Components
+// ----------
+// Scripts reach components through wrappers generated from a ComponentRegistry, which pass the
+// engine indices into a table of components (see ScriptComponents.h). The system resolves that
+// table against the registry it is given, once, when it is made, and throws if the wrappers were
+// generated from components that differ from the registry's: scripts would otherwise read and
+// write the wrong fields. A component the registry lacks is left out, and no entity has it.
+//
+// The host and the registry must outlive the system. One system runs scripts per host: the
+// managed instance table is the host's, keyed by entity handle, so two worlds sharing a host would
+// mix up their entities.
 class ScriptSystem final : public GameplaySystem {
 public:
-   explicit ScriptSystem(ScriptHost& host);
+   ScriptSystem(ScriptHost& host, const ComponentRegistry& components);
    ~ScriptSystem() override;
 
    ScriptSystem(const ScriptSystem&) = delete;
@@ -161,6 +171,8 @@ private:
    void DestroyPending();
 
    ScriptHost& m_Host;
+   // The host's component table, resolved against the registry the system was made with.
+   std::vector<ScriptComponentBinding> m_Components;
 
    // The scene and actions of the last Update: what Reset runs OnDestroy against. A World's scene
    // and input map are the same objects for its whole life, and it resets its systems before it

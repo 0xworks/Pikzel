@@ -2,3 +2,4 @@
 
 add_subdirectory(PikzelAssetCompiler)
 add_subdirectory(PikzelRun)
+add_subdirectory(PikzelScriptComponents)

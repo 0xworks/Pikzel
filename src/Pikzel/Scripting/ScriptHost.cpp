@@ -314,6 +314,7 @@ NativeApi MakeNativeFunctions() {
    };
    SetScriptApiFunctions(api);
    SetScriptPhysicsApiFunctions(api);
+   SetScriptComponentApiFunctions(api);
    return api;
 }
 
@@ -402,6 +403,18 @@ ScriptHost::ScriptHost(const ScriptHostSettings& settings)
       throw std::runtime_error(std::format("{} failed to initialise (see the log for its exception)", AssemblyName));
    }
 
+   // The components the generated wrappers know, by name. The script system checks them against
+   // the registry it is given (see ScriptComponents.h).
+   std::optional<std::string> table;
+   if (m_ManagedApi.getComponentTable(&table, &ReceiveText) != ScriptResult::Success || !table) {
+      throw std::runtime_error(std::format("{} did not list its component wrappers (see the log for its exception)", AssemblyName));
+   }
+   std::optional<std::vector<ScriptComponentName>> components = ParseScriptComponentTable(*table);
+   if (!components) {
+      throw std::runtime_error(std::format("{} listed its component wrappers in a form the engine does not read", AssemblyName));
+   }
+   m_ComponentTable = std::move(*components);
+
    PKZL_CORE_LOG_INFO("Scripting started: {}", Filesystem::ToUtf8(assemblyPath));
 }
 
@@ -485,6 +498,11 @@ std::optional<ScriptLoadResult> ScriptHost::LoadGameAssembly(const std::filesyst
 
 const std::vector<std::string>& ScriptHost::GetScriptClasses() const {
    return m_ScriptClasses;
+}
+
+
+const std::vector<ScriptComponentName>& ScriptHost::GetComponentTable() const {
+   return m_ComponentTable;
 }
 
 

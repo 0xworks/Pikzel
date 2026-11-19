@@ -44,24 +44,6 @@ internal struct HitData {
    public int Reserved;
 }
 
-// Matches Pikzel::ScriptJointField: what a joint wrapper reads or sets, which the engine maps to
-// each kind of joint's own field.
-internal enum JointField : int {
-   IsBroken = 0,
-   IsMotorEnabled = 1,
-   IsSpringEnabled = 2,
-   IsSteeringEnabled = 3,
-   MotorSpeed = 10,
-   MaxMotorForce = 11,
-   SpringTarget = 12,
-   TargetSteeringAngle = 13,
-   Current = 14,
-   CurrentTwistAngle = 15,
-   CurrentSpinSpeed = 16,
-   MotorVelocity = 20,
-   TargetRotation = 30,
-}
-
 // Matches Pikzel::ScriptCharacterState.
 [StructLayout(LayoutKind.Sequential)]
 internal struct CharacterStateData {
@@ -186,7 +168,6 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, byte*, int, float> GetActionAxis;
    public delegate* unmanaged<void*, byte*, int, Vector2*, void> GetActionAxis2D;
 
-   public delegate* unmanaged<void*, ulong, int> HasRigidBody;
    public delegate* unmanaged<void*, ulong, BodyType*, int> GetBodyType;
    public delegate* unmanaged<void*, ulong, float*, int> GetMass;
    public delegate* unmanaged<void*, ulong, Vector3*, int> GetLinearVelocity;
@@ -205,20 +186,39 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, ulong*, int, int> GetSensorOverlaps;
    public delegate* unmanaged<void*, byte*, int, int> FindCollisionLayer;
 
-   public delegate* unmanaged<void*, ulong, JointType, int> HasJoint;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, int*, int> GetJointFlag;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, int, int> SetJointFlag;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, float*, int> GetJointFloat;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, float, int> SetJointFloat;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, Vector3*, int> GetJointVector3;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, Vector3*, int> SetJointVector3;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, Quaternion*, int> GetJointQuaternion;
-   public delegate* unmanaged<void*, ulong, JointType, JointField, Quaternion*, int> SetJointQuaternion;
-
-   public delegate* unmanaged<void*, ulong, int> HasCharacterController;
    public delegate* unmanaged<void*, ulong, CharacterStateData*, int> GetCharacterState;
    public delegate* unmanaged<void*, ulong, float, int> SetCharacterVerticalSpeed;
    public delegate* unmanaged<void*, ulong, float, int> JumpCharacter;
+
+   public delegate* unmanaged<void*, ulong, int, int> HasComponent;
+   public delegate* unmanaged<void*, ulong, int, int> AddComponent;
+   public delegate* unmanaged<void*, ulong, int, int> RemoveComponent;
+
+   public delegate* unmanaged<void*, ulong, int, int, int*, int> GetBoolField;
+   public delegate* unmanaged<void*, ulong, int, int, int, int> SetBoolField;
+   public delegate* unmanaged<void*, ulong, int, int, float*, int> GetFloatField;
+   public delegate* unmanaged<void*, ulong, int, int, float, int> SetFloatField;
+   public delegate* unmanaged<void*, ulong, int, int, uint*, int> GetUint32Field;
+   public delegate* unmanaged<void*, ulong, int, int, uint, int> SetUint32Field;
+   public delegate* unmanaged<void*, ulong, int, int, Vector3*, int> GetVector3Field;
+   public delegate* unmanaged<void*, ulong, int, int, Vector3*, int> SetVector3Field;
+   public delegate* unmanaged<void*, ulong, int, int, Quaternion*, int> GetQuaternionField;
+   public delegate* unmanaged<void*, ulong, int, int, Quaternion*, int> SetQuaternionField;
+   public delegate* unmanaged<void*, ulong, int, int, long*, int> GetEnumField;
+   public delegate* unmanaged<void*, ulong, int, int, long, int> SetEnumField;
+   public delegate* unmanaged<void*, ulong, int, int, AssetId*, int> GetAssetField;
+   public delegate* unmanaged<void*, ulong, int, int, AssetId*, int> SetAssetField;
+   public delegate* unmanaged<void*, ulong, int, int, ulong*, int> GetEntityField;
+   public delegate* unmanaged<void*, ulong, int, int, ulong, int> SetEntityField;
+
+   public delegate* unmanaged<void*, ulong, byte*, int, float*, int> GetAnimatorFloat;
+   public delegate* unmanaged<void*, ulong, byte*, int, float, int> SetAnimatorFloat;
+   public delegate* unmanaged<void*, ulong, byte*, int, Vector3*, int> GetAnimatorVector3;
+   public delegate* unmanaged<void*, ulong, byte*, int, Vector3*, int> SetAnimatorVector3;
+   public delegate* unmanaged<void*, ulong, byte*, int, Quaternion*, int> GetAnimatorQuaternion;
+   public delegate* unmanaged<void*, ulong, byte*, int, Quaternion*, int> SetAnimatorQuaternion;
+   public delegate* unmanaged<void*, ulong, byte*, int, int> FireAnimatorTrigger;
+   public delegate* unmanaged<void*, ulong, byte*, int, ulong, int> SetAnimatorTarget;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
@@ -239,6 +239,8 @@ internal unsafe struct ManagedApi {
 
    public delegate* unmanaged<void*, ulong, void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetScriptFields;
    public delegate* unmanaged<void*, ulong, byte*, int, byte*, int, int*, ScriptResult> SetScriptField;
+
+   public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetComponentTable;
 }
 
 // The size of each shared type, and the offsets most likely to differ. Matches
@@ -264,6 +266,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int EventsSize;
    public int LoadSize;
    public int LoadResultSize;
+   public int GuidSize;
 
    public static InteropLayout Expected {
       get {
@@ -291,6 +294,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             EventsSize = sizeof(ScriptEvents),
             LoadSize = sizeof(ScriptLoad),
             LoadResultSize = sizeof(ScriptLoadResult),
+            GuidSize = sizeof(AssetId),
          };
       }
    }
@@ -314,7 +318,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && CharacterStateSize == other.CharacterStateSize
          && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize
-         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize;
+         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize;
    }
 
    public override bool Equals(object? other) => other is InteropLayout layout && Equals(layout);

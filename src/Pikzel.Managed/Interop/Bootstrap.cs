@@ -54,6 +54,7 @@ internal static unsafe class Bootstrap {
             DeliverPhysicsEvents = &ScriptRuntime.DeliverPhysicsEvents,
             GetScriptFields = &ScriptRuntime.GetScriptFields,
             SetScriptField = &ScriptRuntime.SetScriptField,
+            GetComponentTable = &ComponentAccess.GetComponentTable,
          };
          return ScriptResult.Success;
       } catch (Exception exception) {

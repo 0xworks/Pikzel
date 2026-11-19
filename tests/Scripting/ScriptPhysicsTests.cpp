@@ -48,7 +48,7 @@ struct PhysicsScriptFixture {
 
    PhysicsScriptFixture() {
       REQUIRE(host.LoadGameAssembly(Filesystem::GetExecutableDirectory() / "TestScripts" / "TestScripts.dll"));
-      auto system = std::make_unique<ScriptSystem>(host);
+      auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());
       scripts = system.get();
       world.AddGameplaySystem(std::move(system));
    }

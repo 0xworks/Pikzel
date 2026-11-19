@@ -74,6 +74,15 @@ struct ScriptTransform {
 static_assert(sizeof(ScriptVector2) == 8 && sizeof(ScriptVector3) == 12 && sizeof(ScriptQuaternion) == 16, "Script math types must be packed floats, as System.Numerics lays them out");
 static_assert(offsetof(ScriptTransform, rotation) == 12 && offsetof(ScriptTransform, scale) == 28 && sizeof(ScriptTransform) == 40, "ScriptTransform must have no padding");
 
+// A Guid (see Core/Guid.h), such as an asset's id (Pikzel.AssetId): two 64-bit halves, high first,
+// as the engine's own Guid is.
+struct ScriptGuid {
+   uint64_t high = 0;
+   uint64_t low = 0;
+};
+
+static_assert(sizeof(ScriptGuid) == 16, "ScriptGuid must be two packed 64-bit integers");
+
 // Whether a transform is relative to the entity's parent (its Transform component) or to the scene.
 enum class ScriptSpace : int32_t {
    Local = 0,
@@ -109,32 +118,6 @@ enum class ScriptJointType : int32_t {
    Fixed = 3,
    Distance = 4,
    Wheel = 5,
-};
-
-// What a script reads or sets on a joint component, through the joint functions of NativeApi.
-// The names are general, and each kind maps them to its own fields, where it has them (see
-// ScriptPhysicsApi.cpp): MaxMotorForce is a hinge's MaxMotorTorque, SpringTarget its TargetAngle,
-// a slider's TargetTranslation and a distance joint's Length; Current is the reading physics writes
-// back (a hinge's CurrentAngle, a slider's CurrentTranslation, a distance joint's CurrentLength,
-// a ball joint's CurrentConeAngle, a wheel's CurrentSteeringAngle), and cannot be set.
-enum class ScriptJointField : int32_t {
-   // Flags: getJointFlag and setJointFlag.
-   IsBroken = 0,
-   IsMotorEnabled = 1,
-   IsSpringEnabled = 2,
-   IsSteeringEnabled = 3,
-   // Numbers: getJointFloat and setJointFloat.
-   MotorSpeed = 10,
-   MaxMotorForce = 11,
-   SpringTarget = 12,
-   TargetSteeringAngle = 13,
-   Current = 14,
-   CurrentTwistAngle = 15,
-   CurrentSpinSpeed = 16,
-   // Vectors: getJointVector3 and setJointVector3.
-   MotorVelocity = 20,
-   // Rotations: getJointQuaternion and setJointQuaternion.
-   TargetRotation = 30,
 };
 
 // What a CharacterController and physics say about a character (Pikzel.CharacterController).
@@ -238,8 +221,6 @@ struct NativeApi {
    // Physics bodies (see Physics/PhysicsWorld.h). Vectors are in world space. An entity without a
    // body has type None, mass and velocities of zero, and ignores what is applied to it, as the
    // physics world does; only a stale handle fails. point may be null, for the centre of mass.
-   // hasRigidBody says whether the entity has a RigidBody component, without reporting it missing.
-   int32_t (*hasRigidBody)(ScriptContext* context, uint64_t entity);
    int32_t (*getBodyType)(ScriptContext* context, uint64_t entity, ScriptBodyType* type);
    int32_t (*getMass)(ScriptContext* context, uint64_t entity, float* mass);
    int32_t (*getLinearVelocity)(ScriptContext* context, uint64_t entity, ScriptVector3* velocity);
@@ -262,26 +243,66 @@ struct NativeApi {
    int32_t (*getSensorOverlaps)(ScriptContext* context, uint64_t sensor, uint64_t* entities, int32_t capacity);
    int32_t (*findCollisionLayer)(ScriptContext* context, const char* name, int32_t length);
 
-   // Joint components, by kind (see ScriptJointField). Setting writes the component, which the
-   // physics world takes up in its next step, as it does a change made in the editor.
-   int32_t (*hasJoint)(ScriptContext* context, uint64_t entity, ScriptJointType type);
-   int32_t (*getJointFlag)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, int32_t* value);
-   int32_t (*setJointFlag)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, int32_t value);
-   int32_t (*getJointFloat)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, float* value);
-   int32_t (*setJointFloat)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, float value);
-   int32_t (*getJointVector3)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, ScriptVector3* value);
-   int32_t (*setJointVector3)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, const ScriptVector3* value);
-   int32_t (*getJointQuaternion)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, ScriptQuaternion* value);
-   int32_t (*setJointQuaternion)(ScriptContext* context, uint64_t entity, ScriptJointType type, ScriptJointField field, const ScriptQuaternion* value);
-
    // Characters (CharacterController). jumpCharacter does what PlayerCharacter does for its jump
    // action: if the character is on the ground, it sets VerticalSpeed and marks it no longer
-   // grounded, and returns 1; otherwise it returns 0. hasCharacterController reports nothing
-   // missing.
-   int32_t (*hasCharacterController)(ScriptContext* context, uint64_t entity);
+   // grounded, and returns 1; otherwise it returns 0.
    int32_t (*getCharacterState)(ScriptContext* context, uint64_t entity, ScriptCharacterState* state);
    int32_t (*setCharacterVerticalSpeed)(ScriptContext* context, uint64_t entity, float speed);
    int32_t (*jumpCharacter)(ScriptContext* context, uint64_t entity, float speed);
+
+   // Components (see "Component access" in docs/Scripting.md), by their index in the table of
+   // components scripts know: the order of the generated C# wrappers, whose names the script
+   // system resolved against its ComponentRegistry when it was made (see ScriptComponents.h).
+   // hasComponent reports nothing missing: asking is not a mistake. addComponent adds a
+   // default-constructed component, unless the entity has one already, and returns 1 if it has
+   // one afterwards; removeComponent returns 1 if there was one to remove. Every entity has the
+   // core components (Transform, Name), which can be neither added nor removed.
+   int32_t (*hasComponent)(ScriptContext* context, uint64_t entity, int32_t component);
+   int32_t (*addComponent)(ScriptContext* context, uint64_t entity, int32_t component);
+   int32_t (*removeComponent)(ScriptContext* context, uint64_t entity, int32_t component);
+
+   // A field of a component, by the component's index in the table and the field's among that
+   // component's fields in it. One pair for each kind of value a field scripts see can hold,
+   // written once for every component: each resolves the entity, finds the component through its
+   // description's tryGet and the field through its access function, and checks that the field
+   // holds that kind of value. A stale entity, or one without the component, is reported (once)
+   // and refused, as is setting a field that is not editable, or to a value that is not finite, or
+   // not one of an enum's. Vector3 covers Vector3 and Float3 fields; an enum is passed as its
+   // value; an asset as its Guid; an entity as a script handle (0 for none), which the field holds
+   // as the entity's Id.
+   int32_t (*getBoolField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, int32_t* value);
+   int32_t (*setBoolField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, int32_t value);
+   int32_t (*getFloatField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, float* value);
+   int32_t (*setFloatField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, float value);
+   int32_t (*getUint32Field)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, uint32_t* value);
+   int32_t (*setUint32Field)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, uint32_t value);
+   int32_t (*getVector3Field)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, ScriptVector3* value);
+   int32_t (*setVector3Field)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, const ScriptVector3* value);
+   int32_t (*getQuaternionField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, ScriptQuaternion* value);
+   int32_t (*setQuaternionField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, const ScriptQuaternion* value);
+   int32_t (*getEnumField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, int64_t* value);
+   int32_t (*setEnumField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, int64_t value);
+   int32_t (*getAssetField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, ScriptGuid* value);
+   int32_t (*setAssetField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, const ScriptGuid* value);
+   int32_t (*getEntityField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, uint64_t* value);
+   int32_t (*setEntityField)(ScriptContext* context, uint64_t entity, int32_t component, int32_t field, uint64_t value);
+
+   // The Animator's graph inputs, triggers and targets, by name (see Scene/Components/Animator.h),
+   // which are maps and runtime state, not fields scripts see. As PlayerCharacter does in C++: a
+   // Float input (or a Bool, as 1 or 0) is set in Inputs, a Vector3 in Vector3Inputs, a Quaternion
+   // in QuaternionInputs; a trigger is pushed onto Triggers, for the graph's next update; a target
+   // input follows an entity (by its Id in Targets; 0 clears it). A get returns 0, leaving value as
+   // it was, if the input has no value set on the Animator: the graph then uses its own default,
+   // which the Animator does not know. Names are not checked against the graph, as the C++
+   // Animator does not check them either.
+   int32_t (*getAnimatorFloat)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, float* value);
+   int32_t (*setAnimatorFloat)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, float value);
+   int32_t (*getAnimatorVector3)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, ScriptVector3* value);
+   int32_t (*setAnimatorVector3)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptVector3* value);
+   int32_t (*getAnimatorQuaternion)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, ScriptQuaternion* value);
+   int32_t (*setAnimatorQuaternion)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptQuaternion* value);
+   int32_t (*fireAnimatorTrigger)(ScriptContext* context, uint64_t entity, const char* name, int32_t length);
+   int32_t (*setAnimatorTarget)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, uint64_t target);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),
@@ -402,6 +423,11 @@ struct ManagedApi {
    // the instance has the field, with that type, and the value fits it.
    ScriptResult (*getScriptFields)(ScriptContext* context, uint64_t entity, void* receiver, ScriptTextReceiver receive);
    ScriptResult (*setScriptField)(ScriptContext* context, uint64_t entity, const char* name, int32_t nameLength, const char* value, int32_t valueLength, int32_t* isSet);
+
+   // Calls receive once, with the table of components the generated C# wrappers know, by name,
+   // with their fields' names and types, as JSON (see ParseScriptComponentTable in
+   // ScriptComponents.h). The script system checks it against its ComponentRegistry.
+   ScriptResult (*getComponentTable)(void* receiver, ScriptTextReceiver receive);
 };
 
 // The size of every type shared across the boundary, and the offsets most likely to differ, for
@@ -427,6 +453,7 @@ struct InteropLayout {
    int32_t eventsSize = sizeof(ScriptEvents);
    int32_t loadSize = sizeof(ScriptLoad);
    int32_t loadResultSize = sizeof(ScriptLoadResult);
+   int32_t guidSize = sizeof(ScriptGuid);
 };
 
 // The managed entry point fetched through hostfxr (Pikzel.Interop.Bootstrap.Initialize). Every

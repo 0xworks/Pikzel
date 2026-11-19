@@ -119,6 +119,10 @@ struct FieldSettings {
    bool isEditable = true;
    // Whether loading fails when the field is absent. Normally an absent field keeps its default.
    bool isRequired = false;
+   // Whether C# scripts see the field, through the component wrappers generated from the
+   // registry (see "Component access" in docs/Scripting.md). Off for state that is the engine's
+   // own business. Only some field types can be seen at all; this cannot add others.
+   bool isScriptVisible = true;
    // For an Enum field: the name of each value. Must outlive the description.
    std::span<const EnumValue> enumValues;
    // For an Asset field: the type of asset it names, as tools name asset types ("skeleton"), for

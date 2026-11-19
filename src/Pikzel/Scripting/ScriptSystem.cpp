@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <cassert>
+#include <expected>
 #include <limits>
+#include <stdexcept>
 
 namespace Pikzel {
 
@@ -49,8 +51,14 @@ void RegisterScriptComponents(ComponentRegistry& registry) {
 }
 
 
-ScriptSystem::ScriptSystem(ScriptHost& host)
-: m_Host(host) {}
+ScriptSystem::ScriptSystem(ScriptHost& host, const ComponentRegistry& components)
+: m_Host(host) {
+   std::expected<std::vector<ScriptComponentBinding>, std::string> bindings = ResolveScriptComponents(components, host.GetComponentTable());
+   if (!bindings) {
+      throw std::runtime_error(bindings.error());
+   }
+   m_Components = std::move(*bindings);
+}
 
 
 ScriptSystem::~ScriptSystem() {
@@ -309,6 +317,7 @@ ScriptContext ScriptSystem::MakeContext() {
       .reportedMissingComponents = m_ReportedMissingComponents,
       .pendingDestroys = m_PendingDestroys,
       .queryResults = m_QueryResults,
+      .components = m_Components,
    };
 }
 

@@ -236,6 +236,10 @@ target_sources(
       Scripting/ScriptApi.cpp
       Scripting/ScriptBuilder.h
       Scripting/ScriptBuilder.cpp
+      Scripting/ScriptComponentApi.cpp
+      Scripting/ScriptComponentGenerator.cpp
+      Scripting/ScriptComponents.h
+      Scripting/ScriptComponents.cpp
       Scripting/ScriptFields.h
       Scripting/ScriptFields.cpp
       Scripting/ScriptHost.h
@@ -304,9 +308,9 @@ target_compile_definitions(
       $<$<BOOL:${PKZL_ENABLE_D3D12}>:PKZL_HAS_D3D12>
 )
 
-# The managed assembly is loaded at run time, not linked, but every program using the engine
-# needs it built, so building the engine builds it.
-add_dependencies(Pikzel PikzelManaged)
+# The managed assembly is loaded at run time, not linked, so the engine does not depend on it:
+# the programs that run scripts (the editor, PikzelRun, the tests) do. It could not be the other way
+# round, as building the managed assembly runs PikzelScriptComponents, which links the engine.
 
 pikzel_set_compile_options(Pikzel)
 pikzel_use_precompiled_headers(Pikzel)

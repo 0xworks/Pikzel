@@ -74,6 +74,7 @@ target_sources(
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
       Scene/WorldTests.cpp
+      Scripting/ScriptComponentTests.cpp
       Scripting/ScriptFieldTests.cpp
       Scripting/ScriptHostTests.cpp
       Scripting/ScriptPhysicsTests.cpp
@@ -101,6 +102,10 @@ target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${
 # The graph migration tests write migrations, which work on saved JSON (see GraphMigration.h).
 target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 
+# The generated C# component wrappers are checked against a fresh generation (see
+# ScriptComponentTests.cpp), so the test reads the checked-in file from the source tree.
+target_compile_definitions(PikzelTests PRIVATE PKZL_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}")
+
 pikzel_set_compile_options(PikzelTests)
 pikzel_use_precompiled_headers(PikzelTests <catch2/catch_test_macros.hpp>)
 set_target_properties(PikzelTests PROPERTIES FOLDER "Tests")
@@ -115,6 +120,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/PhysicsTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/FieldTestScripts.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/ComponentTestScripts.cs"
    PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    DEPENDS PikzelManaged
 )
