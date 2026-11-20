@@ -15,14 +15,12 @@
 //   space0  push constants  (b0)        the inverse view-projection and the scale
 //   space1  descriptor set  (t0, s0)    the environment cube and its sampler
 
-import Pbr;
-
 struct SkyboxConstants {
    // The inverse of (camera rotation x projection), then world to environment: from clip
    // space to a direction in the environment's own space.
    float4x4 inverseViewProjection;
    // The environment's intensity times the exposure (see Model.slang): from the cube's
-   // values to display values, before tone mapping.
+   // values to exposed values in the HDR target (see ToneMap.slang).
    float scale;
 };
 
@@ -54,5 +52,5 @@ float4 FragmentMain(VertexOutput input) : SV_Target {
    const float4 point = mul(float4(input.clipPosition, 1.0, 1.0), g_Constants.inverseViewProjection);
    const float3 direction = point.xyz / point.w;
    const float3 radiance = g_Environment.SampleLevel(g_Sampler, direction, 0.0).rgb;
-   return float4(ToneMapPbrNeutral(radiance * g_Constants.scale), 1.0);
+   return float4(radiance * g_Constants.scale, 1.0);
 }

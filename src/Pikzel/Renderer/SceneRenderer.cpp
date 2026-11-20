@@ -232,6 +232,12 @@ constexpr std::array<std::array<float, 4>, 3> s_AxisColors = {{
 // How long the skeleton view draws each joint's axes, as a fraction of its length.
 constexpr float s_JointAxisScale = 0.25f;
 
+// The format of each view's HDR target, which the main pass and the skybox draw into (see
+// "HDR target" in SceneRenderer.h). Half floats reach about 65,000 with 11 bits of precision,
+// plenty for exposed values. R11G11B10 floats would halve the memory, at the cost of alpha,
+// precision and a format of its own; that can wait until bandwidth matters.
+constexpr Format s_HdrFormat = Format::RGBA16Float;
+
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
 // pipelines use the same positions.
 constexpr uint32_t s_FrameSetIndex = 0;
@@ -410,9 +416,9 @@ Pipeline CreateSkinningPipeline(GraphicsDevice& device) {
 }
 
 
-// Coloured lines, drawn over everything (see Lines.slang). The pass's depth target is still
-// attached, so the pipeline names its format, but neither tests nor writes it.
-Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
+// Coloured lines, drawn over everything (see Lines.slang), in the tone mapping pass, which has
+// no depth target.
+Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat) {
    const Shader vertexShader(device, "Lines", "VertexMain");
    const Shader fragmentShader(device, "Lines", "FragmentMain");
    return Pipeline(
@@ -430,9 +436,26 @@ Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat, c
          .cullMode = CullMode::None,
          .blendMode = BlendMode::Alpha,
          .colorFormat = colorFormat,
-         .depthFormat = depthFormat,
-         .depthCompareOp = CompareOp::Always,
-         .isDepthWriteEnabled = false,
+      }
+   );
+}
+
+
+// Tone mapping: a full-screen triangle that reads each view's HDR target and writes display
+// values into the caller's target (see ToneMap.slang). No depth target.
+Pipeline CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat) {
+   const Shader vertexShader(device, "ToneMap", "VertexMain");
+   const Shader fragmentShader(device, "ToneMap", "FragmentMain");
+   return Pipeline(
+      device,
+      GraphicsPipelineSettings{
+         .vertexShader = &vertexShader,
+         .fragmentShader = &fragmentShader,
+         .descriptorSets = {
+            {.registerSpace = 1, .ranges = {{.type = DescriptorType::Texture, .baseRegister = 0}}},
+         },
+         .cullMode = CullMode::None,
+         .colorFormat = colorFormat,
       }
    );
 }
@@ -775,20 +798,22 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16})
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
-, m_SkyboxPipeline(CreateSkyboxPipeline(device, settings.colorFormat, settings.depthFormat))
+, m_SkyboxPipeline(CreateSkyboxPipeline(device, s_HdrFormat, settings.depthFormat))
 , m_SkinningPipeline(CreateSkinningPipeline(device))
-, m_LinesPipeline(CreateLinesPipeline(device, settings.colorFormat, settings.depthFormat))
+, m_LinesPipeline(CreateLinesPipeline(device, settings.colorFormat))
+, m_ToneMapPipeline(CreateToneMapPipeline(device, settings.colorFormat))
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
 , m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
 , m_SkyboxSet(device, m_SkyboxPipeline, 0) {
-   // One pipeline for each combination of blending and culling a draw can need. They share
-   // a layout, so descriptor sets made for one work with all of them.
+   // One pipeline for each combination of blending and culling a draw can need, drawing into
+   // the HDR target. They share a layout, so descriptor sets made for one work with all of
+   // them.
    const Shader vertexShader(device, "Model", "VertexMain");
    const Shader fragmentShader(device, "Model", "FragmentMain");
    for (const bool isBlended : {false, true}) {
       for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
-         m_Pipelines.push_back(CreatePipeline(device, settings.colorFormat, settings.depthFormat, vertexShader, fragmentShader, isBlended, culling));
+         m_Pipelines.push_back(CreatePipeline(device, s_HdrFormat, settings.depthFormat, vertexShader, fragmentShader, isBlended, culling));
       }
    }
 
@@ -1500,6 +1525,7 @@ SceneRenderer::ViewResources& SceneRenderer::AcquireViewResources() {
       ViewResources view = {
          .frameConstants = Buffer(m_Device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true}),
          .frameSet = DescriptorSet(m_Device, m_Pipelines.front(), s_FrameSetIndex),
+         .toneMapSet = DescriptorSet(m_Device, m_ToneMapPipeline, 0),
       };
       view.frameSet.SetConstantBuffer(FrameBindingConstants, view.frameConstants);
       view.frameSet.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
@@ -1689,8 +1715,23 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       commandList.TransitionTexture(m_PointShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
    }
 
+   // The view's HDR target, the size of the caller's. A texture made earlier for a target of
+   // another size is replaced: this frame-in-flight slot's resources are only reused once
+   // the GPU has finished the frame that last used them, so nothing still reads it.
+   const uint32_t width = colorTarget.GetWidth();
+   const uint32_t height = colorTarget.GetHeight();
+   if (!resources.hdrTarget || resources.hdrTarget->GetWidth() != width || resources.hdrTarget->GetHeight() != height) {
+      resources.hdrTarget.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
+      resources.toneMapSet.SetTexture(0, *resources.hdrTarget);
+   }
+   const Texture& hdrTexture = *resources.hdrTarget;
+   const RenderTarget hdrTarget = hdrTexture.GetRenderTarget();
+
+   // Undefined: last frame's contents are cleared anyway, and the tone mapping that read them
+   // belongs to a frame the GPU has finished.
+   commandList.TransitionTexture(hdrTexture, TextureState::Undefined, TextureState::ColorAttachment);
    commandList.BeginRendering({
-      .colorTarget = &colorTarget,
+      .colorTarget = &hdrTarget,
       .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it, if it is shown
       .depthTarget = &depthTarget,
       .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
@@ -1753,6 +1794,16 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    for (const DrawItem& item : m_BlendedItems) {
       draw(item);
    }
+
+   commandList.EndRendering();
+
+   // Tone mapping, into the caller's target. The full-screen triangle writes every pixel, so
+   // the target needs no clear. The lines go on top, unaffected by the tone mapper.
+   commandList.TransitionTexture(hdrTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+   commandList.BeginRendering({.colorTarget = &colorTarget});
+   commandList.BindPipeline(m_ToneMapPipeline);
+   commandList.BindDescriptorSet(0, resources.toneMapSet);
+   commandList.Draw(3);
 
    if (view.isSkeletonViewEnabled || !view.debugLines.empty()) {
       DrawLines(scene, view, rtm::matrix_mul(view.viewMatrix, projection), commandList, resources.lineVertices);

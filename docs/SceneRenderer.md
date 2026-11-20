@@ -97,7 +97,8 @@ Each mesh asset has its own vertex and index buffer, rather than all of a model'
 1. **Gather draws.** Every entity with a `MeshInstance` and `WorldTransform` contributes one draw per submesh, with its model matrix and normal matrix (the inverse transpose of the 3x3 part). Transforms with a zero determinant (hidden) are skipped, and negative ones (mirrored) swap the culled face. Each draw's world-space bounding sphere is computed for sorting and culling, and the box around all of them becomes the scene's bounds for the frame. Meshes still loading are skipped, and requested. Draws are split into opaque and blended; opaque ones are sorted by pipeline, mesh and material so each is bound as few times as possible, and blended ones back to front.
 2. **Gather lights.** Every entity with a `Light` and `WorldTransform` becomes a `GpuLight`, up to 16 (the fixed array in the frame constants).
 3. **Choose shadow casters.** The brightest directional light gets cascaded shadows; the brightest four spot and four point lights get shadow maps.
-4. **Shadow passes**, then the **main pass**: opaque surfaces, the skybox, blended surfaces.
+4. **Shadow passes**, then the **main pass** into the view's HDR target: opaque surfaces, the skybox, blended surfaces.
+5. **Tone mapping** into the caller's target, then the skeletons and debug lines over it.
 
 The draw lists are member vectors, cleared and refilled each frame, so their memory is reused rather than reallocated.
 
@@ -114,6 +115,21 @@ Spot and point light shadow maps used to be rendered once at load time, since no
 The alternatives need information the renderer does not have. Caching the maps of static lights needs to know which lights and objects are static; updating a few lights per frame needs to know which are stale. Both are worth doing when scenes have many shadowed lights, and both should start from profiling.
 
 The shadow map textures are created at their largest (4 spot layers, 4 cubes: 16 MB and 24 MB of 32-bit depth), so the number of shadowed lights can change from frame to frame. Every layer is cleared when the renderer is created (D3D12 does not allow a depth texture to be sampled before it has been cleared; see [Renderer](Renderer.md#depth-only-passes-and-sampled-depth)). Layers that no light uses this frame keep whatever they last held, which is harmless: no light's `shadowIndex` refers to them.
+
+### HDR target
+
+The main pass does not draw into the target the caller gives `Render`. It draws into an HDR target of the renderer's own, an `RGBA16Float` texture the same size, in exposed values: radiance times the camera's exposure, near 1 for whatever the camera is set for, but free to go far above it. A full-screen pass (`ToneMap.slang`) then reads each pixel, applies the tone mapper (see [Tone mapping](Lighting.md#tone-mapping)) and writes the result into the caller's target, whose sRGB format encodes it for display. The caller's depth target is still the one the main pass uses, so it holds the scene's depth afterwards, as the editor's grid needs.
+
+Why a separate target, rather than tone mapping each fragment as it is written:
+
+- **Blending is on light.** A blended surface mixes its light with the light behind it, and only the result is compressed. Tone mapping per fragment blends compressed values, which is wrong wherever a blended surface crosses a highlight.
+- **Post-processing needs the light.** Bloom spreads light from bright pixels into their neighbours, which needs to know how bright they are; after tone mapping, a highlight and a white wall are both nearly 1. Automatic exposure measures the scene's brightness, and refraction (OpenPBR's transmission) samples the scene behind a surface. All of these read the HDR target.
+
+**Format.** `RGBA16Float`, 8 bytes per pixel. Half floats hold up to about 65,000 with 11 bits of precision, ample for pre-exposed values. `R11G11B10Float` would halve the memory and bandwidth, at the cost of alpha, a little precision in blue, and another format in the engine; that is worth revisiting when profiling says bandwidth matters.
+
+**One per view, per frame in flight.** Each view's `ViewResources` holds its own HDR target, made the size of the view's target and made again when that size changes. Views in one frame then never share a texture, so no barriers order one view's tone mapping before the next view's main pass, and an editor's viewports and previews can each be any size. Keeping one per frame in flight, like the view's other resources, means a texture is only replaced or reused once the GPU has finished the frame that last used it, so a resize needs no wait. The cost is memory: at 1920x1080, 16 MB per view per frame in flight. A single texture shared by all views and frames would save that, at the price of the synchronisation above.
+
+**Debug lines after tone mapping.** The skeletons and debug lines are drawn in the tone mapping pass, after the full-screen triangle, so their colors are shown as given rather than passed through the tone mapper. They are drawn without a depth test, so that pass needs no depth target.
 
 ## Entity ids
 

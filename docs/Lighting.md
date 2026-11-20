@@ -10,7 +10,8 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
 | Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
 | `MaterialData`, `MaterialAsset` | `Asset/ModelData.h`, `Asset/AssetTypes.h` | A material's OpenPBR parameters, as imported and as compiled. |
-| `Pbr.slang` | `Renderer/Shaders/` | The OpenPBR BRDF, light evaluation, image-based lighting, emission and tone mapping. No resource bindings, so it can be read on its own. |
+| `Pbr.slang` | `Renderer/Shaders/` | The OpenPBR BRDF, light evaluation, image-based lighting and emission. No resource bindings, so it can be read on its own. |
+| `ToneMap.slang` | `Renderer/Shaders/` | The tone mapping pass: reads the view's HDR target and writes display values. |
 | `Model.slang` | `Renderer/Shaders/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. Also samples the shadow map, and has the shadow pass's shaders. |
 | `Light` | `Scene/Components/Light.h` | A light in a scene, placed by its entity's world transform. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | Places lights in world space and packs them for the shader. |
@@ -56,7 +57,7 @@ A white wall in midday sun reflects about 30,000 cd/m². A desk under a lamp ref
 - The luminance that just saturates the sensor (so it shows as white) is *L_max = 1.2 × 2^EV100*, which comes from the ISO standard for saturation-based sensitivity. The shader multiplies by *exposure = 1 / L_max*.
 - An incident light meter, held in the scene, chooses *EV100 = log₂(E × 100 / C)* for the illuminance *E* it measures, with calibration constant *C = 250*. A white diffuse surface under *E* (luminance *E / π*) then shows at about 0.66, below white with room for highlights.
 
-`ModelViewer` acts as that light meter. It estimates the illuminance each light delivers to the scene (directional lights directly, point and spot lights at the scene's radius, an HDR environment from above, see [Image-based lighting](#image-based-lighting)), takes the brightest, and derives EV100 from it. `--ev100 <value>` overrides the result. This is a one-off choice when the model loads, not automatic exposure: automatic exposure measures the rendered image every frame, and needs an HDR render target to measure.
+`ModelViewer` acts as that light meter. It estimates the illuminance each light delivers to the scene (directional lights directly, point and spot lights at the scene's radius, an HDR environment from above, see [Image-based lighting](#image-based-lighting)), takes the brightest, and derives EV100 from it. `--ev100 <value>` overrides the result. This is a one-off choice when the model loads, not automatic exposure, which would measure the HDR target every frame (not done yet).
 
 ## The BRDF
 
@@ -429,7 +430,7 @@ The cube lookups use *n* and the reflection direction turned into the environmen
 
 ### Skybox
 
-The environment cube is drawn behind the model (`Skybox.slang`). A single triangle covers the screen. Each pixel runs its screen position backwards through the projection and the camera's rotation (not its position, so the environment stays infinitely far away) to get a view direction, and reads the cube in that direction, exposed and tone-mapped like everything else. It is drawn after opaque geometry at the far plane, with a depth test that passes only where nothing has been drawn, so it shades only the background pixels.
+The environment cube is drawn behind the model (`Skybox.slang`). A single triangle covers the screen. Each pixel runs its screen position backwards through the projection and the camera's rotation (not its position, so the environment stays infinitely far away) to get a view direction, and reads the cube in that direction, exposed like everything else (and tone-mapped with it, at the end). It is drawn after opaque geometry at the far plane, with a depth test that passes only where nothing has been drawn, so it shades only the background pixels.
 
 ### Compute on the GPU
 
@@ -457,7 +458,11 @@ Exposed values can still exceed 1: highlights, bright lights, emission. Clipping
 
 The engine uses Khronos's [PBR Neutral](https://github.com/KhronosGroup/ToneMapping) tone mapper, designed for showing glTF materials faithfully. Below about 0.8, colors pass through almost unchanged, so a material's base color looks like its base color. Only highlights are compressed, desaturating towards white as they approach it. Filmic curves such as ACES add contrast and shift hues across the whole range, which suits a graded game look but misrepresents materials. A game would choose its own curve. For a model viewer, neutral is right.
 
-**Tone mapping is per fragment, for now.** There is no HDR render target yet, so each fragment is tone-mapped before it is written to the sRGB back buffer. For opaque surfaces this gives the same result as a separate pass. For blended surfaces it is subtly wrong, because blending then happens on tone-mapped values rather than on light. An HDR target (16-bit float), with tone mapping as a full-screen pass at the end, fixes that. It is also what bloom, automatic exposure and other post-processing need.
+**Tone mapping is a pass of its own** (`ToneMap.slang`), at the end of each view. Surfaces and the skybox write exposed values, not yet tone-mapped, into a 16-bit float HDR target; the pass then reads each pixel, applies the curve, and writes the result to the caller's sRGB target. See [HDR target](SceneRenderer.md#hdr-target).
+
+Until the HDR target existed, each fragment was tone-mapped before it was written to the sRGB back buffer. For opaque surfaces that gives the same result. For blended surfaces it is subtly wrong, because blending then happens on tone-mapped values rather than on light: a glass pane over a bright highlight compressed the highlight first and blended the compressed value. Blending now adds and mixes light, as it should, and only the final mix is compressed.
+
+**Exposure is still applied in the surface shaders**, not in the tone mapping pass. Scene luminances range over many orders of magnitude (the sun is around 10⁹ nits, a dim room a few), beyond half precision's maximum of about 65,000. Multiplying by the exposure first ("pre-exposure") brings everything the camera is set for to around 1, where half floats have their best precision, and leaves enough headroom for highlights. Automatic exposure, when it comes, measures this pre-exposed image and feeds the next frame's exposure.
 
 ## Checking it
 
@@ -486,7 +491,7 @@ The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/
 In roughly the order they are likely to come:
 
 - **More shadows.** The cascades could be re-rendered less often when they barely change, and fit their range to the visible depths (see [Cascades](#cascades)). Spot and point light shadows are rendered once, for static scenes; moving lights or objects need them updated, a few lights per frame. Still to come: soft shadows whose softness depends on the distance to the caster, a way to mark meshes that should not cast shadows, and shadows from the sun in an HDR panorama.
-- **An HDR render target** and a separate tone mapping pass (see above).
+- **Post-processing** on the HDR target: bloom, then automatic exposure from a luminance histogram.
 - **Many lights**, culled per tile or cluster.
 - **Reflection probes and local reflections.** One environment, infinitely far away, cannot show the room a surface is in. Local probes (environments captured at points in the scene, with parallax correction) and screen-space or ray-traced reflections handle nearby surroundings.
 - **Baking environments offline** in the asset compiler, rather than at load time.

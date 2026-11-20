@@ -100,7 +100,7 @@ Done (2026-11-20). [Lighting.md](Lighting.md#how-the-lobes-combine) describes th
 
 Big, because each one needs renderer features that do not exist yet, rather than shading alone:
 
-- **Prerequisites:** an HDR render target with a separate tone mapping pass (listed under "Not yet done" in [Lighting.md](Lighting.md)), and a transparency pass that can read the scene behind a surface.
+- **Prerequisites:** an HDR render target with a separate tone mapping pass (done, see [HDR target](SceneRenderer.md#hdr-target)), and a transparency pass that can read the scene behind a surface.
 - **Transmission:** refraction through rough glass and water, sampling a blurred copy of the opaque scene; `transmission_color` and `transmission_depth` for absorption; thin-walled surfaces for leaves and paper; dispersion last, if at all.
 - **Subsurface:** a screen-space diffusion pass (separable, as in Jimenez et al. 2015) for skin, wax and marble, with `subsurface_color` as plain diffuse until it exists, as the specification allows.
 - **Volume scattering** inside transmissive objects (`transmission_scatter`) is the least likely to be worth it in real time.
