@@ -101,6 +101,29 @@ FBX Phong materials' specular color maps (`SpecularColor`) are imported as specu
 
 Burley's "Disney" diffuse adds retro-reflection on rough surfaces. It is a small visual difference for more cost, and is not what glTF specifies.
 
+### Multiple scattering
+
+The Cook-Torrance BRDF counts light that leaves one facet straight towards the eye. On a rough surface, much of the light a facet reflects hits another facet before it escapes, and the BRDF drops it: it models **single scattering** only. A surface whose facets reflect everything should reflect all the light it receives at any roughness. With single scattering it reflects less as it gets rougher, so rough metals come out too dark and too grey.
+
+How much light single scattering keeps is already in the split-sum lookup table (see [Specular: the split-sum approximation](#specular-the-split-sum-approximation)). The table integrates the specular BRDF over the hemisphere as *F0 × A + B*. For facets that reflect everything (F0 = 1), Fresnel is 1 at every angle, so *A + B* is single scattering's **directional albedo** *E_ss*, the fraction of light reflected for this view direction and roughness. The missing *1 − E_ss* is the light that bounced more than once.
+
+The engine adds it back with Turquin's compensation ([*Practical multiple scattering compensation for microfacet models*](https://blog.selfshadow.com/publications/turquin/ms_comp_final.pdf), 2019), assuming the multiply scattered light leaves in roughly the same shape as the single-scattered light:
+
+```
+f_specular × (1 + F0 × (1 / E_ss − 1))
+```
+
+- For facets that reflect everything this is *f_specular / E_ss*, which restores the lost light: in a white furnace (a perfectly reflecting sphere under uniform white light), the sphere should all but disappear into the background at every roughness, where single scattering left rough spheres visibly darker. "All but", because the lookup table and the prefiltered environment are themselves approximations.
+- Facets that reflect only F0 lose part of the light at each extra bounce, so the gain is smaller and tinted by F0. Rough gold becomes brighter and more saturated, as real rough metals look.
+- Smooth surfaces have *E_ss* close to 1, so they barely change. Rough dielectrics change little, as their F0 is small.
+
+The factor depends only on the surface and the view direction, so `Model.slang` looks the table up once per pixel (`LookUpSpecularAlbedo`), computes the factor (`GetSpecularEnergyCompensation`), and passes it to both environment lighting and every punctual light. Using the same factor for both keeps a surface lit both ways consistent.
+
+The alternatives:
+
+- **Fdez-Agüera** (*A Multiple-Scattering Microfacet Model for Real-Time Image-based Lighting*, 2019) treats the extra bounces in environment lighting as diffuse light, lit by the irradiance cube. It is as cheap, but has no direct-light counterpart with the same assumption, so the two kinds of light would disagree slightly.
+- **Kulla and Conty** (*Revisiting Physically Based Shading at Imageworks*, 2017) model the extra lobe more accurately, but need further precomputed tables of average albedo for little visible difference in real time.
+
 ## Lights in the shader
 
 The CPU packs each light into a 64-byte `GpuLight` (`Light` in `Pbr.slang`). Everything that does not vary per pixel is precomputed: world-space position and direction, color times intensity, `1 / range`, and the spot cone's scale and offset. Up to 16 lights go into a fixed array in the per-frame constant buffer, which is the simplest scheme that works. Scenes with many lights will need them in a structured buffer, culled per screen tile or cluster, so that each pixel only loops over the lights that reach it.
@@ -272,7 +295,7 @@ Spherical harmonics are the other common way to store irradiance: nine coefficie
 `ShadeEnvironment()` in `Pbr.slang` does three texture reads per pixel:
 
 - **diffuse** = diffuse color × irradiance cube(*n*);
-- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + F90 × B*), with *A* and *B* from the lookup table at (*N·V*, roughness). The table was integrated with F90 = 1, and *B* is the part of the integral that F90 scales, so a specular weight below 1 scales it in proportion;
+- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + F90 × B*), with *A* and *B* from the lookup table at (*N·V*, roughness). The table was integrated with F90 = 1, and *B* is the part of the integral that F90 scales, so a specular weight below 1 scales it in proportion. This is then scaled up to add back multiply scattered light (see [Multiple scattering](#multiple-scattering));
 - both are multiplied by the environment's intensity, and by the material's ambient occlusion.
 
 The cube lookups use *n* and the reflection direction turned into the environment's space: multiplied by the transpose of the environment entity's rotation, which for a rotation is its inverse. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.
@@ -330,7 +353,6 @@ In roughly the order they are likely to come:
 - **More shadows.** The cascades could be re-rendered less often when they barely change, and fit their range to the visible depths (see [Cascades](#cascades)). Spot and point light shadows are rendered once, for static scenes; moving lights or objects need them updated, a few lights per frame. Still to come: soft shadows whose softness depends on the distance to the caster, a way to mark meshes that should not cast shadows, and shadows from the sun in an HDR panorama.
 - **An HDR render target** and a separate tone mapping pass (see above).
 - **Many lights**, culled per tile or cluster.
-- **Multiple-scattering energy compensation.** A single-scattering microfacet BRDF loses energy on rough surfaces, because light that bounces between facets more than once is dropped. Rough metals come out slightly too dark. Kulla and Conty (2017) give the standard correction.
 - **Reflection probes and local reflections.** One environment, infinitely far away, cannot show the room a surface is in. Local probes (environments captured at points in the scene, with parallax correction) and screen-space or ray-traced reflections handle nearby surroundings.
 - **Baking environments offline** in the asset compiler, rather than at load time.
 - **Specular anti-aliasing.** Small, shiny details shimmer under motion. Filtering roughness by how fast the normal changes across a pixel (Tokuyoshi and Kaplanyan 2019) reduces this.
