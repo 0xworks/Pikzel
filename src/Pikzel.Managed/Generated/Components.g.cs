@@ -221,20 +221,20 @@ public readonly partial struct Animator : IComponent<Animator> {
    }
 }
 
-// The Environment component.
-public readonly partial struct Environment : IComponent<Environment> {
+// The SkyLight component.
+public readonly partial struct SkyLight : IComponent<SkyLight> {
    private const int ComponentIndex = 6;
 
-   internal Environment(Entity entity) {
+   internal SkyLight(Entity entity) {
       Entity = entity;
    }
 
    // The entity whose component this is.
    public Entity Entity { get; }
 
-   static int IComponent<Environment>.ComponentIndex => ComponentIndex;
+   static int IComponent<SkyLight>.ComponentIndex => ComponentIndex;
 
-   static Environment IComponent<Environment>.Create(Entity entity) => new(entity);
+   static SkyLight IComponent<SkyLight>.Create(Entity entity) => new(entity);
 
    // An asset.
    public AssetId Panorama {
@@ -1423,7 +1423,7 @@ internal static class ComponentTable {
             {"name":"isLooping","type":"Bool","isEditable":true},
             {"name":"isRootMotionApplied","type":"Bool","isEditable":true}
          ]},
-         {"name": "Environment", "fields": [
+         {"name": "SkyLight", "fields": [
             {"name":"panorama","type":"Guid(Asset)","isEditable":true},
             {"name":"skyColor","type":"Float3","isEditable":true},
             {"name":"groundColor","type":"Float3","isEditable":true},

@@ -1,7 +1,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -176,21 +176,21 @@ TEST_CASE("Saving and loading a scene preserves its entities and components", "[
 }
 
 
-TEST_CASE("Environments are saved with their panorama and sky", "[Scene][Serialization]") {
+TEST_CASE("Sky lights are saved with their panorama and sky", "[Scene][Serialization]") {
    pk::Scene original;
-   const pk::Environment environment{.Panorama = s_RobotMesh, .SkyColor = {0.1f, 0.2f, 0.3f}, .GroundColor = {0.4f, 0.5f, 0.6f}, .Intensity = 1234.0f, .IsBackgroundVisible = false};
-   original.Add<pk::Environment>(original.CreateEntity("Sky"), environment);
-   original.Add<pk::Environment>(original.CreateEntity("Default"));
+   const pk::SkyLight skyLight{.Panorama = s_RobotMesh, .SkyColor = {0.1f, 0.2f, 0.3f}, .GroundColor = {0.4f, 0.5f, 0.6f}, .Intensity = 1234.0f, .IsBackgroundVisible = false};
+   original.Add<pk::SkyLight>(original.CreateEntity("Sky"), skyLight);
+   original.Add<pk::SkyLight>(original.CreateEntity("Default"));
 
    const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
-   const pk::Environment& sky = loaded.Get<pk::Environment>(FindByName(loaded, "Sky"));
-   CHECK(sky.Panorama == environment.Panorama);
-   CHECK(sky.SkyColor == environment.SkyColor);
-   CHECK(sky.GroundColor == environment.GroundColor);
-   CHECK(sky.Intensity == environment.Intensity);
+   const pk::SkyLight& sky = loaded.Get<pk::SkyLight>(FindByName(loaded, "Sky"));
+   CHECK(sky.Panorama == skyLight.Panorama);
+   CHECK(sky.SkyColor == skyLight.SkyColor);
+   CHECK(sky.GroundColor == skyLight.GroundColor);
+   CHECK(sky.Intensity == skyLight.Intensity);
    CHECK_FALSE(sky.IsBackgroundVisible);
    // No panorama is saved as none, not as a null id that fails to load.
-   CHECK(loaded.Get<pk::Environment>(FindByName(loaded, "Default")).Panorama.IsNull());
+   CHECK(loaded.Get<pk::SkyLight>(FindByName(loaded, "Default")).Panorama.IsNull());
 }
 
 
@@ -338,6 +338,23 @@ TEST_CASE("Loading skips unknown components and fields", "[Scene][Serialization]
 
    REQUIRE(scene.GetEntityCount() == 1);
    CHECK(GetName(scene, scene.FindEntity({0xa})) == "Thing");
+}
+
+
+TEST_CASE("Components saved under a former name load, and are saved under the current one", "[Scene][Serialization]") {
+   // SkyLight was called Environment, and scenes saved before the rename say so.
+   const pk::Scene scene = pk::DeserializeScene(MakeSceneFile(R"([
+      {"id": "a", "components": {"Name": {"value": "Sky"}, "Environment": {"intensity": 250.0, "isBackgroundVisible": false}}}
+   ])"),
+                                                GetComponents(), s_SceneDirectory);
+
+   const pk::SkyLight& skyLight = scene.Get<pk::SkyLight>(scene.FindEntity({0xa}));
+   CHECK(skyLight.Intensity == 250.0f);
+   CHECK_FALSE(skyLight.IsBackgroundVisible);
+
+   const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);
+   CHECK_THAT(text, ContainsSubstring(R"("SkyLight": {)"));
+   CHECK_THAT(text, !ContainsSubstring("Environment"));
 }
 
 

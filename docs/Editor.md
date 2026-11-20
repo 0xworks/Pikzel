@@ -326,7 +326,7 @@ The panel changes the database, but what has to follow a compile, reloading the 
 
 **The properties panel** shows a `MeshInstance`'s mesh, and any other asset field, by the asset's name, with its type and id in a tooltip, or as missing if the project has no such asset. It cannot be changed there yet.
 
-**Environments.** A new scene has an entity with an `Environment` component, beside the sun. Its section in the properties panel is hand-written: the panorama is chosen from a list of the project's environment assets, or dragged onto that list from the asset browser (`AcceptAssetDrop`, in `PikzelImGui/AssetDragDrop.h`, takes only assets of the type asked for, or any asset when no type is given, as a graph node's asset property does), and the sky colors are shown only when there is no panorama, since only then do they matter. Rotating the entity turns the sky. A scene with more than one environment says so in the section, since only one is used.
+**Sky lights.** A new scene has an entity with a `SkyLight` component, beside the sun. Its section in the properties panel is hand-written: the panorama is chosen from a list of the project's environment assets, or dragged onto that list from the asset browser (`AcceptAssetDrop`, in `PikzelImGui/AssetDragDrop.h`, takes only assets of the type asked for, or any asset when no type is given, as a graph node's asset property does), and the sky colors are shown only when there is no panorama, since only then do they matter. Rotating the entity turns the sky. A scene with more than one sky light says so in the section, since only one is used.
 
 ## Scene files
 
@@ -346,7 +346,7 @@ Failures to open or save are reported in the console, and leave the current scen
 
 A saved scene refers to its meshes by asset id. After opening one, the editor releases the previous scene's assets and loads everything the new one uses, waiting for it so that the viewport can frame the scene. An asset the project does not have is reported once, and its instances draw nothing; the rest of the scene still opens.
 
-The environment is saved with the scene, as a component (see [SceneRenderer.md](SceneRenderer.md#environment)). The viewport's exposure belongs to the editor, not the scene, so it is not saved.
+The sky light is saved with the scene, as a component (see [SceneRenderer.md](SceneRenderer.md#sky-light)). The viewport's exposure belongs to the editor, not the scene, so it is not saved.
 
 ## Not yet
 

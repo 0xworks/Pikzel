@@ -28,7 +28,7 @@
 //    shadows for the sun and shadow maps for spot and point lights);
 //  - the example decides what the renderer should not: where the camera is, how to expose
 //    the image, what the environment looks like, and whether to add a sun to a model that
-//    has no lights of its own. The environment is an entity with an Environment component,
+//    has no lights of its own. The environment is an entity with a SkyLight component,
 //    whose panorama, given with --environment, is added to the asset manager like the
 //    model's assets, or else a simple sky.
 //
@@ -70,7 +70,7 @@
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
@@ -110,7 +110,7 @@ constexpr float s_VerticalFov = s_Pi / 3.0f;
 // Reference values for the default lighting, used when there is no HDR panorama. Direct
 // midday sunlight is around 100,000 lux. A clear sky's luminance is roughly 6% of the sun's
 // illuminance (in candela per square metre against lux), and light bounced up from the
-// ground a few percent (the ground's share is in the Environment's default GroundColor).
+// ground a few percent (the ground's share is in the SkyLight's default GroundColor).
 constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 
@@ -479,20 +479,20 @@ void Run(const Options& options) {
    const float ev100 = options.ev100.value_or(pk::ComputeMeteredEv100(referenceIlluminance));
    PKZL_LOG_INFO("{} light(s), exposure EV100 {:.1f}{}", CountLights(scene), ev100, options.ev100 ? "" : " (pass --ev100 to change it)");
 
-   // The environment is part of the scene, like the lights. A panorama's texels were taken as
+   // The skyLight is part of the scene, like the lights. A panorama's texels were taken as
    // luminance when estimating its illuminance, so its intensity is 1.
-   const pk::Entity environmentEntity = scene.CreateEntity("Environment");
-   pk::Environment& environment = scene.Add<pk::Environment>(environmentEntity);
+   const pk::Entity skyLightEntity = scene.CreateEntity("Sky Light");
+   pk::SkyLight& skyLight = scene.Add<pk::SkyLight>(skyLightEntity);
    if (panorama) {
-      environment.Panorama = pk::GenerateGuid();
-      environment.Intensity = 1.0f;
-      assets.Add(environment.Panorama, pk::EnvironmentAsset{.name = options.environmentPath.stem().string(), .panorama = std::move(*panorama)});
+      skyLight.Panorama = pk::GenerateGuid();
+      skyLight.Intensity = 1.0f;
+      assets.Add(skyLight.Panorama, pk::EnvironmentAsset{.name = options.environmentPath.stem().string(), .panorama = std::move(*panorama)});
       panorama.reset();
    } else {
       // The sky stands in for light from everywhere other than the lights: blue sky, and
       // light bounced off the ground. It is tied to the brightest light, so a scene lit only
       // by small lights of its own does not drown in a sun-strength sky.
-      environment.Intensity = referenceIlluminance * s_SkyFraction;
+      skyLight.Intensity = referenceIlluminance * s_SkyFraction;
    }
    scene.UpdateWorldTransforms();
 

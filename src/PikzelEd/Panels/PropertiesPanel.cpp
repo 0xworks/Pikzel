@@ -10,7 +10,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -320,8 +320,8 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    if (description.type == typeid(Light)) {
       return DrawLight(*static_cast<Light*>(component));
    }
-   if (description.type == typeid(Environment)) {
-      return DrawEnvironment(*static_cast<Environment*>(component), context);
+   if (description.type == typeid(SkyLight)) {
+      return DrawSkyLight(*static_cast<SkyLight*>(component), context);
    }
    if (description.type == typeid(Socket)) {
       return DrawSocket(*static_cast<Socket*>(component), context);
@@ -927,39 +927,39 @@ EditResult PropertiesPanel::DrawLight(Light& light) {
 }
 
 
-// The panorama is chosen from a list of the project's environment assets, or dropped on the
+// The panorama is chosen from a list of the project's skyLight assets, or dropped on the
 // list from the asset browser. The sky colors only matter without one, so they are only shown
-// then. A scene uses one environment, so a second is pointed out.
-EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const EditorContext& context) {
+// then. A scene uses one skyLight, so a second is pointed out.
+EditResult PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) {
    EditResult result;
 
-   std::size_t environmentCount = 0;
-   context.scene.Each<const Environment>([&](Entity, const Environment&) {
-      ++environmentCount;
+   std::size_t skyLightCount = 0;
+   context.scene.Each<const SkyLight>([&](Entity, const SkyLight&) {
+      ++skyLightCount;
    });
-   if (environmentCount > 1) {
+   if (skyLightCount > 1) {
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextWrapped("The scene has %zu environments, but only one is used. Remove the others.", environmentCount);
+      ImGui::TextWrapped("The scene has %zu sky lights, but only one is used. Remove the others.", skyLightCount);
    }
 
-   const PropertyTable table("Environment");
+   const PropertyTable table("SkyLight");
    if (!table) {
       return result;
    }
 
    const AssetDatabase& assets = context.assetDatabase;
    std::string preview = "None (simple sky)";
-   if (!environment.Panorama.IsNull()) {
-      const AssetInfo* asset = assets.FindAsset(environment.Panorama);
-      preview = asset ? asset->name : std::format("Missing {}", environment.Panorama);
+   if (!skyLight.Panorama.IsNull()) {
+      const AssetInfo* asset = assets.FindAsset(skyLight.Panorama);
+      preview = asset ? asset->name : std::format("Missing {}", skyLight.Panorama);
    }
    {
       const ScopedId id("Panorama");
       Widgets::Row("Panorama");
       bool isChanged = false;
       if (ImGui::BeginCombo("##Value", preview.c_str())) {
-         if (ImGui::Selectable("None (simple sky)", environment.Panorama.IsNull())) {
-            environment.Panorama = {};
+         if (ImGui::Selectable("None (simple sky)", skyLight.Panorama.IsNull())) {
+            skyLight.Panorama = {};
             isChanged = true;
          }
          for (const AssetSource& source : assets.GetSources()) {
@@ -968,8 +968,8 @@ EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const Edit
                   continue;
                }
                const ScopedId assetId(&asset);
-               if (ImGui::Selectable(asset.name.c_str(), asset.id == environment.Panorama)) {
-                  environment.Panorama = asset.id;
+               if (ImGui::Selectable(asset.name.c_str(), asset.id == skyLight.Panorama)) {
+                  skyLight.Panorama = asset.id;
                   isChanged = true;
                }
                ImGui::SetItemTooltip("%s", ToUtf8(source.path).c_str());
@@ -979,7 +979,7 @@ EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const Edit
       }
       if (ImGui::BeginDragDropTarget()) {
          if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Environment)) {
-            environment.Panorama = *dropped;
+            skyLight.Panorama = *dropped;
             isChanged = true;
          }
          ImGui::EndDragDropTarget();
@@ -989,16 +989,16 @@ EditResult PropertiesPanel::DrawEnvironment(Environment& environment, const Edit
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
    }
 
-   if (environment.Panorama.IsNull()) {
-      result |= Widgets::LinearColor("Sky Color", environment.SkyColor);
-      result |= Widgets::LinearColor("Ground Color", environment.GroundColor);
+   if (skyLight.Panorama.IsNull()) {
+      result |= Widgets::LinearColor("Sky Color", skyLight.SkyColor);
+      result |= Widgets::LinearColor("Ground Color", skyLight.GroundColor);
    }
 
    // Like a light's intensity, this spans orders of magnitude (a dim interior's surroundings
    // are tens of cd/m^2, a clear sky thousands), so the drag speed follows the value.
-   result |= Widgets::Float("Intensity", environment.Intensity, {.speed = std::max(environment.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2"});
+   result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = std::max(skyLight.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2"});
    ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
-   result |= Widgets::Checkbox("Show Background", environment.IsBackgroundVisible);
+   result |= Widgets::Checkbox("Show Background", skyLight.IsBackgroundVisible);
    return result;
 }
 

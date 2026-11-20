@@ -29,7 +29,7 @@ struct CompileResult;
 // opens to list the assets it produced (its model, meshes, materials and textures, or its
 // environment). A source that is waiting to be compiled, or failed to, says so. A model, or
 // the source that produced it, can be dragged into the viewport or the hierarchy to add it
-// to the scene, and an environment onto an Environment component's panorama (see
+// to the scene, and an environment onto a SkyLight component's panorama (see
 // AcceptAssetDrop).
 //
 // The right side shows the selected source: its path, its state, why it failed if it did, and

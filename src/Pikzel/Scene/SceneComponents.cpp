@@ -2,7 +2,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
@@ -85,13 +85,15 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Animator::Targets>("targets", {.hint = FieldHint::Entity});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
-   // same sky back.
-   registry.Register<Environment>("Environment")
-      .Field<&Environment::Panorama>("panorama", {.hint = FieldHint::Asset})
-      .Field<&Environment::SkyColor>("skyColor", {.hint = FieldHint::Color})
-      .Field<&Environment::GroundColor>("groundColor", {.hint = FieldHint::Color})
-      .Field<&Environment::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})
-      .Field<&Environment::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"});
+   // same sky back. The component was called Environment until 2026-11, and scenes saved
+   // under that name still load.
+   registry.Register<SkyLight>("SkyLight")
+      .FormerName("Environment")
+      .Field<&SkyLight::Panorama>("panorama", {.hint = FieldHint::Asset})
+      .Field<&SkyLight::SkyColor>("skyColor", {.hint = FieldHint::Color})
+      .Field<&SkyLight::GroundColor>("groundColor", {.hint = FieldHint::Color})
+      .Field<&SkyLight::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})
+      .Field<&SkyLight::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"});
 }
 
 }

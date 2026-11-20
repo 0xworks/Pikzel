@@ -7,7 +7,7 @@
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Animator.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/SceneComponents.h"
@@ -61,7 +61,7 @@ constexpr std::array s_NewGraphKinds = {
 };
 
 
-// Direct midday sunlight is around 100,000 lux. The Environment component's defaults are a
+// Direct midday sunlight is around 100,000 lux. The SkyLight component's defaults are a
 // clear sky to go with it.
 constexpr float s_SunIlluminance = 100'000.0f;
 
@@ -125,10 +125,10 @@ void AddSun(Scene& scene) {
 }
 
 
-// Adds the sky: an Environment with its defaults, a simple sky to go with the sun, which the
+// Adds the sky: a SkyLight with its defaults, a simple sky to go with the sun, which the
 // user can give a panorama.
 void AddSky(Scene& scene) {
-   scene.Add<Environment>(scene.CreateEntity("Environment"));
+   scene.Add<SkyLight>(scene.CreateEntity("Sky Light"));
 }
 
 

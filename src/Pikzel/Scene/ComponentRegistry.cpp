@@ -1,5 +1,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 
+#include <algorithm>
+
 namespace Pikzel {
 
 const FieldDescription* ComponentDescription::FindField(const std::string_view fieldName) const {
@@ -14,7 +16,7 @@ const FieldDescription* ComponentDescription::FindField(const std::string_view f
 
 const ComponentDescription* ComponentRegistry::Find(const std::string_view name) const {
    for (const ComponentDescription& component : m_Components) {
-      if (component.name == name) {
+      if (component.name == name || std::ranges::contains(component.formerNames, name)) {
          return &component;
       }
    }

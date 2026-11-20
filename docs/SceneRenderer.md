@@ -13,7 +13,7 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 | `GpuMesh`, `GpuMaterial`, `UploadMesh`, `UploadTexture`, `CreateMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A `Light` component and world transform, converted to what the shader reads. |
 | `ComputeExposure` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
-| `Environment` | `Scene/Components/Environment.h` | The scene's surroundings: a panorama asset or a simple sky, its intensity, and whether it is seen. |
+| `SkyLight` | `Scene/Components/SkyLight.h` | The scene's distant surroundings, lighting it and shown behind it: a panorama asset or a simple sky, its intensity, and whether it is seen. |
 | `EnvironmentMaps` | `Renderer/EnvironmentMaps.h` | An environment prepared for image-based lighting. |
 | `GpuSkin` | `Renderer/GpuAssets.h` | **Internal.** What the skinning pass needs of a skinned mesh. |
 | `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang`, `Skinning.slang`, `Lines.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
@@ -39,7 +39,7 @@ A program using it:
 Pikzel::AssetManager assets({.directory = "MyGame/Library/Assets"});
 Pikzel::SceneRenderer renderer(device, assets, swapChain);
 Pikzel::InstantiateModel(scene, assets.Load<Pikzel::ModelAsset>(modelId).Wait());
-scene.Add<Pikzel::Environment>(scene.CreateEntity("Sky"), {.Panorama = panoramaId});
+scene.Add<Pikzel::SkyLight>(scene.CreateEntity("Sky"), {.Panorama = panoramaId});
 renderer.LoadAssets(scene); // optional: wait for everything, rather than streaming it in
 
 // Each frame:
@@ -139,9 +139,11 @@ Only perspective cameras exist. Shadow cascades, picking and the editor's grid a
 
 `SceneView` carries an EV100, not an exposure scale. The renderer converts it with `ComputeExposure`. *Choosing* the EV100 is a policy decision: ModelViewer meters the scene's brightest light once at load time, a game might fix it per level, and automatic exposure would measure the rendered image. None of these belong in the renderer, so it only takes the result. The same goes for the default sun: ModelViewer adds a `Light` entity when a model has none, rather than the renderer inventing light that is not in the scene.
 
-## Environment
+## Sky light
 
-The light surrounding the scene is part of the scene: an entity with an `Environment` component, saved with the scene like its lights. It names an `EnvironmentAsset` (an HDR panorama, see [AssetSystem.md](AssetSystem.md)) or has none, for a simple sky in two colors, and sets the intensity, the luminance of a value of 1. The entity's world rotation turns the environment, which is how a panorama's sun is lined up with the scene's sun; its position and scale mean nothing for something infinitely far away. A scene has one environment. Several is reported once, and one of them is used; none means the component's defaults, a clear sky to suit a 100,000 lux sun.
+The light surrounding the scene is part of the scene: an entity with a `SkyLight` component, saved with the scene like its lights. It names an `EnvironmentAsset` (an HDR panorama, see [AssetSystem.md](AssetSystem.md)) or has none, for a simple sky in two colors, and sets the intensity, the luminance of a value of 1. The entity's world rotation turns the environment, which is how a panorama's sun is lined up with the scene's sun; its position and scale mean nothing for something infinitely far away. A scene has one sky light. Several is reported once, and one of them is used; none means the component's defaults, a clear sky to suit a 100,000 lux sun.
+
+**The name.** `SkyLight` is Unreal's name for the same thing: a light whose source is the sky, placed like the scene's other lights. The component was first called `Environment`, which was vague and in C# clashed with `System.Environment`. `EnvironmentLight` was considered, but the environment it lights from is the panorama asset (`EnvironmentAsset`) and its prepared maps (`EnvironmentMaps`), which keep their names. `WorldEnvironment` (roughly Godot's) was rejected because it invites the component to collect scene-wide render settings, such as fog, exposure and tone mapping, which have their own owners. Scenes saved before the rename still load (see [SceneSerialization.md](SceneSerialization.md#renaming-a-component)).
 
 An earlier version had the program hand the renderer an environment (`SetEnvironment`), so it was not saved with scenes and each program chose it its own way. Making it a component treats the sky like everything else a scene contains: saved, undone, edited in the properties panel and picked from the project's assets, with no special path in the editor. A scene-wide settings block was the other option. It suits something there is always exactly one of, but would need its own saving, undo and editing, and has no transform to turn the sky with.
 

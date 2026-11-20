@@ -36,14 +36,14 @@ class CommandList;
 class GraphicsDevice;
 class Scene;
 class SwapChain;
-struct Environment;
+struct SkyLight;
 struct Frame;
 struct MeshInstance;
 class RenderTarget;
 struct ScissorRect;
 
 // Draws a Scene: every entity with a MeshInstance, lit by every entity with a Light and by
-// the scene's Environment.
+// the scene's SkyLight.
 //
 // The renderer reads the scene; it never changes it. Each Render call gathers what to draw
 // from the scene's components (MeshInstance and WorldTransform, Light and WorldTransform),
@@ -75,7 +75,7 @@ struct ScissorRect;
 //  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
 //     (a cube of six maps each);
 //  3. opaque and alpha-tested surfaces, sorted to minimise state changes;
-//  4. the environment, as a skybox behind them (unless the Environment hides it);
+//  4. the environment, as a skybox behind them (unless the SkyLight hides it);
 //  5. blended surfaces, back to front;
 //  6. skeletons, if the view asks for them, and the view's debug lines.
 //
@@ -249,10 +249,10 @@ private:
    MeshSlot& RequestMesh(AssetId id);
    EnvironmentSlot& RequestEnvironment(AssetId id);
 
-   // The maps to light the scene with for environment: its panorama's, once loaded and
+   // The maps to light the scene with from the sky light: its panorama's, once loaded and
    // prepared, or else the simple sky in its colors. Prepares whichever is needed and not
    // ready yet.
-   const EnvironmentMaps& PrepareEnvironment(const Environment& environment);
+   const EnvironmentMaps& PrepareEnvironment(const SkyLight& skyLight);
    // Points the frame and skybox descriptor sets at maps, if they point elsewhere.
    void BindEnvironment(const EnvironmentMaps& maps);
 
@@ -333,7 +333,7 @@ private:
    // The skeletons the skeleton view has drawn, for their joints' parents and lengths.
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
 
-   // The simple sky, for an Environment with no panorama (or one still loading), in the
+   // The simple sky, for a SkyLight with no panorama (or one still loading), in the
    // colors it was made with. It is made again when they change.
    std::optional<EnvironmentMaps> m_Sky;
    std::array<float, 3> m_SkyColor = {};
@@ -378,7 +378,7 @@ private:
    std::vector<DrawItem> m_BlendedItems;
 
    bool m_HasWarnedAboutLightCount = false;
-   bool m_HasWarnedAboutEnvironmentCount = false;
+   bool m_HasWarnedAboutSkyLightCount = false;
    bool m_HasWarnedAboutSpotCone = false;
    bool m_HasWarnedAboutSkinJoints = false;
 };

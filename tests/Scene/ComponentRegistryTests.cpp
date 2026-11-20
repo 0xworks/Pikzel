@@ -141,6 +141,20 @@ TEST_CASE("The registry reaches components through a scene without naming their 
 }
 
 
+TEST_CASE("Components are found by their former names", "[Reflection]") {
+   pk::ComponentRegistry registry;
+   registry.Register<Gadget>("Gadget").FormerName("Widget").FormerName("Gizmo");
+
+   const pk::ComponentDescription* gadget = registry.Find<Gadget>();
+   REQUIRE(gadget != nullptr);
+   CHECK(registry.Find("Gadget") == gadget);
+   CHECK(registry.Find("Widget") == gadget);
+   CHECK(registry.Find("Gizmo") == gadget);
+   CHECK(registry.Find("Gadge") == nullptr);
+   CHECK(gadget->name == "Gadget");
+}
+
+
 TEST_CASE("The serializer saves components it knows only from their descriptions", "[Reflection][Serialization]") {
    const pk::ComponentRegistry registry = CreateRegistry();
 

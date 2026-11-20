@@ -609,7 +609,7 @@ void AssetBrowserPanel::DrawDetails() {
    const AssetSource* source = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
    if (source == nullptr) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextWrapped("Select a source file to see its import settings. Drag a model into the viewport or the hierarchy to add it to the scene, or a panorama onto an Environment's Panorama to light it.");
+      ImGui::TextWrapped("Select a source file to see its import settings. Drag a model into the viewport or the hierarchy to add it to the scene, or a panorama onto a SkyLight's Panorama to light it.");
       return;
    }
 
