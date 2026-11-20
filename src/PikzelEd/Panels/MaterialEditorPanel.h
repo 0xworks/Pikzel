@@ -86,6 +86,13 @@ public:
    // Edits the material file with this source id, and opens the panel.
    void Open(AssetId source);
 
+   // Stops editing if the panel has been closed, showing the saved material again in place of
+   // any edits not applied. Call it every frame after the UI and before the frame's rendering is
+   // recorded: putting the saved material back replaces its GPU copy in the scene's renderer
+   // (see SceneRenderer::ReplaceMaterial), which must not happen while a command buffer that
+   // already draws with it is being recorded.
+   void StopEditingIfClosed();
+
    // Records rendering the preview into the panel's image, if the panel was drawn this frame.
    void Render(CommandList& commandList, uint32_t inFlightIndex);
 

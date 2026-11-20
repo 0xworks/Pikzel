@@ -71,8 +71,8 @@ void AddCommonJointFields(ComponentBuilder<T>& builder) {
    builder.template Field<&T::ConnectedBody>("connectedBody", {.hint = FieldHint::Entity})
       .template Vector3Field<&T::Anchor>("anchor", {.speed = 0.01f, .unit = "m"})
       .template Field<&T::CollideConnected>("collideConnected")
-      .template Field<&T::BreakForce>("breakForce", {.min = 0.0f, .max = 1e9f, .speed = 10.0f, .unit = "N"})
-      .template Field<&T::BreakTorque>("breakTorque", {.min = 0.0f, .max = 1e9f, .speed = 10.0f, .unit = "N\xC2\xB7m"});
+      .template Field<&T::BreakForce>("breakForce", {.min = 0.0f, .max = 1e9f, .speed = 0.002f, .unit = "N", .isLogarithmic = true})
+      .template Field<&T::BreakTorque>("breakTorque", {.min = 0.0f, .max = 1e9f, .speed = 0.002f, .unit = "N\xC2\xB7m", .isLogarithmic = true});
 }
 
 
@@ -88,8 +88,8 @@ void AddBrokenField(ComponentBuilder<T>& builder) {
 constexpr FieldSettings s_AngleReading = {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false};
 constexpr FieldSettings s_FrequencyField = {.min = 0.0f, .max = 60.0f, .speed = 0.05f, .unit = "Hz"};
 constexpr FieldSettings s_DampingField = {.min = 0.0f, .max = 10.0f, .speed = 0.01f};
-constexpr FieldSettings s_TorqueField = {.min = 0.0f, .max = 1e7f, .speed = 1.0f, .unit = "N\xC2\xB7m"};
-constexpr FieldSettings s_ForceField = {.min = 0.0f, .max = 1e7f, .speed = 1.0f, .unit = "N"};
+constexpr FieldSettings s_TorqueField = {.min = 0.0f, .max = 1e7f, .speed = 0.002f, .unit = "N\xC2\xB7m", .isLogarithmic = true};
+constexpr FieldSettings s_ForceField = {.min = 0.0f, .max = 1e7f, .speed = 0.002f, .unit = "N", .isLogarithmic = true};
 constexpr FieldSettings s_LengthField = {.min = 0.0f, .max = 1e4f, .speed = 0.01f, .unit = "m"};
 constexpr FieldSettings s_TranslationField = {.speed = 0.01f, .unit = "m"};
 // Box3D keeps revolute and twist limits within 0.99 of half a turn either way.
@@ -232,7 +232,7 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&Collider::Radius>("radius", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::Height>("height", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::TubeRadius>("tubeRadius", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
-      .Field<&Collider::Density>("density", {.min = 0.001f, .max = 1e5f, .speed = 1.0f, .unit = "kg/m\xC2\xB3"})
+      .Field<&Collider::Density>("density", {.min = 0.001f, .max = 1e5f, .speed = 0.002f, .unit = "kg/m\xC2\xB3", .isLogarithmic = true})
       .Field<&Collider::Friction>("friction", {.min = 0.0f, .max = 2.0f, .speed = 0.01f})
       .Field<&Collider::Restitution>("restitution", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
       .Field<&Collider::Layer>("layer", {.hint = FieldHint::CollisionLayer})
@@ -255,13 +255,13 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&CharacterController::GravityScale>("gravityScale", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&CharacterController::SpringFrequency>("springFrequency", {.min = 0.1f, .max = 60.0f, .speed = 0.05f, .unit = "Hz"})
       .Field<&CharacterController::SpringDampingRatio>("springDampingRatio", {.min = 0.0f, .max = 10.0f, .speed = 0.01f})
-      .Field<&CharacterController::MaxPushForce>("maxPushForce", {.min = 0.0f, .max = 1e7f, .speed = 10.0f, .unit = "N"})
-      .Field<&CharacterController::Mass>("mass", {.min = 0.1f, .max = 1e5f, .speed = 0.5f, .unit = "kg"})
+      .Field<&CharacterController::MaxPushForce>("maxPushForce", {.min = 0.0f, .max = 1e7f, .speed = 0.002f, .unit = "N", .isLogarithmic = true})
+      .Field<&CharacterController::Mass>("mass", {.min = 0.1f, .max = 1e5f, .speed = 0.002f, .unit = "kg", .isLogarithmic = true})
       .Field<&CharacterController::Acceleration>("acceleration", {.min = 0.0f, .max = 200.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&CharacterController::Friction>("friction", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&CharacterController::AirControl>("airControl", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
-      .Field<&CharacterController::MaxGroundForce>("maxGroundForce", {.min = 0.0f, .max = 1e6f, .speed = 10.0f, .unit = "N"})
-      .Field<&CharacterController::MaxAirForce>("maxAirForce", {.min = 0.0f, .max = 1e6f, .speed = 10.0f, .unit = "N"});
+      .Field<&CharacterController::MaxGroundForce>("maxGroundForce", {.min = 0.0f, .max = 1e6f, .speed = 0.002f, .unit = "N", .isLogarithmic = true})
+      .Field<&CharacterController::MaxAirForce>("maxAirForce", {.min = 0.0f, .max = 1e6f, .speed = 0.002f, .unit = "N", .isLogarithmic = true});
 
    // Joints. Angles are stored in radians and shown in degrees (FieldHint::Angle), as everywhere
    // in the engine; so are angular speeds, per second.

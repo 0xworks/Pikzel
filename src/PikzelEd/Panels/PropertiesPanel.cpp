@@ -908,13 +908,13 @@ EditResult PropertiesPanel::DrawLight(Light& light) {
    result |= Widgets::LinearColor("Color", light.Color);
 
    // Intensities span many orders of magnitude (a candle is about 1 cd, the sun 100,000 lux),
-   // so the drag speed follows the value, and the unit follows the type of light.
+   // so they drag on a logarithmic scale, and the unit follows the type of light.
    const bool isDirectional = light.Type == LightType::Directional;
-   result |= Widgets::Float("Intensity", light.Intensity, {.speed = std::max(light.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = isDirectional ? "%.1f lux" : "%.2f cd"});
+   result |= Widgets::Float("Intensity", light.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = isDirectional ? "%.1f lux" : "%.2f cd", .isLogarithmic = true});
 
    // Range and cone angles are shown only for the lights they apply to.
    if (!isDirectional) {
-      result |= Widgets::OptionalFloat("Range", light.Range, 10.0f, {.speed = 0.05f, .min = 0.01f, .max = 1e4f, .format = "%.2f m"});
+      result |= Widgets::OptionalFloat("Range", light.Range, 10.0f, {.speed = 0.002f, .min = 0.01f, .max = 1e4f, .format = "%.2f m", .isLogarithmic = true});
    }
 
    if (light.Type == LightType::Spot) {
@@ -995,8 +995,8 @@ EditResult PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext
    }
 
    // Like a light's intensity, this spans orders of magnitude (a dim interior's surroundings
-   // are tens of cd/m^2, a clear sky thousands), so the drag speed follows the value.
-   result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = std::max(skyLight.Intensity * 0.005f, 0.01f), .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2"});
+   // are tens of cd/m^2, a clear sky thousands), so it drags on a logarithmic scale.
+   result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
    ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
    result |= Widgets::Checkbox("Show Background", skyLight.IsBackgroundVisible);
    return result;

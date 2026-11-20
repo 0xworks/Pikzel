@@ -236,6 +236,7 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
       .speed = settings.speed > 0.0f ? settings.speed : Widgets::FloatSettings{}.speed,
       .min = settings.min,
       .max = settings.max,
+      .isLogarithmic = settings.isLogarithmic,
    };
    const std::string format = MakeFloatFormat(settings.unit);
 

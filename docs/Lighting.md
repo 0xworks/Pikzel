@@ -458,7 +458,7 @@ Exposed values can still exceed 1: highlights, bright lights, emission. Clipping
 
 The engine uses Khronos's [PBR Neutral](https://github.com/KhronosGroup/ToneMapping) tone mapper, designed for showing glTF materials faithfully. Below about 0.8, colors pass through almost unchanged, so a material's base color looks like its base color. Only highlights are compressed, desaturating towards white as they approach it. Filmic curves such as ACES add contrast and shift hues across the whole range, which suits a graded game look but misrepresents materials. A game would choose its own curve. For a model viewer, neutral is right.
 
-**Tone mapping is a pass of its own** (`ToneMap.slang`), at the end of each view. Surfaces and the skybox write exposed values, not yet tone-mapped, into a 16-bit float HDR target; the pass then reads each pixel, applies the curve, and writes the result to the caller's sRGB target. See [HDR target](SceneRenderer.md#hdr-target).
+**Tone mapping is a pass of its own** (`ToneMap.slang`), at the end of each view. Surfaces and the skybox write exposed values, not yet tone-mapped, into a 16-bit float HDR target; the pass then reads each pixel, mixes in the bloom (see [Bloom](SceneRenderer.md#bloom)), applies the curve, and writes the result to the caller's sRGB target. See [HDR target](SceneRenderer.md#hdr-target).
 
 Until the HDR target existed, each fragment was tone-mapped before it was written to the sRGB back buffer. For opaque surfaces that gives the same result. For blended surfaces it is subtly wrong, because blending then happens on tone-mapped values rather than on light: a glass pane over a bright highlight compressed the highlight first and blended the compressed value. Blending now adds and mixes light, as it should, and only the final mix is compressed.
 
@@ -477,6 +477,7 @@ These checks were used during development, on both Vulkan and D3D12:
 - **FlightHelmet**, with several normal-mapped materials on one model.
 - **DamagedHelmet and the USD shader ball under a studio HDRI, and Sponza under an outdoor sky** ([Poly Haven](https://polyhaven.com), CC0), for image-based lighting: metals reflect their surroundings, roughness blurs reflections, and the skybox lines up with the reflections in the model. The environment and skybox come out identical on Vulkan and D3D12.
 - **The sphere grid under the default sky**, where the sky's gradient shows in the smooth metals.
+- **Bloom**, with some of the grid's spheres and its emissive sphere moved among them, under an outdoor sky: at the viewer's chosen exposure the emitter's glow spreads over its neighbours, at EV100 8 it has a soft halo whose brightness falls off smoothly with distance, and at EV100 13 only a faint one. Identical on Vulkan and D3D12, with no validation messages, including after the window is resized.
 
 The OpenPBR change (tier 1 of [OpenPbrPlan](OpenPbrPlan.md)) was checked by unit tests of the material file and import mapping, and by evaluating the new formulas numerically: EON's analytic albedo matches its BRDF integrated over the hemisphere to within 0.05%, F82-tint with a white tint equals Schlick's Fresnel exactly, and the dielectric with the default index of refraction equals the previous `KHR_materials_specular` Fresnel exactly for any specular weight. It has not yet been compared by eye with reference scenes.
 
@@ -491,7 +492,7 @@ The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/
 In roughly the order they are likely to come:
 
 - **More shadows.** The cascades could be re-rendered less often when they barely change, and fit their range to the visible depths (see [Cascades](#cascades)). Spot and point light shadows are rendered once, for static scenes; moving lights or objects need them updated, a few lights per frame. Still to come: soft shadows whose softness depends on the distance to the caster, a way to mark meshes that should not cast shadows, and shadows from the sun in an HDR panorama.
-- **Post-processing** on the HDR target: bloom, then automatic exposure from a luminance histogram.
+- **Automatic exposure** from a luminance histogram of the HDR target, the next post-processing step after bloom.
 - **Many lights**, culled per tile or cluster.
 - **Reflection probes and local reflections.** One environment, infinitely far away, cannot show the room a surface is in. Local probes (environments captured at points in the scene, with parallax correction) and screen-space or ray-traced reflections handle nearby surroundings.
 - **Baking environments offline** in the asset compiler, rather than at load time.

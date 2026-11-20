@@ -79,6 +79,11 @@ struct FloatSettings {
    float min = 0.0f;
    float max = 0.0f; // min == max means no limits
    const char* format = "%.3f";
+   // Drag in proportion to the value rather than by a fixed step, for values that span several
+   // orders of magnitude, such as luminance. Needs finite limits: speed is then the fraction of
+   // the (logarithmic) range moved per pixel. Values near zero are handled by ImGui treating
+   // anything below the format's smallest step as zero.
+   bool isLogarithmic = false;
 };
 
 // A heading whose text can be edited in place, such as an entity's name. Drawn on its own

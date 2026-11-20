@@ -258,11 +258,16 @@ void MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 }
 
 
-void MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
-   // Closing the panel stops editing, as opening another material does.
+// Closing the panel stops editing, as opening another material does. This is not done in
+// OnImGui, which is not called while the panel is closed.
+void MaterialEditorPanel::StopEditingIfClosed() {
    if (!IsOpen() && !m_Source.IsNull()) {
       Close();
    }
+}
+
+
+void MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
    if (!m_IsImagePlaced || !m_Renderer) {
       return;
    }
@@ -541,8 +546,8 @@ void MaterialEditorPanel::DrawProperties() {
 
    ImGui::SeparatorText("Emission");
    if (const PropertyTable table("Emission"); table) {
-      Widgets::Float("Luminance", material.emissionLuminance, {.speed = 10.0f, .min = 0.0f, .max = FLT_MAX, .format = "%.1f nits"});
-      ImGui::SetItemTooltip("emission_luminance: the light the surface gives off, in nits, exposed like everything else. A phone screen is about 500; display white at the default exposure (EV 15) about 39,000.");
+      Widgets::Float("Luminance", material.emissionLuminance, {.speed = 0.002f, .min = 0.0f, .max = 10000000.0f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
+      ImGui::SetItemTooltip("emission_luminance: the light the surface gives off, in cd/m\xC2\xB2 (nits), exposed like everything else. A phone screen is about 500; display white at the default exposure (EV 15) about 39,000.");
       Widgets::LinearColor("Color", material.emissionColor, true);
       ImGui::SetItemTooltip("emission_color: multiplies the luminance.");
       DrawTextureRow("Color Map", material.emissionColorTexture, ColorSpace::Srgb);

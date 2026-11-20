@@ -238,6 +238,38 @@ constexpr float s_JointAxisScale = 0.25f;
 // precision and a format of its own; that can wait until bandwidth matters.
 constexpr Format s_HdrFormat = Format::RGBA16Float;
 
+// The bloom chain (see Bloom.slang): mip 0 is half the HDR target's size, and each level halves
+// the one before. Six levels blur the widest over about 2^6 = 64 pixels of the full image,
+// enough for a soft, wide glow. The chain stops early for small targets, before a level gets
+// smaller than s_MinBloomMipSize texels across, where the filters' taps would mostly fall
+// beyond its edges and the level would add only a blurred average of the whole image.
+constexpr uint32_t s_MaxBloomMipCount = 6;
+constexpr uint32_t s_MinBloomMipSize = 8;
+// Bloom.slang declares a group size of 8x8 threads.
+constexpr uint32_t s_BloomGroupSize = 8;
+
+// Positions of the ranges in the bloom passes' descriptor set, as in Bloom.slang.
+enum BloomBinding : uint32_t {
+   BloomBindingOutput,
+   BloomBindingInput,
+   BloomBindingSampler,
+};
+
+// Positions of the ranges in the tone mapping pass's descriptor set, as in ToneMap.slang.
+enum ToneMapBinding : uint32_t {
+   ToneMapBindingScene,
+   ToneMapBindingBloom,
+   ToneMapBindingSampler,
+};
+
+// Mirrors ToneMapConstants in ToneMap.slang.
+struct ToneMapConstants {
+   float bloomStrength = 0.0f;
+   float bloomScale = 0.0f;
+};
+
+static_assert(sizeof(ToneMapConstants) == 8);
+
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
 // pipelines use the same positions.
 constexpr uint32_t s_FrameSetIndex = 0;
@@ -441,8 +473,9 @@ Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat) {
 }
 
 
-// Tone mapping: a full-screen triangle that reads each view's HDR target and writes display
-// values into the caller's target (see ToneMap.slang). No depth target.
+// Tone mapping: a full-screen triangle that reads each view's HDR target and bloom texture and
+// writes display values into the caller's target (see ToneMap.slang). No depth target. The
+// sampler is for the bloom texture, in the order of ToneMapBinding.
 Pipeline CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat) {
    const Shader vertexShader(device, "ToneMap", "VertexMain");
    const Shader fragmentShader(device, "ToneMap", "FragmentMain");
@@ -452,12 +485,45 @@ Pipeline CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat)
          .vertexShader = &vertexShader,
          .fragmentShader = &fragmentShader,
          .descriptorSets = {
-            {.registerSpace = 1, .ranges = {{.type = DescriptorType::Texture, .baseRegister = 0}}},
+            {.registerSpace = 1,
+             .ranges = {
+                {.type = DescriptorType::Texture, .baseRegister = 0},
+                {.type = DescriptorType::Texture, .baseRegister = 1},
+                {.type = DescriptorType::Sampler, .baseRegister = 0},
+             }},
          },
+         .pushConstantsSize = sizeof(ToneMapConstants),
          .cullMode = CullMode::None,
          .colorFormat = colorFormat,
       }
    );
+}
+
+
+// One of the bloom passes, the compute shader entryPoint of Bloom.slang. They share a layout:
+// the mip level written u0, the image read t0 and its sampler s0, in space1, in the order of
+// BloomBinding. So a set made for one works with all of them.
+Pipeline CreateBloomPipeline(GraphicsDevice& device, const char* entryPoint) {
+   const Shader computeShader(device, "Bloom", entryPoint);
+   return Pipeline(
+      device,
+      ComputePipelineSettings{
+         .computeShader = &computeShader,
+         .descriptorSets = {
+            {.registerSpace = 1,
+             .ranges = {
+                {.type = DescriptorType::StorageTexture, .baseRegister = 0},
+                {.type = DescriptorType::Texture, .baseRegister = 0},
+                {.type = DescriptorType::Sampler, .baseRegister = 0},
+             }},
+         },
+      }
+   );
+}
+
+
+uint32_t BloomGroupCount(const uint32_t size) {
+   return (size + s_BloomGroupSize - 1) / s_BloomGroupSize;
 }
 
 
@@ -798,9 +864,13 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16})
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
+, m_BloomSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_SkyboxPipeline(CreateSkyboxPipeline(device, s_HdrFormat, settings.depthFormat))
 , m_SkinningPipeline(CreateSkinningPipeline(device))
 , m_LinesPipeline(CreateLinesPipeline(device, settings.colorFormat))
+, m_BloomDownsampleFirstPipeline(CreateBloomPipeline(device, "DownsampleFirst"))
+, m_BloomDownsamplePipeline(CreateBloomPipeline(device, "Downsample"))
+, m_BloomUpsamplePipeline(CreateBloomPipeline(device, "Upsample"))
 , m_ToneMapPipeline(CreateToneMapPipeline(device, settings.colorFormat))
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
@@ -1544,6 +1614,14 @@ SceneRenderer::ViewResources& SceneRenderer::AcquireViewResources() {
          const Buffer& passBuffer = view.shadowPassBuffers.emplace_back(m_Device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
          view.shadowPassSets.emplace_back(m_Device, m_ShadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, passBuffer);
       }
+      // The textures come later, from PrepareViewTargets, once the target's size is known.
+      for (uint32_t mip = 0; mip < s_MaxBloomMipCount; ++mip) {
+         view.bloomDownsampleSets.emplace_back(m_Device, m_BloomDownsamplePipeline, 0).SetSampler(BloomBindingSampler, m_BloomSampler);
+         if (mip + 1 < s_MaxBloomMipCount) {
+            view.bloomUpsampleSets.emplace_back(m_Device, m_BloomUpsamplePipeline, 0).SetSampler(BloomBindingSampler, m_BloomSampler);
+         }
+      }
+      view.toneMapSet.SetSampler(ToneMapBindingSampler, m_BloomSampler);
       frameViews.push_back(std::move(view));
    }
    return frameViews[m_ViewCount++];
@@ -1715,15 +1793,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       commandList.TransitionTexture(m_PointShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
    }
 
-   // The view's HDR target, the size of the caller's. A texture made earlier for a target of
-   // another size is replaced: this frame-in-flight slot's resources are only reused once
-   // the GPU has finished the frame that last used them, so nothing still reads it.
-   const uint32_t width = colorTarget.GetWidth();
-   const uint32_t height = colorTarget.GetHeight();
-   if (!resources.hdrTarget || resources.hdrTarget->GetWidth() != width || resources.hdrTarget->GetHeight() != height) {
-      resources.hdrTarget.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
-      resources.toneMapSet.SetTexture(0, *resources.hdrTarget);
-   }
+   PrepareViewTargets(resources, colorTarget.GetWidth(), colorTarget.GetHeight());
    const Texture& hdrTexture = *resources.hdrTarget;
    const RenderTarget hdrTarget = hdrTexture.GetRenderTarget();
 
@@ -1796,13 +1866,29 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    }
 
    commandList.EndRendering();
+   commandList.TransitionTexture(hdrTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+
+   // Bloom, from the HDR target into the bloom texture. With bloom off, the tone mapper does not
+   // read the bloom texture, but its descriptor still refers to it, and both APIs expect a
+   // bound texture to be in the layout its view was made for, so it is moved there anyway.
+   const Texture& bloomTexture = *resources.bloomTexture;
+   const bool isBloomEnabled = view.bloomStrength > 0.0f;
+   if (isBloomEnabled) {
+      RenderBloom(commandList, resources);
+   } else {
+      commandList.TransitionTexture(bloomTexture, TextureState::Undefined, TextureState::ShaderResource);
+   }
 
    // Tone mapping, into the caller's target. The full-screen triangle writes every pixel, so
    // the target needs no clear. The lines go on top, unaffected by the tone mapper.
-   commandList.TransitionTexture(hdrTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+   const ToneMapConstants toneMapConstants = {
+      .bloomStrength = isBloomEnabled ? std::min(view.bloomStrength, 1.0f) : 0.0f,
+      .bloomScale = 1.0f / static_cast<float>(bloomTexture.GetMipCount()),
+   };
    commandList.BeginRendering({.colorTarget = &colorTarget});
    commandList.BindPipeline(m_ToneMapPipeline);
    commandList.BindDescriptorSet(0, resources.toneMapSet);
+   commandList.PushConstants(toneMapConstants);
    commandList.Draw(3);
 
    if (view.isSkeletonViewEnabled || !view.debugLines.empty()) {
@@ -1810,6 +1896,90 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    }
 
    commandList.EndRendering();
+}
+
+
+// A texture made earlier for a target of another size is replaced: this frame-in-flight slot's
+// resources are only reused once the GPU has finished the frame that last used them, so nothing
+// still reads it.
+void SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height) {
+   if (resources.hdrTarget && resources.hdrTarget->GetWidth() == width && resources.hdrTarget->GetHeight() == height) {
+      return;
+   }
+   resources.hdrTarget.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
+
+   // Half the size: the first downsample already blurs over a few pixels, so a full-size level
+   // would hold nothing the half-size one does not, at four times the cost.
+   const uint32_t bloomWidth = std::max(width / 2, 1u);
+   const uint32_t bloomHeight = std::max(height / 2, 1u);
+   uint32_t mipCount = 1;
+   while (mipCount < s_MaxBloomMipCount && GetMipDimension(std::min(bloomWidth, bloomHeight), mipCount) >= s_MinBloomMipSize) {
+      ++mipCount;
+   }
+   // Storage, to be written by the bloom passes one level at a time; ShaderResource, to be read
+   // by the next pass and by tone mapping (see "Storage textures and mip levels" in Texture.h).
+   resources.bloomTexture.emplace(m_Device, TextureSettings{.width = bloomWidth, .height = bloomHeight, .format = s_HdrFormat, .usage = TextureUsage::ShaderResource | TextureUsage::Storage, .mipCount = mipCount});
+   const Texture& bloom = *resources.bloomTexture;
+
+   // Each pass reads and writes single levels, through views of just those levels: the level it
+   // reads is in another state from the level it writes, and a view may only cover subresources
+   // in the state it is used in. Sets for levels this chain does not have are left as they were,
+   // and not used.
+   resources.bloomDownsampleSets[0].SetTexture(BloomBindingInput, *resources.hdrTarget);
+   for (uint32_t mip = 0; mip < mipCount; ++mip) {
+      resources.bloomDownsampleSets[mip].SetStorageTexture(BloomBindingOutput, bloom, mip);
+      if (mip > 0) {
+         resources.bloomDownsampleSets[mip].SetTextureMipLevel(BloomBindingInput, bloom, mip - 1);
+      }
+      if (mip + 1 < mipCount) {
+         resources.bloomUpsampleSets[mip].SetStorageTexture(BloomBindingOutput, bloom, mip);
+         resources.bloomUpsampleSets[mip].SetTextureMipLevel(BloomBindingInput, bloom, mip + 1);
+      }
+   }
+
+   resources.toneMapSet.SetTexture(ToneMapBindingScene, *resources.hdrTarget);
+   // Mip 0 alone, the sum of the whole chain once the upsampling is done.
+   resources.toneMapSet.SetTextureMipLevel(ToneMapBindingBloom, bloom, 0);
+}
+
+
+// Each pass reads one level and writes another, so between passes the level just written moves
+// from Storage to ShaderResource, and, going back up, the level about to be added to moves the
+// other way. Each barrier also makes the next pass wait for the one before, whose result it
+// reads. No barrier ever covers a level that a pass is still using in another state.
+void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& resources) {
+   using enum TextureState;
+   const Texture& bloom = *resources.bloomTexture;
+   const uint32_t mipCount = bloom.GetMipCount();
+   const auto dispatch = [&](const uint32_t mip) {
+      commandList.Dispatch(BloomGroupCount(GetMipDimension(bloom.GetWidth(), mip)), BloomGroupCount(GetMipDimension(bloom.GetHeight(), mip)));
+   };
+
+   // Undefined: every level is written before it is read. Last time's reads belong to a frame
+   // the GPU has finished (see PrepareViewTargets).
+   commandList.TransitionTexture(bloom, Undefined, Storage);
+
+   // Down: the HDR target into mip 0, with Karis averaging, then each level from the one above.
+   commandList.BindPipeline(m_BloomDownsampleFirstPipeline);
+   commandList.BindDescriptorSet(0, resources.bloomDownsampleSets[0]);
+   dispatch(0);
+   commandList.BindPipeline(m_BloomDownsamplePipeline);
+   for (uint32_t mip = 1; mip < mipCount; ++mip) {
+      commandList.TransitionTexture(bloom, Storage, ShaderResource, mip - 1, 1);
+      commandList.BindDescriptorSet(0, resources.bloomDownsampleSets[mip]);
+      dispatch(mip);
+   }
+
+   // Up: each level, from the second smallest, adds the one below it. Mips 0 to mipCount - 2 are
+   // shader resources now, and the smallest is still in Storage from being written.
+   commandList.BindPipeline(m_BloomUpsamplePipeline);
+   for (uint32_t mip = mipCount - 1; mip-- > 0;) {
+      commandList.TransitionTexture(bloom, Storage, ShaderResource, mip + 1, 1);
+      commandList.TransitionTexture(bloom, ShaderResource, Storage, mip, 1);
+      commandList.BindDescriptorSet(0, resources.bloomUpsampleSets[mip]);
+      dispatch(mip);
+   }
+   commandList.TransitionTexture(bloom, Storage, ShaderResource, 0, 1);
 }
 
 

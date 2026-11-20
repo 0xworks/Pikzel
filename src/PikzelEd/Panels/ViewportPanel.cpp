@@ -187,6 +187,9 @@ SceneView ViewportPanel::GetSceneView(const Scene& scene) const {
    if (IsViewingGameCamera(scene)) {
       const Entity camera = m_Cameras.GetActiveCamera(scene);
       SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
+      if (!m_IsBloomEnabled) {
+         view.bloomStrength = 0.0f;
+      }
       view.isCascadeViewEnabled = m_IsCascadeViewEnabled;
       view.isSkeletonViewEnabled = m_IsSkeletonViewEnabled;
       return view;
@@ -198,6 +201,7 @@ SceneView ViewportPanel::GetSceneView(const Scene& scene) const {
       .verticalFov = m_Camera.GetVerticalFov(),
       .nearDistance = m_NearDistance,
       .ev100 = m_Ev100,
+      .bloomStrength = m_IsBloomEnabled ? SceneView{}.bloomStrength : 0.0f,
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
    };
@@ -648,6 +652,10 @@ void ViewportPanel::DrawOverlay(const Scene& scene) {
          ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
       }
       ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
+
+      ImGui::SameLine();
+      ImGui::Checkbox("Bloom", &m_IsBloomEnabled);
+      ImGui::SetItemTooltip("Spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
 
       ImGui::SameLine();
       ImGui::Checkbox("Grid", &m_IsGridVisible);

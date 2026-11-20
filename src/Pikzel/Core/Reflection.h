@@ -112,6 +112,10 @@ struct FieldSettings {
    float speed = 0.0f;
    // Appended to the value in tools, such as "m" or "lux".
    std::string_view unit;
+   // Whether the editor drags the value on a logarithmic scale, in proportion to the value
+   // rather than by a fixed step, for values that span orders of magnitude, such as forces or
+   // masses. Needs both limits; speed is then the fraction of the logarithmic range per pixel.
+   bool isLogarithmic = false;
    // Whether the field is saved. Runtime-only state, which means nothing in another run of the
    // program, is not.
    bool isSaved = true;
