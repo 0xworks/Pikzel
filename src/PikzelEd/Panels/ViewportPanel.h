@@ -226,6 +226,8 @@ private:
    float m_OutlineWidth = 2.0f;
    float m_NearDistance = 0.01f;
    float m_Ev100 = 15.0f;
+   // Off shows the image without bloom, through either camera.
+   bool m_IsBloomEnabled = true;
    bool m_IsCascadeViewEnabled = false;
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;

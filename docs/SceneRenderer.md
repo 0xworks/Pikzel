@@ -16,7 +16,7 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 | `SkyLight` | `Scene/Components/SkyLight.h` | The scene's distant surroundings, lighting it and shown behind it: a panorama asset or a simple sky, its intensity, and whether it is seen. |
 | `EnvironmentMaps` | `Renderer/EnvironmentMaps.h` | An environment prepared for image-based lighting. |
 | `GpuSkin` | `Renderer/GpuAssets.h` | **Internal.** What the skinning pass needs of a skinned mesh. |
-| `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang`, `Skinning.slang`, `Lines.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
+| `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang`, `Skinning.slang`, `Lines.slang`, `Bloom.slang`, `ToneMap.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
 
 ## Data flow
 
@@ -98,7 +98,8 @@ Each mesh asset has its own vertex and index buffer, rather than all of a model'
 2. **Gather lights.** Every entity with a `Light` and `WorldTransform` becomes a `GpuLight`, up to 16 (the fixed array in the frame constants).
 3. **Choose shadow casters.** The brightest directional light gets cascaded shadows; the brightest four spot and four point lights get shadow maps.
 4. **Shadow passes**, then the **main pass** into the view's HDR target: opaque surfaces, the skybox, blended surfaces.
-5. **Tone mapping** into the caller's target, then the skeletons and debug lines over it.
+5. **Bloom**, from the HDR target into the view's bloom chain, unless the view turns it off (see [Bloom](#bloom)).
+6. **Tone mapping** into the caller's target, with the bloom mixed in, then the skeletons and debug lines over it.
 
 The draw lists are member vectors, cleared and refilled each frame, so their memory is reused rather than reallocated.
 
@@ -127,9 +128,34 @@ Why a separate target, rather than tone mapping each fragment as it is written:
 
 **Format.** `RGBA16Float`, 8 bytes per pixel. Half floats hold up to about 65,000 with 11 bits of precision, ample for pre-exposed values. `R11G11B10Float` would halve the memory and bandwidth, at the cost of alpha, a little precision in blue, and another format in the engine; that is worth revisiting when profiling says bandwidth matters.
 
-**One per view, per frame in flight.** Each view's `ViewResources` holds its own HDR target, made the size of the view's target and made again when that size changes. Views in one frame then never share a texture, so no barriers order one view's tone mapping before the next view's main pass, and an editor's viewports and previews can each be any size. Keeping one per frame in flight, like the view's other resources, means a texture is only replaced or reused once the GPU has finished the frame that last used it, so a resize needs no wait. The cost is memory: at 1920x1080, 16 MB per view per frame in flight. A single texture shared by all views and frames would save that, at the price of the synchronisation above.
+**One per view, per frame in flight.** Each view's `ViewResources` holds its own HDR target, made the size of the view's target and made again when that size changes. Views in one frame then never share a texture, so no barriers order one view's tone mapping before the next view's main pass, and an editor's viewports and previews can each be any size. Keeping one per frame in flight, like the view's other resources, means a texture is only replaced or reused once the GPU has finished the frame that last used it, so a resize needs no wait. The cost is memory: at 1920x1080, 16 MB per view per frame in flight, plus about 5.5 MB for the bloom chain beside it (see [Bloom](#bloom)). A single texture shared by all views and frames would save that, at the price of the synchronisation above.
 
 **Debug lines after tone mapping.** The skeletons and debug lines are drawn in the tone mapping pass, after the full-screen triangle, so their colors are shown as given rather than passed through the tone mapper. They are drawn without a depth test, so that pass needs no depth target.
+
+### Bloom
+
+Real lenses, and eyes, scatter a little of every point's light over the image around it. Only around light far brighter than its surroundings does that scattered light show, as a glow: the sun, a lamp, a highlight on metal, an emissive panel. Bloom imitates it by mixing a blurred copy of the HDR image into the image, before tone mapping.
+
+**The chain.** A blur wide enough to look like scattering (tens of pixels) would need hundreds of taps per pixel at full resolution. Instead, the renderer follows Jorge Jimenez's downsample and upsample chain ("Next Generation Post Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014), in `Bloom.slang`:
+
+1. **Down.** The HDR target is halved into mip 0 of the view's bloom texture, then each mip is halved into the next, up to six levels (fewer for small views, stopping before a level is under 8 texels across). Each halving uses a 13-tap filter: thirteen bilinear samples covering 6x6 source texels, read as five overlapping 4x4 boxes, the middle one weighted half and the corners an eighth each. A plain 2x2 box would alias, making bright pixels flicker as they move from box to box.
+2. **Fireflies.** The first downsample alone weights each of the five boxes by 1 / (1 + its luminance) (Karis averaging). A lone pixel far brighter than its neighbours, such as a highlight on a bump smaller than a pixel, would otherwise bloom into a blob that blinks as it moves. Later levels no longer have single pixels to worry about, and the weighting darkens small bright features slightly, so it is not used again.
+3. **Up.** From the second smallest level upwards, each level adds the level below it, enlarged with a 3x3 tent filter (nine bilinear samples, weights 1-2-1 by 1-2-1). Mip 0 ends up as the sum of every level: a tight bright core from the large levels and a wide faint skirt from the small ones, close to the shape of a real lens's scattering.
+4. **Mix.** The tone mapping pass enlarges mip 0 to full size with the same tent, divides it by the number of levels, and interpolates towards it by `SceneView::bloomStrength` (0.04 by default): `lerp(scene, bloom, strength)`.
+
+**No threshold.** Older bloom effects blurred only the pixels above a brightness threshold. That removes light rather than moving it, so the image's total brightness changes with the bloom; it ties the result to the exposure, so a surface starts to glow, or stops, as the exposure changes; and it puts a hard edge into an otherwise smooth effect. Here every pixel blooms by the same fraction. Each level of the chain is a blur, which spreads light without adding or removing any, the bloom image is their average, and the mix is an interpolation, so the total light in the image stays the same whatever the strength. A wall at 0.5 gives up 4% of its light to its neighbours and gets about as much back from them, so nothing visible happens; a highlight at 50 gives a hundred times as much to its surroundings, which shows. Emission needs no special case: it is in the HDR image at its exposed brightness, like any other light.
+
+**Compute, mixed in tone mapping.** The passes are compute shaders. A texture has a storage view and a shader resource view of each single mip level (see "Storage textures and mip levels" in `Texture.h`), so each pass writes one level while reading another, and the upsample reads and writes the same texel to add to it. As full-screen draws they would need a render target view of each mip level, which `Texture` does not make, and additive blending for the upsample. The bloom is mixed in by the tone mapping pass, which already reads every HDR pixel, rather than by a pass of its own, which would read the HDR target and write it back for a single interpolation.
+
+**Barriers.** Within one texture, the level being read is a shader resource and the level being written is in the storage state. Each barrier moves only the level whose role changes (`RenderBloom` in `SceneRenderer.cpp`): going down, the level just written becomes a shader resource for the next pass to read; going up, the level just finished becomes one, and the level about to be added to goes back to storage. A barrier also makes the next pass wait for the writes of the one before. The tone mapping pass reads mip 0 through a view of that level alone, so no view covers a level in another state.
+
+**Per view.** The bloom texture lives in `ViewResources` beside the HDR target, half its size, and is made again with it, for the same reasons (see [HDR target](#hdr-target)). Its descriptor sets (one per downsample and one per upsample, eleven in all) are made once, for the longest chain, and pointed at the new texture after a resize: sets are never returned to the device's pool, so new ones on every resize would eventually exhaust it.
+
+**What it costs.** About 5.5 MB per view per frame in flight at 1920x1080 (960x540 `RGBA16Float`, plus a third for the smaller levels). Up to eleven small dispatches: the first downsample reads the full HDR image once, and every later pass touches a quarter of the pixels of the one before, so the chain costs roughly as much as one full-screen pass. The tone mapping pass gains nine bilinear samples of a half-size texture per pixel. With `bloomStrength` 0, the passes are skipped and the bloom texture is not read. These costs have not been measured yet.
+
+**Later.** The downsampled levels are progressively blurred copies of the scene, which is also what rough refraction (OpenPBR's transmission) needs to sample behind a surface. That use would need the down levels kept, rather than added to in place.
+
+The editor's viewport has a **Bloom** checkbox, which sets the strength to 0 when cleared, through either camera.
 
 ## Entity ids
 

@@ -47,13 +47,13 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Light::Type>("type", {.enumValues = s_LightTypeValues})
       .Field<&Light::Color>("color", {.hint = FieldHint::Color})
       .Field<&Light::Intensity>("intensity", {.min = 0.0f, .max = 1e6f})
-      .Field<&Light::Range>("range", {.min = 0.01f, .max = 1e4f, .speed = 0.05f, .unit = "m"})
+      .Field<&Light::Range>("range", {.min = 0.01f, .max = 1e4f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
       .Field<&Light::InnerConeAngle>("innerConeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f})
       .Field<&Light::OuterConeAngle>("outerConeAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float> / 2.0f});
 
    registry.Register<Camera>("Camera")
       .Field<&Camera::VerticalFov>("verticalFov", {.label = "Vertical FOV", .hint = FieldHint::Angle, .min = 0.01f, .max = 3.1f})
-      .Field<&Camera::NearDistance>("nearDistance", {.min = 0.001f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&Camera::NearDistance>("nearDistance", {.min = 0.001f, .max = 100.0f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
       .Field<&Camera::Ev100>("ev100", {.label = "Exposure (EV100)", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
       .Field<&Camera::IsPrimary>("isPrimary", {.label = "Primary"});
 

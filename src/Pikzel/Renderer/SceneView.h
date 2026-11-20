@@ -32,6 +32,11 @@ struct SceneView {
    float nearDistance = 0.1f;
    // The camera's exposure value (see Exposure.h).
    float ev100 = 15.0f;
+   // How much of the image is spread into a glow around it, as a lens scatters light (see
+   // "Bloom" in docs/SceneRenderer.md): the fraction of each pixel's light replaced by the
+   // blurred image. It shows only around light much brighter than its surroundings, such as
+   // highlights, the sun and emissive surfaces. 0 turns bloom off, skipping its passes.
+   float bloomStrength = 0.04f;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
    // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes

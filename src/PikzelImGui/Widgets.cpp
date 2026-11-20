@@ -52,9 +52,22 @@ EditResult GetInstantResult(const bool isChanged) {
 }
 
 
+// FloatSettings gives a logarithmic drag's speed as a fraction of the range per pixel, but ImGui
+// divides the speed by the range itself before applying it in the logarithmic (0 to 1) space,
+// so it expects the speed in the value's units. Without this scaling, a range of 0 to 10^7 moves
+// almost nothing per pixel.
+float GetDragSpeed(const Widgets::FloatSettings& settings) {
+   return settings.isLogarithmic ? settings.speed * (settings.max - settings.min) : settings.speed;
+}
+
+
 ImGuiSliderFlags GetSliderFlags(const Widgets::FloatSettings& settings) {
    // Without AlwaysClamp, typing a value in ignores the limits.
-   return settings.min < settings.max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+   ImGuiSliderFlags flags = settings.min < settings.max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+   if (settings.isLogarithmic) {
+      flags |= ImGuiSliderFlags_Logarithmic;
+   }
+   return flags;
 }
 
 
@@ -174,7 +187,7 @@ void Row(const char* label) {
 EditResult Float(const char* label, float& value, const FloatSettings& settings) {
    const ScopedId id(label);
    BeginRow(label);
-   const bool isChanged = ImGui::DragFloat("##Value", &value, settings.speed, settings.min, settings.max, settings.format, GetSliderFlags(settings));
+   const bool isChanged = ImGui::DragFloat("##Value", &value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
    return GetItemResult(isChanged);
 }
 
@@ -190,7 +203,7 @@ EditResult OptionalFloat(const char* label, std::optional<float>& value, const f
    if (value) {
       ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
       ImGui::SetNextItemWidth(-FLT_MIN);
-      const bool isChanged = ImGui::DragFloat("##Value", &*value, settings.speed, settings.min, settings.max, settings.format, GetSliderFlags(settings));
+      const bool isChanged = ImGui::DragFloat("##Value", &*value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
       result |= GetItemResult(isChanged);
    }
    return result;
@@ -257,7 +270,7 @@ EditResult Vec3Value(std::array<float, 3>& value, const float resetValue, const 
 
       ImGui::SameLine(0.0f, 0.0f);
       ImGui::SetNextItemWidth(fieldWidth);
-      const bool isChanged = ImGui::DragFloat("##Value", &value[axis], settings.speed, settings.min, settings.max, settings.format, GetSliderFlags(settings));
+      const bool isChanged = ImGui::DragFloat("##Value", &value[axis], GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
       result |= GetItemResult(isChanged);
    }
    return result;

@@ -78,8 +78,10 @@ struct ScissorRect;
 //     HDR target (see below);
 //  4. the environment, as a skybox behind them (unless the SkyLight hides it);
 //  5. blended surfaces, back to front;
-//  6. tone mapping, from the HDR target into the caller's target;
-//  7. skeletons, if the view asks for them, and the view's debug lines.
+//  6. bloom: the HDR target downsampled into a chain of ever smaller, blurrier images, and
+//     back up again, summing them (see Bloom.slang), unless the view turns it off;
+//  7. tone mapping, from the HDR target, with the bloom mixed in, into the caller's target;
+//  8. skeletons, if the view asks for them, and the view's debug lines.
 //
 // HDR target
 // ----------
@@ -93,9 +95,11 @@ struct ScissorRect;
 // The debug lines are drawn after tone mapping, so their colors are shown as given.
 //
 // Each view has its own HDR texture, in its ViewResources, made the size of its target (and
-// made again when that changes). That means one per view per frame in flight, which costs more
-// memory than one shared texture (8 bytes per pixel each), but needs no synchronisation
-// between views or frames, and lets an editor's viewports differ in size. The caller's depth
+// made again when that changes), and its own bloom texture, half that size with a mip chain.
+// That means one of each per view per frame in flight, which costs more memory than one shared
+// pair (8 bytes per pixel for the HDR texture, and about a third of that for the bloom chain),
+// but needs no synchronisation between views or frames, and lets an editor's viewports differ
+// in size. The caller's depth
 // target is still the one drawn with, so it holds the scene's depth afterwards, for an
 // editor's grid, say.
 //
@@ -220,9 +224,13 @@ private:
    // What one Render call writes for the GPU to read when it runs the frame: the frame
    // constants and the main pipelines' frame set, the constants and frame set of every shadow
    // pass (cascades first, then local lights), the lines' vertices (made when first needed,
-   // and replaced by a bigger buffer when outgrown), and the HDR target with the tone mapping
-   // set that reads it (made the size of the view's target, and made again when that
-   // changes; see "HDR target" above).
+   // and replaced by a bigger buffer when outgrown), and the HDR target and bloom chain with
+   // the descriptor sets that read and write them (the textures are made the size of the view's
+   // target, and made again when that changes; see "HDR target" above).
+   //
+   // The bloom passes' sets are made once, one for each pass the longest chain can have, and
+   // pointed at the new textures when those are made again. Sets are never given back to the
+   // device's pool (see DescriptorSet), so making new ones on every resize would use it up.
    struct ViewResources {
       Buffer frameConstants;
       DescriptorSet frameSet;
@@ -230,6 +238,11 @@ private:
       std::vector<DescriptorSet> shadowPassSets;
       std::optional<Buffer> lineVertices;
       std::optional<Texture> hdrTarget;
+      std::optional<Texture> bloomTexture;
+      // Set i writes bloom mip i: from the HDR target for i = 0, else from mip i - 1.
+      std::vector<DescriptorSet> bloomDownsampleSets;
+      // Set i adds mip i + 1 into mip i.
+      std::vector<DescriptorSet> bloomUpsampleSets;
       DescriptorSet toneMapSet;
    };
 
@@ -319,6 +332,14 @@ private:
    // pass.
    void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer);
 
+   // Makes the view's HDR target and bloom chain for a target of this size, if it has none of
+   // that size yet, and points its descriptor sets at them.
+   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height);
+
+   // Records the bloom passes, from the HDR target (in the ShaderResource state) into the
+   // view's bloom texture, which they leave in the ShaderResource state for tone mapping.
+   void RenderBloom(CommandList& commandList, const ViewResources& resources);
+
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
    template<typename IsVisible>
    void DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, bool isViewMirrored, const IsVisible& isVisible) const;
@@ -334,6 +355,9 @@ private:
    Sampler m_MaterialSampler;
    Sampler m_EnvironmentSampler;
    Sampler m_ShadowSampler;
+   // Bilinear and clamped, for the bloom chain: blurring at the edge of the image repeats its
+   // edge rather than wrapping light in from the opposite side.
+   Sampler m_BloomSampler;
 
    // The main pipelines (by blending and culling), the shadow pipelines (by alpha testing
    // and culling), and the skybox's.
@@ -345,6 +369,10 @@ private:
    Pipeline m_SkinningPipeline;
    // For the skeleton view.
    Pipeline m_LinesPipeline;
+   // The bloom passes (see Bloom.slang), which share one layout.
+   Pipeline m_BloomDownsampleFirstPipeline;
+   Pipeline m_BloomDownsamplePipeline;
+   Pipeline m_BloomUpsamplePipeline;
    // From each view's HDR target to the caller's.
    Pipeline m_ToneMapPipeline;
 

@@ -371,6 +371,8 @@ EditorExit Editor::Run() {
       m_LastFrameTime = now;
       // After the UI, which decides who has the input this frame.
       UpdateScene(RouteGameInput(std::move(windowInput)), deltaTime);
+      // Before recording starts: it may replace a material the frame would draw with.
+      m_MaterialEditor->StopEditingIfClosed();
 
       auto frame = m_SwapChain.BeginFrame();
       if (!frame) {
