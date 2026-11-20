@@ -474,10 +474,12 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    environment.intensity = g_Frame.environmentIntensity;
 
    const CascadeChoice cascade = SelectCascade(input.worldPosition);
-   float3 radiance = ShadeEnvironment(surface, v, environment, occlusion);
+   const float2 specularAlbedo = LookUpSpecularAlbedo(surface, v, environment);
+   const float3 energyCompensation = GetSpecularEnergyCompensation(surface, specularAlbedo);
+   float3 radiance = ShadeEnvironment(surface, v, environment, occlusion, specularAlbedo);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
-      float3 lightRadiance = ShadeLight(surface, input.worldPosition, v, light);
+      float3 lightRadiance = ShadeLight(surface, input.worldPosition, v, light, energyCompensation);
       // Points a light does not reach anyway skip its shadow map lookups.
       if (any(lightRadiance > 0.0)) {
          const float3 geometricNormal = normalize(vertexNormal);

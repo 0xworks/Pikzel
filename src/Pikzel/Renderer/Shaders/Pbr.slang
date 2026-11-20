@@ -133,9 +133,53 @@ float3 FresnelSchlick(float3 f0, float f90, float vDotH) {
    return f0 + (f90 - f0) * f;
 }
 
+// ------------------------------------------------------------------------------------
+// Multiple scattering
+// ------------------------------------------------------------------------------------
+//
+// The microfacet BRDF counts light that reflects off one facet straight towards the eye.
+// On a rough surface, much of the light leaving a facet hits another facet before it
+// escapes, and the BRDF simply drops it: it models single scattering only. So a material
+// of perfectly reflecting facets, which should reflect all the light that reaches it,
+// reflects less and less as it gets rougher, and rough metals come out too dark.
+//
+// How much single scattering keeps is already known. The split-sum lookup table (see
+// IntegrateBrdf in Ibl.slang) holds the integral of the specular BRDF over the hemisphere,
+// split into a part that scales f0 and a part that does not: f0 * A + B. For facets that
+// reflect everything (f0 = 1) the Fresnel term is 1 at every angle, so A + B is the
+// fraction of light single scattering reflects towards this view direction at this
+// roughness, its directional albedo E_ss. The missing 1 - E_ss is what bounces more than
+// once.
+//
+// Turquin 2019 ("Practical multiple scattering compensation for microfacet models") puts
+// it back by scaling the specular lobe, assuming the multiply scattered light leaves in
+// roughly the same shape:
+//
+//    f_specular * (1 + f0 * (1 / E_ss - 1))
+//
+// For facets that reflect everything this is f_specular / E_ss, which restores exactly the
+// lost light. Facets that reflect only f0 lose part of the light at every extra bounce, so
+// the gain is smaller, and it is tinted by f0: rough gold becomes more saturated, as real
+// rough metals look. Smooth surfaces have E_ss close to 1 and barely change.
+//
+// The same factor is applied to environment lighting and to punctual lights, so a surface
+// lit by both stays consistent. Fdez-Aguera 2019 is an alternative for environment
+// lighting that models the extra bounces as diffuse light, but it is a different formula
+// with a different assumption, and would make the two kinds of light disagree slightly.
+// Kulla and Conty 2017 is more accurate, but needs further tables for little visible gain.
+
+// The scale factor for the specular lobe that adds back multiply scattered light.
+// specularAlbedo is the split-sum table's (A, B) for this point (see LookUpSpecularAlbedo).
+float3 GetSpecularEnergyCompensation(Surface surface, float2 specularAlbedo) {
+   const float singleScatteringAlbedo = max(specularAlbedo.x + specularAlbedo.y, 1e-4);
+   return 1.0 + GetF0(surface) * (1.0 / singleScatteringAlbedo - 1.0);
+}
+
 // The full BRDF for light arriving from direction l (towards the light) and leaving
 // towards v (towards the eye), following glTF's reference implementation (glTF 2.0
-// specification, appendix B, with KHR_materials_specular's changes).
+// specification, appendix B, with KHR_materials_specular's changes), with the specular
+// lobe scaled by energyCompensation to add back multiply scattered light (see
+// GetSpecularEnergyCompensation).
 //
 // The material is a blend, by metalness, of two:
 //  - a dielectric: a diffuse base under a specular layer. The layer reflects a fraction F
@@ -146,7 +190,7 @@ float3 FresnelSchlick(float3 f0, float f90, float vDotH) {
 //  - a metal: a specular layer alone, with the base color as its Fresnel reflectance.
 // Since diffuse color is already zero for metals (GetDiffuseColor), only the specular
 // Fresnel terms need blending.
-float3 EvaluateBrdf(Surface surface, float3 v, float3 l) {
+float3 EvaluateBrdf(Surface surface, float3 v, float3 l, float3 energyCompensation) {
    const float3 n = surface.normal;
    const float3 h = normalize(v + l);
 
@@ -161,7 +205,7 @@ float3 EvaluateBrdf(Surface surface, float3 v, float3 l) {
    const float3 dielectricFresnel = surface.specularWeight * FresnelSchlick(GetDielectricF0(surface), 1.0, vDotH);
    const float3 metalFresnel = FresnelSchlick(surface.baseColor, 1.0, vDotH);
    const float3 f = lerp(dielectricFresnel, metalFresnel, surface.metallic);
-   const float3 specular = f * DistributionGgx(nDotH, alpha) * VisibilitySmithGgxCorrelated(nDotV, nDotL, alpha);
+   const float3 specular = f * DistributionGgx(nDotH, alpha) * VisibilitySmithGgxCorrelated(nDotV, nDotL, alpha) * energyCompensation;
 
    // Lambertian diffuse reflects equally in all directions. The 1 / pi makes it conserve
    // energy: a white surface reflects exactly the light it receives.
@@ -253,13 +297,15 @@ LightSample SampleLight(Light light, float3 position) {
 
 // The radiance a surface reflects towards v from one light. The cosine factor, N.L, is
 // how much the light spreads out over a surface it hits at an angle (Lambert's cosine law).
-float3 ShadeLight(Surface surface, float3 position, float3 v, Light light) {
+// energyCompensation depends only on the surface and the view, so it is computed once per
+// pixel for all lights (see GetSpecularEnergyCompensation).
+float3 ShadeLight(Surface surface, float3 position, float3 v, Light light, float3 energyCompensation) {
    const LightSample sample = SampleLight(light, position);
    const float nDotL = saturate(dot(surface.normal, sample.directionToLight));
    if (nDotL <= 0.0) {
       return float3(0.0);
    }
-   return EvaluateBrdf(surface, v, sample.directionToLight) * sample.illuminance * nDotL;
+   return EvaluateBrdf(surface, v, sample.directionToLight, energyCompensation) * sample.illuminance * nDotL;
 }
 
 // ------------------------------------------------------------------------------------
@@ -289,9 +335,17 @@ struct EnvironmentMaps {
    SamplerState linearSampler;
 };
 
-float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float occlusion) {
+// The split-sum lookup table's scale (x) and bias (y) to f0 for this surface seen from v.
+// Looked up once per pixel: environment lighting uses it for its specular term, and both
+// it and the punctual lights for multiple scattering (see GetSpecularEnergyCompensation).
+float2 LookUpSpecularAlbedo(Surface surface, float3 v, EnvironmentMaps maps) {
+   const float nDotV = max(dot(surface.normal, v), 1e-4);
+   return maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(nDotV, surface.roughness), 0.0).rg;
+}
+
+// specularAlbedo is LookUpSpecularAlbedo's result for this surface and v.
+float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float occlusion, float2 specularAlbedo) {
    const float3 n = surface.normal;
-   const float nDotV = max(dot(n, v), 1e-4);
 
    // Diffuse: the irradiance arriving around the normal, times albedo.
    const float3 environmentN = mul(n, maps.worldToEnvironment).xyz;
@@ -308,8 +362,8 @@ float3 ShadeEnvironment(Surface surface, float3 v, EnvironmentMaps maps, float o
    const float3 r = mul(reflect(-v, n), maps.worldToEnvironment).xyz;
    const float level = surface.roughness * float(maps.specularMipCount - 1);
    const float3 prefiltered = maps.specular.SampleLevel(maps.linearSampler, r, level).rgb;
-   const float2 scaleBias = maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(nDotV, surface.roughness), 0.0).rg;
-   const float3 specular = prefiltered * (GetF0(surface) * scaleBias.x + GetF90(surface) * scaleBias.y);
+   const float3 singleScattering = GetF0(surface) * specularAlbedo.x + GetF90(surface) * specularAlbedo.y;
+   const float3 specular = prefiltered * singleScattering * GetSpecularEnergyCompensation(surface, specularAlbedo);
 
    // Ambient occlusion only darkens environment light: it says how much of the environment
    // a point can see, and says nothing about a punctual light, which shadows will handle.
