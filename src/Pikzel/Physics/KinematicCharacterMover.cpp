@@ -58,16 +58,44 @@ bool GatherPlanes(const b3ShapeId shapeId, const b3PlaneResult* results, const i
 //
 // This is the solver's contact constraint along each plane's normal, between the character
 // (infinitely heavy: its inverse mass is zero) and the body. The impulse along the normal n that
-// makes the body's velocity at the contact point match the character's along n is
+// changes the body's speed along n, at the contact point, by dv is
 //
-//    impulse = -(v_rel . n) / k,  k = 1/m + (r x n) . I^-1 (r x n)
+//    impulse = dv / k,  k = 1/m + (r x n) . I^-1 (r x n)
 //
-// where v_rel is the body's point velocity minus the character's, r runs from the body's centre
-// of mass to the contact point, and k is the body's resistance to being moved along n at that
-// point (its "effective mass" is 1/k). The first term is for moving it, the second for turning
-// it. A body moving away already (impulse below zero) is left alone: the character pushes, never
-// pulls.
-void PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity) {
+// where r runs from the body's centre of mass to the contact point, and k is the body's
+// resistance to being moved along n at that point (its "effective mass" is 1/k). The first term
+// is for moving it, the second for turning it.
+//
+// With v_b and v_c the body's and the character's speeds along n, the body must end up moving
+// away at no less than v_c. The change is made in two parts, because the character is limited in
+// one and not the other:
+//
+//  - Holding: bringing v_b up to min(v_c, 0). A body moving into the character is stopped, or
+//    slowed to the speed the character backs away at. Nothing can push the character back, so
+//    this part has no limit: with less, the body would pass into the capsule. It is what holds up
+//    a crate dropped on the character's head, and bounces a ball thrown at it.
+//  - Shoving: bringing it on from there up to v_c, when the character moves towards the body.
+//    This is the effort of walking into something, and what MaxPushForce limits: the frame's
+//    shoves together may use at most MaxPushForce x dt of impulse, shared out in proportion when
+//    they ask for more. A body held back by more than that force (friction with the floor, a
+//    motor, its own weight) does not move, and the planes stop the character against it.
+//
+// A body already moving away faster is left alone: the character pushes, never pulls.
+//
+// The limit is a force, rather than a ratio of masses, because a kinematic character has no mass,
+// and what resists it is often not mass but a door's motor or a crate's friction with the floor.
+// A dynamic character's strength is a force too (MaxGroundForce).
+void PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity, const float maxPushForce, const float deltaTime) {
+   struct Push {
+      b3BodyId body;
+      b3Pos point;
+      b3Vec3 normal;
+      float hold = 0.0f;
+      float shove = 0.0f;
+   };
+   std::array<Push, s_MaxPlanes> pushes;
+   int pushCount = 0;
+   float totalShove = 0.0f;
    for (int i = 0; i < gatherer.count; ++i) {
       const b3BodyId body = b3Shape_GetBody(gatherer.shapes[i]);
       if (b3Body_GetType(body) != b3_dynamicBody) {
@@ -84,10 +112,24 @@ void PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity) {
          continue;
       }
       const b3Vec3 pointVelocity = b3Add(b3Body_GetLinearVelocity(body), b3Cross(b3Body_GetAngularVelocity(body), r));
-      const float normalSpeed = b3Dot(b3Sub(pointVelocity, characterVelocity), normal);
-      const float impulse = std::max(-normalSpeed / k, 0.0f);
+      const float bodySpeed = b3Dot(pointVelocity, normal);
+      const float characterSpeed = b3Dot(characterVelocity, normal);
+      const float heldSpeed = std::min(characterSpeed, 0.0f);
+      const float hold = std::max(heldSpeed - bodySpeed, 0.0f) / k;
+      const float shove = std::max(characterSpeed - std::max(bodySpeed, heldSpeed), 0.0f) / k;
+      if (hold > 0.0f || shove > 0.0f) {
+         pushes[pushCount++] = {.body = body, .point = point, .normal = normal, .hold = hold, .shove = shove};
+         totalShove += shove;
+      }
+   }
+
+   const float shoveBudget = maxPushForce * deltaTime;
+   const float shoveScale = totalShove > shoveBudget ? shoveBudget / totalShove : 1.0f;
+   for (int i = 0; i < pushCount; ++i) {
+      const Push& push = pushes[i];
+      const float impulse = push.hold + push.shove * shoveScale;
       if (impulse > 0.0f) {
-         b3Body_ApplyLinearImpulse(body, b3MulSV(impulse, normal), point, true);
+         b3Body_ApplyLinearImpulse(push.body, b3MulSV(impulse, push.normal), push.point, true);
       }
    }
 }
@@ -161,7 +203,7 @@ void MoveKinematicCharacter(const b3WorldId world, CharacterController& controll
 
    // 4. Push, at the speed the character meant to go. Its actual speed is no use: pressed against
    // a crate, it has not moved, and would not push it.
-   PushBodies(gatherer, b3MulSV(1.0f / deltaTime, b3SubPos(target, start)));
+   PushBodies(gatherer, b3MulSV(1.0f / deltaTime, b3SubPos(target, start)), std::max(controller.MaxPushForce, 0.0f), deltaTime);
 
    // 5. Clip the vertical speed against what the capsule touches.
    controller.VerticalSpeed = b3ClipVector({0.0f, controller.VerticalSpeed, 0.0f}, gatherer.planes.data(), gatherer.count).y;

@@ -255,6 +255,7 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&CharacterController::GravityScale>("gravityScale", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&CharacterController::SpringFrequency>("springFrequency", {.min = 0.1f, .max = 60.0f, .speed = 0.05f, .unit = "Hz"})
       .Field<&CharacterController::SpringDampingRatio>("springDampingRatio", {.min = 0.0f, .max = 10.0f, .speed = 0.01f})
+      .Field<&CharacterController::MaxPushForce>("maxPushForce", {.min = 0.0f, .max = 1e7f, .speed = 10.0f, .unit = "N"})
       .Field<&CharacterController::Mass>("mass", {.min = 0.1f, .max = 1e5f, .speed = 0.5f, .unit = "kg"})
       .Field<&CharacterController::Acceleration>("acceleration", {.min = 0.0f, .max = 200.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&CharacterController::Friction>("friction", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})

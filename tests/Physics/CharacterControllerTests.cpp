@@ -161,17 +161,69 @@ TEST_CASE("A character walks up gentle slopes but not steep ones", "[physics][ch
 }
 
 
-TEST_CASE("A character pushes dynamic bodies it walks into", "[physics][character]") {
+TEST_CASE("A character pushes dynamic bodies it walks into, up to its MaxPushForce", "[physics][character]") {
    PhysicsFixture fixture;
    fixture.AddGround();
    const pk::Entity character = AddCharacter(fixture, rtm::vector_zero());
-   const pk::Entity crate = fixture.AddDynamicBox(rtm::vector_set(2.0f, 0.4f, 0.0f), 0.4f);
-   fixture.Simulate(0.5f);
+   REQUIRE(fixture.scene.Get<pk::CharacterController>(character).MaxPushForce == 1500.0f);
 
-   Walk(fixture, character, rtm::vector_set(1.5f, 0.0f, 0.0f), 2.0f);
-   CHECK(GetX(fixture, crate) > 3.0f);
-   // The character is still behind the crate.
-   CHECK(GetX(fixture, character) < GetX(fixture, crate));
+   SECTION("A light crate is shoved along at walking speed") {
+      // 0.5 m across: 125 kg, held back by 740 N of friction with the floor.
+      const pk::Entity crate = fixture.AddDynamicBox(rtm::vector_set(1.5f, 0.25f, 0.0f), 0.25f);
+      fixture.Simulate(0.5f);
+      Walk(fixture, character, rtm::vector_set(1.5f, 0.0f, 0.0f), 3.0f);
+      CHECK(GetX(fixture, crate) > 4.0f);
+      // The character is still behind the crate.
+      CHECK(GetX(fixture, character) < GetX(fixture, crate));
+   }
+
+   SECTION("A heavy one does not move, and stops the character") {
+      // 1 m across: a tonne, held back by 5,900 N of friction.
+      const pk::Entity cube = fixture.AddDynamicBox(rtm::vector_set(1.5f, 0.5f, 0.0f), 0.5f);
+      fixture.Simulate(0.5f);
+      Walk(fixture, character, rtm::vector_set(1.5f, 0.0f, 0.0f), 3.0f);
+      CHECK_THAT(GetX(fixture, cube), WithinAbs(1.5f, 0.02f));
+      // Against its face: 1.0 = 1.5 - 0.5, less the capsule's radius of 0.3.
+      CHECK_THAT(GetX(fixture, character), WithinAbs(0.7f, 0.02f));
+      CHECK_THAT(fixture.scene.Get<pk::CharacterController>(character).GroundVelocity.x, WithinAbs(0.0f, 0.05f));
+
+      SECTION("unless the character is strong enough") {
+         fixture.scene.Get<pk::CharacterController>(character).MaxPushForce = 20000.0f;
+         Walk(fixture, character, rtm::vector_set(1.5f, 0.0f, 0.0f), 2.0f);
+         CHECK(GetX(fixture, cube) > 3.0f);
+      }
+   }
+}
+
+
+TEST_CASE("A door held by a motor resists a character pushing with less torque", "[physics][character]") {
+   PhysicsFixture fixture;
+   fixture.AddGround();
+   // A door 1.2 m wide and 2 m tall, across the character's path at z = 2, hinged at x = 0. The
+   // character walks into it 0.9 m from the hinge, where its 1,500 N turn the door with 1,350 N m.
+   const pk::Entity door = fixture.AddBox(rtm::vector_set(0.6f, 1.05f, 2.0f), rtm::vector_set(0.6f, 1.0f, 0.05f));
+   fixture.scene.Add<pk::RigidBody>(door);
+   fixture.scene.Add<pk::HingeJoint>(door, pk::HingeJoint{.Anchor = rtm::vector_set(-0.6f, 0.0f, 0.0f), .IsMotorEnabled = true, .MotorSpeed = 0.0f});
+   const pk::Entity character = AddCharacter(fixture, rtm::vector_set(0.9f, 0.0f, 0.0f));
+
+   const auto pushDoor = [&](const float maxMotorTorque) {
+      fixture.scene.Get<pk::HingeJoint>(door).MaxMotorTorque = maxMotorTorque;
+      fixture.Simulate(0.5f);
+      Walk(fixture, character, rtm::vector_set(0.0f, 0.0f, 1.5f), 3.0f);
+      return std::abs(fixture.scene.Get<pk::HingeJoint>(door).CurrentAngle);
+   };
+
+   SECTION("A motor of 3,000 N m holds it shut") {
+      // More than the push's 1,350 N m, with a margin: see "Pushing" in docs/Physics.md for why
+      // a motor only just stronger yields, slowly.
+      CHECK(pushDoor(3000.0f) < 0.01f);
+      // The character is stopped against it: 1.95 = 2.0 - 0.05, less the radius.
+      CHECK_THAT(rtm::vector_get_z(fixture.GetPosition(character)), WithinAbs(1.65f, 0.03f));
+   }
+
+   SECTION("A motor of 1,000 N m gives way") {
+      CHECK(pushDoor(1000.0f) > 0.5f);
+   }
 }
 
 

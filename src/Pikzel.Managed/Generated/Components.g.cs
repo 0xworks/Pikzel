@@ -482,40 +482,46 @@ public readonly partial struct CharacterController : IComponent<CharacterControl
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
    }
 
-   // In kg. Edited from 0.1 to 1e+05.
-   public float Mass {
+   // In N. Edited from 0 to 1e+07.
+   public float MaxPushForce {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
    }
 
-   // In 1/s. Edited from 0 to 200.
-   public float Acceleration {
+   // In kg. Edited from 0.1 to 1e+05.
+   public float Mass {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 10);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 10, value);
    }
 
-   // In 1/s. Edited from 0 to 100.
-   public float Friction {
+   // In 1/s. Edited from 0 to 200.
+   public float Acceleration {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 11);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 11, value);
    }
 
-   // Edited from 0 to 1.
-   public float AirControl {
+   // In 1/s. Edited from 0 to 100.
+   public float Friction {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 12, value);
    }
 
-   // In N. Edited from 0 to 1e+06.
-   public float MaxGroundForce {
+   // Edited from 0 to 1.
+   public float AirControl {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 13);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 13, value);
    }
 
    // In N. Edited from 0 to 1e+06.
-   public float MaxAirForce {
+   public float MaxGroundForce {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 14);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 14, value);
+   }
+
+   // In N. Edited from 0 to 1e+06.
+   public float MaxAirForce {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 15);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 15, value);
    }
 }
 
@@ -1460,6 +1466,7 @@ internal static class ComponentTable {
             {"name":"gravityScale","type":"Float","isEditable":true},
             {"name":"springFrequency","type":"Float","isEditable":true},
             {"name":"springDampingRatio","type":"Float","isEditable":true},
+            {"name":"maxPushForce","type":"Float","isEditable":true},
             {"name":"mass","type":"Float","isEditable":true},
             {"name":"acceleration","type":"Float","isEditable":true},
             {"name":"friction","type":"Float","isEditable":true},
