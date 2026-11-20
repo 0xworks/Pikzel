@@ -168,6 +168,10 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, byte*, int, float> GetActionAxis;
    public delegate* unmanaged<void*, byte*, int, Vector2*, void> GetActionAxis2D;
 
+   public delegate* unmanaged<void*, ulong> GetActiveCamera;
+   public delegate* unmanaged<void*, ulong, int> PushCamera;
+   public delegate* unmanaged<void*, ulong, int> RemoveCamera;
+
    public delegate* unmanaged<void*, ulong, BodyType*, int> GetBodyType;
    public delegate* unmanaged<void*, ulong, float*, int> GetMass;
    public delegate* unmanaged<void*, ulong, Vector3*, int> GetLinearVelocity;

@@ -3,6 +3,7 @@
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
@@ -286,7 +287,8 @@ TEST_CASE("Script handles from another session are stale", "[Scripting]") {
    std::vector<Entity> queryResults;
    const Entity entity = scene.CreateEntity();
 
-   const ScriptContext context{.scene = scene, .actions = actions, .physics = physics, .session = 2, .reportedStaleHandles = reported, .reportedMissingComponents = reportedMissing, .pendingDestroys = pendingDestroys, .queryResults = queryResults};
+   CameraSystem cameras;
+   const ScriptContext context{.scene = scene, .actions = actions, .physics = physics, .cameras = cameras, .session = 2, .reportedStaleHandles = reported, .reportedMissingComponents = reportedMissing, .pendingDestroys = pendingDestroys, .queryResults = queryResults};
    CHECK(FromScriptHandle(context, ToScriptHandle(entity, 2)) == entity);
    CHECK(FromScriptHandle(context, ToScriptHandle(entity, 1)).IsNull());
    CHECK(FromScriptHandle(context, 0).IsNull());
@@ -367,6 +369,35 @@ TEST_CASE("Scripts read input actions", "[Scripting]") {
                                                 "Input down=True pressed=False released=False throttle=-1.00 move=(0.00,0.00)",
                                                 "Input down=False pressed=False released=True throttle=0.00 move=(0.00,0.00)",
                                              }));
+}
+
+
+TEST_CASE("Scripts read and switch the active camera", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   Scene& scene = fixture.GetScene();
+   scene.Add<Camera>(scene.CreateEntity("Main Camera"), Camera{.IsPrimary = true});
+   const Entity cutscene = scene.CreateEntity("Cutscene Camera");
+   scene.Add<Camera>(cutscene);
+   const Entity vehicle = scene.CreateEntity("Vehicle Camera");
+   scene.Add<Camera>(vehicle);
+   fixture.AddScripted("Director", "Tests.CameraScript");
+
+   fixture.Frame();
+   // The script's push is the engine's: what the renderer would draw through.
+   CHECK(fixture.world.GetCameras().GetActiveCamera(scene) == cutscene);
+   fixture.Frame();
+   CHECK(fixture.world.GetCameras().GetActiveCamera(scene) == vehicle);
+   fixture.Frame();
+   CHECK(fixture.world.GetCameras().GetStack().empty());
+
+   CHECK_THAT(capture.GetMessages("Cameras "), Equals(std::vector<std::string>{
+                                                  "Cameras 1 active=Main Camera",
+                                                  "Cameras 1 pushed=Cutscene Camera",
+                                                  "Cameras 2 active=Vehicle Camera",
+                                                  "Cameras 3 active=Main Camera",
+                                               }));
+   CHECK(capture.Contains("A script pushed entity 'Director', which has no Camera"));
 }
 
 

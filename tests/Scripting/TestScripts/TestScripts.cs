@@ -85,6 +85,40 @@ public class TimeScript : Script {
 }
 
 
+// Works the camera stack over three frames, logging the active camera after each step:
+//
+//  1. The primary camera, then the cutscene's once it is pushed.
+//  2. The vehicle's pushed over it, then the cutscene's removed from under it: the vehicle keeps
+//     the view. An entity with no Camera is pushed too, and passed over.
+//  3. Both removed: back to the primary camera.
+public class CameraScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      Entity cutscene = Entity.FindByName("Cutscene Camera");
+      Entity vehicle = Entity.FindByName("Vehicle Camera");
+      switch (++_frame) {
+         case 1:
+            Log.Info($"Cameras 1 active={Cameras.Active.Name}");
+            Cameras.Push(cutscene);
+            Log.Info($"Cameras 1 pushed={Cameras.Active.Name}");
+            break;
+         case 2:
+            Cameras.Push(vehicle);
+            Cameras.Push(Entity);
+            Cameras.Remove(cutscene);
+            Log.Info($"Cameras 2 active={Cameras.Active.Name}");
+            break;
+         case 3:
+            Cameras.Remove(vehicle);
+            Cameras.Remove(Entity);
+            Log.Info($"Cameras 3 active={Cameras.Active.Name}");
+            break;
+      }
+   }
+}
+
+
 // Throws in its second OnUpdate.
 public class ThrowingScript : Script {
    private int _updates;

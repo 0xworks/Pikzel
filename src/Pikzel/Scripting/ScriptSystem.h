@@ -21,6 +21,7 @@
 // names (see docs/Scripting.md).
 namespace Pikzel {
 
+class CameraSystem;
 class ComponentRegistry;
 class InputMap;
 class PhysicsWorld;
@@ -180,6 +181,7 @@ private:
    Scene* m_Scene = nullptr;
    const InputMap* m_Actions = nullptr;
    PhysicsWorld* m_Physics = nullptr;
+   CameraSystem* m_Cameras = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.
    std::unordered_map<Entity, std::string> m_Instances;

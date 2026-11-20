@@ -20,6 +20,7 @@
 // ones.
 namespace Pikzel {
 
+class CameraSystem;
 class InputMap;
 class PhysicsWorld;
 class Scene;
@@ -31,6 +32,7 @@ struct ScriptContext {
    Scene& scene;
    const InputMap& actions;
    PhysicsWorld& physics;
+   CameraSystem& cameras;
    // The script system's session (see ScriptSystem.h): script handles from any other session
    // are stale.
    uint32_t session = 0;
@@ -54,7 +56,7 @@ struct ScriptContext {
 uint64_t ToScriptHandle(Entity entity, uint32_t session);
 Entity FromScriptHandle(const ScriptContext& context, uint64_t handle);
 
-// Fills in the entity, transform and input functions of api.
+// Fills in the entity, transform, input and camera functions of api.
 void SetScriptApiFunctions(NativeApi& api);
 
 // Fills in the physics functions of api: bodies, queries and characters.

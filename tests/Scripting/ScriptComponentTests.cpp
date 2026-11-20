@@ -115,7 +115,7 @@ struct NativeFixture {
 
    explicit NativeFixture(const ComponentRegistry& registry = GetScriptTestComponents())
    : bindings(ResolveScriptComponents(registry, MakeScriptComponentTable(GetScriptTestComponents())).value())
-   , context{.scene = world.GetScene(), .actions = world.GetInputMap(), .physics = world.GetPhysics(), .session = Session, .reportedStaleHandles = reportedStaleHandles, .reportedMissingComponents = reportedMissingComponents, .pendingDestroys = pendingDestroys, .queryResults = queryResults, .components = bindings} {
+   , context{.scene = world.GetScene(), .actions = world.GetInputMap(), .physics = world.GetPhysics(), .cameras = world.GetCameras(), .session = Session, .reportedStaleHandles = reportedStaleHandles, .reportedMissingComponents = reportedMissingComponents, .pendingDestroys = pendingDestroys, .queryResults = queryResults, .components = bindings} {
       SetScriptComponentApiFunctions(api);
    }
 
