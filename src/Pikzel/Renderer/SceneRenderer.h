@@ -74,10 +74,30 @@ struct ScissorRect;
 //     of the scene's bounds (see ShadowCascades.h);
 //  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
 //     (a cube of six maps each);
-//  3. opaque and alpha-tested surfaces, sorted to minimise state changes;
+//  3. opaque and alpha-tested surfaces, sorted to minimise state changes, into the view's
+//     HDR target (see below);
 //  4. the environment, as a skybox behind them (unless the SkyLight hides it);
 //  5. blended surfaces, back to front;
-//  6. skeletons, if the view asks for them, and the view's debug lines.
+//  6. tone mapping, from the HDR target into the caller's target;
+//  7. skeletons, if the view asks for them, and the view's debug lines.
+//
+// HDR target
+// ----------
+// Steps 3 to 5 draw into a 16-bit float texture of the renderer's own, not into the caller's
+// target. Light is unbounded: a lit white wall, a highlight and an emissive panel can differ
+// by orders of magnitude, and an 8-bit sRGB target can only hold 0 to 1. So the scene is drawn
+// in exposed values (radiance times the camera's exposure, which keeps them near 1, within
+// half precision's range of about 65,000), and step 6 compresses them into the display's range
+// once, at the end (ToneMap.slang). Blending then happens on light rather than on tone-mapped
+// values, and the image the tone mapper reads is where bloom and other post-processing go.
+// The debug lines are drawn after tone mapping, so their colors are shown as given.
+//
+// Each view has its own HDR texture, in its ViewResources, made the size of its target (and
+// made again when that changes). That means one per view per frame in flight, which costs more
+// memory than one shared texture (8 bytes per pixel each), but needs no synchronisation
+// between views or frames, and lets an editor's viewports differ in size. The caller's depth
+// target is still the one drawn with, so it holds the scene's depth afterwards, for an
+// editor's grid, say.
 //
 // Several views per frame
 // -----------------------
@@ -95,11 +115,14 @@ struct ScissorRect;
 // not depend on the view, and are rendered again anyway; rendering them once in BeginFrame
 // would save that work, at the cost of splitting the light setup between the two calls.
 //
-// Surfaces are shaded with glTF's metallic-roughness BRDF (Pbr.slang), lit by the lights and
-// by image-based lighting from the environment. See docs/SceneRenderer.md and
+// Surfaces are shaded with the OpenPBR Surface model (Pbr.slang), lit by the lights and by
+// image-based lighting from the environment. See docs/SceneRenderer.md and
 // docs/Lighting.md.
 // The render targets a SceneRenderer draws into, which its pipelines are made for.
 struct SceneRendererSettings {
+   // The tone-mapped result is written into this. An sRGB format, so that the GPU encodes the
+   // linear result for display. The scene itself is drawn into an HDR target of the
+   // renderer's own (see "HDR target" above).
    Format colorFormat = Format::Unknown;
    // Required: the renderer depth tests.
    Format depthFormat = Format::D32Float;
@@ -196,14 +219,18 @@ private:
 
    // What one Render call writes for the GPU to read when it runs the frame: the frame
    // constants and the main pipelines' frame set, the constants and frame set of every shadow
-   // pass (cascades first, then local lights), and the lines' vertices (made when first
-   // needed, and replaced by a bigger buffer when outgrown).
+   // pass (cascades first, then local lights), the lines' vertices (made when first needed,
+   // and replaced by a bigger buffer when outgrown), and the HDR target with the tone mapping
+   // set that reads it (made the size of the view's target, and made again when that
+   // changes; see "HDR target" above).
    struct ViewResources {
       Buffer frameConstants;
       DescriptorSet frameSet;
       std::vector<Buffer> shadowPassBuffers;
       std::vector<DescriptorSet> shadowPassSets;
       std::optional<Buffer> lineVertices;
+      std::optional<Texture> hdrTarget;
+      DescriptorSet toneMapSet;
    };
 
    // What one entity id pass writes: its constants (the camera's view-projection) and its
@@ -288,7 +315,8 @@ private:
    std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye);
 
    // Draws every posed skeleton as lines, if the view asks for them (see
-   // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the main pass.
+   // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the tone mapping
+   // pass.
    void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
@@ -317,6 +345,8 @@ private:
    Pipeline m_SkinningPipeline;
    // For the skeleton view.
    Pipeline m_LinesPipeline;
+   // From each view's HDR target to the caller's.
+   Pipeline m_ToneMapPipeline;
 
    // The GPU side of assets, by id, and the ids still loading. The maps are node-based, so
    // a resource stays at the same address until it is erased, which only InvalidateAssets

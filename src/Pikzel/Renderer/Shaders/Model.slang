@@ -1,7 +1,7 @@
 // Scene renderer shaders: draw meshes with physically based shading.
 //
 // This file binds resources and assembles each material from its factors and textures.
-// The shading itself (BRDF, lights, ambient light, tone mapping) is in Pbr.slang.
+// The shading itself (BRDF, lights, ambient light) is in Pbr.slang.
 //
 // The register spaces must match the pipeline layouts in SceneRenderer.cpp:
 //
@@ -624,9 +624,10 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    radiance += EvaluateEmission(surface, view);
    const float3 color = radiance * g_Frame.exposure;
 
-   // The back buffer is sRGB, so the GPU encodes the tone-mapped linear value as it is
-   // written. Alpha only matters for blended materials; the opaque pipelines ignore it.
-   return float4(ToneMapPbrNeutral(color), opacity);
+   // Exposed but not tone mapped: the target is the view's HDR image, which ToneMap.slang
+   // turns into display values once everything is drawn. Blended surfaces therefore blend
+   // light with light. Alpha only matters for blended materials.
+   return float4(color, opacity);
 }
 
 

@@ -1,5 +1,5 @@
 // Physically based shading: the OpenPBR Surface material model, punctual lights, image-based
-// lighting from the environment, emission and tone mapping.
+// lighting from the environment and emission. Tone mapping is a pass of its own (ToneMap.slang).
 //
 // This module holds the shading maths and nothing about resource binding, so it can be read
 // (and later reused) on its own. Model.slang binds the data and calls into it. See
@@ -1301,44 +1301,4 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // Ambient occlusion only darkens environment light: it says how much of the environment a
    // point can see, and says nothing about a punctual light, which shadows will handle.
    return radiance * (occlusion * maps.intensity);
-}
-
-// ------------------------------------------------------------------------------------
-// Tone mapping
-// ------------------------------------------------------------------------------------
-
-// Maps exposed scene values, which can be far above 1, into the 0-1 range the display can
-// show.
-//
-// This is Khronos' PBR Neutral tone mapper (https://github.com/KhronosGroup/ToneMapping),
-// designed for viewing glTF products: colors below about 0.8 pass through almost
-// unchanged, so a material's base color looks like its base color, and only highlights are
-// compressed, desaturating towards white as they approach it. Filmic curves such as ACES
-// instead shift hues and add contrast across the whole range, which suits games with a
-// graded look but misrepresents materials.
-float3 ToneMapPbrNeutral(float3 color) {
-   const float startCompression = 0.8 - 0.04;
-   const float desaturation = 0.15;
-
-   // A small toe: very dark values are lowered a little, to keep blacks black after the
-   // offset below.
-   const float x = min(color.r, min(color.g, color.b));
-   const float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
-   color -= offset;
-
-   const float peak = max(color.r, max(color.g, color.b));
-   if (peak < startCompression) {
-      return color;
-   }
-
-   // Compress the brightest channel smoothly towards 1, and scale the others with it, so
-   // the hue stays the same.
-   const float d = 1.0 - startCompression;
-   const float newPeak = 1.0 - d * d / (peak + d - startCompression);
-   color *= newPeak / peak;
-
-   // The more a color was compressed, the more it moves towards white, as very bright
-   // light does on film and in the eye.
-   const float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
-   return lerp(color, float3(newPeak), g);
 }

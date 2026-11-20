@@ -172,7 +172,7 @@ Device-local buffers and textures created with initial data are filled once by N
 
 There is one depth buffer, not one per back buffer. Frames execute one after another on the single graphics queue, and each frame clears the depth buffer, so sharing is safe as long as one frame's depth writes finish before the next frame's begin. `SwapChain::BeginFrame()` records a barrier for exactly that (a write-after-write dependency) at the start of each frame. A newly created depth buffer has no previous writes, and moves from the `UNDEFINED` layout instead.
 
-Keeping the depth buffer in `SwapChain` means applications never deal with resizing it. When the renderer moves to off-screen rendering (HDR targets and tone mapping), those targets will own their own depth buffers, and this option will matter less.
+Keeping the depth buffer in `SwapChain` means applications never deal with resizing it. The scene renderer draws into an HDR target of its own (see [HDR target](SceneRenderer.md#hdr-target)) but still uses the caller's depth buffer, so that the depth is there afterwards for anything drawn over the scene.
 
 ## Depth-only passes and sampled depth
 
@@ -308,7 +308,7 @@ These are deliberate omissions, to be filled in as real requirements arrive:
 - **Pipeline layouts are written by hand.** Descriptor set layouts, push constant sizes and vertex layouts must match the shader by hand. Slang's reflection API could generate or verify them when a pipeline is created.
 - **Descriptor sets are never freed.** See [Resource binding](#resource-binding).
 - **One vertex buffer, at most one color target, two blend modes.** `GraphicsPipelineSettings` covers exactly what is used so far: `BlendMode::Opaque` and `BlendMode::Alpha` (standard "over" compositing). Other blend modes, stencil and multiple render targets get settings as they are needed.
-- **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). The scene renderer tone-maps each fragment before writing it (see [Lighting](Lighting.md#tone-mapping)); there is no HDR render target or separate tone mapping pass yet.
+- **SDR output only.** The swap chain is 8-bit sRGB (`BT709_G22_8BIT`). The scene renderer draws into a 16-bit float HDR target and tone-maps it into the back buffer at the end (see [Lighting](Lighting.md#tone-mapping)); output to HDR displays would need a different tone mapping curve and swap chain format.
 - **Swap chain format assumed stable.** Pipelines are created with the format reported at startup. If recreation ever produced a different format (it does not in practice for the same window and display), those pipelines would need rebuilding.
 
 ## Validation
