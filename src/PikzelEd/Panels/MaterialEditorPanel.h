@@ -1,0 +1,162 @@
+#pragma once
+
+#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Asset/PrimitiveMeshes.h"
+#include "Pikzel/Renderer/Texture.h"
+#include "Pikzel/Scene/Entity.h"
+#include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/EditorCamera.h"
+#include "PikzelEd/Panels/Panel.h"
+#include "PikzelImGui/ImGuiRenderer.h"
+
+#include <imgui.h>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Pikzel {
+
+class AssetDatabase;
+class AssetManager;
+class CommandList;
+class GraphicsDevice;
+class SceneRenderer;
+struct CompileResult;
+struct SceneView;
+
+// Edits a material file (.pkmat, see Asset/MaterialFile.h), with a preview of the material on a
+// primitive shape. Double-clicking a material in the asset browser opens it here.
+//
+// Editing
+// -------
+// The material being edited is a copy, saved to its file and compiled only when applied, as the
+// asset browser applies import settings. Each change is shown at once, before it is saved, both
+// in the preview and in the scene being edited: the panel reports it to onPreviewMaterial, which
+// gives it to the asset manager and the scene's renderer (see SceneRenderer::ReplaceMaterial).
+// Revert, opening another material, or closing the panel without applying shows the saved
+// material again, so the scene never goes on showing edits that no file holds.
+//
+// The preview
+// -----------
+// As the clip viewer does (see ClipViewerPanel), the panel builds a private Scene: a primitive
+// shape, a sun and a sky, drawn by a SceneRenderer of its own into an image the panel shows. The
+// shape is the built-in primitive's mesh, with the material as its MeshInstance's override, so
+// the preview draws the material exactly as the scene does, through the same shader, and needs
+// no mesh of its own. The renderer is made the first time a material is opened.
+//
+// Textures
+// --------
+// A material's textures are chosen from those imported with models, which are often named after
+// nothing in particular ("file3"). The picker names them after what they are for instead, from the
+// model's own materials ("Bodymat Base Color"), groups them by model, and offers only those in
+// the color space the slot reads (see DrawTextureRow).
+class MaterialEditorPanel final : public Panel {
+public:
+   using CompileCallback = std::function<void(const CompileResult&)>;
+   using PreviewMaterialCallback = std::function<void(AssetId, const MaterialAsset&)>;
+
+   // A texture offered for a material's texture slot (see DrawTextureRow).
+   struct TextureChoice {
+      AssetId id;
+      // What it is for: the material and slot that use it in its model ("Body Base Color"), or
+      // its own name if no material does.
+      std::string label;
+      // Its own name, size and color space, and every use, for its tooltip.
+      std::string details;
+      ColorSpace colorSpace = ColorSpace::Srgb;
+   };
+
+   // The textures of one model, under its file's name.
+   struct TextureGroup {
+      std::string file;
+      std::vector<TextureChoice> textures;
+   };
+
+   // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
+   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompiled, PreviewMaterialCallback onPreviewMaterial);
+   ~MaterialEditorPanel() override;
+
+   // Edits the material file with this source id, and opens the panel.
+   void Open(AssetId source);
+
+   // Records rendering the preview into the panel's image, if the panel was drawn this frame.
+   void Render(CommandList& commandList, uint32_t inFlightIndex);
+
+   // Forgets the preview's GPU copies of assets that were recompiled, and the texture list, which
+   // may have changed. Call AssetManager::Invalidate first.
+   void InvalidateAssets(std::span<const AssetId> ids);
+
+protected:
+   void OnImGui(EditorContext& context) override;
+
+private:
+   // Reads the material from its file into the saved and edited copies.
+   void Load();
+   // Shows the saved material again, if the edited one differs, and stops editing.
+   void Close();
+   // Shows material in the preview and the scene, in place of the material being edited.
+   void Preview(const MaterialAsset& material);
+   void DrawPreview(const ImVec2& previewSize);
+   void DrawProperties();
+   void Apply();
+   void Resize(uint32_t width, uint32_t height);
+   SceneView GetSceneView() const;
+
+   // A row choosing one of a material's textures, from those of colorSpace, the space the slot
+   // reads its texture in. Returns whether the texture changed.
+   bool DrawTextureRow(const char* label, std::optional<AssetId>& texture, ColorSpace colorSpace);
+   // Lists the project's textures in m_TextureChoices, reading each model's materials to say
+   // what each texture is for, and each texture's description for its color space.
+   void LoadTextureChoices();
+   // The choice for a texture, and the group it is in, or nulls if the project has no such texture.
+   std::pair<const TextureChoice*, const TextureGroup*> FindTextureChoice(AssetId id) const;
+
+   GraphicsDevice& m_Device;
+   AssetManager& m_Assets;
+   AssetDatabase& m_Database;
+   CompileCallback m_OnCompiled;
+   PreviewMaterialCallback m_OnPreviewMaterial;
+   uint32_t m_FramesInFlight = 0;
+
+   // The material file being edited, by its source id, which is also its material's asset id,
+   // and the material's name, its file's stem, as compiling names it.
+   AssetId m_Source;
+   std::string m_Name;
+   // The material as being edited, and as saved.
+   MaterialAsset m_EditedMaterial;
+   MaterialAsset m_SavedMaterial;
+   // Why the material could not be read, if it could not.
+   std::string m_Error;
+   bool m_IsApplyRequested = false;
+
+   Scene m_Scene;
+   std::unique_ptr<SceneRenderer> m_Renderer;
+   Entity m_Shape;
+   PrimitiveShape m_ShapeType = PrimitiveShape::Sphere;
+   // Whether the camera should be fitted to the shape once its mesh is on the GPU.
+   bool m_IsFramingRequested = true;
+
+   Texture m_ColorTexture;
+   Texture m_DepthTexture;
+   ImGuiImage m_Image;
+   bool m_AreTexturesNew = true;
+   bool m_IsImagePlaced = false;
+   EditorCamera m_Camera;
+   float m_NearDistance = 0.01f;
+   float m_Ev100 = 15.0f;
+
+   // The textures a material can choose from, read again after anything is compiled, and what
+   // is typed into the texture picker's search box.
+   std::vector<TextureGroup> m_TextureChoices;
+   bool m_AreTextureChoicesStale = true;
+   std::string m_TextureSearch;
+};
+
+}

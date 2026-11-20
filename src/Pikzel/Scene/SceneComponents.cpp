@@ -57,9 +57,13 @@ void RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Camera::Ev100>("ev100", {.label = "Exposure (EV100)", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
       .Field<&Camera::IsPrimary>("isPrimary", {.label = "Primary"});
 
-   // Not editable yet: choosing a different mesh needs an asset picker in the editor.
+   // The mesh is not editable yet: choosing a different mesh needs an asset picker in the editor.
+   // The editor draws the material slots itself, one per submesh (see PropertiesPanel).
    registry.Register<MeshInstance>("MeshInstance")
-      .Field<&MeshInstance::Mesh>("mesh", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true});
+      .Field<&MeshInstance::Mesh>("mesh", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true})
+      .ListField<&MeshInstance::Materials>("materials", {
+                                                           MakeField<&MaterialOverride::Material>("material", {.hint = FieldHint::Asset, .assetType = "material"}),
+                                                        });
 
    // The skeleton is set when a model is instantiated, from the skeleton its skinned meshes are
    // bound to (see SkeletonPose), and is shown but not chosen.

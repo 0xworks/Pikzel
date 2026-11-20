@@ -1,6 +1,8 @@
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/PrimitiveMeshes.h"
+#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
@@ -10,6 +12,7 @@
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Environment.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/MeshBounds.h"
@@ -322,6 +325,9 @@ EditResult PropertiesPanel::DrawComponent(const ComponentDescription& descriptio
    }
    if (description.type == typeid(Socket)) {
       return DrawSocket(*static_cast<Socket*>(component), context);
+   }
+   if (description.type == typeid(MeshInstance)) {
+      return DrawMeshInstance(*static_cast<MeshInstance*>(component), context);
    }
    if (description.type == typeid(Camera)) {
       DrawPrimaryCameraWarning(context.scene);
@@ -1031,6 +1037,119 @@ EditResult PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& cont
       const ScopedId id("Joint");
       Widgets::Row("Joint");
       result = JointCombo(socket.Joint, m_SocketJoints, m_JointSearch, std::format("The parent's skeleton has no joint named '{}', so the entity is placed as an ordinary child", socket.Joint));
+   }
+   return result;
+}
+
+
+namespace {
+
+// The name of a mesh or material, including the built-in primitives', which the project's asset
+// database does not list.
+std::string DescribeMeshAsset(const AssetDatabase& assets, const AssetId id) {
+   if (const AssetInfo* asset = assets.FindAsset(id)) {
+      return asset->name;
+   }
+   if (const std::optional<std::string_view> primitive = FindPrimitiveAssetName(id)) {
+      return std::string(*primitive);
+   }
+   return std::format("Missing {}", id);
+}
+
+
+// Sets the instance's override for a submesh, or clears it for a null material, keeping the list
+// no longer than its last override (see MeshInstance).
+void SetMaterialOverride(MeshInstance& instance, const std::size_t submesh, const AssetId material) {
+   if (submesh >= instance.Materials.size()) {
+      if (material.IsNull()) {
+         return;
+      }
+      instance.Materials.resize(submesh + 1);
+   }
+   instance.Materials[submesh].Material = material;
+   while (!instance.Materials.empty() && instance.Materials.back().Material.IsNull()) {
+      instance.Materials.pop_back();
+   }
+}
+
+}
+
+
+// The mesh, and a material slot for each of its submeshes, which shows the mesh's own material
+// until it is given another. Any material in the project can be chosen, or dropped from the asset
+// browser: a model's own materials as well as material files, so that a material can be moved
+// from one part of a model to another without making a file for it.
+//
+// The submeshes are only known once the mesh has loaded. Overrides for submeshes the mesh no
+// longer has (it was changed in the modelling tool since) are kept, but not shown.
+EditResult PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& context) {
+   EditResult result;
+   const PropertyTable table("MeshInstance");
+   if (!table) {
+      return result;
+   }
+   const AssetDatabase& assets = context.assetDatabase;
+   if (instance.Mesh.IsNull()) {
+      Widgets::Text("Mesh", "None");
+      return result;
+   }
+   Widgets::Text("Mesh", DescribeMeshAsset(assets, instance.Mesh));
+   ImGui::SetItemTooltip("mesh %s", std::format("{}", instance.Mesh).c_str());
+
+   if (m_Mesh.GetId() != instance.Mesh) {
+      m_Mesh = context.assetManager.Load<MeshAsset>(instance.Mesh);
+   }
+   const MeshAsset* mesh = m_Mesh.Get();
+   if (mesh == nullptr) {
+      Widgets::Text("Materials", m_Mesh.IsFailed() ? "The mesh failed to load" : "Loading...");
+      return result;
+   }
+
+   // Every material in the project, named with the model it comes from, as several models'
+   // materials often share names ("Material.001"). A material file's name is its file's.
+   std::vector<std::pair<std::string, AssetId>> choices = {{std::string(*FindPrimitiveAssetName(GetPrimitiveMaterialId())), GetPrimitiveMaterialId()}};
+   for (const AssetSource& source : assets.GetSources()) {
+      for (const AssetInfo& asset : source.assets) {
+         if (asset.type == AssetType::Material) {
+            choices.emplace_back(source.importer == AssetImporter::Material ? asset.name : std::format("{} ({})", asset.name, Filesystem::ToUtf8(source.path.filename())), asset.id);
+         }
+      }
+   }
+
+   for (std::size_t i = 0; i < mesh->submeshes.size(); ++i) {
+      const ScopedId id(static_cast<int>(i));
+      const std::string label = mesh->submeshes.size() == 1 ? std::string("Material") : std::format("Material {}", i);
+      const std::optional<AssetId>& own = mesh->submeshes[i].material;
+      const std::string ownName = std::format("{} (mesh's own)", own ? DescribeMeshAsset(assets, *own) : std::string("Default"));
+      const std::optional<AssetId> current = FindMaterialOverride(instance, i);
+
+      Widgets::Row(label.c_str());
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      std::optional<AssetId> chosen;
+      if (ImGui::BeginCombo("##Value", current ? DescribeMeshAsset(assets, *current).c_str() : ownName.c_str(), ImGuiComboFlags_HeightLarge)) {
+         if (ImGui::Selectable(ownName.c_str(), !current)) {
+            chosen = AssetId{};
+         }
+         for (const auto& [name, choice] : choices) {
+            const ScopedId choiceId(&choice);
+            if (ImGui::Selectable(name.c_str(), current == choice)) {
+               chosen = choice;
+            }
+         }
+         ImGui::EndCombo();
+      }
+      if (ImGui::BeginDragDropTarget()) {
+         if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, AssetType::Material)) {
+            chosen = *dropped;
+         }
+         ImGui::EndDragDropTarget();
+      }
+      ImGui::SetItemTooltip("The material this part of the mesh is drawn with on this entity only. Choose one, or drag a material here from the asset browser; choose the mesh's own to undo it.");
+      if (chosen && chosen != current.value_or(AssetId{})) {
+         SetMaterialOverride(instance, i, *chosen);
+         // A choice or a drop is a whole edit at once.
+         result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
+      }
    }
    return result;
 }

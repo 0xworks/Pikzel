@@ -152,10 +152,12 @@ GpuMesh UploadMesh(GraphicsDevice& device, const MeshAsset& mesh) {
 }
 
 
-GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+namespace {
+
+MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
    // Only cut-out materials discard fragments. For the others a cutoff of 0 never does,
    // whatever the texture's alpha.
-   const MaterialConstants constants = {
+   return {
       .baseColorFactor = material.baseColorFactor,
       .emissiveFactor = material.emissiveFactor,
       .metallicFactor = material.metallicFactor,
@@ -168,14 +170,22 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
       .specularColorFactor = material.specularColorFactor,
       .specularFactor = material.specularFactor,
    };
+}
 
-   GpuMaterial gpuMaterial{
-      .constants = Buffer(device, BufferUsage::Constant, std::as_bytes(std::span(&constants, 1))),
-      .descriptorSet = DescriptorSet(device, pipeline, setIndex),
-      .isBlended = material.alphaMode == AlphaMode::Blend,
-      .isAlphaTested = material.alphaMode == AlphaMode::Mask,
-      .isDoubleSided = material.isDoubleSided,
-   };
+
+Buffer CreateMaterialConstants(GraphicsDevice& device, const MaterialAsset& material) {
+   const MaterialConstants constants = MakeMaterialConstants(material);
+   return Buffer(device, BufferUsage::Constant, std::as_bytes(std::span(&constants, 1)));
+}
+
+
+// Everything about a GPU material that follows from the material asset, other than its constant
+// buffer: the flags that choose its pipeline, the textures it uses, and its descriptor set.
+void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+   gpuMaterial.isBlended = material.alphaMode == AlphaMode::Blend;
+   gpuMaterial.isAlphaTested = material.alphaMode == AlphaMode::Mask;
+   gpuMaterial.isDoubleSided = material.isDoubleSided;
+   gpuMaterial.textures.clear();
    for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
       if (texture) {
          gpuMaterial.textures.push_back(*texture);
@@ -192,7 +202,26 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
    set.SetTexture(MaterialBindingSpecular, textures.specular);
    set.SetTexture(MaterialBindingSpecularColor, textures.specularColor);
    set.SetSampler(MaterialBindingSampler, sampler);
+}
+
+}
+
+
+GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+   GpuMaterial gpuMaterial{
+      .constants = CreateMaterialConstants(device, material),
+      .descriptorSet = DescriptorSet(device, pipeline, setIndex),
+   };
+   BindMaterial(gpuMaterial, material, textures, sampler);
    return gpuMaterial;
+}
+
+
+// The constants are in device-local memory, which the CPU cannot write, so a new buffer is made
+// for them. Buffers, unlike descriptor sets, are freed when destroyed.
+void UpdateMaterial(GraphicsDevice& device, GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+   gpuMaterial.constants = CreateMaterialConstants(device, material);
+   BindMaterial(gpuMaterial, material, textures, sampler);
 }
 
 }

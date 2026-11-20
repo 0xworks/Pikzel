@@ -1,0 +1,673 @@
+#include "PikzelEd/Panels/MaterialEditorPanel.h"
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/MaterialFile.h"
+#include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Log.h"
+#include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Renderer/Exposure.h"
+#include "Pikzel/Renderer/GraphicsDevice.h"
+#include "Pikzel/Renderer/SceneRenderer.h"
+#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/Transform.h"
+#include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelImGui/AssetDragDrop.h"
+#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
+
+#include <imgui.h>
+#include <imgui_stdlib.h>
+
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cfloat>
+#include <cmath>
+#include <cstddef>
+#include <exception>
+#include <format>
+#include <map>
+#include <ranges>
+#include <string_view>
+
+namespace Pikzel {
+
+namespace {
+
+// The textures start small; the first frame resizes them to the panel.
+constexpr uint32_t s_InitialSize = 64;
+
+// The preview's sun, as bright as the editor's default scene's, and exposed for it.
+constexpr float s_SunIlluminance = 100'000.0f;
+
+
+// A sun from above, behind the camera's left shoulder, so that the side of the shape facing the
+// camera is lit, with its highlight and its shading towards the far edge in view, and a sky for
+// the material to reflect.
+void AddLighting(Scene& scene) {
+   const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
+   const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(0.45f, -0.6f, -0.65f));
+   const rtm::vector4f axis = rtm::vector_cross3(from, to);
+   const float w = 1.0f + rtm::vector_dot3(from, to);
+   const Entity sun = scene.CreateEntity("Sun");
+   scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
+   scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
+   scene.Add<Environment>(scene.CreateEntity("Environment"));
+}
+
+
+// A material's texture slots, with the names the texture picker shows them by, and the color
+// space each reads its texture in. These are the spaces the model importers decode each kind of
+// texture in (see GltfImporter.cpp): color in sRGB, data in linear. The specular weight is in the
+// alpha of an sRGB texture, whose alpha the GPU leaves linear.
+struct MaterialTextureSlot {
+   std::optional<AssetId> MaterialAsset::* texture;
+   const char* name;
+   ColorSpace colorSpace;
+};
+
+constexpr std::array<MaterialTextureSlot, 7> s_MaterialTextureSlots = {{
+   {&MaterialAsset::baseColorTexture, "Base Color", ColorSpace::Srgb},
+   {&MaterialAsset::metallicRoughnessTexture, "Metallic Roughness", ColorSpace::Linear},
+   {&MaterialAsset::normalTexture, "Normal", ColorSpace::Linear},
+   {&MaterialAsset::occlusionTexture, "Occlusion", ColorSpace::Linear},
+   {&MaterialAsset::emissiveTexture, "Emissive", ColorSpace::Srgb},
+   {&MaterialAsset::specularTexture, "Specular", ColorSpace::Srgb},
+   {&MaterialAsset::specularColorTexture, "Specular Color", ColorSpace::Srgb},
+}};
+
+
+const char* DescribeColorSpace(const ColorSpace colorSpace) {
+   return colorSpace == ColorSpace::Srgb ? "color (sRGB)" : "data (linear)";
+}
+
+
+// One slot a texture fills in a model's materials, and the names of the materials that put it there,
+// each once, in the order the model lists them.
+struct TextureUse {
+   std::string_view slot;
+   std::vector<std::string> materials;
+};
+
+
+void AddTextureUse(std::vector<TextureUse>& uses, const std::string_view slot, const std::string& material) {
+   auto use = std::ranges::find(uses, slot, &TextureUse::slot);
+   if (use == uses.end()) {
+      use = uses.insert(uses.end(), {.slot = slot});
+   }
+   if (!std::ranges::contains(use->materials, material)) {
+      use->materials.push_back(material);
+   }
+}
+
+
+// A texture's label, from its uses: "Bodymat Base Color" for one material, "Base Color: Bodymat,
+// Topmat" for several, the first few named. A texture in more than one slot (rare: a slot decides
+// how a texture is decoded) names the others after.
+std::string DescribeTextureUses(const std::vector<TextureUse>& uses) {
+   constexpr std::size_t s_MaxNames = 3;
+   const TextureUse& first = uses.front();
+   std::string label;
+   if (first.materials.size() == 1) {
+      label = std::format("{} {}", first.materials.front(), first.slot);
+   } else {
+      label = std::format("{}: ", first.slot);
+      for (std::size_t i = 0; i < std::min(first.materials.size(), s_MaxNames); ++i) {
+         label += std::format("{}{}", i == 0 ? "" : ", ", first.materials[i]);
+      }
+      if (first.materials.size() > s_MaxNames) {
+         label += std::format(" and {} more", first.materials.size() - s_MaxNames);
+      }
+   }
+   for (std::size_t i = 1; i < uses.size(); ++i) {
+      label += std::format("{}{}", i == 1 ? " (also " : ", ", uses[i].slot);
+   }
+   if (uses.size() > 1) {
+      label += ")";
+   }
+   return label;
+}
+
+
+// Whether text contains search, ignoring case. Everything contains an empty search.
+bool ContainsIgnoringCase(const std::string_view text, const std::string_view search) {
+   if (search.empty()) {
+      return true;
+   }
+   const auto lower = [](const char c) {
+      return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+   };
+   return !std::ranges::search(text, search, {}, lower, lower).empty();
+}
+
+}
+
+
+MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompiled, PreviewMaterialCallback onPreviewMaterial)
+: Panel("Material Editor", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+, m_Device(device)
+, m_Assets(assets)
+, m_Database(database)
+, m_OnCompiled(std::move(onCompiled))
+, m_OnPreviewMaterial(std::move(onPreviewMaterial))
+, m_FramesInFlight(framesInFlight)
+, m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
+, m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
+, m_Image(imGuiRenderer, m_ColorTexture)
+, m_Ev100(ComputeMeteredEv100(s_SunIlluminance)) {
+   // Opened by choosing a material to edit.
+   SetOpenByDefault(false);
+   AddLighting(m_Scene);
+   m_Shape = m_Scene.CreateEntity("Shape");
+   m_Scene.Add<MeshInstance>(m_Shape, MeshInstance{.Mesh = GetPrimitiveMeshId(m_ShapeType)});
+   // The renderer reads world transforms, not Transforms. Nothing in the preview moves, so
+   // they are worked out once; without this, the sun would shine down -Z, its unturned axis.
+   m_Scene.UpdateWorldTransforms();
+}
+
+
+// The renderer's GPU resources may still be in use by frames in flight.
+MaterialEditorPanel::~MaterialEditorPanel() {
+   m_Device.WaitIdle();
+}
+
+
+void MaterialEditorPanel::Open(const AssetId source) {
+   if (source != m_Source) {
+      Close();
+      m_Source = source;
+      Load();
+      m_Scene.Get<MeshInstance>(m_Shape).Materials = {MaterialOverride{.Material = source}};
+      if (!m_Renderer) {
+         m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
+      }
+   }
+   SetOpen(true);
+   ImGui::SetWindowFocus(GetName().c_str());
+}
+
+
+void MaterialEditorPanel::Load() {
+   m_Error.clear();
+   m_SavedMaterial = {};
+   m_Name.clear();
+   const AssetSource* source = m_Database.FindSource(m_Source);
+   if (source == nullptr) {
+      m_Error = "The material's file no longer exists.";
+   } else {
+      m_Name = Filesystem::ToUtf8(source->path.stem());
+      try {
+         m_SavedMaterial = LoadMaterialSource(m_Database.GetAssetsDirectory() / source->path);
+      } catch (const std::exception& e) {
+         m_Error = e.what();
+      }
+   }
+   m_EditedMaterial = m_SavedMaterial;
+}
+
+
+void MaterialEditorPanel::Close() {
+   if (!m_Source.IsNull() && m_Error.empty() && m_EditedMaterial != m_SavedMaterial) {
+      Preview(m_SavedMaterial);
+   }
+   m_Source = {};
+   m_EditedMaterial = {};
+   m_SavedMaterial = {};
+}
+
+
+// A material compiled from a file is named after it (see AssetDatabase), so the material shown
+// is too, to be the same as the one compiling it will make.
+void MaterialEditorPanel::Preview(const MaterialAsset& material) {
+   MaterialAsset named = material;
+   named.name = m_Name;
+   // The scene's first: it gives the material to the asset manager, which the preview's renderer
+   // loads it from too, should it not have it yet.
+   m_OnPreviewMaterial(m_Source, named);
+   if (m_Renderer) {
+      m_Renderer->ReplaceMaterial(m_Source, named);
+   }
+}
+
+
+void MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
+   if (m_Renderer) {
+      m_Renderer->InvalidateAssets(ids);
+   }
+   m_AreTextureChoicesStale = true;
+   // The file may have been changed outside the editor. Edits not yet applied are kept.
+   if (!m_Source.IsNull() && std::ranges::contains(ids, m_Source) && m_EditedMaterial == m_SavedMaterial) {
+      Load();
+   }
+}
+
+
+void MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+   // Closing the panel stops editing, as opening another material does.
+   if (!IsOpen() && !m_Source.IsNull()) {
+      Close();
+   }
+   if (!m_IsImagePlaced || !m_Renderer) {
+      return;
+   }
+   m_IsImagePlaced = false;
+
+   // As the viewport renders the scene (see ViewportPanel::Render). The assets are asked for
+   // every frame, as the editor asks for its scene's, so that a material or texture that was
+   // recompiled or replaced is loaded again.
+   m_Renderer->LoadAssets(m_Scene);
+   commandList.TransitionTexture(m_ColorTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
+   commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
+   m_AreTexturesNew = false;
+   m_Renderer->BeginFrame(m_Scene, commandList, inFlightIndex);
+   m_Renderer->Render(m_Scene, GetSceneView(), commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
+   commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
+}
+
+
+SceneView MaterialEditorPanel::GetSceneView() const {
+   return {
+      .viewMatrix = m_Camera.GetViewMatrix(),
+      .position = m_Camera.GetPosition(),
+      .forward = m_Camera.GetForward(),
+      .verticalFov = m_Camera.GetVerticalFov(),
+      .nearDistance = m_NearDistance,
+      .ev100 = m_Ev100,
+   };
+}
+
+
+void MaterialEditorPanel::OnImGui(EditorContext&) {
+   const auto showMessage = [](const char* message, const ImVec4& color) {
+      const ScopedColor textColor(ImGuiCol_Text, color);
+      ImGui::TextWrapped("%s", message);
+   };
+   if (m_Source.IsNull()) {
+      showMessage("Double-click a material (.pkmat) in the asset browser to edit it here.", Theme::TextMuted);
+      return;
+   }
+   if (!m_Error.empty()) {
+      showMessage(m_Error.c_str(), Theme::Error);
+      return;
+   }
+
+   // The material's name, and what there is to do with its edits, above the preview.
+   ImGui::AlignTextToFramePadding();
+   ImGui::TextUnformatted(m_Name.c_str());
+   if (m_EditedMaterial != m_SavedMaterial) {
+      ImGui::SameLine();
+      if (ImGui::Button("Apply")) {
+         m_IsApplyRequested = true;
+      }
+      ImGui::SetItemTooltip("Save the material to its file, and compile it.");
+      ImGui::SameLine();
+      if (ImGui::Button("Revert")) {
+         m_EditedMaterial = m_SavedMaterial;
+         Preview(m_EditedMaterial);
+      }
+      ImGui::SetItemTooltip("Go back to the saved material.");
+      ImGui::SameLine();
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextUnformatted("Not applied");
+   }
+
+   // In a panel wider than it is tall, the properties are on the left and the preview fills the
+   // rest of the panel's height on the right, with a divider between them that can be dragged.
+   // In one taller than it is wide, the preview is above the properties, taking at most half
+   // the panel. Either way the properties scroll.
+   const ImVec2 available = ImGui::GetContentRegionAvail();
+   if (available.x > available.y) {
+      if (ImGui::BeginTable("Layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, available)) {
+         ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthStretch, 0.45f);
+         ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+         ImGui::TableNextRow();
+         ImGui::TableNextColumn();
+         if (ImGui::BeginChild("Properties")) {
+            DrawProperties();
+         }
+         ImGui::EndChild();
+         ImGui::TableNextColumn();
+         DrawPreview(ImGui::GetContentRegionAvail());
+         ImGui::EndTable();
+      }
+   } else {
+      DrawPreview({available.x, std::max(std::min(available.x, available.y * 0.5f), 64_lp)});
+      if (ImGui::BeginChild("Properties")) {
+         DrawProperties();
+      }
+      ImGui::EndChild();
+   }
+
+   if (std::exchange(m_IsApplyRequested, false)) {
+      Apply();
+   }
+}
+
+
+void MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
+   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+   if (!ImGui::BeginChild("Preview", previewSize, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+      ImGui::EndChild();
+      return;
+   }
+   const ImVec2 size = ImGui::GetContentRegionAvail();
+   if (size.x >= 1.0f && size.y >= 1.0f) {
+      // As in the viewport: one texel per pixel, the image placed for Render to fill.
+      const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
+      const auto width = static_cast<uint32_t>(std::lround(size.x * framebufferScale.x));
+      const auto pixelHeight = static_cast<uint32_t>(std::lround(size.y * framebufferScale.y));
+      if (width != m_ColorTexture.GetWidth() || pixelHeight != m_ColorTexture.GetHeight()) {
+         Resize(width, pixelHeight);
+      }
+      // FrameSphere fits the shape to the view's height. In a preview narrower than it is tall,
+      // the width is the tighter fit, so the shape is framed as if it were larger by the
+      // difference. (The fit is through the tangents of the half angles; scaling the radius by
+      // the aspect ratio is close enough, given the margin FrameSphere leaves.)
+      if (m_IsFramingRequested && m_Renderer) {
+         if (const std::optional<BoundingBox> bounds = m_Renderer->ComputeBounds(m_Scene)) {
+            m_IsFramingRequested = false;
+            const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds->min, bounds->max), 0.5f);
+            const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds->max, bounds->min))), 1e-3f);
+            m_Camera.FrameSphere(center, radius / std::min(size.x / size.y, 1.0f));
+            m_NearDistance = radius * 1e-3f;
+         }
+      }
+
+      const ImVec2 position = ImGui::GetCursorScreenPos();
+      ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
+      m_IsImagePlaced = true;
+
+      // Left drag orbits, middle drag pans, and the wheel zooms, as in the viewport.
+      ImGui::InvisibleButton("##Preview", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+      const bool isActive = ImGui::IsItemActive();
+      const ImGuiIO& io = ImGui::GetIO();
+      m_Camera.Update({
+         .deltaX = isActive ? io.MouseDelta.x : 0.0f,
+         .deltaY = isActive ? io.MouseDelta.y : 0.0f,
+         .scroll = ImGui::IsItemHovered() ? io.MouseWheel : 0.0f,
+         .isOrbiting = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
+         .isPanning = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
+         .deltaTime = io.DeltaTime,
+         .viewportHeight = size.y,
+      });
+
+      // Preview settings, floating over the top-left corner, as the viewport's.
+      ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
+      const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
+      const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
+      const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
+      if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
+         ImGui::SetNextItemWidth(90_lp);
+         if (ImGui::BeginCombo("##Shape", GetPrimitiveName(m_ShapeType).data())) {
+            for (const PrimitiveShape shape : AllPrimitiveShapes) {
+               if (ImGui::Selectable(GetPrimitiveName(shape).data(), shape == m_ShapeType)) {
+                  m_ShapeType = shape;
+                  m_Scene.Get<MeshInstance>(m_Shape).Mesh = GetPrimitiveMeshId(shape);
+                  m_IsFramingRequested = true;
+               }
+            }
+            ImGui::EndCombo();
+         }
+         ImGui::SetItemTooltip("The shape the material is shown on.");
+         ImGui::SameLine();
+         if (ImGui::Button("Frame")) {
+            m_IsFramingRequested = true;
+         }
+         ImGui::SetItemTooltip("Point the camera at the shape.");
+         ImGui::SameLine();
+         ImGui::AlignTextToFramePadding();
+         ImGui::TextUnformatted("EV100");
+         ImGui::SameLine();
+         ImGui::SetNextItemWidth(60_lp);
+         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
+         ImGui::SetItemTooltip("The camera's exposure value at ISO 100. The preview is lit by sunlight, which about 15 suits. Higher lets in less light, so the image is darker.");
+      }
+      ImGui::EndChild();
+   }
+   ImGui::EndChild();
+}
+
+
+void MaterialEditorPanel::Resize(const uint32_t width, const uint32_t height) {
+   // As the viewport: the old textures may be in use by frames in flight.
+   m_Device.WaitIdle();
+   m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
+   m_DepthTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
+   m_Image.SetTexture(m_ColorTexture);
+   m_AreTexturesNew = true;
+}
+
+
+// The rows follow glTF's metallic-roughness model (see MaterialData in ModelData.h): each factor
+// scales its texture, or stands alone without one.
+void MaterialEditorPanel::DrawProperties() {
+   const MaterialAsset before = m_EditedMaterial;
+   MaterialAsset& material = m_EditedMaterial;
+   const Widgets::FloatSettings unitRange = {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.3f"};
+   if (const PropertyTable table("Material"); table) {
+      Widgets::LinearColorAlpha("Base Color", material.baseColorFactor);
+      ImGui::SetItemTooltip("The surface's color: its diffuse color for a dielectric, its reflected color for a metal. Alpha is its coverage, used as the alpha mode says.");
+      DrawTextureRow("Base Color Map", material.baseColorTexture, ColorSpace::Srgb);
+      ImGui::SetItemTooltip("Multiplied by the base color.");
+
+      Widgets::Float("Metallic", material.metallicFactor, unitRange);
+      ImGui::SetItemTooltip("0 for a dielectric (plastic, wood, stone), 1 for a metal. Values between are for blending the two, as at the edge of rust.");
+      Widgets::Float("Roughness", material.roughnessFactor, unitRange);
+      ImGui::SetItemTooltip("0 for a mirror-smooth surface, 1 for a fully rough one.");
+      DrawTextureRow("Metallic Roughness Map", material.metallicRoughnessTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Roughness in its green channel and metallic in its blue, multiplied by the two above.");
+
+      DrawTextureRow("Normal Map", material.normalTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("A tangent-space normal map.");
+      Widgets::Float("Normal Scale", material.normalScale, {.speed = 0.01f});
+      ImGui::SetItemTooltip("Scales the normal map's bumps: 0 flattens them, and a negative scale turns them inside out.");
+
+      DrawTextureRow("Occlusion Map", material.occlusionTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Ambient occlusion, in its red channel: how much of the environment's light reaches each point.");
+      Widgets::Float("Occlusion Strength", material.occlusionStrength, unitRange);
+
+      Widgets::LinearColor("Emissive", material.emissiveFactor, true);
+      ImGui::SetItemTooltip("Light the surface gives off, whatever lights it. Black for none; brighter than 1 for a strong emitter.");
+      DrawTextureRow("Emissive Map", material.emissiveTexture, ColorSpace::Srgb);
+
+      Widgets::Float("Specular", material.specularFactor, unitRange);
+      ImGui::SetItemTooltip("How strongly a dielectric reflects (KHR_materials_specular). 1 is the usual 4% at head-on angles; 0 removes the reflection.");
+      DrawTextureRow("Specular Map", material.specularTexture, ColorSpace::Srgb);
+      Widgets::LinearColor("Specular Color", material.specularColorFactor, true);
+      ImGui::SetItemTooltip("Tints a dielectric's reflection at head-on angles.");
+      DrawTextureRow("Specular Color Map", material.specularColorTexture, ColorSpace::Srgb);
+
+      constexpr std::array<const char*, 3> alphaModes = {"Opaque", "Mask", "Blend"};
+      int alphaMode = static_cast<int>(material.alphaMode);
+      if (Widgets::Combo("Alpha Mode", alphaMode, alphaModes)) {
+         material.alphaMode = static_cast<AlphaMode>(alphaMode);
+      }
+      ImGui::SetItemTooltip("Opaque ignores alpha. Mask cuts out where alpha is below the cutoff, as for leaves. Blend makes the surface see-through, drawn after opaque ones, back to front.");
+      ImGui::BeginDisabled(material.alphaMode != AlphaMode::Mask);
+      Widgets::Float("Alpha Cutoff", material.alphaCutoff, unitRange);
+      ImGui::EndDisabled();
+      Widgets::Checkbox("Double Sided", material.isDoubleSided);
+      ImGui::SetItemTooltip("Draws the back faces too, lit as if they faced the viewer, as for thin surfaces such as leaves and cloth.");
+   }
+   if (m_EditedMaterial != before) {
+      Preview(m_EditedMaterial);
+   }
+}
+
+
+void MaterialEditorPanel::Apply() {
+   const AssetSource* source = m_Database.FindSource(m_Source);
+   if (source == nullptr) {
+      return;
+   }
+   try {
+      SaveMaterialSource(m_Database.GetAssetsDirectory() / source->path, m_EditedMaterial);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+      return;
+   }
+   m_SavedMaterial = m_EditedMaterial;
+   m_OnCompiled(m_Database.Compile(m_Source));
+}
+
+
+void MaterialEditorPanel::LoadTextureChoices() {
+   m_TextureChoices.clear();
+   const std::filesystem::path& compiled = m_Database.GetCompiledDirectory();
+   for (const AssetSource& source : m_Database.GetSources()) {
+      if (!IsModelImporter(source.importer)) {
+         continue;
+      }
+      // What each texture is used for, by the model's own materials: for each slot it fills, the
+      // names of the materials that put it there. A model may have several materials of the
+      // same name (FBX files often do), which are one use as far as anyone reading the list
+      // can tell, so each name is listed once.
+      std::map<AssetId, std::vector<TextureUse>> uses;
+      for (const AssetInfo& asset : source.assets) {
+         if (asset.type != AssetType::Material) {
+            continue;
+         }
+         try {
+            const MaterialAsset material = ReadAssetFile<MaterialAsset>(compiled, asset.id);
+            for (const MaterialTextureSlot& slot : s_MaterialTextureSlots) {
+               if (const std::optional<AssetId>& texture = material.*slot.texture) {
+                  AddTextureUse(uses[*texture], slot.name, asset.name);
+               }
+            }
+         } catch (const std::exception& e) {
+            PKZL_LOG_WARN("Cannot list the textures of '{}': {}", asset.name, e.what());
+         }
+      }
+
+      TextureGroup group{.file = Filesystem::ToUtf8(source.path.filename())};
+      for (const AssetInfo& asset : source.assets) {
+         if (asset.type != AssetType::Texture) {
+            continue;
+         }
+         TextureAsset description;
+         try {
+            description = ReadTextureDescription(compiled, asset.id);
+         } catch (const std::exception& e) {
+            PKZL_LOG_WARN("Cannot list the texture '{}': {}", asset.name, e.what());
+            continue;
+         }
+         const std::vector<TextureUse>& used = uses[asset.id];
+         TextureChoice choice{.id = asset.id, .label = used.empty() ? asset.name : DescribeTextureUses(used), .colorSpace = description.colorSpace};
+         choice.details = std::format("{}, {}x{}, {}", asset.name, description.width, description.height, DescribeColorSpace(description.colorSpace));
+         for (const TextureUse& use : used) {
+            for (const std::string& material : use.materials) {
+               choice.details += std::format("\n{} {}", material, use.slot);
+            }
+         }
+         group.textures.push_back(std::move(choice));
+      }
+      std::ranges::sort(group.textures, {}, &TextureChoice::label);
+      if (!group.textures.empty()) {
+         m_TextureChoices.push_back(std::move(group));
+      }
+   }
+}
+
+
+std::pair<const MaterialEditorPanel::TextureChoice*, const MaterialEditorPanel::TextureGroup*> MaterialEditorPanel::FindTextureChoice(const AssetId id) const {
+   for (const TextureGroup& group : m_TextureChoices) {
+      const auto found = std::ranges::find(group.textures, id, &TextureChoice::id);
+      if (found != group.textures.end()) {
+         return {&*found, &group};
+      }
+   }
+   return {nullptr, nullptr};
+}
+
+
+// Textures are listed by what they are for, under the model they come from, each model's list
+// closed unless it holds the current texture, as a project may have hundreds. Only textures in
+// the slot's color space are offered: one decoded in the other space would give wrong colors or
+// wrong data (a normal map read as sRGB bends every normal). The search box opens every model
+// with a match. A texture dropped from the asset browser is taken too, if it is in the right space.
+bool MaterialEditorPanel::DrawTextureRow(const char* label, std::optional<AssetId>& texture, const ColorSpace colorSpace) {
+   if (std::exchange(m_AreTextureChoicesStale, false)) {
+      LoadTextureChoices();
+   }
+   const ScopedId rowId(label);
+   Widgets::Row(label);
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   const auto [current, currentGroup] = texture ? FindTextureChoice(*texture) : std::pair<const TextureChoice*, const TextureGroup*>{};
+   std::string preview = "None";
+   if (current != nullptr) {
+      preview = std::format("{} ({})", current->label, currentGroup->file);
+   } else if (texture) {
+      preview = std::format("Missing {}", *texture);
+   }
+
+   bool isChanged = false;
+   if (ImGui::BeginCombo("##Value", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+      if (ImGui::IsWindowAppearing()) {
+         m_TextureSearch.clear();
+         ImGui::SetKeyboardFocusHere();
+      }
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      ImGui::InputTextWithHint("##Search", "Search", &m_TextureSearch);
+      if (ImGui::Selectable("None", !texture)) {
+         texture.reset();
+         isChanged = true;
+      }
+      bool isAnyListed = false;
+      for (const TextureGroup& group : m_TextureChoices) {
+         const bool isFileMatch = ContainsIgnoringCase(group.file, m_TextureSearch);
+         const auto isListed = [&](const TextureChoice& choice) {
+            return choice.colorSpace == colorSpace && (isFileMatch || ContainsIgnoringCase(choice.details, m_TextureSearch));
+         };
+         if (std::ranges::none_of(group.textures, isListed)) {
+            continue;
+         }
+         isAnyListed = true;
+         const ScopedId groupId(&group);
+         if (!m_TextureSearch.empty()) {
+            ImGui::SetNextItemOpen(true);
+         } else {
+            ImGui::SetNextItemOpen(&group == currentGroup, ImGuiCond_Appearing);
+         }
+         if (ImGui::TreeNodeEx(group.file.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
+            for (const TextureChoice& choice : group.textures | std::views::filter(isListed)) {
+               const ScopedId choiceId(&choice);
+               if (ImGui::Selectable(choice.label.c_str(), texture == choice.id)) {
+                  texture = choice.id;
+                  isChanged = true;
+               }
+               ImGui::SetItemTooltip("%s", choice.details.c_str());
+            }
+            ImGui::TreePop();
+         }
+      }
+      if (!isAnyListed) {
+         ImGui::TextDisabled("No %s textures%s", DescribeColorSpace(colorSpace), m_TextureSearch.empty() ? "" : " match");
+      }
+      ImGui::EndCombo();
+   }
+   if (current != nullptr) {
+      ImGui::SetItemTooltip("%s", current->details.c_str());
+   }
+   if (ImGui::BeginDragDropTarget()) {
+      if (const std::optional<AssetId> dropped = AcceptAssetDrop(m_Database, AssetType::Texture)) {
+         const TextureChoice* choice = FindTextureChoice(*dropped).first;
+         if (choice != nullptr && choice->colorSpace != colorSpace) {
+            PKZL_LOG_WARN("'{}' is a {} texture, but this slot needs a {} one", choice->label, DescribeColorSpace(choice->colorSpace), DescribeColorSpace(colorSpace));
+         } else {
+            texture = *dropped;
+            isChanged = true;
+         }
+      }
+      ImGui::EndDragDropTarget();
+   }
+   return isChanged;
+}
+
+}

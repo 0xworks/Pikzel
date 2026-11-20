@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <fstream>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -259,7 +260,8 @@ void WriteData(BinaryWriter& writer, const TextureAsset& texture) {
 }
 
 
-void ReadData(BinaryReader& reader, TextureAsset& texture) {
+// Everything about a texture but its texels, which follow.
+void ReadTextureDescription(BinaryReader& reader, TextureAsset& texture) {
    texture.name = reader.ReadString();
    texture.width = reader.Read<uint32_t>();
    texture.height = reader.Read<uint32_t>();
@@ -269,6 +271,11 @@ void ReadData(BinaryReader& reader, TextureAsset& texture) {
    if (texture.width == 0 || texture.height == 0 || texture.mipCount == 0 || texture.mipCount > static_cast<uint32_t>(std::bit_width(std::max(texture.width, texture.height)))) {
       throw std::runtime_error(std::format("Corrupt data: a {}x{} texture with {} mip levels", texture.width, texture.height, texture.mipCount));
    }
+}
+
+
+void ReadData(BinaryReader& reader, TextureAsset& texture) {
+   ReadTextureDescription(reader, texture);
    texture.texels = reader.ReadVector<std::byte>();
    if (texture.texels.size() != GetImageSize(texture.format, texture.width, texture.height, texture.mipCount)) {
       throw std::runtime_error(std::format("Corrupt data: {} bytes of texels for a {}x{} texture with {} mip levels", texture.texels.size(), texture.width, texture.height, texture.mipCount));
@@ -1013,6 +1020,30 @@ T ReadAssetFile(const std::filesystem::path& directory, const AssetId id) {
       return DeserializeAsset<T>(Filesystem::ReadBinaryFile(path), id);
    } catch (const std::exception& e) {
       throw std::runtime_error(std::format("Failed to load {} {}: {}", GetAssetTypeName(AssetTraits<T>::Type), id, e.what()));
+   }
+}
+
+
+// The description comes before the texels, so the first few kilobytes of the file hold it, unless
+// the texture has an unusually long name.
+TextureAsset ReadTextureDescription(const std::filesystem::path& directory, const AssetId id) {
+   constexpr std::size_t s_PrefixSize = 64 * 1024;
+   const std::filesystem::path path = GetCompiledAssetPath(directory, id);
+   try {
+      std::ifstream file(path, std::ios::binary);
+      if (!file) {
+         throw std::runtime_error(std::format("Failed to open file '{}'", Filesystem::ToUtf8(path)));
+      }
+      std::vector<std::byte> prefix(s_PrefixSize);
+      file.read(reinterpret_cast<char*>(prefix.data()), static_cast<std::streamsize>(prefix.size()));
+      prefix.resize(static_cast<std::size_t>(file.gcount()));
+      BinaryReader reader(prefix);
+      ReadHeader(reader, AssetType::Texture, id);
+      TextureAsset texture;
+      ReadTextureDescription(reader, texture);
+      return texture;
+   } catch (const std::exception& e) {
+      throw std::runtime_error(std::format("Failed to load texture {}: {}", id, e.what()));
    }
 }
 

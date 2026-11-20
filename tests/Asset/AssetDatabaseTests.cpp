@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
+#include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 #include "TemporaryDirectory.h"
@@ -539,4 +540,38 @@ TEST_CASE("Bone mask files compile into bone mask assets, or report their errors
    database.Refresh();
    CHECK(database.CompileStale().failedCount == 1);
    CHECK(findMask()->state == pk::AssetSourceState::Failed);
+}
+
+
+TEST_CASE("Material files compile into material assets named after the file, or report their errors", "[asset][database][material]") {
+   const TestProject project("DatabaseMaterial");
+   const std::filesystem::path path = project.directory.GetPath() / "Assets" / "Red Plastic.pkmat";
+   pk::MaterialAsset material = pk::CreateNewMaterial();
+   material.baseColorFactor = {0.8f, 0.1f, 0.1f, 1.0f};
+   pk::SaveMaterialSource(path, material);
+
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const auto findMaterial = [&]() -> const pk::AssetSource* {
+      const auto source = std::ranges::find(database.GetSources(), pk::AssetImporter::Material, &pk::AssetSource::importer);
+      return source != database.GetSources().end() ? &*source : nullptr;
+   };
+   REQUIRE(findMaterial() != nullptr);
+   database.CompileStale();
+   const pk::AssetSource& source = *findMaterial();
+   CHECK(source.state == pk::AssetSourceState::Compiled);
+   REQUIRE(source.assets.size() == 1);
+   CHECK(source.assets[0].id == source.id);
+   CHECK(source.assets[0].type == pk::AssetType::Material);
+
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   const auto handle = manager.Load<pk::MaterialAsset>(source.id);
+   material.name = "Red Plastic";
+   CHECK(handle.Wait() == material);
+
+   WriteText(path, R"({"format": "Pikzel Material", "version": 1, "roughness": 2})");
+   Touch(path);
+   database.Refresh();
+   CHECK(database.CompileStale().failedCount == 1);
+   CHECK(findMaterial()->state == pk::AssetSourceState::Failed);
 }

@@ -194,6 +194,23 @@ TEST_CASE("Environments are saved with their panorama and sky", "[Scene][Seriali
 }
 
 
+TEST_CASE("Mesh instances are saved with their material overrides, and none when they have none", "[Scene][Serialization]") {
+   const pk::AssetId red{.High = 1, .Low = 2};
+   pk::Scene original;
+   original.Add<pk::MeshInstance>(original.CreateEntity("Painted"), pk::MeshInstance{.Mesh = s_RobotMesh, .Materials = {{}, {.Material = red}}});
+   original.Add<pk::MeshInstance>(original.CreateEntity("Plain"), pk::MeshInstance{.Mesh = s_RobotMesh});
+
+   const std::string text = pk::SerializeScene(original, GetComponents(), s_SceneDirectory);
+   const pk::Scene loaded = pk::DeserializeScene(text, GetComponents(), s_SceneDirectory);
+   const pk::MeshInstance& painted = loaded.Get<pk::MeshInstance>(FindByName(loaded, "Painted"));
+   CHECK(painted.Materials == original.Get<pk::MeshInstance>(FindByName(original, "Painted")).Materials);
+   CHECK_FALSE(pk::FindMaterialOverride(painted, 0));
+   CHECK(pk::FindMaterialOverride(painted, 1) == red);
+   CHECK_FALSE(pk::FindMaterialOverride(painted, 2));
+   CHECK(loaded.Get<pk::MeshInstance>(FindByName(loaded, "Plain")).Materials.empty());
+}
+
+
 TEST_CASE("Cameras are saved with their lens, exposure and whether they are primary", "[Scene][Serialization]") {
    pk::Scene original;
    const pk::Camera camera{.VerticalFov = 0.8f, .NearDistance = 0.05f, .Ev100 = 12.5f, .IsPrimary = true};

@@ -2,6 +2,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
+#include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "PikzelImGui/Scoped.h"
@@ -104,16 +105,17 @@ void DragAsset(const AssetId id, const std::string& label) {
 
 // Whether an asset of this type can be dragged anywhere: a model into the scene, an
 // environment, clip or animation graph onto the component that uses it, a clip or bone mask
-// onto an animation graph's node, and a skeleton onto a bone mask.
+// onto an animation graph's node, a skeleton onto a bone mask, a material onto a mesh's material
+// slot, and a texture onto a material's.
 bool IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture;
 }
 
 
-// Whether a source compiles into a single asset that is edited in the editor (a graph or a bone
-// mask), and so is drawn as a leaf, with nothing to open.
+// Whether a source compiles into a single asset that is edited in the editor (a graph, a bone
+// mask or a material), and so is drawn as a leaf, with nothing to open.
 bool IsEditedSource(const AssetSource& source) {
-   return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask;
+   return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask || source.importer == AssetImporter::Material;
 }
 
 
@@ -281,12 +283,13 @@ void SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& save
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip)
+AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial)
 : Panel("Assets")
 , m_Database(database)
 , m_OnCompiled(std::move(onCompiled))
 , m_OnOpenGraph(std::move(onOpenGraph))
-, m_OnOpenClip(std::move(onOpenClip)) {}
+, m_OnOpenClip(std::move(onOpenClip))
+, m_OnOpenMaterial(std::move(onOpenMaterial)) {}
 
 
 // Compiling and refreshing change the database's list of sources, which the tree is drawn
@@ -297,6 +300,12 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       m_IsRefreshRequested = true;
    }
    ImGui::SetItemTooltip("Look for new, changed and removed files in the Assets folder, and compile what changed. The editor also does this whenever its window regains focus.");
+   ImGui::SameLine();
+   if (ImGui::Button("New Material")) {
+      const AssetSource* selected = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
+      CreateMaterial(selected != nullptr ? selected->path.parent_path() : std::filesystem::path(), "New Material", CreateNewMaterial());
+   }
+   ImGui::SetItemTooltip("Start a material in the folder of the selected file, or in the Assets folder if nothing is selected. Folders also have New Material on their context menus.");
    if (const std::size_t orphanCount = m_Database.GetOrphanedMetaFiles().size(); orphanCount > 0) {
       ImGui::SameLine();
       {
@@ -325,7 +334,14 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
             const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
             ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb), FBX models (.fbx) and HDR panoramas (.hdr) in the project's Assets folder, or make an animation graph in the graph panel.");
          }
-         DrawFolder(BuildFolderTree(m_Database.GetSources()));
+         DrawFolder(BuildFolderTree(m_Database.GetSources()), {});
+         if (ImGui::BeginPopupContextWindow("TreeMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+            if (ImGui::MenuItem("New Material")) {
+               CreateMaterial({}, "New Material", CreateNewMaterial());
+            }
+            ImGui::SetItemTooltip("Start a material in the Assets folder.");
+            ImGui::EndPopup();
+         }
       }
       ImGui::EndChild();
 
@@ -353,10 +369,13 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       m_Database.Refresh();
       m_OnCompiled(m_Database.CompileStale());
       m_JointsSource = {};
-      if (const std::optional<std::filesystem::path> created = std::exchange(m_CreatedMask, std::nullopt)) {
+      if (const std::optional<std::filesystem::path> created = std::exchange(m_CreatedSource, std::nullopt)) {
          const auto source = std::ranges::find(m_Database.GetSources(), *created, &AssetSource::path);
          if (source != m_Database.GetSources().end()) {
             m_SelectedSource = source->id;
+            if (source->importer == AssetImporter::Material) {
+               m_OnOpenMaterial(source->id);
+            }
          }
       }
    }
@@ -372,16 +391,24 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
 }
 
 
-void AssetBrowserPanel::DrawFolder(const Folder& folder) {
+void AssetBrowserPanel::DrawFolder(const Folder& folder, const std::filesystem::path& folderPath) {
    const ImGuiTreeNodeFlags folderFlags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_DefaultOpen;
    for (const Folder& subfolder : folder.folders) {
+      const std::filesystem::path subfolderPath = folderPath / Filesystem::FromUtf8(subfolder.name);
       bool isOpen = false;
       {
          const ScopedTreeRowStyle rowStyle;
          isOpen = ImGui::TreeNodeEx(subfolder.name.c_str(), folderFlags);
       }
+      if (ImGui::BeginPopupContextItem("FolderMenu")) {
+         if (ImGui::MenuItem("New Material")) {
+            CreateMaterial(subfolderPath, "New Material", CreateNewMaterial());
+         }
+         ImGui::SetItemTooltip("Start a material in this folder.");
+         ImGui::EndPopup();
+      }
       if (isOpen) {
-         DrawFolder(subfolder);
+         DrawFolder(subfolder, subfolderPath);
          ImGui::TreePop();
       }
    }
@@ -419,6 +446,11 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
       ImGui::SetItemTooltip("Double-click to open the graph; drag it onto an Animator to play it.");
    } else if (source.importer == AssetImporter::Mask) {
       ImGui::SetItemTooltip("Select to edit the mask's weights; drag it onto the Mask of a Layered Blend or Additive node.");
+   } else if (source.importer == AssetImporter::Material) {
+      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+         m_OnOpenMaterial(source.id);
+      }
+      ImGui::SetItemTooltip("Double-click to edit the material; drag it onto a material slot of a Mesh Instance.");
    }
    if (const AssetInfo* asset = FindDraggableAsset(source)) {
       DragAsset(asset->id, label);
@@ -472,6 +504,19 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
             CreateMask(source, asset);
          }
          ImGui::SetItemTooltip("Start a bone mask for this skeleton, in a new file beside the model.");
+         ImGui::EndPopup();
+      }
+      if (asset.type == AssetType::Material && ImGui::BeginPopupContextItem("MaterialMenu")) {
+         if (ImGui::MenuItem("New Material From This")) {
+            try {
+               MaterialAsset material = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), asset.id);
+               material.name.clear();
+               CreateMaterial(source.path.parent_path(), asset.name, material);
+            } catch (const std::exception& e) {
+               PKZL_LOG_ERROR("Cannot copy the material '{}': {}", asset.name, e.what());
+            }
+         }
+         ImGui::SetItemTooltip("Copy this material into a material file beside the model, which can be edited, and given to the model's meshes in their material slots.");
          ImGui::EndPopup();
       }
       const ScopedTreeRowStyle rowStyle;
@@ -598,6 +643,13 @@ void AssetBrowserPanel::DrawDetails() {
       DrawMaskDetails(*source);
       return;
    }
+   if (source->importer == AssetImporter::Material) {
+      if (ImGui::Button("Edit Material")) {
+         m_OnOpenMaterial(source->id);
+      }
+      ImGui::SetItemTooltip("Open the material in the material editor. Double-clicking it does too.");
+      return;
+   }
    if (!IsModelImporter(source->importer)) {
       ImGui::TextDisabled("No import settings");
       if (ImGui::Button("Reimport")) {
@@ -649,7 +701,7 @@ void AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& s
    }
    try {
       SaveBoneMaskSource(m_Database.GetAssetsDirectory() / path, {.skeleton = skeleton.id});
-      m_CreatedMask = path;
+      m_CreatedSource = path;
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{}", e.what());
@@ -830,6 +882,22 @@ void AssetBrowserPanel::DrawMaskWeights() {
    if (unknownCount > 0) {
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextWrapped("%zu weighted joint%s not in this skeleton, kept as they are.", unknownCount, unknownCount == 1 ? " is" : "s are");
+   }
+}
+
+
+void AssetBrowserPanel::CreateMaterial(const std::filesystem::path& folder, const std::string_view name, const MaterialAsset& material) {
+   const std::string fileName = MakeFileName(name);
+   std::filesystem::path path = folder / Filesystem::FromUtf8(fileName + std::string(MaterialFileExtension));
+   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
+      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", fileName, number, MaterialFileExtension));
+   }
+   try {
+      SaveMaterialSource(m_Database.GetAssetsDirectory() / path, material);
+      m_CreatedSource = path;
+      m_IsRefreshRequested = true;
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
    }
 }
 

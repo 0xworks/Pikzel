@@ -10,6 +10,7 @@ This document describes how a project's source files become assets that the engi
 | `AssetId` | `Asset/AssetId.h` | An asset's identity: an alias of `Guid`. |
 | `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
 | `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture, skeleton and clip asset per part. |
+| `WriteMaterialSource`, `ParseMaterialSource`, `CreateNewMaterial` | `Asset/MaterialFile.h` | Material files (`.pkmat`): materials authored in the editor rather than imported with a model. |
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
 | `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
 | `AssetDatabase` | `Asset/AssetDatabase.h` | The source side: scans a project, keeps `.meta` files, decides what is out of date and compiles it. Editor and tools only. |
@@ -189,9 +190,24 @@ A glTF file could have been compiled into one asset holding everything. Splittin
 - **Sharing.** Two models that use the same texture can refer to one texture asset. (Today each model's textures are its own; shared textures come with standalone texture sources.)
 - **Loading what is used.** A scene that places one mesh from a large model loads that mesh and its materials and textures, not the whole file.
 - **Reloading what changed.** Recompiling a model rewrites all of its files, but the renderer only rebuilds what it was using.
-- **Replacing parts.** A future material override needs only an id to point a mesh instance at a different material.
+- **Replacing parts.** A mesh instance points one of its submeshes at a different material with nothing but the material's id (see [Materials](#materials)).
 
 The cost is more, smaller files, and that a mesh's geometry has its own vertex and index buffer, rather than all of a model's meshes sharing one, so drawing a model binds one buffer pair per mesh rather than per model. That is a few extra binds per model, which the renderer's draw sorting keeps to a minimum.
+
+## Materials
+
+A material says how a surface looks: glTF's metallic-roughness model (base color, metallic, roughness, normal, occlusion, emissive and specular, each a factor and an optional texture, plus alpha mode and double-sidedness), which is the one model the renderer's shader draws. `MaterialAsset` holds it, and comes from one of two places:
+
+- **Imported with a model.** Each of a model's materials becomes a `MaterialAsset`, compiled from the model like its meshes. It cannot be edited: the model file is its source, and the next import would undo any edit.
+- **A material file** (`.pkmat`, `Asset/MaterialFile.h`), JSON in the Assets folder, compiled by the `material` importer into one `MaterialAsset` with the file's id and named after the file. The editor makes them (*New Material* on a folder, or *New Material From This* on a model's material, which copies it) and edits them in the material editor panel.
+
+A mesh names a material for each of its submeshes. A `MeshInstance` can override any of them (`MeshInstance::Materials`, by submesh index), which is how a material file, or another model's material, reaches a mesh: the override is the instance's, so one entity is repainted without touching the mesh or any other entity using it.
+
+**Why per instance, rather than on the mesh or the model.** Unity and Unreal both do this, and for the same reason: the common case is "this crate is red", not "every crate is red". Changing every use of a model's material is also wanted, and is what a remap in the model's import settings would do (a material name to a material file, applied by the splitter): the mesh itself would then name the file's material. That is left until it is needed. Overriding per submesh index rather than per material name keeps the instance independent of how the model names its materials, at the cost of the override pointing at the wrong part if the modelling tool reorders a mesh's parts.
+
+**Why the material file holds the same fields as the asset.** A material file is the asset in readable form: compiling checks it and copies it. A material graph or a choice of shaders would make the source richer than the compiled form, which is when the two would be worth keeping apart.
+
+**Textures.** A material file refers to textures by id, and the only textures so far are those imported with models, so an authored material uses a model's textures. A texture is imported in the color space its slot needs (sRGB for color, linear for data), so a texture used in another kind of slot is decoded wrongly; standalone texture sources, with a color space of their own, are the fix (see [Not yet](#not-yet)).
 
 ### Skeletons
 
@@ -233,6 +249,8 @@ Handles to the old version stay valid, and keep the old asset, until they are re
 
 Entities already created from a model keep the hierarchy they were created with; only what they refer to is reloaded. Applying a changed hierarchy to existing instances is what prefabs will do.
 
+A material being edited is shown before it is saved: the editor gives the edited `MaterialAsset` to the asset manager (`AssetManager::Add`, which later loads of the id return) and to the renderer (`SceneRenderer::ReplaceMaterial`, which updates its GPU copy in place). Applying the edit saves and compiles the file, and the reload above replaces both with the compiled version.
+
 ## The command-line compiler
 
 ```
@@ -248,11 +266,12 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 `tests/Asset/` covers the pipeline headlessly:
 
 - `tests/Core/GuidTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
-- `AssetFileTests.cpp`: every asset type survives writing and reading, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
+- `AssetFileTests.cpp`: every asset type survives writing and reading, a texture's description is read without its texels, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected.
 - `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, channels on other nodes skipped, root motion extracted from the joint named, overridden or discarded per clip, and events added and kept inside their clip.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
-- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, and cleanup after a source is deleted.
+- `MaterialFileTests.cpp`: material files round-trip every field, fields left out take glTF's defaults, and values out of glTF's ranges are rejected.
+- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, and material and bone mask files compiling into assets of their own.
 
 ## Not yet
 

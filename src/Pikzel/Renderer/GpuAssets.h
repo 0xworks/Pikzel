@@ -128,4 +128,10 @@ GpuMesh UploadMesh(GraphicsDevice& device, const MeshAsset& mesh);
 // single-sided), for submeshes that have none.
 GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, uint32_t setIndex, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler);
 
+// Gives an existing material new values and textures, keeping its descriptor set, which is
+// rewritten. For previewing a material as it is edited: descriptor sets are never returned to
+// the pool (see DescriptorPool), so making a new material for every edit would use it up. The
+// GPU must not be using the material: wait for it first.
+void UpdateMaterial(GraphicsDevice& device, GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler);
+
 }

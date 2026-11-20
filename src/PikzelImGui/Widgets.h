@@ -123,8 +123,12 @@ EditResult InputText(const char* label, std::string& value);
 EditResult Combo(const char* label, int& index, std::span<const char* const> items);
 
 // A color picker for a linear RGB color, such as a light's. Colors are picked and shown in
-// sRGB, as in every other program, and converted to linear in and out.
-EditResult LinearColor(const char* label, std::array<float, 3>& value);
+// sRGB, as in every other program, and converted to linear in and out. An HDR color may be
+// made brighter than 1, as an emissive color may.
+EditResult LinearColor(const char* label, std::array<float, 3>& value, bool isHdr = false);
+
+// The same, with an alpha, which is not converted: alpha is coverage, not light.
+EditResult LinearColorAlpha(const char* label, std::array<float, 4>& value);
 
 }
 

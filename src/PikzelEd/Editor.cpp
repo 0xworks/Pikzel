@@ -21,6 +21,7 @@
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/InputPanel.h"
+#include "PikzelEd/Panels/MaterialEditorPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/ScriptsPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
@@ -227,6 +228,25 @@ Editor::Editor(const EditorSettings& settings)
       ReloadCompiledAssets(result);
    });
    m_ClipViewer = clipViewer.get();
+   auto materialEditor = std::make_unique<MaterialEditorPanel>(
+      m_Device,
+      m_ImGui.GetRenderer(),
+      m_AssetManager,
+      m_AssetDatabase,
+      m_SwapChain.GetFramesInFlight(),
+      [this](const CompileResult& result) {
+         ReloadCompiledAssets(result);
+      },
+      // An edited material is given to the asset manager, so that anything loading it from now
+      // on gets the edit, and replaced on the GPU, so that the scene shows it on the next frame.
+      // Compiling the material once the edit is applied invalidates both, so the compiled file
+      // takes over again (see ReloadCompiledAssets).
+      [this](const AssetId id, const MaterialAsset& material) {
+         m_AssetManager.Add(id, material);
+         m_SceneRenderer.ReplaceMaterial(id, material);
+      }
+   );
+   m_MaterialEditor = materialEditor.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
       m_AssetDatabase,
       [this](const CompileResult& result) {
@@ -237,11 +257,15 @@ Editor::Editor(const EditorSettings& settings)
       },
       [this](const AssetId clip) {
          m_ClipViewer->Open(clip);
+      },
+      [this](const AssetId material) {
+         m_MaterialEditor->Open(material);
       }
    );
    m_Panels.push_back(std::move(assetBrowser));
    m_Panels.push_back(std::move(graphPanel));
    m_Panels.push_back(std::move(clipViewer));
+   m_Panels.push_back(std::move(materialEditor));
    auto scriptsPanel = std::make_unique<ScriptsPanel>(
       m_ScriptProject,
       ScriptsPanel::Callbacks{
@@ -362,6 +386,7 @@ EditorExit Editor::Run() {
       }
       m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
+      m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
    }
@@ -598,6 +623,7 @@ void Editor::ReloadCompiledAssets(const CompileResult& result) {
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
    m_World.GetAnimation().InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
+   m_MaterialEditor->InvalidateAssets(result.changedAssets);
 }
 
 
@@ -744,14 +770,14 @@ void Editor::UpdateTitle() {
 
 // A panel added to the editor after the user's layout was saved has no place in it, and ImGui
 // would show it as a small floating window. It joins the tabs it would share in the default
-// layout instead (the viewport's, for the clip viewer, which needs the room, and the console's
-// for the rest), and from then on the layout remembers it like any other.
+// layout instead (the viewport's, for the clip viewer and the material editor, which need the
+// room, and the console's for the rest), and from then on the layout remembers it like any other.
 void Editor::DockNewPanel(const Panel& panel) {
    const std::string& name = panel.GetName();
    if (ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
       return;
    }
-   const char* neighbour = &panel == m_ClipViewer ? "Viewport" : "Console";
+   const char* neighbour = &panel == m_ClipViewer || &panel == m_MaterialEditor ? "Viewport" : "Console";
    if (const ImGuiWindow* window = ImGui::FindWindowByName(neighbour); window != nullptr && window->DockId != 0) {
       ImGui::SetNextWindowDockID(window->DockId);
    }
@@ -1272,9 +1298,10 @@ void Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("Assets", bottom);
       ImGui::DockBuilderDockWindow("Console", bottom);
       ImGui::DockBuilderDockWindow("Scripts", bottom);
-      // The graph panel and clip viewer share the centre with the viewport, as tabs behind it.
+      // The graph panel, clip viewer and material editor share the centre with the viewport, as tabs behind it.
       ImGui::DockBuilderDockWindow("Graph", center);
       ImGui::DockBuilderDockWindow("Clip Viewer", center);
+      ImGui::DockBuilderDockWindow("Material Editor", center);
       ImGui::DockBuilderDockWindow("Viewport", center);
 
       // A node holding a single panel does not need a tab bar, so it starts hidden, which

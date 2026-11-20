@@ -6,6 +6,7 @@
 #include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
+#include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
@@ -54,6 +55,8 @@ constexpr std::string_view s_GraphImporter = "graph";
 constexpr uint32_t s_GraphImporterVersion = 1;
 constexpr std::string_view s_MaskImporter = "mask";
 constexpr uint32_t s_MaskImporterVersion = 1;
+constexpr std::string_view s_MaterialImporter = "material";
+constexpr uint32_t s_MaterialImporterVersion = 1;
 
 // The widest a panorama is kept. The renderer turns a panorama into a cube of 512 x 512
 // texels per face (see EnvironmentMaps.cpp), whose faces each span 90 degrees, so about
@@ -122,6 +125,9 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
    if (extension == BoneMaskFileExtension) {
       return AssetImporter::Mask;
    }
+   if (extension == MaterialFileExtension) {
+      return AssetImporter::Material;
+   }
    return std::nullopt;
 }
 
@@ -138,6 +144,8 @@ std::string_view GetImporterName(const AssetImporter importer) {
          return s_GraphImporter;
       case AssetImporter::Mask:
          return s_MaskImporter;
+      case AssetImporter::Material:
+         return s_MaterialImporter;
    }
    return s_GltfImporter;
 }
@@ -155,6 +163,8 @@ uint32_t GetImporterVersion(const AssetImporter importer) {
          return s_GraphImporterVersion;
       case AssetImporter::Mask:
          return s_MaskImporterVersion;
+      case AssetImporter::Material:
+         return s_MaterialImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -811,6 +821,12 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
          // mask: compiling checks it, and puts it in the form the runtime loads.
          BoneMaskSource mask = LoadBoneMaskSource(sourcePath);
          ImportedAsset<BoneMaskAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .skeleton = mask.skeleton, .mask = std::move(mask.mask)}};
+         WriteAssetFile(m_CompiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
+      } else if (source.importer == AssetImporter::Material) {
+         // A material is a single asset, whose id is the source's own, named after its file.
+         ImportedAsset<MaterialAsset> imported{.id = source.id, .asset = LoadMaterialSource(sourcePath)};
+         imported.asset.name = Filesystem::ToUtf8(source.path.stem());
          WriteAssetFile(m_CompiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
       } else {
