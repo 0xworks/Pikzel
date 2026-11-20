@@ -955,12 +955,13 @@ struct PhysicsWorld::Impl {
       });
    }
 
-   // The sensors a kinematic character's capsule, with its feet at position, is inside. Box3D's
-   // sensors only notice shapes, and the character has none, so the world asks instead: an overlap
-   // query whose filter finds only the sensors that accept the character's layer (see
-   // CollisionFilters.h).
+   // The sensors a kinematic character, with its feet at position, is inside. Box3D's sensors only
+   // notice shapes, and the character has none, so the world asks instead: an overlap query whose
+   // filter finds only the sensors that accept the character's layer (see CollisionFilters.h). The
+   // query's capsule reaches down to the feet, as a dynamic character's sensor visitor does, so a
+   // thin sensor on the floor notices the character.
    std::vector<Entity> FindSensorsAround(const CharacterController& controller, const b3Pos position) const {
-      const b3Capsule capsule = MakeCharacterCapsule(controller);
+      const b3Capsule capsule = MakeCharacterSensorCapsule(controller);
       const std::array<b3Vec3, 2> points = {capsule.center1, capsule.center2};
       const b3ShapeProxy proxy{.points = points.data(), .count = 2, .radius = capsule.radius};
       std::vector<Entity> sensors;

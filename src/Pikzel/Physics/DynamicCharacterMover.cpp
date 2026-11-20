@@ -1,5 +1,7 @@
 #include "Pikzel/Physics/DynamicCharacterMover.h"
 
+#include "Pikzel/Physics/CollisionFilters.h"
+
 #include <box3d/box3d.h>
 
 #include <algorithm>
@@ -68,7 +70,23 @@ void DynamicCharacterMover::Create(const b3WorldId world, const CharacterControl
    // braking itself (see Step); restitution would bounce it off walls.
    shapeDef.baseMaterial.friction = 0.0f;
    shapeDef.baseMaterial.restitution = 0.0f;
-   b3CreateCapsuleShape(m_Body, &shapeDef, &m_Capsule);
+   // Sensors see the sensor visitor instead (below). With both, a character in a tall sensor
+   // would enter it twice.
+   b3ShapeDef capsuleDef = shapeDef;
+   capsuleDef.enableSensorEvents = false;
+   b3CreateCapsuleShape(m_Body, &capsuleDef, &m_Capsule);
+
+   // The sensor visitor: a capsule reaching down to the feet, which only sensors see (see
+   // MakeSensorVisitorFilter). It has no mass and collides with nothing, so it changes nothing about
+   // how the character moves.
+   b3ShapeDef visitorDef = shapeDef;
+   visitorDef.density = 0.0f;
+   visitorDef.filter = MakeSensorVisitorFilter(shapeDef.filter);
+   visitorDef.enableSensorEvents = true;
+   visitorDef.enableContactEvents = false;
+   visitorDef.enableHitEvents = false;
+   const b3Capsule visitor = MakeCharacterSensorCapsule(controller);
+   b3CreateCapsuleShape(m_Body, &visitorDef, &visitor);
 
    CreateMoverJoint(m_Anchor, controller.MaxGroundForce);
 }

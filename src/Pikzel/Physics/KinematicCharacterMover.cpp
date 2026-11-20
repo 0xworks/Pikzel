@@ -143,6 +143,12 @@ b3Capsule MakeCharacterCapsule(const CharacterController& controller) {
 }
 
 
+b3Capsule MakeCharacterSensorCapsule(const CharacterController& controller) {
+   const CharacterCapsule capsule = GetCharacterCapsule(controller);
+   return {.center1 = {0.0f, capsule.radius, 0.0f}, .center2 = {0.0f, capsule.upperCenter, 0.0f}, .radius = capsule.radius};
+}
+
+
 void MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, const b3Vec3 move, const b3QueryFilter filter, const float gravity, const float deltaTime) {
    const b3Capsule capsule = MakeCharacterCapsule(controller);
    const b3Pos start = state.position;

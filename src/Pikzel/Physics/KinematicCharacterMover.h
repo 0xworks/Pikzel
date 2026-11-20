@@ -76,6 +76,11 @@ namespace Pikzel {
 // The capsule of controller (see GetCharacterCapsule), relative to the character's feet.
 b3Capsule MakeCharacterCapsule(const CharacterController& controller);
 
+// The capsule sensors see the character as: the same, but reaching down to its feet, where the
+// one it moves stops StepHeight short. Without it, a thin sensor lying on the floor would never
+// notice a character walking over it (see "Sensors at floor level" in docs/Physics.md).
+b3Capsule MakeCharacterSensorCapsule(const CharacterController& controller);
+
 // What a character keeps between frames that is not in its component.
 struct KinematicCharacterMoverState {
    // Where the character's feet are, in world space.

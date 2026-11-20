@@ -36,6 +36,11 @@
 //    their own accord) would have a ray stop at a trigger volume, and a kinematic character walk
 //    into one as if it were a wall.
 //
+// A character's sensor visitor (see MakeSensorVisitorFilter) is a shape that only sensors see:
+// (category = bit L, mask = SensorCategory). It collides with no solid shape, which does not have
+// SensorCategory as its category; a sensor accepting layer L notices it; and no query hits it,
+// because no query's category has SensorCategory in it.
+//
 // Giving sensors one shared category, rather than a second bit per layer, is what leaves room
 // for 32 layers in 64 bits, and the layer test still happens, on the sensor's mask.
 namespace Pikzel {
@@ -57,12 +62,23 @@ inline b3Filter MakeShapeFilter(const CollisionLayers& layers, const uint32_t la
 }
 
 
-// A query that hits solid shapes on the layers in layerMask. Its category has every bit set,
-// so that it is accepted by every solid shape, whatever that shape's layer collides with: a
-// query for Debris finds debris, even though debris collides with nothing on the query's side.
+// The filter of a shape that sensors notice and nothing else does: a character's sensor visitor,
+// which reaches down to its feet where its capsule does not (see "Sensors at floor level" in
+// docs/Physics.md). It is on the same layer as solidFilter, the character's capsule, so sensors
+// treat it as they would the capsule, but accepts only sensors, so it collides with nothing.
+inline b3Filter MakeSensorVisitorFilter(const b3Filter& solidFilter) {
+   b3Filter filter = solidFilter;
+   filter.maskBits = SensorCategory;
+   return filter;
+}
+
+// A query that hits solid shapes on the layers in layerMask. Its category has every bit set but
+// SensorCategory, so that it is accepted by every solid shape, whatever that shape's layer collides
+// with (a query for Debris finds debris, even though debris collides with nothing on the query's
+// side), but not by a sensor visitor, which accepts nothing else.
 inline b3QueryFilter MakeQueryFilter(const uint32_t layerMask) {
    b3QueryFilter filter = b3DefaultQueryFilter();
-   filter.categoryBits = ~uint64_t{0};
+   filter.categoryBits = ~SensorCategory;
    filter.maskBits = layerMask;
    return filter;
 }
