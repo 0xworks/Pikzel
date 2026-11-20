@@ -97,7 +97,7 @@ Each mesh asset has its own vertex and index buffer, rather than all of a model'
 1. **Gather draws.** Every entity with a `MeshInstance` and `WorldTransform` contributes one draw per submesh, with its model matrix and normal matrix (the inverse transpose of the 3x3 part). Transforms with a zero determinant (hidden) are skipped, and negative ones (mirrored) swap the culled face. Each draw's world-space bounding sphere is computed for sorting and culling, and the box around all of them becomes the scene's bounds for the frame. Meshes still loading are skipped, and requested. Draws are split into opaque and blended; opaque ones are sorted by pipeline, mesh and material so each is bound as few times as possible, and blended ones back to front.
 2. **Gather lights.** Every entity with a `Light` and `WorldTransform` becomes a `GpuLight`, up to 16 (the fixed array in the frame constants).
 3. **Choose shadow casters.** The brightest directional light gets cascaded shadows; the brightest four spot and four point lights get shadow maps.
-4. **Shadow passes**, then the **main pass** into the view's HDR target: opaque surfaces, the skybox, blended surfaces.
+4. **Shadow passes**, then the **main pass** into the view's HDR target, in two parts: opaque surfaces and the skybox; then, if the view has blended surfaces, a **copy of the opaque scene** with a chain of blurrier levels (see [Scene colour](#scene-colour)), and the blended surfaces, which can read it.
 5. **Bloom**, from the HDR target into the view's bloom chain, unless the view turns it off (see [Bloom](#bloom)).
 6. **Tone mapping** into the caller's target, with the bloom mixed in, then the skeletons and debug lines over it.
 
@@ -124,11 +124,11 @@ The main pass does not draw into the target the caller gives `Render`. It draws 
 Why a separate target, rather than tone mapping each fragment as it is written:
 
 - **Blending is on light.** A blended surface mixes its light with the light behind it, and only the result is compressed. Tone mapping per fragment blends compressed values, which is wrong wherever a blended surface crosses a highlight.
-- **Post-processing needs the light.** Bloom spreads light from bright pixels into their neighbours, which needs to know how bright they are; after tone mapping, a highlight and a white wall are both nearly 1. Automatic exposure measures the scene's brightness, and refraction (OpenPBR's transmission) samples the scene behind a surface. All of these read the HDR target.
+- **Post-processing needs the light.** Bloom spreads light from bright pixels into their neighbours, which needs to know how bright they are; after tone mapping, a highlight and a white wall are both nearly 1. Automatic exposure measures the scene's brightness, and refraction (OpenPBR's transmission) samples the scene behind a surface (see [Scene colour](#scene-colour)). All of these read the HDR target.
 
 **Format.** `RGBA16Float`, 8 bytes per pixel. Half floats hold up to about 65,000 with 11 bits of precision, ample for pre-exposed values. `R11G11B10Float` would halve the memory and bandwidth, at the cost of alpha, a little precision in blue, and another format in the engine; that is worth revisiting when profiling says bandwidth matters.
 
-**One per view, per frame in flight.** Each view's `ViewResources` holds its own HDR target, made the size of the view's target and made again when that size changes. Views in one frame then never share a texture, so no barriers order one view's tone mapping before the next view's main pass, and an editor's viewports and previews can each be any size. Keeping one per frame in flight, like the view's other resources, means a texture is only replaced or reused once the GPU has finished the frame that last used it, so a resize needs no wait. The cost is memory: at 1920x1080, 16 MB per view per frame in flight, plus about 5.5 MB for the bloom chain beside it (see [Bloom](#bloom)). A single texture shared by all views and frames would save that, at the price of the synchronisation above.
+**One per view, per frame in flight.** Each view's `ViewResources` holds its own HDR target, made the size of the view's target and made again when that size changes. Views in one frame then never share a texture, so no barriers order one view's tone mapping before the next view's main pass, and an editor's viewports and previews can each be any size. Keeping one per frame in flight, like the view's other resources, means a texture is only replaced or reused once the GPU has finished the frame that last used it, so a resize needs no wait. The cost is memory: at 1920x1080, 16 MB per view per frame in flight, plus about 5.5 MB for the bloom chain and 21 MB for the scene colour chain beside it (see [Bloom](#bloom) and [Scene colour](#scene-colour)). A single texture shared by all views and frames would save that, at the price of the synchronisation above.
 
 **Debug lines after tone mapping.** The skeletons and debug lines are drawn in the tone mapping pass, after the full-screen triangle, so their colors are shown as given rather than passed through the tone mapper. They are drawn without a depth test, so that pass needs no depth target.
 
@@ -153,9 +153,38 @@ Real lenses, and eyes, scatter a little of every point's light over the image ar
 
 **What it costs.** About 5.5 MB per view per frame in flight at 1920x1080 (960x540 `RGBA16Float`, plus a third for the smaller levels). Up to eleven small dispatches: the first downsample reads the full HDR image once, and every later pass touches a quarter of the pixels of the one before, so the chain costs roughly as much as one full-screen pass. The tone mapping pass gains nine bilinear samples of a half-size texture per pixel. With `bloomStrength` 0, the passes are skipped and the bloom texture is not read. These costs have not been measured yet.
 
-**Later.** The downsampled levels are progressively blurred copies of the scene, which is also what rough refraction (OpenPBR's transmission) needs to sample behind a surface. That use would need the down levels kept, rather than added to in place.
+**Not shared with refraction.** The downsampled levels are progressively blurred copies of the scene, which is also what rough refraction needs, but bloom's cannot serve it: bloom runs after the blended surfaces, which refraction must come before; its first level is half size and Karis-weighted; and the upsampling adds into the down levels in place. Refraction has a chain of its own (see [Scene colour](#scene-colour)), which reuses bloom's downsampling shader.
 
 The editor's viewport has a **Bloom** checkbox, which sets the strength to 0 when cleared, through either camera.
+
+### Scene colour
+
+A transmissive surface (glass, water, OpenPBR's transmission) shows the scene behind it, bent by refraction and blurred by the surface's roughness. While it is drawn, that scene is in the HDR target, which is being rendered into and so cannot be read. The renderer therefore copies it:
+
+1. The main pass ends after the opaque surfaces and the skybox.
+2. The HDR target is copied (`CommandList::CopyTexture`) into level 0 of the view's **scene colour** texture, the same size and format.
+3. Each further level is downsampled from the one above with `Bloom.slang`'s 13-tap filter, through the same compute pipeline bloom uses for its later levels.
+4. A second pass, over the same HDR and depth targets without clearing them, draws the blended surfaces, with the whole chain bound in the frame set (`g_SceneColor`, `t6`, with a trilinear, clamped sampler, `s2`).
+
+Tier 3 of the [OpenPBR plan](OpenPbrPlan.md#tier-3-transmission-subsurface-and-volume) builds refraction on it: a transmissive pixel offsets its screen position along the refracted ray and reads the level its roughness calls for.
+
+**Full size, then halving.** Level 0 is a full-size copy, so that clear glass and still water, the commonest transmissive surfaces, are as sharp as the scene behind them. A half-size first level, as bloom has, would halve the copy's memory and bandwidth but blur every clear pane. Each further level halves the one before, up to eight levels in all (fewer for small views, stopping before a level is under 8 texels across): level 7 blurs over about 128 pixels, which covers frosted glass, and smaller levels would only add a smear of the whole screen. Bloom's first, Karis-weighted downsample is not used: it suppresses single bright pixels, which here would only dim small highlights seen through glass.
+
+**A copy, not a shader.** Level 0 is written by the GPU's copy hardware rather than by a compute shader, so it needs no pipeline or descriptors, and it is the fastest way to duplicate a texture. The levels below need filtering, so they are compute passes.
+
+**Barriers.** The HDR target moves from `ColorAttachment` to `CopySource` for the copy and back for the second pass, which also orders the copy after the opaque drawing and the blended drawing after the copy. Level 0 of the scene colour texture is a `CopyDestination` while copied into; the others are `Storage` while written and become `ShaderResource` one by one, as bloom's do (see `CopySceneColor` in `SceneRenderer.cpp`).
+
+**Opaque draws must not read it.** The frame set is shared by every draw of the main pass, so the copy is bound while the opaque surfaces are drawn, before it holds anything. Both APIs expect a bound texture to be in the state its view was made for, even if no shader reads it, so the whole texture is moved from `Undefined` to `ShaderResource` before the opaque pass. Its contents are then undefined until the copy, and only blended materials may sample it. A separate descriptor set, bound only for blended draws, would enforce that, at the cost of a second pipeline layout for the blended pipelines and materials' sets that work with both; a rule stated in the shader is enough while one shading path reads it.
+
+**Skipped without blended surfaces.** A view with no blended draws skips the copy, the chain and the split, and draws in one pass as before: nothing would read the copy. Its scene colour texture is still moved to `ShaderResource`, as above.
+
+**Known limits.** These follow from copying once, before the blended surfaces, and are shared by every renderer that refracts this way:
+
+- A transmissive surface sees only opaque surfaces and the sky behind it, not other blended surfaces: a glass behind a glass shows nothing of the first, and particles behind water vanish when seen through it. Copying again between blended surfaces would fix it, at one copy per layer.
+- What is off screen cannot be seen through it. A refracted ray that leaves the screen reads the edge of the image (the sampler clamps), which shows as stretched pixels near the borders.
+- What is in front of the transmissive surface is in the copy too, and strong refraction can pull it in, so a nearby object seems to appear inside the glass. Comparing the depth at the sampled position with the surface's would reject those samples, but the depth buffer is not copied yet.
+
+**What it costs.** Per view per frame in flight: at 1920x1080, a full-size `RGBA16Float` level (16 MB) and a third as much again for the smaller levels, about 21 MB in all, and seven downsampling descriptor sets. Per frame, with blended surfaces: one full-size copy, the downsampling passes (about a third of a full-screen pass, like bloom's chain), an extra render pass, and a handful of barriers. Without them: one barrier. None of this has been measured yet.
 
 ## Entity ids
 

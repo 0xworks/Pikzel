@@ -153,6 +153,8 @@ enum FrameBinding : uint32_t {
    FrameBindingPointShadowMaps,
    FrameBindingSampler,
    FrameBindingShadowSampler,
+   FrameBindingSceneColor,
+   FrameBindingSceneColorSampler,
 };
 
 // Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
@@ -248,6 +250,17 @@ constexpr uint32_t s_MinBloomMipSize = 8;
 // Bloom.slang declares a group size of 8x8 threads.
 constexpr uint32_t s_BloomGroupSize = 8;
 
+// The copy of the opaque scene that blended surfaces read (see "Scene colour" in
+// SceneRenderer.h). Mip 0 is the HDR target's full size, so that smooth refraction, which
+// samples it, is as sharp as the scene behind it; half size would blur every clear pane of
+// glass, which is the commonest case, and the copy is cheap next to the main pass. Each
+// further level halves the one before, blurred by Bloom.slang's 13-tap downsample, for rough
+// refraction to sample by roughness. Eight levels blur over about 2^7 = 128 pixels, as wide
+// as frosted glass needs; smaller levels would add little but a smear of the whole screen.
+// Like bloom's, the chain stops before a level is smaller than s_MinSceneColorMipSize across.
+constexpr uint32_t s_MaxSceneColorMipCount = 8;
+constexpr uint32_t s_MinSceneColorMipSize = 8;
+
 // Positions of the ranges in the bloom passes' descriptor set, as in Bloom.slang.
 enum BloomBinding : uint32_t {
    BloomBindingOutput,
@@ -306,9 +319,10 @@ Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat, const 
          .vertexStride = sizeof(MeshVertex),
          .descriptorSets = {
             // s_FrameSetIndex: per-frame constants b0, the environment maps t0-t2, the shadow
-            // maps t3-t5 (cascades, spot lights, point lights), the environment sampler s0
-            // and the shadow maps' comparison sampler s1, in space1, in the order of
-            // FrameBinding.
+            // maps t3-t5 (cascades, spot lights, point lights), the environment sampler s0,
+            // the shadow maps' comparison sampler s1, and the copy of the opaque scene t6 with
+            // its sampler s2 (see "Scene colour" in SceneRenderer.h), in space1, in the order
+            // of FrameBinding.
             {
                .registerSpace = 1,
                .ranges = {
@@ -321,6 +335,8 @@ Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat, const 
                   {.type = DescriptorType::Texture, .baseRegister = 5},
                   {.type = DescriptorType::Sampler, .baseRegister = 0},
                   {.type = DescriptorType::Sampler, .baseRegister = 1},
+                  {.type = DescriptorType::Texture, .baseRegister = 6},
+                  {.type = DescriptorType::Sampler, .baseRegister = 2},
                },
             },
             GetMaterialSetLayout(),
@@ -865,6 +881,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
 , m_BloomSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
+, m_SceneColorSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_SkyboxPipeline(CreateSkyboxPipeline(device, s_HdrFormat, settings.depthFormat))
 , m_SkinningPipeline(CreateSkinningPipeline(device))
 , m_LinesPipeline(CreateLinesPipeline(device, settings.colorFormat))
@@ -1621,6 +1638,11 @@ SceneRenderer::ViewResources& SceneRenderer::AcquireViewResources() {
             view.bloomUpsampleSets.emplace_back(m_Device, m_BloomUpsamplePipeline, 0).SetSampler(BloomBindingSampler, m_BloomSampler);
          }
       }
+      // Level 0 of the scene colour chain is copied, not downsampled, so it needs no set.
+      for (uint32_t mip = 1; mip < s_MaxSceneColorMipCount; ++mip) {
+         view.sceneColorDownsampleSets.emplace_back(m_Device, m_BloomDownsamplePipeline, 0).SetSampler(BloomBindingSampler, m_BloomSampler);
+      }
+      view.frameSet.SetSampler(FrameBindingSceneColorSampler, m_SceneColorSampler);
       view.toneMapSet.SetSampler(ToneMapBindingSampler, m_BloomSampler);
       frameViews.push_back(std::move(view));
    }
@@ -1800,6 +1822,17 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // Undefined: last frame's contents are cleared anyway, and the tone mapping that read them
    // belongs to a frame the GPU has finished.
    commandList.TransitionTexture(hdrTexture, TextureState::Undefined, TextureState::ColorAttachment);
+
+   // The scene colour texture is bound in the frame set, which every draw of the main pass
+   // binds, the opaque ones included, and both APIs expect a bound texture to be in the layout
+   // its view was made for, even where no shader reads it. So it is moved to ShaderResource
+   // before the opaque surfaces are drawn, whether or not this view copies into it later.
+   // Undefined: what it held is not wanted, as only the copy below gives it meaning, and its
+   // last readers belong to a frame the GPU has finished. Until the copy, its contents are
+   // undefined, so opaque surfaces must never sample it.
+   const Texture& sceneColorTexture = *resources.sceneColor;
+   commandList.TransitionTexture(sceneColorTexture, TextureState::Undefined, TextureState::ShaderResource);
+
    commandList.BeginRendering({
       .colorTarget = &hdrTarget,
       .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it, if it is shown
@@ -1861,8 +1894,21 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       boundPipeline = nullptr;
    }
 
-   for (const DrawItem& item : m_BlendedItems) {
-      draw(item);
+   // Blended surfaces, in a second pass over the same targets, after the opaque scene has been
+   // copied for them to read (see "Scene colour" in SceneRenderer.h). The pass has to be split
+   // there: a texture cannot be copied while it is being rendered into. Neither target is
+   // cleared, so the second pass carries on from what the first left.
+   //
+   // A view with no blended surfaces skips the copy and the split entirely: nothing would read
+   // the copy, and the copy and its chain cost about as much as a full-screen pass.
+   if (!m_BlendedItems.empty()) {
+      commandList.EndRendering();
+      CopySceneColor(commandList, resources);
+      commandList.BeginRendering({.colorTarget = &hdrTarget, .depthTarget = &depthTarget});
+      boundPipeline = nullptr;
+      for (const DrawItem& item : m_BlendedItems) {
+         draw(item);
+      }
    }
 
    commandList.EndRendering();
@@ -1940,6 +1986,23 @@ void SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t 
    resources.toneMapSet.SetTexture(ToneMapBindingScene, *resources.hdrTarget);
    // Mip 0 alone, the sum of the whole chain once the upsampling is done.
    resources.toneMapSet.SetTextureMipLevel(ToneMapBindingBloom, bloom, 0);
+
+   // The scene colour chain, full size (see s_MaxSceneColorMipCount). CopyDestination needs
+   // no usage flag of its own: every texture can be copied into.
+   uint32_t sceneColorMipCount = 1;
+   while (sceneColorMipCount < s_MaxSceneColorMipCount && GetMipDimension(std::min(width, height), sceneColorMipCount) >= s_MinSceneColorMipSize) {
+      ++sceneColorMipCount;
+   }
+   resources.sceneColor.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ShaderResource | TextureUsage::Storage, .mipCount = sceneColorMipCount});
+   const Texture& sceneColor = *resources.sceneColor;
+   // Set i - 1 writes level i from level i - 1, as bloom's do.
+   for (uint32_t mip = 1; mip < sceneColorMipCount; ++mip) {
+      DescriptorSet& set = resources.sceneColorDownsampleSets[mip - 1];
+      set.SetStorageTexture(BloomBindingOutput, sceneColor, mip);
+      set.SetTextureMipLevel(BloomBindingInput, sceneColor, mip - 1);
+   }
+   // Blended surfaces read every level, through one view, choosing the level by roughness.
+   resources.frameSet.SetTexture(FrameBindingSceneColor, sceneColor);
 }
 
 
@@ -1980,6 +2043,42 @@ void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& r
       dispatch(mip);
    }
    commandList.TransitionTexture(bloom, Storage, ShaderResource, 0, 1);
+}
+
+
+// The HDR target is copied into level 0, on the copy hardware, and each further level is then
+// downsampled from the one above with Bloom.slang's plain 13-tap filter. Its first pass, with
+// Karis averaging, is not used: it exists to stop single bright pixels from blooming into
+// blobs, and here it would only dim small highlights seen through glass.
+//
+// The barriers follow bloom's pattern (see RenderBloom): each level moves from Storage to
+// ShaderResource once written, so that the next pass can read it. The HDR target goes from
+// ColorAttachment to CopySource and back, which also makes the copy wait for the opaque
+// surfaces and the skybox to be drawn, and the blended surfaces wait for the copy to read it.
+void SceneRenderer::CopySceneColor(CommandList& commandList, const ViewResources& resources) {
+   using enum TextureState;
+   const Texture& hdr = *resources.hdrTarget;
+   const Texture& sceneColor = *resources.sceneColor;
+   const uint32_t mipCount = sceneColor.GetMipCount();
+
+   // From ShaderResource, the state Render left every level in before the opaque pass.
+   // Undefined would also do, as every level is about to be overwritten, but naming the real
+   // state documents it.
+   commandList.TransitionTexture(sceneColor, ShaderResource, CopyDestination, 0, 1);
+   if (mipCount > 1) {
+      commandList.TransitionTexture(sceneColor, ShaderResource, Storage, 1);
+   }
+   commandList.TransitionTexture(hdr, ColorAttachment, CopySource);
+   commandList.CopyTexture(hdr, sceneColor, 0);
+   commandList.TransitionTexture(hdr, CopySource, ColorAttachment);
+   commandList.TransitionTexture(sceneColor, CopyDestination, ShaderResource, 0, 1);
+
+   commandList.BindPipeline(m_BloomDownsamplePipeline);
+   for (uint32_t mip = 1; mip < mipCount; ++mip) {
+      commandList.BindDescriptorSet(0, resources.sceneColorDownsampleSets[mip - 1]);
+      commandList.Dispatch(BloomGroupCount(GetMipDimension(sceneColor.GetWidth(), mip)), BloomGroupCount(GetMipDimension(sceneColor.GetHeight(), mip)));
+      commandList.TransitionTexture(sceneColor, Storage, ShaderResource, mip, 1);
+   }
 }
 
 

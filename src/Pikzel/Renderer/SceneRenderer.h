@@ -77,19 +77,21 @@ struct ScissorRect;
 //  3. opaque and alpha-tested surfaces, sorted to minimise state changes, into the view's
 //     HDR target (see below);
 //  4. the environment, as a skybox behind them (unless the SkyLight hides it);
-//  5. blended surfaces, back to front;
-//  6. bloom: the HDR target downsampled into a chain of ever smaller, blurrier images, and
+//  5. the scene colour copy: the HDR target as it now is, copied with a chain of blurrier mip
+//     levels for blended surfaces to read (see below), if the view has any blended surfaces;
+//  6. blended surfaces, back to front;
+//  7. bloom: the HDR target downsampled into a chain of ever smaller, blurrier images, and
 //     back up again, summing them (see Bloom.slang), unless the view turns it off;
-//  7. tone mapping, from the HDR target, with the bloom mixed in, into the caller's target;
-//  8. skeletons, if the view asks for them, and the view's debug lines.
+//  8. tone mapping, from the HDR target, with the bloom mixed in, into the caller's target;
+//  9. skeletons, if the view asks for them, and the view's debug lines.
 //
 // HDR target
 // ----------
-// Steps 3 to 5 draw into a 16-bit float texture of the renderer's own, not into the caller's
+// Steps 3 to 6 draw into a 16-bit float texture of the renderer's own, not into the caller's
 // target. Light is unbounded: a lit white wall, a highlight and an emissive panel can differ
 // by orders of magnitude, and an 8-bit sRGB target can only hold 0 to 1. So the scene is drawn
 // in exposed values (radiance times the camera's exposure, which keeps them near 1, within
-// half precision's range of about 65,000), and step 6 compresses them into the display's range
+// half precision's range of about 65,000), and step 8 compresses them into the display's range
 // once, at the end (ToneMap.slang). Blending then happens on light rather than on tone-mapped
 // values, and the image the tone mapper reads is where bloom and other post-processing go.
 // The debug lines are drawn after tone mapping, so their colors are shown as given.
@@ -102,6 +104,22 @@ struct ScissorRect;
 // in size. The caller's depth
 // target is still the one drawn with, so it holds the scene's depth afterwards, for an
 // editor's grid, say.
+//
+// Scene colour
+// ------------
+// A transmissive surface (glass, water: OpenPBR's transmission) shows what is behind it, bent
+// and blurred. That needs the image behind it while it is being drawn, which the HDR target
+// cannot provide, since a texture cannot be read where it is being rendered into. So the main
+// pass is split in two: after the opaque surfaces and the skybox, the HDR target is copied into
+// the view's scene colour texture, and the blended surfaces are drawn in a second pass with the
+// copy bound in their frame set. Mip 0 is a full-size copy, so that clear glass is sharp; each
+// further level is downsampled from the one before with Bloom.slang's 13-tap filter, so a rough
+// surface can read a blurrier level (see CopySceneColor). Only blended surfaces may read it:
+// during the opaque pass it is bound, but holds nothing yet.
+//
+// A view with no blended surfaces skips the copy, the chain and the split, since nothing would
+// read them. The copy is of opaque surfaces only: a transmissive surface does not see other
+// blended surfaces behind it, nor anything off screen. See docs/SceneRenderer.md.
 //
 // Several views per frame
 // -----------------------
@@ -224,11 +242,12 @@ private:
    // What one Render call writes for the GPU to read when it runs the frame: the frame
    // constants and the main pipelines' frame set, the constants and frame set of every shadow
    // pass (cascades first, then local lights), the lines' vertices (made when first needed,
-   // and replaced by a bigger buffer when outgrown), and the HDR target and bloom chain with
-   // the descriptor sets that read and write them (the textures are made the size of the view's
-   // target, and made again when that changes; see "HDR target" above).
+   // and replaced by a bigger buffer when outgrown), and the HDR target, bloom chain and scene
+   // colour chain with the descriptor sets that read and write them (the textures are made the
+   // size of the view's target, and made again when that changes; see "HDR target" and "Scene
+   // colour" above).
    //
-   // The bloom passes' sets are made once, one for each pass the longest chain can have, and
+   // The bloom and scene colour passes' sets are made once, one for each pass the longest chain can have, and
    // pointed at the new textures when those are made again. Sets are never given back to the
    // device's pool (see DescriptorSet), so making new ones on every resize would use it up.
    struct ViewResources {
@@ -243,6 +262,10 @@ private:
       std::vector<DescriptorSet> bloomDownsampleSets;
       // Set i adds mip i + 1 into mip i.
       std::vector<DescriptorSet> bloomUpsampleSets;
+      // The copy of the opaque scene that blended surfaces read, with its mip chain (see "Scene
+      // colour" above). Set i writes mip i + 1 from mip i; mip 0 is copied, and needs none.
+      std::optional<Texture> sceneColor;
+      std::vector<DescriptorSet> sceneColorDownsampleSets;
       DescriptorSet toneMapSet;
    };
 
@@ -332,13 +355,18 @@ private:
    // pass.
    void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer);
 
-   // Makes the view's HDR target and bloom chain for a target of this size, if it has none of
-   // that size yet, and points its descriptor sets at them.
+   // Makes the view's HDR target, bloom chain and scene colour chain for a target of this size,
+   // if it has none of that size yet, and points its descriptor sets at them.
    void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height);
 
    // Records the bloom passes, from the HDR target (in the ShaderResource state) into the
    // view's bloom texture, which they leave in the ShaderResource state for tone mapping.
    void RenderBloom(CommandList& commandList, const ViewResources& resources);
+
+   // Records the copy of the HDR target (in the ColorAttachment state, and left in it) into the
+   // view's scene colour texture, and the passes that build its mip chain, leaving every level
+   // in the ShaderResource state for the blended surfaces to read.
+   void CopySceneColor(CommandList& commandList, const ViewResources& resources);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
    template<typename IsVisible>
@@ -358,6 +386,10 @@ private:
    // Bilinear and clamped, for the bloom chain: blurring at the edge of the image repeats its
    // edge rather than wrapping light in from the opposite side.
    Sampler m_BloomSampler;
+   // Trilinear and clamped, for blended surfaces reading the scene colour chain: between levels
+   // as well as texels, since the level comes from a roughness, and clamped so that a
+   // refracted ray leaving the screen repeats its edge.
+   Sampler m_SceneColorSampler;
 
    // The main pipelines (by blending and culling), the shadow pipelines (by alpha testing
    // and culling), and the skybox's.

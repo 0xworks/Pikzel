@@ -115,6 +115,8 @@ enum class TextureState : uint8_t {
    DepthAttachment,
    // Read by a copy command, such as CommandList::CopyTextureToBuffer.
    CopySource,
+   // Written by a copy command, such as CommandList::CopyTexture.
+   CopyDestination,
 };
 
 // How a buffer is being used, for CommandList::TransitionBuffer. Buffers have no layouts, so
@@ -207,6 +209,13 @@ public:
    // Inserts a barrier between two uses of a buffer, such as a compute shader writing
    // vertices and the draws that read them. See BufferState.
    void TransitionBuffer(const Buffer& buffer, BufferState before, BufferState after);
+
+   // Copies the first mip level and layer of source into mip level destinationMip (first layer)
+   // of destination. The two must have the same format, and that level of destination the
+   // same size as source. source must be in the CopySource state, and that level of
+   // destination in CopyDestination. A copy runs on the GPU's copy hardware, without a shader
+   // or descriptors, and so is the cheapest way to duplicate a texture.
+   void CopyTexture(const Texture& source, const Texture& destination, uint32_t destinationMip = 0);
 
    // Copies a rectangle of a texture's first mip level and layer into a host-readable buffer,
    // for the CPU to read once the GPU has finished (see Buffer::Read). The texture must be in

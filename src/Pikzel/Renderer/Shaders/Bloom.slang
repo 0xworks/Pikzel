@@ -16,6 +16,9 @@
 // core with a wide, faint skirt, much like a real lens's scattering. ToneMap.slang mixes that
 // sum into the image. See "Bloom" in docs/SceneRenderer.md.
 //
+// Downsample also builds the scene colour chain, the blurred copies of the opaque scene that
+// transmissive surfaces read (see "Scene colour" in docs/SceneRenderer.md).
+//
 // These are compute shaders, not full-screen draws: Texture has a storage view and a shader
 // resource view of each single mip level, so a pass can write one level while reading another,
 // whereas rendering into a mip level would need a render target view of each level, which

@@ -30,6 +30,8 @@ nri::AccessLayoutStage ToNri(const TextureState state) {
          return {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
       case TextureState::CopySource:
          return {nri::AccessBits::COPY_SOURCE, nri::Layout::COPY_SOURCE, nri::StageBits::COPY};
+      case TextureState::CopyDestination:
+         return {nri::AccessBits::COPY_DESTINATION, nri::Layout::COPY_DESTINATION, nri::StageBits::COPY};
       case TextureState::Undefined:
       default:
          return {nri::AccessBits::NONE, nri::Layout::UNDEFINED, nri::StageBits::NONE};
@@ -274,6 +276,27 @@ void CommandList::TransitionBuffer(const Buffer& buffer, const BufferState befor
    desc.buffers = &barrier;
    desc.bufferNum = 1;
    m_Nri->CmdBarrier(*m_CommandBuffer, desc);
+}
+
+
+void CommandList::CopyTexture(const Texture& source, const Texture& destination, const uint32_t destinationMip) {
+   assert(destinationMip < destination.GetMipCount() && "CopyTexture() destinationMip is beyond the destination's mip levels");
+   assert(source.GetFormat() == destination.GetFormat() && "CopyTexture() needs textures of the same format");
+   assert(GetMipDimension(destination.GetWidth(), destinationMip) == source.GetWidth() && GetMipDimension(destination.GetHeight(), destinationMip) == source.GetHeight() && "CopyTexture() needs the destination level to be the size of the source");
+
+   // Explicit regions, rather than none: with none, NRI copies every mip level of the whole
+   // resource, which needs the two textures to match level for level.
+   const nri::TextureRegionDesc sourceRegion = {
+      .width = nri::WHOLE_SIZE,
+      .height = nri::WHOLE_SIZE,
+      .depth = nri::WHOLE_SIZE,
+      .mipOffset = 0,
+      .layerOffset = 0,
+      .planes = nri::PlaneBits::ALL,
+   };
+   nri::TextureRegionDesc destinationRegion = sourceRegion;
+   destinationRegion.mipOffset = static_cast<nri::Dim_t>(destinationMip);
+   m_Nri->CmdCopyTexture(*m_CommandBuffer, destination.GetNriTexture(), &destinationRegion, source.GetNriTexture(), &sourceRegion);
 }
 
 

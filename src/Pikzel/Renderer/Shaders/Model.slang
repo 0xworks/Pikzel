@@ -6,7 +6,7 @@
 // The register spaces must match the pipeline layouts in SceneRenderer.cpp:
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
-//   space1  descriptor set  (b0, t0-t5, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
+//   space1  descriptor set  (b0, t0-t6, s0-s2)    per frame: camera, exposure, lights, environment, shadow maps, scene colour
 //   space2  descriptor set  (b0, t0-t14, s0)      per material: constants, textures, sampler
 //
 // The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow map with
@@ -170,6 +170,13 @@ Texture2DArray g_ShadowMap : register(t3, space1);
 Texture2DArray g_SpotShadowMaps : register(t4, space1);
 TextureCubeArray g_PointShadowMaps : register(t5, space1);
 SamplerComparisonState g_ShadowSampler : register(s1, space1);
+// The opaque scene and skybox as they were before blended surfaces were drawn, in exposed
+// values, full size in mip 0 and blurrier in each level after, with a trilinear, clamped
+// sampler: what a transmissive surface sees behind it (see "Scene colour" in
+// docs/SceneRenderer.md). Only blended surfaces may read it. During the opaque pass it is
+// bound but holds nothing meaningful, since it is copied after that pass.
+Texture2D g_SceneColor : register(t6, space1);
+SamplerState g_SceneColorSampler : register(s2, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
 // Materials without one of these textures get a white texture in its place, so every
