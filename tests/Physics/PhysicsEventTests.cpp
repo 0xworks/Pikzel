@@ -6,10 +6,13 @@
 #include "PhysicsTestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -247,4 +250,40 @@ TEST_CASE("A dynamic character is noticed by sensors", "[physics][events][charac
    EventLog log;
    log.Simulate(fixture, 0.2f);
    CHECK(log.CountSensor(sensor, character, pk::TouchPhase::Begin) == 1);
+}
+
+
+TEST_CASE("A thin sensor on the floor notices characters walking over it", "[physics][events][character]") {
+   // A character's capsule rides StepHeight above its feet; what sensors see reaches down to them
+   // (see "Sensors at floor level" in docs/Physics.md).
+   const pk::CharacterMovement movement = GENERATE(pk::CharacterMovement::Kinematic, pk::CharacterMovement::Dynamic);
+   const char* kind = movement == pk::CharacterMovement::Kinematic ? "kinematic" : "dynamic";
+   CAPTURE(kind);
+   PhysicsFixture fixture;
+   const pk::Entity ground = fixture.AddGround();
+   // 2 cm thick, lying on the floor from x = 1.5 to 2.5.
+   const pk::Entity plate = AddSensor(fixture, rtm::vector_set(2.0f, 0.01f, 0.0f), rtm::vector_set(0.5f, 0.01f, 1.0f));
+   const pk::Entity character = AddCharacter(fixture, rtm::vector_zero());
+   fixture.scene.Get<pk::CharacterController>(character).Movement = movement;
+   EventLog log;
+   log.Simulate(fixture, 0.5f);
+   CHECK(log.sensors.empty());
+
+   // Over the plate and off the other side. Each once: what sensors see is one shape, not the
+   // capsule as well.
+   Walk(fixture, log, character, rtm::vector_set(2.0f, 0.0f, 0.0f), 2.5f);
+   CHECK(log.CountSensor(plate, character, pk::TouchPhase::Begin) == 1);
+   CHECK(log.CountSensor(plate, character, pk::TouchPhase::End) == 1);
+   CHECK(log.sensors.size() == 2);
+
+   // What sensors see collides with nothing, so the character neither touches the floor nor
+   // stands any lower, and queries pass through it: a ray down from between the capsule's bottom
+   // and the feet reaches the floor.
+   CHECK(log.CountContact(character, ground, pk::TouchPhase::Begin) == 0);
+   const rtm::vector4f feet = fixture.GetPosition(character);
+   CHECK(std::abs(rtm::vector_get_y(feet)) < 0.01f);
+   const std::optional<pk::PhysicsHit> hit = fixture.physics.CastRay(rtm::vector_add(feet, rtm::vector_set(0.0f, 0.2f, 0.0f)), rtm::vector_set(0.0f, -1.0f, 0.0f), 1.0f);
+   REQUIRE(hit.has_value());
+   CHECK(hit->entity == ground);
+   CHECK(std::abs(hit->distance - 0.2f) < 0.01f);
 }
