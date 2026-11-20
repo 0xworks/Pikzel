@@ -2,6 +2,8 @@
 
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
@@ -276,6 +278,64 @@ void GetActionAxis2D(ScriptContext* context, const char* action, const int32_t l
    }
 }
 
+
+uint64_t GetActiveCamera(ScriptContext* context) {
+   try {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      const Entity camera = context->cameras.GetActiveCamera(context->scene);
+      return camera.IsNull() ? 0 : ToScriptHandle(camera, context->session);
+   } catch (...) {
+      ReportScriptApiException("GetActiveCamera");
+      return 0;
+   }
+}
+
+
+// The CameraSystem passes over a pushed entity without a Camera until it has one, which may be
+// intended (the component is added next), so this only warns.
+int32_t PushCamera(ScriptContext* context, const uint64_t camera) {
+   try {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      const Entity resolved = ResolveScriptEntity(*context, camera);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      if (!context->scene.Has<Camera>(resolved)) {
+         const Name* name = context->scene.TryGet<Name>(resolved);
+         PKZL_LOG_WARN("A script pushed entity '{}', which has no Camera, onto the camera stack. It is passed over until it has one.", name ? name->Value : std::string());
+      }
+      context->cameras.Push(resolved);
+      return 1;
+   } catch (...) {
+      ReportScriptApiException("PushCamera");
+      return 0;
+   }
+}
+
+
+int32_t RemoveCamera(ScriptContext* context, const uint64_t camera) {
+   try {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      // A destroyed camera cannot be named any more, and need not be: the stack passes over it,
+      // and the scene's handles carry a version, so a new entity in its slot is not mistaken for it.
+      const Entity resolved = ResolveScriptEntity(*context, camera);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      context->cameras.Remove(resolved);
+      return 1;
+   } catch (...) {
+      ReportScriptApiException("RemoveCamera");
+      return 0;
+   }
+}
+
 }
 
 
@@ -367,6 +427,9 @@ void SetScriptApiFunctions(NativeApi& api) {
    api.isActionReleased = &IsActionReleased;
    api.getActionAxis = &GetActionAxis;
    api.getActionAxis2D = &GetActionAxis2D;
+   api.getActiveCamera = &GetActiveCamera;
+   api.pushCamera = &PushCamera;
+   api.removeCamera = &RemoveCamera;
 }
 
 }

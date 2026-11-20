@@ -218,6 +218,13 @@ struct NativeApi {
    float (*getActionAxis)(ScriptContext* context, const char* action, int32_t length);
    void (*getActionAxis2D)(ScriptContext* context, const char* action, int32_t length, ScriptVector2* value);
 
+   // The camera stack (see Scene/CameraSystem.h). getActiveCamera returns the camera the scene is
+   // seen from, or 0 if the scene has none. pushCamera and removeCamera fail only for a stale
+   // handle; pushing an entity without a Camera component is allowed, as in C++, and logged.
+   uint64_t (*getActiveCamera)(ScriptContext* context);
+   int32_t (*pushCamera)(ScriptContext* context, uint64_t camera);
+   int32_t (*removeCamera)(ScriptContext* context, uint64_t camera);
+
    // Physics bodies (see Physics/PhysicsWorld.h). Vectors are in world space. An entity without a
    // body has type None, mass and velocities of zero, and ignores what is applied to it, as the
    // physics world does; only a stale handle fails. point may be null, for the centre of mass.

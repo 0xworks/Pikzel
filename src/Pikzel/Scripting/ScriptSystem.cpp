@@ -70,6 +70,7 @@ void ScriptSystem::Update(GameplayContext& context) {
    m_Scene = &context.scene;
    m_Actions = &context.actions;
    m_Physics = &context.physics;
+   m_Cameras = &context.cameras;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -312,6 +313,7 @@ ScriptContext ScriptSystem::MakeContext() {
       .scene = *m_Scene,
       .actions = *m_Actions,
       .physics = *m_Physics,
+      .cameras = *m_Cameras,
       .session = m_Session,
       .reportedStaleHandles = m_ReportedStaleHandles,
       .reportedMissingComponents = m_ReportedMissingComponents,
