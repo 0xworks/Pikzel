@@ -213,6 +213,15 @@ struct CharacterController {
    float SpringFrequency = 5.0f;
    float SpringDampingRatio = 1.0f;
 
+   // Kinematic movement only.
+
+   // The most force, in newtons, the character shoves dynamic bodies with as it walks into them
+   // (see "Pushing" in docs/Physics.md). The default shoves a crate of a hundred kilograms or two
+   // along at walking pace, but not a tonne, or a door held by a motor of a few thousand newton
+   // metres. Bodies that run into the character are stopped whatever this is: nothing can push
+   // the character, so nothing is let through it.
+   float MaxPushForce = 1500.0f;
+
    // Dynamic movement only.
 
    // The character's mass, in kilograms: how hard it is to knock aside, and how heavily it

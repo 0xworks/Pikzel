@@ -67,11 +67,12 @@ struct PushResult {
 
 
 // How far a character walking at 3 m/s for 2 s pushes a 1 m cube weighing a tonne, and how fast
-// it measured itself going at the end.
-PushResult Push(const pk::CharacterMovement movement) {
+// it measured itself going at the end. maxPushForce is for a kinematic character.
+PushResult Push(const pk::CharacterMovement movement, const float maxPushForce = pk::CharacterController{}.MaxPushForce) {
    PhysicsFixture fixture;
    fixture.AddGround();
-   const pk::Entity character = AddCharacter(fixture, movement);
+   const pk::Entity character = fixture.scene.CreateEntity("Character");
+   fixture.scene.Add<pk::CharacterController>(character, pk::CharacterController{.Movement = movement, .MaxPushForce = maxPushForce});
    const pk::Entity cube = fixture.AddDynamicBox(rtm::vector_set(1.5f, 0.5f, 0.0f), 0.5f);
    fixture.Simulate(0.5f);
    for (float time = 0.0f; time < 2.0f; time += FrameTime) {
@@ -108,12 +109,17 @@ TEST_CASE("A kinematic character is immovable; a dynamic one is knocked aside", 
 }
 
 
-TEST_CASE("A kinematic character shoves anything; a dynamic one strains against heavy things", "[physics][character]") {
-   // The kinematic character moves the tonne at the speed it walks: 6 m in 2 s, less the gap.
+TEST_CASE("A kinematic character shoves up to its MaxPushForce; a dynamic one strains against heavy things", "[physics][character]") {
+   // The kinematic character's 1,500 N cannot shift the tonne's 5,900 N of friction, and it
+   // measures itself standing still.
    const PushResult kinematic = Push(pk::CharacterMovement::Kinematic);
-   CHECK(kinematic.distance > 4.5f);
-   // Nearly the speed it walks at: the cube's contact lets it fall a little behind each frame.
-   CHECK_THAT(kinematic.groundSpeed, WithinAbs(3.0f, 0.2f));
+   CHECK(kinematic.distance < 0.05f);
+   CHECK(kinematic.groundSpeed < 0.1f);
+   // With no real limit, it moves the tonne at the speed it walks: 6 m in 2 s, less the gap,
+   // nearly at the speed it walks (the cube's contact lets it fall a little behind each frame).
+   const PushResult unlimited = Push(pk::CharacterMovement::Kinematic, 1e7f);
+   CHECK(unlimited.distance > 4.5f);
+   CHECK_THAT(unlimited.groundSpeed, WithinAbs(3.0f, 0.2f));
    // The dynamic character's 6000 N barely beats the cube's 5900 N of friction with the floor,
    // and its measured speed says so: animation driven by it shows a slow, straining walk.
    const PushResult dynamic = Push(pk::CharacterMovement::Dynamic);

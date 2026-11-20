@@ -501,7 +501,7 @@ PikzelRun X:/PikzelProjects/Sandbox ScriptGame.pkscene --frames 600 --hold W:0-6
 
 Found while writing the Sandbox game, and left for later:
 
-- **Kinematic characters push without limit.** A kinematic character pushes any dynamic body in its way as if infinitely heavy (see "Characters" in [Physics.md](Physics.md)), so a hinged door held shut by its motor needs an enormous motor torque to resist a character walking into it; the Sandbox's door uses 200 kN m. A limit on how hard a character pushes would let doors and heavy crates resist.
+- **Kinematic characters pushed without limit.** A kinematic character pushed any dynamic body in its way as if infinitely heavy, so a hinged door held shut by its motor needed 200 kN m to resist a character walking into it. `CharacterController.MaxPushForce` now limits how hard it shoves (see "Pushing" in [Physics.md](Physics.md)), and the Sandbox's door holds with 5 kN m.
 - **Thin floor sensors miss characters.** A character's capsule rides its step height above the ground, so a sensor lying flat on the floor never sees it (see "Sensors at floor level" in [Physics.md](Physics.md)). Sensors meant for characters are made tall.
 
 ## Hot reload

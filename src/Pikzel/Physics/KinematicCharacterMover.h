@@ -60,9 +60,11 @@
 //     tries: each pass finds the planes of what the last one ran into.
 //
 //  4. Push. Every dynamic body among the planes is given the impulse that would make it move
-//     out of the character's way, as if the character had infinite mass. A crate walked into
-//     slides away; the character is slowed only by the planes, so it pushes at the speed it was
-//     going.
+//     out of the character's way, as if the character had infinite mass, except that shoving a
+//     body the character walks into is limited by MaxPushForce. A crate walked into slides away
+//     at the speed the character was going; a heavy one, or a door held by a strong motor, does
+//     not, and the planes stop the character against it. Bodies moving into the character are
+//     always stopped.
 //
 //  5. Clip. The vertical speed loses the part that goes into any plane, so a character jumping
 //     into a ceiling stops rising rather than pressing into it.
