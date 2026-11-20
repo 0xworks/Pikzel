@@ -38,7 +38,7 @@ set(PKZL_D3D12_SHADER_MODEL sm_6_6)
 
 # Adds a custom command that compiles one entry point of a Slang source file for one
 # target (spirv or dxil). Appends the output file to the variable named by outputsVariable.
-function(_pikzel_compile_shader_entry_point sourcePath entryPoint target outputPath outputsVariable)
+function(_pikzel_compile_shader_entry_point sourcePath entryPoint target outputPath outputsVariable includeDirectories)
    cmake_path(GET outputPath FILENAME outputName)
    set(depfile "${CMAKE_CURRENT_BINARY_DIR}/Shaders/${outputName}.d")
 
@@ -63,6 +63,11 @@ function(_pikzel_compile_shader_entry_point sourcePath entryPoint target outputP
       message(FATAL_ERROR "Unknown shader target: ${target}")
    endif()
 
+   set(includeArguments "")
+   foreach(includeDirectory IN LISTS includeDirectories)
+      list(APPEND includeArguments -I "${includeDirectory}")
+   endforeach()
+
    cmake_path(GET outputPath PARENT_PATH outputDirectory)
 
    # No -stage is given: slangc takes each entry point's stage from its [shader("...")]
@@ -78,6 +83,7 @@ function(_pikzel_compile_shader_entry_point sourcePath entryPoint target outputP
          "${PKZL_SLANGC_EXECUTABLE}" "${sourcePath}"
          -entry ${entryPoint}
          ${targetArguments}
+         ${includeArguments}
          -matrix-layout-row-major
          -g
          -o "${outputPath}"
@@ -93,7 +99,7 @@ function(_pikzel_compile_shader_entry_point sourcePath entryPoint target outputP
    set(${outputsVariable} ${outputs} PARENT_SCOPE)
 endfunction()
 
-# pikzel_add_shader(<target> <source.slang> ENTRY_POINTS <name>...)
+# pikzel_add_shader(<target> <source.slang> ENTRY_POINTS <name>... [INCLUDE_DIRECTORIES <dir>...])
 #
 # Compiles the named entry points of a Slang source file into
 # <runtime output directory>/Shaders/<source>.<entry point>.spv (and .dxil when D3D12 is
@@ -104,8 +110,11 @@ endfunction()
 #
 # produces Triangle.VertexMain.spv and Triangle.FragmentMain.spv, which are loaded with
 # Shader(device, "Triangle", "VertexMain") and Shader(device, "Triangle", "FragmentMain").
+#
+# slangc finds modules a source imports next to it. INCLUDE_DIRECTORIES adds further places to
+# look, such as the engine's shader directory for a test shader that imports Pbr.
 function(pikzel_add_shader target source)
-   cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "ENTRY_POINTS")
+   cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "ENTRY_POINTS;INCLUDE_DIRECTORIES")
    if(NOT arg_ENTRY_POINTS)
       message(FATAL_ERROR "pikzel_add_shader(${target} ${source}): ENTRY_POINTS must list at least one entry point")
    endif()
@@ -121,9 +130,9 @@ function(pikzel_add_shader target source)
 
    set(outputs "")
    foreach(entryPoint IN LISTS arg_ENTRY_POINTS)
-      _pikzel_compile_shader_entry_point("${sourcePath}" ${entryPoint} spirv "${outputDirectory}/${name}.${entryPoint}.spv" outputs)
+      _pikzel_compile_shader_entry_point("${sourcePath}" ${entryPoint} spirv "${outputDirectory}/${name}.${entryPoint}.spv" outputs "${arg_INCLUDE_DIRECTORIES}")
       if(PKZL_ENABLE_D3D12)
-         _pikzel_compile_shader_entry_point("${sourcePath}" ${entryPoint} dxil "${outputDirectory}/${name}.${entryPoint}.dxil" outputs)
+         _pikzel_compile_shader_entry_point("${sourcePath}" ${entryPoint} dxil "${outputDirectory}/${name}.${entryPoint}.dxil" outputs "${arg_INCLUDE_DIRECTORIES}")
       endif()
    endforeach()
 

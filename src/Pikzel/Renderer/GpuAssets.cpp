@@ -6,6 +6,7 @@
 #include <rtm/vector4f.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -31,8 +32,22 @@ struct MaterialConstants {
    float occlusionStrength;
    float alphaCutoff;
    float normalScale;
-   // Fills the last row, so that the size is a whole number of rows, as constant buffers are.
-   float padding;
+   uint32_t features;
+   std::array<float, 3> coatColor;
+   float coatWeight;
+   std::array<float, 3> fuzzColor;
+   float fuzzWeight;
+   float coatRoughness;
+   float coatIor;
+   float coatDarkening;
+   float coatNormalScale;
+   float fuzzRoughness;
+   float specularRoughnessAnisotropy;
+   std::array<float, 2> tangentRotation;
+   float thinFilmWeight;
+   float thinFilmThickness;
+   float thinFilmThicknessMin;
+   float thinFilmIor;
 };
 
 static_assert(offsetof(MaterialConstants, baseColor) == 0);
@@ -48,13 +63,71 @@ static_assert(offsetof(MaterialConstants, geometryOpacity) == 60);
 static_assert(offsetof(MaterialConstants, occlusionStrength) == 64);
 static_assert(offsetof(MaterialConstants, alphaCutoff) == 68);
 static_assert(offsetof(MaterialConstants, normalScale) == 72);
-static_assert(sizeof(MaterialConstants) == 80);
+static_assert(offsetof(MaterialConstants, features) == 76);
+static_assert(offsetof(MaterialConstants, coatColor) == 80);
+static_assert(offsetof(MaterialConstants, coatWeight) == 92);
+static_assert(offsetof(MaterialConstants, fuzzColor) == 96);
+static_assert(offsetof(MaterialConstants, fuzzWeight) == 108);
+static_assert(offsetof(MaterialConstants, coatRoughness) == 112);
+static_assert(offsetof(MaterialConstants, coatIor) == 116);
+static_assert(offsetof(MaterialConstants, coatDarkening) == 120);
+static_assert(offsetof(MaterialConstants, coatNormalScale) == 124);
+static_assert(offsetof(MaterialConstants, fuzzRoughness) == 128);
+static_assert(offsetof(MaterialConstants, specularRoughnessAnisotropy) == 132);
+// A float2 must not straddle a 16-byte row: at 136 it ends its row exactly.
+static_assert(offsetof(MaterialConstants, tangentRotation) == 136);
+static_assert(offsetof(MaterialConstants, thinFilmWeight) == 144);
+static_assert(offsetof(MaterialConstants, thinFilmThickness) == 148);
+static_assert(offsetof(MaterialConstants, thinFilmThicknessMin) == 152);
+static_assert(offsetof(MaterialConstants, thinFilmIor) == 156);
+static_assert(sizeof(MaterialConstants) == 160);
 
 }
 
 
-std::array<std::optional<AssetId>, 7> GetMaterialTextureIds(const MaterialAsset& material) {
-   return {material.baseColorTexture, material.metalnessRoughnessTexture, material.occlusionTexture, material.emissionColorTexture, material.normalTexture, material.specularWeightTexture, material.specularColorTexture};
+uint32_t GetMaterialFeatures(const MaterialAsset& material) {
+   uint32_t features = 0;
+   if (material.coatWeight > 0.0f) {
+      features |= MaterialFeatureCoat;
+   }
+   if (material.fuzzWeight > 0.0f) {
+      features |= MaterialFeatureFuzz;
+   }
+   if (material.specularRoughnessAnisotropy > 0.0f) {
+      features |= MaterialFeatureAnisotropy;
+      if (material.specularAnisotropyTexture) {
+         features |= MaterialFeatureAnisotropyTexture;
+      }
+   }
+   if (material.thinFilmWeight > 0.0f) {
+      features |= MaterialFeatureThinFilm;
+   }
+   return features;
+}
+
+
+std::array<std::optional<AssetId>, s_MaterialTextureCount> GetMaterialTextureIds(const MaterialAsset& material) {
+   const uint32_t features = GetMaterialFeatures(material);
+   const auto ifUsed = [features](const uint32_t feature, const std::optional<AssetId>& texture) -> std::optional<AssetId> {
+      return (features & feature) != 0 ? texture : std::nullopt;
+   };
+   return {
+      material.baseColorTexture,
+      material.metalnessRoughnessTexture,
+      material.occlusionTexture,
+      material.emissionColorTexture,
+      material.normalTexture,
+      material.specularWeightTexture,
+      material.specularColorTexture,
+      ifUsed(MaterialFeatureCoat, material.coatWeightTexture),
+      ifUsed(MaterialFeatureCoat, material.coatRoughnessTexture),
+      ifUsed(MaterialFeatureCoat, material.coatNormalTexture),
+      ifUsed(MaterialFeatureFuzz, material.fuzzColorTexture),
+      ifUsed(MaterialFeatureFuzz, material.fuzzRoughnessTexture),
+      ifUsed(MaterialFeatureAnisotropy, material.specularAnisotropyTexture),
+      ifUsed(MaterialFeatureThinFilm, material.thinFilmWeightTexture),
+      ifUsed(MaterialFeatureThinFilm, material.thinFilmThicknessTexture),
+   };
 }
 
 
@@ -70,6 +143,14 @@ DescriptorSetLayout GetMaterialSetLayout() {
          {.type = DescriptorType::Texture, .baseRegister = 4},
          {.type = DescriptorType::Texture, .baseRegister = 5},
          {.type = DescriptorType::Texture, .baseRegister = 6},
+         {.type = DescriptorType::Texture, .baseRegister = 7},
+         {.type = DescriptorType::Texture, .baseRegister = 8},
+         {.type = DescriptorType::Texture, .baseRegister = 9},
+         {.type = DescriptorType::Texture, .baseRegister = 10},
+         {.type = DescriptorType::Texture, .baseRegister = 11},
+         {.type = DescriptorType::Texture, .baseRegister = 12},
+         {.type = DescriptorType::Texture, .baseRegister = 13},
+         {.type = DescriptorType::Texture, .baseRegister = 14},
          {.type = DescriptorType::Sampler, .baseRegister = 0},
       },
    };
@@ -189,7 +270,24 @@ MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
       // Without a normal map, a scale of 0 makes the flat placeholder decode to exactly the
       // unperturbed surface normal (see Model.slang).
       .normalScale = material.normalTexture ? material.normalScale : 0.0f,
-      .padding = 0.0f,
+      .features = GetMaterialFeatures(material),
+      .coatColor = material.coatColor,
+      .coatWeight = material.coatWeight,
+      .fuzzColor = material.fuzzColor,
+      .fuzzWeight = material.fuzzWeight,
+      .coatRoughness = material.coatRoughness,
+      .coatIor = material.coatIor,
+      .coatDarkening = material.coatDarkening,
+      // As for normalScale.
+      .coatNormalScale = material.coatNormalTexture ? material.coatNormalScale : 0.0f,
+      .fuzzRoughness = material.fuzzRoughness,
+      .specularRoughnessAnisotropy = material.specularRoughnessAnisotropy,
+      .tangentRotation = {std::cos(material.tangentRotation), std::sin(material.tangentRotation)},
+      .thinFilmWeight = material.thinFilmWeight,
+      .thinFilmThickness = material.thinFilmThickness,
+      // Without a thickness texture, the white placeholder picks thinFilmThickness itself.
+      .thinFilmThicknessMin = material.thinFilmThicknessMin,
+      .thinFilmIor = material.thinFilmIor,
    };
 }
 
@@ -222,6 +320,14 @@ void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const
    set.SetTexture(MaterialBindingNormal, textures.normal);
    set.SetTexture(MaterialBindingSpecularWeight, textures.specularWeight);
    set.SetTexture(MaterialBindingSpecularColor, textures.specularColor);
+   set.SetTexture(MaterialBindingCoatWeight, textures.coatWeight);
+   set.SetTexture(MaterialBindingCoatRoughness, textures.coatRoughness);
+   set.SetTexture(MaterialBindingCoatNormal, textures.coatNormal);
+   set.SetTexture(MaterialBindingFuzzColor, textures.fuzzColor);
+   set.SetTexture(MaterialBindingFuzzRoughness, textures.fuzzRoughness);
+   set.SetTexture(MaterialBindingSpecularAnisotropy, textures.specularAnisotropy);
+   set.SetTexture(MaterialBindingThinFilmWeight, textures.thinFilmWeight);
+   set.SetTexture(MaterialBindingThinFilmThickness, textures.thinFilmThickness);
    set.SetSampler(MaterialBindingSampler, sampler);
 }
 

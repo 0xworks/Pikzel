@@ -65,16 +65,16 @@ void AddLighting(Scene& scene) {
 
 // A material's texture slots, with the names the texture picker shows them by, and the color
 // space each reads its texture in. These are the spaces the model importers decode each kind of
-// texture in (see GltfImporter.cpp): color in sRGB, data in linear. The specular weight is in the
-// alpha of an sRGB texture, whose alpha the GPU leaves linear, as is the opacity in the base
-// color texture.
+// texture in (see GltfImporter.cpp): color in sRGB, data in linear. The specular weight and fuzz
+// roughness are in the alpha of an sRGB texture, whose alpha the GPU leaves linear, as is the
+// opacity in the base color texture.
 struct MaterialTextureSlot {
    std::optional<AssetId> MaterialAsset::* texture;
    const char* name;
    ColorSpace colorSpace;
 };
 
-constexpr std::array<MaterialTextureSlot, 7> s_MaterialTextureSlots = {{
+constexpr std::array<MaterialTextureSlot, 15> s_MaterialTextureSlots = {{
    {&MaterialAsset::baseColorTexture, "Base Color", ColorSpace::Srgb},
    {&MaterialAsset::metalnessRoughnessTexture, "Metalness Roughness", ColorSpace::Linear},
    {&MaterialAsset::normalTexture, "Normal", ColorSpace::Linear},
@@ -82,6 +82,14 @@ constexpr std::array<MaterialTextureSlot, 7> s_MaterialTextureSlots = {{
    {&MaterialAsset::emissionColorTexture, "Emission Color", ColorSpace::Srgb},
    {&MaterialAsset::specularWeightTexture, "Specular Weight", ColorSpace::Srgb},
    {&MaterialAsset::specularColorTexture, "Specular Color", ColorSpace::Srgb},
+   {&MaterialAsset::specularAnisotropyTexture, "Anisotropy", ColorSpace::Linear},
+   {&MaterialAsset::coatWeightTexture, "Coat Weight", ColorSpace::Linear},
+   {&MaterialAsset::coatRoughnessTexture, "Coat Roughness", ColorSpace::Linear},
+   {&MaterialAsset::coatNormalTexture, "Coat Normal", ColorSpace::Linear},
+   {&MaterialAsset::fuzzColorTexture, "Fuzz Color", ColorSpace::Srgb},
+   {&MaterialAsset::fuzzRoughnessTexture, "Fuzz Roughness", ColorSpace::Srgb},
+   {&MaterialAsset::thinFilmWeightTexture, "Thin Film Weight", ColorSpace::Linear},
+   {&MaterialAsset::thinFilmThicknessTexture, "Thin Film Thickness", ColorSpace::Linear},
 }};
 
 
@@ -485,6 +493,50 @@ void MaterialEditorPanel::DrawProperties() {
       ImGui::SetItemTooltip("specular_roughness: 0 for a mirror-smooth surface, 1 for a fully rough one.");
       Widgets::Float("IOR", material.specularIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
       ImGui::SetItemTooltip("specular_ior: a dielectric's index of refraction, which sets how much it reflects head-on. Water is 1.33, most dielectrics about 1.5 (4%%), diamond 2.42.");
+      Widgets::Float("Anisotropy", material.specularRoughnessAnisotropy, unitRange);
+      ImGui::SetItemTooltip("specular_roughness_anisotropy: stretches highlights along the tangent, as on brushed metal. 0 for none. The tangent's direction is under Geometry.");
+      ImGui::BeginDisabled(material.specularRoughnessAnisotropy <= 0.0f);
+      DrawTextureRow("Anisotropy Map", material.specularAnisotropyTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("KHR_materials_anisotropy's texture: the direction of the stretch in its red and green channels, relative to the tangent, and a strength in blue that multiplies the anisotropy.");
+      ImGui::EndDisabled();
+   }
+
+   // The optional layers. Each is off at weight 0, so its other settings are greyed out until it
+   // has a weight, and the renderer skips it (see GetMaterialFeatures).
+   ImGui::SeparatorText("Coat");
+   if (const PropertyTable table("Coat"); table) {
+      Widgets::Float("Weight", material.coatWeight, unitRange);
+      ImGui::SetItemTooltip("coat_weight: how much of the surface a clear or tinted coat covers, such as varnish or a car's clear coat. 0 for none.");
+      ImGui::BeginDisabled(material.coatWeight <= 0.0f);
+      DrawTextureRow("Weight Map", material.coatWeightTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Coat weight in its red channel, multiplied by the weight.");
+      Widgets::LinearColor("Color", material.coatColor);
+      ImGui::SetItemTooltip("coat_color: the color light takes on passing through the coat and back, seen head-on. Deepens towards grazing angles, where the path through the coat is longer. The coat's own reflection is not tinted.");
+      Widgets::Float("Roughness", material.coatRoughness, unitRange);
+      ImGui::SetItemTooltip("coat_roughness: the roughness of the coat's own surface. A rough coat also blurs the reflection of the surface below.");
+      DrawTextureRow("Roughness Map", material.coatRoughnessTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Coat roughness in its green channel, multiplied by the roughness.");
+      Widgets::Float("IOR", material.coatIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
+      ImGui::SetItemTooltip("coat_ior: the coat's index of refraction, which sets how much it reflects head-on (1.6 is 5%%), and how much it weakens the reflection of the surface below.");
+      Widgets::Float("Darkening", material.coatDarkening, unitRange);
+      ImGui::SetItemTooltip("coat_darkening: how much light bouncing inside the coat darkens and saturates the surface below, as varnish deepens the color of wood. 1 is physical; glTF and FBX imports use 0, as the tools that make them do not darken.");
+      ImGui::EndDisabled();
+   }
+
+   ImGui::SeparatorText("Fuzz");
+   if (const PropertyTable table("Fuzz"); table) {
+      Widgets::Float("Weight", material.fuzzWeight, unitRange);
+      ImGui::SetItemTooltip("fuzz_weight: how much of the surface a layer of fibres or dust covers, such as velvet or peach skin. 0 for none.");
+      ImGui::BeginDisabled(material.fuzzWeight <= 0.0f);
+      Widgets::LinearColor("Color", material.fuzzColor);
+      ImGui::SetItemTooltip("fuzz_color: the color of the light the fuzz reflects, a sheen strongest at grazing angles.");
+      DrawTextureRow("Color Map", material.fuzzColorTexture, ColorSpace::Srgb);
+      ImGui::SetItemTooltip("Multiplied by the fuzz color.");
+      Widgets::Float("Roughness", material.fuzzRoughness, unitRange);
+      ImGui::SetItemTooltip("fuzz_roughness: low for fibres standing up, with a sharp sheen at the silhouette; high for round dust, with a broad soft glow.");
+      DrawTextureRow("Roughness Map", material.fuzzRoughnessTexture, ColorSpace::Srgb);
+      ImGui::SetItemTooltip("Fuzz roughness in its alpha channel, multiplied by the roughness.");
+      ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Emission");
@@ -494,6 +546,26 @@ void MaterialEditorPanel::DrawProperties() {
       Widgets::LinearColor("Color", material.emissionColor, true);
       ImGui::SetItemTooltip("emission_color: multiplies the luminance.");
       DrawTextureRow("Color Map", material.emissionColorTexture, ColorSpace::Srgb);
+   }
+
+   ImGui::SeparatorText("Thin Film");
+   if (const PropertyTable table("Thin Film"); table) {
+      Widgets::Float("Weight", material.thinFilmWeight, unitRange);
+      ImGui::SetItemTooltip("thin_film_weight: how much of the surface an iridescent film covers, such as a soap bubble, oil on water or heated metal. 0 for none.");
+      ImGui::BeginDisabled(material.thinFilmWeight <= 0.0f);
+      DrawTextureRow("Weight Map", material.thinFilmWeightTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Thin film weight in its red channel, multiplied by the weight.");
+      Widgets::Float("Thickness", material.thinFilmThickness, {.speed = 0.002f, .min = 0.0f, .max = 1.0f, .format = "%.3f um"});
+      ImGui::SetItemTooltip("thin_film_thickness, in micrometres: which colors the film shows. Colors cycle up to about 1 um; thicker films look white.");
+      DrawTextureRow("Thickness Map", material.thinFilmThicknessTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Thickness in its green channel, from the minimum below (at 0) to the thickness (at 1), as KHR_materials_iridescence maps it.");
+      ImGui::BeginDisabled(!material.thinFilmThicknessTexture);
+      Widgets::Float("Minimum Thickness", material.thinFilmThicknessMin, {.speed = 0.002f, .min = 0.0f, .max = 1.0f, .format = "%.3f um"});
+      ImGui::SetItemTooltip("The thickness where the thickness map is 0.");
+      ImGui::EndDisabled();
+      Widgets::Float("IOR", material.thinFilmIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
+      ImGui::SetItemTooltip("thin_film_ior: the film's index of refraction. Soap is about 1.33.");
+      ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Geometry");
@@ -506,6 +578,15 @@ void MaterialEditorPanel::DrawProperties() {
       ImGui::SetItemTooltip("geometry_normal, as a tangent-space normal map.");
       Widgets::Float("Normal Scale", material.normalScale, {.speed = 0.01f});
       ImGui::SetItemTooltip("Scales the normal map's bumps: 0 flattens them, and a negative scale turns them inside out.");
+      ImGui::BeginDisabled(material.coatWeight <= 0.0f);
+      DrawTextureRow("Coat Normal Map", material.coatNormalTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("geometry_coat_normal, as a tangent-space normal map: the coat's own bumps, so that a smooth coat can lie over a bumpy surface.");
+      Widgets::Float("Coat Normal Scale", material.coatNormalScale, {.speed = 0.01f});
+      ImGui::EndDisabled();
+      ImGui::BeginDisabled(material.specularRoughnessAnisotropy <= 0.0f);
+      Widgets::Angle("Tangent Rotation", material.tangentRotation, -180.0f, 180.0f);
+      ImGui::SetItemTooltip("geometry_tangent: turns the direction anisotropy stretches highlights along, about the normal, from the mesh's tangent towards its bitangent.");
+      ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Rendering");

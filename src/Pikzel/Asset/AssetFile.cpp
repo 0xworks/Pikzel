@@ -41,7 +41,8 @@ namespace {
 // 17: animation graph Vector3 and Quaternion inputs and Target Transform nodes; IK nodes read
 //     their targets from value slots.
 // 20: materials hold OpenPBR parameters.
-constexpr uint32_t s_AssetFileVersion = 20;
+// 21: materials' OpenPBR coat, fuzz, thin film and specular anisotropy.
+constexpr uint32_t s_AssetFileVersion = 21;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -298,6 +299,28 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.Write(material.specularIor);
    WriteOptionalId(writer, material.specularWeightTexture);
    WriteOptionalId(writer, material.specularColorTexture);
+   writer.Write(material.specularRoughnessAnisotropy);
+   WriteOptionalId(writer, material.specularAnisotropyTexture);
+   writer.Write(material.thinFilmWeight);
+   writer.Write(material.thinFilmThickness);
+   writer.Write(material.thinFilmIor);
+   WriteOptionalId(writer, material.thinFilmWeightTexture);
+   WriteOptionalId(writer, material.thinFilmThicknessTexture);
+   writer.Write(material.thinFilmThicknessMin);
+   writer.Write(material.coatWeight);
+   writer.Write(material.coatColor);
+   writer.Write(material.coatRoughness);
+   writer.Write(material.coatIor);
+   writer.Write(material.coatDarkening);
+   WriteOptionalId(writer, material.coatWeightTexture);
+   WriteOptionalId(writer, material.coatRoughnessTexture);
+   WriteOptionalId(writer, material.coatNormalTexture);
+   writer.Write(material.coatNormalScale);
+   writer.Write(material.fuzzWeight);
+   writer.Write(material.fuzzColor);
+   writer.Write(material.fuzzRoughness);
+   WriteOptionalId(writer, material.fuzzColorTexture);
+   WriteOptionalId(writer, material.fuzzRoughnessTexture);
    writer.Write(material.emissionLuminance);
    writer.Write(material.emissionColor);
    WriteOptionalId(writer, material.emissionColorTexture);
@@ -305,6 +328,7 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.Write(static_cast<uint8_t>(material.isThinWalled));
    WriteOptionalId(writer, material.normalTexture);
    writer.Write(material.normalScale);
+   writer.Write(material.tangentRotation);
    WriteOptionalId(writer, material.occlusionTexture);
    writer.Write(material.occlusionStrength);
    writer.Write(material.alphaMode);
@@ -327,6 +351,28 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.specularIor = reader.Read<float>();
    material.specularWeightTexture = ReadOptionalId(reader);
    material.specularColorTexture = ReadOptionalId(reader);
+   material.specularRoughnessAnisotropy = reader.Read<float>();
+   material.specularAnisotropyTexture = ReadOptionalId(reader);
+   material.thinFilmWeight = reader.Read<float>();
+   material.thinFilmThickness = reader.Read<float>();
+   material.thinFilmIor = reader.Read<float>();
+   material.thinFilmWeightTexture = ReadOptionalId(reader);
+   material.thinFilmThicknessTexture = ReadOptionalId(reader);
+   material.thinFilmThicknessMin = reader.Read<float>();
+   material.coatWeight = reader.Read<float>();
+   material.coatColor = reader.Read<std::array<float, 3>>();
+   material.coatRoughness = reader.Read<float>();
+   material.coatIor = reader.Read<float>();
+   material.coatDarkening = reader.Read<float>();
+   material.coatWeightTexture = ReadOptionalId(reader);
+   material.coatRoughnessTexture = ReadOptionalId(reader);
+   material.coatNormalTexture = ReadOptionalId(reader);
+   material.coatNormalScale = reader.Read<float>();
+   material.fuzzWeight = reader.Read<float>();
+   material.fuzzColor = reader.Read<std::array<float, 3>>();
+   material.fuzzRoughness = reader.Read<float>();
+   material.fuzzColorTexture = ReadOptionalId(reader);
+   material.fuzzRoughnessTexture = ReadOptionalId(reader);
    material.emissionLuminance = reader.Read<float>();
    material.emissionColor = reader.Read<std::array<float, 3>>();
    material.emissionColorTexture = ReadOptionalId(reader);
@@ -334,6 +380,7 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.isThinWalled = ReadFlag(reader);
    material.normalTexture = ReadOptionalId(reader);
    material.normalScale = reader.Read<float>();
+   material.tangentRotation = reader.Read<float>();
    material.occlusionTexture = ReadOptionalId(reader);
    material.occlusionStrength = reader.Read<float>();
    material.alphaMode = ReadEnum(reader, AlphaMode::Blend, "A material's alpha mode");

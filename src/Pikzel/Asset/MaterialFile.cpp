@@ -75,6 +75,17 @@ public:
       value = found->get<float>();
    }
 
+   // An index of refraction, which must be above 0 (an index below 1 is valid: a surface less
+   // dense than its surroundings).
+   void ReadPositiveFloat(const std::string_view key, float& value) const {
+      float read = value;
+      ReadFloat(key, read, 0.0f, s_Unlimited);
+      if (read <= 0.0f) {
+         throw std::runtime_error(std::format("'{}' has {}, which must be above 0", key, read));
+      }
+      value = read;
+   }
+
    template<std::size_t N>
    void ReadColor(const std::string_view key, std::array<float, N>& color, const float max) const {
       const auto found = m_Json.find(key);
@@ -164,6 +175,20 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
       {"specular_ior", ToJsonNumber(material.specularIor)},
       {"specular_weight_texture", WriteTexture(material.specularWeightTexture)},
       {"specular_color_texture", WriteTexture(material.specularColorTexture)},
+      {"specular_roughness_anisotropy", ToJsonNumber(material.specularRoughnessAnisotropy)},
+      {"specular_roughness_anisotropy_texture", WriteTexture(material.specularAnisotropyTexture)},
+      {"coat_weight", ToJsonNumber(material.coatWeight)},
+      {"coat_color", ToJsonNumbers(material.coatColor)},
+      {"coat_roughness", ToJsonNumber(material.coatRoughness)},
+      {"coat_ior", ToJsonNumber(material.coatIor)},
+      {"coat_darkening", ToJsonNumber(material.coatDarkening)},
+      {"coat_weight_texture", WriteTexture(material.coatWeightTexture)},
+      {"coat_roughness_texture", WriteTexture(material.coatRoughnessTexture)},
+      {"fuzz_weight", ToJsonNumber(material.fuzzWeight)},
+      {"fuzz_color", ToJsonNumbers(material.fuzzColor)},
+      {"fuzz_roughness", ToJsonNumber(material.fuzzRoughness)},
+      {"fuzz_color_texture", WriteTexture(material.fuzzColorTexture)},
+      {"fuzz_roughness_texture", WriteTexture(material.fuzzRoughnessTexture)},
       {"emission_luminance", ToJsonNumber(material.emissionLuminance)},
       {"emission_color", ToJsonNumbers(material.emissionColor)},
       {"emission_color_texture", WriteTexture(material.emissionColorTexture)},
@@ -171,6 +196,15 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
       {"geometry_thin_walled", material.isThinWalled},
       {"geometry_normal_texture", WriteTexture(material.normalTexture)},
       {"normal_scale", ToJsonNumber(material.normalScale)},
+      {"geometry_coat_normal_texture", WriteTexture(material.coatNormalTexture)},
+      {"coat_normal_scale", ToJsonNumber(material.coatNormalScale)},
+      {"geometry_tangent_rotation", ToJsonNumber(material.tangentRotation)},
+      {"thin_film_weight", ToJsonNumber(material.thinFilmWeight)},
+      {"thin_film_thickness", ToJsonNumber(material.thinFilmThickness)},
+      {"thin_film_ior", ToJsonNumber(material.thinFilmIor)},
+      {"thin_film_weight_texture", WriteTexture(material.thinFilmWeightTexture)},
+      {"thin_film_thickness_texture", WriteTexture(material.thinFilmThicknessTexture)},
+      {"thin_film_thickness_texture_min", ToJsonNumber(material.thinFilmThicknessMin)},
       {"occlusion_texture", WriteTexture(material.occlusionTexture)},
       {"occlusion_strength", ToJsonNumber(material.occlusionStrength)},
       {"alpha_mode", s_AlphaModeNames[static_cast<std::size_t>(material.alphaMode)]},
@@ -185,7 +219,13 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
 // is allowed (the renderer limits the reflectance it gives to 1), and so is an emission color
 // above 1, for brighter emission without a larger luminance. The index of refraction must be
 // above 0; below 1 describes a surface less dense than its surroundings, such as an air bubble
-// in water. The normal scale only stretches the normals' x and y, so any value is valid.
+// in water. The normal scales only stretch the normals' x and y, and the tangent rotation is an
+// angle, so any value is valid for them.
+//
+// The coat, fuzz, thin film and anisotropy fields were added to version 2 rather than starting
+// version 3: each is optional, and its default leaves its layer out, so every version 2 file
+// written before them still means exactly what it did. A new version is for a change that would
+// make old files read differently.
 MaterialAsset ParseMaterialSource(const std::string_view text) {
    Json json;
    try {
@@ -220,12 +260,23 @@ MaterialAsset ParseMaterialSource(const std::string_view text) {
    reader.ReadFloat("specular_weight", material.specularWeight, 0.0f, s_Unlimited);
    reader.ReadColor("specular_color", material.specularColor, 1.0f);
    reader.ReadFloat("specular_roughness", material.specularRoughness, 0.0f, 1.0f);
-   reader.ReadFloat("specular_ior", material.specularIor, 0.0f, s_Unlimited);
-   if (material.specularIor <= 0.0f) {
-      throw std::runtime_error(std::format("'specular_ior' has {}, which must be above 0", material.specularIor));
-   }
+   reader.ReadPositiveFloat("specular_ior", material.specularIor);
    reader.ReadTexture("specular_weight_texture", material.specularWeightTexture);
    reader.ReadTexture("specular_color_texture", material.specularColorTexture);
+   reader.ReadFloat("specular_roughness_anisotropy", material.specularRoughnessAnisotropy, 0.0f, 1.0f);
+   reader.ReadTexture("specular_roughness_anisotropy_texture", material.specularAnisotropyTexture);
+   reader.ReadFloat("coat_weight", material.coatWeight, 0.0f, 1.0f);
+   reader.ReadColor("coat_color", material.coatColor, 1.0f);
+   reader.ReadFloat("coat_roughness", material.coatRoughness, 0.0f, 1.0f);
+   reader.ReadPositiveFloat("coat_ior", material.coatIor);
+   reader.ReadFloat("coat_darkening", material.coatDarkening, 0.0f, 1.0f);
+   reader.ReadTexture("coat_weight_texture", material.coatWeightTexture);
+   reader.ReadTexture("coat_roughness_texture", material.coatRoughnessTexture);
+   reader.ReadFloat("fuzz_weight", material.fuzzWeight, 0.0f, 1.0f);
+   reader.ReadColor("fuzz_color", material.fuzzColor, 1.0f);
+   reader.ReadFloat("fuzz_roughness", material.fuzzRoughness, 0.0f, 1.0f);
+   reader.ReadTexture("fuzz_color_texture", material.fuzzColorTexture);
+   reader.ReadTexture("fuzz_roughness_texture", material.fuzzRoughnessTexture);
    reader.ReadFloat("emission_luminance", material.emissionLuminance, 0.0f, s_Unlimited);
    reader.ReadColor("emission_color", material.emissionColor, s_Unlimited);
    reader.ReadTexture("emission_color_texture", material.emissionColorTexture);
@@ -233,6 +284,15 @@ MaterialAsset ParseMaterialSource(const std::string_view text) {
    reader.ReadBool("geometry_thin_walled", material.isThinWalled);
    reader.ReadTexture("geometry_normal_texture", material.normalTexture);
    reader.ReadFloat("normal_scale", material.normalScale, -s_Unlimited, s_Unlimited);
+   reader.ReadTexture("geometry_coat_normal_texture", material.coatNormalTexture);
+   reader.ReadFloat("coat_normal_scale", material.coatNormalScale, -s_Unlimited, s_Unlimited);
+   reader.ReadFloat("geometry_tangent_rotation", material.tangentRotation, -s_Unlimited, s_Unlimited);
+   reader.ReadFloat("thin_film_weight", material.thinFilmWeight, 0.0f, 1.0f);
+   reader.ReadFloat("thin_film_thickness", material.thinFilmThickness, 0.0f, s_Unlimited);
+   reader.ReadPositiveFloat("thin_film_ior", material.thinFilmIor);
+   reader.ReadTexture("thin_film_weight_texture", material.thinFilmWeightTexture);
+   reader.ReadTexture("thin_film_thickness_texture", material.thinFilmThicknessTexture);
+   reader.ReadFloat("thin_film_thickness_texture_min", material.thinFilmThicknessMin, 0.0f, s_Unlimited);
    reader.ReadTexture("occlusion_texture", material.occlusionTexture);
    reader.ReadFloat("occlusion_strength", material.occlusionStrength, 0.0f, 1.0f);
    reader.ReadAlphaMode(material.alphaMode);

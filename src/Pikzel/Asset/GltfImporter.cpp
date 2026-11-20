@@ -44,7 +44,7 @@ namespace {
 //  - KHR_materials_specular sets a dielectric's specular weight and color (see ImportMaterial).
 //  - KHR_materials_ior sets a dielectric's index of refraction (see ImportMaterial).
 //  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
-constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_materials_ior | fastgltf::Extensions::KHR_lights_punctual;
+constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_materials_ior | fastgltf::Extensions::KHR_materials_clearcoat | fastgltf::Extensions::KHR_materials_sheen | fastgltf::Extensions::KHR_materials_anisotropy | fastgltf::Extensions::KHR_materials_iridescence | fastgltf::Extensions::KHR_lights_punctual;
 
 
 // State shared by the steps of one import.
@@ -290,11 +290,11 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
       GenerateFlatNormals(vertices, skinVertices, indices);
    }
 
-   // Tangents are only needed by normal maps, and generating them is slow on large meshes,
-   // so they are only generated where a normal map will use them. glTF says tangents in the
+   // Tangents are only needed by normal maps and anisotropy, and generating them is slow on
+   // large meshes, so they are only generated where a material will use them (NeedsTangents). glTF says tangents in the
    // file must be used as they are, even when normals were generated.
-   const bool hasNormalMap = primitive.materialIndex && *primitive.materialIndex < context.model.materials.size() && context.model.materials[*primitive.materialIndex].normalImage;
-   if (hasNormalMap && !tangents) {
+   const bool needsTangents = primitive.materialIndex && *primitive.materialIndex < context.model.materials.size() && NeedsTangents(context.model.materials[*primitive.materialIndex]);
+   if (needsTangents && !tangents) {
       if (uvs) {
          GenerateTangents(vertices, skinVertices, indices);
       } else {
@@ -406,6 +406,122 @@ std::optional<uint32_t> ImportTexture(ImportContext& context, const fastgltf::Te
 }
 
 
+// KHR_materials_clearcoat: OpenPBR's coat, with its weight in the red channel of its texture
+// and its roughness in the green channel of its own (often one image). glTF's coat has a fixed
+// index of refraction of 1.5, no tint, and no darkening of the base, so coat_darkening is 0
+// to match other glTF viewers (OpenPBR's default, used for materials made in the editor, is 1).
+// Without its own normal map, glTF's coat is smooth over the base's bumps, which is what an
+// OpenPBR coat without geometry_coat_normal does too.
+void ImportClearcoat(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+   if (!gltfMaterial.clearcoat) {
+      return;
+   }
+   const fastgltf::MaterialClearcoat& clearcoat = *gltfMaterial.clearcoat;
+   material.coatWeight = clearcoat.clearcoatFactor;
+   material.coatRoughness = clearcoat.clearcoatRoughnessFactor;
+   material.coatIor = 1.5f;
+   material.coatDarkening = 0.0f;
+   if (clearcoat.clearcoatTexture) {
+      material.coatWeightImage = ImportTexture(context, *clearcoat.clearcoatTexture, ColorSpace::Linear);
+   }
+   if (clearcoat.clearcoatRoughnessTexture) {
+      material.coatRoughnessImage = ImportTexture(context, *clearcoat.clearcoatRoughnessTexture, ColorSpace::Linear);
+   }
+   if (clearcoat.clearcoatNormalTexture) {
+      material.coatNormalImage = ImportTexture(context, *clearcoat.clearcoatNormalTexture, ColorSpace::Linear);
+      material.coatNormalScale = clearcoat.clearcoatNormalTexture->scale;
+   }
+}
+
+
+// KHR_materials_sheen: OpenPBR's fuzz, approximately. glTF's sheen is a colored lobe (the
+// "Charlie" sheen of Estevez and Kulla 2017) with no weight of its own: a black sheen color
+// means none. Its strongest channel becomes fuzz_weight, and the color, scaled to a peak of 1,
+// fuzz_color, so that the base is dimmed by as much as glTF dims it (the sheen's albedo times
+// its strongest channel). A sheen color texture tints fuzz_color, so where it is dark the fuzz is
+// darker but still covers the base. The roughness carries over as it is: in both, low is fibres
+// standing up from the surface and high is a dusty look, though the lobes' shapes differ.
+// Color and roughness are often packed in one image, roughness in alpha, so both are imported as
+// sRGB, which leaves alpha linear (as for KHR_materials_specular).
+void ImportSheen(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+   if (!gltfMaterial.sheen) {
+      return;
+   }
+   const fastgltf::MaterialSheen& sheen = *gltfMaterial.sheen;
+   const auto& color = sheen.sheenColorFactor;
+   const float peak = std::max({color.x(), color.y(), color.z()});
+   if (!(peak > 0.0f)) {
+      return;
+   }
+   material.fuzzWeight = std::min(peak, 1.0f);
+   material.fuzzColor = {color.x() / peak, color.y() / peak, color.z() / peak};
+   material.fuzzRoughness = sheen.sheenRoughnessFactor;
+   if (sheen.sheenColorTexture) {
+      material.fuzzColorImage = ImportTexture(context, *sheen.sheenColorTexture, ColorSpace::Srgb);
+   }
+   if (sheen.sheenRoughnessTexture) {
+      material.fuzzRoughnessImage = ImportTexture(context, *sheen.sheenRoughnessTexture, ColorSpace::Srgb);
+   }
+}
+
+
+// KHR_materials_anisotropy: OpenPBR's specular_roughness_anisotropy, and the direction of the
+// tangent it stretches along.
+//
+// The two models stretch the highlight differently. glTF keeps alpha across the tangent and
+// widens it along the tangent towards 1 by the strength s: alpha_t = lerp(alpha, 1, s^2),
+// alpha_b = alpha. OpenPBR keeps the mean of the two squared, and narrows one against the other
+// by the anisotropy a: alpha_b = (1 - a) alpha_t, with alpha_t^2 + alpha_b^2 = 2 r^4. Both of
+// glTF's alphas are matched by choosing a, and a new roughness r:
+//
+//    a = 1 - alpha_b / alpha_t,    r^4 = (alpha_t^2 + alpha_b^2) / 2
+//
+// This is exact for the factors. A roughness texture still multiplies the new roughness, and the
+// anisotropy texture's strength (blue) multiplies a rather than s, which approximates glTF where
+// they vary. The rotation turns the mesh's tangent counterclockwise in both.
+void ImportAnisotropy(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+   if (!gltfMaterial.anisotropy) {
+      return;
+   }
+   const fastgltf::MaterialAnisotropy& anisotropy = *gltfMaterial.anisotropy;
+   const float strength = std::clamp(static_cast<float>(anisotropy.anisotropyStrength), 0.0f, 1.0f);
+   if (strength <= 0.0f) {
+      return;
+   }
+   const float alpha = material.specularRoughness * material.specularRoughness;
+   const float alphaT = std::lerp(alpha, 1.0f, strength * strength);
+   const float alphaB = alpha;
+   material.specularRoughnessAnisotropy = 1.0f - alphaB / alphaT;
+   material.specularRoughness = std::min(std::sqrt(std::sqrt(0.5f * (alphaT * alphaT + alphaB * alphaB))), 1.0f);
+   material.tangentRotation = anisotropy.anisotropyRotation;
+   if (anisotropy.anisotropyTexture) {
+      material.specularAnisotropyImage = ImportTexture(context, *anisotropy.anisotropyTexture, ColorSpace::Linear);
+   }
+}
+
+
+// KHR_materials_iridescence: OpenPBR's thin film. glTF gives thicknesses in nanometres, OpenPBR
+// in micrometres. glTF's thickness texture (green) runs from a minimum thickness to the maximum,
+// which becomes thin_film_thickness, as the maximum is the thickness where there is no texture.
+void ImportIridescence(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+   if (!gltfMaterial.iridescence) {
+      return;
+   }
+   constexpr float s_MicrometresPerNanometre = 1e-3f;
+   const fastgltf::MaterialIridescence& iridescence = *gltfMaterial.iridescence;
+   material.thinFilmWeight = iridescence.iridescenceFactor;
+   material.thinFilmIor = iridescence.iridescenceIor;
+   material.thinFilmThickness = iridescence.iridescenceThicknessMaximum * s_MicrometresPerNanometre;
+   if (iridescence.iridescenceTexture) {
+      material.thinFilmWeightImage = ImportTexture(context, *iridescence.iridescenceTexture, ColorSpace::Linear);
+   }
+   if (iridescence.iridescenceThicknessTexture) {
+      material.thinFilmThicknessImage = ImportTexture(context, *iridescence.iridescenceThicknessTexture, ColorSpace::Linear);
+      material.thinFilmThicknessMin = iridescence.iridescenceThicknessMinimum * s_MicrometresPerNanometre;
+   }
+}
+
+
 // Converts a glTF material into an OpenPBR one (see docs/AssetImport.md for the mapping and
 // where it is approximate). glTF's metallic-roughness model is a subset of OpenPBR's base and
 // specular layers, with the same meaning for most of its values: base color, metalness and
@@ -470,6 +586,11 @@ MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gl
          material.specularColorImage = ImportTexture(context, *specular.specularColorTexture, ColorSpace::Srgb);
       }
    }
+
+   ImportClearcoat(context, gltfMaterial, material);
+   ImportSheen(context, gltfMaterial, material);
+   ImportAnisotropy(context, gltfMaterial, material);
+   ImportIridescence(context, gltfMaterial, material);
 
    switch (gltfMaterial.alphaMode) {
       case fastgltf::AlphaMode::Opaque:

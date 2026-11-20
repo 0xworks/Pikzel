@@ -27,6 +27,28 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    material.specularIor = 1.33f;
    material.specularWeightTexture = pk::AssetId{.High = 7, .Low = 8};
    material.specularColorTexture = pk::AssetId{.High = 7, .Low = 8};
+   material.specularRoughnessAnisotropy = 0.6f;
+   material.specularAnisotropyTexture = pk::AssetId{.High = 13, .Low = 14};
+   material.thinFilmWeight = 0.75f;
+   material.thinFilmThickness = 0.4f;
+   material.thinFilmIor = 1.3f;
+   material.thinFilmWeightTexture = pk::AssetId{.High = 15, .Low = 16};
+   material.thinFilmThicknessTexture = pk::AssetId{.High = 17, .Low = 18};
+   material.thinFilmThicknessMin = 0.1f;
+   material.coatWeight = 0.5f;
+   material.coatColor = {0.9f, 0.7f, 0.5f};
+   material.coatRoughness = 0.2f;
+   material.coatIor = 1.45f;
+   material.coatDarkening = 0.25f;
+   material.coatWeightTexture = pk::AssetId{.High = 19, .Low = 20};
+   material.coatRoughnessTexture = pk::AssetId{.High = 21, .Low = 22};
+   material.coatNormalTexture = pk::AssetId{.High = 23, .Low = 24};
+   material.coatNormalScale = 0.5f;
+   material.fuzzWeight = 0.8f;
+   material.fuzzColor = {0.2f, 0.3f, 0.4f};
+   material.fuzzRoughness = 0.65f;
+   material.fuzzColorTexture = pk::AssetId{.High = 25, .Low = 26};
+   material.fuzzRoughnessTexture = pk::AssetId{.High = 25, .Low = 26};
    material.emissionLuminance = 500.0f;
    material.emissionColor = {4.0f, 2.0f, 0.0f};
    material.emissionColorTexture = pk::AssetId{.High = 9, .Low = 10};
@@ -34,6 +56,7 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    material.isThinWalled = true;
    material.normalTexture = pk::AssetId{.High = 3, .Low = 4};
    material.normalScale = -1.5f;
+   material.tangentRotation = 1.25f;
    material.occlusionTexture = pk::AssetId{.High = 11, .Low = 12};
    material.occlusionStrength = 0.5f;
    material.alphaMode = pk::AlphaMode::Mask;
@@ -46,6 +69,10 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    // The parameters have the OpenPBR specification's names.
    CHECK(text.find(R"("specular_ior": 1.33)") != std::string::npos);
    CHECK(text.find(R"("geometry_thin_walled": true)") != std::string::npos);
+   CHECK(text.find(R"("coat_darkening": 0.25)") != std::string::npos);
+   CHECK(text.find(R"("fuzz_roughness": 0.65)") != std::string::npos);
+   CHECK(text.find(R"("thin_film_thickness": 0.4)") != std::string::npos);
+   CHECK(text.find(R"("specular_roughness_anisotropy": 0.6)") != std::string::npos);
    CHECK(text.find(R"("alpha_mode": "Mask")") != std::string::npos);
    // Floats are written in their shortest form, not as the doubles they widen to.
    CHECK(text.find("0.8,") != std::string::npos);
@@ -65,6 +92,27 @@ TEST_CASE("Material file fields left out take OpenPBR's defaults", "[asset][mate
    CHECK(material == expected);
    CHECK(expected.baseColor == std::array{0.8f, 0.8f, 0.8f});
    CHECK(expected.specularIor == 1.5f);
+}
+
+
+TEST_CASE("Material files without the optional layers leave them off", "[asset][material]") {
+   // A version 2 file written before the coat, fuzz, thin film and anisotropy existed: each
+   // takes OpenPBR's default, whose weight of 0 leaves the layer out.
+   const pk::MaterialAsset material = pk::ParseMaterialSource(R"({"format": "Pikzel Material", "version": 2, "base_color": [0.5, 0.5, 0.5]})");
+   CHECK(material.coatWeight == 0.0f);
+   CHECK(material.coatIor == 1.6f);
+   CHECK(material.coatDarkening == 1.0f);
+   CHECK(material.coatColor == std::array{1.0f, 1.0f, 1.0f});
+   CHECK(material.fuzzWeight == 0.0f);
+   CHECK(material.fuzzRoughness == 0.5f);
+   CHECK(material.thinFilmWeight == 0.0f);
+   CHECK(material.thinFilmThickness == 0.5f);
+   CHECK(material.thinFilmIor == 1.4f);
+   CHECK(material.specularRoughnessAnisotropy == 0.0f);
+   CHECK(material.tangentRotation == 0.0f);
+
+   // A new material is darkened by its coat, as OpenPBR's default is; glTF imports are not.
+   CHECK(pk::CreateNewMaterial().coatDarkening == 1.0f);
 }
 
 
@@ -90,10 +138,27 @@ TEST_CASE("Material files that are not, or hold bad values, are rejected", "[ass
    CHECK_THROWS_AS(parse(R"(, "geometry_normal_texture": "nonsense")"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"(, "alpha_mode": "Additive")"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"(, "double_sided": 1)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "coat_weight": 1.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "coat_color": [1, 1, 1.1])"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "coat_roughness": -0.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "coat_ior": 0)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "coat_darkening": 2)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "coat_weight_texture": "nonsense")"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "fuzz_weight": -0.1)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "fuzz_color": [2, 0, 0])"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "fuzz_roughness": 1.01)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "specular_roughness_anisotropy": 1.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "thin_film_weight": 1.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "thin_film_thickness": -0.1)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "thin_film_ior": -1)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "thin_film_thickness_texture_min": -1)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "geometry_tangent_rotation": "left")"), std::runtime_error);
    // OpenPBR allows these beyond the usual 0 to 1 (and 1 to 3 for the index of refraction).
    CHECK(parse(R"(, "emission_color": [10, 5, 0])").emissionColor[0] == 10.0f);
    CHECK(parse(R"(, "specular_weight": 2)").specularWeight == 2.0f);
    CHECK(parse(R"(, "specular_ior": 0.75)").specularIor == 0.75f);
+   CHECK(parse(R"(, "coat_ior": 3.5)").coatIor == 3.5f);
+   CHECK(parse(R"(, "thin_film_thickness": 2.5)").thinFilmThickness == 2.5f);
 }
 
 

@@ -85,7 +85,7 @@ struct GpuMesh {
 
 // The textures a material's descriptor set binds, one per slot of MaterialBinding. Slots
 // a material has no texture for are given a white texture, which leaves the matching
-// factor unchanged, except the normal slot, which is given a flat normal.
+// factor unchanged, except the normal slots, which are given a flat normal.
 struct MaterialTextures {
    const Texture& baseColor;
    const Texture& metalnessRoughness;
@@ -94,6 +94,14 @@ struct MaterialTextures {
    const Texture& normal;
    const Texture& specularWeight;
    const Texture& specularColor;
+   const Texture& coatWeight;
+   const Texture& coatRoughness;
+   const Texture& coatNormal;
+   const Texture& fuzzColor;
+   const Texture& fuzzRoughness;
+   const Texture& specularAnisotropy;
+   const Texture& thinFilmWeight;
+   const Texture& thinFilmThickness;
 };
 
 // Positions of the material descriptor set's ranges (see GetMaterialSetLayout), which is how
@@ -107,14 +115,43 @@ enum MaterialBinding : uint32_t {
    MaterialBindingNormal,
    MaterialBindingSpecularWeight,
    MaterialBindingSpecularColor,
+   MaterialBindingCoatWeight,
+   MaterialBindingCoatRoughness,
+   MaterialBindingCoatNormal,
+   MaterialBindingFuzzColor,
+   MaterialBindingFuzzRoughness,
+   MaterialBindingSpecularAnisotropy,
+   MaterialBindingThinFilmWeight,
+   MaterialBindingThinFilmThickness,
    MaterialBindingSampler,
 };
 
-// The textures a material refers to, in the order of MaterialBinding's texture slots, empty
-// where it has none.
-std::array<std::optional<AssetId>, 7> GetMaterialTextureIds(const MaterialAsset& material);
+// The number of texture slots in the material descriptor set.
+inline constexpr size_t s_MaterialTextureCount = MaterialBindingSampler - MaterialBindingBaseColor;
 
-// The material descriptor set: constants b0, textures t0-t6 and sampler s0, in space2, in
+// The optional parts of OpenPBR a material uses, as bits of the shader's
+// MaterialConstants::features. The shader skips each part's code, and the renderer skips
+// loading its textures, when its bit is clear. Must match MATERIAL_FEATURE_* in Pbr.slang and
+// Model.slang.
+enum MaterialFeature : uint32_t {
+   MaterialFeatureCoat = 1,
+   MaterialFeatureFuzz = 2,
+   MaterialFeatureAnisotropy = 4,
+   MaterialFeatureThinFilm = 8,
+   // The material has an anisotropy texture. Only set with MaterialFeatureAnisotropy.
+   MaterialFeatureAnisotropyTexture = 16,
+};
+
+// Which features a material uses: each layer whose weight (for anisotropy, its strength) is
+// above 0. A layer of weight 0 has no effect, so leaving its bit clear changes only the cost.
+uint32_t GetMaterialFeatures(const MaterialAsset& material);
+
+// The textures a material uses, in the order of MaterialBinding's texture slots, empty where
+// it has none. The textures of a layer the material does not use (see GetMaterialFeatures)
+// are left out, so that they are neither loaded nor bound.
+std::array<std::optional<AssetId>, s_MaterialTextureCount> GetMaterialTextureIds(const MaterialAsset& material);
+
+// The material descriptor set: constants b0, textures t0-t14 and sampler s0, in space2, in
 // the order of MaterialBinding. The main and shadow pipelines both use this layout, so one
 // descriptor set per material serves both.
 DescriptorSetLayout GetMaterialSetLayout();

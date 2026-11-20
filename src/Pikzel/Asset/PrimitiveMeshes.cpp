@@ -4,13 +4,14 @@
 
 #include <rtm/vector4f.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <format>
 #include <initializer_list>
+#include <map>
 #include <numbers>
 #include <span>
-#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -104,7 +105,9 @@ struct ProfilePoint {
 // Sweeps a profile once around the Y axis: the side of a cylinder or cone, a whole sphere,
 // capsule or torus. This is a grid of vertices, s_Segments + 1 around (the first column is
 // repeated at the end, with texture u = 1 rather than 0, so the texture wraps once without a
-// seam running back across it), by one row per profile point.
+// seam running back across it), by one row per profile point. A closed profile, the torus's,
+// likewise repeats its first point at the end, with v = 1 (see WeldSeamTangents for what these
+// seams need).
 //
 // Texture v runs along the profile, by distance along it, so that a texture is not stretched where
 // points are far apart (along the straight middle of a capsule). The profile should run from top
@@ -121,9 +124,12 @@ void AddRevolution(MeshBuilder& mesh, const std::span<const ProfilePoint> profil
    for (uint32_t i = 0; i <= s_Segments; ++i) {
       // Around the axis from +X towards -Z, which is left to right seen from outside, so that
       // texture u increases to the right.
+      // The last column takes the first column's angle, not 2 pi, so that the two are the same
+      // point to the bit, and their seam can be found by comparing them (see WeldSeamTangents).
       const float u = static_cast<float>(i) / static_cast<float>(s_Segments);
-      const float cosine = std::cos(2.0f * Pi * u);
-      const float sine = -std::sin(2.0f * Pi * u);
+      const float angle = 2.0f * Pi * static_cast<float>(i % s_Segments) / static_cast<float>(s_Segments);
+      const float cosine = std::cos(angle);
+      const float sine = -std::sin(angle);
       for (uint32_t j = 0; j < rows; ++j) {
          const ProfilePoint& point = profile[j];
          mesh.AddVertex({point.radius * cosine, point.y, point.radius * sine}, {point.normalRadius * cosine, point.normalY, point.normalRadius * sine}, {u, distances[j] / length});
@@ -134,6 +140,54 @@ void AddRevolution(MeshBuilder& mesh, const std::span<const ProfilePoint> profil
          const uint32_t a = first + i * rows + j;
          const uint32_t b = a + rows;
          mesh.AddQuad(a, b, b + 1, a + 1);
+      }
+   }
+}
+
+
+// Gives each pair of seam vertices the same tangent.
+//
+// MikkTSpace averages a vertex's tangent over the triangles around it. Inside the grid, a vertex
+// has triangles on every side, and the small tilt each quad's diagonal gives its triangles'
+// tangents cancels out. A seam vertex has triangles on one side only, as its twin across the
+// seam is a separate vertex (its texture coordinates differ), so the tilt stays, one way on one
+// side of the seam and the other way on the other: a few degrees at a sphere's equator, more
+// towards its poles. Most shading never notices, but an anisotropic highlight follows the
+// tangent, and showed the jump as a crease down the seam. Averaging the twins' tangents gives
+// what MikkTSpace would have given a vertex with triangles on both sides.
+//
+// GenerateTangents rebuilds the vertex array, so twins are found afterwards, by what makes them
+// twins: the same position and normal, with texture coordinates one whole wrap apart in u or in v.
+// That leaves out the vertices that meet at a pole or a cone's tip, which share a position but
+// belong to different columns and rightly have different tangents.
+void WeldSeamTangents(std::vector<MeshVertex>& vertices) {
+   std::map<std::array<float, 6>, std::vector<uint32_t>> verticesByPoint;
+   for (uint32_t i = 0; i < vertices.size(); ++i) {
+      const MeshVertex& vertex = vertices[i];
+      verticesByPoint[{vertex.position[0], vertex.position[1], vertex.position[2], vertex.normal[0], vertex.normal[1], vertex.normal[2]}].push_back(i);
+   }
+   const auto isWholeWrap = [](const float a, const float b) {
+      return std::abs(std::abs(a - b) - 1.0f) < 1e-5f;
+   };
+   for (const auto& [point, group] : verticesByPoint) {
+      for (size_t i = 0; i < group.size(); ++i) {
+         for (size_t j = i + 1; j < group.size(); ++j) {
+            MeshVertex& first = vertices[group[i]];
+            MeshVertex& second = vertices[group[j]];
+            const bool isTwin = (isWholeWrap(first.uv[0], second.uv[0]) && first.uv[1] == second.uv[1]) || (isWholeWrap(first.uv[1], second.uv[1]) && first.uv[0] == second.uv[0]);
+            // Twins across a mirrored seam would have opposite handedness, which an average cannot
+            // keep. Revolutions have none, but the check keeps this safe.
+            if (!isTwin || first.tangent[3] != second.tangent[3]) {
+               continue;
+            }
+            const Vector3 sum = {first.tangent[0] + second.tangent[0], first.tangent[1] + second.tangent[1], first.tangent[2] + second.tangent[2]};
+            const float length = std::sqrt(Dot(sum, sum));
+            if (length < 1e-6f) {
+               continue;
+            }
+            first.tangent = {sum[0] / length, sum[1] / length, sum[2] / length, first.tangent[3]};
+            second.tangent = first.tangent;
+         }
       }
    }
 }
@@ -266,7 +320,8 @@ void AddCone(MeshBuilder& mesh) {
 void AddTorus(MeshBuilder& mesh) {
    std::vector<ProfilePoint> profile;
    for (uint32_t k = 0; k <= s_TorusTubeSegments; ++k) {
-      const float angle = Pi / 2.0f - 2.0f * Pi * static_cast<float>(k) / static_cast<float>(s_TorusTubeSegments);
+      // The last point closes the tube on the first exactly (see AddRevolution).
+      const float angle = Pi / 2.0f - 2.0f * Pi * static_cast<float>(k % s_TorusTubeSegments) / static_cast<float>(s_TorusTubeSegments);
       const float cosine = std::cos(angle);
       const float sine = std::sin(angle);
       profile.push_back({.radius = PrimitiveDimensions::TorusRadius + PrimitiveDimensions::TorusTubeRadius * cosine, .y = PrimitiveDimensions::TorusTubeRadius * sine, .normalRadius = cosine, .normalY = sine});
@@ -413,6 +468,7 @@ MeshAsset CreatePrimitiveMesh(const PrimitiveShape shape) {
    // on a primitive as it was baked.
    std::vector<SkinVertex> noSkin;
    GenerateTangents(builder.vertices, noSkin, builder.indices);
+   WeldSeamTangents(builder.vertices);
 
    MeshAsset mesh{.name = std::string(GetPrimitiveName(shape))};
    mesh.bounds = ComputeBounds(builder.vertices);

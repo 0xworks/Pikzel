@@ -7,7 +7,7 @@
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
 //   space1  descriptor set  (b0, t0-t5, s0-s1)    per frame: camera, exposure, lights, environment, shadow maps
-//   space2  descriptor set  (b0, t0-t6, s0)       per material: constants, textures, sampler
+//   space2  descriptor set  (b0, t0-t14, s0)      per material: constants, textures, sampler
 //
 // The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow map with
 // the same push constants and material set, but its frame set holds only b1, the cascade's
@@ -118,8 +118,42 @@ struct MaterialConstants {
    // normal map, which makes the flat placeholder texture decode to exactly the surface
    // normal (8-bit 0.5 is not quite 0.5).
    float normalScale;
-   float padding;
+   // Which optional parts of the model the material uses: MATERIAL_FEATURE_* bits (see
+   // Pbr.slang), plus MATERIAL_FEATURE_ANISOTROPY_TEXTURE.
+   uint features;
+   // The coat. Its weight and roughness are multiplied with the red and green channels of
+   // their textures.
+   float3 coatColor;
+   float coatWeight;
+   // The fuzz. Its color is multiplied with the fuzz color texture's RGB.
+   float3 fuzzColor;
+   float fuzzWeight;
+   // Multiplied with the green channel of the coat roughness texture.
+   float coatRoughness;
+   float coatIor;
+   float coatDarkening;
+   // As normalScale, for the coat's normal map.
+   float coatNormalScale;
+   // Multiplied with the alpha channel of the fuzz roughness texture.
+   float fuzzRoughness;
+   // Multiplied with the blue channel of the anisotropy texture.
+   float specularRoughnessAnisotropy;
+   // The cosine and sine of the angle the tangent is turned by, about the normal, from the
+   // mesh's tangent towards its bitangent.
+   float2 tangentRotation;
+   // Multiplied with the red channel of the thin film weight texture.
+   float thinFilmWeight;
+   // In micrometres. With a thickness texture, its green channel maps 0 to 1 onto
+   // thinFilmThicknessMin to thinFilmThickness.
+   float thinFilmThickness;
+   float thinFilmThicknessMin;
+   float thinFilmIor;
 };
+
+// The material has an anisotropy texture, whose direction replaces the tangent's. A white
+// placeholder would read as a direction of (1, 1), so without one the shader must not read
+// it. Must match MaterialFeature in GpuAssets.h.
+static const uint MATERIAL_FEATURE_ANISOTROPY_TEXTURE = 16;
 
 [[vk::push_constant]] ConstantBuffer<DrawConstants> g_Draw : register(b0, space0);
 ConstantBuffer<FrameConstants> g_Frame : register(b0, space1);
@@ -148,6 +182,18 @@ Texture2D g_EmissionColor : register(t3, space2);      // sRGB
 Texture2D g_Normal : register(t4, space2);             // linear: tangent-space normal, x and y in RG
 Texture2D g_SpecularWeight : register(t5, space2);     // specular weight in A
 Texture2D g_SpecularColor : register(t6, space2);      // sRGB: specular color in RGB
+// The optional layers' textures, read only by materials that use the layer (see features).
+// Their channels follow the glTF extensions they come from, so that one image can hold
+// several: the coat's weight and roughness in R and G, the fuzz's color and roughness in RGB
+// and A, the thin film's weight and thickness in R and G.
+Texture2D g_CoatWeight : register(t7, space2);         // linear: coat weight in R
+Texture2D g_CoatRoughness : register(t8, space2);      // linear: coat roughness in G
+Texture2D g_CoatNormal : register(t9, space2);         // linear: tangent-space normal, as g_Normal
+Texture2D g_FuzzColor : register(t10, space2);         // sRGB: fuzz color in RGB
+Texture2D g_FuzzRoughness : register(t11, space2);     // fuzz roughness in A
+Texture2D g_Anisotropy : register(t12, space2);        // linear: direction in RG ([-1, 1] as [0, 1]), strength in B
+Texture2D g_ThinFilmWeight : register(t13, space2);    // linear: thin film weight in R
+Texture2D g_ThinFilmThickness : register(t14, space2); // linear: thin film thickness in G
 SamplerState g_Sampler : register(s0, space2);
 
 struct VertexInput {
@@ -170,6 +216,31 @@ struct VertexOutput {
 // Normalises a vector, leaving a zero vector zero instead of making it NaN.
 float3 SafeNormalize(float3 v) {
    return v * rsqrt(max(dot(v, v), 1e-20));
+}
+
+// Turns a normal map's texel into a world-space normal, in the frame of the interpolated vertex
+// normal, tangent and bitangent (see FragmentMain).
+//
+// Only x and y are read from the texture; z is rebuilt from them. A tangent-space normal has
+// unit length and always points out of the surface (z >= 0), so z = sqrt(1 - x^2 - y^2)
+// carries no extra information. Two-channel normal maps (BC5, as DDS assets usually store
+// them) rely on this: they spend all their bits on x and y, and sample as z = 0. Rebuilding z
+// for every normal map, rather than only for two-channel ones, keeps one code path, and for
+// three-channel maps differs only where the stored normal is not unit length, as in heavily
+// filtered mip levels, which it then makes slightly flatter.
+float3 DecodeNormalMap(float2 texel, float scale, float3 vertexNormal, float3 tangent, float3 bitangent) {
+   float3 tangentSpaceNormal;
+   tangentSpaceNormal.xy = texel * 2.0 - 1.0;
+   tangentSpaceNormal.z = sqrt(saturate(1.0 - dot(tangentSpaceNormal.xy, tangentSpaceNormal.xy)));
+   tangentSpaceNormal.xy *= scale;
+   return normalize(tangentSpaceNormal.x * tangent + tangentSpaceNormal.y * bitangent + tangentSpaceNormal.z * vertexNormal);
+}
+
+// Any unit vector perpendicular to n, for a mesh that has no tangents. Anisotropy then has an
+// arbitrary direction, but the material still renders.
+float3 GetAnyTangent(float3 n) {
+   const float3 axis = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+   return normalize(cross(axis, n));
 }
 
 // ------------------------------------------------------------------------------------
@@ -445,24 +516,13 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    //
    // This follows MikkTSpace's own recipe, which is what makes the result match the baking
    // tool: the bitangent is rebuilt per pixel from the interpolated normal and tangent, and
-   // neither is normalised first. Only the final normal is.
-   //
-   // Only x and y are read from the texture; z is rebuilt from them. A tangent-space normal
-   // has unit length and always points out of the surface (z >= 0), so z = sqrt(1 - x^2 - y^2)
-   // carries no extra information. Two-channel normal maps (BC5, as DDS assets usually
-   // store them) rely on this: they spend all their bits on x and y, and sample as z = 0.
-   // Rebuilding z for every normal map, rather than only for two-channel ones, keeps one
-   // code path, and for three-channel maps differs only where the stored normal is not unit
-   // length, as in heavily filtered mip levels, which it then makes slightly flatter.
-   float3 tangentSpaceNormal;
-   tangentSpaceNormal.xy = g_Normal.Sample(g_Sampler, input.uv).xy * 2.0 - 1.0;
-   tangentSpaceNormal.z = sqrt(saturate(1.0 - dot(tangentSpaceNormal.xy, tangentSpaceNormal.xy)));
-   tangentSpaceNormal.xy *= g_Material.normalScale;
+   // neither is normalised first. Only the final normal is (see DecodeNormalMap).
    const float3 bitangent = cross(vertexNormal, tangent.xyz) * tangent.w;
-   const float3 normal = normalize(tangentSpaceNormal.x * tangent.xyz + tangentSpaceNormal.y * bitangent + tangentSpaceNormal.z * vertexNormal);
+   const float3 normal = DecodeNormalMap(g_Normal.Sample(g_Sampler, input.uv).xy, g_Material.normalScale, vertexNormal, tangent.xyz, bitangent);
 
    const float4 metalnessRoughness = g_MetalnessRoughness.Sample(g_Sampler, input.uv);
-   Surface surface;
+   Surface surface = (Surface)0;
+   surface.features = g_Material.features;
    surface.baseWeight = g_Material.baseWeight;
    surface.baseColor = g_Material.baseColor * baseColorTexel.rgb;
    surface.baseMetalness = saturate(g_Material.baseMetalness * metalnessRoughness.b);
@@ -473,6 +533,50 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    surface.specularIor = g_Material.specularIor;
    surface.emission = g_Material.emission * g_EmissionColor.Sample(g_Sampler, input.uv).rgb;
    surface.normal = normal;
+
+   // The optional layers. Each is read only by materials that use it, behind a branch that
+   // goes the same way for every pixel of a draw, so a material without them pays for the
+   // test and nothing else (see docs/Lighting.md).
+   if (HasFeature(surface, MATERIAL_FEATURE_ANISOTROPY)) {
+      // geometry_tangent: the mesh's tangent, turned about the normal by the material's
+      // rotation, then by the anisotropy texture's direction, which is in the mesh's tangent
+      // space as KHR_materials_anisotropy defines it. It is made perpendicular to the
+      // normal-mapped normal, so that the frame stays orthonormal on a bumpy surface.
+      const bool hasTangent = dot(tangent.xyz, tangent.xyz) > 1e-6;
+      const float3 meshTangent = hasTangent ? tangent.xyz : GetAnyTangent(vertexNormal);
+      const float3 meshBitangent = hasTangent ? bitangent : cross(vertexNormal, meshTangent);
+      float2 direction = float2(1.0, 0.0);
+      float strength = 1.0;
+      if ((g_Material.features & MATERIAL_FEATURE_ANISOTROPY_TEXTURE) != 0) {
+         const float3 texel = g_Anisotropy.Sample(g_Sampler, input.uv).rgb;
+         direction = SafeNormalize(float3(texel.rg * 2.0 - 1.0, 0.0)).xy;
+         strength = texel.b;
+      }
+      const float2 rotation = g_Material.tangentRotation;
+      direction = float2(rotation.x * direction.x - rotation.y * direction.y, rotation.y * direction.x + rotation.x * direction.y);
+      const float3 turned = direction.x * meshTangent + direction.y * meshBitangent;
+      surface.tangent = normalize(turned - normal * dot(normal, turned));
+      surface.bitangent = cross(normal, surface.tangent);
+      surface.specularRoughnessAnisotropy = saturate(g_Material.specularRoughnessAnisotropy * strength);
+   }
+   if (HasFeature(surface, MATERIAL_FEATURE_THIN_FILM)) {
+      surface.thinFilmWeight = saturate(g_Material.thinFilmWeight * g_ThinFilmWeight.Sample(g_Sampler, input.uv).r);
+      surface.thinFilmThickness = lerp(g_Material.thinFilmThicknessMin, g_Material.thinFilmThickness, g_ThinFilmThickness.Sample(g_Sampler, input.uv).g);
+      surface.thinFilmIor = g_Material.thinFilmIor;
+   }
+   if (HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      surface.coatWeight = saturate(g_Material.coatWeight * g_CoatWeight.Sample(g_Sampler, input.uv).r);
+      surface.coatColor = g_Material.coatColor;
+      surface.coatRoughness = saturate(g_Material.coatRoughness * g_CoatRoughness.Sample(g_Sampler, input.uv).g);
+      surface.coatIor = g_Material.coatIor;
+      surface.coatDarkening = g_Material.coatDarkening;
+      surface.coatNormal = DecodeNormalMap(g_CoatNormal.Sample(g_Sampler, input.uv).xy, g_Material.coatNormalScale, vertexNormal, tangent.xyz, bitangent);
+   }
+   if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
+      surface.fuzzWeight = g_Material.fuzzWeight;
+      surface.fuzzColor = g_Material.fuzzColor * g_FuzzColor.Sample(g_Sampler, input.uv).rgb;
+      surface.fuzzRoughness = saturate(g_Material.fuzzRoughness * g_FuzzRoughness.Sample(g_Sampler, input.uv).a);
+   }
 
    const float occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
 
@@ -488,7 +592,7 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    environment.intensity = g_Frame.environmentIntensity;
 
    const CascadeChoice cascade = SelectCascade(input.worldPosition);
-   const SurfaceView view = PrepareSurfaceView(surface, v, LookUpSpecularAlbedo(surface, v, environment));
+   const SurfaceView view = PrepareSurfaceView(surface, v, LookUpBaseAlbedo(surface, v, environment), LookUpCoatAlbedo(surface, v, environment));
    float3 radiance = ShadeEnvironment(surface, view, environment, occlusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
@@ -517,7 +621,7 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // Emission is a luminance, in nits, like reflected light, so it is exposed with it: an
    // emitter is brighter on screen in a dark scene, where the camera opens up, than in
    // daylight.
-   radiance += EvaluateEmission(surface);
+   radiance += EvaluateEmission(surface, view);
    const float3 color = radiance * g_Frame.exposure;
 
    // The back buffer is sRGB, so the GPU encodes the tone-mapped linear value as it is
