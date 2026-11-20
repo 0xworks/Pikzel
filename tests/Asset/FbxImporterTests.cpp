@@ -351,7 +351,8 @@ TEST_CASE("FBX materials and textures are imported", "[asset][fbx]") {
       REQUIRE(material.baseColorImage);
 
       // The texture replaces the diffuse color it is connected to.
-      CHECK(material.baseColorFactor == std::array{1.0f, 1.0f, 1.0f, 1.0f});
+      CHECK(material.baseColor == std::array{1.0f, 1.0f, 1.0f});
+      CHECK(material.geometryOpacity == 1.0f);
       CHECK(material.alphaMode == pk::AlphaMode::Opaque);
 
       const pk::ImageData& image = model.images[*material.baseColorImage];
@@ -383,13 +384,13 @@ TEST_CASE("FBX materials and textures are imported", "[asset][fbx]") {
       REQUIRE(model.materials.size() == 1);
       const pk::MaterialData& material = model.materials[0];
       CHECK(material.specularColorImage == material.baseColorImage);
-      CHECK_FALSE(material.specularImage);
+      CHECK_FALSE(material.specularWeightImage);
 
       // Gloss is read from the red channel, which is full, so the surface is fully glossy:
       // roughness (green) 0. Read as roughness without inverting, it would be 255.
-      REQUIRE(material.metallicRoughnessImage);
-      CHECK(material.roughnessFactor == 1.0f);
-      const pk::ImageData& packed = model.images[*material.metallicRoughnessImage];
+      REQUIRE(material.metalnessRoughnessImage);
+      CHECK(material.specularRoughness == 1.0f);
+      const pk::ImageData& packed = model.images[*material.metalnessRoughnessImage];
       CHECK(packed.colorSpace == pk::ColorSpace::Linear);
       CHECK(packed.texels[1] == std::byte{0});
    }
@@ -405,9 +406,9 @@ TEST_CASE("FBX materials and textures are imported", "[asset][fbx]") {
       REQUIRE(model.materials.size() == 1);
       CHECK_FALSE(model.materials[0].baseColorImage);
       CHECK(model.images.empty());
-      CHECK_THAT(model.materials[0].baseColorFactor[0], WithinAbs(1.0f, s_Tolerance));
-      CHECK_THAT(model.materials[0].baseColorFactor[1], WithinAbs(0.0f, s_Tolerance));
-      CHECK_THAT(model.materials[0].baseColorFactor[2], WithinAbs(0.0f, s_Tolerance));
+      CHECK_THAT(model.materials[0].baseColor[0], WithinAbs(1.0f, s_Tolerance));
+      CHECK_THAT(model.materials[0].baseColor[1], WithinAbs(0.0f, s_Tolerance));
+      CHECK_THAT(model.materials[0].baseColor[2], WithinAbs(0.0f, s_Tolerance));
       CHECK(pk::ListFbxDependencies(directory.GetPath() / "Test.fbx").empty());
    }
 }

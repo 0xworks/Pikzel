@@ -431,7 +431,7 @@ MeshAsset CreatePrimitiveMesh(const PrimitiveShape shape) {
 
 
 MaterialAsset CreatePrimitiveMaterial() {
-   return {.name = "Primitive Material", .baseColorFactor = {0.8f, 0.8f, 0.8f, 1.0f}, .metallicFactor = 0.0f, .roughnessFactor = 0.6f};
+   return {.name = "Primitive Material", .specularRoughness = 0.6f};
 }
 
 

@@ -547,7 +547,7 @@ TEST_CASE("Material files compile into material assets named after the file, or 
    const TestProject project("DatabaseMaterial");
    const std::filesystem::path path = project.directory.GetPath() / "Assets" / "Red Plastic.pkmat";
    pk::MaterialAsset material = pk::CreateNewMaterial();
-   material.baseColorFactor = {0.8f, 0.1f, 0.1f, 1.0f};
+   material.baseColor = {0.8f, 0.1f, 0.1f};
    pk::SaveMaterialSource(path, material);
 
    pk::AssetDatabase database(project.directory.GetPath());
@@ -569,7 +569,7 @@ TEST_CASE("Material files compile into material assets named after the file, or 
    material.name = "Red Plastic";
    CHECK(handle.Wait() == material);
 
-   WriteText(path, R"({"format": "Pikzel Material", "version": 1, "roughness": 2})");
+   WriteText(path, R"({"format": "Pikzel Material", "version": 2, "specular_roughness": 2})");
    Touch(path);
    database.Refresh();
    CHECK(database.CompileStale().failedCount == 1);

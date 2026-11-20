@@ -48,37 +48,52 @@ std::string_view GetAssetTypeName(AssetType type);
 // An image, with its mip chain, in the form ImageData describes.
 using TextureAsset = ImageData;
 
-// A glTF metallic-roughness material, as MaterialData describes, but referring to its
-// textures by AssetId rather than by index into a model's images.
+// An OpenPBR material, as MaterialData describes, but referring to its textures by AssetId
+// rather than by index into a model's images.
 struct MaterialAsset {
    std::string name;
 
-   std::array<float, 4> baseColorFactor = {1.0f, 1.0f, 1.0f, 1.0f};
+   // Base.
+   float baseWeight = 1.0f;
+   std::array<float, 3> baseColor = {0.8f, 0.8f, 0.8f};
+   float baseMetalness = 0.0f;
+   float baseDiffuseRoughness = 0.0f;
    std::optional<AssetId> baseColorTexture;
+   std::optional<AssetId> metalnessRoughnessTexture;
 
-   float metallicFactor = 1.0f;
-   float roughnessFactor = 1.0f;
-   std::optional<AssetId> metallicRoughnessTexture;
+   // Specular.
+   float specularWeight = 1.0f;
+   std::array<float, 3> specularColor = {1.0f, 1.0f, 1.0f};
+   float specularRoughness = 0.3f;
+   float specularIor = 1.5f;
+   std::optional<AssetId> specularWeightTexture;
+   std::optional<AssetId> specularColorTexture;
 
+   // Emission.
+   float emissionLuminance = 0.0f;
+   std::array<float, 3> emissionColor = {1.0f, 1.0f, 1.0f};
+   std::optional<AssetId> emissionColorTexture;
+
+   // Geometry.
+   float geometryOpacity = 1.0f;
+   bool isThinWalled = false;
    std::optional<AssetId> normalTexture;
    float normalScale = 1.0f;
 
+   // Engine settings, outside OpenPBR.
    std::optional<AssetId> occlusionTexture;
    float occlusionStrength = 1.0f;
-
-   std::array<float, 3> emissiveFactor = {0.0f, 0.0f, 0.0f};
-   std::optional<AssetId> emissiveTexture;
-
-   float specularFactor = 1.0f;
-   std::optional<AssetId> specularTexture;
-   std::array<float, 3> specularColorFactor = {1.0f, 1.0f, 1.0f};
-   std::optional<AssetId> specularColorTexture;
-
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
    bool isDoubleSided = false;
+
    bool operator==(const MaterialAsset&) const = default;
 };
+
+// glTF's default material, for submeshes that have none: white, fully metallic, fully rough,
+// opaque and single-sided. It differs from a default-constructed MaterialAsset, which has
+// OpenPBR's defaults (a light grey, fairly smooth dielectric).
+MaterialAsset GetGltfDefaultMaterial();
 
 // A run of a mesh's triangles drawn with one material. See SubmeshData.
 struct MeshSubmesh {

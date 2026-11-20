@@ -127,9 +127,6 @@ EditResult Combo(const char* label, int& index, std::span<const char* const> ite
 // made brighter than 1, as an emissive color may.
 EditResult LinearColor(const char* label, std::array<float, 3>& value, bool isHdr = false);
 
-// The same, with an alpha, which is not converted: alpha is coverage, not light.
-EditResult LinearColorAlpha(const char* label, std::array<float, 4>& value);
-
 }
 
 }

@@ -68,7 +68,7 @@ struct ImageSource {
 // An image to decode once every material has been imported. Most are a single texture,
 // decoded as it is. A material's separate roughness and metalness textures are instead
 // packed into one image, with roughness in green and metalness in blue, the layout
-// MaterialData's metallicRoughnessImage has (and glTF's).
+// MaterialData's metalnessRoughnessImage has (and glTF's).
 struct PendingImage {
    std::optional<ImageSource> source;
    bool isPacked = false;
@@ -448,6 +448,10 @@ void DecodeImages(ImportContext& context) {
 
 // --- Materials ---
 
+// Converts an FBX material into an OpenPBR one. ufbx presents every shading model through the
+// same physically based maps, which carry over as glTF's do (see ImportMaterial in
+// GltfImporter.cpp): base color, metalness and roughness as they are, and emission converted
+// from its unitless value with SetGltfEmission.
 MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMaterial) {
    MaterialData material;
    material.name = ToString(fbxMaterial.name);
@@ -459,10 +463,12 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
    // for those the file does not set.
    const ufbx_texture* baseColorTexture = GetFileTexture(context, pbr.base_color);
    material.baseColorImage = ImportTexture(context, baseColorTexture, ColorSpace::Srgb);
-   if (!material.baseColorImage) {
+   if (material.baseColorImage) {
+      material.baseColor = {1.0f, 1.0f, 1.0f};
+   } else {
       const ufbx_vec4& color = pbr.base_color.value_vec4;
       const auto factor = static_cast<float>(pbr.base_factor.has_value ? pbr.base_factor.value_real : 1.0);
-      material.baseColorFactor = {static_cast<float>(color.x) * factor, static_cast<float>(color.y) * factor, static_cast<float>(color.z) * factor, 1.0f};
+      material.baseColor = {std::clamp(static_cast<float>(color.x) * factor, 0.0f, 1.0f), std::clamp(static_cast<float>(color.y) * factor, 0.0f, 1.0f), std::clamp(static_cast<float>(color.z) * factor, 0.0f, 1.0f)};
    }
 
    // Some shading models (3ds Max Physical, V-Ray) can give glossiness rather than roughness.
@@ -480,9 +486,9 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
    const bool isGlossiness = fbxMaterial.features.roughness_as_glossiness.enabled || isGlossMap;
    const ufbx_texture* roughnessTexture = GetFileTexture(context, fbxMaterial.features.roughness_as_glossiness.enabled ? pbr.glossiness : pbr.roughness);
    const ufbx_texture* metalnessTexture = GetFileTexture(context, pbr.metalness);
-   material.metallicRoughnessImage = ImportRoughnessMetalness(context, roughnessTexture, metalnessTexture, isGlossiness);
-   material.roughnessFactor = roughnessTexture && material.metallicRoughnessImage ? 1.0f : std::clamp(static_cast<float>(pbr.roughness.value_real), 0.0f, 1.0f);
-   material.metallicFactor = metalnessTexture && material.metallicRoughnessImage ? 1.0f : std::clamp(static_cast<float>(pbr.metalness.value_real), 0.0f, 1.0f);
+   material.metalnessRoughnessImage = ImportRoughnessMetalness(context, roughnessTexture, metalnessTexture, isGlossiness);
+   material.specularRoughness = roughnessTexture && material.metalnessRoughnessImage ? 1.0f : std::clamp(static_cast<float>(pbr.roughness.value_real), 0.0f, 1.0f);
+   material.baseMetalness = metalnessTexture && material.metalnessRoughnessImage ? 1.0f : std::clamp(static_cast<float>(pbr.metalness.value_real), 0.0f, 1.0f);
 
    // A Phong material's specular color scales its highlight, which is the role
    // KHR_materials_specular's color has. Only a connected texture is taken over, as a
@@ -498,13 +504,14 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
    material.normalImage = ImportTexture(context, GetFileTexture(context, pbr.normal_map), ColorSpace::Linear);
    material.occlusionImage = ImportTexture(context, GetFileTexture(context, pbr.ambient_occlusion), ColorSpace::Linear);
 
+   // FBX emission is unitless, like glTF's, so it is converted to nits the same way.
    const auto emissionFactor = static_cast<float>(pbr.emission_factor.has_value ? pbr.emission_factor.value_real : 1.0);
-   material.emissiveImage = ImportTexture(context, GetFileTexture(context, pbr.emission_color), ColorSpace::Srgb);
-   if (material.emissiveImage) {
-      material.emissiveFactor = {emissionFactor, emissionFactor, emissionFactor};
+   material.emissionColorImage = ImportTexture(context, GetFileTexture(context, pbr.emission_color), ColorSpace::Srgb);
+   if (material.emissionColorImage) {
+      SetGltfEmission(material, {emissionFactor, emissionFactor, emissionFactor});
    } else {
       const ufbx_vec3& color = pbr.emission_color.value_vec3;
-      material.emissiveFactor = {static_cast<float>(color.x) * emissionFactor, static_cast<float>(color.y) * emissionFactor, static_cast<float>(color.z) * emissionFactor};
+      SetGltfEmission(material, {static_cast<float>(color.x) * emissionFactor, static_cast<float>(color.y) * emissionFactor, static_cast<float>(color.z) * emissionFactor});
    }
 
    // Opacity: a value below 1 blends the whole surface. An opacity texture can only be used if
@@ -520,7 +527,7 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
       }
    } else if (opacity < 1.0f) {
       material.alphaMode = AlphaMode::Blend;
-      material.baseColorFactor[3] = std::clamp(opacity, 0.0f, 1.0f);
+      material.geometryOpacity = std::clamp(opacity, 0.0f, 1.0f);
    }
 
    material.isDoubleSided = fbxMaterial.features.double_sided.enabled;

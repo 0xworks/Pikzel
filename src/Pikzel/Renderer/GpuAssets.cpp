@@ -15,35 +15,46 @@ namespace Pikzel {
 
 namespace {
 
-// Mirrors MaterialConstants in Model.slang.
+// Mirrors MaterialConstants in Model.slang. Each float3 shares its 16-byte row with the float
+// after it (see Packing rules in ShaderTypes.h).
 struct MaterialConstants {
-   std::array<float, 4> baseColorFactor;
-   std::array<float, 3> emissiveFactor;
-   float metallicFactor;
-   float roughnessFactor;
+   std::array<float, 3> baseColor;
+   float baseWeight;
+   std::array<float, 3> specularColor;
+   float baseMetalness;
+   std::array<float, 3> emission;
+   float baseDiffuseRoughness;
+   float specularWeight;
+   float specularRoughness;
+   float specularIor;
+   float geometryOpacity;
    float occlusionStrength;
    float alphaCutoff;
    float normalScale;
-   std::array<float, 3> specularColorFactor;
-   float specularFactor;
+   // Fills the last row, so that the size is a whole number of rows, as constant buffers are.
+   float padding;
 };
 
-static_assert(offsetof(MaterialConstants, baseColorFactor) == 0);
-static_assert(offsetof(MaterialConstants, emissiveFactor) == 16);
-static_assert(offsetof(MaterialConstants, metallicFactor) == 28);
-static_assert(offsetof(MaterialConstants, roughnessFactor) == 32);
-static_assert(offsetof(MaterialConstants, occlusionStrength) == 36);
-static_assert(offsetof(MaterialConstants, alphaCutoff) == 40);
-static_assert(offsetof(MaterialConstants, normalScale) == 44);
-static_assert(offsetof(MaterialConstants, specularColorFactor) == 48);
-static_assert(offsetof(MaterialConstants, specularFactor) == 60);
-static_assert(sizeof(MaterialConstants) == 64);
+static_assert(offsetof(MaterialConstants, baseColor) == 0);
+static_assert(offsetof(MaterialConstants, baseWeight) == 12);
+static_assert(offsetof(MaterialConstants, specularColor) == 16);
+static_assert(offsetof(MaterialConstants, baseMetalness) == 28);
+static_assert(offsetof(MaterialConstants, emission) == 32);
+static_assert(offsetof(MaterialConstants, baseDiffuseRoughness) == 44);
+static_assert(offsetof(MaterialConstants, specularWeight) == 48);
+static_assert(offsetof(MaterialConstants, specularRoughness) == 52);
+static_assert(offsetof(MaterialConstants, specularIor) == 56);
+static_assert(offsetof(MaterialConstants, geometryOpacity) == 60);
+static_assert(offsetof(MaterialConstants, occlusionStrength) == 64);
+static_assert(offsetof(MaterialConstants, alphaCutoff) == 68);
+static_assert(offsetof(MaterialConstants, normalScale) == 72);
+static_assert(sizeof(MaterialConstants) == 80);
 
 }
 
 
 std::array<std::optional<AssetId>, 7> GetMaterialTextureIds(const MaterialAsset& material) {
-   return {material.baseColorTexture, material.metallicRoughnessTexture, material.occlusionTexture, material.emissiveTexture, material.normalTexture, material.specularTexture, material.specularColorTexture};
+   return {material.baseColorTexture, material.metalnessRoughnessTexture, material.occlusionTexture, material.emissionColorTexture, material.normalTexture, material.specularWeightTexture, material.specularColorTexture};
 }
 
 
@@ -157,18 +168,28 @@ namespace {
 MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
    // Only cut-out materials discard fragments. For the others a cutoff of 0 never does,
    // whatever the texture's alpha.
+   //
+   // Emission's luminance and color are combined here: the shader only needs their product,
+   // in nits, which the emission color texture then tints.
+   const auto& color = material.emissionColor;
+   const float luminance = material.emissionLuminance;
    return {
-      .baseColorFactor = material.baseColorFactor,
-      .emissiveFactor = material.emissiveFactor,
-      .metallicFactor = material.metallicFactor,
-      .roughnessFactor = material.roughnessFactor,
+      .baseColor = material.baseColor,
+      .baseWeight = material.baseWeight,
+      .specularColor = material.specularColor,
+      .baseMetalness = material.baseMetalness,
+      .emission = {color[0] * luminance, color[1] * luminance, color[2] * luminance},
+      .baseDiffuseRoughness = material.baseDiffuseRoughness,
+      .specularWeight = material.specularWeight,
+      .specularRoughness = material.specularRoughness,
+      .specularIor = material.specularIor,
+      .geometryOpacity = material.geometryOpacity,
       .occlusionStrength = material.occlusionTexture ? material.occlusionStrength : 0.0f,
       .alphaCutoff = material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.0f,
       // Without a normal map, a scale of 0 makes the flat placeholder decode to exactly the
       // unperturbed surface normal (see Model.slang).
       .normalScale = material.normalTexture ? material.normalScale : 0.0f,
-      .specularColorFactor = material.specularColorFactor,
-      .specularFactor = material.specularFactor,
+      .padding = 0.0f,
    };
 }
 
@@ -195,11 +216,11 @@ void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const
    DescriptorSet& set = gpuMaterial.descriptorSet;
    set.SetConstantBuffer(MaterialBindingConstants, gpuMaterial.constants);
    set.SetTexture(MaterialBindingBaseColor, textures.baseColor);
-   set.SetTexture(MaterialBindingMetallicRoughness, textures.metallicRoughness);
+   set.SetTexture(MaterialBindingMetalnessRoughness, textures.metalnessRoughness);
    set.SetTexture(MaterialBindingOcclusion, textures.occlusion);
-   set.SetTexture(MaterialBindingEmissive, textures.emissive);
+   set.SetTexture(MaterialBindingEmissionColor, textures.emissionColor);
    set.SetTexture(MaterialBindingNormal, textures.normal);
-   set.SetTexture(MaterialBindingSpecular, textures.specular);
+   set.SetTexture(MaterialBindingSpecularWeight, textures.specularWeight);
    set.SetTexture(MaterialBindingSpecularColor, textures.specularColor);
    set.SetSampler(MaterialBindingSampler, sampler);
 }

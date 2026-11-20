@@ -26,4 +26,9 @@ std::string_view GetAssetTypeName(const AssetType type) {
    return "unknown asset type";
 }
 
+
+MaterialAsset GetGltfDefaultMaterial() {
+   return {.name = "default", .baseColor = {1.0f, 1.0f, 1.0f}, .baseMetalness = 1.0f, .specularRoughness = 1.0f};
+}
+
 }

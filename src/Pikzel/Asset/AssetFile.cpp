@@ -40,7 +40,8 @@ namespace {
 // 16: animation graph IK nodes and target inputs.
 // 17: animation graph Vector3 and Quaternion inputs and Target Transform nodes; IK nodes read
 //     their targets from value slots.
-constexpr uint32_t s_AssetFileVersion = 19;
+// 20: materials hold OpenPBR parameters.
+constexpr uint32_t s_AssetFileVersion = 20;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -285,21 +286,27 @@ void ReadData(BinaryReader& reader, TextureAsset& texture) {
 
 void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.WriteString(material.name);
-   writer.Write(material.baseColorFactor);
+   writer.Write(material.baseWeight);
+   writer.Write(material.baseColor);
+   writer.Write(material.baseMetalness);
+   writer.Write(material.baseDiffuseRoughness);
    WriteOptionalId(writer, material.baseColorTexture);
-   writer.Write(material.metallicFactor);
-   writer.Write(material.roughnessFactor);
-   WriteOptionalId(writer, material.metallicRoughnessTexture);
+   WriteOptionalId(writer, material.metalnessRoughnessTexture);
+   writer.Write(material.specularWeight);
+   writer.Write(material.specularColor);
+   writer.Write(material.specularRoughness);
+   writer.Write(material.specularIor);
+   WriteOptionalId(writer, material.specularWeightTexture);
+   WriteOptionalId(writer, material.specularColorTexture);
+   writer.Write(material.emissionLuminance);
+   writer.Write(material.emissionColor);
+   WriteOptionalId(writer, material.emissionColorTexture);
+   writer.Write(material.geometryOpacity);
+   writer.Write(static_cast<uint8_t>(material.isThinWalled));
    WriteOptionalId(writer, material.normalTexture);
    writer.Write(material.normalScale);
    WriteOptionalId(writer, material.occlusionTexture);
    writer.Write(material.occlusionStrength);
-   writer.Write(material.emissiveFactor);
-   WriteOptionalId(writer, material.emissiveTexture);
-   writer.Write(material.specularFactor);
-   WriteOptionalId(writer, material.specularTexture);
-   writer.Write(material.specularColorFactor);
-   WriteOptionalId(writer, material.specularColorTexture);
    writer.Write(material.alphaMode);
    writer.Write(material.alphaCutoff);
    writer.Write(static_cast<uint8_t>(material.isDoubleSided));
@@ -308,21 +315,27 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
 
 void ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.name = reader.ReadString();
-   material.baseColorFactor = reader.Read<std::array<float, 4>>();
+   material.baseWeight = reader.Read<float>();
+   material.baseColor = reader.Read<std::array<float, 3>>();
+   material.baseMetalness = reader.Read<float>();
+   material.baseDiffuseRoughness = reader.Read<float>();
    material.baseColorTexture = ReadOptionalId(reader);
-   material.metallicFactor = reader.Read<float>();
-   material.roughnessFactor = reader.Read<float>();
-   material.metallicRoughnessTexture = ReadOptionalId(reader);
+   material.metalnessRoughnessTexture = ReadOptionalId(reader);
+   material.specularWeight = reader.Read<float>();
+   material.specularColor = reader.Read<std::array<float, 3>>();
+   material.specularRoughness = reader.Read<float>();
+   material.specularIor = reader.Read<float>();
+   material.specularWeightTexture = ReadOptionalId(reader);
+   material.specularColorTexture = ReadOptionalId(reader);
+   material.emissionLuminance = reader.Read<float>();
+   material.emissionColor = reader.Read<std::array<float, 3>>();
+   material.emissionColorTexture = ReadOptionalId(reader);
+   material.geometryOpacity = reader.Read<float>();
+   material.isThinWalled = ReadFlag(reader);
    material.normalTexture = ReadOptionalId(reader);
    material.normalScale = reader.Read<float>();
    material.occlusionTexture = ReadOptionalId(reader);
    material.occlusionStrength = reader.Read<float>();
-   material.emissiveFactor = reader.Read<std::array<float, 3>>();
-   material.emissiveTexture = ReadOptionalId(reader);
-   material.specularFactor = reader.Read<float>();
-   material.specularTexture = ReadOptionalId(reader);
-   material.specularColorFactor = reader.Read<std::array<float, 3>>();
-   material.specularColorTexture = ReadOptionalId(reader);
    material.alphaMode = ReadEnum(reader, AlphaMode::Blend, "A material's alpha mode");
    material.alphaCutoff = reader.Read<float>();
    material.isDoubleSided = ReadFlag(reader);

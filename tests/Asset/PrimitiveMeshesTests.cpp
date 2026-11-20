@@ -128,5 +128,5 @@ TEST_CASE("Primitive assets load from an asset manager once added", "[asset][pri
    const pk::AssetHandle<pk::MeshAsset> torus = assets.Load<pk::MeshAsset>(pk::GetPrimitiveMeshId(pk::PrimitiveShape::Torus));
    CHECK(torus.Wait().name == "Torus");
    const pk::AssetHandle<pk::MaterialAsset> material = assets.Load<pk::MaterialAsset>(pk::GetPrimitiveMaterialId());
-   CHECK(material.Wait().metallicFactor == 0.0f);
+   CHECK(material.Wait().baseMetalness == 0.0f);
 }
