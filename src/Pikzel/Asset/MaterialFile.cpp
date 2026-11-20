@@ -24,7 +24,7 @@ namespace {
 using Json = nlohmann::ordered_json;
 
 constexpr std::string_view s_Format = "Pikzel Material";
-constexpr int64_t s_Version = 1;
+constexpr int64_t s_Version = 2;
 
 constexpr std::array<std::string_view, 3> s_AlphaModeNames = {"Opaque", "Mask", "Blend"};
 
@@ -111,14 +111,14 @@ public:
    }
 
    void ReadAlphaMode(AlphaMode& mode) const {
-      const auto found = m_Json.find("alphaMode");
+      const auto found = m_Json.find("alpha_mode");
       if (found == m_Json.end()) {
          return;
       }
       const std::string name = found->is_string() ? found->get<std::string>() : found->dump();
       const auto known = std::ranges::find(s_AlphaModeNames, name);
       if (known == s_AlphaModeNames.end()) {
-         throw std::runtime_error(std::format("'alphaMode' is '{}', which must be Opaque, Mask or Blend", name));
+         throw std::runtime_error(std::format("'alpha_mode' is '{}', which must be Opaque, Mask or Blend", name));
       }
       mode = static_cast<AlphaMode>(known - s_AlphaModeNames.begin());
    }
@@ -152,33 +152,40 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
    const Json json = {
       {"format", s_Format},
       {"version", s_Version},
-      {"baseColor", ToJsonNumbers(material.baseColorFactor)},
-      {"baseColorTexture", WriteTexture(material.baseColorTexture)},
-      {"metallic", ToJsonNumber(material.metallicFactor)},
-      {"roughness", ToJsonNumber(material.roughnessFactor)},
-      {"metallicRoughnessTexture", WriteTexture(material.metallicRoughnessTexture)},
-      {"normalTexture", WriteTexture(material.normalTexture)},
-      {"normalScale", ToJsonNumber(material.normalScale)},
-      {"occlusionTexture", WriteTexture(material.occlusionTexture)},
-      {"occlusionStrength", ToJsonNumber(material.occlusionStrength)},
-      {"emissive", ToJsonNumbers(material.emissiveFactor)},
-      {"emissiveTexture", WriteTexture(material.emissiveTexture)},
-      {"specular", ToJsonNumber(material.specularFactor)},
-      {"specularTexture", WriteTexture(material.specularTexture)},
-      {"specularColor", ToJsonNumbers(material.specularColorFactor)},
-      {"specularColorTexture", WriteTexture(material.specularColorTexture)},
-      {"alphaMode", s_AlphaModeNames[static_cast<std::size_t>(material.alphaMode)]},
-      {"alphaCutoff", ToJsonNumber(material.alphaCutoff)},
-      {"doubleSided", material.isDoubleSided},
+      {"base_weight", ToJsonNumber(material.baseWeight)},
+      {"base_color", ToJsonNumbers(material.baseColor)},
+      {"base_metalness", ToJsonNumber(material.baseMetalness)},
+      {"base_diffuse_roughness", ToJsonNumber(material.baseDiffuseRoughness)},
+      {"base_color_texture", WriteTexture(material.baseColorTexture)},
+      {"metalness_roughness_texture", WriteTexture(material.metalnessRoughnessTexture)},
+      {"specular_weight", ToJsonNumber(material.specularWeight)},
+      {"specular_color", ToJsonNumbers(material.specularColor)},
+      {"specular_roughness", ToJsonNumber(material.specularRoughness)},
+      {"specular_ior", ToJsonNumber(material.specularIor)},
+      {"specular_weight_texture", WriteTexture(material.specularWeightTexture)},
+      {"specular_color_texture", WriteTexture(material.specularColorTexture)},
+      {"emission_luminance", ToJsonNumber(material.emissionLuminance)},
+      {"emission_color", ToJsonNumbers(material.emissionColor)},
+      {"emission_color_texture", WriteTexture(material.emissionColorTexture)},
+      {"geometry_opacity", ToJsonNumber(material.geometryOpacity)},
+      {"geometry_thin_walled", material.isThinWalled},
+      {"geometry_normal_texture", WriteTexture(material.normalTexture)},
+      {"normal_scale", ToJsonNumber(material.normalScale)},
+      {"occlusion_texture", WriteTexture(material.occlusionTexture)},
+      {"occlusion_strength", ToJsonNumber(material.occlusionStrength)},
+      {"alpha_mode", s_AlphaModeNames[static_cast<std::size_t>(material.alphaMode)]},
+      {"alpha_cutoff", ToJsonNumber(material.alphaCutoff)},
+      {"double_sided", material.isDoubleSided},
    };
    return json.dump(3) + "\n";
 }
 
 
-// The ranges are glTF's: factors that scale a texture's 0-1 values are themselves 0 to 1, except
-// the emissive color (unbounded, for KHR_materials_emissive_strength's bright emitters) and the
-// specular color (KHR_materials_specular allows above 1, to make up for a dark texture). The
-// normal scale only stretches the normals' x and y, so any value is valid.
+// The ranges are OpenPBR's hard ranges. Most values are 0 to 1, but a specular weight above 1
+// is allowed (the renderer limits the reflectance it gives to 1), and so is an emission color
+// above 1, for brighter emission without a larger luminance. The index of refraction must be
+// above 0; below 1 describes a surface less dense than its surroundings, such as an air bubble
+// in water. The normal scale only stretches the normals' x and y, so any value is valid.
 MaterialAsset ParseMaterialSource(const std::string_view text) {
    Json json;
    try {
@@ -194,30 +201,43 @@ MaterialAsset ParseMaterialSource(const std::string_view text) {
       throw std::runtime_error("it is not a material file");
    }
    const auto versionField = json.find("version");
-   if (const int64_t version = versionField != json.end() && versionField->is_number_integer() ? versionField->get<int64_t>() : 0; version < 1 || version > s_Version) {
-      throw std::runtime_error(std::format("version {} is not supported (this engine reads up to version {})", version, s_Version));
+   const int64_t version = versionField != json.end() && versionField->is_number_integer() ? versionField->get<int64_t>() : 0;
+   if (version == 1) {
+      throw std::runtime_error("it is a version 1 material file, a glTF metallic-roughness material, which this engine no longer reads. Materials are now OpenPBR materials (version 2): delete the file and make the material again");
+   }
+   if (version != s_Version) {
+      throw std::runtime_error(std::format("version {} is not supported (this engine reads version {})", version, s_Version));
    }
 
    MaterialAsset material;
    const MaterialReader reader(json);
-   reader.ReadColor("baseColor", material.baseColorFactor, 1.0f);
-   reader.ReadTexture("baseColorTexture", material.baseColorTexture);
-   reader.ReadFloat("metallic", material.metallicFactor, 0.0f, 1.0f);
-   reader.ReadFloat("roughness", material.roughnessFactor, 0.0f, 1.0f);
-   reader.ReadTexture("metallicRoughnessTexture", material.metallicRoughnessTexture);
-   reader.ReadTexture("normalTexture", material.normalTexture);
-   reader.ReadFloat("normalScale", material.normalScale, -s_Unlimited, s_Unlimited);
-   reader.ReadTexture("occlusionTexture", material.occlusionTexture);
-   reader.ReadFloat("occlusionStrength", material.occlusionStrength, 0.0f, 1.0f);
-   reader.ReadColor("emissive", material.emissiveFactor, s_Unlimited);
-   reader.ReadTexture("emissiveTexture", material.emissiveTexture);
-   reader.ReadFloat("specular", material.specularFactor, 0.0f, 1.0f);
-   reader.ReadTexture("specularTexture", material.specularTexture);
-   reader.ReadColor("specularColor", material.specularColorFactor, s_Unlimited);
-   reader.ReadTexture("specularColorTexture", material.specularColorTexture);
+   reader.ReadFloat("base_weight", material.baseWeight, 0.0f, 1.0f);
+   reader.ReadColor("base_color", material.baseColor, 1.0f);
+   reader.ReadFloat("base_metalness", material.baseMetalness, 0.0f, 1.0f);
+   reader.ReadFloat("base_diffuse_roughness", material.baseDiffuseRoughness, 0.0f, 1.0f);
+   reader.ReadTexture("base_color_texture", material.baseColorTexture);
+   reader.ReadTexture("metalness_roughness_texture", material.metalnessRoughnessTexture);
+   reader.ReadFloat("specular_weight", material.specularWeight, 0.0f, s_Unlimited);
+   reader.ReadColor("specular_color", material.specularColor, 1.0f);
+   reader.ReadFloat("specular_roughness", material.specularRoughness, 0.0f, 1.0f);
+   reader.ReadFloat("specular_ior", material.specularIor, 0.0f, s_Unlimited);
+   if (material.specularIor <= 0.0f) {
+      throw std::runtime_error(std::format("'specular_ior' has {}, which must be above 0", material.specularIor));
+   }
+   reader.ReadTexture("specular_weight_texture", material.specularWeightTexture);
+   reader.ReadTexture("specular_color_texture", material.specularColorTexture);
+   reader.ReadFloat("emission_luminance", material.emissionLuminance, 0.0f, s_Unlimited);
+   reader.ReadColor("emission_color", material.emissionColor, s_Unlimited);
+   reader.ReadTexture("emission_color_texture", material.emissionColorTexture);
+   reader.ReadFloat("geometry_opacity", material.geometryOpacity, 0.0f, 1.0f);
+   reader.ReadBool("geometry_thin_walled", material.isThinWalled);
+   reader.ReadTexture("geometry_normal_texture", material.normalTexture);
+   reader.ReadFloat("normal_scale", material.normalScale, -s_Unlimited, s_Unlimited);
+   reader.ReadTexture("occlusion_texture", material.occlusionTexture);
+   reader.ReadFloat("occlusion_strength", material.occlusionStrength, 0.0f, 1.0f);
    reader.ReadAlphaMode(material.alphaMode);
-   reader.ReadFloat("alphaCutoff", material.alphaCutoff, 0.0f, 1.0f);
-   reader.ReadBool("doubleSided", material.isDoubleSided);
+   reader.ReadFloat("alpha_cutoff", material.alphaCutoff, 0.0f, 1.0f);
+   reader.ReadBool("double_sided", material.isDoubleSided);
    return material;
 }
 
@@ -243,7 +263,7 @@ void SaveMaterialSource(const std::filesystem::path& path, const MaterialAsset& 
 
 
 MaterialAsset CreateNewMaterial() {
-   return {.baseColorFactor = {0.8f, 0.8f, 0.8f, 1.0f}, .metallicFactor = 0.0f, .roughnessFactor = 0.5f};
+   return {.specularRoughness = 0.5f};
 }
 
 }

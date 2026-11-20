@@ -33,7 +33,7 @@ Layers combine by **albedo scaling** (the Standard Surface approach): a layer on
 | `metallicFactor` | `base_metalness` | |
 | `roughnessFactor` | `specular_roughness` | Both are perceptual roughness, α = r². |
 | `KHR_materials_specular` factor | `specular_weight` | |
-| `KHR_materials_specular` color | `specular_color` | Approximate: glTF's color tints only the dielectric; OpenPBR's also tints a metal's edges. Exact for non-metals. |
+| `KHR_materials_specular` color | `specular_color` | Approximate: glTF's color tints a dielectric's head-on reflectance only, OpenPBR's its reflection at every angle, and also a metal's edges. |
 | `KHR_materials_ior` | `specular_ior` | glTF's default is 1.5, the same as OpenPBR's. |
 | `emissiveFactor`, `KHR_materials_emissive_strength` | `emission_color`, `emission_luminance` | Converted to nits (see [Decisions](#decisions)). |
 | `KHR_materials_clearcoat` | `coat_*` | glTF's coat IOR is 1.5, OpenPBR's default 1.6; glTF has no coat darkening. |
@@ -54,11 +54,11 @@ Done. Single-scattering GGX loses the light that bounces between microfacets mor
 
 ### Tier 1: the OpenPBR base and specular layers
 
-All in the shader and the material data, a few days of work. At the end, every material is an OpenPBR material, and glTF assets look as they did, apart from the deliberate improvements below.
+Done (2026-11-20). Every material is an OpenPBR material, and glTF assets look as they did, apart from the deliberate changes below. [Lighting.md](Lighting.md#the-brdf) describes the BRDF, and [AssetImport.md](AssetImport.md#materials) the glTF mapping. Two things turned out differently from the plan: version 1 files are refused rather than converted (item 1), and the diffuse lobe is now layered under the dielectric's specular by albedo scaling, which darkens dielectric diffuse slightly (about 4% head-on, more towards grazing angles) compared with glTF's per-light Fresnel weighting, under environment light as well as punctual lights. That is OpenPBR's layering rule, and tier 2's layers build on it.
 
 1. **Material data and files.**
    - `MaterialAsset` gets OpenPBR's base, specular, emission and geometry parameters, with the specification's defaults and ranges. Unused layers (coat, fuzz, thin film, transmission, subsurface) are added in the tier that implements them, not as dead fields now.
-   - `.pkmat` version 2, with the specification's parameter names (see [Decisions](#decisions)). Version 1 files are read and converted with the glTF mapping above, so existing materials keep working.
+   - `.pkmat` version 2, with the specification's parameter names (see [Decisions](#decisions)). Version 1 files are refused with an error saying why, and made again in the editor: few existed, and a conversion path was not worth keeping (decided 2026-11-20).
    - The importers convert glTF materials as in the table above, adding `KHR_materials_ior`.
    - The material editor shows the new parameters, grouped by layer as the specification groups them.
 2. **Specular by IOR.** A dielectric's head-on reflectance comes from `specular_ior` (`((ior − 1) / (ior + 1))²`), scaled by `specular_weight` and tinted by `specular_color`, replacing the fixed 0.04.
@@ -110,14 +110,16 @@ Tier 3 is scheduled after the HDR target and transparency work, and planned in d
 
 - **White furnace tests**, which the specification lists as the check for energy conservation. A white, non-absorbing material under uniform white light must reflect exactly that light, whatever its roughness, anisotropy, coat or fuzz; any layer losing or gaining energy shows up as a sphere darker or brighter than the background. There are no GPU tests yet. The plan is a small harness that runs the shader's own BRDF functions in a compute shader, integrates their albedo numerically over many directions, and compares the results with the tables and with 1. It is skipped when no GPU is available, so tests still run headless. Testing the real shader code is the point: a CPU copy of the formulas would test the copy.
 - **Reference scenes**, from the Khronos glTF sample assets: `MetalRoughSpheres` (step 0 and tier 1), `ClearCoatTest`, `SheenChair`, `IridescenceLamp`, `CompareAnisotropy`, `IORTestGrid`. Checked by eye against the Khronos sample viewer, which implements the same extensions, and recorded in [Lighting.md](Lighting.md) as the current reference scenes are.
-- **File tests:** version 1 `.pkmat` files load into the expected OpenPBR values; version 2 files round-trip; out-of-range values are refused.
+- **File tests:** version 2 `.pkmat` files round-trip; out-of-range values are refused; version 1 files are refused with a message saying why. Done in tier 1, with tests of the glTF mapping (index of refraction, emission's conversion to nits).
+- The white furnace harness was not written in tier 1. Tier 1's formulas were checked numerically instead, outside the engine (EON's albedo against its integrated BRDF, F82-tint against Schlick's, the dielectric against `KHR_materials_specular`'s), which tests a copy of the formulas, not the shader. The harness remains the plan, and becomes more important with tier 2's layers.
 
 ## Decisions
 
 Decided on 2026-11-20, except where noted.
 
 - **File parameter names: the specification's.** `.pkmat` files use the specification's names exactly (`base_color`, `specular_roughness`), so a file can be read against the specification, although the engine's other JSON uses camelCase. C++ fields stay camelCase (`baseColor`) per AGENTS.md. The alternative, camelCase everywhere, would be more consistent but make every name a translation.
-- **Emission in nits.** OpenPBR's `emission_luminance` is in nits (cd/m²). The engine currently adds emission after exposure, relative to display white, so an emissive factor of 1 shows as white at any exposure. Tier 1 switches to nits, making emission physical and consistent with lights and the sky (`Intensity`); glTF's unitless emission gets a documented conversion factor. Emissive surfaces then respond to exposure like everything else.
+- **Emission in nits.** OpenPBR's `emission_luminance` is in nits (cd/m²). The engine currently adds emission after exposure, relative to display white, so an emissive factor of 1 shows as white at any exposure. Tier 1 switches to nits, making emission physical and consistent with lights and the sky (`Intensity`); glTF's unitless emission gets a documented conversion factor. Emissive surfaces then respond to exposure like everything else. Done in tier 1: the factor, `GltfEmissionLuminance`, is 1.2 × 2¹⁵ ≈ 39,000 nits, display white at the default exposure of EV100 15, so imported models look as before in the default lighting (see [Emission](Lighting.md#emission)).
+- **Version 1 material files: refused.** Decided while implementing tier 1, replacing the plan to convert them: few existed, and the user deletes them.
 - **Coat darkening: 0 on glTF import, 1 when authored.** glTF's clearcoat has no darkening, so importing with `coat_darkening = 0` matches other glTF viewers. Materials made in the editor start with OpenPBR's default of 1, which is more realistic.
 - **Length units in tier 3: open.** OpenPBR gives `transmission_depth` and `subsurface_radius` in centimetres; the engine works in metres. Decided with tier 3.
 - **Color space: linear Rec.709.** OpenPBR recommends ACEScg for exchange. The engine keeps rendering in linear Rec.709 (sRGB primaries): ACEScg is metadata for exchanging OpenPBR files, which the engine does not do.

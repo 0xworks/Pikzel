@@ -26,6 +26,18 @@ rtm::vector4f Normalize(const rtm::vector4f quaternion) {
 }
 
 
+void SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissive) {
+   const float peak = std::max({emissive[0], emissive[1], emissive[2]});
+   if (!(peak > 0.0f)) {
+      material.emissionLuminance = 0.0f;
+      material.emissionColor = {1.0f, 1.0f, 1.0f};
+      return;
+   }
+   material.emissionLuminance = peak * GltfEmissionLuminance;
+   material.emissionColor = {emissive[0] / peak, emissive[1] / peak, emissive[2] / peak};
+}
+
+
 std::vector<rtm::matrix3x4f> ComputeWorldTransforms(const ModelData& model) {
    std::vector<rtm::matrix3x4f> world(model.nodes.size(), rtm::matrix_identity());
    std::vector<bool> isVisited(model.nodes.size(), false);

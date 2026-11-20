@@ -1288,7 +1288,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    // Draws one number and reports the edit. The value is limited and shown with a unit as the
    // graph's input asks (none for a value the graph has no input for), as the graph editor shows
    // its default. A Bool input's value, held as 1 or 0, is shown as a checkbox.
-   const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+   const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
@@ -1319,7 +1319,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
 
    // Draws one Vector3 or Quaternion, held as four floats (see AnimationVectorInput), and reports
    // the edit. A Quaternion is shown as angles in degrees, as a Transform's rotation is.
-   const auto drawVectorRow = [&](const std::string& name, std::array<float, 4>& value, const AnimationVectorType type, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+   const auto drawVectorRow = [&](const std::string& name, std::array<float, 4>& value, const AnimationVectorType type, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
@@ -1349,7 +1349,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    // Draws one clip, chosen from those made for the skeleton the Animator plays, and reports the
    // edit.
    const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection);
-   const auto drawClipRow = [&](const std::string& name, AssetId& clip, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+   const auto drawClipRow = [&](const std::string& name, AssetId& clip, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
@@ -1364,7 +1364,7 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
    };
 
    // Draws one IK target, the entity it follows, and reports the edit.
-   const auto drawTargetRow = [&](const std::string& name, Id& target, const bool isMuted, const char* buttonLabel, const bool isButtonEnabled) -> bool {
+   const auto drawTargetRow = [&](const std::string& name, Id& target, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {

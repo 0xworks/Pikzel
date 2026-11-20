@@ -16,7 +16,9 @@ namespace Pikzel {
 //    every primitive converted to an indexed triangle list. Normals are generated when a
 //    primitive has none (flat, one per triangle, as the glTF specification requires), and
 //    tangents with MikkTSpace when a normal-mapped primitive has none;
-//  - metallic-roughness materials, including alpha mode and double-sidedness;
+//  - metallic-roughness materials, with KHR_materials_specular, KHR_materials_ior and
+//    KHR_materials_emissive_strength, converted to OpenPBR (see ImportMaterial), including
+//    alpha mode and double-sidedness;
 //  - the images materials use, decoded from PNG or JPEG, each with a full mip chain built
 //    in the right color space: sRGB for base color and emissive images, linear for the
 //    rest. Images are decoded in parallel, as decoding dominates import time;

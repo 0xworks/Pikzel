@@ -1,6 +1,6 @@
 # Lighting and Physically Based Shading
 
-This document describes how surfaces are lit: the lights a model brings with it, the physical units light is measured in, the BRDF that decides how a material reflects light, and how the result is mapped onto the display. The [scene renderer](SceneRenderer.md) is where it all comes together, and `ModelViewer` shows it; the shading code is in `src/Pikzel/Renderer/Shaders/Pbr.slang`.
+This document describes how surfaces are lit: the lights a model brings with it, the physical units light is measured in, the OpenPBR material model and the BRDF that decides how a material reflects light, and how the result is mapped onto the display. The [scene renderer](SceneRenderer.md) is where it all comes together, and `ModelViewer` shows it; the shading code is in `src/Pikzel/Renderer/Shaders/Pbr.slang`.
 
 ## Pieces
 
@@ -9,7 +9,8 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `LightData`, `LightType` | `Asset/ModelData.h`, `Asset/LightType.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
 | Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
-| `Pbr.slang` | `Renderer/Shaders/` | The BRDF, light evaluation, image-based lighting and tone mapping. No resource bindings, so it can be read on its own. |
+| `MaterialData`, `MaterialAsset` | `Asset/ModelData.h`, `Asset/AssetTypes.h` | A material's OpenPBR parameters, as imported and as compiled. |
+| `Pbr.slang` | `Renderer/Shaders/` | The OpenPBR BRDF, light evaluation, image-based lighting, emission and tone mapping. No resource bindings, so it can be read on its own. |
 | `Model.slang` | `Renderer/Shaders/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. Also samples the shadow map, and has the shadow pass's shaders. |
 | `Light` | `Scene/Components/Light.h` | A light in a scene, placed by its entity's world transform. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | Places lights in world space and packs them for the shader. |
@@ -59,53 +60,109 @@ A white wall in midday sun reflects about 30,000 cd/m². A desk under a lamp ref
 
 ## The BRDF
 
-A BRDF (bidirectional reflectance distribution function) says how much of the light arriving from one direction a surface reflects towards another. The engine uses the one the glTF specification defines for metallic-roughness materials (glTF 2.0, appendix B). That makes models look as their authors intended, and it is the industry-standard model.
+A BRDF (bidirectional reflectance distribution function) says how much of the light arriving from one direction a surface reflects towards another. The engine's materials follow [OpenPBR Surface](https://academysoftwarefoundation.github.io/OpenPBR/) (v1.1.2), the material model maintained by the Academy Software Foundation alongside MaterialX, which succeeds Autodesk Standard Surface and Adobe Standard Material. Its specification documents every parameter and how the layers combine, and explicitly allows real-time approximations of its lobes. The engine keeps OpenPBR's parameters and their meaning exactly, and approximates the lobes with the standard real-time techniques described below. Of OpenPBR's layers it implements the base and its specular interface, with emission and geometry; coat, fuzz, thin film, transmission and subsurface come later (see [OpenPbrPlan](OpenPbrPlan.md)). glTF's metallic-roughness model is a subset of what is implemented, so imported models keep their look (see [AssetImport](AssetImport.md#materials-and-textures) for the mapping).
 
 ### The material parameters
 
-- **Base color** is the albedo of a dielectric, or the specular color of a metal.
-- **Metallic** is 0 for dielectrics (plastics, wood, stone, skin) and 1 for metals. Values in between are only for blending at boundaries, such as rust on iron.
-- **Roughness** is perceptual roughness, from 0 (a mirror) to 1 (fully rough).
-- **Specular weight and specular color** (`KHR_materials_specular`) adjust a dielectric's specular reflection. They default to 1 and white, which is the core specification's dielectric. Metals ignore them.
+`MaterialData` (`Asset/ModelData.h`) describes each parameter, its range and its default. In brief:
+
+- **Base.** `base_color` is the albedo of a dielectric and the head-on reflectance of a metal. `base_metalness` is 0 for dielectrics (plastics, wood, stone, skin) and 1 for metals; values in between are for blending at boundaries, such as rust on iron. `base_weight` scales the diffuse color and a metal's color. `base_diffuse_roughness` roughens the diffuse reflection (see [Diffuse reflection](#diffuse-reflection)).
+- **Specular.** `specular_roughness` is perceptual roughness, from 0 (a mirror) to 1 (fully rough). `specular_ior` is a dielectric's index of refraction. `specular_weight` scales a dielectric's head-on reflectance and a metal's whole reflection. `specular_color` tints a dielectric's reflection, and a metal's reflection near grazing angles.
+- **Emission.** `emission_luminance`, in nits, times `emission_color` (see [Emission](#emission)).
+- **Geometry.** `geometry_opacity` is used as the alpha mode says (blended, cut out or ignored), and the normal map perturbs `geometry_normal`. `geometry_thin_walled` is stored, but only changes transmission and subsurface scattering, which do not exist yet.
 
 These map onto the physical properties the BRDF needs:
 
-- **F0**, the reflectance when looking straight at the surface, is the base color for metals. For dielectrics it is 0.04 × specular color (at most 1) × specular weight. Nearly all dielectrics reflect around 4% head on: that is the reflectance of an index of refraction of 1.5, which the core specification takes for all of them.
-- **F90**, the reflectance at grazing angles, is 1 for metals and the specular weight for dielectrics.
-- The **diffuse color** is the base color for dielectrics and black for metals. Light that enters a metal is absorbed, never scattered back out.
-- **α = roughness²**. Squaring makes the slider perceptually linear. Roughness is clamped to at least 0.045, because a point light reflected in a perfect mirror is an infinitely small, infinitely bright dot that flickers as it falls between pixels.
+- **F0**, the reflectance when looking straight at the surface. For a dielectric it follows from the index of refraction (see [The dielectric: specular by IOR](#the-dielectric-specular-by-ior)): 4% at OpenPBR's and glTF's default of 1.5. For a metal it is the base color, times the base weight.
+- **F90**, the reflectance at grazing angles, is 1, except for a dielectric whose specular weight is below 1.
+- The **diffuse color** is the base color times the base weight, for the dielectric only. Light that enters a metal is absorbed, never scattered back out.
+- **α = roughness²**. Squaring makes the slider perceptually linear, and OpenPBR defines α the same way. Roughness is clamped to at least 0.045, because a point light reflected in a perfect mirror is an infinitely small, infinitely bright dot that flickers as it falls between pixels.
+
+### How the lobes combine
+
+OpenPBR's base is a mix, by metalness, of two materials: a metal, which is a specular lobe alone, and a dielectric, which is a glossy specular interface over a diffuse body. The interface and the body are combined by **albedo scaling**, the layering rule the specification recommends:
+
+```
+f_dielectric = specular_color × f_dielectric_specular + (1 − E_dielectric(v)) × f_diffuse
+f_base       = lerp(f_dielectric, f_metal_specular, base_metalness)
+```
+
+*E_dielectric(v)* is the specular lobe's **directional albedo** towards the eye: the fraction of the light arriving from all directions that it reflects towards *v*. That light never enters the surface, so the diffuse lobe is scaled down by it, and energy is conserved without simulating light bouncing between the two. The rule is not reciprocal (swapping light and eye changes it), which does not matter when rendering with lights and environment maps. The albedo comes from the split-sum lookup table that environment lighting already uses (see [Specular: the split-sum approximation](#specular-the-split-sum-approximation)), looked up once per pixel, and includes multiply scattered light (see [Multiple scattering](#multiple-scattering)), so that a white dielectric reflects all the light it receives. It is untinted: OpenPBR's `specular_color` tints only the reflection seen from above, not the light that passes through the interface into the body.
+
+`EvaluateBrdf` in `Pbr.slang` is this formula, and each lobe is a function of its own with its albedo beside it (`EvaluateDielectricSpecular` and `GetDielectricSpecularAlbedo`, and so on). The coat and fuzz layers will each wrap what is below them in the same way: *f_top + (1 − E_top) × f_below*.
+
+This replaces glTF's rule, which weights the diffuse lobe by *(1 − F(V·H))* for each light and does not weight it at all for environment light. The difference is small: dielectric diffuse is about 4% darker head-on than before, more towards grazing angles, under every kind of light, where glTF's rule let a white surface reflect more light than it received from the environment.
 
 ### Specular reflection: Cook-Torrance
 
-The surface is modelled as countless microscopic mirror facets. Only the facets whose normal is the **half vector** *H*, halfway between the directions to the light and to the eye, reflect light from the light into the eye:
+Both specular lobes are Cook-Torrance microfacet models. The surface is modelled as countless microscopic mirror facets. Only the facets whose normal is the **half vector** *H*, halfway between the directions to the light and to the eye, reflect light from the light into the eye:
 
 ```
 f_specular = D(H) × G(L, V) × F(V, H) / (4 (N·L) (N·V))
 ```
 
-- **D, the normal distribution**, is how many facets face *H*. The engine uses **GGX**. Its long tail gives highlights the soft glow around a bright core that real materials have. Blinn-Phong's distribution falls off too quickly to show it.
+- **D, the normal distribution**, is how many facets face *H*. The engine uses **GGX**, which OpenPBR specifies. Its long tail gives highlights the soft glow around a bright core that real materials have. Blinn-Phong's distribution falls off too quickly to show it.
 - **G, the masking-shadowing term**, is the fraction of those facets that other facets hide neither from the light nor from the eye. The engine uses Smith's **height-correlated** form (Heitz 2014), which accounts for a high facet being likely to be visible from both directions. The simpler separable form ignores this and darkens rough surfaces slightly.
-- **F, the Fresnel term**, is how much light a facet reflects rather than lets in. Schlick's approximation rises from F0 head on to F90 (1, unless a specular weight lowers it) at grazing angles. This is why even rough, dark surfaces look shiny when seen nearly edge-on.
+- **F, the Fresnel term**, is how much light a facet reflects rather than lets in. It is all that differs between the dielectric and the metal.
 
 *G* and the denominator are combined into a single **visibility** term, *V = G / (4 (N·L) (N·V))*. It is cheaper, and its closed form avoids the division by zero at grazing angles.
 
-### Diffuse reflection
+### The dielectric: specular by IOR
 
-The engine uses Lambertian diffuse, *diffuse color / π*. The 1/π makes it conserve energy: integrated over the hemisphere, a white surface reflects exactly the light it receives. Following the glTF reference, diffuse is weighted by *(1 − max(F))*, the largest channel of the dielectric's Fresnel term, so light reflected specularly is not also scattered diffusely. Taking the largest channel, rather than each channel separately, is `KHR_materials_specular`'s rule: a tinted specular color would otherwise tint the diffuse light with its complement.
+Fresnel's equations give a dielectric's head-on reflectance from the ratio of the indices of refraction on the two sides, *η = specular_ior / 1* for a surface in air:
 
-### Specular weight and color
+```
+F0 = ((η − 1) / (η + 1))²
+```
 
-`KHR_materials_specular` exists for dielectrics that one index of refraction does not describe: cloth and skin whose shine an artist has painted, and materials converted from older specular workflows, where a *specular map* said how strongly each part of a surface reflects. The weight scales the dielectric's whole specular lobe, at every angle, so a weight of 0 leaves a purely diffuse surface. The color tints its reflectance head on, but not at grazing angles, where every surface reflects white. Both come from textures as well as factors: the weight from the alpha channel of one texture, the color from the RGB channels of another (often the same image). The renderer binds them as two texture slots rather than packing them into one image at import, which would need an image-combining step in the glTF importer for a saving of one descriptor.
+An index of 1.5 gives the 4% that nearly every dielectric reflects (water, 1.33, gives 2%; diamond, 2.42, gives 17%). An index below 1, for a surface less dense than its surroundings such as an air bubble in water, gives the same F0 as its inverse; the total internal reflection it would show at grazing angles is not modelled.
+
+The angular curve is Schlick's approximation, rising from F0 head-on to F90 at grazing angles, *F0 + (F90 − F0)(1 − V·H)⁵*. This is why even rough, dark surfaces look shiny when seen nearly edge-on.
+
+**Specular weight.** OpenPBR defines `specular_weight` as scaling F0 through an *effective* index of refraction, so that the whole Fresnel curve follows, limited so that the scaled F0 cannot exceed 1. A weight of 0 makes the index match the surroundings, which then reflect nothing at any angle. The engine takes *F0 = min(weight × F0, 1)*, and lowers F90 to the weight when it is below 1: Schlick's curve with F0 alone would leave a full-strength reflection at grazing angles when the weight is 0, which the true Fresnel curve for an index near 1 does not have. At the default index of refraction this gives exactly the reflection `KHR_materials_specular` gives for its specular factor, so imported materials are unchanged.
+
+**Specular color** multiplies the dielectric's reflection, at every angle. The specification calls it unphysical away from white: it is an artist's control, for cloth or skin whose shine has been painted, and for materials converted from older specular workflows. Both weight and color come from textures as well as values: the weight from the alpha channel of one texture, the color from the RGB channels of another (often the same image). The renderer binds them as two texture slots rather than packing them into one image at import, which would need an image-combining step in the glTF importer for a saving of one descriptor.
 
 FBX Phong materials' specular color maps (`SpecularColor`) are imported as specular color textures; see [AssetImport](AssetImport.md#materials-and-textures).
 
-Burley's "Disney" diffuse adds retro-reflection on rough surfaces. It is a small visual difference for more cost, and is not what glTF specifies.
+### The metal: F82-tint Fresnel
+
+A metal's reflectance is colored and changes with angle in a way two colors describe well: the head-on reflectance, `base_color`, and a tint near grazing angles, `specular_color`, where real metals such as gold and copper turn paler or shift in hue. Schlick's curve goes from F0 straight to white. Real metals dip below it near 82° before rising to 1.
+
+OpenPBR uses the **F82-tint** model (Hoffman, [*Fresnel Equations Considered Harmful*](https://renderwonk.com/publications/mam2019/), 2019; Kutz et al., *Novel aspects of the Adobe Standard Material*, 2021). It keeps Schlick's curve and subtracts a bump, *μ (1 − μ)⁶*, which is zero head-on and at grazing angles and peaks near 82°, sized so that the reflectance at *μ̄ = cos 82° ≈ 1/7* is Schlick's times the tint:
+
+```
+F(μ) = Schlick(μ) − μ (1 − μ)⁶ / (μ̄ (1 − μ̄)⁶) × Schlick(μ̄) × (1 − specular_color)
+f_metal = specular_weight × F(V·H) × D × V
+```
+
+With a white `specular_color` the bump vanishes and this is exactly Schlick's Fresnel, so metals without an edge tint, which includes every imported glTF metal, look as they did. The tint can only darken the edge, never brighten it beyond Schlick's curve. The metal's albedo, for environment light and multiple scattering, needs the bump's integral as well as Schlick's, so the split-sum table has a third channel for it.
+
+### Diffuse reflection
+
+At `base_diffuse_roughness` 0 the diffuse lobe is Lambertian, *diffuse color / π*: equally bright from every direction. The 1/π makes it conserve energy: integrated over the hemisphere, a white surface reflects exactly the light it receives.
+
+Above 0 it is OpenPBR's **energy-preserving Oren–Nayar** model (EON; Portsmouth, Kutz and Hill, [*EON: A practical energy-preserving rough diffuse BRDF*](https://arxiv.org/abs/2410.18026), 2024). Oren and Nayar modelled a rough diffuse surface as V-shaped grooves, each Lambertian. Seen from the light's side, the grooves facing the eye are lit, so the surface back-scatters and looks flatter, with little darkening towards its silhouette: the look of clay, plaster, concrete, and the full moon, which is as bright at its edge as in its middle. EON has two parts:
+
+```
+f_ss = ρ/π × A × (1 + r × s/t)
+f_ms = ρ_ms/π × (1 − E_F(N·L)) (1 − E_F(N·V)) / (1 − ⟨E_F⟩)
+```
+
+- *f_ss* is Fujii's form of Oren–Nayar, light that scatters once between the grooves. *r* is the diffuse roughness, *s = L·V − (N·L)(N·V)* measures how far light and eye are on the same side, *1/t* is *1/max(N·L, N·V)* when *s > 0* and 1 otherwise, and *A = 1 / (1 + (1/2 − 2/(3π)) r)*.
+- *f_ms* puts back the light *f_ss* loses to interreflection between grooves, shaped by what *f_ss* misses in each direction. *E_F* is *f_ss*'s directional albedo for a white surface, for which the engine uses the paper's polynomial fit (accurate to 0.1%, and without the exact form's arccosine and its singularity at grazing angles), and *⟨E_F⟩* is its average over the hemisphere, which has a closed form. *ρ_ms = ρ² ⟨E_F⟩ / (1 − ρ (1 − ⟨E_F⟩))* is the color of light that has bounced several times, more saturated than *ρ*, as each bounce multiplies by it again.
+
+For a white surface the two add up to a directional albedo of exactly 1: unlike Oren and Nayar's original model, EON neither loses nor gains energy, which is what lets it sit under the specular interface. Its albedo, *ρ E_F + ρ_ms (1 − E_F)*, is analytic too. At roughness 0 EON reduces to Lambert, and the shader then takes Lambert exactly, so materials without diffuse roughness, which includes every imported glTF material, are unchanged.
+
+For environment light, the irradiance cube is multiplied by EON's albedo towards the eye instead of by the diffuse color. In a uniform environment this is exact: by reciprocity, the light a surface reflects towards the eye is its directional albedo times the incoming radiance. Elsewhere it is an approximation that keeps EON's flatter look towards the silhouette but not its back-scattering towards a bright part of the environment. The specification gives no environment-light form; the EON paper's linearly transformed cosine fit is for importance sampling in a path tracer.
+
+Burley's "Disney" diffuse also adds retro-reflection on rough surfaces, but is not energy-preserving and is not what OpenPBR specifies.
 
 ### Multiple scattering
 
 The Cook-Torrance BRDF counts light that leaves one facet straight towards the eye. On a rough surface, much of the light a facet reflects hits another facet before it escapes, and the BRDF drops it: it models **single scattering** only. A surface whose facets reflect everything should reflect all the light it receives at any roughness. With single scattering it reflects less as it gets rougher, so rough metals come out too dark and too grey.
 
-How much light single scattering keeps is already in the split-sum lookup table (see [Specular: the split-sum approximation](#specular-the-split-sum-approximation)). The table integrates the specular BRDF over the hemisphere as *F0 × A + B*. For facets that reflect everything (F0 = 1), Fresnel is 1 at every angle, so *A + B* is single scattering's **directional albedo** *E_ss*, the fraction of light reflected for this view direction and roughness. The missing *1 − E_ss* is the light that bounced more than once.
+How much light single scattering keeps is already in the split-sum lookup table (see [Specular: the split-sum approximation](#specular-the-split-sum-approximation)). The table integrates the specular BRDF over the hemisphere as *F0 × A + F90 × B*. For facets that reflect everything (F0 = F90 = 1), Fresnel is 1 at every angle, so *A + B* is single scattering's **directional albedo** *E_ss*, the fraction of light reflected for this view direction and roughness. The missing *1 − E_ss* is the light that bounced more than once.
 
 The engine adds it back with Turquin's compensation ([*Practical multiple scattering compensation for microfacet models*](https://blog.selfshadow.com/publications/turquin/ms_comp_final.pdf), 2019), assuming the multiply scattered light leaves in roughly the same shape as the single-scattered light:
 
@@ -117,7 +174,7 @@ f_specular × (1 + F0 × (1 / E_ss − 1))
 - Facets that reflect only F0 lose part of the light at each extra bounce, so the gain is smaller and tinted by F0. Rough gold becomes brighter and more saturated, as real rough metals look.
 - Smooth surfaces have *E_ss* close to 1, so they barely change. Rough dielectrics change little, as their F0 is small.
 
-The factor depends only on the surface and the view direction, so `Model.slang` looks the table up once per pixel (`LookUpSpecularAlbedo`), computes the factor (`GetSpecularEnergyCompensation`), and passes it to both environment lighting and every punctual light. Using the same factor for both keeps a surface lit both ways consistent.
+Each specular lobe is compensated with its own F0: the dielectric's from its index of refraction, the metal's from its color. The factors depend only on the surface and the view direction, so `Model.slang` looks the table up once per pixel (`LookUpSpecularAlbedo`), and `PrepareSurfaceView` computes the factors and the dielectric's albedo for layering, which environment lighting and every punctual light then share. Using the same factors for both keeps a surface lit both ways consistent.
 
 The alternatives:
 
@@ -278,7 +335,7 @@ Narrow lobes (roughness below about 0.4) are computed by **GGX importance sampli
 
 Wide lobes (roughness 0.4 and up) are instead **summed exactly** over the environment's 32² level, like irradiance below, with each texel weighted by *D(h) × N·L* × its solid angle: the same weights the sampling converges to. Sampling fails on wide lobes under a sun, for the reason given below, and rough metals came out mottled. Summing narrow lobes the same way would need a much finer level: the 0.2 roughness level summed over a 128² level is ten billion texture reads. They do not need it, since their samples are packed closely enough that many land on the sun.
 
-The second factor is the BRDF integrated over the hemisphere for a white environment. Schlick's Fresnel term, *F0 + (1 − F0)(1 − V·H)⁵*, splits it into *F0 × A + B*, where *A* and *B* depend only on *N·V* and roughness. They are stored in a 2D **BRDF lookup table**, computed once by integrating with 1024 GGX samples per texel. It does not depend on the environment at all.
+The second factor is the BRDF integrated over the hemisphere for a white environment. Schlick's Fresnel term, *F0 (1 − (1 − V·H)⁵) + F90 (1 − V·H)⁵*, splits it into *F0 × A + F90 × B*, where *A* and *B* depend only on *N·V* and roughness. A third integral, *C*, of the F82-tint bump *μ (1 − μ)⁶* (see [The metal: F82-tint Fresnel](#the-metal-f82-tint-fresnel)), gives a metal's albedo as *F0 × A + B − k × C*, where *k* is the bump's size. All three are stored in a 2D **BRDF lookup table**, in red, green and blue, computed once by integrating with 1024 GGX samples per texel. It does not depend on the environment at all. The same table gives each specular lobe's directional albedo for layering and multiple scattering.
 
 ### Diffuse: irradiance
 
@@ -294,8 +351,8 @@ Spherical harmonics are the other common way to store irradiance: nine coefficie
 
 `ShadeEnvironment()` in `Pbr.slang` does three texture reads per pixel:
 
-- **diffuse** = diffuse color × irradiance cube(*n*);
-- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × (*F0 × A + F90 × B*), with *A* and *B* from the lookup table at (*N·V*, roughness). The table was integrated with F90 = 1, and *B* is the part of the integral that F90 scales, so a specular weight below 1 scales it in proportion. This is then scaled up to add back multiply scattered light (see [Multiple scattering](#multiple-scattering));
+- **diffuse** = (1 − *E_dielectric*) × diffuse albedo towards the eye × irradiance cube(*n*), for the dielectric. The diffuse albedo is the diffuse color for Lambertian diffuse, and EON's directional albedo for rough diffuse (see [Diffuse reflection](#diffuse-reflection));
+- **specular** = specular cube(*reflect(−v, n)*, level from roughness) × each lobe's directional albedo from the lookup table at (*N·V*, roughness): *F0 × A + F90 × B* for the dielectric, times its specular color, and the F82-tint albedo for the metal, mixed by metalness. Each is scaled up to add back multiply scattered light (see [Multiple scattering](#multiple-scattering));
 - both are multiplied by the environment's intensity, and by the material's ambient occlusion.
 
 The cube lookups use *n* and the reflection direction turned into the environment's space: multiplied by the transpose of the environment entity's rotation, which for a rotation is its inverse. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.
@@ -320,7 +377,9 @@ The CPU could do the same work, more slowly, and that is what an asset compiler 
 
 ## Emission
 
-glTF gives emission no physical unit (`KHR_materials_emissive_strength` only allows values above 1). It therefore cannot be exposed like reflected light. It is added *after* exposure, relative to display white, so an emissive factor of 1 shows at full brightness however bright or dark the scene is.
+OpenPBR's emission is a luminance, `emission_luminance`, in nits (candela per square metre), tinted by `emission_color`. That is the unit of the light surfaces reflect, so emission is added to the reflected light *before* exposure and exposed with it, as a camera sees it: an emitter is brighter on screen in a dark scene, where the camera opens up, than in daylight, and a lamp that glows at night can all but vanish in sunshine. For reference, a phone screen is about 500 nits and a fluorescent tube about 10,000. The material's constants carry the product of luminance and color, which the emission color texture tints.
+
+glTF's emission has no unit: viewers show an emissive value of 1 (`emissiveFactor` times `KHR_materials_emissive_strength`) as display white, whatever the lighting. The importer converts it with `GltfEmissionLuminance` (`Asset/ModelData.h`), 1.2 × 2¹⁵ ≈ 39,000 nits, which is display white at the engine's default exposure, EV100 15 (see [Exposure](#exposure)). Models then look as they do in other viewers under the default daylight exposure, and glow brighter than that under a darker one. The alternatives were worse: a physically typical value (a few hundred nits) would make every imported emitter invisible at the default exposure, and keeping emission unexposed, as the engine did before, would make OpenPBR's unit meaningless. The cost is that emitters authored as dim glows come out bright in dark scenes; their luminance can be lowered in the material.
 
 ## Tone mapping
 
@@ -335,7 +394,7 @@ The engine uses Khronos's [PBR Neutral](https://github.com/KhronosGroup/ToneMapp
 These checks were used during development, on both Vulkan and D3D12:
 
 - **A grid of spheres** (generated, not in the repository), with metalness increasing upwards and roughness increasing to the right, on a ground plane. It shows that highlights spread and dim as roughness rises, that metals take on their base color in reflections and lose diffuse reflection, and that dielectrics keep a white highlight.
-- **The same grid with a point light and a spot light**, and no sun. It shows inverse-square falloff, the spot cone's inner and outer edges, light colors, the exposure chosen from the lights, and an emissive sphere at full brightness despite the dim exposure.
+- **The same grid with a point light and a spot light**, and no sun. It shows inverse-square falloff, the spot cone's inner and outer edges, light colors, the exposure chosen from the lights, and an emissive sphere (since emission is exposed, it now glows brighter than display white at the dim exposure).
 - **Sponza**, for a textured scene with metallic-roughness textures and normal maps. Both copies in circulation (the older one and the current Khronos one) must render identically; see [Normal mapping](#normal-mapping).
 - **DamagedHelmet**, which has a normal map but no tangents in the file, so its tangents come from MikkTSpace.
 - **A test scene with a spot light and two point lights**, generated by a script (`Models/ShadowTest` in the PikzelProjects folder beside the repository, not in the repository itself): a floor, columns and boxes on every side of one point light, and a shelf above it. Each point light's shadows should point straight away from it on every side, which shows that every cube face is the right way round; the shelf should shadow the spot light but not the point light beneath it. Identical on Vulkan and D3D12, with no validation messages.
@@ -343,6 +402,8 @@ These checks were used during development, on both Vulkan and D3D12:
 - **FlightHelmet**, with several normal-mapped materials on one model.
 - **DamagedHelmet and the USD shader ball under a studio HDRI, and Sponza under an outdoor sky** ([Poly Haven](https://polyhaven.com), CC0), for image-based lighting: metals reflect their surroundings, roughness blurs reflections, and the skybox lines up with the reflections in the model. The environment and skybox come out identical on Vulkan and D3D12.
 - **The sphere grid under the default sky**, where the sky's gradient shows in the smooth metals.
+
+The OpenPBR change (tier 1 of [OpenPbrPlan](OpenPbrPlan.md)) was checked by unit tests of the material file and import mapping, and by evaluating the new formulas numerically: EON's analytic albedo matches its BRDF integrated over the hemisphere to within 0.05%, F82-tint with a white tint equals Schlick's Fresnel exactly, and the dielectric with the default index of refraction equals the previous `KHR_materials_specular` Fresnel exactly for any specular weight. It has not yet been compared by eye with reference scenes; the white furnace harness in the plan remains to be written.
 
 The Khronos sample assets [`MetalRoughSpheres`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres), [`LightsPunctualLamp`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/LightsPunctualLamp) and [`NormalTangentMirrorTest`](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentMirrorTest) are good further checks. The last is designed to catch exactly the tangent handedness mistakes described above.
 

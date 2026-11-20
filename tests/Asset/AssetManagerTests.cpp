@@ -13,7 +13,7 @@ namespace pk = Pikzel;
 namespace {
 
 pk::MaterialAsset MakeMaterial(const std::string& name) {
-   return {.name = name, .roughnessFactor = 0.25f};
+   return {.name = name, .specularRoughness = 0.25f};
 }
 
 }

@@ -46,7 +46,23 @@ Each primitive is normalised on the way in:
 
 ### Materials
 
-glTF materials are metallic-roughness PBR materials, and `MaterialData` keeps all of their core properties: base color, metallic and roughness factors and textures, normal, occlusion and emissive textures, alpha mode and cutoff, and double-sidedness. They also keep `KHR_materials_specular`'s specular weight and color, with their textures, both imported as sRGB: the color must be, and sRGB formats leave the alpha channel, which holds the weight, linear. ModelViewer uses all of them.
+glTF materials are metallic-roughness PBR materials. The engine's materials are [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) materials (see [Lighting](Lighting.md#the-brdf)), and glTF's model is close to a subset of OpenPBR's base and specular layers, so the importer converts each material as it reads it, and `MaterialData` holds OpenPBR's parameters only (`ImportMaterial` in `GltfImporter.cpp`):
+
+| glTF | OpenPBR | Notes |
+|---|---|---|
+| `baseColorFactor` RGB, `baseColorTexture` | `base_color` | |
+| `baseColorFactor` alpha, texture alpha | `geometry_opacity` | The texture keeps both; the alpha mode and cutoff stay engine settings. |
+| `metallicFactor` | `base_metalness` | |
+| `roughnessFactor` | `specular_roughness` | Both are perceptual roughness, α = r². The metallic-roughness texture keeps glTF's packing: roughness in green, metalness in blue. |
+| `KHR_materials_ior` | `specular_ior` | glTF's default, without the extension, is 1.5, as OpenPBR's is. |
+| `KHR_materials_specular` factor and texture | `specular_weight` | Exact for dielectrics at the default index of refraction. OpenPBR's weight also scales a metal's reflection, glTF's does not, so a metal using the extension (rare) is dimmed by it. |
+| `KHR_materials_specular` color and texture | `specular_color` | Approximate: glTF tints a dielectric's reflectance head-on only, OpenPBR its reflection at every angle, and OpenPBR's also tints a metal's edges. A color above 1, which glTF allows to make up for a dark texture, is clamped to 1, OpenPBR's limit. |
+| `emissiveFactor` × `KHR_materials_emissive_strength`, `emissiveTexture` | `emission_color`, `emission_luminance` | Converted to nits by `SetGltfEmission`: the color is the value scaled so its largest channel is 1, and the luminance is that channel times `GltfEmissionLuminance` (about 39,000 nits, display white at the default exposure; see [Emission](Lighting.md#emission)). |
+| `normalTexture`, `occlusionTexture` | `geometry_normal`; engine setting | Occlusion is not part of OpenPBR, and stays an engine setting, as do double-sidedness and the alpha mode. |
+
+With a white specular color and no diffuse roughness, which is every glTF material, the shading is unchanged apart from the layering rule and emission's units (see [How the lobes combine](Lighting.md#how-the-lobes-combine)). The specular weight and color textures are both imported as sRGB: the color must be, and sRGB formats leave the alpha channel, which holds the weight, linear. Converting at import, rather than keeping glTF's parameters and converting in the shader, means the shader, the material file and the editor know one model, and glTF is one input to it among others (FBX already).
+
+A primitive with no material gets glTF's default material (`GetGltfDefaultMaterial`: white, fully metallic, fully rough), which differs from OpenPBR's defaults.
 
 A material refers to images directly. glTF puts a *texture* object in between, pairing an image with a sampler. Every texture is currently sampled the same way (repeating, trilinear, anisotropic), which is also glTF's default, so the indirection is dropped.
 
@@ -100,7 +116,7 @@ FBX meshes are polygons, and store attributes per *polygon corner*: a vertex can
 
 ### Materials and textures
 
-FBX has many shading models: the original Lambert and Phong, and the physically based ones of 3ds Max, Maya, Stingray and Blender. ufbx maps each to one set of metallic-roughness values (`ufbx_material::pbr`), which the importer copies into `MaterialData`. Phong's specular exponent becomes a roughness, for example, and Blender's principled materials, which Blender writes as Phong materials in a fixed way, are read back as PBR.
+FBX has many shading models: the original Lambert and Phong, and the physically based ones of 3ds Max, Maya, Stingray and Blender. ufbx maps each to one set of metallic-roughness values (`ufbx_material::pbr`), which the importer converts into `MaterialData`'s OpenPBR parameters as the glTF importer does: base color, metalness and roughness carry over, and the unitless emission is converted to nits with the same `SetGltfEmission`. Phong's specular exponent becomes a roughness, for example, and Blender's principled materials, which Blender writes as Phong materials in a fixed way, are read back as PBR.
 
 - A connected texture **replaces** the color or value it is connected to, as it does in the tools that export FBX files, so a factor is 1 wherever there is a texture. glTF's factors instead multiply their textures; an FBX file's color under a texture is usually a leftover default.
 - **Roughness and metalness** usually come as two greyscale textures in FBX, while `MaterialData` (like glTF) wants one image with roughness in green and metalness in blue. The importer packs the two into one image after decoding them. A glossiness texture (used by some 3ds Max materials) is inverted as it is packed. So is a texture connected to a Lambert or Phong material's specular exponent (`ShininessExponent`), which ufbx passes on as the roughness texture although it is a gloss map, bright where the surface is shiny: Mixamo characters have one on every material. Blender writes its true roughness texture to the same property, but ufbx gives Blender's materials a shading model of their own, which is not inverted. If both maps use the same file, it is taken to be packed already.
@@ -140,7 +156,7 @@ Images are independent of each other, and decoding plus mip generation dominates
 
 ### Color space
 
-An image file does not say whether its values are colors or data; how it is used does. The importer labels each image by its first use: **sRGB** for base color and emissive images, **linear** for metallic-roughness, normal and occlusion images. The label decides two things:
+An image file does not say whether its values are colors or data; how it is used does. The importer labels each image by its first use: **sRGB** for base color and emission color images, **linear** for metallic-roughness, normal and occlusion images. The label decides two things:
 
 - the texture format: `RGBA8Srgb` makes the GPU decode texels to linear values as they are sampled, while `RGBA8Unorm` passes them through unchanged (see [Color spaces](Renderer.md#color-spaces));
 - how mip levels are averaged, described next.
@@ -167,7 +183,7 @@ A known limitation remains for alpha-tested (`MASK`) materials: averaging alpha 
 
 - Each mesh gets one vertex buffer and one 32-bit index buffer, holding all of its submeshes.
 - Each image becomes a texture with its mip chain, in the format its `ImageFormat` and color space call for (`RGBA8Srgb` or `BC1Srgb` for an sRGB image, the `Unorm` variants for linear ones; BC4 and BC5 have only `Unorm`, as they hold data). Materials without a base color texture use a 1x1 white texture, so the shader always has one to sample.
-- Each material becomes a small device-local constant buffer (its factors and alpha cutoff) and a descriptor set with its base color, metallic-roughness, occlusion and emissive textures, created once. A default material stands in for submeshes that have none.
+- Each material becomes a small device-local constant buffer (its OpenPBR parameters and alpha cutoff) and a descriptor set with its base color, metalness-roughness, occlusion, emission color, normal and specular textures, created once. glTF's default material stands in for submeshes that have none.
 - The node hierarchy becomes entities (see [Scene](Scene.md#instantiating-models)), and each frame the renderer gathers a list of draws from them, each with its world matrix and normal matrix.
 
 Several glTF rules affect the pipeline state:
@@ -180,7 +196,7 @@ Several glTF rules affect the pipeline state:
 
 That is six pipelines (opaque or blended, times back, front or no culling), created up front with one shared layout.
 
-Surfaces are shaded with glTF's metallic-roughness BRDF, with normal maps, lit by the model's own lights and by image-based lighting from an HDR environment (or a default sky and sun), with exposure and tone mapping. [Lighting](Lighting.md) describes it.
+Surfaces are shaded with OpenPBR's base and specular layers, with normal maps, lit by the model's own lights and by image-based lighting from an HDR environment (or a default sky and sun), with exposure and tone mapping. [Lighting](Lighting.md) describes it.
 
 The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Assets) are useful for checking the importer. These were used during development, on both Vulkan and D3D12:
 

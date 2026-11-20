@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +26,7 @@
 namespace pk = Pikzel;
 
 using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -168,15 +170,23 @@ TEST_CASE("glTF meshes, materials and nodes are imported", "[asset][gltf]") {
       }
    }
 
-   SECTION("Materials keep their factors and alpha settings") {
+   SECTION("Materials become OpenPBR materials, keeping their alpha settings") {
       REQUIRE(model.materials.size() == 1);
       const pk::MaterialData& material = model.materials[0];
       CHECK(material.name == "Leaf");
-      CHECK_THAT(material.baseColorFactor[0], WithinAbs(0.5f, s_Tolerance));
-      CHECK_THAT(material.baseColorFactor[1], WithinAbs(0.25f, s_Tolerance));
-      CHECK_THAT(material.baseColorFactor[2], WithinAbs(1.0f, s_Tolerance));
-      CHECK_THAT(material.metallicFactor, WithinAbs(0.0f, s_Tolerance));
-      CHECK_THAT(material.roughnessFactor, WithinAbs(0.75f, s_Tolerance));
+      CheckFloat3(material.baseColor, 0.5f, 0.25f, 1.0f);
+      CHECK(material.geometryOpacity == 1.0f);
+      CHECK_THAT(material.baseMetalness, WithinAbs(0.0f, s_Tolerance));
+      CHECK_THAT(material.specularRoughness, WithinAbs(0.75f, s_Tolerance));
+      // Without the extensions, glTF's dielectric: OpenPBR's default index of refraction and
+      // specular, and no emission.
+      CHECK(material.specularIor == 1.5f);
+      CHECK(material.specularWeight == 1.0f);
+      CheckFloat3(material.specularColor, 1.0f, 1.0f, 1.0f);
+      CHECK(material.emissionLuminance == 0.0f);
+      CheckFloat3(material.emissionColor, 1.0f, 1.0f, 1.0f);
+      CHECK(material.baseWeight == 1.0f);
+      CHECK(material.baseDiffuseRoughness == 0.0f);
       CHECK(material.alphaMode == pk::AlphaMode::Mask);
       CHECK_THAT(material.alphaCutoff, WithinAbs(0.3f, s_Tolerance));
       CHECK(material.isDoubleSided);
@@ -398,19 +408,72 @@ TEST_CASE("glTF specular weight and color are imported", "[asset][gltf]") {
 
    REQUIRE(model.materials.size() == 2);
    const pk::MaterialData& cloth = model.materials[0];
-   CHECK_THAT(cloth.specularFactor, WithinAbs(0.5f, s_Tolerance));
-   CheckFloat3(cloth.specularColorFactor, 1.0f, 0.5f, 0.25f);
-   CHECK(cloth.specularImage == 0u);
+   CHECK_THAT(cloth.specularWeight, WithinAbs(0.5f, s_Tolerance));
+   CheckFloat3(cloth.specularColor, 1.0f, 0.5f, 0.25f);
+   CHECK(cloth.specularWeightImage == 0u);
    CHECK(cloth.specularColorImage == 0u);
    // One image serves both, imported once, as sRGB for the color.
    REQUIRE(model.images.size() == 1);
    CHECK(model.images[0].colorSpace == pk::ColorSpace::Srgb);
 
    const pk::MaterialData& plain = model.materials[1];
-   CHECK(plain.specularFactor == 1.0f);
-   CheckFloat3(plain.specularColorFactor, 1.0f, 1.0f, 1.0f);
-   CHECK_FALSE(plain.specularImage.has_value());
+   CHECK(plain.specularWeight == 1.0f);
+   CheckFloat3(plain.specularColor, 1.0f, 1.0f, 1.0f);
+   CHECK_FALSE(plain.specularWeightImage.has_value());
    CHECK_FALSE(plain.specularColorImage.has_value());
+}
+
+
+TEST_CASE("glTF index of refraction and emission are converted to OpenPBR", "[asset][gltf]") {
+   // "Water" sets its index of refraction. "Lamp" glows orange at twice glTF's usual limit
+   // (KHR_materials_emissive_strength). "Screen" has an emissive texture at full strength.
+   // "Glossy" has a specular color above 1, which glTF allows and OpenPBR does not.
+   const TemporaryDirectory directory("GltfIorEmission");
+   WriteFile(directory.GetPath() / "Materials.gltf", R"({
+      "asset": {"version": "2.0"},
+      "extensionsUsed": ["KHR_materials_ior", "KHR_materials_emissive_strength", "KHR_materials_specular"],
+      "images": [{"name": "Glow", "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43+DQAAAGgQJAY6O3bwAAAABJRU5ErkJggg=="}],
+      "textures": [{"source": 0}],
+      "materials": [
+         {"name": "Water", "extensions": {"KHR_materials_ior": {"ior": 1.33}}},
+         {"name": "Lamp", "emissiveFactor": [1.0, 0.5, 0.0], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 2.0}}},
+         {"name": "Screen", "emissiveFactor": [1.0, 1.0, 1.0], "emissiveTexture": {"index": 0}},
+         {"name": "Glossy", "extensions": {"KHR_materials_specular": {"specularColorFactor": [2.0, 1.0, 0.5]}}}
+      ]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Materials.gltf");
+
+   REQUIRE(model.materials.size() == 4);
+   CHECK_THAT(model.materials[0].specularIor, WithinAbs(1.33f, s_Tolerance));
+
+   // The color keeps the hue with its largest channel at 1, and the luminance takes the rest,
+   // in nits: an emissive value of 1 is GltfEmissionLuminance.
+   const pk::MaterialData& lamp = model.materials[1];
+   CheckFloat3(lamp.emissionColor, 1.0f, 0.5f, 0.0f);
+   CHECK_THAT(lamp.emissionLuminance, WithinRel(2.0f * pk::GltfEmissionLuminance, 1e-6f));
+   CHECK_FALSE(lamp.emissionColorImage.has_value());
+   // Display white at the default exposure, EV100 15 (see Exposure.h).
+   CHECK_THAT(pk::GltfEmissionLuminance, WithinRel(1.2f * std::exp2(15.0f), 1e-6f));
+
+   const pk::MaterialData& screen = model.materials[2];
+   CheckFloat3(screen.emissionColor, 1.0f, 1.0f, 1.0f);
+   CHECK_THAT(screen.emissionLuminance, WithinRel(pk::GltfEmissionLuminance, 1e-6f));
+   CHECK(screen.emissionColorImage == 0u);
+
+   CheckFloat3(model.materials[3].specularColor, 1.0f, 1.0f, 0.5f);
+}
+
+
+TEST_CASE("glTF emission becomes an OpenPBR color and luminance", "[asset][gltf]") {
+   pk::MaterialData material;
+   pk::SetGltfEmission(material, {0.0f, 0.0f, 0.0f});
+   CHECK(material.emissionLuminance == 0.0f);
+   CHECK(material.emissionColor == std::array{1.0f, 1.0f, 1.0f});
+
+   pk::SetGltfEmission(material, {0.25f, 0.5f, 0.125f});
+   CHECK(material.emissionColor == std::array{0.5f, 1.0f, 0.25f});
+   CHECK(material.emissionLuminance == 0.5f * pk::GltfEmissionLuminance);
 }
 
 
@@ -501,8 +564,38 @@ std::vector<std::byte> BuildSkinnedBuffer(const uint8_t lastJoint) {
    const std::array<float, 12> weights = {1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 2, 2, 0, 0};
    // Column-major, as glTF stores matrices: the translation is in elements 12 to 14.
    const std::array<float, 32> inverseBindMatrices = {
-      1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1,
-      1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5f, 0, 1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      -1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      -0.5f,
+      0,
+      1,
    };
    const std::array<float, 2> keyTimes = {0, 1};
    const std::array<float, 8> keyRotations = {0, 0, 0, 1, 0, 0, 1, 0};

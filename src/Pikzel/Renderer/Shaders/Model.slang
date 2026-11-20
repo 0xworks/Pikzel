@@ -88,28 +88,37 @@ struct FrameConstants {
    Light lights[MAX_LIGHTS];
 };
 
+// OpenPBR's parameters (see Surface in Pbr.slang), each multiplied with its texture where it
+// has one. Must match MaterialConstants in GpuAssets.cpp.
 struct MaterialConstants {
-   // Linear color, multiplied with the base color texture.
-   float4 baseColorFactor;
-   // Linear color, multiplied with the emissive texture.
-   float3 emissiveFactor;
-   // Multiplied with the blue channel of the metallic-roughness texture.
-   float metallicFactor;
-   // Multiplied with the green channel of the metallic-roughness texture.
-   float roughnessFactor;
+   // Linear color, multiplied with the base color texture's RGB.
+   float3 baseColor;
+   float baseWeight;
+   // Linear color, multiplied with the specular color texture.
+   float3 specularColor;
+   // Multiplied with the blue channel of the metalness-roughness texture.
+   float baseMetalness;
+   // emission_color times emission_luminance, in nits. Multiplied with the emission color
+   // texture.
+   float3 emission;
+   float baseDiffuseRoughness;
+   // Multiplied with the alpha channel of the specular weight texture.
+   float specularWeight;
+   // Multiplied with the green channel of the metalness-roughness texture.
+   float specularRoughness;
+   float specularIor;
+   // Multiplied with the base color texture's alpha.
+   float geometryOpacity;
    // How much the occlusion texture darkens ambient light: 0 not at all, 1 fully.
    float occlusionStrength;
-   // Fragments with alpha below this are discarded. 0 for materials that are not cut-outs,
+   // Fragments with opacity below this are discarded. 0 for materials that are not cut-outs,
    // which then never discard.
    float alphaCutoff;
    // Scales the normal map's tilt away from the surface normal. 0 for materials without a
    // normal map, which makes the flat placeholder texture decode to exactly the surface
    // normal (8-bit 0.5 is not quite 0.5).
    float normalScale;
-   // KHR_materials_specular. Linear color, multiplied with the specular color texture.
-   float3 specularColorFactor;
-   // KHR_materials_specular. Multiplied with the alpha channel of the specular texture.
-   float specularFactor;
+   float padding;
 };
 
 [[vk::push_constant]] ConstantBuffer<DrawConstants> g_Draw : register(b0, space0);
@@ -132,13 +141,13 @@ ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 // Materials without one of these textures get a white texture in its place, so every
 // factor is used as it is, without needing a separate code path. The normal map is the
 // exception: its placeholder is a flat normal, (0.5, 0.5, 1).
-Texture2D g_BaseColor : register(t0, space2);         // sRGB
-Texture2D g_MetallicRoughness : register(t1, space2); // linear: roughness in G, metalness in B
-Texture2D g_Occlusion : register(t2, space2);         // linear: occlusion in R
-Texture2D g_Emissive : register(t3, space2);          // sRGB
-Texture2D g_Normal : register(t4, space2);            // linear: tangent-space normal, x and y in RG
-Texture2D g_Specular : register(t5, space2);          // specular weight in A (alpha is linear even in sRGB formats)
-Texture2D g_SpecularColor : register(t6, space2);     // sRGB: specular color in RGB
+Texture2D g_BaseColor : register(t0, space2);          // sRGB: base color in RGB, opacity in A (alpha is linear even in sRGB formats)
+Texture2D g_MetalnessRoughness : register(t1, space2); // linear: roughness in G, metalness in B
+Texture2D g_Occlusion : register(t2, space2);          // linear: occlusion in R
+Texture2D g_EmissionColor : register(t3, space2);      // sRGB
+Texture2D g_Normal : register(t4, space2);             // linear: tangent-space normal, x and y in RG
+Texture2D g_SpecularWeight : register(t5, space2);     // specular weight in A
+Texture2D g_SpecularColor : register(t6, space2);      // sRGB: specular color in RGB
 SamplerState g_Sampler : register(s0, space2);
 
 struct VertexInput {
@@ -408,8 +417,9 @@ VertexOutput VertexMain(VertexInput input) {
 float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
    // sRGB textures (and the white placeholder) are decoded to linear values as they are
    // sampled.
-   const float4 baseColor = g_Material.baseColorFactor * g_BaseColor.Sample(g_Sampler, input.uv);
-   if (baseColor.a < g_Material.alphaCutoff) {
+   const float4 baseColorTexel = g_BaseColor.Sample(g_Sampler, input.uv);
+   const float opacity = g_Material.geometryOpacity * baseColorTexel.a;
+   if (opacity < g_Material.alphaCutoff) {
       discard;
    }
 
@@ -451,14 +461,18 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    const float3 bitangent = cross(vertexNormal, tangent.xyz) * tangent.w;
    const float3 normal = normalize(tangentSpaceNormal.x * tangent.xyz + tangentSpaceNormal.y * bitangent + tangentSpaceNormal.z * vertexNormal);
 
-   const float4 metallicRoughness = g_MetallicRoughness.Sample(g_Sampler, input.uv);
+   const float4 metalnessRoughness = g_MetalnessRoughness.Sample(g_Sampler, input.uv);
    Surface surface;
-   surface.baseColor = baseColor.rgb;
-   surface.metallic = saturate(g_Material.metallicFactor * metallicRoughness.b);
-   surface.roughness = saturate(g_Material.roughnessFactor * metallicRoughness.g);
+   surface.baseWeight = g_Material.baseWeight;
+   surface.baseColor = g_Material.baseColor * baseColorTexel.rgb;
+   surface.baseMetalness = saturate(g_Material.baseMetalness * metalnessRoughness.b);
+   surface.baseDiffuseRoughness = g_Material.baseDiffuseRoughness;
+   surface.specularWeight = g_Material.specularWeight * g_SpecularWeight.Sample(g_Sampler, input.uv).a;
+   surface.specularColor = g_Material.specularColor * g_SpecularColor.Sample(g_Sampler, input.uv).rgb;
+   surface.specularRoughness = saturate(g_Material.specularRoughness * metalnessRoughness.g);
+   surface.specularIor = g_Material.specularIor;
+   surface.emission = g_Material.emission * g_EmissionColor.Sample(g_Sampler, input.uv).rgb;
    surface.normal = normal;
-   surface.specularWeight = g_Material.specularFactor * g_Specular.Sample(g_Sampler, input.uv).a;
-   surface.specularColor = g_Material.specularColorFactor * g_SpecularColor.Sample(g_Sampler, input.uv).rgb;
 
    const float occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
 
@@ -474,12 +488,11 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    environment.intensity = g_Frame.environmentIntensity;
 
    const CascadeChoice cascade = SelectCascade(input.worldPosition);
-   const float2 specularAlbedo = LookUpSpecularAlbedo(surface, v, environment);
-   const float3 energyCompensation = GetSpecularEnergyCompensation(surface, specularAlbedo);
-   float3 radiance = ShadeEnvironment(surface, v, environment, occlusion, specularAlbedo);
+   const SurfaceView view = PrepareSurfaceView(surface, v, LookUpSpecularAlbedo(surface, v, environment));
+   float3 radiance = ShadeEnvironment(surface, view, environment, occlusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
-      float3 lightRadiance = ShadeLight(surface, input.worldPosition, v, light, energyCompensation);
+      float3 lightRadiance = ShadeLight(surface, view, input.worldPosition, light);
       // Points a light does not reach anyway skip its shadow map lookups.
       if (any(lightRadiance > 0.0)) {
          const float3 geometricNormal = normalize(vertexNormal);
@@ -501,15 +514,15 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
       radiance *= lerp(tints[cascade.cascade], tints[next], cascade.blend);
    }
 
-   // glTF gives emission no physical unit, so it cannot be exposed like reflected light. It
-   // is added after exposure instead, relative to display white: an emissive factor of 1
-   // shows as full brightness however bright or dark the scene is.
-   const float3 emission = g_Material.emissiveFactor * g_Emissive.Sample(g_Sampler, input.uv).rgb;
-   const float3 color = radiance * g_Frame.exposure + emission;
+   // Emission is a luminance, in nits, like reflected light, so it is exposed with it: an
+   // emitter is brighter on screen in a dark scene, where the camera opens up, than in
+   // daylight.
+   radiance += EvaluateEmission(surface);
+   const float3 color = radiance * g_Frame.exposure;
 
    // The back buffer is sRGB, so the GPU encodes the tone-mapped linear value as it is
    // written. Alpha only matters for blended materials; the opaque pipelines ignore it.
-   return float4(ToneMapPbrNeutral(color), baseColor.a);
+   return float4(ToneMapPbrNeutral(color), opacity);
 }
 
 
@@ -556,7 +569,7 @@ ShadowVertexOutput ShadowVertexMain(ShadowVertexInput input) {
 
 [shader("fragment")]
 void ShadowFragmentMain(ShadowVertexOutput input) {
-   const float alpha = g_Material.baseColorFactor.a * g_BaseColor.Sample(g_Sampler, input.uv).a;
+   const float alpha = g_Material.geometryOpacity * g_BaseColor.Sample(g_Sampler, input.uv).a;
    if (alpha < g_Material.alphaCutoff) {
       discard;
    }
@@ -579,7 +592,7 @@ void ShadowFragmentMain(ShadowVertexOutput input) {
 
 [shader("fragment")]
 uint PickFragmentMain(ShadowVertexOutput input) : SV_Target {
-   const float alpha = g_Material.baseColorFactor.a * g_BaseColor.Sample(g_Sampler, input.uv).a;
+   const float alpha = g_Material.geometryOpacity * g_BaseColor.Sample(g_Sampler, input.uv).a;
    if (alpha < g_Material.alphaCutoff) {
       discard;
    }

@@ -88,11 +88,11 @@ struct GpuMesh {
 // factor unchanged, except the normal slot, which is given a flat normal.
 struct MaterialTextures {
    const Texture& baseColor;
-   const Texture& metallicRoughness;
+   const Texture& metalnessRoughness;
    const Texture& occlusion;
-   const Texture& emissive;
+   const Texture& emissionColor;
    const Texture& normal;
-   const Texture& specular;
+   const Texture& specularWeight;
    const Texture& specularColor;
 };
 
@@ -101,11 +101,11 @@ struct MaterialTextures {
 enum MaterialBinding : uint32_t {
    MaterialBindingConstants,
    MaterialBindingBaseColor,
-   MaterialBindingMetallicRoughness,
+   MaterialBindingMetalnessRoughness,
    MaterialBindingOcclusion,
-   MaterialBindingEmissive,
+   MaterialBindingEmissionColor,
    MaterialBindingNormal,
-   MaterialBindingSpecular,
+   MaterialBindingSpecularWeight,
    MaterialBindingSpecularColor,
    MaterialBindingSampler,
 };
@@ -124,8 +124,6 @@ Texture UploadTexture(GraphicsDevice& device, const TextureAsset& texture);
 GpuMesh UploadMesh(GraphicsDevice& device, const MeshAsset& mesh);
 
 // Creates a material's constants and descriptor set, made for set setIndex of pipeline.
-// A default-constructed MaterialAsset is glTF's default material (white, opaque,
-// single-sided), for submeshes that have none.
 GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, uint32_t setIndex, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler);
 
 // Gives an existing material new values and textures, keeping its descriptor set, which is

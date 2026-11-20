@@ -107,37 +107,32 @@ TEST_CASE("Compiled block-compressed textures round-trip", "[asset][file]") {
 TEST_CASE("Compiled materials round-trip", "[asset][file]") {
    const pk::MaterialAsset material{
       .name = "Visor",
-      .baseColorFactor = {0.1f, 0.2f, 0.3f, 0.4f},
+      .baseWeight = 0.95f,
+      .baseColor = {0.1f, 0.2f, 0.3f},
+      .baseMetalness = 0.5f,
+      .baseDiffuseRoughness = 0.4f,
       .baseColorTexture = s_OtherId,
-      .metallicFactor = 0.5f,
-      .roughnessFactor = 0.6f,
+      .specularWeight = 0.8f,
+      .specularColor = {0.9f, 0.5f, 0.25f},
+      .specularRoughness = 0.6f,
+      .specularIor = 1.7f,
+      .specularColorTexture = s_OtherId,
+      .emissionLuminance = 250.0f,
+      .emissionColor = {1.0f, 2.0f, 3.0f},
+      .geometryOpacity = 0.4f,
+      .isThinWalled = true,
       .normalTexture = s_Id,
       .normalScale = 0.7f,
-      .emissiveFactor = {1.0f, 2.0f, 3.0f},
-      .specularFactor = 0.8f,
-      .specularColorFactor = {0.9f, 0.5f, 0.25f},
-      .specularColorTexture = s_OtherId,
       .alphaMode = pk::AlphaMode::Mask,
       .alphaCutoff = 0.25f,
       .isDoubleSided = true,
    };
 
    const pk::MaterialAsset loaded = pk::DeserializeAsset<pk::MaterialAsset>(pk::SerializeAsset(s_Id, material), s_Id);
-   CHECK(loaded.name == "Visor");
-   CHECK(loaded.baseColorFactor == material.baseColorFactor);
-   CHECK(loaded.baseColorTexture == s_OtherId);
-   CHECK_FALSE(loaded.metallicRoughnessTexture);
-   CHECK(loaded.normalTexture == s_Id);
-   CHECK(loaded.normalScale == 0.7f);
+   CHECK(loaded == material);
+   CHECK_FALSE(loaded.metalnessRoughnessTexture);
    CHECK_FALSE(loaded.occlusionTexture);
-   CHECK(loaded.emissiveFactor == material.emissiveFactor);
-   CHECK(loaded.specularFactor == 0.8f);
-   CHECK_FALSE(loaded.specularTexture);
-   CHECK(loaded.specularColorFactor == material.specularColorFactor);
-   CHECK(loaded.specularColorTexture == s_OtherId);
-   CHECK(loaded.alphaMode == pk::AlphaMode::Mask);
-   CHECK(loaded.alphaCutoff == 0.25f);
-   CHECK(loaded.isDoubleSided);
+   CHECK_FALSE(loaded.specularWeightTexture);
 }
 
 

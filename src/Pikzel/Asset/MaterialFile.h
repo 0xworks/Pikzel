@@ -11,33 +11,46 @@
 //
 //    {
 //       "format": "Pikzel Material",
-//       "version": 1,
-//       "baseColor": [0.8, 0.8, 0.8, 1.0],
-//       "baseColorTexture": "3fa2c0ffee0123456789abcdef0123e1",
-//       "metallic": 0.0,
-//       "roughness": 0.5,
-//       "metallicRoughnessTexture": "",
-//       "normalTexture": "",
-//       "normalScale": 1.0,
-//       "occlusionTexture": "",
-//       "occlusionStrength": 1.0,
-//       "emissive": [0.0, 0.0, 0.0],
-//       "emissiveTexture": "",
-//       "specular": 1.0,
-//       "specularTexture": "",
-//       "specularColor": [1.0, 1.0, 1.0],
-//       "specularColorTexture": "",
-//       "alphaMode": "Opaque",
-//       "alphaCutoff": 0.5,
-//       "doubleSided": false
+//       "version": 2,
+//       "base_weight": 1.0,
+//       "base_color": [0.8, 0.8, 0.8],
+//       "base_metalness": 0.0,
+//       "base_diffuse_roughness": 0.0,
+//       "base_color_texture": "3fa2c0ffee0123456789abcdef0123e1",
+//       "metalness_roughness_texture": "",
+//       "specular_weight": 1.0,
+//       "specular_color": [1.0, 1.0, 1.0],
+//       "specular_roughness": 0.5,
+//       "specular_ior": 1.5,
+//       "specular_weight_texture": "",
+//       "specular_color_texture": "",
+//       "emission_luminance": 0.0,
+//       "emission_color": [1.0, 1.0, 1.0],
+//       "emission_color_texture": "",
+//       "geometry_opacity": 1.0,
+//       "geometry_thin_walled": false,
+//       "geometry_normal_texture": "",
+//       "normal_scale": 1.0,
+//       "occlusion_texture": "",
+//       "occlusion_strength": 1.0,
+//       "alpha_mode": "Opaque",
+//       "alpha_cutoff": 0.5,
+//       "double_sided": false
 //    }
 //
-// The fields are those of MaterialAsset, which is the glTF metallic-roughness model (see
-// MaterialData in ModelData.h for what each means), so a material made here and one imported
-// from a model are drawn by the same shader in the same way. Textures are referred to by asset
-// id, an empty string meaning none. A field left out takes glTF's default, so a hand-written
-// file need only give what it changes; the editor writes them all, so that a file says
-// everything about its material.
+// The material is an OpenPBR Surface material (see MaterialData in ModelData.h for what each
+// value means), and its parameters have the names the OpenPBR specification gives them, so a
+// file can be read against the specification. The rest follow the same style: textures are
+// named after the parameter they hold (the base color texture also holds geometry_opacity in
+// alpha, and the metalness-roughness texture holds specular_roughness in green and
+// base_metalness in blue, as glTF packs them), and the engine's own settings, outside OpenPBR,
+// come last. Textures are referred to by asset id, an empty string meaning none. A value left
+// out takes OpenPBR's default, so a hand-written file need only give what it changes; the
+// editor writes them all, so that a file says everything about its material.
+//
+// Version 1 files held glTF metallic-roughness materials. They are not read: the engine moved
+// to OpenPBR while few material files existed, and converting them was not worth keeping a
+// second reader. Loading one fails with an error saying so.
 //
 // A texture keeps the color space it was imported with (see ColorSpace in Image.h), so a base
 // color texture used as a normal map is decoded as sRGB and gives wrong normals. Until textures
@@ -55,8 +68,8 @@ inline constexpr std::string_view MaterialFileExtension = ".pkmat";
 std::string WriteMaterialSource(const MaterialAsset& material);
 
 // Reads a material file's text, into a material with no name. Throws std::runtime_error if it
-// is not a material file of a version this engine reads, or a value is out of range (a color
-// or factor glTF limits to 0 to 1 outside it, a negative emissive color, an unknown alpha mode).
+// is not a material file of the version this engine reads, or a value is outside the range
+// OpenPBR gives it (or an engine setting outside its own, such as an unknown alpha mode).
 MaterialAsset ParseMaterialSource(std::string_view text);
 
 // Reads and writes material files. Both throw std::runtime_error, naming the file, if it cannot
@@ -64,9 +77,9 @@ MaterialAsset ParseMaterialSource(std::string_view text);
 MaterialAsset LoadMaterialSource(const std::filesystem::path& path);
 void SaveMaterialSource(const std::filesystem::path& path, const MaterialAsset& material);
 
-// The material a new material file starts as: a plain light grey dielectric, like the
-// primitives' material, rather than glTF's default, which is fully metallic and looks black
-// without an environment to reflect.
+// The material a new material file starts as: OpenPBR's defaults, a light grey dielectric,
+// with a roughness of 0.5 rather than OpenPBR's 0.3, which gives a softer highlight that shows
+// the shape of the preview without looking polished.
 MaterialAsset CreateNewMaterial();
 
 }

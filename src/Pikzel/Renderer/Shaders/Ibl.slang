@@ -351,12 +351,17 @@ void ConvolveIrradiance(uint3 id : SV_DispatchThreadID) {
 //
 // The second half of the split sum: the integral of the specular BRDF times cos(theta)
 // over the hemisphere, for a white environment. Fresnel makes it depend on F0, but
-// Schlick's form, F0 + (1 - F0) Fc with Fc = (1 - V.H)^5, splits it into
+// Schlick's form, F0 (1 - Fc) + F90 Fc with Fc = (1 - V.H)^5, splits it into
 //
-//    F0 * A + B,   A = integral of f (1 - Fc) / F cos,   B = integral of f Fc / F cos
+//    F0 * A + F90 * B,   A = integral of f (1 - Fc) / F cos,   B = integral of f Fc / F cos
 //
-// where A and B depend only on N.V and roughness. They are stored in a 2D table, N.V
-// across, roughness down, in red and green.
+// where A and B depend only on N.V and roughness. A metal's F82-tint Fresnel (see
+// FresnelF82Tint in Pbr.slang) subtracts a scaled bump, mu (1 - mu)^6 with mu = V.H, from
+// Schlick's, so its integral needs a third part:
+//
+//    C = integral of f mu (1 - mu)^6 / F cos
+//
+// They are stored in a 2D table, N.V across, roughness down, in red, green and blue.
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -377,6 +382,7 @@ void IntegrateBrdf(uint3 id : SV_DispatchThreadID) {
    const uint sampleCount = 1024;
    float a = 0.0;
    float b = 0.0;
+   float c = 0.0;
    for (uint i = 0; i < sampleCount; ++i) {
       const float3 h = ImportanceSampleGgx(Hammersley(i, sampleCount), alpha, n);
       const float3 l = reflect(-v, h);
@@ -393,6 +399,7 @@ void IntegrateBrdf(uint3 id : SV_DispatchThreadID) {
       const float fc = pow(1.0 - vDotH, 5.0);
       a += (1.0 - fc) * g;
       b += fc * g;
+      c += vDotH * pow(1.0 - vDotH, 6.0) * g;
    }
-   g_OutputTexture[id.xy] = float4(a / float(sampleCount), b / float(sampleCount), 0.0, 1.0);
+   g_OutputTexture[id.xy] = float4(a / float(sampleCount), b / float(sampleCount), c / float(sampleCount), 1.0);
 }

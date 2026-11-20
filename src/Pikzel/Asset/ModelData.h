@@ -114,43 +114,87 @@ enum class AlphaMode : uint8_t {
    Blend,
 };
 
-// A glTF metallic-roughness material.
+// A material in the OpenPBR Surface model (v1.1.2,
+// https://academysoftwarefoundation.github.io/OpenPBR/), as the importers convert it from
+// glTF's metallic-roughness model (see docs/AssetImport.md for the mapping).
 //
-// Factors multiply the matching texture (or stand alone when there is no texture). Colors
-// are linear. Image references are indices into ModelData::images.
+// Only the parameters the renderer implements are here: OpenPBR's base, specular, emission and
+// geometry groups. The coat, fuzz, thin film, transmission and subsurface layers are added when
+// the renderer implements them (see docs/OpenPbrPlan.md). Each field is named after its
+// OpenPBR parameter in camelCase, and has the specification's default; the ranges in the
+// comments are the specification's too. Colors are linear (Rec.709 primaries).
 //
-// The importer keeps the whole material, including the parts the renderer does not use
-// yet, so that physically based shading can be added without changing the importer.
+// A texture multiplies the value it belongs to, or stands alone when there is none. Image
+// references are indices into ModelData::images.
 struct MaterialData {
    std::string name;
 
-   std::array<float, 4> baseColorFactor = {1.0f, 1.0f, 1.0f, 1.0f};
+   // --- Base ---
+
+   // base_weight, 0 to 1: scales the diffuse reflection and a metal's color. Darkens the
+   // surface without changing its highlights.
+   float baseWeight = 1.0f;
+   // base_color, 0 to 1: the diffuse albedo of a dielectric, and a metal's reflectance seen
+   // head-on.
+   std::array<float, 3> baseColor = {0.8f, 0.8f, 0.8f};
+   // base_metalness, 0 to 1: 0 for dielectrics (plastic, wood, stone), 1 for metals. Values
+   // in between are only meant for blending at the edges between the two, such as rust.
+   float baseMetalness = 0.0f;
+   // base_diffuse_roughness, 0 to 1: 0 is Lambertian diffuse; higher values flatten it
+   // towards the look of clay, plaster and the moon (energy-preserving Oren-Nayar).
+   float baseDiffuseRoughness = 0.0f;
+   // base_color in RGB and geometry_opacity in alpha (sRGB, so alpha is linear).
    std::optional<uint32_t> baseColorImage;
+   // specular_roughness in green and base_metalness in blue, as glTF packs them (linear).
+   std::optional<uint32_t> metalnessRoughnessImage;
 
-   // Metalness is read from the blue channel and roughness from the green channel of the
-   // same image.
-   float metallicFactor = 1.0f;
-   float roughnessFactor = 1.0f;
-   std::optional<uint32_t> metallicRoughnessImage;
+   // --- Specular ---
 
+   // specular_weight, 0 and up (usually 0 to 1): scales a dielectric's reflectance head-on,
+   // through its index of refraction, and a metal's whole reflection.
+   float specularWeight = 1.0f;
+   // specular_color, 0 to 1: tints a dielectric's reflection, and a metal's reflection near
+   // grazing angles (its edge tint).
+   std::array<float, 3> specularColor = {1.0f, 1.0f, 1.0f};
+   // specular_roughness, 0 to 1: perceptual roughness, 0 a mirror and 1 fully rough. The
+   // microfacet distribution's alpha is its square.
+   float specularRoughness = 0.3f;
+   // specular_ior, above 0 (usually 1 to 3): a dielectric's index of refraction, which sets
+   // how much it reflects head-on. 1.5 suits most dielectrics, giving 4%.
+   float specularIor = 1.5f;
+   // specular_weight in alpha (linear even in an sRGB image).
+   std::optional<uint32_t> specularWeightImage;
+   // specular_color in RGB (sRGB).
+   std::optional<uint32_t> specularColorImage;
+
+   // --- Emission ---
+
+   // emission_luminance, 0 and up, in nits (candela per square metre), the unit the
+   // renderer's light and exposure use.
+   float emissionLuminance = 0.0f;
+   // emission_color, 0 and up: multiplies the luminance.
+   std::array<float, 3> emissionColor = {1.0f, 1.0f, 1.0f};
+   // emission_color in RGB (sRGB).
+   std::optional<uint32_t> emissionColorImage;
+
+   // --- Geometry ---
+
+   // geometry_opacity, 0 to 1: how much of the surface is present. How it is used, blended,
+   // cut out or ignored, is the alpha mode's choice.
+   float geometryOpacity = 1.0f;
+   // geometry_thin_walled: the surface is the boundary of a thin shell (a leaf, a soap
+   // bubble) rather than of a solid. Stored for the transmission and subsurface layers, which
+   // are the only parts of OpenPBR it changes.
+   bool isThinWalled = false;
+   // geometry_normal, as a tangent-space normal map (linear), with a scale on its tilt.
    std::optional<uint32_t> normalImage;
    float normalScale = 1.0f;
 
+   // --- Engine settings, outside OpenPBR ---
+
+   // Ambient occlusion in red (linear): how much of the environment each point sees.
    std::optional<uint32_t> occlusionImage;
    float occlusionStrength = 1.0f;
-
-   std::array<float, 3> emissiveFactor = {0.0f, 0.0f, 0.0f};
-   std::optional<uint32_t> emissiveImage;
-
-   // KHR_materials_specular: how strongly a dielectric (non-metal) reflects specularly. The
-   // weight scales the whole specular lobe and is read from the alpha channel of its image;
-   // the color tints the reflectance seen head-on, and is read from the RGB channels of its
-   // (sRGB) image. The defaults leave glTF's standard dielectric unchanged. Neither affects
-   // metals.
-   float specularFactor = 1.0f;
-   std::optional<uint32_t> specularImage;
-   std::array<float, 3> specularColorFactor = {1.0f, 1.0f, 1.0f};
-   std::optional<uint32_t> specularColorImage;
 
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
@@ -159,6 +203,24 @@ struct MaterialData {
    // their normals flipped on the back.
    bool isDoubleSided = false;
 };
+
+// The emission_luminance, in nits, that glTF's unitless emissive value of 1 becomes.
+//
+// glTF gives emission no unit: viewers show an emissive value of 1 as display white, whatever
+// the lighting. OpenPBR's emission is a luminance, exposed like everything else, so a factor
+// is needed. It is chosen so that an emissive value of 1 is display white at the engine's
+// default exposure, EV100 15 (a sunny day), where white is 1.2 * 2^15 nits (see Exposure.h):
+// imported models look as they do in other viewers in the default lighting. Under a darker
+// exposure (an interior, night) they glow brighter than display white, as real lamps do.
+// Physically, 39,000 nits is bright, like a fluorescent tube, so emitters authored as dim
+// glows (a screen, an LED) come out brighter than they would be.
+inline constexpr float GltfEmissionLuminance = 1.2f * 32768.0f;
+
+// Sets material's emission from a glTF emissive value (emissiveFactor times
+// KHR_materials_emissive_strength). The color is the value scaled so that its largest channel
+// is 1, keeping emission_color within 0 to 1, and the luminance takes the rest, converted with
+// GltfEmissionLuminance. A black value gives OpenPBR's defaults: no luminance, a white color.
+void SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissive);
 
 // A punctual light: one that emits from a single point or direction, with no area (glTF's
 // KHR_lights_punctual). Area lights, which give soft highlights and shadows, are not

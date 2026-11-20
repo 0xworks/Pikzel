@@ -298,18 +298,6 @@ EditResult LinearColor(const char* label, std::array<float, 3>& value, const boo
    return GetItemResult(isChanged);
 }
 
-
-EditResult LinearColorAlpha(const char* label, std::array<float, 4>& value) {
-   const ScopedId id(label);
-   BeginRow(label);
-   std::array<float, 4> srgb = {LinearToSrgb(value[0]), LinearToSrgb(value[1]), LinearToSrgb(value[2]), value[3]};
-   const bool isChanged = ImGui::ColorEdit4("##Value", srgb.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_AlphaBar);
-   if (isChanged) {
-      value = {SrgbToLinear(srgb[0]), SrgbToLinear(srgb[1]), SrgbToLinear(srgb[2]), srgb[3]};
-   }
-   return GetItemResult(isChanged);
-}
-
 }
 
 }

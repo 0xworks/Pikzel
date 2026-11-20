@@ -42,8 +42,9 @@ namespace {
 //    (see ImportTexture).
 //  - KHR_materials_emissive_strength scales emission (see ImportMaterial).
 //  - KHR_materials_specular sets a dielectric's specular weight and color (see ImportMaterial).
+//  - KHR_materials_ior sets a dielectric's index of refraction (see ImportMaterial).
 //  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
-constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_lights_punctual;
+constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_materials_ior | fastgltf::Extensions::KHR_lights_punctual;
 
 
 // State shared by the steps of one import.
@@ -405,20 +406,28 @@ std::optional<uint32_t> ImportTexture(ImportContext& context, const fastgltf::Te
 }
 
 
+// Converts a glTF material into an OpenPBR one (see docs/AssetImport.md for the mapping and
+// where it is approximate). glTF's metallic-roughness model is a subset of OpenPBR's base and
+// specular layers, with the same meaning for most of its values: base color, metalness and
+// perceptual roughness carry over as they are, and so do the index of refraction and the
+// specular weight and color of the extensions.
 MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gltfMaterial) {
    MaterialData material;
    material.name = gltfMaterial.name;
 
+   // The base color's alpha is OpenPBR's geometry opacity. The texture keeps them together,
+   // and the renderer reads each from its channels.
    const auto& pbr = gltfMaterial.pbrData;
-   material.baseColorFactor = {pbr.baseColorFactor.x(), pbr.baseColorFactor.y(), pbr.baseColorFactor.z(), pbr.baseColorFactor.w()};
+   material.baseColor = {pbr.baseColorFactor.x(), pbr.baseColorFactor.y(), pbr.baseColorFactor.z()};
+   material.geometryOpacity = pbr.baseColorFactor.w();
    if (pbr.baseColorTexture) {
       material.baseColorImage = ImportTexture(context, *pbr.baseColorTexture, ColorSpace::Srgb);
    }
 
-   material.metallicFactor = pbr.metallicFactor;
-   material.roughnessFactor = pbr.roughnessFactor;
+   material.baseMetalness = pbr.metallicFactor;
+   material.specularRoughness = pbr.roughnessFactor;
    if (pbr.metallicRoughnessTexture) {
-      material.metallicRoughnessImage = ImportTexture(context, *pbr.metallicRoughnessTexture, ColorSpace::Linear);
+      material.metalnessRoughnessImage = ImportTexture(context, *pbr.metallicRoughnessTexture, ColorSpace::Linear);
    }
 
    if (gltfMaterial.normalTexture) {
@@ -431,24 +440,31 @@ MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gl
    }
 
    // KHR_materials_emissive_strength allows emission brighter than 1, by scaling the
-   // factor. It is folded into the factor, which is the only place it is used.
+   // factor. Together they are glTF's unitless emission, converted to nits.
    const float emissiveStrength = gltfMaterial.emissiveStrength;
-   material.emissiveFactor = {gltfMaterial.emissiveFactor.x() * emissiveStrength, gltfMaterial.emissiveFactor.y() * emissiveStrength, gltfMaterial.emissiveFactor.z() * emissiveStrength};
+   SetGltfEmission(material, {gltfMaterial.emissiveFactor.x() * emissiveStrength, gltfMaterial.emissiveFactor.y() * emissiveStrength, gltfMaterial.emissiveFactor.z() * emissiveStrength});
    if (gltfMaterial.emissiveTexture) {
-      material.emissiveImage = ImportTexture(context, *gltfMaterial.emissiveTexture, ColorSpace::Srgb);
+      material.emissionColorImage = ImportTexture(context, *gltfMaterial.emissiveTexture, ColorSpace::Srgb);
    }
+
+   // KHR_materials_ior. glTF's default, without the extension, is 1.5, as OpenPBR's is.
+   material.specularIor = gltfMaterial.ior;
 
    // KHR_materials_specular. The weight is read from the alpha channel of its texture and
    // the color from the RGB channels of its own, and the two are often one image. Both are
    // imported as sRGB: the color must be, and sRGB formats leave alpha linear, so the weight
    // reads the same either way. Importing them alike avoids warning about one image used
    // in two color spaces.
+   //
+   // glTF allows a specular color above 1, to make up for a dark texture; OpenPBR limits it
+   // to 1, so it is clamped.
    if (gltfMaterial.specular) {
       const fastgltf::MaterialSpecular& specular = *gltfMaterial.specular;
-      material.specularFactor = specular.specularFactor;
-      material.specularColorFactor = {specular.specularColorFactor.x(), specular.specularColorFactor.y(), specular.specularColorFactor.z()};
+      material.specularWeight = specular.specularFactor;
+      const auto& color = specular.specularColorFactor;
+      material.specularColor = {std::min(color.x(), 1.0f), std::min(color.y(), 1.0f), std::min(color.z(), 1.0f)};
       if (specular.specularTexture) {
-         material.specularImage = ImportTexture(context, *specular.specularTexture, ColorSpace::Srgb);
+         material.specularWeightImage = ImportTexture(context, *specular.specularTexture, ColorSpace::Srgb);
       }
       if (specular.specularColorTexture) {
          material.specularColorImage = ImportTexture(context, *specular.specularColorTexture, ColorSpace::Srgb);
@@ -870,7 +886,6 @@ ModelData ImportGltf(const std::filesystem::path& path) {
 
    return model;
 }
-
 
 
 std::vector<std::filesystem::path> ListGltfDependencies(const std::filesystem::path& path) {

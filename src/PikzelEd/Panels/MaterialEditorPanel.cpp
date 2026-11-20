@@ -66,7 +66,8 @@ void AddLighting(Scene& scene) {
 // A material's texture slots, with the names the texture picker shows them by, and the color
 // space each reads its texture in. These are the spaces the model importers decode each kind of
 // texture in (see GltfImporter.cpp): color in sRGB, data in linear. The specular weight is in the
-// alpha of an sRGB texture, whose alpha the GPU leaves linear.
+// alpha of an sRGB texture, whose alpha the GPU leaves linear, as is the opacity in the base
+// color texture.
 struct MaterialTextureSlot {
    std::optional<AssetId> MaterialAsset::* texture;
    const char* name;
@@ -75,11 +76,11 @@ struct MaterialTextureSlot {
 
 constexpr std::array<MaterialTextureSlot, 7> s_MaterialTextureSlots = {{
    {&MaterialAsset::baseColorTexture, "Base Color", ColorSpace::Srgb},
-   {&MaterialAsset::metallicRoughnessTexture, "Metallic Roughness", ColorSpace::Linear},
+   {&MaterialAsset::metalnessRoughnessTexture, "Metalness Roughness", ColorSpace::Linear},
    {&MaterialAsset::normalTexture, "Normal", ColorSpace::Linear},
    {&MaterialAsset::occlusionTexture, "Occlusion", ColorSpace::Linear},
-   {&MaterialAsset::emissiveTexture, "Emissive", ColorSpace::Srgb},
-   {&MaterialAsset::specularTexture, "Specular", ColorSpace::Srgb},
+   {&MaterialAsset::emissionColorTexture, "Emission Color", ColorSpace::Srgb},
+   {&MaterialAsset::specularWeightTexture, "Specular Weight", ColorSpace::Srgb},
    {&MaterialAsset::specularColorTexture, "Specular Color", ColorSpace::Srgb},
 }};
 
@@ -445,51 +446,80 @@ void MaterialEditorPanel::Resize(const uint32_t width, const uint32_t height) {
 }
 
 
-// The rows follow glTF's metallic-roughness model (see MaterialData in ModelData.h): each factor
-// scales its texture, or stands alone without one.
+// The rows follow OpenPBR's parameters (see MaterialData in ModelData.h), grouped by layer as the
+// specification groups them, with the engine's own settings last. Each value scales its texture,
+// or stands alone without one. Where OpenPBR allows a value beyond the usual range (a specular
+// weight above 1, an index of refraction outside 1 to 3), the slider keeps to the usual range,
+// which typing a value with Ctrl+click can go beyond.
 void MaterialEditorPanel::DrawProperties() {
    const MaterialAsset before = m_EditedMaterial;
    MaterialAsset& material = m_EditedMaterial;
    const Widgets::FloatSettings unitRange = {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.3f"};
-   if (const PropertyTable table("Material"); table) {
-      Widgets::LinearColorAlpha("Base Color", material.baseColorFactor);
-      ImGui::SetItemTooltip("The surface's color: its diffuse color for a dielectric, its reflected color for a metal. Alpha is its coverage, used as the alpha mode says.");
-      DrawTextureRow("Base Color Map", material.baseColorTexture, ColorSpace::Srgb);
-      ImGui::SetItemTooltip("Multiplied by the base color.");
 
-      Widgets::Float("Metallic", material.metallicFactor, unitRange);
-      ImGui::SetItemTooltip("0 for a dielectric (plastic, wood, stone), 1 for a metal. Values between are for blending the two, as at the edge of rust.");
-      Widgets::Float("Roughness", material.roughnessFactor, unitRange);
-      ImGui::SetItemTooltip("0 for a mirror-smooth surface, 1 for a fully rough one.");
-      DrawTextureRow("Metallic Roughness Map", material.metallicRoughnessTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Roughness in its green channel and metallic in its blue, multiplied by the two above.");
+   ImGui::SeparatorText("Base");
+   if (const PropertyTable table("Base"); table) {
+      Widgets::Float("Weight", material.baseWeight, unitRange);
+      ImGui::SetItemTooltip("base_weight: scales the diffuse color, and a metal's color. Darkens the surface without changing its highlights.");
+      Widgets::LinearColor("Color", material.baseColor);
+      ImGui::SetItemTooltip("base_color: the diffuse color of a dielectric, and the color a metal reflects head-on.");
+      DrawTextureRow("Color Map", material.baseColorTexture, ColorSpace::Srgb);
+      ImGui::SetItemTooltip("Multiplied by the base color. Its alpha multiplies the geometry opacity.");
+      Widgets::Float("Metalness", material.baseMetalness, unitRange);
+      ImGui::SetItemTooltip("base_metalness: 0 for a dielectric (plastic, wood, stone), 1 for a metal. Values between are for blending the two, as at the edge of rust.");
+      Widgets::Float("Diffuse Roughness", material.baseDiffuseRoughness, unitRange);
+      ImGui::SetItemTooltip("base_diffuse_roughness: 0 for smooth (Lambertian) diffuse. Higher values flatten the shading, as on clay, plaster or the moon.");
+      DrawTextureRow("Metalness Roughness Map", material.metalnessRoughnessTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Specular roughness in its green channel and metalness in its blue, multiplied by the two values.");
+   }
 
+   ImGui::SeparatorText("Specular");
+   if (const PropertyTable table("Specular"); table) {
+      Widgets::Float("Weight", material.specularWeight, unitRange);
+      ImGui::SetItemTooltip("specular_weight: scales a dielectric's reflection head-on, and a metal's whole reflection. 0 removes the reflection.");
+      DrawTextureRow("Weight Map", material.specularWeightTexture, ColorSpace::Srgb);
+      ImGui::SetItemTooltip("Specular weight in its alpha channel, multiplied by the weight.");
+      Widgets::LinearColor("Color", material.specularColor);
+      ImGui::SetItemTooltip("specular_color: tints a dielectric's reflection, and a metal's reflection near grazing angles (its edge tint).");
+      DrawTextureRow("Color Map", material.specularColorTexture, ColorSpace::Srgb);
+      Widgets::Float("Roughness", material.specularRoughness, unitRange);
+      ImGui::SetItemTooltip("specular_roughness: 0 for a mirror-smooth surface, 1 for a fully rough one.");
+      Widgets::Float("IOR", material.specularIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
+      ImGui::SetItemTooltip("specular_ior: a dielectric's index of refraction, which sets how much it reflects head-on. Water is 1.33, most dielectrics about 1.5 (4%%), diamond 2.42.");
+   }
+
+   ImGui::SeparatorText("Emission");
+   if (const PropertyTable table("Emission"); table) {
+      Widgets::Float("Luminance", material.emissionLuminance, {.speed = 10.0f, .min = 0.0f, .max = FLT_MAX, .format = "%.1f nits"});
+      ImGui::SetItemTooltip("emission_luminance: the light the surface gives off, in nits, exposed like everything else. A phone screen is about 500; display white at the default exposure (EV 15) about 39,000.");
+      Widgets::LinearColor("Color", material.emissionColor, true);
+      ImGui::SetItemTooltip("emission_color: multiplies the luminance.");
+      DrawTextureRow("Color Map", material.emissionColorTexture, ColorSpace::Srgb);
+   }
+
+   ImGui::SeparatorText("Geometry");
+   if (const PropertyTable table("Geometry"); table) {
+      Widgets::Float("Opacity", material.geometryOpacity, unitRange);
+      ImGui::SetItemTooltip("geometry_opacity: how much of the surface is there, used as the alpha mode says. Multiplied by the base color map's alpha.");
+      Widgets::Checkbox("Thin Walled", material.isThinWalled);
+      ImGui::SetItemTooltip("geometry_thin_walled: the surface is a thin shell, such as a leaf or a soap bubble. Only matters for transmission and subsurface scattering, which the renderer does not have yet.");
       DrawTextureRow("Normal Map", material.normalTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("A tangent-space normal map.");
+      ImGui::SetItemTooltip("geometry_normal, as a tangent-space normal map.");
       Widgets::Float("Normal Scale", material.normalScale, {.speed = 0.01f});
       ImGui::SetItemTooltip("Scales the normal map's bumps: 0 flattens them, and a negative scale turns them inside out.");
+   }
 
+   ImGui::SeparatorText("Rendering");
+   if (const PropertyTable table("Rendering"); table) {
       DrawTextureRow("Occlusion Map", material.occlusionTexture, ColorSpace::Linear);
       ImGui::SetItemTooltip("Ambient occlusion, in its red channel: how much of the environment's light reaches each point.");
       Widgets::Float("Occlusion Strength", material.occlusionStrength, unitRange);
-
-      Widgets::LinearColor("Emissive", material.emissiveFactor, true);
-      ImGui::SetItemTooltip("Light the surface gives off, whatever lights it. Black for none; brighter than 1 for a strong emitter.");
-      DrawTextureRow("Emissive Map", material.emissiveTexture, ColorSpace::Srgb);
-
-      Widgets::Float("Specular", material.specularFactor, unitRange);
-      ImGui::SetItemTooltip("How strongly a dielectric reflects (KHR_materials_specular). 1 is the usual 4% at head-on angles; 0 removes the reflection.");
-      DrawTextureRow("Specular Map", material.specularTexture, ColorSpace::Srgb);
-      Widgets::LinearColor("Specular Color", material.specularColorFactor, true);
-      ImGui::SetItemTooltip("Tints a dielectric's reflection at head-on angles.");
-      DrawTextureRow("Specular Color Map", material.specularColorTexture, ColorSpace::Srgb);
 
       constexpr std::array<const char*, 3> alphaModes = {"Opaque", "Mask", "Blend"};
       int alphaMode = static_cast<int>(material.alphaMode);
       if (Widgets::Combo("Alpha Mode", alphaMode, alphaModes)) {
          material.alphaMode = static_cast<AlphaMode>(alphaMode);
       }
-      ImGui::SetItemTooltip("Opaque ignores alpha. Mask cuts out where alpha is below the cutoff, as for leaves. Blend makes the surface see-through, drawn after opaque ones, back to front.");
+      ImGui::SetItemTooltip("How opacity is used. Opaque ignores it. Mask cuts out where it is below the cutoff, as for leaves. Blend makes the surface see-through, drawn after opaque ones, back to front.");
       ImGui::BeginDisabled(material.alphaMode != AlphaMode::Mask);
       Widgets::Float("Alpha Cutoff", material.alphaCutoff, unitRange);
       ImGui::EndDisabled();
