@@ -287,13 +287,25 @@ EditResult Combo(const char* label, int& index, const std::span<const char* cons
 }
 
 
-EditResult LinearColor(const char* label, std::array<float, 3>& value) {
+EditResult LinearColor(const char* label, std::array<float, 3>& value, const bool isHdr) {
    const ScopedId id(label);
    BeginRow(label);
    std::array<float, 3> srgb = {LinearToSrgb(value[0]), LinearToSrgb(value[1]), LinearToSrgb(value[2])};
-   const bool isChanged = ImGui::ColorEdit3("##Value", srgb.data(), ImGuiColorEditFlags_Float);
+   const bool isChanged = ImGui::ColorEdit3("##Value", srgb.data(), ImGuiColorEditFlags_Float | (isHdr ? ImGuiColorEditFlags_HDR : 0));
    if (isChanged) {
       value = {SrgbToLinear(srgb[0]), SrgbToLinear(srgb[1]), SrgbToLinear(srgb[2])};
+   }
+   return GetItemResult(isChanged);
+}
+
+
+EditResult LinearColorAlpha(const char* label, std::array<float, 4>& value) {
+   const ScopedId id(label);
+   BeginRow(label);
+   std::array<float, 4> srgb = {LinearToSrgb(value[0]), LinearToSrgb(value[1]), LinearToSrgb(value[2]), value[3]};
+   const bool isChanged = ImGui::ColorEdit4("##Value", srgb.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_AlphaBar);
+   if (isChanged) {
+      value = {SrgbToLinear(srgb[0]), SrgbToLinear(srgb[1]), SrgbToLinear(srgb[2]), srgb[3]};
    }
    return GetItemResult(isChanged);
 }

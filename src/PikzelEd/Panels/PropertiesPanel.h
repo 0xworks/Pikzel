@@ -3,6 +3,8 @@
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/JointPicker.h"
 #include "PikzelImGui/Widgets.h"
@@ -26,6 +28,7 @@ struct CharacterController;
 struct Collider;
 struct Environment;
 struct Light;
+struct MeshInstance;
 struct Script;
 struct ScriptFieldDescription;
 struct ScriptFieldValue;
@@ -73,6 +76,7 @@ private:
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
    EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
+   EditResult DrawMeshInstance(MeshInstance& instance, const EditorContext& context);
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
    EditResult DrawGraphInputs(Animator& animator, const EditorContext& context);
    EditResult DrawSocket(Socket& socket, const EditorContext& context);
@@ -110,6 +114,10 @@ private:
       float offset = 0.0f;
    };
    std::optional<FootOffset> m_FootOffset;
+
+   // The mesh of the Mesh Instance being shown, for the names of its submeshes' own materials. Kept
+   // so that it is not loaded again every frame.
+   AssetHandle<MeshAsset> m_Mesh;
 };
 
 }

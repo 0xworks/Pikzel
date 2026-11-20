@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -46,11 +48,19 @@ struct CompileResult;
 // Bone mask files (.pkmask) are edited here, in the details of the selected mask: a weight for
 // each joint of the skeleton the mask is authored against, listed as a tree. A mask is started
 // from a skeleton, with New Bone Mask on the skeleton's menu.
+//
+// Material files (.pkmat, see Asset/MaterialFile.h) are edited in the material editor (see
+// MaterialEditorPanel): double-clicking one reports it to onOpenMaterial. A material is started
+// with the New Material button (in the selected file's folder), or New Material on a folder's
+// menu, or copied from a model's material with New Material From This on the material's menu,
+// for when a model's material is to be changed: a model's materials are compiled from the
+// model, and changing them means changing the model. A new material opens in the editor.
 class AssetBrowserPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(const CompileResult&)>;
    using OpenGraphCallback = std::function<void(const std::filesystem::path&)>;
    using OpenClipCallback = std::function<void(AssetId)>;
+   using OpenMaterialCallback = std::function<void(AssetId)>;
 
    // A folder in the tree. Defined with the panel's implementation.
    struct Folder;
@@ -69,13 +79,14 @@ public:
       int32_t parent = -1;
    };
 
-   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip);
+   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial);
 
 protected:
    void OnImGui(EditorContext& context) override;
 
 private:
-   void DrawFolder(const Folder& folder);
+   // folderPath is the folder's path relative to the Assets folder.
+   void DrawFolder(const Folder& folder, const std::filesystem::path& folderPath);
    void DrawSource(const AssetSource& source);
    void DrawDetails();
    void DrawClipSettings(const AssetSource& source);
@@ -88,11 +99,16 @@ private:
    // Starts a bone mask for the skeleton, in a new file beside the source it comes from, which
    // is selected once the database has found it.
    void CreateMask(const AssetSource& source, const AssetInfo& skeleton);
+   // Writes material to a new material file in folder (relative to the Assets folder), named
+   // name, or name followed by a number if that is taken, which is selected and opened in the
+   // material editor once the database has found it.
+   void CreateMaterial(const std::filesystem::path& folder, std::string_view name, const MaterialAsset& material);
 
    AssetDatabase& m_Database;
    CompileCallback m_OnCompiled;
    OpenGraphCallback m_OnOpenGraph;
    OpenClipCallback m_OnOpenClip;
+   OpenMaterialCallback m_OnOpenMaterial;
 
    // The selected source, by id, which survives the database refreshing its list.
    AssetId m_SelectedSource;
@@ -115,8 +131,9 @@ private:
    // The joints of the skeleton the mask is edited against, and which skeleton they are of.
    std::vector<MaskJoint> m_MaskJoints;
    AssetId m_MaskJointsSkeleton;
-   // A mask just created, to select once a refresh has found it.
-   std::optional<std::filesystem::path> m_CreatedMask;
+
+   // A source just created (a mask or a material), to select once a refresh has found it.
+   std::optional<std::filesystem::path> m_CreatedSource;
 
    // What was asked for while drawing, done once the panel has been drawn (see OnImGui).
    bool m_IsRefreshRequested = false;

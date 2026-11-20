@@ -29,6 +29,7 @@ target_sources(
       Asset/FbxImporterTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
+      Asset/MaterialFileTests.cpp
       Asset/ModelSplitterTests.cpp
       Asset/PrimitiveMeshesTests.cpp
       Asset/ProjectSettingsTests.cpp

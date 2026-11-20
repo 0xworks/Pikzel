@@ -83,7 +83,7 @@ Scene files are JSON, with the extension `.pkscene`:
 | `Transform` | `Transform` component, always |
 | `WorldTransform` | Not saved. Derived, and recomputed after loading. |
 | `Light` | `Light` component. `range` is left out when the light has none. |
-| `MeshInstance` | `MeshInstance` component: the mesh's asset id. |
+| `MeshInstance` | `MeshInstance` component: the mesh's asset id, and any material overrides, by submesh. |
 
 The serializer knows none of these types. It saves every component whose type is in the `ComponentRegistry` it is given, writing each field according to its `FieldType` (see [ComponentReflection.md](ComponentReflection.md)), so a subsystem or game makes its components saveable by registering them, without the serializer depending on it. Components of unregistered types are not saved. Fields are written in the order they were registered, and loading accepts them in any order. A field described with `isSaved = false`, runtime state, is never written, and one described with `isRequired`, such as a `MeshInstance`'s `mesh`, makes loading fail if it is absent.
 

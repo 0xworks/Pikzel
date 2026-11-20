@@ -72,4 +72,10 @@ void WriteAssetFile(const std::filesystem::path& directory, AssetId id, const T&
 template<typename T>
 T ReadAssetFile(const std::filesystem::path& directory, AssetId id);
 
+// Reads only the description of a compiled texture (its name, size, mip count, color space and
+// format), leaving its texels empty: for tools that list textures, which would otherwise read
+// every texture's mip chain to show a few numbers. Only the start of the file is read. Throws
+// std::runtime_error, naming the texture, as ReadAssetFile does.
+TextureAsset ReadTextureDescription(const std::filesystem::path& directory, AssetId id);
+
 }

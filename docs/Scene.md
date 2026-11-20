@@ -11,7 +11,7 @@ This document describes the scene layer: how entities and components are stored,
 | `Id` | `Core/Id.h` | The entity's stable identity, a core component. In Core so that code below the scene, such as reflection, can refer to entities. |
 | `Name` | `Scene/Components/Identity.h` | An optional human-readable name. |
 | `Transform`, `WorldTransform`, `Hierarchy` | `Scene/Components/Transform.h` | Placement in the scene and the transform hierarchy (core). |
-| `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh asset, by id, drawn at the entity's world transform. |
+| `MeshInstance` | `Scene/Components/MeshInstance.h` | A mesh asset, by id, drawn at the entity's world transform, with optional materials to draw its submeshes with instead of the mesh's own. |
 | `Light` | `Scene/Components/Light.h` | A punctual light placed by the entity's world transform. |
 | `Camera`, `FindPrimaryCamera` | `Scene/Components/Camera.h` | A viewpoint for the game, placed by the entity's world transform; the primary camera is the one a scene starts with. |
 | `World` | `Scene/World.h` | A running scene: the scene, its runtime systems (animation, cameras, input), and the order they run in each frame (see [The world](#the-world-running-a-scene)). |

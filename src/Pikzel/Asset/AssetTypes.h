@@ -77,6 +77,7 @@ struct MaterialAsset {
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
    bool isDoubleSided = false;
+   bool operator==(const MaterialAsset&) const = default;
 };
 
 // A run of a mesh's triangles drawn with one material. See SubmeshData.

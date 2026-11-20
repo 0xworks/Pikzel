@@ -239,6 +239,25 @@ TEST_CASE("Compiled asset files are written to and read from their id's path", "
 }
 
 
+TEST_CASE("A compiled texture's description is read without its texels", "[asset][file]") {
+   const TemporaryDirectory directory("TextureDescription");
+   pk::TextureAsset texture{.name = "Normal", .width = 256, .height = 128, .mipCount = 1, .colorSpace = pk::ColorSpace::Linear};
+   texture.texels.resize(256 * 128 * 4);
+   pk::WriteAssetFile(directory.GetPath(), s_Id, texture);
+
+   const pk::TextureAsset description = pk::ReadTextureDescription(directory.GetPath(), s_Id);
+   CHECK(description.name == "Normal");
+   CHECK(description.width == 256);
+   CHECK(description.height == 128);
+   CHECK(description.colorSpace == pk::ColorSpace::Linear);
+   CHECK(description.texels.empty());
+   // Not a texture, and not there.
+   pk::WriteAssetFile(directory.GetPath(), s_OtherId, MakeMesh());
+   CHECK_THROWS_AS(pk::ReadTextureDescription(directory.GetPath(), s_OtherId), std::runtime_error);
+   CHECK_THROWS_AS(pk::ReadTextureDescription(directory.GetPath() / "Missing", s_Id), std::runtime_error);
+}
+
+
 TEST_CASE("Compiled skinned meshes round-trip with their skin", "[asset][file][animation]") {
    pk::MeshAsset mesh = MakeMesh();
    pk::MeshSkin skin{.skeleton = s_OtherId, .joints = {3, 1}};

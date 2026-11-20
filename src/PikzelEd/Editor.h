@@ -32,6 +32,7 @@
 namespace Pikzel {
 
 class ClipViewerPanel;
+class MaterialEditorPanel;
 class ScriptSystem;
 class ScriptsPanel;
 class ViewportPanel;
@@ -282,6 +283,8 @@ private:
    ViewportPanel* m_Viewport = nullptr;
    // Also in m_Panels. Updated and rendered each frame, as its preview is a scene of its own.
    ClipViewerPanel* m_ClipViewer = nullptr;
+   // Also in m_Panels. Rendered each frame, as its preview is a scene of its own.
+   MaterialEditorPanel* m_MaterialEditor = nullptr;
    // Also in m_Panels. Refreshed whenever the scripts are built.
    ScriptsPanel* m_ScriptsPanel = nullptr;
 

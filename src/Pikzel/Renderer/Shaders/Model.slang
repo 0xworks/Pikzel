@@ -265,10 +265,15 @@ bool SampleShadowCascade(float3 worldPosition, float3 geometricNormal, float3 di
    lit = 1.0;
 
    // The offset grows as the surface turns away from the light, where acne is worst. A
-   // face pointing straight at the light needs little. It is a texel or so of the
-   // cascade's own map, so further cascades, with bigger texels, move points further.
+   // face pointing straight at the light needs little, but not nothing: there the depth
+   // bias does nothing either (its slope term is 0 for a face square to the light, and it
+   // has no constant term, see the shadow pipelines), and a curved mesh's facets, which the
+   // map records, lean a little from the smooth normal, enough to shadow themselves in
+   // blotches the shape of the facets. So the offset keeps a quarter of its full size. It
+   // is a texel or so of the cascade's own map, so further cascades, with bigger texels,
+   // move points further.
    const float nDotL = saturate(dot(geometricNormal, directionToLight));
-   const float offset = g_Frame.cascadeNormalOffsets[cascade] * (1.0 - nDotL);
+   const float offset = g_Frame.cascadeNormalOffsets[cascade] * max(1.0 - nDotL, 0.25);
    const float4 lightClip = mul(float4(worldPosition + geometricNormal * offset, 1.0), g_Frame.cascadeViewProjections[cascade]);
 
    // The light's projection is orthographic, so w is 1 and there is no divide. Clip space
@@ -319,7 +324,7 @@ float SampleSpotShadow(float3 worldPosition, float3 geometricNormal, Light light
    const float3 toLight = light.position - worldPosition;
    const float distance = length(toLight);
    const float nDotL = saturate(dot(geometricNormal, toLight / distance));
-   const float offset = 1.5 * g_Frame.spotShadowTexelScales[light.shadowIndex] * distance * (1.0 - nDotL);
+   const float offset = 1.5 * g_Frame.spotShadowTexelScales[light.shadowIndex] * distance * max(1.0 - nDotL, 0.25);
    const float4 lightClip = mul(float4(worldPosition + geometricNormal * offset, 1.0), g_Frame.spotShadowViewProjections[light.shadowIndex]);
 
    // A perspective projection needs the divide by w. Points behind the light (w <= 0) are
@@ -349,7 +354,7 @@ float SamplePointShadow(float3 worldPosition, float3 geometricNormal, Light ligh
    const float3 fromLight = worldPosition - light.position;
    const float distance = length(fromLight);
    const float nDotL = saturate(dot(geometricNormal, -fromLight / distance));
-   const float offset = 1.5 * texelScale * distance * (1.0 - nDotL);
+   const float offset = 1.5 * texelScale * distance * max(1.0 - nDotL, 0.25);
    const float3 direction = fromLight + geometricNormal * offset;
 
    const float3 a = abs(direction);

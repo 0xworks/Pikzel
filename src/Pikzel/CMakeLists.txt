@@ -55,6 +55,8 @@ target_sources(
       Asset/Image.h
       Asset/Image.cpp
       Asset/LightType.h
+      Asset/MaterialFile.h
+      Asset/MaterialFile.cpp
       Asset/ModelData.h
       Asset/ModelData.cpp
       Asset/ModelSplitter.h

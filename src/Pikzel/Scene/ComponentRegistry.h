@@ -109,6 +109,12 @@ public:
    }
 
    template<auto... Members>
+   ComponentBuilder& ListField(const std::string_view name, std::vector<FieldDescription> elementFields, const FieldSettings& settings = {}) {
+      CheckOwner<Members...>();
+      return Add(MakeListField<Members...>(name, std::move(elementFields), settings));
+   }
+
+   template<auto... Members>
    ComponentBuilder& JsonObjectField(const std::string_view name, const FieldSettings& settings = {}) {
       CheckOwner<Members...>();
       return Add(MakeJsonObjectField<Members...>(name, settings));

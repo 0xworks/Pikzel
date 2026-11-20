@@ -22,6 +22,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
 #include <optional>
@@ -37,6 +38,7 @@ class Scene;
 class SwapChain;
 struct Environment;
 struct Frame;
+struct MeshInstance;
 class RenderTarget;
 struct ScissorRect;
 
@@ -133,6 +135,15 @@ public:
    // forgotten too. Waits for the GPU to finish any frames in flight, which may be using
    // them. Call AssetManager::Invalidate as well, so that the new versions are read.
    void InvalidateAssets(std::span<const AssetId> ids);
+
+   // Updates the GPU copy of a material to material, if the renderer has one, so that an edit
+   // shows on the next frame: for previewing a material while it is edited, before it is saved
+   // and compiled. The copy is updated in place (see UpdateMaterial), so a preview every frame
+   // of a drag costs no descriptor sets. Give the asset manager the same material (AssetManager::Add), so that a
+   // later load of it gets the edited version too. Waits for the GPU, as InvalidateAssets does.
+   // If the material names a texture that is not on the GPU yet, the material is forgotten
+   // instead, and loaded afresh through the asset manager once the texture is.
+   void ReplaceMaterial(AssetId id, const MaterialAsset& material);
 
    // Forgets every asset's GPU copy, freeing the memory, for when the scene is replaced by
    // one that may use different assets. Waits for the GPU, as InvalidateAssets does.
@@ -249,12 +260,19 @@ private:
    // is always uploaded). Returns whether any asset is still waiting.
    bool UploadLoadedAssets(std::chrono::steady_clock::duration timeBudget);
 
-   // The mesh with this id if it and all its materials are ready to draw, else null. A mesh
-   // not seen before starts loading.
-   const GpuMesh* FindDrawableMesh(AssetId id);
-   // The material a submesh is drawn with: its own, or the default if it has none or it
-   // failed to load. Only valid once FindDrawableMesh has accepted the submesh's mesh.
-   const GpuMaterial& GetSubmeshMaterial(const GpuSubmesh& submesh) const;
+   // The textures to bind for a material, if every texture it names is on the GPU (or failed to
+   // load, and is replaced by a placeholder). Otherwise requests those that are not, and returns
+   // nothing.
+   std::optional<MaterialTextures> FindMaterialTextures(const MaterialAsset& material);
+
+   // The instance's mesh if it and all the materials it is drawn with (its own, or the
+   // instance's overrides) are ready to draw, else null. A mesh or material not seen before
+   // starts loading.
+   const GpuMesh* FindDrawableMesh(const MeshInstance& instance);
+   // The material the instance draws a submesh, its index-th, with: the instance's override,
+   // the mesh's own, or the default if it has neither or the one it has failed to load. Only
+   // valid once FindDrawableMesh has accepted the instance.
+   const GpuMaterial& GetSubmeshMaterial(const MeshInstance& instance, std::size_t index, const GpuSubmesh& submesh) const;
 
    // The work shared by RenderEntityIds and RenderEntityMask. ids, if not empty, is sorted and
    // lists the entity ids (handles plus one) to draw; empty means draw everything.

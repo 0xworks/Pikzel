@@ -158,7 +158,7 @@ Both use the engine's reversed-Z perspective projection, with the far plane at i
 
 **Culling.** Each pass draws only casters inside its view (`IsSphereInFrustum`, which reads the view's planes straight out of its view-projection matrix) and within the light's range, if it has one. A cube face sees only a sixth of the space around the light, so most casters are skipped from most faces: in the shadow test scene, 45 draws instead of 104.
 
-**Normal offset.** A perspective map's texels grow with distance from the light, so the normal offset grows with it: 1.5 texels at the point's distance from the light, scaled by `1 − N·L` as for the cascades.
+**Normal offset.** A perspective map's texels grow with distance from the light, so the normal offset grows with it: 1.5 texels at the point's distance from the light, scaled by `1 − N·L` (with the same floor) as for the cascades.
 
 **Lights inside geometry.** The near plane is a thousandth of the model's size from the light. Anything nearer casts no shadow, but anything beyond does, including a lamp's own glass or housing modelled around its light, which would then shadow everything. glTF has no way to mark a mesh as casting no shadow, so a lamp modelled that way will look wrong; the engine will need such a flag once scenes are authored for it.
 
@@ -173,7 +173,7 @@ The material descriptor sets are shared with the main pass. The shadow pipelines
 A shadow map texel stores one depth for a patch of surface. Seen from the camera, part of that patch lies slightly behind the stored depth and so shadows itself, in a pattern of stripes or dots: **shadow acne**. The cure is to bias the comparison in the surface's favour, and the scene renderer uses two biases that cover each other's weaknesses:
 
 - **Slope-scaled depth bias** in the shadow pipelines pushes the depths they write away from the light, in proportion to how steeply the surface's depth changes across a texel. A surface facing the light gets almost none, one at a grazing angle much more. The constant part of the bias is left at zero: with a 32-bit float depth buffer its unit is the smallest representable step, far too small to matter.
-- **Normal offset** (Holbein 2011) moves the point being shaded out along its surface normal before it is looked up, by up to 1.5 texels of the point's cascade, scaled by `1 − N·L` so that faces turned towards the light move least. At grazing angles a single texel spans a long run of depth, and a depth bias big enough to cover it detaches shadows from the objects casting them ("peter panning"). A sideways move of about a texel fixes the same acne without that.
+- **Normal offset** (Holbein 2011) moves the point being shaded out along its surface normal before it is looked up, by up to 1.5 texels of the point's cascade, scaled by `1 − N·L` so that faces turned towards the light move least, but never by less than a quarter of that. A face square to the light gets no help from the depth bias (its slope term is zero there, and there is no constant term), and a curved mesh's facets lean slightly from its smooth normals, so with no offset at all they shadow themselves in blotches the shape of the facets. At grazing angles a single texel spans a long run of depth, and a depth bias big enough to cover it detaches shadows from the objects casting them ("peter panning"). A sideways move of about a texel fixes the same acne without that.
 
 The offset uses the interpolated vertex normal, not the normal-mapped one. Normal maps change the shading, not the geometry the shadow map recorded.
 

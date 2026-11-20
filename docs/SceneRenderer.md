@@ -76,7 +76,11 @@ Uploads happen on the main thread, because they record GPU commands, and stop on
 
 A mesh is only drawn once its buffers and all its materials are ready. Drawing it sooner with a stand-in material would make models flash in the wrong colours as they load. Submeshes with no material use the renderer's default material (glTF's: white, opaque, single-sided).
 
+The materials a mesh instance is drawn with are its mesh's, except where the instance overrides one (`MeshInstance::Materials`, see [AssetSystem.md](AssetSystem.md#materials)). An override is not part of the mesh, so the mesh does not request it when uploaded: the instance does, when it is drawn (and `LoadAssets` requests every instance's overrides up front). The instance is drawn once the materials it uses are ready, whichever they are.
+
 `LoadAssets(scene)` does the same work, but waits: it requests every mesh the scene uses, then waits for each stage to load and uploads it, until nothing is left. Programs that want the scene complete before showing it call it once; the editor calls it when it opens a scene, so that it can frame the scene by its meshes' bounds.
+
+`ReplaceMaterial(id, material)` updates a material's GPU copy to an edited version, for previewing a material in the editor before it is saved. It updates the copy in place, making a new constant buffer and rewriting the existing descriptor set, rather than making a new material: descriptor sets are never returned to the pool, and a slider dragged for a few seconds would otherwise use up hundreds of them. It waits for the GPU first, as the frames in flight may be using the material.
 
 `InvalidateAssets(ids)` forgets the given assets after a recompile (see [AssetSystem.md](AssetSystem.md#reloading)), along with any material whose descriptor set used a forgotten texture. They are loaded again the next time something draws them. `ReleaseAssets()` forgets everything, for when the scene is replaced. Both wait for the GPU to go idle first, since frames in flight may still be using the resources. Nothing else is unloaded yet: a mesh that leaves the scene stays uploaded until one of these is called.
 

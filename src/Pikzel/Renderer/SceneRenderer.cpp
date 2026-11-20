@@ -891,6 +891,38 @@ SceneRenderer::EnvironmentSlot& SceneRenderer::RequestEnvironment(const AssetId 
 }
 
 
+std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const MaterialAsset& material) {
+   bool areTexturesReady = true;
+   for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
+      if (texture) {
+         const TextureSlot& textureSlot = RequestTexture(*texture);
+         areTexturesReady = areTexturesReady && (textureSlot.resource || textureSlot.isFailed);
+      }
+   }
+   if (!areTexturesReady) {
+      return std::nullopt;
+   }
+   // A texture that failed to load is replaced by a placeholder, as a missing one is.
+   const auto textureOr = [&](const std::optional<AssetId>& texture, const Texture& placeholder) -> const Texture& {
+      if (texture) {
+         if (const TextureSlot& textureSlot = m_Textures.at(*texture); textureSlot.resource) {
+            return *textureSlot.resource;
+         }
+      }
+      return placeholder;
+   };
+   return MaterialTextures{
+      .baseColor = textureOr(material.baseColorTexture, m_WhiteTexture),
+      .metallicRoughness = textureOr(material.metallicRoughnessTexture, m_WhiteTexture),
+      .occlusion = textureOr(material.occlusionTexture, m_WhiteTexture),
+      .emissive = textureOr(material.emissiveTexture, m_WhiteTexture),
+      .normal = textureOr(material.normalTexture, m_FlatNormalTexture),
+      .specular = textureOr(material.specularTexture, m_WhiteTexture),
+      .specularColor = textureOr(material.specularColorTexture, m_WhiteTexture),
+   };
+}
+
+
 // Assets go through three stages, each feeding the next: an uploaded mesh requests its
 // materials, and a loaded material requests its textures and is created once they are all
 // uploaded. A stage only sees what earlier stages requested on an earlier call, so a model
@@ -943,35 +975,11 @@ bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration
 
    processLoaded(m_LoadingMaterials, m_Materials, [&](MaterialSlot& slot) {
       const MaterialAsset& material = *slot.asset.Get();
-      bool areTexturesReady = true;
-      for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
-         if (texture) {
-            const TextureSlot& textureSlot = RequestTexture(*texture);
-            areTexturesReady = areTexturesReady && (textureSlot.resource || textureSlot.isFailed);
-         }
-      }
-      if (!areTexturesReady) {
+      const std::optional<MaterialTextures> textures = FindMaterialTextures(material);
+      if (!textures) {
          return false;
       }
-      // A texture that failed to load is replaced by a placeholder, as a missing one is.
-      const auto textureOr = [&](const std::optional<AssetId>& texture, const Texture& placeholder) -> const Texture& {
-         if (texture) {
-            if (const TextureSlot& textureSlot = m_Textures.at(*texture); textureSlot.resource) {
-               return *textureSlot.resource;
-            }
-         }
-         return placeholder;
-      };
-      const MaterialTextures textures = {
-         .baseColor = textureOr(material.baseColorTexture, m_WhiteTexture),
-         .metallicRoughness = textureOr(material.metallicRoughnessTexture, m_WhiteTexture),
-         .occlusion = textureOr(material.occlusionTexture, m_WhiteTexture),
-         .emissive = textureOr(material.emissiveTexture, m_WhiteTexture),
-         .normal = textureOr(material.normalTexture, m_FlatNormalTexture),
-         .specular = textureOr(material.specularTexture, m_WhiteTexture),
-         .specularColor = textureOr(material.specularColorTexture, m_WhiteTexture),
-      };
-      slot.resource.emplace(CreateMaterial(m_Device, m_Pipelines.front(), s_MaterialSetIndex, material, textures, m_MaterialSampler));
+      slot.resource.emplace(CreateMaterial(m_Device, m_Pipelines.front(), s_MaterialSetIndex, material, *textures, m_MaterialSampler));
       slot.asset = {};
       hasUploaded = true;
       return true;
@@ -989,9 +997,16 @@ bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration
 
 
 void SceneRenderer::LoadAssets(const Scene& scene) {
+   // Materials are requested by the meshes that use them once those are uploaded, but an
+   // instance's overrides are not part of its mesh, so they are requested here.
    scene.Each<const MeshInstance>([&](Entity, const MeshInstance& instance) {
       if (!instance.Mesh.IsNull()) {
          RequestMesh(instance.Mesh);
+      }
+      for (const MaterialOverride& material : instance.Materials) {
+         if (!material.Material.IsNull()) {
+            RequestMaterial(material.Material);
+         }
       }
    });
 
@@ -1056,6 +1071,30 @@ void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
 }
 
 
+void SceneRenderer::ReplaceMaterial(const AssetId id, const MaterialAsset& material) {
+   const auto slot = m_Materials.find(id);
+   if (slot == m_Materials.end()) {
+      // Not drawn yet: it is loaded through the asset manager when it is.
+      return;
+   }
+   if (!slot->second.resource) {
+      // Still loading the version before the edit, or failed to: start again.
+      m_Materials.erase(slot);
+      std::erase(m_LoadingMaterials, id);
+      return;
+   }
+   const std::optional<MaterialTextures> textures = FindMaterialTextures(material);
+   if (!textures) {
+      // A texture it now names is loading: wait for it, as any material loading does.
+      m_Device.WaitIdle();
+      m_Materials.erase(slot);
+      return;
+   }
+   m_Device.WaitIdle();
+   UpdateMaterial(m_Device, *slot->second.resource, material, *textures, m_MaterialSampler);
+}
+
+
 void SceneRenderer::ReleaseAssets() {
    m_Device.WaitIdle();
    m_Meshes.clear();
@@ -1072,16 +1111,30 @@ void SceneRenderer::ReleaseAssets() {
 }
 
 
-const GpuMesh* SceneRenderer::FindDrawableMesh(const AssetId id) {
-   const MeshSlot& slot = RequestMesh(id);
+namespace {
+
+// The material an instance draws a submesh with, before falling back to the default: its
+// override, or the mesh's own, or nothing if it has neither.
+std::optional<AssetId> FindSubmeshMaterial(const MeshInstance& instance, const std::size_t index, const GpuSubmesh& submesh) {
+   if (const std::optional<AssetId> material = FindMaterialOverride(instance, index)) {
+      return material;
+   }
+   return submesh.material;
+}
+
+}
+
+
+const GpuMesh* SceneRenderer::FindDrawableMesh(const MeshInstance& instance) {
+   const MeshSlot& slot = RequestMesh(instance.Mesh);
    if (!slot.resource) {
       return nullptr;
    }
    // Drawn only once every material is ready (or has failed, and is replaced by the
    // default), so that a model does not first appear in the wrong colours.
-   for (const GpuSubmesh& submesh : slot.resource->submeshes) {
-      if (submesh.material) {
-         const MaterialSlot& material = RequestMaterial(*submesh.material);
+   for (std::size_t i = 0; i < slot.resource->submeshes.size(); ++i) {
+      if (const std::optional<AssetId> id = FindSubmeshMaterial(instance, i, slot.resource->submeshes[i])) {
+         const MaterialSlot& material = RequestMaterial(*id);
          if (!material.resource && !material.isFailed) {
             return nullptr;
          }
@@ -1091,9 +1144,9 @@ const GpuMesh* SceneRenderer::FindDrawableMesh(const AssetId id) {
 }
 
 
-const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const GpuSubmesh& submesh) const {
-   if (submesh.material) {
-      if (const MaterialSlot& slot = m_Materials.at(*submesh.material); slot.resource) {
+const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const MeshInstance& instance, const std::size_t index, const GpuSubmesh& submesh) const {
+   if (const std::optional<AssetId> id = FindSubmeshMaterial(instance, index, submesh)) {
+      if (const MaterialSlot& slot = m_Materials.at(*id); slot.resource) {
          return *slot.resource;
       }
    }
@@ -1219,7 +1272,7 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
       if (instance.Mesh.IsNull()) {
          return;
       }
-      const GpuMesh* mesh = FindDrawableMesh(instance.Mesh);
+      const GpuMesh* mesh = FindDrawableMesh(instance);
       if (mesh == nullptr || !mesh->skin) {
          return;
       }
@@ -1308,7 +1361,7 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
       if (instance.Mesh.IsNull()) {
          return;
       }
-      const GpuMesh* mesh = FindDrawableMesh(instance.Mesh);
+      const GpuMesh* mesh = FindDrawableMesh(instance);
       if (mesh == nullptr) {
          return;
       }
@@ -1347,10 +1400,11 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
       };
 
       // A skinned mesh's submeshes all take its bounds, which are known only as a whole.
-      for (const GpuSubmesh& submesh : mesh->submeshes) {
+      for (std::size_t i = 0; i < mesh->submeshes.size(); ++i) {
+         const GpuSubmesh& submesh = mesh->submeshes[i];
          const BoundingBox submeshBounds = TransformBounds(skinned != nullptr ? skinned->bounds : submesh.bounds, world);
          GrowBounds(bounds, submeshBounds);
-         const GpuMaterial& material = GetSubmeshMaterial(submesh);
+         const GpuMaterial& material = GetSubmeshMaterial(instance, i, submesh);
          std::vector<DrawItem>& items = material.isBlended ? m_BlendedItems : m_OpaqueItems;
          DrawItem& item = items.emplace_back(DrawItem{
             .constants = constants,

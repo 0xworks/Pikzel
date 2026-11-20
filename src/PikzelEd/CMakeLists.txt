@@ -51,6 +51,8 @@ target_sources(
       Panels/HierarchyPanel.cpp
       Panels/InputPanel.h
       Panels/InputPanel.cpp
+      Panels/MaterialEditorPanel.h
+      Panels/MaterialEditorPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
       Panels/ScriptsPanel.h
