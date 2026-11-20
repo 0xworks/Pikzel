@@ -133,6 +133,20 @@ Loading a scene only reads the ids. It does not check that the assets exist, or 
 
 The file holds only the id, not the source's path as a hint for people reading it. A hint would go stale whenever a source moved, which is exactly when the id keeps working; the editor shows each asset's name, from the project's asset database, instead.
 
+### Renaming a component
+
+A component's name is part of the file format, so renaming one would orphan every scene saved before. The registration keeps the old name instead:
+
+```cpp
+registry.Register<SkyLight>("SkyLight")
+   .FormerName("Environment")
+   .Field<&SkyLight::Panorama>("panorama", {.hint = FieldHint::Asset});
+```
+
+`ComponentRegistry::Find` accepts a former name as well as the current one, so the loader reads an `"Environment"` key into a `SkyLight` with no code of its own for the rename. Saving always writes the current name, so a scene moves to the new name the next time it is saved. Because the lookup is shared, anything else that finds components by a name read from outside the program, such as a script assembly's component table, follows the rename too. A former name stays reserved: registering another component under it would make old files mean something else, so `Register` refuses it.
+
+This needs no new `version`: older engines skip the new name as an unknown component, as they would any component added since. Renaming a *field* has no such mechanism yet; no field has needed it.
+
 ### Version 1 scenes
 
 Before the asset system, a `MeshInstance` recorded a model file path and a mesh index. Scene files are now at version 2. A version 1 file still loads, but its `MeshInstance`s are skipped, with one warning saying how many: turning a path and index into an id would need the project's asset database while loading, which the loader deliberately does not depend on, and few version 1 scenes exist. Entities, names, transforms and lights load as before.

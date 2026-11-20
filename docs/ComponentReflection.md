@@ -30,7 +30,7 @@ Reflection replaces those lists with data: each component type is described once
 
 **Fields** (`Core/Reflection.h`). A `FieldDescription` describes one data member: its name in saved data, a label for people, a `FieldType`, some optional `FieldSettings` (limits, units, a display hint, whether it is saved or editable) and a function that returns the field's address inside an object. Nothing about it is specific to components: the same descriptions could describe settings structs or asset metadata.
 
-**Components** (`Scene/ComponentRegistry.h`). A `ComponentDescription` adds what the scene needs: the component's name, whether it is a core component that every entity has, its fields, and functions that reach it through a `Scene` without naming its type (`has`, `tryGet`, `add`, `remove`). These are *type-erased*: `Register<T>` instantiates small lambdas for `T`, which become plain function pointers working on `void*`, so the code that calls them is not a template and does not know `T`.
+**Components** (`Scene/ComponentRegistry.h`). A `ComponentDescription` adds what the scene needs: the component's name, any former names it was saved under (`FormerName`, see [SceneSerialization.md](SceneSerialization.md#renaming-a-component)), whether it is a core component that every entity has, its fields, and functions that reach it through a `Scene` without naming its type (`has`, `tryGet`, `add`, `remove`). These are *type-erased*: `Register<T>` instantiates small lambdas for `T`, which become plain function pointers working on `void*`, so the code that calls them is not a template and does not know `T`.
 
 ## Describing fields by hand
 

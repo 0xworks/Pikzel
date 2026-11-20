@@ -8,7 +8,7 @@
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -59,7 +59,7 @@ void AddLighting(Scene& scene) {
    const Entity sun = scene.CreateEntity("Sun");
    scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
    scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
-   scene.Add<Environment>(scene.CreateEntity("Environment"));
+   scene.Add<SkyLight>(scene.CreateEntity("Sky Light"));
 }
 
 

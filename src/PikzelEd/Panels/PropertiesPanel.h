@@ -26,7 +26,7 @@ struct ComponentDescription;
 struct Animator;
 struct CharacterController;
 struct Collider;
-struct Environment;
+struct SkyLight;
 struct Light;
 struct MeshInstance;
 struct Script;
@@ -44,7 +44,7 @@ struct Transform;
 //
 // That is the default, not a rule. Some components need editing that their fields alone
 // cannot describe, and get a hand-written section instead (see DrawComponent): Light shows
-// only the fields that apply to its type of light, for example, and Environment picks its
+// only the fields that apply to its type of light, for example, and SkyLight picks its
 // panorama from the project's environment assets. Generated sections cover the
 // common case, so hand-written ones are kept for components where they add something.
 //
@@ -75,7 +75,7 @@ private:
    EditResult DrawFields(const ComponentDescription& description, void* component, const EditorContext& context);
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
-   EditResult DrawEnvironment(Environment& environment, const EditorContext& context);
+   EditResult DrawSkyLight(SkyLight& environment, const EditorContext& context);
    EditResult DrawMeshInstance(MeshInstance& instance, const EditorContext& context);
    EditResult DrawAnimator(Animator& animator, const EditorContext& context);
    EditResult DrawGraphInputs(Animator& animator, const EditorContext& context);

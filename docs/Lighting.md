@@ -21,7 +21,7 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Splits the camera's view into cascades and fits a directional light's shadow map to each. |
 | `CreateOrthographicMatrix` | `Renderer/Camera.h` | The reversed-Z orthographic projection a directional light's shadow map is rendered with. |
 | `HdrImageData`, `DecodeHdrImage` | `Asset/Image.h` | Decodes Radiance HDR panoramas. |
-| `Environment` | `Scene/Components/Environment.h` | The scene's environment: which panorama, or a simple sky, and how bright. |
+| `SkyLight` | `Scene/Components/SkyLight.h` | Light from the distant surroundings, also shown as the background: which panorama, or a simple sky, and how bright. |
 | `EnvironmentMaps`, `Ibl.slang` | `Renderer/`, `Renderer/Shaders/` | Prepares an environment for image-based lighting with compute shaders. |
 | `Skybox.slang` | `Renderer/Shaders/` | Draws the environment behind the scene. |
 
@@ -220,7 +220,7 @@ Without light from the surroundings, everything facing away from the lights is b
 
 ### Where the environment comes from
 
-A scene's environment is an entity with an `Environment` component (see [SceneRenderer.md](SceneRenderer.md#environment)). It is one of:
+A scene's environment is an entity with a `SkyLight` component (see [SceneRenderer.md](SceneRenderer.md#sky-light)). It is one of:
 
 - **An HDR panorama**, an `.hdr` file in the project compiled into an `EnvironmentAsset` (or, in ModelViewer, given with `--environment <file.hdr>`): a Radiance HDR image in equirectangular projection (longitude across, latitude down, like a world map). Its centre is straight ahead (-Z), its top straight up, and right in the image is to the right, so it is not mirrored. HDR images store linear light without an upper limit, which is what lets a reflected sun be thousands of times brighter than a reflected wall. `DecodeHdrImage()` (`Asset/Image.h`) reads them with stb_image.
 - **A simple sky** when there is no panorama: the sky color above the horizon blending into the ground color below it. The defaults, with the default intensity of 6,000 cd/m², are about right for a clear day under a 100,000 lux sun (the sky is 6% and the ground 2% of the sun's illuminance). ModelViewer, which adds a sun to a model without lights, sets the intensity to 6% of the brightest light's illuminance instead, so a model lit only by small lights of its own is not drowned in a sun-strength sky.

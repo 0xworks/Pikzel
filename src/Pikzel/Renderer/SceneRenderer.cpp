@@ -11,7 +11,7 @@
 #include "Pikzel/Renderer/ShadowCascades.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Animation/Skeleton.h"
-#include "Pikzel/Scene/Components/Environment.h"
+#include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -1010,12 +1010,12 @@ void SceneRenderer::LoadAssets(const Scene& scene) {
       }
    });
 
-   // The environment's panorama is only loaded here; the next Render prepares it, which is
+   // The sky light's panorama is only loaded here; the next Render prepares it, which is
    // GPU work that a frame would do anyway.
-   scene.Each<const Environment>([&](Entity, const Environment& environment) {
-      if (!environment.Panorama.IsNull()) {
+   scene.Each<const SkyLight>([&](Entity, const SkyLight& skyLight) {
+      if (!skyLight.Panorama.IsNull()) {
          try {
-            RequestEnvironment(environment.Panorama).asset.Wait();
+            RequestEnvironment(skyLight.Panorama).asset.Wait();
          } catch (const std::exception&) {
             // Logged by the asset manager. Render falls back to the simple sky.
          }
@@ -1161,9 +1161,9 @@ const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const MeshInstance& instanc
 //
 // A panorama still loading, or one that failed, is replaced by the sky, so the scene is
 // always lit by something.
-const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const Environment& environment) {
-   if (!environment.Panorama.IsNull()) {
-      EnvironmentSlot& slot = RequestEnvironment(environment.Panorama);
+const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
+   if (!skyLight.Panorama.IsNull()) {
+      EnvironmentSlot& slot = RequestEnvironment(skyLight.Panorama);
       if (!slot.resource && !slot.isFailed) {
          if (slot.asset.IsFailed()) {
             // The asset manager has already logged why.
@@ -1179,7 +1179,7 @@ const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const Environment& envi
       }
    }
 
-   if (!m_Sky || environment.SkyColor != m_SkyColor || environment.GroundColor != m_GroundColor) {
+   if (!m_Sky || skyLight.SkyColor != m_SkyColor || skyLight.GroundColor != m_GroundColor) {
       // The old sky's textures may be bound and in use by frames in flight.
       if (m_Sky) {
          m_Device.WaitIdle();
@@ -1188,9 +1188,9 @@ const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const Environment& envi
          }
          m_Sky.reset();
       }
-      m_Sky.emplace(m_Device, environment.SkyColor, environment.GroundColor);
-      m_SkyColor = environment.SkyColor;
-      m_GroundColor = environment.GroundColor;
+      m_Sky.emplace(m_Device, skyLight.SkyColor, skyLight.GroundColor);
+      m_SkyColor = skyLight.SkyColor;
+      m_GroundColor = skyLight.GroundColor;
    }
    return *m_Sky;
 }
@@ -1535,26 +1535,26 @@ void SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, con
    // they are drawn this frame.
    UploadLoadedAssets(s_UploadTimeBudget);
 
-   // The scene's environment: the first Environment found, or the defaults if there is none.
+   // The scene's environment: the first SkyLight found, or the defaults if there is none.
    // Several is a mistake (a scene has one sky), reported once; which one is used then
    // depends on the order the scene stores them in.
-   static const Environment s_DefaultEnvironment;
-   const Environment* environment = &s_DefaultEnvironment;
+   static const SkyLight s_DefaultSkyLight;
+   const SkyLight* skyLight = &s_DefaultSkyLight;
    m_WorldToEnvironment = rtm::matrix_identity();
-   std::size_t environmentCount = 0;
-   scene.Each<const Environment, const WorldTransform>([&](Entity, const Environment& sceneEnvironment, const WorldTransform& world) {
-      if (environmentCount++ == 0) {
-         environment = &sceneEnvironment;
+   std::size_t skyLightCount = 0;
+   scene.Each<const SkyLight, const WorldTransform>([&](Entity, const SkyLight& sceneSkyLight, const WorldTransform& world) {
+      if (skyLightCount++ == 0) {
+         skyLight = &sceneSkyLight;
          m_WorldToEnvironment = ComputeWorldToEnvironment(world.Matrix);
       }
    });
-   if (environmentCount > 1 && !m_HasWarnedAboutEnvironmentCount) {
-      PKZL_LOG_WARN("The scene has {} entities with an Environment. Only one is used.", environmentCount);
-      m_HasWarnedAboutEnvironmentCount = true;
+   if (skyLightCount > 1 && !m_HasWarnedAboutSkyLightCount) {
+      PKZL_LOG_WARN("The scene has {} entities with a SkyLight. Only one is used.", skyLightCount);
+      m_HasWarnedAboutSkyLightCount = true;
    }
-   m_EnvironmentIntensity = environment->Intensity;
-   m_IsBackgroundVisible = environment->IsBackgroundVisible;
-   BindEnvironment(PrepareEnvironment(*environment));
+   m_EnvironmentIntensity = skyLight->Intensity;
+   m_IsBackgroundVisible = skyLight->IsBackgroundVisible;
+   BindEnvironment(PrepareEnvironment(*skyLight));
 
    // Skinned meshes, since every view's passes read their vertices.
    SkinMeshes(scene, commandList);

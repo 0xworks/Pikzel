@@ -203,7 +203,7 @@ struct BoneMaskAsset {
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
 // prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
 // needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
-// cube maps. A scene picks its environment with an Environment component.
+// cube maps. A scene picks its environment with a SkyLight component.
 struct EnvironmentAsset {
    std::string name;
    HdrImageData panorama;

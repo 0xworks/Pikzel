@@ -6,7 +6,7 @@
 // given. Without a project, a launcher window asks for one: a recent project, a new one, or one browsed for.
 // File > Close Project in the editor goes back to the launcher.
 // Models from the project's Assets folder are added to the scene by dragging them from the asset browser, and HDR
-// panoramas light it through the Environment component.
+// panoramas light it through the SkyLight component.
 // In the viewport, left drag orbits, middle drag pans, the mouse wheel zooms, and holding the right button flies.
 
 #include "Pikzel/Core/Filesystem.h"

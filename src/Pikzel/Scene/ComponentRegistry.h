@@ -42,6 +42,10 @@ namespace Pikzel {
 struct ComponentDescription {
    // The component's name in scene files, and for looking it up. PascalCase, like the type.
    std::string_view name;
+   // Names the component was saved under before it was renamed, oldest first. Find accepts
+   // them too, so files written before a rename still load, and are saved under the new name
+   // (see "Renaming a component" in docs/SceneSerialization.md).
+   std::vector<std::string_view> formerNames;
    // The name for people: "MeshInstance" is shown as "Mesh Instance".
    std::string label;
    std::type_index type;
@@ -77,6 +81,16 @@ class ComponentBuilder {
 public:
    explicit ComponentBuilder(ComponentDescription& description)
    : m_Description(description) {}
+
+   // Records a name the component used to be registered under, so that scene files saved
+   // with it still load. Like the component's name, it must outlive the registry. A former
+   // name stays reserved: registering another component under it would make old files mean
+   // something else, so Register refuses it.
+   ComponentBuilder& FormerName(const std::string_view name) {
+      assert(name != m_Description.name && "A component's former name must differ from its name");
+      m_Description.formerNames.push_back(name);
+      return *this;
+   }
 
    template<auto... Members>
    ComponentBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
@@ -189,7 +203,10 @@ public:
       return ComponentBuilder<T>(description);
    }
 
-   // The component registered under name, or null.
+   // The component registered under name, or under a former name (see
+   // ComponentBuilder::FormerName), or null. Everything that looks a component up by a name
+   // read from outside the program (scene files, a script assembly's component table) goes
+   // through here, so all of it follows a rename.
    const ComponentDescription* Find(std::string_view name) const;
 
    // The description of component type T, or null if it is not registered.

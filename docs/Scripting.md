@@ -410,7 +410,7 @@ The generated file is checked in rather than only built. It can be read, and rev
 
 - **No active camera.** `PlayerCharacter` steers by the camera the `CameraSystem` renders through; a script cannot ask for it, so `ThirdPersonPlayer` has a `Camera` field set in the editor.
 - **The graph is opaque.** A script can set an Animator's inputs, but cannot list the graph's inputs, read their defaults, see which state a state machine is in, or read the playing time (`Time` and `PlaybackRate` are runtime fields that are not registered), and `SkeletonPose` has no fields scripts see. A misspelt input name is silently ignored, as it is in C++.
-- **`Environment` hides `System.Environment`.** The generated `Pikzel.Environment` component clashes with `System.Environment` in a file with `using System;` and `using Pikzel;`, where using either needs its namespace written out.
+- **`Environment` hid `System.Environment`.** The generated `Pikzel.Environment` component clashed with `System.Environment` in a file with `using System;` and `using Pikzel;`. The component is now `SkyLight` (see [SceneRenderer.md](SceneRenderer.md#sky-light)).
 
 ### Threading
 

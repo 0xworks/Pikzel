@@ -206,7 +206,7 @@ target_sources(
       Scene/Components/Animator.cpp
       Scene/Components/Camera.h
       Scene/Components/Camera.cpp
-      Scene/Components/Environment.h
+      Scene/Components/SkyLight.h
       Scene/Components/Identity.h
       Scene/Components/Light.h
       Scene/Components/MeshInstance.h
