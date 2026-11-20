@@ -130,3 +130,36 @@ TEST_CASE("Primitive assets load from an asset manager once added", "[asset][pri
    const pk::AssetHandle<pk::MaterialAsset> material = assets.Load<pk::MaterialAsset>(pk::GetPrimitiveMaterialId());
    CHECK(material.Wait().baseMetalness == 0.0f);
 }
+
+
+// A sphere, capsule, cylinder, cone or torus repeats a column (and the torus a row) of vertices
+// where its texture wraps. Each twin must have the same tangent as the other, or an anisotropic
+// highlight, which follows the tangent, breaks along the seam.
+TEST_CASE("Primitive meshes have the same tangents on both sides of a texture seam", "[asset][primitive]") {
+   const pk::PrimitiveShape shape = GENERATE(pk::PrimitiveShape::Sphere, pk::PrimitiveShape::Capsule, pk::PrimitiveShape::Cylinder, pk::PrimitiveShape::Cone, pk::PrimitiveShape::Torus);
+   INFO(std::string(pk::GetPrimitiveName(shape)));
+   const pk::MeshAsset mesh = pk::CreatePrimitiveMesh(shape);
+
+   int twinCount = 0;
+   for (size_t a = 0; a < mesh.vertices.size(); ++a) {
+      for (size_t b = a + 1; b < mesh.vertices.size(); ++b) {
+         const pk::MeshVertex& first = mesh.vertices[a];
+         const pk::MeshVertex& second = mesh.vertices[b];
+         if (first.position != second.position || first.normal != second.normal || first.uv == second.uv) {
+            continue;
+         }
+         // Twins across a seam, rather than the many vertices that meet at a pole: their texture
+         // coordinates differ by one whole wrap in u or in v.
+         const bool isUSeam = std::abs(std::abs(first.uv[0] - second.uv[0]) - 1.0f) < 1e-5f && first.uv[1] == second.uv[1];
+         const bool isVSeam = std::abs(std::abs(first.uv[1] - second.uv[1]) - 1.0f) < 1e-5f && first.uv[0] == second.uv[0];
+         if (!isUSeam && !isVSeam) {
+            continue;
+         }
+         ++twinCount;
+         for (int i = 0; i < 4; ++i) {
+            CHECK_THAT(first.tangent[i], WithinAbs(second.tangent[i], 1e-5));
+         }
+      }
+   }
+   CHECK(twinCount > 0);
+}

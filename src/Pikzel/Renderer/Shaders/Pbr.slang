@@ -1,21 +1,39 @@
-// Physically based shading: the OpenPBR Surface material model's base and specular layers,
-// punctual lights, image-based lighting from the environment, emission and tone mapping.
+// Physically based shading: the OpenPBR Surface material model, punctual lights, image-based
+// lighting from the environment, emission and tone mapping.
 //
 // This module holds the shading maths and nothing about resource binding, so it can be read
 // (and later reused) on its own. Model.slang binds the data and calls into it. See
 // docs/Lighting.md for the reasoning behind each piece, and the OpenPBR specification
 // (https://academysoftwarefoundation.github.io/OpenPBR/, v1.1.2) for the model itself.
 //
-// OpenPBR describes a surface as a stack of layers. This file implements the bottom of the
-// stack, the base: a mix, by metalness, of a metal and a dielectric, where the dielectric is a
-// glossy specular interface over a diffuse body. Each lobe is a function of its own
-// (EvaluateDielectricSpecular, EvaluateMetalSpecular, EvaluateDiffuse), each with its
-// directional albedo beside it, and EvaluateBrdf combines them as the specification's layering
-// does. The coat, fuzz and thin-film layers will slot in there, each on top of what is below.
+// OpenPBR describes a surface as a stack of layers. From the bottom up:
+//  - the base: a mix, by metalness, of a metal and a dielectric, where the dielectric is a
+//    glossy specular interface over a diffuse body. Its specular lobes may be anisotropic, and
+//    may carry an iridescent thin film;
+//  - the coat, a clear or tinted layer of varnish over the base;
+//  - the fuzz, a layer of fibres or dust over everything.
+// Each lobe is a function of its own (EvaluateDielectricSpecular, EvaluateMetalSpecular,
+// EvaluateDiffuse, EvaluateCoat, EvaluateFuzz), each with its directional albedo beside it, and
+// EvaluateReflectance combines them as the specification's layering does. The coat, fuzz,
+// anisotropy and thin film are optional: a material says which it uses in a bit mask
+// (Surface.features), and the code for each is skipped behind a branch on its bit. The branch
+// is the same for every pixel of a draw, so the GPU does not diverge on it.
 //
 // The specification allows approximations that trade accuracy for speed. The ones made here
 // are the standard real-time ones: Schlick's Fresnel, GGX with a split-sum table for
 // environment light, and albedo scaling for layering; each is described where it is made.
+//
+// The lobe functions are pure: each takes directions and parameters already resolved (colors,
+// roughnesses, indices of refraction, the normal and tangent frame, and any albedo it needs,
+// passed in), and reads no texture, lookup table, environment map or constant buffer. All of
+// that happens outside them: in Model.slang, which samples the material's textures into a
+// Surface, and in the table lookups and environment lighting at the end of this file, which
+// hold the approximations only a rasteriser needs (the split-sum table, the prefiltered
+// environment, the bent reflection vector for anisotropy). This is so that the same lobes can
+// serve a path tracer, as a reference to check the rasteriser against: it would call them from
+// ray tracing shaders, with sampling and pdf functions beside each evaluate function, and the
+// albedos computed by its own means. The white furnace test (tests/Renderer/PbrFurnaceTests.cpp)
+// already uses them that way, integrating them by Monte Carlo.
 //
 // Units: light arrives as illuminance E, in lux. A surface lit by E reflects radiance
 // L = BRDF * E * cos(theta), in candela per square metre (nits), where theta is the angle
@@ -28,9 +46,18 @@ static const float PI = 3.14159265358979;
 // Surface
 // ------------------------------------------------------------------------------------
 
+// The optional parts of the model a material uses. Must match MaterialFeature in GpuAssets.h.
+static const uint MATERIAL_FEATURE_COAT = 1;
+static const uint MATERIAL_FEATURE_FUZZ = 2;
+static const uint MATERIAL_FEATURE_ANISOTROPY = 4;
+static const uint MATERIAL_FEATURE_THIN_FILM = 8;
+
 // A material, evaluated at one point: OpenPBR's parameters, named as in the specification
 // but in camelCase (see MaterialData in ModelData.h for each one's meaning and range).
+// Parameters of a layer the material does not use (see features) are not read.
 struct Surface {
+   // Which of the optional layers the material uses: MATERIAL_FEATURE_* bits.
+   uint features;
    // Base.
    float baseWeight;
    float3 baseColor;
@@ -40,13 +67,38 @@ struct Surface {
    float specularWeight;
    float3 specularColor;
    float specularRoughness;
+   float specularRoughnessAnisotropy;
    float specularIor;
+   // Thin film. The thickness is in micrometres.
+   float thinFilmWeight;
+   float thinFilmThickness;
+   float thinFilmIor;
+   // Coat.
+   float coatWeight;
+   float3 coatColor;
+   float coatRoughness;
+   float coatIor;
+   float coatDarkening;
+   // Fuzz.
+   float fuzzWeight;
+   float3 fuzzColor;
+   float fuzzRoughness;
    // Emission: emission_color times emission_luminance, in nits.
    float3 emission;
    // The surface normal (geometry_normal, after normal mapping), pointing out of the surface.
    // Normalised.
    float3 normal;
+   // geometry_tangent, the direction anisotropy stretches the highlight along, and the
+   // bitangent across it. Normalised and perpendicular to normal. Anisotropy only.
+   float3 tangent;
+   float3 bitangent;
+   // geometry_coat_normal: the coat's own normal, normalised. Coat only.
+   float3 coatNormal;
 };
+
+bool HasFeature(Surface surface, uint feature) {
+   return (surface.features & feature) != 0;
+}
 
 // Roughness squared, the "alpha" the microfacet functions use. Squaring makes the authored
 // value perceptually linear: equal steps in roughness look like equal steps in blur. OpenPBR
@@ -58,19 +110,44 @@ struct Surface {
 // keeps alpha comfortably above zero in 16-bit floats too.
 static const float MIN_ROUGHNESS = 0.045;
 
+float RoughnessToAlpha(float roughness) {
+   const float clamped = clamp(roughness, MIN_ROUGHNESS, 1.0);
+   return clamped * clamped;
+}
+
+// The roughness of the base's specular lobes, widened by a rough coat above them.
+//
+// Light reflected by the base passes through the coat's rough surface on its way in and on its
+// way out, and each pass blurs it. OpenPBR's recommended approximation treats each microfacet
+// distribution as a Gaussian in slope space, with variance r^4, and the blurring as a
+// convolution, which adds variances: the coat's twice, once per pass.
+//
+//    r'_base = lerp(r_base, min(1, r_base^4 + 2 r_coat^4)^(1/4), coat_weight)
+//
+// Without a coat this is specular_roughness as it is.
+float GetBaseRoughness(Surface surface) {
+   const float roughness = surface.specularRoughness;
+   if (!HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      return roughness;
+   }
+   const float base2 = roughness * roughness;
+   const float coat2 = surface.coatRoughness * surface.coatRoughness;
+   const float roughened = sqrt(sqrt(min(1.0, base2 * base2 + 2.0 * coat2 * coat2)));
+   return lerp(roughness, roughened, surface.coatWeight);
+}
+
 float GetAlpha(Surface surface) {
-   const float roughness = clamp(surface.specularRoughness, MIN_ROUGHNESS, 1.0);
-   return roughness * roughness;
+   return RoughnessToAlpha(GetBaseRoughness(surface));
 }
 
 // ------------------------------------------------------------------------------------
 // Microfacet specular reflection
 // ------------------------------------------------------------------------------------
 //
-// Both specular lobes, the dielectric's and the metal's, are Cook-Torrance microfacet models.
-// The surface is treated as a mass of tiny mirror facets, oriented randomly about the normal.
-// Only the facets whose normal is the half vector H (halfway between the view and light
-// directions) reflect light from the light into the eye:
+// Every specular lobe here, the dielectric's, the metal's and the coat's, is a Cook-Torrance
+// microfacet model. The surface is treated as a mass of tiny mirror facets, oriented randomly
+// about the normal. Only the facets whose normal is the half vector H (halfway between the view
+// and light directions) reflect light from the light into the eye:
 //
 //    f_specular = D(H) * G(L, V) * F(V, H) / (4 * (N.L) * (N.V))
 //
@@ -104,10 +181,60 @@ float VisibilitySmithGgxCorrelated(float nDotV, float nDotL, float alpha) {
    return 0.5 / (lambdaV + lambdaL);
 }
 
-// D * V: the microfacet lobe without its Fresnel term, which the dielectric and the metal
-// share.
+// D * V: the microfacet lobe without its Fresnel term.
 float EvaluateMicrofacetLobe(float nDotH, float nDotV, float nDotL, float alpha) {
    return DistributionGgx(nDotH, alpha) * VisibilitySmithGgxCorrelated(nDotV, nDotL, alpha);
+}
+
+// Anisotropy
+// ----------
+//
+// Brushed and machined metals have microscopic grooves running one way, so their facets tilt
+// more across the grooves than along them, and highlights stretch into streaks. GGX describes
+// this with two alphas, alpha_t along the tangent and alpha_b along the bitangent:
+//
+//    D(h) = 1 / (pi alpha_t alpha_b ((t.h / alpha_t)^2 + (b.h / alpha_b)^2 + (n.h)^2)^2)
+//
+// which is the isotropic GGX when they are equal. OpenPBR derives them from specular_roughness
+// r and specular_roughness_anisotropy a:
+//
+//    alpha_t = r^2 sqrt(2 / (1 + (1 - a)^2)),    alpha_b = (1 - a) alpha_t
+//
+// so that alpha_t^2 + alpha_b^2 = 2 r^4 whatever a is: the average roughness is kept, and a
+// renderer that ignores anisotropy still shows a highlight of about the right size. That is
+// also why the split-sum table, which is isotropic, is looked up at r for an anisotropic lobe:
+// it is the lobe's average, and its directional albedo differs little. The white furnace test
+// (tests/Renderer/PbrFurnaceTests.cpp) measures how little: for a white metal of roughness 0.5
+// and anisotropy 0.8, within 1% from most views, but 2.6% too bright seen at N.V = 0.25 along
+// the tangent, where multiple scattering compensation from the isotropic albedo overshoots.
+// Looking the table up at other effective roughnesses (the alphas' geometric mean, or the
+// alpha along the view) was tried and was worse elsewhere.
+
+// alpha_t and alpha_b. With full anisotropy alpha_b would be 0, a lobe infinitely thin across
+// the tangent, so it keeps the same minimum as an isotropic alpha.
+float2 GetAnisotropicAlpha(Surface surface) {
+   const float roughness = clamp(GetBaseRoughness(surface), MIN_ROUGHNESS, 1.0);
+   const float across = 1.0 - surface.specularRoughnessAnisotropy;
+   const float alphaT = roughness * roughness * sqrt(2.0 / (1.0 + across * across));
+   const float alphaB = max(across * alphaT, MIN_ROUGHNESS * MIN_ROUGHNESS);
+   return float2(alphaT, alphaB);
+}
+
+// The anisotropic GGX distribution, in the form Filament uses, which avoids dividing by
+// each alpha separately.
+float DistributionGgxAnisotropic(float nDotH, float tDotH, float bDotH, float2 alpha) {
+   const float alpha2 = alpha.x * alpha.y;
+   const float3 d = float3(alpha.y * tDotH, alpha.x * bDotH, alpha2 * nDotH);
+   const float w2 = alpha2 / dot(d, d);
+   return alpha2 * w2 * w2 / PI;
+}
+
+// Smith's height-correlated visibility for anisotropic GGX (Heitz 2014), as above: each
+// direction's Lambda uses the alpha along its own projection onto the surface.
+float VisibilitySmithGgxCorrelatedAnisotropic(float3 nTbV, float3 nTbL, float2 alpha) {
+   const float lambdaV = nTbL.x * length(float3(alpha.x * nTbV.y, alpha.y * nTbV.z, nTbV.x));
+   const float lambdaL = nTbV.x * length(float3(alpha.x * nTbL.y, alpha.y * nTbL.z, nTbL.x));
+   return 0.5 / (lambdaV + lambdaL);
 }
 
 // Schlick's approximation of Fresnel reflectance: f0 head on (mu = 1), rising to f90 at
@@ -119,6 +246,15 @@ float FresnelSchlick(float f0, float f90, float mu) {
 
 float3 FresnelSchlick(float3 f0, float3 f90, float mu) {
    return f0 + (f90 - f0) * pow(1.0 - mu, 5.0);
+}
+
+// The reflectance at normal incidence of an interface between two media, from the ratio of
+// their indices of refraction, eta = (index below) / (index above):
+//
+//    F0 = ((eta - 1) / (eta + 1))^2
+float IorRatioToF0(float eta) {
+   const float ratio = (eta - 1.0) / (eta + 1.0);
+   return ratio * ratio;
 }
 
 // ------------------------------------------------------------------------------------
@@ -140,7 +276,8 @@ float3 FresnelSchlick(float3 f0, float3 f90, float mu) {
 //
 // The table's third channel, C, is the integral of the F82-tint correction's shape
 // (see FresnelF82Tint), which the metal's albedo needs. All three depend only on N.V and
-// roughness.
+// roughness. The coat's lobe is a GGX lobe too, so it is looked up in the same table, with its
+// own N.V and roughness.
 
 struct SpecularAlbedoTable {
    float a;
@@ -184,12 +321,12 @@ float3 GetSchlickAlbedo(float3 f0, float3 f90, SpecularAlbedoTable table) {
 // rough metals look. Smooth surfaces have E_ss close to 1 and barely change.
 //
 // Each lobe is compensated with its own f0: the dielectric's from its index of refraction,
-// the metal's from its color. The same factors are applied to environment lighting and to
-// punctual lights, so a surface lit by both stays consistent. Fdez-Aguera 2019 is an
-// alternative for environment lighting that models the extra bounces as diffuse light, but
-// it is a different formula with a different assumption, and would make the two kinds of
-// light disagree slightly. Kulla and Conty 2017 is more accurate, but needs further tables
-// for little visible gain.
+// the metal's from its color, the coat's from its own index. The same factors are applied to
+// environment lighting and to punctual lights, so a surface lit by both stays consistent.
+// Fdez-Aguera 2019 is an alternative for environment lighting that models the extra bounces
+// as diffuse light, but it is a different formula with a different assumption, and would make
+// the two kinds of light disagree slightly. Kulla and Conty 2017 is more accurate, but needs
+// further tables for little visible gain.
 
 // The scale factor for a specular lobe with reflectance f0 that adds back multiply scattered
 // light.
@@ -204,19 +341,155 @@ float3 GetSpecularEnergyCompensation(float3 f0, SpecularAlbedoTable table) {
 }
 
 // ------------------------------------------------------------------------------------
+// Thin film
+// ------------------------------------------------------------------------------------
+//
+// A transparent film about as thick as a wavelength of light (a soap bubble, oil on water, the
+// oxide on heated metal) reflects light from its top and from its bottom, and the two
+// reflections interfere: some wavelengths add up and others cancel, depending on the extra
+// distance the lower reflection travels, which changes with the film's thickness and with the
+// angle. The result is the colored fringes of iridescence.
+//
+// OpenPBR recommends Belcour and Barla 2017 ("A Practical Extension to Microfacet Theory for
+// the Modeling of Varying Iridescence"), which replaces the Fresnel term of the interface the
+// film sits on. It sums the light bouncing inside the film as a series (an Airy summation),
+// and, rather than evaluating it for many wavelengths, integrates each term against the CIE
+// color matching functions analytically, using Gaussian fits of their Fourier transforms. Two
+// terms of the series are enough. The film is assumed smooth and thinner than a microfacet, so
+// it changes each facet's Fresnel term and nothing else.
+//
+// This is the Khronos glTF sample renderer's implementation of the paper, as KHR_materials_
+// iridescence describes. Its approximations: the interfaces use Schlick's Fresnel rather than
+// the full equations, with the phase shift only flipping (0 or pi) at each reflection; the
+// substrate's index of refraction is recovered from its f0 as if it were a dielectric in air,
+// so a metal's extinction (the imaginary part of its index) is ignored, a simpler choice than
+// the specification's suggestion (Gulbrandsen 2014); and colors are computed in XYZ and
+// converted to linear Rec.709, which can leave the gamut, so they are clamped at 0.
+//
+// The film's weight blends between the Fresnel term with and without the film, as OpenPBR's
+// coverage weight does.
+
+// Fresnel equations' index of refraction for a reflectance at normal incidence, for an
+// interface with air (the inverse of IorRatioToF0).
+float3 F0ToIor(float3 f0) {
+   const float3 root = sqrt(min(f0, 0.9999));
+   return (1.0 + root) / (1.0 - root);
+}
+
+// The color, in linear Rec.709, of one interference term of optical path difference opd (in
+// nanometres) and phase shift: the sensitivity of the eye's XYZ responses to a cosine of that
+// period, from the paper's Gaussian fits.
+float3 EvaluateInterferenceSensitivity(float opd, float3 shift) {
+   const float phase = 2.0 * PI * opd * 1.0e-9;
+   const float3 value = float3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+   const float3 position = float3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+   const float3 variance = float3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+
+   float3 xyz = value * sqrt(2.0 * PI * variance) * cos(position * phase + shift) * exp(-phase * phase * variance);
+   xyz.x += 9.7470e-14 * sqrt(2.0 * PI * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+   xyz /= 1.0685e-7;
+
+   return float3(
+      3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z,
+      -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
+      0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
+}
+
+// The Fresnel reflectance of a film of index filmIor and thickness thickness (nanometres) on a
+// substrate of normal-incidence reflectance substrateF0, under a medium of index outsideIor,
+// for light at cosine cosTheta1 to the facet's normal.
+float3 FresnelThinFilm(float outsideIor, float filmIor, float thickness, float cosTheta1, float3 substrateF0) {
+   // As the film thins to nothing its index fades to the outside medium's, so that the
+   // interference fades out smoothly rather than leaving a film of zero thickness.
+   const float ior = lerp(outsideIor, filmIor, smoothstep(0.0, 0.03, thickness));
+   // The angle inside the film, by Snell's law. Total internal reflection reflects everything.
+   const float sinTheta2Squared = (outsideIor / ior) * (outsideIor / ior) * (1.0 - cosTheta1 * cosTheta1);
+   const float cosTheta2Squared = 1.0 - sinTheta2Squared;
+   if (cosTheta2Squared < 0.0) {
+      return float3(1.0);
+   }
+   const float cosTheta2 = sqrt(cosTheta2Squared);
+
+   // The top of the film: reflection R12, and the light that gets in and back out, T121.
+   // Reflecting off a denser medium shifts the phase by half a wavelength.
+   const float r12 = FresnelSchlick(IorRatioToF0(ior / outsideIor), 1.0, cosTheta1);
+   const float t121 = 1.0 - r12;
+   const float phi21 = ior < outsideIor ? 0.0 : PI;
+
+   // The bottom of the film, against the substrate.
+   const float3 substrateIor = F0ToIor(substrateF0);
+   const float3 r23 = FresnelSchlick(((substrateIor - ior) / (substrateIor + ior)) * ((substrateIor - ior) / (substrateIor + ior)), float3(1.0), cosTheta2);
+   const float3 phi23 = select(substrateIor < ior, float3(PI), float3(0.0));
+
+   // The extra distance the light reflected at the bottom travels, and its total phase shift.
+   const float opd = 2.0 * ior * thickness * cosTheta2;
+   const float3 phi = phi21 + phi23;
+
+   // The Airy series: the reflections that do not interfere (m = 0), then the interfering
+   // pairs of each order m, which shrink geometrically.
+   const float3 r123 = clamp(r12 * r23, 1e-5, 0.9999);
+   const float3 rs = t121 * t121 * r23 / (1.0 - r123);
+   float3 reflectance = r12 + rs;
+   float3 cm = rs - t121;
+   [unroll]
+   for (int m = 1; m <= 2; ++m) {
+      cm *= sqrt(r123);
+      reflectance += cm * 2.0 * EvaluateInterferenceSensitivity(float(m) * opd, float(m) * phi);
+   }
+   return max(reflectance, 0.0);
+}
+
+// The film sits under the coat where there is one, so the medium above it is a mix of the
+// coat and the air, by the coat's weight (the fuzz is index-matched to the air).
+float GetThinFilmOutsideIor(Surface surface) {
+   return HasFeature(surface, MATERIAL_FEATURE_COAT) ? lerp(1.0, surface.coatIor, surface.coatWeight) : 1.0;
+}
+
+// The film's Fresnel term over a substrate of reflectance f0, at cosine mu.
+float3 EvaluateThinFilm(Surface surface, float3 f0, float mu) {
+   return FresnelThinFilm(GetThinFilmOutsideIor(surface), surface.thinFilmIor, surface.thinFilmThickness * 1000.0, mu, f0);
+}
+
+// The albedo of a lobe with a film needs the film's Fresnel term integrated over every facet
+// the lobe reflects from, which the split-sum table cannot do, as it is not of Schlick's form.
+// So it is approximated by the Schlick curve, rising to 1 at grazing, that passes through the
+// film's reflectance towards the eye, filmV, at mu = N.V: this f0. The table then gives that
+// curve's albedo. It is exact for a smooth surface, whose facets all see the view at N.V. For
+// a rough one it keeps the albedo's rise towards grazing angles, which taking the film's
+// reflectance towards the eye as it is would miss, losing several percent of the light there
+// (the white furnace test showed 9% at N.V = 0.25).
+float3 GetThinFilmEquivalentF0(float3 filmV, float mu) {
+   const float grazing = pow(1.0 - mu, 5.0);
+   return saturate((filmV - grazing) / max(1.0 - grazing, 1e-4));
+}
+
+// ------------------------------------------------------------------------------------
 // Dielectric specular
 // ------------------------------------------------------------------------------------
 //
 // The dielectric's specular interface: a microfacet lobe whose Fresnel term follows from the
 // index of refraction, specular_ior. Light it does not reflect enters the surface, where the
-// diffuse lobe takes over (see EvaluateBrdf).
+// diffuse lobe takes over (see EvaluateReflectance).
+
+// The ratio of the indices of refraction across the dielectric's surface.
+//
+// In air it is specular_ior. Under a coat it is the dielectric's index over the coat's, which
+// reflects less: a coat with the same index as the base hides the base's reflection entirely.
+// Where a coat is denser than the base, light inside it could be totally internally reflected
+// at the base; that cannot happen for light that came in through a smooth coat, so OpenPBR
+// recommends inverting the ratio there (following Kutz et al. 2021) rather than showing the
+// spurious bright ring it would cause. A partial coat mixes the two:
+//
+//    eta_s = lerp(n_base / n_air, n_base / n_coat, coat_weight)
+float GetBaseIorRatio(Surface surface) {
+   if (!HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      return surface.specularIor;
+   }
+   const float underCoat = surface.coatIor > surface.specularIor ? surface.coatIor / surface.specularIor : surface.specularIor / surface.coatIor;
+   return lerp(surface.specularIor, underCoat, surface.coatWeight);
+}
 
 // The dielectric's reflectance at normal incidence (looking straight at the surface).
-//
-// Fresnel's equations give it from the ratio of the indices of refraction on the two sides,
-// eta = specular_ior / 1 for a surface in air:
-//
-//    F0 = ((eta - 1) / (eta + 1))^2
 //
 // 1.5, OpenPBR's default and glTF's, gives the 4% that nearly every dielectric reflects
 // head-on (water 1.33 gives 2%, diamond 2.42 gives 17%). An index below 1, a surface less
@@ -228,8 +501,7 @@ float3 GetSpecularEnergyCompensation(float3 f0, SpecularAlbedoTable table) {
 // reflect more light than arrives. A weight of 0 makes the index match the surroundings, so
 // that the surface reflects nothing at all.
 float GetDielectricF0(Surface surface) {
-   const float ratio = (surface.specularIor - 1.0) / (surface.specularIor + 1.0);
-   return min(surface.specularWeight * ratio * ratio, 1.0);
+   return min(surface.specularWeight * IorRatioToF0(GetBaseIorRatio(surface)), 1.0);
 }
 
 // The dielectric's reflectance at grazing angles.
@@ -246,17 +518,33 @@ float GetDielectricF90(Surface surface) {
    return min(surface.specularWeight, 1.0);
 }
 
+// The dielectric's Fresnel term at cosine mu between the light and the facet: Schlick's, or,
+// under a thin film, blended towards the film's by its weight. The film's term is scaled by
+// F90, so that a specular weight below 1 dims it as it dims Schlick's.
+float3 GetDielectricFresnel(Surface surface, float f0, float f90, float mu) {
+   const float schlick = FresnelSchlick(f0, f90, mu);
+   if (!HasFeature(surface, MATERIAL_FEATURE_THIN_FILM)) {
+      return schlick;
+   }
+   return lerp(float3(schlick), EvaluateThinFilm(surface, f0, mu) * f90, surface.thinFilmWeight);
+}
+
 // The dielectric specular lobe, untinted. specular_color tints it where it is used: OpenPBR
 // applies the tint to the reflection seen from above only, not to the light that passes
 // through the interface into the diffuse body, so the untinted lobe is what layering needs.
 // It is an artist's control, not a physical one.
-float EvaluateDielectricSpecular(Surface surface, float vDotH, float microfacetLobe) {
-   return FresnelSchlick(GetDielectricF0(surface), GetDielectricF90(surface), vDotH) * microfacetLobe;
+float3 EvaluateDielectricSpecular(Surface surface, float f0, float f90, float vDotH, float microfacetLobe) {
+   return GetDielectricFresnel(surface, f0, f90, vDotH) * microfacetLobe;
 }
 
-// The dielectric specular lobe's directional albedo towards the eye, untinted.
-float GetDielectricSpecularAlbedo(Surface surface, SpecularAlbedoTable table) {
-   return GetSchlickAlbedo(GetDielectricF0(surface), GetDielectricF90(surface), table);
+// The dielectric specular lobe's directional albedo towards the eye, untinted. filmF0 is the
+// film's equivalent f0 (see GetThinFilmEquivalentF0), unused without a film.
+float3 GetDielectricSpecularAlbedo(Surface surface, float f0, float f90, float3 filmF0, SpecularAlbedoTable table) {
+   const float schlick = GetSchlickAlbedo(f0, f90, table);
+   if (!HasFeature(surface, MATERIAL_FEATURE_THIN_FILM)) {
+      return schlick;
+   }
+   return lerp(float3(schlick), f90 * GetSchlickAlbedo(filmF0, 1.0, table), surface.thinFilmWeight);
 }
 
 // ------------------------------------------------------------------------------------
@@ -268,6 +556,10 @@ float GetDielectricSpecularAlbedo(Surface surface, SpecularAlbedoTable table) {
 // describing it needs two colors: base_color, the reflectance seen head-on, and
 // specular_color, a tint near grazing angles, where real metals such as gold and copper turn
 // paler or shift hue.
+//
+// Under a coat, a metal's reflectance should change too, since it now meets the coat rather
+// than air. F82-tint is defined against air and does not say how, so it is left as it is, an
+// approximation that makes coated metals slightly brighter than they should be.
 
 // The angle near which the edge tint applies: cos(theta) = 1/7, about 82 degrees, the angle
 // at which the Fresnel curves of real metals dip furthest below Schlick's.
@@ -299,18 +591,29 @@ float3 FresnelF82Tint(float3 f0, float3 tint, float mu) {
    return max(FresnelSchlick(f0, 1.0, mu) - shape * schlick82 * (1.0 - tint), 0.0);
 }
 
-// The metal specular lobe. specular_weight scales the metal's whole reflection.
+// The metal specular lobe. specular_weight scales the metal's whole reflection. Under a thin
+// film, the Fresnel term blends towards the film's over the metal (see EvaluateThinFilm).
 float3 EvaluateMetalSpecular(Surface surface, float vDotH, float microfacetLobe) {
-   return surface.specularWeight * FresnelF82Tint(GetMetalF0(surface), surface.specularColor, vDotH) * microfacetLobe;
+   const float3 f0 = GetMetalF0(surface);
+   float3 fresnel = FresnelF82Tint(f0, surface.specularColor, vDotH);
+   if (HasFeature(surface, MATERIAL_FEATURE_THIN_FILM)) {
+      fresnel = lerp(fresnel, EvaluateThinFilm(surface, f0, vDotH), surface.thinFilmWeight);
+   }
+   return surface.specularWeight * fresnel * microfacetLobe;
 }
 
 // The metal specular lobe's directional albedo towards the eye: Schlick's albedo, minus the
-// bump's, whose integral is the table's C.
-float3 GetMetalSpecularAlbedo(Surface surface, SpecularAlbedoTable table) {
+// bump's, whose integral is the table's C. Under a film, as for the dielectric (see
+// GetDielectricSpecularAlbedo).
+float3 GetMetalSpecularAlbedo(Surface surface, float3 filmF0, SpecularAlbedoTable table) {
    const float3 f0 = GetMetalF0(surface);
    const float3 schlick82 = FresnelSchlick(f0, 1.0, F82_MU);
    const float3 bumpScale = schlick82 * (1.0 - surface.specularColor) / (F82_MU * pow(1.0 - F82_MU, 6.0));
-   return surface.specularWeight * max(GetSchlickAlbedo(f0, 1.0, table) - bumpScale * table.c, 0.0);
+   float3 albedo = max(GetSchlickAlbedo(f0, 1.0, table) - bumpScale * table.c, 0.0);
+   if (HasFeature(surface, MATERIAL_FEATURE_THIN_FILM)) {
+      albedo = lerp(albedo, GetSchlickAlbedo(filmF0, 1.0, table), surface.thinFilmWeight);
+   }
+   return surface.specularWeight * albedo;
 }
 
 // ------------------------------------------------------------------------------------
@@ -371,7 +674,7 @@ float3 GetEonMultipleScatteringColor(float3 rho, float averageAlbedo) {
 
 // The diffuse albedo, base_weight times base_color. OpenPBR's albedo constraint makes
 // base_color the diffuse lobe's albedo under the specular interface; with albedo scaling
-// (see EvaluateBrdf) it is the lobe's rho as it is.
+// (see EvaluateReflectance) it is the lobe's rho as it is.
 float3 GetDiffuseColor(Surface surface) {
    return surface.baseWeight * surface.baseColor;
 }
@@ -414,6 +717,177 @@ float3 GetDiffuseAlbedo(Surface surface, float singleScatteringAlbedoV) {
 }
 
 // ------------------------------------------------------------------------------------
+// Coat
+// ------------------------------------------------------------------------------------
+//
+// A layer of clear or tinted dielectric over the base, such as varnish, lacquer or car paint's
+// clear coat. Its surface is a GGX microfacet lobe of its own, with coat_roughness and an
+// index of refraction coat_ior, and its own normal (geometry_coat_normal), so a smooth coat can
+// lie over a bumpy base. Light that its surface does not reflect passes through it to the base
+// and back, and on the way:
+//
+//  - it is absorbed. coat_color is the square of the coat's transmittance seen head-on, so
+//    light that crosses it twice, in and out, comes out tinted by coat_color. At an angle the
+//    path through the coat is longer, so the tint deepens towards grazing: with T the
+//    transmittance head-on, light refracted into the coat at cosine mu_t is tinted by
+//    T^(1 / mu_t) on each pass. The coat's own reflection is not tinted;
+//  - it is darkened. Light the base reflects partly reflects back down off the underside of the
+//    coat, and returns to the base to be absorbed again, which darkens and saturates the base,
+//    as varnish deepens the color of wood (see GetCoatDarkening);
+//  - it is blurred, which the base's roughness accounts for (see GetBaseRoughness), and it
+//    meets the coat rather than the air, which lowers the base's reflectance (see
+//    GetBaseIorRatio).
+//
+// Like every layer, the coat combines with what is below by albedo scaling, with coat_weight as
+// its coverage (see EvaluateReflectance).
+
+// The coat's reflectance at normal incidence, against the air.
+float GetCoatF0(Surface surface) {
+   return IorRatioToF0(surface.coatIor);
+}
+
+// The coat's specular lobe, f cos for light from l: untinted, compensated for multiple
+// scattering like the base's lobes.
+float EvaluateCoat(Surface surface, float3 v, float3 l, float coatNDotV, float coatNDotL, float compensation) {
+   const float3 h = normalize(v + l);
+   const float nDotH = saturate(dot(surface.coatNormal, h));
+   const float vDotH = saturate(dot(v, h));
+   const float lobe = EvaluateMicrofacetLobe(nDotH, coatNDotV, coatNDotL, RoughnessToAlpha(surface.coatRoughness));
+   return FresnelSchlick(GetCoatF0(surface), 1.0, vDotH) * lobe * compensation * coatNDotL;
+}
+
+// The coat lobe's directional albedo towards the eye, E_coat, with multiple scattering.
+float GetCoatAlbedo(Surface surface, SpecularAlbedoTable coatTable, float compensation) {
+   return saturate(GetSchlickAlbedo(GetCoatF0(surface), 1.0, coatTable) * compensation);
+}
+
+// The length of a ray's path through the coat, in coat thicknesses: 1 / mu_t, where mu_t is the
+// cosine of the ray, at cosine mu to the coat's normal outside it, once refracted into it.
+float GetCoatPathLength(Surface surface, float mu) {
+   const float sinTheta2 = (1.0 - mu * mu) / (surface.coatIor * surface.coatIor);
+   return rsqrt(max(1.0 - sinTheta2, 1e-4));
+}
+
+// The coat's transmittance along a path of the given length: T^length, where T, the
+// transmittance head-on, is the square root of coat_color.
+float3 GetCoatTransmittance(Surface surface, float pathLength) {
+   return pow(surface.coatColor, 0.5 * pathLength);
+}
+
+// E_F(eta): the Fresnel reflectance of an interface averaged over the hemisphere, by d'Eon's
+// fit (d'Eon 2021, "A Hitchhiker's Guide to Multiple Scattering"), accurate to 0.2% for eta
+// from 1 to 3. An index below 1 follows from its inverse, by reciprocity.
+float GetAverageFresnel(float eta) {
+   const float e = max(eta, 1.0 / eta);
+   const float average = log((10893.0 * e - 1438.2) / (-774.4 * e * e + 10212.0 * e + 1.0));
+   return eta >= 1.0 ? average : 1.0 - eta * eta * (1.0 - average);
+}
+
+// The factor that darkens the base under the coat, OpenPBR's recommended approximation.
+//
+// For a diffuse base of albedo E_b under a smooth coat, light bounces between the two: each
+// time the base reflects it, a fraction K reflects back down off the underside of the coat
+// instead of escaping, and the base absorbs part of it again. Summing the bounces, the base's
+// reflection is scaled by
+//
+//    Delta = (1 - K) / (1 - E_b K)
+//
+// which is 1 for a white base (nothing is absorbed, so nothing is lost) and darkens dark
+// colors most, saturating them. K depends on how the base reflects: light leaving a rough base
+// in every direction is mostly caught by total internal reflection, K_r = 1 - (1 - E_F) / eta^2,
+// while light a smooth base reflects leaves at the angle it came in, so K_s is the coat's
+// Fresnel term towards the eye. K blends the two by an estimate of the base's roughness,
+// r_b: rough for a dielectric's diffuse body, by as much as its specular reflection is weak.
+//
+// E_b is the base's albedo seen head-on, estimated from its parts. coat_darkening (delta)
+// scales the effect, from none at 0 to physical at 1, and coat_weight (C) its coverage:
+//
+//    lerp(1, Delta, C delta)
+float3 GetCoatDarkening(Surface surface, float coatNDotV) {
+   const float eta = surface.coatIor;
+   const float internalRough = 1.0 - (1.0 - GetAverageFresnel(eta)) / (eta * eta);
+   const float internalSmooth = FresnelSchlick(GetCoatF0(surface), 1.0, coatNDotV);
+   const float dielectricF0 = GetDielectricF0(surface);
+   const float dielectricRoughness = lerp(1.0, surface.specularRoughness, saturate(dielectricF0));
+   const float baseRoughness = lerp(dielectricRoughness, surface.specularRoughness, surface.baseMetalness);
+   const float k = lerp(internalSmooth, internalRough, baseRoughness);
+
+   const float3 dielectricAlbedo = surface.specularColor * dielectricF0 + (1.0 - dielectricF0) * GetDiffuseColor(surface);
+   const float3 metalAlbedo = surface.specularWeight * GetMetalF0(surface);
+   const float3 baseAlbedo = saturate(lerp(dielectricAlbedo, metalAlbedo, surface.baseMetalness));
+   const float3 darkening = (1.0 - k) / max(1.0 - baseAlbedo * k, 1e-4);
+   return lerp(float3(1.0), darkening, surface.coatWeight * surface.coatDarkening);
+}
+
+// ------------------------------------------------------------------------------------
+// Fuzz
+// ------------------------------------------------------------------------------------
+//
+// A layer of fibres or dust on top of everything: velvet, felt, peach skin, a dusty shelf.
+// OpenPBR models it as a thin volume of fibre-like microflakes standing up from the surface,
+// purely scattering (it absorbs nothing, and lets through, untinted, all the light it does not
+// reflect), and recommends the model of Zeltner, Burley and Chiang 2022 ("Practical
+// Multiple-Scattering Sheen Using Linearly Transformed Cosines"). They simulated light
+// scattering in such a volume and fitted the result with:
+//
+//  - E_fuzz(mu_o, roughness), the volume's albedo towards the eye, and
+//  - D(l), a lobe shaped like the reflection, as a linearly transformed cosine (LTC; Heitz et
+//    al. 2016): a clamped cosine lobe, distorted by a 3x3 matrix into the shape needed, which
+//    stays normalised (it integrates to 1 over the hemisphere) whatever the matrix.
+//
+//    f_fuzz cos = fuzz_color E_fuzz(mu_o) D(l)
+//
+// so the fuzz's albedo is exactly fuzz_color E_fuzz, which is what albedo scaling needs. The
+// paper tabulates the fit; the functions below are the paper authors' own rational fits to the
+// tables, as MaterialX implements them, which need no texture. fuzz_roughness runs from fibres
+// standing straight up (a strong sheen at grazing angles) to round dust (a broad, soft lobe).
+//
+// The fuzz settles on whatever is below it, so its normal follows the coat's where there is a
+// coat and the base's where there is not; OpenPBR allows blending the two by coat_weight.
+//
+// The plan for this engine was a precomputed table of E_fuzz generated alongside the split-sum
+// table. With the fits in closed form there is nothing to generate: E_fuzz is cheaper to
+// evaluate than to look up, and exact to the fit.
+
+// The fits are valid for roughness from 0.01 to 1.
+float ClampFuzzRoughness(float roughness) {
+   return clamp(roughness, 0.01, 1.0);
+}
+
+// E_fuzz: a Gaussian in mu with an offset, each a rational function of roughness.
+float GetFuzzAlbedo(float mu, float roughness) {
+   const float r = roughness;
+   const float s = r * (0.0206607 + 1.58491 * r) / (0.0379424 + r * (1.32227 + r));
+   const float m = r * (-0.193854 + r * (-1.14885 + r * (1.7932 - 0.95943 * r * r))) / (0.046391 + r);
+   const float o = r * (0.000654023 + (-0.0207818 + 0.119681 * r) * r) / (1.26264 + r * (-1.92021 + r));
+   const float x = (mu - m) / s;
+   return exp(-0.5 * x * x) / (s * sqrt(2.0 * PI)) + o;
+}
+
+// The inverse LTC matrix, [[a, 0, b], [0, a, 0], [0, 0, 1]] in a frame with x towards the eye
+// in the surface plane, by its two coefficients' fits.
+float2 GetFuzzLtcInverse(float mu, float roughness) {
+   const float x = mu;
+   const float y = roughness;
+   const float a = (2.58126 * x + 0.813703 * y) * y / (1.0 + 0.310327 * x * x + 2.60994 * x * y);
+   const float b = sqrt(1.0 - x) * (y - 1.0) * y * y * y / (0.0000254053 + 1.71228 * x - 1.71506 * x * y + 1.34174 * y * y);
+   return float2(a, b);
+}
+
+// D(l), the LTC lobe, for l in the lobe's frame (x towards the eye, z the normal). The inverse
+// matrix takes l back to the clamped cosine; the distortion's Jacobian scales the density:
+//
+//    D(l) = D_cos(M^-1 l / |M^-1 l|) |M^-1| / |M^-1 l|^3 = D_cos(w) a^2 / |w|^4,  w = M^-1 l
+//
+// with D_cos(w) = max(w.z, 0) / pi for unnormalised w as well.
+float EvaluateFuzzLobe(float3 lobeL, float2 ltcInverse) {
+   const float a = ltcInverse.x;
+   const float3 w = float3(a * lobeL.x + ltcInverse.y * lobeL.z, a * lobeL.y, lobeL.z);
+   const float lengthSquared = dot(w, w);
+   return max(w.z, 0.0) / PI * (a / lengthSquared) * (a / lengthSquared);
+}
+
+// ------------------------------------------------------------------------------------
 // Layering
 // ------------------------------------------------------------------------------------
 //
@@ -427,11 +901,21 @@ float3 GetDiffuseAlbedo(Surface surface, float singleScatteringAlbedoV) {
 // the specification recommends; it is not reciprocal (swapping l and v changes it), which
 // does not matter for rendering with lights and environment maps.
 //
-// The base is two such stacks, mixed by metalness:
+// The whole stack, in the specification's order, from the bottom:
 //
-//    f_base = lerp(f_dielectric_specular * specular_color + (1 - E_dielectric(v)) * f_diffuse,
-//                  f_metal_specular,
-//                  base_metalness)
+//    f_dielectric = f_dielectric_specular * specular_color + (1 - E_dielectric(v)) * f_diffuse
+//    f_base       = lerp(f_dielectric, f_metal_specular, base_metalness)
+//    f_coated     = C f_coat + lerp(1, T_coat^2 (1 - E_coat(v)), C) * darkening * f_base
+//    f_surface    = F f_fuzz + (1 - F E_fuzz(v)) * f_coated
+//
+// with C = coat_weight, F = fuzz_weight, T_coat^2 the coat's absorption on the way in and out,
+// and darkening as GetCoatDarkening gives it. Each weight is a coverage: a coat of weight 0.5
+// covers half of the surface, so its lobe is halved and half of the base is left uncovered.
+// The fuzz's albedo scaling is untinted: its color tints its own reflection, but it lets light
+// through to the layers below untinted, as the specification asks.
+//
+// The thin film is not a layer of its own: it changes the base's Fresnel terms. Anisotropy
+// changes the shape of the base's lobes.
 //
 // Everything about the view that this needs, which does not depend on the light, is
 // computed once per pixel, in SurfaceView, and shared by every light and the environment.
@@ -441,59 +925,164 @@ struct SurfaceView {
    float3 v;
    float nDotV;
    SpecularAlbedoTable table;
+   float dielectricF0;
+   float dielectricF90;
    // Each specular lobe's multiple scattering compensation (see
    // GetSpecularEnergyCompensation).
-   float dielectricCompensation;
+   float3 dielectricCompensation;
    float3 metalCompensation;
    // E_dielectric(v): the dielectric specular lobe's albedo towards the eye, untinted and with
    // multiple scattering, which the diffuse lobe does not receive.
-   float dielectricAlbedo;
+   float3 dielectricAlbedo;
+   // E_metal(v), with multiple scattering.
+   float3 metalAlbedo;
    // E_F(N.V) for the diffuse lobe (see GetEonSingleScatteringAlbedo).
    float diffuseSingleScatteringAlbedo;
+
+   // Anisotropy: alpha_t and alpha_b, and v in the tangent frame (N.V, T.V, B.V).
+   float2 anisotropicAlpha;
+   float3 nTbV;
+
+   // Coat: N.V for the coat's normal, its lobe's compensation and albedo E_coat(v), the path
+   // length of the view ray through it, and the darkening of the base.
+   float coatNDotV;
+   float coatCompensation;
+   float coatAlbedo;
+   float coatPathLengthV;
+   float3 coatDarkening;
+
+   // Fuzz: its normal, its albedo E_fuzz(v) (untinted), its lobe's frame (x towards the eye
+   // in the surface plane) and inverse LTC matrix.
+   float3 fuzzNormal;
+   float fuzzAlbedo;
+   float3 fuzzX;
+   float3 fuzzY;
+   float2 fuzzLtcInverse;
 };
 
-// table is the split-sum table looked up for this surface and v (see LookUpSpecularAlbedo).
-SurfaceView PrepareSurfaceView(Surface surface, float3 v, SpecularAlbedoTable table) {
-   SurfaceView view;
+// table is the split-sum table looked up for the base's lobes, and coatTable for the coat's,
+// unused without a coat (see LookUpSpecularAlbedo).
+SurfaceView PrepareSurfaceView(Surface surface, float3 v, SpecularAlbedoTable table, SpecularAlbedoTable coatTable) {
+   SurfaceView view = (SurfaceView)0;
    view.v = v;
    // Clamping N.V away from zero avoids a division by zero in the visibility term where
    // interpolated normals face slightly away from the eye, at silhouettes.
    view.nDotV = max(dot(surface.normal, v), 1e-4);
    view.table = table;
-   view.dielectricCompensation = GetSpecularEnergyCompensation(GetDielectricF0(surface), table);
-   view.metalCompensation = GetSpecularEnergyCompensation(GetMetalF0(surface), table);
-   view.dielectricAlbedo = saturate(GetDielectricSpecularAlbedo(surface, table) * view.dielectricCompensation);
+   view.dielectricF0 = GetDielectricF0(surface);
+   view.dielectricF90 = GetDielectricF90(surface);
    view.diffuseSingleScatteringAlbedo = GetEonSingleScatteringAlbedo(view.nDotV, surface.baseDiffuseRoughness);
+
+   // The compensation uses each lobe's f0 as its average reflectance; under a film, the film's
+   // equivalent f0 stands in for it.
+   float3 dielectricFilmF0 = 0.0;
+   float3 metalFilmF0 = 0.0;
+   float3 dielectricAverage = view.dielectricF0;
+   float3 metalAverage = GetMetalF0(surface);
+   if (HasFeature(surface, MATERIAL_FEATURE_THIN_FILM)) {
+      dielectricFilmF0 = GetThinFilmEquivalentF0(EvaluateThinFilm(surface, view.dielectricF0, view.nDotV), view.nDotV);
+      metalFilmF0 = GetThinFilmEquivalentF0(EvaluateThinFilm(surface, GetMetalF0(surface), view.nDotV), view.nDotV);
+      dielectricAverage = lerp(dielectricAverage, dielectricFilmF0 * view.dielectricF90, surface.thinFilmWeight);
+      metalAverage = lerp(metalAverage, metalFilmF0, surface.thinFilmWeight);
+   }
+   view.dielectricCompensation = GetSpecularEnergyCompensation(dielectricAverage, table);
+   view.metalCompensation = GetSpecularEnergyCompensation(metalAverage, table);
+   view.dielectricAlbedo = GetDielectricSpecularAlbedo(surface, view.dielectricF0, view.dielectricF90, dielectricFilmF0, table) * view.dielectricCompensation;
+   view.metalAlbedo = GetMetalSpecularAlbedo(surface, metalFilmF0, table) * view.metalCompensation;
+
+   if (HasFeature(surface, MATERIAL_FEATURE_ANISOTROPY)) {
+      view.anisotropicAlpha = GetAnisotropicAlpha(surface);
+      view.nTbV = float3(view.nDotV, dot(surface.tangent, v), dot(surface.bitangent, v));
+   }
+
+   if (HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      view.coatNDotV = max(dot(surface.coatNormal, v), 1e-4);
+      view.coatCompensation = GetSpecularEnergyCompensation(GetCoatF0(surface), coatTable);
+      view.coatAlbedo = GetCoatAlbedo(surface, coatTable, view.coatCompensation);
+      view.coatPathLengthV = GetCoatPathLength(surface, view.coatNDotV);
+      view.coatDarkening = GetCoatDarkening(surface, view.coatNDotV);
+   }
+
+   if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
+      view.fuzzNormal = surface.normal;
+      if (HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+         view.fuzzNormal = normalize(lerp(surface.normal, surface.coatNormal, surface.coatWeight));
+      }
+      const float fuzzNDotV = clamp(dot(view.fuzzNormal, v), 1e-4, 1.0);
+      const float roughness = ClampFuzzRoughness(surface.fuzzRoughness);
+      view.fuzzAlbedo = saturate(GetFuzzAlbedo(fuzzNDotV, roughness));
+      view.fuzzLtcInverse = GetFuzzLtcInverse(fuzzNDotV, roughness);
+      // x is v projected onto the surface; looking straight down, any direction will do.
+      const float3 x = v - view.fuzzNormal * fuzzNDotV;
+      const float lengthSquared = dot(x, x);
+      view.fuzzX = lengthSquared > 1e-8 ? x * rsqrt(lengthSquared) : normalize(cross(view.fuzzNormal, abs(view.fuzzNormal.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0)));
+      view.fuzzY = cross(view.fuzzNormal, view.fuzzX);
+   }
    return view;
 }
 
-// The full BRDF for light arriving from direction l (towards the light) and leaving towards
-// the eye: OpenPBR's base layer, combined as described above.
-float3 EvaluateBrdf(Surface surface, SurfaceView view, float3 l) {
+// The base: the dielectric and the metal, mixed by metalness. Returns f cos for light from l.
+float3 EvaluateBase(Surface surface, SurfaceView view, float3 l) {
    const float3 n = surface.normal;
-   const float3 h = normalize(view.v + l);
    const float nDotL = saturate(dot(n, l));
+   if (nDotL <= 0.0) {
+      return 0.0;
+   }
+   const float3 h = normalize(view.v + l);
    const float nDotH = saturate(dot(n, h));
    const float vDotH = saturate(dot(view.v, h));
-   const float microfacetLobe = EvaluateMicrofacetLobe(nDotH, view.nDotV, nDotL, GetAlpha(surface));
+   float microfacetLobe;
+   if (HasFeature(surface, MATERIAL_FEATURE_ANISOTROPY)) {
+      const float3 nTbL = float3(nDotL, dot(surface.tangent, l), dot(surface.bitangent, l));
+      const float distribution = DistributionGgxAnisotropic(nDotH, dot(surface.tangent, h), dot(surface.bitangent, h), view.anisotropicAlpha);
+      microfacetLobe = distribution * VisibilitySmithGgxCorrelatedAnisotropic(view.nTbV, nTbL, view.anisotropicAlpha);
+   } else {
+      microfacetLobe = EvaluateMicrofacetLobe(nDotH, view.nDotV, nDotL, GetAlpha(surface));
+   }
 
-   const float3 dielectricSpecular = surface.specularColor * EvaluateDielectricSpecular(surface, vDotH, microfacetLobe) * view.dielectricCompensation;
+   const float3 dielectricSpecular = surface.specularColor * EvaluateDielectricSpecular(surface, view.dielectricF0, view.dielectricF90, vDotH, microfacetLobe) * view.dielectricCompensation;
    const float3 diffuse = EvaluateDiffuse(surface, nDotL, view.nDotV, dot(l, view.v), view.diffuseSingleScatteringAlbedo);
-   const float3 dielectric = dielectricSpecular + (1.0 - view.dielectricAlbedo) * diffuse;
+   const float3 dielectric = dielectricSpecular + (1.0 - saturate(view.dielectricAlbedo)) * diffuse;
 
    const float3 metal = EvaluateMetalSpecular(surface, vDotH, microfacetLobe) * view.metalCompensation;
 
-   return lerp(dielectric, metal, surface.baseMetalness);
+   return lerp(dielectric, metal, surface.baseMetalness) * nDotL;
+}
+
+// The full surface for light arriving from direction l (towards the light) and leaving towards
+// the eye: f cos, the radiance reflected per unit of illuminance from l, with each lobe's
+// cosine taken against its own layer's normal. OpenPBR's layers, combined as described above.
+float3 EvaluateReflectance(Surface surface, SurfaceView view, float3 l) {
+   float3 reflectance = EvaluateBase(surface, view, l);
+
+   if (HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      const float coatNDotL = saturate(dot(surface.coatNormal, l));
+      const float coat = coatNDotL > 0.0 ? EvaluateCoat(surface, view.v, l, view.coatNDotV, coatNDotL, view.coatCompensation) : 0.0;
+      const float3 absorption = GetCoatTransmittance(surface, view.coatPathLengthV + GetCoatPathLength(surface, coatNDotL));
+      const float3 transmission = lerp(float3(1.0), absorption * (1.0 - view.coatAlbedo), surface.coatWeight);
+      reflectance = surface.coatWeight * coat + transmission * view.coatDarkening * reflectance;
+   }
+
+   if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
+      const float3 lobeL = float3(dot(l, view.fuzzX), dot(l, view.fuzzY), dot(l, view.fuzzNormal));
+      const float3 fuzz = surface.fuzzColor * view.fuzzAlbedo * EvaluateFuzzLobe(lobeL, view.fuzzLtcInverse);
+      reflectance = surface.fuzzWeight * fuzz + (1.0 - surface.fuzzWeight * view.fuzzAlbedo) * reflectance;
+   }
+   return reflectance;
 }
 
 // ------------------------------------------------------------------------------------
 // Emission
 // ------------------------------------------------------------------------------------
 
-// The light the surface emits, in nits, which is exposed with the light it reflects. The
-// coat and fuzz layers, when they exist, will absorb part of it on its way out.
-float3 EvaluateEmission(Surface surface) {
-   return surface.emission;
+// The light the surface emits, in nits, which is exposed with the light it reflects.
+// OpenPBR places emission under the coat, so the coat's absorption tints it on its one pass
+// out: lerp(1, T_coat, C). The fuzz absorbs nothing, so it leaves emission as it is.
+float3 EvaluateEmission(Surface surface, SurfaceView view) {
+   if (!HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      return surface.emission;
+   }
+   return surface.emission * lerp(float3(1.0), GetCoatTransmittance(surface, view.coatPathLengthV), surface.coatWeight);
 }
 
 // ------------------------------------------------------------------------------------
@@ -577,15 +1166,12 @@ LightSample SampleLight(Light light, float3 position) {
    return sample;
 }
 
-// The radiance a surface reflects towards the eye from one light. The cosine factor, N.L, is
-// how much the light spreads out over a surface it hits at an angle (Lambert's cosine law).
+// The radiance a surface reflects towards the eye from one light. The cosine factor in the
+// reflectance, N.L, is how much the light spreads out over a surface it hits at an angle
+// (Lambert's cosine law).
 float3 ShadeLight(Surface surface, SurfaceView view, float3 position, Light light) {
    const LightSample sample = SampleLight(light, position);
-   const float nDotL = saturate(dot(surface.normal, sample.directionToLight));
-   if (nDotL <= 0.0) {
-      return float3(0.0);
-   }
-   return EvaluateBrdf(surface, view, sample.directionToLight) * sample.illuminance * nDotL;
+   return EvaluateReflectance(surface, view, sample.directionToLight) * sample.illuminance;
 }
 
 // ------------------------------------------------------------------------------------
@@ -594,7 +1180,7 @@ float3 ShadeLight(Surface surface, SurfaceView view, float3 position, Light ligh
 //
 // Light from the environment: every direction around the surface, not just the punctual
 // lights. Integrating it per pixel would be far too slow, so most of the work is done once,
-// when the environment is loaded (see Ibl.slang), leaving three lookups here.
+// when the environment is loaded (see Ibl.slang), leaving a few lookups here.
 
 // The textures image-based lighting reads. Made by Environment.cpp.
 struct EnvironmentMaps {
@@ -616,11 +1202,11 @@ struct EnvironmentMaps {
    SamplerState linearSampler;
 };
 
-// The split-sum table for this surface seen from v. Looked up once per pixel: environment
-// lighting, layering and multiple scattering all use it (see SurfaceView).
-SpecularAlbedoTable LookUpSpecularAlbedo(Surface surface, float3 v, EnvironmentMaps maps) {
-   const float nDotV = max(dot(surface.normal, v), 1e-4);
-   const float3 abc = maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(nDotV, surface.specularRoughness), 0.0).rgb;
+// The split-sum table for a GGX lobe of the given roughness seen at cosine nDotV. Looked up
+// once per pixel for the base's lobes and once for the coat's: environment lighting, layering
+// and multiple scattering all use it (see SurfaceView).
+SpecularAlbedoTable LookUpSpecularAlbedo(float nDotV, float roughness, EnvironmentMaps maps) {
+   const float3 abc = maps.brdfLookupTable.SampleLevel(maps.linearSampler, float2(max(nDotV, 1e-4), roughness), 0.0).rgb;
    SpecularAlbedoTable table;
    table.a = abc.x;
    table.b = abc.y;
@@ -628,6 +1214,47 @@ SpecularAlbedoTable LookUpSpecularAlbedo(Surface surface, float3 v, EnvironmentM
    return table;
 }
 
+// The base's table for this surface seen from v.
+SpecularAlbedoTable LookUpBaseAlbedo(Surface surface, float3 v, EnvironmentMaps maps) {
+   return LookUpSpecularAlbedo(dot(surface.normal, v), GetBaseRoughness(surface), maps);
+}
+
+// The coat's table, or an empty one for a surface without a coat.
+SpecularAlbedoTable LookUpCoatAlbedo(Surface surface, float3 v, EnvironmentMaps maps) {
+   if (!HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      return (SpecularAlbedoTable)0;
+   }
+   return LookUpSpecularAlbedo(dot(surface.coatNormal, v), surface.coatRoughness, maps);
+}
+
+// The environment prefiltered for a lobe of the given roughness around reflection direction r
+// (in world space).
+float3 SamplePrefiltered(EnvironmentMaps maps, float3 r, float roughness) {
+   const float level = roughness * float(maps.specularMipCount - 1);
+   return maps.specular.SampleLevel(maps.linearSampler, mul(r, maps.worldToEnvironment).xyz, level).rgb;
+}
+
+// Irradiance / pi around normal n (in world space).
+float3 SampleIrradiance(EnvironmentMaps maps, float3 n) {
+   return maps.irradiance.SampleLevel(maps.linearSampler, mul(n, maps.worldToEnvironment).xyz, 0.0).rgb;
+}
+
+// The direction an anisotropic lobe is looked up in. The prefiltered environment is
+// isotropic, so it cannot show a stretched reflection; instead, the normal is bent towards
+// the direction across the grooves, so that the reflection vector swings along the stretch
+// as the view moves, which reads as the streak a brushed surface shows. This is the usual
+// approximation (McAuley's, as in Filament and Unreal), scaled down for smooth surfaces,
+// where the stretch is too small to see and bending would only distort the reflection.
+float3 GetAnisotropicReflection(Surface surface, float3 v) {
+   const float3 anisotropicTangent = cross(surface.bitangent, v);
+   const float3 anisotropicNormal = cross(anisotropicTangent, surface.bitangent);
+   const float bend = surface.specularRoughnessAnisotropy * saturate(5.0 * GetBaseRoughness(surface));
+   const float3 bentNormal = normalize(lerp(surface.normal, anisotropicNormal, bend));
+   return reflect(-v, bentNormal);
+}
+
+// The environment's light reflected towards the eye, through the same layers as
+// EvaluateReflectance, with each lobe's response to the environment in place of its BRDF.
 float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps, float occlusion) {
    const float3 n = surface.normal;
 
@@ -637,26 +1264,43 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // reciprocity the light a surface reflects towards the eye is its directional albedo times
    // the incoming radiance, and an approximation otherwise: it keeps EON's flatter look towards
    // the silhouette, but not its back-scattering towards a bright part of the environment.
-   const float3 environmentN = mul(n, maps.worldToEnvironment).xyz;
-   const float3 irradiance = maps.irradiance.SampleLevel(maps.linearSampler, environmentN, 0.0).rgb;
-   const float3 diffuse = (1.0 - view.dielectricAlbedo) * GetDiffuseAlbedo(surface, view.diffuseSingleScatteringAlbedo) * irradiance;
+   const float3 irradiance = SampleIrradiance(maps, n);
+   const float3 diffuse = (1.0 - saturate(view.dielectricAlbedo)) * GetDiffuseAlbedo(surface, view.diffuseSingleScatteringAlbedo) * irradiance;
 
    // Specular, by the split-sum approximation: the environment seen in the mirror direction
    // through a lobe of this roughness, times the lobe's directional albedo, as the table gives
    // it for the lobe's Fresnel term. Roughness picks the prefiltered level; levels in between
    // are interpolated, since the sampler filters between mip levels too.
-   const float3 r = mul(reflect(-view.v, n), maps.worldToEnvironment).xyz;
-   const float level = surface.specularRoughness * float(maps.specularMipCount - 1);
-   const float3 prefiltered = maps.specular.SampleLevel(maps.linearSampler, r, level).rgb;
-   const float3 dielectricSpecular = surface.specularColor * GetDielectricSpecularAlbedo(surface, view.table) * view.dielectricCompensation;
-   const float3 metalSpecular = GetMetalSpecularAlbedo(surface, view.table) * view.metalCompensation;
-   const float3 specular = prefiltered * lerp(dielectricSpecular, metalSpecular, surface.baseMetalness);
+   const float3 r = HasFeature(surface, MATERIAL_FEATURE_ANISOTROPY) ? GetAnisotropicReflection(surface, view.v) : reflect(-view.v, n);
+   const float3 prefiltered = SamplePrefiltered(maps, r, GetBaseRoughness(surface));
+   const float3 specular = prefiltered * lerp(surface.specularColor * view.dielectricAlbedo, view.metalAlbedo, surface.baseMetalness);
 
    // Metals have no diffuse reflection, so it is mixed by metalness like the specular lobes
-   // (see EvaluateBrdf). Ambient occlusion only darkens environment light: it says how much
-   // of the environment a point can see, and says nothing about a punctual light, which
-   // shadows will handle.
-   return (diffuse * (1.0 - surface.baseMetalness) + specular) * (occlusion * maps.intensity);
+   // (see EvaluateBase).
+   float3 radiance = diffuse * (1.0 - surface.baseMetalness) + specular;
+
+   // The coat: its own reflection, by the split sum for its lobe, over the base, absorbed and
+   // darkened. The light reaching the base arrives from every direction; its path through the
+   // coat is taken to be the view's, as it is exactly for the base's mirror reflection.
+   if (HasFeature(surface, MATERIAL_FEATURE_COAT)) {
+      const float3 coatPrefiltered = SamplePrefiltered(maps, reflect(-view.v, surface.coatNormal), surface.coatRoughness);
+      const float3 absorption = GetCoatTransmittance(surface, 2.0 * view.coatPathLengthV);
+      const float3 transmission = lerp(float3(1.0), absorption * (1.0 - view.coatAlbedo), surface.coatWeight);
+      radiance = surface.coatWeight * view.coatAlbedo * coatPrefiltered + transmission * view.coatDarkening * radiance;
+   }
+
+   // The fuzz: its albedo times the irradiance around its normal. Its lobe is broad, so the
+   // irradiance, which weights the environment by the cosine lobe, stands in for the lobe's
+   // own shape. That loses the brighter rim of a low-roughness sheen against a bright sky
+   // behind the surface, but keeps the energy right.
+   if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
+      const float3 fuzzIrradiance = SampleIrradiance(maps, view.fuzzNormal);
+      radiance = surface.fuzzWeight * surface.fuzzColor * view.fuzzAlbedo * fuzzIrradiance + (1.0 - surface.fuzzWeight * view.fuzzAlbedo) * radiance;
+   }
+
+   // Ambient occlusion only darkens environment light: it says how much of the environment a
+   // point can see, and says nothing about a punctual light, which shadows will handle.
+   return radiance * (occlusion * maps.intensity);
 }
 
 // ------------------------------------------------------------------------------------

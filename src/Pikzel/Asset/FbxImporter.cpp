@@ -448,6 +448,72 @@ void DecodeImages(ImportContext& context) {
 
 // --- Materials ---
 
+// A value from a map, clamped to [0, 1]. Where a texture is connected the value is 1, as the
+// texture replaces it (see ImportMaterial).
+float GetUnitValue(const ufbx_material_map& map, const bool hasTexture) {
+   return hasTexture ? 1.0f : std::clamp(static_cast<float>(map.value_real), 0.0f, 1.0f);
+}
+
+
+// The physically based shading models ufbx maps (3ds Max Physical, Autodesk Standard Surface,
+// Blender's Principled BSDF) define their coat, sheen and thin film much as OpenPBR does, which
+// was derived from Standard Surface, so their values carry over as glTF's do. The coat is not
+// darkened, as for glTF imports (see ImportClearcoat in GltfImporter.cpp): the tools that write
+// these files show coats without OpenPBR's darkening (Standard Surface's coat_affect_color is a
+// different, artistic control). Scalar textures are single-channel images, which the renderer
+// reads from whichever channel the glTF packing uses (red, green or alpha): red and green
+// read a grey image's value, but alpha does not, so a sheen roughness texture is left out.
+void ImportCoat(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
+   const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
+   if (!fbxMaterial.features.coat.enabled || !(pbr.coat_factor.value_real > 0.0)) {
+      return;
+   }
+   material.coatWeightImage = ImportTexture(context, GetFileTexture(context, pbr.coat_factor), ColorSpace::Linear);
+   material.coatWeight = GetUnitValue(pbr.coat_factor, material.coatWeightImage.has_value());
+   material.coatRoughnessImage = ImportTexture(context, GetFileTexture(context, pbr.coat_roughness), ColorSpace::Linear);
+   material.coatRoughness = GetUnitValue(pbr.coat_roughness, material.coatRoughnessImage.has_value());
+   const ufbx_vec3& color = pbr.coat_color.value_vec3;
+   material.coatColor = {std::clamp(static_cast<float>(color.x), 0.0f, 1.0f), std::clamp(static_cast<float>(color.y), 0.0f, 1.0f), std::clamp(static_cast<float>(color.z), 0.0f, 1.0f)};
+   if (pbr.coat_ior.has_value && pbr.coat_ior.value_real > 0.0) {
+      material.coatIor = static_cast<float>(pbr.coat_ior.value_real);
+   }
+   material.coatDarkening = 0.0f;
+   material.coatNormalImage = ImportTexture(context, GetFileTexture(context, pbr.coat_normal), ColorSpace::Linear);
+}
+
+
+// Sheen becomes fuzz, as glTF's does (see ImportSheen in GltfImporter.cpp), but these models give
+// sheen a weight of its own, so the weight and color carry over directly.
+void ImportSheen(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
+   const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
+   if (!fbxMaterial.features.sheen.enabled || !(pbr.sheen_factor.value_real > 0.0)) {
+      return;
+   }
+   material.fuzzWeight = std::clamp(static_cast<float>(pbr.sheen_factor.value_real), 0.0f, 1.0f);
+   material.fuzzColorImage = ImportTexture(context, GetFileTexture(context, pbr.sheen_color), ColorSpace::Srgb);
+   if (!material.fuzzColorImage) {
+      const ufbx_vec3& color = pbr.sheen_color.value_vec3;
+      material.fuzzColor = {std::clamp(static_cast<float>(color.x), 0.0f, 1.0f), std::clamp(static_cast<float>(color.y), 0.0f, 1.0f), std::clamp(static_cast<float>(color.z), 0.0f, 1.0f)};
+   }
+   material.fuzzRoughness = std::clamp(static_cast<float>(pbr.sheen_roughness.value_real), 0.0f, 1.0f);
+}
+
+
+// A thin film's thickness is in nanometres in these models, as in glTF, and in micrometres in
+// OpenPBR.
+void ImportThinFilm(const ufbx_material& fbxMaterial, MaterialData& material) {
+   const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
+   if (!(pbr.thin_film_thickness.value_real > 0.0)) {
+      return;
+   }
+   material.thinFilmWeight = pbr.thin_film_factor.has_value ? std::clamp(static_cast<float>(pbr.thin_film_factor.value_real), 0.0f, 1.0f) : 1.0f;
+   material.thinFilmThickness = static_cast<float>(pbr.thin_film_thickness.value_real) * 1e-3f;
+   if (pbr.thin_film_ior.has_value && pbr.thin_film_ior.value_real > 0.0) {
+      material.thinFilmIor = static_cast<float>(pbr.thin_film_ior.value_real);
+   }
+}
+
+
 // Converts an FBX material into an OpenPBR one. ufbx presents every shading model through the
 // same physically based maps, which carry over as glTF's do (see ImportMaterial in
 // GltfImporter.cpp): base color, metalness and roughness as they are, and emission converted
@@ -538,9 +604,9 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
       if (fbxMaterial.features.transmission.enabled && pbr.transmission_factor.value_real > 0.0) {
          context.ignoredFeatures.insert("transmission (see-through materials)");
       }
-      if (fbxMaterial.features.coat.enabled && pbr.coat_factor.value_real > 0.0) {
-         context.ignoredFeatures.insert("clear coat");
-      }
+      ImportCoat(context, fbxMaterial, material);
+      ImportSheen(context, fbxMaterial, material);
+      ImportThinFilm(fbxMaterial, material);
    }
    return material;
 }
@@ -668,8 +734,7 @@ void ImportMeshPart(ImportContext& context, const ufbx_mesh& fbxMesh, const ufbx
       }
    }
 
-   const bool hasNormalMap = material && model.materials[*material].normalImage;
-   if (hasNormalMap) {
+   if (material && NeedsTangents(model.materials[*material])) {
       if (fbxMesh.vertex_uv.exists) {
          GenerateTangents(vertices, skinVertices, indices);
       } else {

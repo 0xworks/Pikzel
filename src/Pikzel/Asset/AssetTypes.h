@@ -68,6 +68,34 @@ struct MaterialAsset {
    float specularIor = 1.5f;
    std::optional<AssetId> specularWeightTexture;
    std::optional<AssetId> specularColorTexture;
+   float specularRoughnessAnisotropy = 0.0f;
+   std::optional<AssetId> specularAnisotropyTexture;
+
+   // Thin film.
+   float thinFilmWeight = 0.0f;
+   float thinFilmThickness = 0.5f;
+   float thinFilmIor = 1.4f;
+   std::optional<AssetId> thinFilmWeightTexture;
+   std::optional<AssetId> thinFilmThicknessTexture;
+   float thinFilmThicknessMin = 0.0f;
+
+   // Coat.
+   float coatWeight = 0.0f;
+   std::array<float, 3> coatColor = {1.0f, 1.0f, 1.0f};
+   float coatRoughness = 0.0f;
+   float coatIor = 1.6f;
+   float coatDarkening = 1.0f;
+   std::optional<AssetId> coatWeightTexture;
+   std::optional<AssetId> coatRoughnessTexture;
+   std::optional<AssetId> coatNormalTexture;
+   float coatNormalScale = 1.0f;
+
+   // Fuzz.
+   float fuzzWeight = 0.0f;
+   std::array<float, 3> fuzzColor = {1.0f, 1.0f, 1.0f};
+   float fuzzRoughness = 0.5f;
+   std::optional<AssetId> fuzzColorTexture;
+   std::optional<AssetId> fuzzRoughnessTexture;
 
    // Emission.
    float emissionLuminance = 0.0f;
@@ -79,6 +107,7 @@ struct MaterialAsset {
    bool isThinWalled = false;
    std::optional<AssetId> normalTexture;
    float normalScale = 1.0f;
+   float tangentRotation = 0.0f;
 
    // Engine settings, outside OpenPBR.
    std::optional<AssetId> occlusionTexture;

@@ -1,7 +1,9 @@
 # Unit tests, built with Catch2.
 #
 # Tests cover engine code that can run without a GPU or window, such as math and data
-# layout. Run them with ctest from the build directory, or run PikzelTests directly.
+# layout. The few that need a GPU, such as the white furnace test of the shading, skip
+# themselves without one. Run them with ctest from the build directory, or run PikzelTests
+# directly.
 
 add_executable(PikzelTests)
 
@@ -65,6 +67,8 @@ target_sources(
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
+      Renderer/MaterialFeaturesTests.cpp
+      Renderer/PbrFurnaceTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/SceneViewTests.cpp
       Renderer/ShaderTypesTests.cpp
@@ -106,6 +110,13 @@ target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain 
 # The generated C# component wrappers are checked against a fresh generation (see
 # ScriptComponentTests.cpp), so the test reads the checked-in file from the source tree.
 target_compile_definitions(PikzelTests PRIVATE PKZL_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}")
+
+# The white furnace test's shader imports the engine's Pbr module (see PbrFurnaceTests.cpp).
+pikzel_add_shader(
+   PikzelTests Renderer/Shaders/PbrFurnace.slang
+   ENTRY_POINTS IntegrateFurnace
+   INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/Pikzel/Renderer/Shaders"
+)
 
 pikzel_set_compile_options(PikzelTests)
 pikzel_use_precompiled_headers(PikzelTests <catch2/catch_test_macros.hpp>)

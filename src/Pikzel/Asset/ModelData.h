@@ -166,6 +166,70 @@ struct MaterialData {
    std::optional<uint32_t> specularWeightImage;
    // specular_color in RGB (sRGB).
    std::optional<uint32_t> specularColorImage;
+   // specular_roughness_anisotropy, 0 to 1: stretches the highlight along the surface's
+   // tangent (geometry_tangent), as on brushed metal. 0 is isotropic.
+   float specularRoughnessAnisotropy = 0.0f;
+   // The direction of anisotropy, as glTF's KHR_materials_anisotropy packs it (linear): a unit
+   // direction in tangent space in red and green (mapped from -1 to 1 into 0 to 1), which
+   // replaces the mesh tangent, and a multiplier of specular_roughness_anisotropy in blue.
+   std::optional<uint32_t> specularAnisotropyImage;
+
+   // --- Thin film ---
+
+   // thin_film_weight, 0 to 1: how much of the surface the iridescent film covers.
+   float thinFilmWeight = 0.0f;
+   // thin_film_thickness, 0 and up (usually 0 to 1), in micrometres, which OpenPBR uses for this
+   // one length whatever the scene's units. The colors of the fringes depend on it.
+   float thinFilmThickness = 0.5f;
+   // thin_film_ior, above 0 (usually 1 to 3): the film's index of refraction.
+   float thinFilmIor = 1.4f;
+   // thin_film_weight in red (linear).
+   std::optional<uint32_t> thinFilmWeightImage;
+   // A map of the film's thickness in green (linear), from thinFilmThicknessMin at 0 to
+   // thin_film_thickness at 1, as glTF's KHR_materials_iridescence maps it. The minimum is the
+   // engine's addition: OpenPBR's thickness is a single value, which a map would scale from 0.
+   std::optional<uint32_t> thinFilmThicknessImage;
+   float thinFilmThicknessMin = 0.0f;
+
+   // --- Coat ---
+
+   // coat_weight, 0 to 1: how much of the surface the clear or tinted coat covers, such as
+   // varnish or lacquer.
+   float coatWeight = 0.0f;
+   // coat_color, 0 to 1: the coat's tint, the square of its transmittance seen head-on, since
+   // light under the coat passes through it twice. The coat's own reflection is not tinted.
+   std::array<float, 3> coatColor = {1.0f, 1.0f, 1.0f};
+   // coat_roughness, 0 to 1: perceptual roughness of the coat's surface.
+   float coatRoughness = 0.0f;
+   // coat_ior, above 0 (usually 1 to 3): the coat's index of refraction.
+   float coatIor = 1.6f;
+   // coat_darkening, 0 to 1: how much light reflected back down inside the coat darkens and
+   // saturates the base, as varnish deepens the color of wood. 1 is physical; 0 keeps the
+   // base's color as it is without the coat.
+   float coatDarkening = 1.0f;
+   // coat_weight in red (linear).
+   std::optional<uint32_t> coatWeightImage;
+   // coat_roughness in green (linear).
+   std::optional<uint32_t> coatRoughnessImage;
+   // geometry_coat_normal, as a tangent-space normal map (linear), with a scale on its tilt.
+   // Without one the coat follows the mesh's own normals, not the base's normal map: a coat
+   // is a smooth layer poured over a bumpy base.
+   std::optional<uint32_t> coatNormalImage;
+   float coatNormalScale = 1.0f;
+
+   // --- Fuzz ---
+
+   // fuzz_weight, 0 to 1: how much of the surface the layer of fibres or dust covers.
+   float fuzzWeight = 0.0f;
+   // fuzz_color, 0 to 1: the color of the light the fuzz reflects.
+   std::array<float, 3> fuzzColor = {1.0f, 1.0f, 1.0f};
+   // fuzz_roughness, 0 to 1: low for fibres standing up from the surface (velvet, a sheen at
+   // grazing angles), high for round dust.
+   float fuzzRoughness = 0.5f;
+   // fuzz_color in RGB (sRGB).
+   std::optional<uint32_t> fuzzColorImage;
+   // fuzz_roughness in alpha (linear even in an sRGB image).
+   std::optional<uint32_t> fuzzRoughnessImage;
 
    // --- Emission ---
 
@@ -189,6 +253,11 @@ struct MaterialData {
    // geometry_normal, as a tangent-space normal map (linear), with a scale on its tilt.
    std::optional<uint32_t> normalImage;
    float normalScale = 1.0f;
+   // geometry_tangent, the direction anisotropy stretches the highlight in, as the mesh's
+   // tangent turned about the normal by this angle, in radians, counterclockwise. OpenPBR takes
+   // a tangent per point; a mesh's tangents and this rotation (and the direction in
+   // specularAnisotropyImage) are how the engine supplies it, as glTF does.
+   float tangentRotation = 0.0f;
 
    // --- Engine settings, outside OpenPBR ---
 
@@ -221,6 +290,11 @@ inline constexpr float GltfEmissionLuminance = 1.2f * 32768.0f;
 // is 1, keeping emission_color within 0 to 1, and the luminance takes the rest, converted with
 // GltfEmissionLuminance. A black value gives OpenPBR's defaults: no luminance, a white color.
 void SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissive);
+
+// Whether a mesh drawn with material needs tangents: for a normal map, the coat's normal map,
+// or anisotropy, which all work in the tangent frame. Importers generate tangents only for
+// these meshes, since generating them is slow on large meshes.
+bool NeedsTangents(const MaterialData& material);
 
 // A punctual light: one that emits from a single point or direction, with no area (glTF's
 // KHR_lights_punctual). Area lights, which give soft highlights and shadows, are not

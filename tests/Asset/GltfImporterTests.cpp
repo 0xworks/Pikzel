@@ -465,6 +465,93 @@ TEST_CASE("glTF index of refraction and emission are converted to OpenPBR", "[as
 }
 
 
+TEST_CASE("glTF clearcoat, sheen, anisotropy and iridescence become OpenPBR layers", "[asset][gltf]") {
+   // "Varnish" has a clearcoat with textures and a coat normal map. "Velvet" has a reddish
+   // sheen. "Brushed" is anisotropic with a texture and a quarter turn. "Bubble" has an
+   // iridescent film with a thickness texture. "Plain" uses none of them.
+   const TemporaryDirectory directory("GltfLayers");
+   WriteFile(directory.GetPath() / "Layers.gltf", R"({
+      "asset": {"version": "2.0"},
+      "extensionsUsed": ["KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_anisotropy", "KHR_materials_iridescence"],
+      "images": [{"name": "Map", "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43+DQAAAGgQJAY6O3bwAAAABJRU5ErkJggg=="}],
+      "textures": [{"source": 0}],
+      "materials": [
+         {"name": "Varnish", "extensions": {"KHR_materials_clearcoat": {
+            "clearcoatFactor": 0.75, "clearcoatTexture": {"index": 0},
+            "clearcoatRoughnessFactor": 0.25, "clearcoatRoughnessTexture": {"index": 0},
+            "clearcoatNormalTexture": {"index": 0, "scale": 0.5}
+         }}},
+         {"name": "Velvet", "extensions": {"KHR_materials_sheen": {"sheenColorFactor": [0.5, 0.25, 0.0], "sheenRoughnessFactor": 0.3}}},
+         {"name": "Brushed", "pbrMetallicRoughness": {"roughnessFactor": 0.5}, "extensions": {"KHR_materials_anisotropy": {
+            "anisotropyStrength": 0.5, "anisotropyRotation": 1.5707963, "anisotropyTexture": {"index": 0}
+         }}},
+         {"name": "Bubble", "extensions": {"KHR_materials_iridescence": {
+            "iridescenceFactor": 0.8, "iridescenceIor": 1.33,
+            "iridescenceThicknessMinimum": 200, "iridescenceThicknessMaximum": 600, "iridescenceThicknessTexture": {"index": 0}
+         }}},
+         {"name": "Plain"}
+      ],
+      "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "material": 2}]}],
+      "buffers": [{"byteLength": 96, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
+      "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 36}, {"buffer": 0, "byteOffset": 72, "byteLength": 24}],
+      "accessors": [
+         {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+         {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+         {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}
+      ]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Layers.gltf");
+   REQUIRE(model.materials.size() == 5);
+
+   // glTF's coat has an index of refraction of 1.5 and does not darken the base.
+   const pk::MaterialData& varnish = model.materials[0];
+   CHECK_THAT(varnish.coatWeight, WithinAbs(0.75f, s_Tolerance));
+   CHECK_THAT(varnish.coatRoughness, WithinAbs(0.25f, s_Tolerance));
+   CHECK(varnish.coatIor == 1.5f);
+   CHECK(varnish.coatDarkening == 0.0f);
+   CheckFloat3(varnish.coatColor, 1.0f, 1.0f, 1.0f);
+   CHECK(varnish.coatWeightImage == 0u);
+   CHECK(varnish.coatRoughnessImage == 0u);
+   CHECK(varnish.coatNormalImage == 0u);
+   CHECK_THAT(varnish.coatNormalScale, WithinAbs(0.5f, s_Tolerance));
+
+   // The sheen's strongest channel is the fuzz weight, and its color is scaled to a peak of 1.
+   const pk::MaterialData& velvet = model.materials[1];
+   CHECK_THAT(velvet.fuzzWeight, WithinAbs(0.5f, s_Tolerance));
+   CheckFloat3(velvet.fuzzColor, 1.0f, 0.5f, 0.0f);
+   CHECK_THAT(velvet.fuzzRoughness, WithinAbs(0.3f, s_Tolerance));
+
+   // glTF's alphas: along the tangent lerp(0.25, 1, 0.5^2) = 0.4375, across it 0.25. OpenPBR's
+   // anisotropy is 1 - 0.25 / 0.4375, and its roughness r has r^4 = (0.4375^2 + 0.25^2) / 2.
+   const pk::MaterialData& brushed = model.materials[2];
+   CHECK_THAT(brushed.specularRoughnessAnisotropy, WithinAbs(1.0f - 0.25f / 0.4375f, s_Tolerance));
+   CHECK_THAT(brushed.specularRoughness, WithinAbs(std::pow(0.5f * (0.4375f * 0.4375f + 0.25f * 0.25f), 0.25f), s_Tolerance));
+   CHECK_THAT(brushed.tangentRotation, WithinAbs(1.5707963f, s_Tolerance));
+   CHECK(brushed.specularAnisotropyImage == 0u);
+   // Anisotropy needs tangents, so they are generated although there is no normal map.
+   REQUIRE(model.vertices.size() == 3);
+   CHECK(model.vertices[0].tangent[3] != 0.0f);
+
+   // Nanometres become micrometres. The maximum is the thickness without a texture.
+   const pk::MaterialData& bubble = model.materials[3];
+   CHECK_THAT(bubble.thinFilmWeight, WithinAbs(0.8f, s_Tolerance));
+   CHECK_THAT(bubble.thinFilmIor, WithinAbs(1.33f, s_Tolerance));
+   CHECK_THAT(bubble.thinFilmThickness, WithinAbs(0.6f, s_Tolerance));
+   CHECK_THAT(bubble.thinFilmThicknessMin, WithinAbs(0.2f, s_Tolerance));
+   CHECK(bubble.thinFilmThicknessImage == 0u);
+   CHECK_FALSE(bubble.thinFilmWeightImage.has_value());
+
+   const pk::MaterialData& plain = model.materials[4];
+   CHECK(plain.coatWeight == 0.0f);
+   CHECK(plain.fuzzWeight == 0.0f);
+   CHECK(plain.specularRoughnessAnisotropy == 0.0f);
+   CHECK(plain.thinFilmWeight == 0.0f);
+   // Without the extension, the defaults are OpenPBR's: a coat would be darkened.
+   CHECK(plain.coatDarkening == 1.0f);
+}
+
+
 TEST_CASE("glTF emission becomes an OpenPBR color and luminance", "[asset][gltf]") {
    pk::MaterialData material;
    pk::SetGltfEmission(material, {0.0f, 0.0f, 0.0f});

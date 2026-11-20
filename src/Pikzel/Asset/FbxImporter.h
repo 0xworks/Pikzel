@@ -32,9 +32,11 @@ namespace Pikzel {
 //    a mesh of its own;
 //  - materials: FBX has many shading models (Lambert, Phong, 3ds Max Physical, Stingray PBS,
 //    Autodesk Standard Surface, Blender's), and ufbx maps each to one set of metallic-roughness
-//    values. Separate roughness and metalness textures are packed into one image, as
-//    MaterialData expects. Where a texture is connected, it replaces the matching color or
-//    value rather than being tinted by it, as in the tools that export these files;
+//    values, which are converted to OpenPBR as glTF's are, with the coat, sheen (as fuzz) and
+//    thin film of physically based models. Separate roughness and metalness textures are
+//    packed into one image, as MaterialData expects. Where a texture is connected, it
+//    replaces the matching color or value rather than being tinted by it, as in the tools
+//    that export these files;
 //  - textures: embedded images are decoded from the file. External ones are looked for where
 //    the file says, then by file name next to the FBX file and in a Textures folder beside
 //    or above it, as files exported on another machine often hold paths that only existed
@@ -52,7 +54,7 @@ namespace Pikzel {
 // Skipped, and listed in a single warning: lights (FBX light intensities have no physical
 // unit to convert from), cameras, blend shapes, vertex colors, texture coordinate sets other
 // than the first, texture transforms and wrap modes, and material features beyond what
-// MaterialData holds (such as transmission and clear coat).
+// MaterialData holds (such as transmission).
 //
 // Throws std::runtime_error if the file cannot be read or is not a valid FBX file.
 ModelData ImportFbx(const std::filesystem::path& path);

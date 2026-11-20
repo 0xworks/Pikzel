@@ -817,7 +817,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    m_IsSkinnedVertexBufferUsed.resize(settings.framesInFlight, false);
    m_SkinnedDraws.resize(settings.framesInFlight);
 
-   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, GetGltfDefaultMaterial(), {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
+   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, GetGltfDefaultMaterial(), {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
 
    // Every layer of every shadow map is cleared before anything else happens. The main pass
    // has them all bound, including layers no light uses this frame, and D3D12 does not
@@ -911,6 +911,12 @@ std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const Materi
       }
       return placeholder;
    };
+   // The optional layers' textures are taken from GetMaterialTextureIds, which leaves out those
+   // of layers the material does not use.
+   const auto ids = GetMaterialTextureIds(material);
+   const auto slot = [&ids](const MaterialBinding binding) -> const std::optional<AssetId>& {
+      return ids[binding - MaterialBindingBaseColor];
+   };
    return MaterialTextures{
       .baseColor = textureOr(material.baseColorTexture, m_WhiteTexture),
       .metalnessRoughness = textureOr(material.metalnessRoughnessTexture, m_WhiteTexture),
@@ -919,6 +925,14 @@ std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const Materi
       .normal = textureOr(material.normalTexture, m_FlatNormalTexture),
       .specularWeight = textureOr(material.specularWeightTexture, m_WhiteTexture),
       .specularColor = textureOr(material.specularColorTexture, m_WhiteTexture),
+      .coatWeight = textureOr(slot(MaterialBindingCoatWeight), m_WhiteTexture),
+      .coatRoughness = textureOr(slot(MaterialBindingCoatRoughness), m_WhiteTexture),
+      .coatNormal = textureOr(slot(MaterialBindingCoatNormal), m_FlatNormalTexture),
+      .fuzzColor = textureOr(slot(MaterialBindingFuzzColor), m_WhiteTexture),
+      .fuzzRoughness = textureOr(slot(MaterialBindingFuzzRoughness), m_WhiteTexture),
+      .specularAnisotropy = textureOr(slot(MaterialBindingSpecularAnisotropy), m_WhiteTexture),
+      .thinFilmWeight = textureOr(slot(MaterialBindingThinFilmWeight), m_WhiteTexture),
+      .thinFilmThickness = textureOr(slot(MaterialBindingThinFilmThickness), m_WhiteTexture),
    };
 }
 

@@ -38,6 +38,11 @@ void SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissiv
 }
 
 
+bool NeedsTangents(const MaterialData& material) {
+   return material.normalImage || (material.coatWeight > 0.0f && material.coatNormalImage) || material.specularRoughnessAnisotropy > 0.0f;
+}
+
+
 std::vector<rtm::matrix3x4f> ComputeWorldTransforms(const ModelData& model) {
    std::vector<rtm::matrix3x4f> world(model.nodes.size(), rtm::matrix_identity());
    std::vector<bool> isVisited(model.nodes.size(), false);

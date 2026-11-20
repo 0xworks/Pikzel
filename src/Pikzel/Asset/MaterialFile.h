@@ -24,6 +24,20 @@
 //       "specular_ior": 1.5,
 //       "specular_weight_texture": "",
 //       "specular_color_texture": "",
+//       "specular_roughness_anisotropy": 0.0,
+//       "specular_roughness_anisotropy_texture": "",
+//       "coat_weight": 0.0,
+//       "coat_color": [1.0, 1.0, 1.0],
+//       "coat_roughness": 0.0,
+//       "coat_ior": 1.6,
+//       "coat_darkening": 1.0,
+//       "coat_weight_texture": "",
+//       "coat_roughness_texture": "",
+//       "fuzz_weight": 0.0,
+//       "fuzz_color": [1.0, 1.0, 1.0],
+//       "fuzz_roughness": 0.5,
+//       "fuzz_color_texture": "",
+//       "fuzz_roughness_texture": "",
 //       "emission_luminance": 0.0,
 //       "emission_color": [1.0, 1.0, 1.0],
 //       "emission_color_texture": "",
@@ -31,6 +45,15 @@
 //       "geometry_thin_walled": false,
 //       "geometry_normal_texture": "",
 //       "normal_scale": 1.0,
+//       "geometry_coat_normal_texture": "",
+//       "coat_normal_scale": 1.0,
+//       "geometry_tangent_rotation": 0.0,
+//       "thin_film_weight": 0.0,
+//       "thin_film_thickness": 0.5,
+//       "thin_film_ior": 1.4,
+//       "thin_film_weight_texture": "",
+//       "thin_film_thickness_texture": "",
+//       "thin_film_thickness_texture_min": 0.0,
 //       "occlusion_texture": "",
 //       "occlusion_strength": 1.0,
 //       "alpha_mode": "Opaque",
@@ -47,6 +70,11 @@
 // come last. Textures are referred to by asset id, an empty string meaning none. A value left
 // out takes OpenPBR's default, so a hand-written file need only give what it changes; the
 // editor writes them all, so that a file says everything about its material.
+//
+// The optional layers (coat, fuzz, thin film) and specular anisotropy are off at their defaults:
+// a weight of 0. They were added to version 2 when the renderer gained them; files written
+// before simply leave them out. thin_film_thickness is in micrometres, as OpenPBR gives it, and
+// geometry_tangent_rotation in radians.
 //
 // Version 1 files held glTF metallic-roughness materials. They are not read: the engine moved
 // to OpenPBR while few material files existed, and converting them was not worth keeping a
