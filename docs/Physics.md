@@ -334,7 +334,22 @@ The properties panel shows a `Layer` field as a dropdown of the project's layer 
 
 ## Threading
 
-Everything runs on the calling thread. Box3D can spread a step across worker threads given a task system (`b3WorldDef::enqueueTask` and `finishTask`); when the engine has a job system, Box3D will be handed it without changing `PhysicsWorld`'s interface. Box3D's queries are not safe to run during a step, which suits the frame: queries happen in gameplay, before the physics step, or after it.
+`PhysicsWorld`'s functions are called from one thread at a time, but within `Update` Box3D spreads each step across the frame's job pool (see [JobSystem.md](JobSystem.md)), which the world is given when it is made. Box3D does not make threads of its own when it is given a task system: its world definition takes two callbacks, `enqueueTask`, which asks for a function to be run on some thread and returns a handle to it, and `finishTask`, which must not return until the task behind a handle has run. In each step Box3D forks work through the first and joins it through the second, stage by stage: finding contacts, solving constraints, finishing bodies, updating sensors.
+
+The engine's callbacks are short. `enqueueTask` runs Box3D's task as a job in a `JobGroup` of its own, and returns the group; `finishTask` is the group's `Wait`. Groups are made as they are first needed, and used again in every step, as Box3D finishes every task it starts before `b3World_Step` returns, and starts at most 256 in a step.
+
+Box3D is told it has as many workers as the pool can run at once (its workers plus the thread that waits), but at most 8. A step is a sequence of stages, and each waits for its slowest thread before the next starts, so beyond a point more threads add more waiting than work. Measured with the hidden test `"Physics stepping speed with and without workers"` (4,000 toppling boxes, in a release build), a step took 4.5 ms on one thread, 2.4 to 2.5 ms on four and 1.9 to 2.2 ms on eight, and longer again on sixteen or thirty-two, as it did with Box3D's own scheduler, on a CPU with 8 performance cores and 16 efficiency cores. The pool's other workers are left for other work, though not entirely harmlessly: with the editor's pool of 31 workers a step took 2.2 to 3.0 ms, varying from run to run, as whichever workers are free pick up Box3D's tasks, some of them on the slower cores. A frame pool sized to the performance cores alone would avoid that, but needs platform code to tell the cores apart, and would leave animation, which spreads well across every core, with fewer threads. It is left at one worker per hardware thread but one until animation's numbers are in.
+
+Three things make this safe, and are worth knowing before changing it:
+
+- **The wait helps.** `finishTask` blocks, and Box3D waits on its own tasks from inside other tasks. A wait that only slept could leave every thread asleep waiting for tasks still in the queue. `JobGroup::Wait` runs queued jobs while it waits, as Box3D's own scheduler does, so the queue always empties.
+- **The step is not run from inside a job.** Box3D's solver tasks spin, waiting for the thread that called `b3World_Step` to move the solver on to its next stage. That is safe only if that thread never picks one of them up while waiting, which a thread waiting inside a job might do. `World::Update` runs on the main thread, outside any job.
+- **Task names are copied.** The name Box3D gives a task, which the profiler shows as zone text on its `Physics task` zone, is sometimes a buffer on Box3D's stack, gone before the job runs.
+
+With a pool of no workers, the callbacks are not set and Box3D steps on the calling thread, as it did before the job system.
+
+Box3D is deterministic whatever the number of threads: it orders its work by when bodies, shapes and joints were created, never by which thread did it, so its documentation promises the same simulation on two threads as on eight. `PhysicsWorld` creates them in the scene's order, and a test steps toppling stacks of boxes on pools of 0, 1, 3 and 8 workers and compares every box's placement bit for bit. 
+The character movers still run on the calling thread, one after another, before each step: they query the world, which Box3D does not allow during a step. Box3D's queries are not safe during a step in general, which suits the frame: queries happen in gameplay, before the physics step, or after it.
 
 ## Not yet
 
@@ -343,4 +358,4 @@ Everything runs on the calling thread. Box3D can spread a step across worker thr
 - **Viewport handles for joints:** dragging a joint's pivot and axis in the viewport. They are set in the properties panel for now.
 - **Moving platforms for kinematic characters** (dynamic characters ride them already), and a spring arm for the third person camera using `CastSphere`.
 - **Editing collider sizes in the viewport**, with handles on the wireframes.
-- **Multithreaded stepping** through a job system.
+- **Moving characters in parallel.** The movers query the world one at a time before each step; they are independent of each other, so could run as a parallel-for.

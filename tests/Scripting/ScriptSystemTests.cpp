@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
@@ -62,7 +63,8 @@ struct ScriptFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptSystemTests"};
    AssetManager assets{{.directory = directory.GetPath()}};
-   World world{assets, MakeActions()};
+   JobPool jobs;
+   World world{assets, jobs, MakeActions()};
    ScriptSystem* scripts = nullptr;
 
    ScriptFixture() {
@@ -280,7 +282,8 @@ TEST_CASE("Scripts find each other's scripts", "[Scripting]") {
 TEST_CASE("Script handles from another session are stale", "[Scripting]") {
    Scene scene;
    const InputMap actions;
-   PhysicsWorld physics;
+   JobPool jobs;
+   PhysicsWorld physics(jobs);
    std::unordered_set<uint64_t> reported;
    std::set<std::pair<uint64_t, int32_t>> reportedMissing;
    std::vector<Entity> pendingDestroys;

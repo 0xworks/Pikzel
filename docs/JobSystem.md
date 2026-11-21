@@ -2,7 +2,7 @@
 
 The job system spreads work across the machine's cores. A system with work that splits into independent pieces, such as posing many characters, hands the pieces to a pool of worker threads as *jobs*, and the thread that handed them over helps run them until they are done. The code is in `src/Pikzel/Core/`: `JobPool.h`, `JobGroup.h` and `ParallelFor.h`.
 
-It is new, and nothing in the engine uses it yet. [JobSystemPlan.md](JobSystemPlan.md) surveys what will (Box3D's multithreaded stepping, animation, asset loading and compiling), why the design is what it is rather than a library or fibers, and the order the consumers move onto it.
+Box3D's stepping is its first user (see [Threading](Physics.md#threading) in Physics.md). [JobSystemPlan.md](JobSystemPlan.md) surveys what else will use it (animation, asset loading and compiling), why the design is what it is rather than a library or fibers, and the order the consumers move onto it.
 
 ## Pieces
 
@@ -49,6 +49,8 @@ Each worker has a deque of jobs. A job submitted by a worker (a job starting oth
 Each deque is a `std::deque` guarded by a `std::mutex`. Its owner is almost the only thread that ever locks it, and an uncontended lock costs a few nanoseconds. Production schedulers often use a lock-free deque (Chase and Lev, 2005) that lets the owner push and pop without any lock, but its correctness rests on subtle memory ordering that is hard to read and harder to test. Since `ParallelFor` makes one job per worker rather than one per item, job counts stay in the hundreds per frame, where the locks do not show in a profile. If they ever do, a lock-free deque can replace the locked one without changing anything outside `JobPool.cpp`.
 
 Idle workers sleep on a condition variable. Submitting a job wakes one; a worker that wakes and finds nothing simply sleeps again. The count of queued jobs is raised *before* a job is queued and lowered after it is taken, so it is never less than the jobs that can be taken, and a thread that sees it at zero, while holding the sleep mutex, can sleep without missing a job.
+
+Workers do not spin before sleeping, as many schedulers do to avoid the operating system's wake-up latency. It was tried with Box3D's steps, spinning for 10, 50 and 200 microseconds, and made no measurable difference with a pool of 7 workers; with larger pools, the longer spins made steps slower, as spinning threads took cores from those doing the work.
 
 ## Waiting helps
 

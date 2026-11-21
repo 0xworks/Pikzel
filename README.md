@@ -154,7 +154,7 @@ Animation graphs are built on the engine's node graph framework (see [docs/NodeG
 
 Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get primitive colliders, fitted to their models, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Collision layers say what touches what, sensors report what enters and leaves them, and gameplay is told of contacts and hits. Bodies can be connected by joints, which can break. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's character movers: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates. A kinematic character goes exactly where it is told; a dynamic one is a body with mass, knocked aside by heavy things and carried by moving platforms.
 
-Still to come: mesh and convex hull colliders from models, ragdolls and powered ragdolls, and multithreaded stepping.
+Steps are spread across the engine's job system. Still to come: mesh and convex hull colliders from models, and ragdolls and powered ragdolls.
 
 ## Scripting
 
@@ -282,7 +282,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Component reflection and field serialization
 - [x] Windowing and input (GLFW)
 - [x] Unit test framework (Catch2)
-- [ ] Job system
+- [x] Job system
 - [x] Profiling (Tracy): CPU zones, GPU pass timings and frame marks, compiled out unless enabled
 - [ ] Memory allocation strategy (`std::pmr` where it helps)
 
@@ -410,7 +410,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Joints, with breaking
 - [ ] Mesh and convex hull colliders from models
 - [ ] Ragdolls and physics-driven animation
-- [ ] Multithreaded stepping
+- [x] Multithreaded stepping
 
 ### Scripting
 

@@ -14,6 +14,7 @@
 namespace Pikzel {
 
 class AssetManager;
+class JobPool;
 
 // A running scene: the scene, the runtime systems that update it, and the order they run in.
 //
@@ -84,9 +85,11 @@ class AssetManager;
 //
 // Threading
 // ---------
-// Update runs on the calling thread, and the steps run one after another. The animation step is
-// the first that will spread across a job system, as characters are independent of each other
-// (see AnimationSystem). The order of the steps will not change when it does.
+// Update runs on the calling thread, which must not be running a job itself, and the steps run one
+// after another. A step may spread its own work across the world's job pool, and returns once that
+// work is done, so the steps keep their order: physics hands Box3D the pool (see
+// Physics/PhysicsWorld.h), and animation will be next, as characters are independent of each
+// other (see AnimationSystem).
 class World {
 public:
    // The longest frame the clock advances by, in seconds.
@@ -94,9 +97,10 @@ public:
    // How far Step advances a paused world, in seconds: one frame at 60 Hz.
    static constexpr float StepDeltaTime = 1.0f / 60.0f;
 
-   // Assets are loaded through assets, which must outlive the world. actions are the game's input
-   // actions, such as a project's (see Asset/ProjectSettings.h).
-   World(AssetManager& assets, std::vector<InputAction> actions);
+   // Assets are loaded through assets, and frame work (see "Threading" above) runs on jobs, both
+   // of which must outlive the world. actions are the game's input actions, such as a project's
+   // (see Asset/ProjectSettings.h).
+   World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actions);
 
    World(const World&) = delete;
    World& operator=(const World&) = delete;

@@ -1,6 +1,7 @@
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Profiler.h"
 
+#include <algorithm>
 #include <cassert>
 #include <format>
 
@@ -43,6 +44,12 @@ JobPool::~JobPool() {
    }
    m_Threads.clear();
    // The jobs still queued are destroyed with the deques.
+}
+
+
+uint32_t JobPool::GetFrameThreadCount() {
+   // hardware_concurrency says 0 when it does not know.
+   return std::max(std::thread::hardware_concurrency(), 1u) - 1;
 }
 
 

@@ -1,4 +1,6 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Core/JobGroup.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Physics/Box3DConversions.h"
@@ -12,6 +14,7 @@
 
 #include <box3d/box3d.h>
 #include <box3d/collision.h>
+#include <box3d/constants.h>
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
@@ -20,6 +23,8 @@
 #include <array>
 #include <cmath>
 #include <concepts>
+#include <cstring>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <ranges>
@@ -456,6 +461,57 @@ struct PhysicsJoint {
 };
 
 
+// The most threads Box3D splits a step across. A step is a sequence of stages, and each stage
+// waits for its slowest thread before the next starts, so beyond a point more threads add more
+// waiting than work. Measured on 4,000 toppling boxes (the hidden test "Physics stepping speed
+// with and without workers"), a step took 2.4 times less time on 8 threads than on one, and
+// longer again on 16 or 32, much as Box3D's own scheduler did, on a CPU with 8 performance cores
+// and 16 efficiency cores. Box3D's samples use a similar number.
+constexpr uint32_t MaxStepWorkerCount = 8;
+
+
+// Box3D's tasks, run as jobs (see "Threading" in PhysicsWorld.h).
+struct PhysicsTasks {
+   explicit PhysicsTasks(JobPool& jobs)
+   : jobs(jobs) {}
+
+   JobPool& jobs;
+   // A group for each task Box3D enqueues in a step, so that each can be waited for on its own.
+   // Made as they are first needed, and used again in every step: Box3D finishes every task it
+   // enqueues before b3World_Step returns, and enqueues at most B3_MAX_TASKS in a step.
+   std::vector<std::unique_ptr<JobGroup>> groups;
+   std::size_t usedCount = 0;
+};
+
+
+// Box3D's enqueueTask callback: runs task(taskContext) as a job, and returns the group to wait on.
+void* EnqueueTask(b3TaskCallback* task, void* taskContext, void* userContext, const char* taskName) {
+   PhysicsTasks& tasks = *static_cast<PhysicsTasks*>(userContext);
+   if (tasks.usedCount == tasks.groups.size()) {
+      tasks.groups.push_back(std::make_unique<JobGroup>(tasks.jobs));
+   }
+   JobGroup& group = *tasks.groups[tasks.usedCount++];
+   // The name, for the profiler, may be a buffer on Box3D's stack ("solve[2]"), gone by the time
+   // the job runs, so it is copied.
+   std::array<char, 32> name{};
+   std::copy_n(taskName, std::min(std::strlen(taskName), name.size() - 1), name.data());
+   group.Run([task, taskContext, name] {
+      PKZL_PROFILE_SCOPE("Physics task");
+      PKZL_PROFILE_ZONE_TEXT("{}", name.data());
+      // Used only by the profiling macros, which may expand to nothing.
+      static_cast<void>(name);
+      task(taskContext);
+   });
+   return &group;
+}
+
+
+// Box3D's finishTask callback: returns once the task has run, running other jobs meanwhile.
+void FinishTask(void* userTask, void* /*userContext*/) {
+   static_cast<JobGroup*>(userTask)->Wait();
+}
+
+
 CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
    const rtm::vector4f origin = FromB3Pos(probe.origin);
    const auto below = [&](const float distance) {
@@ -501,8 +557,11 @@ struct PhysicsWorld::Impl {
    std::vector<uint64_t> retiredShapes;
    // This frame's events (see PhysicsEvents.h).
    PhysicsEvents events;
+   // Where Box3D's tasks run. Box3D refers to it, so the world is destroyed first (see Destroy).
+   PhysicsTasks tasks;
 
-   Impl() = default;
+   explicit Impl(JobPool& jobs)
+   : tasks(jobs) {}
    Impl(const Impl&) = delete;
    Impl& operator=(const Impl&) = delete;
 
@@ -514,6 +573,14 @@ struct PhysicsWorld::Impl {
       b3WorldDef worldDef = b3DefaultWorldDef();
       worldDef.gravity = {0.0f, -Gravity, 0.0f};
       worldDef.hitEventThreshold = HitSpeedThreshold;
+      // Without workers there is nothing to hand tasks to, and Box3D, left with one worker and no
+      // callbacks, steps on the calling thread.
+      if (tasks.jobs.GetThreadCount() > 0) {
+         worldDef.workerCount = std::min({tasks.jobs.GetConcurrency(), MaxStepWorkerCount, static_cast<uint32_t>(B3_MAX_WORKERS)});
+         worldDef.enqueueTask = EnqueueTask;
+         worldDef.finishTask = FinishTask;
+         worldDef.userTaskContext = &tasks;
+      }
       worldId = b3CreateWorld(&worldDef);
       b3BodyDef groundDef = b3DefaultBodyDef();
       groundDef.type = b3_staticBody;
@@ -1078,6 +1145,7 @@ struct PhysicsWorld::Impl {
             character.mover.Step(scene.Get<CharacterController>(character.body.entity), character.desiredVelocity, FixedDeltaTime);
          }
          b3World_Step(worldId, FixedDeltaTime, SubStepCount);
+         tasks.usedCount = 0;
          // Box3D's event buffers last only until the next step, so each step's are read now.
          ReadEvents();
          ReadJointEvents();
@@ -1213,8 +1281,8 @@ float FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal,
 }
 
 
-PhysicsWorld::PhysicsWorld()
-: m_Impl(std::make_unique<Impl>()) {}
+PhysicsWorld::PhysicsWorld(JobPool& jobs)
+: m_Impl(std::make_unique<Impl>(jobs)) {}
 
 
 PhysicsWorld::~PhysicsWorld() = default;

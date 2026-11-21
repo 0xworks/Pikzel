@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
 #include "Pikzel/Scripting/ScriptHost.h"
@@ -42,7 +43,8 @@ struct ReloadFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptReloadTests"};
    AssetManager assets{{.directory = directory.GetPath()}};
-   World world{assets, {}};
+   JobPool jobs;
+   World world{assets, jobs, {}};
    ScriptSystem* scripts = nullptr;
 
    ReloadFixture() {
@@ -378,7 +380,8 @@ TEST_CASE("The script builder builds in the background, into a copy, and notices
    ScriptHost host;
    TemporaryDirectory assetDirectory("ScriptBuilderAssets");
    AssetManager assets({.directory = assetDirectory.GetPath()});
-   World world(assets, {});
+   JobPool jobs;
+   World world(assets, jobs, {});
    auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());
    ScriptSystem& scripts = *system;
    world.AddGameplaySystem(std::move(system));
