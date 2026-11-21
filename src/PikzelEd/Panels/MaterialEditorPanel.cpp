@@ -4,6 +4,7 @@
 #include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
@@ -270,6 +271,7 @@ void MaterialEditorPanel::StopEditingIfClosed() {
 
 
 void MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+   PKZL_PROFILE_FUNCTION();
    if (!m_IsImagePlaced || !m_Renderer) {
       return;
    }

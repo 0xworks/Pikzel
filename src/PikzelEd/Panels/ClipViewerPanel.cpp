@@ -2,6 +2,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -332,6 +333,7 @@ void ClipViewerPanel::Update(const float deltaTime) {
 
 
 void ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+   PKZL_PROFILE_FUNCTION();
    if (!m_IsImagePlaced || !m_Renderer) {
       return;
    }

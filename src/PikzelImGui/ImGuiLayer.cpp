@@ -1,6 +1,7 @@
 #include "PikzelImGui/ImGuiLayer.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/SwapChain.h"
 #include "PikzelImGui/Theme.h"
@@ -152,6 +153,7 @@ ImGuiLayer::~ImGuiLayer() {
 
 
 void ImGuiLayer::BeginFrame() {
+   PKZL_PROFILE_FUNCTION();
    // Loaded here rather than in the constructor, so that a client can add settings handlers
    // of its own (ImGui::AddSettingsHandler) between constructing the layer and its first frame,
    // and have them read from the file too.
@@ -180,6 +182,7 @@ void ImGuiLayer::BeginFrame() {
 
 
 void ImGuiLayer::Render(Frame& frame) {
+   PKZL_PROFILE_FUNCTION();
    ImGui::Render();
    // Anywhere no panel covers shows the theme's darkest background.
    const ImVec4 background = Theme::Background0;
