@@ -325,6 +325,7 @@ std::filesystem::path ScriptBuilder::GetCopiesDirectory() const {
 
 
 std::string ScriptBuilder::ComputeFingerprint() const {
+   PKZL_PROFILE_FUNCTION();
    std::vector<std::string> entries;
    std::error_code error;
    const std::filesystem::path scripts = GetScriptsDirectory();

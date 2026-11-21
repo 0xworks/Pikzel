@@ -136,6 +136,9 @@ std::optional<Frame> SwapChain::BeginFrame() {
       const uint64_t framesSinceCreation = m_FrameIndex - m_FirstFrameIndex;
       const bool isPresentQueued = framesSinceCreation >= framesInFlight;
       if (isPresentQueued || m_Device.GetApi() == GraphicsApi::D3D12) {
+         // Waiting here, rather than on the fence below, means the display is what holds the
+         // frame back: v-sync, or a present the compositor has not yet taken.
+         PKZL_PROFILE_SCOPE("Wait for present");
          const uint64_t presentId = isPresentQueued ? m_FrameIndex - framesInFlight + 1 : 1; // any non-zero ID for D3D12
          const auto presentWaitResult = nri.WaitForPresent(*m_SwapChain, presentId);
          if (presentWaitResult == nri::Result::OUT_OF_DATE) {
@@ -153,6 +156,7 @@ std::optional<Frame> SwapChain::BeginFrame() {
       // frame (m_FrameIndex - framesInFlight), which signalled the fence with one more than
       // its index.
       if (m_FrameIndex >= framesInFlight) {
+         PKZL_PROFILE_SCOPE("Wait for GPU");
          nri.Wait(*m_FrameFence, m_FrameIndex - framesInFlight + 1);
       }
    }

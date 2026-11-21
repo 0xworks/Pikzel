@@ -1,5 +1,6 @@
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 
 #if defined(_WIN32)
    #define GLFW_EXPOSE_NATIVE_WIN32
@@ -282,6 +283,7 @@ Window::~Window() {
 
 
 void Window::PollEvents() {
+   PKZL_PROFILE_FUNCTION();
    glfwPollEvents();
 }
 

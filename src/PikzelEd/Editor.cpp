@@ -522,6 +522,7 @@ void Editor::StartScriptBuild() {
 
 
 void Editor::UpdateScripts() {
+   PKZL_PROFILE_FUNCTION();
    if (!m_ScriptHost) {
       return;
    }
