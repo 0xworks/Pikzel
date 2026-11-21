@@ -1,18 +1,29 @@
 #include "PikzelEd/PhysicsDebugLines.h"
+#include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Physics/RagdollDefinition.h"
+#include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/Ragdoll.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
+#include <exception>
 #include <numbers>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <utility>
 
 namespace Pikzel {
@@ -475,6 +486,185 @@ AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vector<Deb
    AddJointsOf<FixedJoint>(lines, scene, physics, JointType::Fixed);
    AddJointsOf<DistanceJoint>(lines, scene, physics, JointType::Distance);
    AddJointsOf<WheelJoint>(lines, scene, physics, JointType::Wheel);
+}
+
+namespace {
+
+// A ragdoll's shapes, and the selected bone's.
+constexpr std::array<float, 4> s_RagdollColor = {1.0f, 0.45f, 0.45f, 1.0f};
+constexpr std::array<float, 4> s_RagdollSelectedColor = {1.0f, 1.0f, 1.0f, 1.0f};
+// The size of a ragdoll joint's drawing, in metres before the character's scale: smaller than
+// other joints' (s_JointSize), to fit between the limbs.
+constexpr float s_RagdollJointSize = 0.1f;
+
+
+rtm::vector4f
+ToVector(const std::array<float, 3>& value) {
+   return rtm::vector_set(value[0], value[1], value[2]);
+}
+
+
+rtm::quatf
+ToQuat(const std::array<float, 4>& value) {
+   return rtm::quat_normalize(rtm::quat_set(value[0], value[1], value[2], value[3]));
+}
+
+
+// The shortest rotation from unit vector from to unit vector to, exactly as Box3D's
+// b3ComputeQuatBetweenUnitVectors finds it, including its choice of axis for opposite vectors, so
+// that joint frames are drawn as PhysicsWorld builds them.
+rtm::quatf
+RotationBetween(const rtm::vector4f from, const rtm::vector4f to) {
+   const rtm::vector4f middle = rtm::vector_mul(rtm::vector_add(from, to), 0.5f);
+   if (rtm::vector_length_squared3(middle) > 1e-10f) {
+      const rtm::vector4f axis = rtm::vector_cross3(from, middle);
+      return rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), rtm::vector_dot3(from, middle)));
+   }
+   const float x = rtm::vector_get_x(from);
+   const float y = rtm::vector_get_y(from);
+   const float z = rtm::vector_get_z(from);
+   return std::abs(x) > 0.5f ? rtm::quat_normalize(rtm::quat_set(y, -x, 0.0f, 0.0f)) : rtm::quat_normalize(rtm::quat_set(0.0f, z, -y, 0.0f));
+}
+
+
+void
+AddRagdollShape(std::vector<DebugLine>& lines, const Frame& bone, const RagdollShape& shape, const float scale, const std::array<float, 4>& color) {
+   const rtm::vector4f centre = rtm::vector_mul(ToVector(shape.center), scale);
+   switch (shape.type) {
+      case RagdollShapeType::Capsule: {
+         // AddCapsule draws along Y, so Y is turned onto the capsule's axis.
+         const Frame frame{.translation = bone.ToWorld(centre), .rotation = rtm::quat_mul(RotationBetween(s_Y, rtm::vector_normalize3(ToVector(shape.axis), s_Y)), bone.rotation)};
+         const rtm::vector4f along = rtm::vector_mul(s_Y, scale * shape.halfLength);
+         AddCapsule(lines, frame, rtm::vector_neg(along), along, scale * shape.radius, color);
+         break;
+      }
+      case RagdollShapeType::Sphere:
+         AddSphere(lines, bone, centre, scale * shape.radius, color);
+         break;
+      case RagdollShapeType::Box: {
+         const Frame frame{.translation = bone.ToWorld(centre), .rotation = rtm::quat_mul(ToQuat(shape.rotation), bone.rotation)};
+         AddBox(lines, frame, rtm::vector_zero(), rtm::vector_abs(rtm::vector_mul(ToVector(shape.halfExtents), scale)), color);
+         break;
+      }
+   }
+}
+
+
+// A ragdoll joint, framed as PhysicsWorld::CreateRagdollJoint frames it: on the parent's side,
+// the bind pose's rotation of the bone from its parent, turned towards coneAxis, then turned so
+// that Z is the joint's axis; on the bone's side, only the last turn. Both are at the bone's
+// joint. As for the other joints, the limits are drawn on the parent's frame, and the bone's frame
+// (its axis, and its X for the twist or hinge angle) shows where in them the bone is now.
+void
+AddRagdollJoint(std::vector<DebugLine>& lines, const RagdollJoint& joint, const rtm::quatf bindRotation, const Frame& parent, const Frame& bone, const float size, const std::array<float, 4>& color) {
+   const rtm::vector4f axis = rtm::vector_normalize3(ToVector(joint.axis), s_Y);
+   const rtm::quatf axisRotation = RotationBetween(s_Z, axis);
+   const rtm::quatf coneTurn = joint.type == RagdollJointType::Ball && joint.coneAxis ? RotationBetween(axis, rtm::vector_normalize3(ToVector(*joint.coneAxis), axis)) : rtm::quat_identity();
+   // Box3D's parent * bind * coneTurn * axisRotation: rtm::quat_mul applies its first argument
+   // first, so the order is reversed.
+   const Frame onParent{.translation = bone.translation, .rotation = rtm::quat_mul(axisRotation, rtm::quat_mul(coneTurn, rtm::quat_mul(bindRotation, parent.rotation)))};
+   const Frame onBone{.translation = bone.translation, .rotation = rtm::quat_mul(axisRotation, bone.rotation)};
+
+   lines.push_back({.from = onBone.ToWorld(rtm::vector_zero()), .to = onBone.ToWorld(rtm::vector_mul(s_Z, size)), .color = color});
+   lines.push_back({.from = onBone.ToWorld(rtm::vector_zero()), .to = onBone.ToWorld(rtm::vector_mul(s_X, 0.5f * size)), .color = color});
+   switch (joint.type) {
+      case RagdollJointType::Ball: {
+         const float angle = std::clamp(joint.coneAngle, 0.0f, Pi);
+         const rtm::vector4f centre = rtm::vector_mul(s_Z, size * std::cos(angle));
+         const float radius = size * std::sin(angle);
+         AddArc(lines, onParent, centre, s_X, s_Y, radius, 0.0f, 2.0f * Pi, s_JointLimitColor);
+         for (const rtm::vector4f across : {s_X, s_Y, rtm::vector_neg(s_X), rtm::vector_neg(s_Y)}) {
+            lines.push_back({.from = onParent.ToWorld(rtm::vector_zero()), .to = onParent.ToWorld(rtm::vector_add(centre, rtm::vector_mul(across, radius))), .color = s_JointLimitColor});
+         }
+         const float lower = std::min(joint.lowerTwistAngle, joint.upperTwistAngle);
+         AddArc(lines, onParent, rtm::vector_zero(), s_X, s_Y, 0.5f * size, lower, std::abs(joint.upperTwistAngle - joint.lowerTwistAngle), s_JointLimitColor);
+         break;
+      }
+      case RagdollJointType::Hinge: {
+         const float lower = std::min(joint.lowerAngle, joint.upperAngle);
+         AddArc(lines, onParent, rtm::vector_zero(), s_X, s_Y, size, lower, std::abs(joint.upperAngle - joint.lowerAngle), s_JointLimitColor);
+         break;
+      }
+   }
+}
+
+
+// Draws one character's ragdoll, from its skeleton entity's pose.
+void
+AddRagdoll(std::vector<DebugLine>& lines, const Scene& scene, RagdollSystem& ragdolls, const Entity skeletonEntity, const RagdollDefinition& definition, const std::optional<uint32_t> selectedBone) {
+   const SkeletonPose& pose = scene.Get<const SkeletonPose>(skeletonEntity);
+   // The pose is in PoseSkeleton's joints once animation has run, and is Skeleton's rest pose
+   // before it has.
+   const bool isPosed = !pose.ModelPose.empty() && !pose.PoseSkeleton.IsNull();
+   const SkeletonAsset* skeletonAsset = ragdolls.FindSkeleton(isPosed ? pose.PoseSkeleton : pose.Skeleton);
+   if (skeletonAsset == nullptr || definition.bones.empty()) {
+      return;
+   }
+   const Skeleton& skeleton = skeletonAsset->skeleton;
+   const std::span<const rtm::vqvf> model = isPosed ? std::span<const rtm::vqvf>(pose.ModelPose) : skeleton.GetModelRestPose();
+   if (model.size() != skeleton.GetJointCount()) {
+      return;
+   }
+   RagdollBinding binding;
+   try {
+      binding = BindRagdoll(definition, skeleton);
+   } catch (const std::exception&) {
+      return;
+   }
+
+   const Transform skeletonWorld = scene.ComputeWorldTransform(skeletonEntity);
+   const float scale = GetLargestAxis(skeletonWorld.Scale);
+   std::vector<Frame> bones(definition.bones.size());
+   for (size_t i = 0; i < bones.size(); ++i) {
+      // As the RagdollSystem places a bone's body: the joint's model transform carried through the
+      // skeleton entity's world transform, leaving out scale.
+      const rtm::vqvf& joint = model[binding.joints[i]];
+      const rtm::vector4f position = rtm::vector_add(skeletonWorld.Translation, rtm::quat_mul_vector3(rtm::vector_mul(joint.translation, skeletonWorld.Scale), skeletonWorld.Rotation));
+      bones[i] = {.translation = position, .rotation = rtm::quat_normalize(rtm::quat_mul(joint.rotation, skeletonWorld.Rotation))};
+   }
+   for (size_t i = 0; i < bones.size(); ++i) {
+      const RagdollBone& bone = definition.bones[i];
+      const bool isSelected = selectedBone == i;
+      AddRagdollShape(lines, bones[i], bone.shape, scale, isSelected ? s_RagdollSelectedColor : s_RagdollColor);
+      if (bone.parent.empty()) {
+         continue;
+      }
+      // A definition being edited may name a parent that is not (yet) a bone.
+      const auto parent = std::ranges::find(definition.bones, bone.parent, &RagdollBone::joint);
+      if (parent == definition.bones.end()) {
+         continue;
+      }
+      const auto parentIndex = static_cast<size_t>(parent - definition.bones.begin());
+      AddRagdollJoint(lines, bone.constraint, binding.bindRotations[i], bones[parentIndex], bones[i], (isSelected ? 2.0f : 1.0f) * s_RagdollJointSize * scale, isSelected ? s_RagdollSelectedColor : s_JointColor);
+   }
+}
+
+}
+
+
+void
+AddRagdollLines(const Scene& scene, RagdollSystem& ragdolls, const RagdollPreview* preview, std::vector<DebugLine>& lines) {
+   const bool hasPreview = preview != nullptr && preview->definition != nullptr;
+   bool isPreviewDrawn = false;
+   scene.Each<const Ragdoll>([&](const Entity entity, const Ragdoll& ragdoll) {
+      const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
+      if (skeletonEntity.IsNull()) {
+         return;
+      }
+      const bool isPreviewCharacter = hasPreview && entity == preview->character;
+      isPreviewDrawn |= isPreviewCharacter;
+      if (isPreviewCharacter || (hasPreview && !ragdoll.Asset.IsNull() && ragdoll.Asset == preview->ragdoll)) {
+         AddRagdoll(lines, scene, ragdolls, skeletonEntity, *preview->definition, preview->selectedBone);
+      } else if (const RagdollAsset* asset = ragdolls.FindRagdoll(ragdoll.Asset)) {
+         AddRagdoll(lines, scene, ragdolls, skeletonEntity, asset->ragdoll, std::nullopt);
+      }
+   });
+   // The previewed character, when it has no Ragdoll of its own yet.
+   if (hasPreview && !isPreviewDrawn && !preview->character.IsNull()) {
+      if (const Entity skeletonEntity = FindAnimatedSkeleton(scene, preview->character); !skeletonEntity.IsNull()) {
+         AddRagdoll(lines, scene, ragdolls, skeletonEntity, *preview->definition, preview->selectedBone);
+      }
+   }
 }
 
 }

@@ -58,6 +58,11 @@ struct AssetSource;
 // menu, or copied from a model's material with New Material From This on the material's menu,
 // for when a model's material is to be changed: a model's materials are compiled from the
 // model, and changing them means changing the model. A new material opens in the editor.
+//
+// Ragdoll files (.pkragdoll, see Asset/RagdollFile.h) are edited in the ragdoll editor (see
+// RagdollEditorPanel): double-clicking one reports it to onOpenRagdoll. A ragdoll is started
+// from a skeleton, with New Ragdoll on the skeleton's menu, which fits one to every mesh skinned
+// to the skeleton, and opens it in the editor.
 class AssetBrowserPanel final : public Panel {
 public:
    using RefreshCallback = std::function<void()>;
@@ -65,6 +70,7 @@ public:
    using OpenGraphCallback = std::function<void(const std::filesystem::path&)>;
    using OpenClipCallback = std::function<void(AssetId)>;
    using OpenMaterialCallback = std::function<void(AssetId)>;
+   using OpenRagdollCallback = std::function<void(AssetId)>;
 
    // A folder in the tree. Defined with the panel's implementation.
    struct Folder;
@@ -83,7 +89,7 @@ public:
       int32_t parent = -1;
    };
 
-   AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial);
+   AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial, OpenRagdollCallback onOpenRagdoll);
 
    // Forgets what was read from compiled files, after a compile changed them.
    void InvalidateAssets(std::span<const AssetId> ids);
@@ -106,6 +112,10 @@ private:
    // Starts a bone mask for the skeleton, in a new file beside the source it comes from, which
    // is selected once the database has found it.
    void CreateMask(const AssetSource& source, const AssetInfo& skeleton);
+   // Starts a ragdoll for the skeleton, fitted to every mesh skinned to it, in a new file beside
+   // the source it comes from, which is selected and opened in the ragdoll editor once the
+   // database has found it.
+   void CreateRagdoll(const AssetSource& source, const AssetInfo& skeleton);
    // Writes material to a new material file in folder (relative to the Assets folder), named
    // name, or name followed by a number if that is taken, which is selected and opened in the
    // material editor once the database has found it.
@@ -119,6 +129,7 @@ private:
    OpenGraphCallback m_OnOpenGraph;
    OpenClipCallback m_OnOpenClip;
    OpenMaterialCallback m_OnOpenMaterial;
+   OpenRagdollCallback m_OnOpenRagdoll;
 
    // The selected source, by id, which survives the database refreshing its list.
    AssetId m_SelectedSource;
@@ -142,7 +153,7 @@ private:
    std::vector<MaskJoint> m_MaskJoints;
    AssetId m_MaskJointsSkeleton;
 
-   // A source just created (a mask or a material), to select once a refresh has found it, which
+   // A source just created (a mask, a material or a ragdoll), to select once a refresh has found it, which
    // may be a few frames later if a compile is under way.
    std::optional<std::filesystem::path> m_CreatedSource;
 

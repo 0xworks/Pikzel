@@ -568,6 +568,18 @@ RagdollSystem::FollowPelvis(Scene& scene, const PhysicsWorld& physics, const Cha
 }
 
 
+const RagdollAsset*
+RagdollSystem::FindRagdoll(const AssetId id) {
+   return id.IsNull() ? nullptr : RequestRagdoll(id).Get();
+}
+
+
+const SkeletonAsset*
+RagdollSystem::FindSkeleton(const AssetId id) {
+   return id.IsNull() ? nullptr : RequestSkeleton(id).Get();
+}
+
+
 std::optional<RagdollFacing>
 RagdollSystem::GetFacing(const PhysicsWorld& physics, const Entity entity) const {
    const std::optional<RagdollBonePose> pelvis = physics.GetRagdollBonePose(entity, 0);

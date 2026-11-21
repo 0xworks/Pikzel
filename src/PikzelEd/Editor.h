@@ -36,6 +36,7 @@ namespace Pikzel {
 class AssetBrowserPanel;
 class ClipViewerPanel;
 class MaterialEditorPanel;
+class RagdollEditorPanel;
 class ScriptSystem;
 class ScriptsPanel;
 class ViewportPanel;
@@ -314,6 +315,8 @@ private:
    ClipViewerPanel* m_ClipViewer = nullptr;
    // Also in m_Panels. Rendered each frame, as its preview is a scene of its own.
    MaterialEditorPanel* m_MaterialEditor = nullptr;
+   // Also in m_Panels. Its edited ragdoll is drawn in the viewport each frame.
+   RagdollEditorPanel* m_RagdollEditor = nullptr;
    // Also in m_Panels. Refreshed whenever the scripts are built.
    ScriptsPanel* m_ScriptsPanel = nullptr;
 

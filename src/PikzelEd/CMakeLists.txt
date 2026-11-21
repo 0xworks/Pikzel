@@ -24,6 +24,8 @@ target_sources(
       PhysicsDebugLines.cpp
       ProjectLauncher.h
       ProjectLauncher.cpp
+      RagdollMeshes.h
+      RagdollMeshes.cpp
       RecentProjects.h
       RecentProjects.cpp
       ScriptProject.h
@@ -55,6 +57,8 @@ target_sources(
       Panels/MaterialEditorPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
+      Panels/RagdollEditorPanel.h
+      Panels/RagdollEditorPanel.cpp
       Panels/ScriptsPanel.h
       Panels/ScriptsPanel.cpp
       Panels/Panel.h
