@@ -46,6 +46,7 @@
 #include <exception>
 #include <format>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -227,8 +228,8 @@ Editor::Editor(const EditorSettings& settings)
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
-   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_FrameJobs, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const CompileResult& result) {
-      ReloadCompiledAssets(result);
+   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_FrameJobs, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
+      CompileAssets({&source, 1});
    });
    m_ClipViewer = clipViewer.get();
    auto materialEditor = std::make_unique<MaterialEditorPanel>(
@@ -237,8 +238,8 @@ Editor::Editor(const EditorSettings& settings)
       m_AssetManager,
       m_AssetDatabase,
       m_SwapChain.GetFramesInFlight(),
-      [this](const CompileResult& result) {
-         ReloadCompiledAssets(result);
+      [this](const AssetId source) {
+         CompileAssets({&source, 1});
       },
       // An edited material is given to the asset manager, so that anything loading it from now
       // on gets the edit, and replaced on the GPU, so that the scene shows it on the next frame.
@@ -252,9 +253,11 @@ Editor::Editor(const EditorSettings& settings)
    m_MaterialEditor = materialEditor.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
       m_AssetDatabase,
-      m_BackgroundJobs,
-      [this](const CompileResult& result) {
-         ReloadCompiledAssets(result);
+      [this] {
+         CompileChangedAssets();
+      },
+      [this](const std::span<const AssetId> sources) {
+         CompileAssets(sources);
       },
       [graphs](const std::filesystem::path& path) {
          graphs->Open(path);
@@ -266,6 +269,7 @@ Editor::Editor(const EditorSettings& settings)
          m_MaterialEditor->Open(material);
       }
    );
+   m_AssetBrowser = assetBrowser.get();
    m_Panels.push_back(std::move(assetBrowser));
    m_Panels.push_back(std::move(graphPanel));
    m_Panels.push_back(std::move(clipViewer));
@@ -296,9 +300,11 @@ Editor::Editor(const EditorSettings& settings)
    AddCodeEditorSettingsHandler();
 
    // Compiles whatever changed since the project was last open (everything, the first time,
-   // or after Library has been deleted), before a scene needs it.
+   // or after Library has been deleted), before a scene needs it. The one compile the editor
+   // waits for (see "Compiling assets" in Editor.h).
    PKZL_LOG_INFO("Opened project '{}'", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory()));
-   CompileChangedAssets();
+   m_AssetDatabase.Refresh();
+   ReloadCompiledAssets(m_AssetDatabase.CompileStale(m_BackgroundJobs));
    StartScriptBuild();
 
    // Failing to open what was asked for on the command line ends the program, rather than
@@ -344,7 +350,9 @@ EditorExit Editor::Run() {
          CompileChangedAssets();
       }
       m_WasFocused = isFocused;
-      // Here, between frames, as a reload must be: no script is running.
+      // Here, between frames, as a reload must be: no panel is drawing the database's sources,
+      // and no script is running.
+      UpdateAssetCompile();
       UpdateScripts();
 
       if (m_Window.IsMinimized()) {
@@ -609,11 +617,44 @@ void Editor::OpenScriptProject() {
 }
 
 
+// Both only ask: the compile starts in UpdateAssetCompile, between frames, once any compile
+// already running is committed. Refresh is not allowed while one runs, and is deferred with it.
 void Editor::CompileChangedAssets() {
-   m_AssetDatabase.Refresh();
-   // On the background pool, as imports block on file I/O, but still waited for here: the
-   // editor stops drawing until the compile is done.
-   ReloadCompiledAssets(m_AssetDatabase.CompileStale(m_BackgroundJobs));
+   m_IsAssetRefreshQueued = true;
+}
+
+
+void Editor::CompileAssets(const std::span<const AssetId> sourceIds) {
+   m_QueuedAssetCompiles.insert(m_QueuedAssetCompiles.end(), sourceIds.begin(), sourceIds.end());
+}
+
+
+void Editor::UpdateAssetCompile() {
+   if (m_AssetDatabase.IsCompiling()) {
+      const std::optional<CompileResult> result = m_AssetDatabase.FinishCompile();
+      if (!result) {
+         return;
+      }
+      ReloadCompiledAssets(*result);
+   }
+   if (!m_IsAssetRefreshQueued && m_QueuedAssetCompiles.empty()) {
+      return;
+   }
+
+   // Everything asked for since the last compile started goes into one: the sources asked for
+   // by id, and every stale one, which after a refresh includes those changed on disk.
+   if (std::exchange(m_IsAssetRefreshQueued, false)) {
+      m_AssetDatabase.Refresh();
+   }
+   std::vector<AssetId> sourceIds = std::exchange(m_QueuedAssetCompiles, {});
+   for (const AssetSource& source : m_AssetDatabase.GetSources()) {
+      if (source.state == AssetSourceState::Stale) {
+         sourceIds.push_back(source.id);
+      }
+   }
+   if (!sourceIds.empty()) {
+      m_AssetDatabase.StartCompile(sourceIds, m_BackgroundJobs);
+   }
 }
 
 
@@ -633,6 +674,7 @@ void Editor::ReloadCompiledAssets(const CompileResult& result) {
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
    m_World.GetAnimation().InvalidateAssets(result.changedAssets);
+   m_AssetBrowser->InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
    m_MaterialEditor->InvalidateAssets(result.changedAssets);
 }
@@ -1097,7 +1139,7 @@ void Editor::DrawMenuBar() {
    }
 
    DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested, isStepRequested);
-   DrawScriptStatus();
+   DrawStatus();
 
    // Like undo, these wait for an edit under way to finish, so that it is recorded in the
    // history it was started in. Starting or stopping play is safe here, before the panels
@@ -1213,17 +1255,41 @@ void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRe
 }
 
 
-void Editor::DrawScriptStatus() {
+void Editor::DrawStatus() {
+   struct Status {
+      std::string text;
+      ImVec4 color;
+      const char* tooltip = "";
+   };
+   std::vector<Status> statuses;
+   if (m_AssetDatabase.IsCompiling()) {
+      const CompileProgress progress = m_AssetDatabase.GetCompileProgress();
+      statuses.push_back({std::format("Compiling assets {}/{}...", progress.importedCount, progress.sourceCount), Theme::TextMuted, "Sources are being compiled in the background. The assets they produce replace the ones in use once every source is done."});
+   }
    const bool isBuilding = m_ScriptProject.GetBuilder().IsBuilding();
-   if (!isBuilding && !m_HasScriptBuildFailed) {
+   if (isBuilding) {
+      statuses.push_back({"Building scripts...", Theme::TextMuted, "The scripts changed, and are being built. They are loaded when the build finishes, and replace the running ones if the game is playing."});
+   } else if (m_HasScriptBuildFailed) {
+      statuses.push_back({"Scripts failed to build", Theme::Warning, "The latest build of the scripts failed, so the scripts loaded before carry on. The errors are in the console."});
+   }
+   if (statuses.empty()) {
       return;
    }
-   const char* text = isBuilding ? "Building scripts..." : "Scripts failed to build";
+
    const ImGuiStyle& style = ImGui::GetStyle();
-   ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - ImGui::CalcTextSize(text).x - 2.0f * style.ItemSpacing.x));
-   const ScopedColor color(ImGuiCol_Text, isBuilding ? Theme::TextMuted : Theme::Warning);
-   ImGui::TextUnformatted(text);
-   ImGui::SetItemTooltip("%s", isBuilding ? "The scripts changed, and are being built. They are loaded when the build finishes, and replace the running ones if the game is playing." : "The latest build of the scripts failed, so the scripts loaded before carry on. The errors are in the console.");
+   float width = 0.0f;
+   for (const Status& status : statuses) {
+      width += ImGui::CalcTextSize(status.text.c_str()).x + 2.0f * style.ItemSpacing.x;
+   }
+   ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - width));
+   for (const Status& status : statuses) {
+      {
+         const ScopedColor color(ImGuiCol_Text, status.color);
+         ImGui::TextUnformatted(status.text.c_str());
+      }
+      ImGui::SetItemTooltip("%s", status.tooltip);
+      ImGui::SameLine(0.0f, 2.0f * style.ItemSpacing.x);
+   }
 }
 
 

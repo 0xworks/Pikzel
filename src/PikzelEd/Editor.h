@@ -27,11 +27,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace Pikzel {
 
+class AssetBrowserPanel;
 class ClipViewerPanel;
 class MaterialEditorPanel;
 class ScriptSystem;
@@ -68,6 +70,18 @@ struct EditorSettings {
 // and whenever its window regains focus, so a model re-exported from a modelling tool shows
 // up as soon as the user switches back, and the renderer reloads the assets that changed.
 // The asset browser panel adds models to the scene, and compiles sources on request.
+//
+// Compiling assets
+// ----------------
+// Compiling a large model takes seconds, so the editor compiles in the background (see
+// "Compiling in the background" in Asset/AssetDatabase.h) and goes on drawing. Between frames
+// it asks the database whether the imports are done, and if so commits them and reloads the
+// assets that changed, as it does a script build. Compiles asked for while one runs (the window
+// regaining focus, a saved graph or material, a reimport) are queued, and merged into one that
+// starts once the running one is committed. While a source is being compiled, the panels do not
+// let it be edited: their Apply and Save buttons wait, as its files are being read. The one
+// compile that blocks is the first, when the project opens: the scene about to be opened needs
+// its assets, which is what a user waits for at that point anyway.
 //
 // Each frame it
 //  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
@@ -159,8 +173,14 @@ private:
    // assets and frames it in the viewport.
    void SetScene(Scene scene, std::filesystem::path path);
 
-   // Looks for changed sources in the project and compiles them (see AssetDatabase).
+   // Asks for the project to be looked at again for changed sources, and for them to be
+   // compiled, in the background (see "Compiling assets" above).
    void CompileChangedAssets();
+   // Asks for the sources with the given ids to be compiled in the background, changed or not.
+   void CompileAssets(std::span<const AssetId> sourceIds);
+   // Called once a frame, between frames: commits a compile whose imports are done, and reloads
+   // what it changed, then starts the compile asked for meanwhile, if any.
+   void UpdateAssetCompile();
    // Starts building the project's scripts in the background, if there are scripts, .NET is
    // available, and no build is running already.
    void StartScriptBuild();
@@ -222,8 +242,9 @@ private:
    void SavePanelStates();
    void DrawMenuBar();
    void DrawScriptsMenu();
-   // Whether the scripts are building, or failed to, at the right of the menu bar.
-   void DrawScriptStatus();
+   // What runs in the background, at the right of the menu bar: a compile and its progress, a
+   // script build, or that the latest build failed.
+   void DrawStatus();
    // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
    void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
    void RunFileAction();
@@ -287,6 +308,8 @@ private:
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.
    ViewportPanel* m_Viewport = nullptr;
+   // Also in m_Panels. Told what each compile changed.
+   AssetBrowserPanel* m_AssetBrowser = nullptr;
    // Also in m_Panels. Updated and rendered each frame, as its preview is a scene of its own.
    ClipViewerPanel* m_ClipViewer = nullptr;
    // Also in m_Panels. Rendered each frame, as its preview is a scene of its own.
@@ -301,6 +324,10 @@ private:
    std::chrono::steady_clock::time_point m_LastFrameTime = std::chrono::steady_clock::now();
    // Whether the window had the focus last frame, to notice when it regains it.
    bool m_WasFocused = true;
+   // Compiles asked for since the last one started (see "Compiling assets" above): whether to
+   // look for changed sources first, and sources to compile whether or not they changed.
+   bool m_IsAssetRefreshQueued = false;
+   std::vector<AssetId> m_QueuedAssetCompiles;
    bool m_IsDemoWindowOpen = false;
    // Set by the File menu to leave the editor at the end of the frame.
    std::optional<EditorExit> m_ExitRequest;

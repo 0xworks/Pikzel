@@ -2,7 +2,7 @@
 
 The job system spreads work across the machine's cores. A system with work that splits into independent pieces, such as posing many characters, hands the pieces to a pool of worker threads as *jobs*, and the thread that handed them over helps run them until they are done. The code is in `src/Pikzel/Core/`: `JobPool.h`, `JobGroup.h` and `ParallelFor.h`.
 
-Box3D's stepping and animation use the frame pool (see [Threading](Physics.md#threading) in Physics.md and [Threading](Animation.md#threading) in Animation.md); asset loading and compiling use the background pool (see [Threading](AssetSystem.md#threading) and [Compiling in parallel](AssetSystem.md#compiling-in-parallel) in AssetSystem.md). [JobSystemPlan.md](JobSystemPlan.md) explains why the design is what it is rather than a library or fibers, and the order the consumers moved onto it.
+Box3D's stepping and animation use the frame pool (see [Threading](Physics.md#threading) in Physics.md and [Threading](Animation.md#threading) in Animation.md); asset loading and compiling use the background pool (see [Threading](AssetSystem.md#threading) and [Compiling in parallel](AssetSystem.md#compiling-in-parallel) in AssetSystem.md). [Design decisions](#design-decisions) explains why the design is what it is rather than a library or fibers.
 
 ## Pieces
 
@@ -62,7 +62,7 @@ That has three consequences:
 - **Jobs can wait for jobs they started.** Even with a single worker, or none, the children run, because the waiter runs them. This is what Box3D requires of the task system it is given: its `finishTask` callback must block until a task is done, and its own scheduler runs other tasks while it waits, as this one does.
 - **A wait may run unrelated jobs** from the same pool before returning. In a frame pool those are short. Work that is long or blocking belongs in the background pool, which frame waits never touch.
 
-Fibers are the other way to stop a waiting job from wasting its thread: the job is parked with its stack and resumed later. The plan explains why the engine does not use them ([Fibers](JobSystemPlan.md#fibers)); in short, helping gets most of the benefit for fork/join work without the platform code, thread-local storage problems and tooling trouble fibers bring.
+Fibers are the other way to stop a waiting job from wasting its thread: the job is parked with its stack and resumed later. [Design decisions](#design-decisions) explains why the engine does not use them; in short, helping gets most of the benefit for fork/join work without the platform code, thread-local storage problems and tooling trouble fibers bring.
 
 A pool with no workers is valid and useful: every job runs on the thread that waits for it, in the order it was submitted. Tests use it, and so can a program that wants to run on one thread.
 
@@ -109,6 +109,52 @@ Which thread runs which job, and in what order, varies from run to run. Results 
 ## Profiling
 
 In a profiling build (see [Profiling.md](Profiling.md)), each worker thread is named after its pool and number ("Frame worker 3"), and `JobGroup::Wait` (and so `ParallelFor`) has a `Wait for jobs` zone on the waiting thread: zones nested inside it are jobs the waiter ran while helping, and gaps in it are time it slept while other threads finished. The scheduler adds no zone for each job, as only the code submitting a job knows a meaningful name for it; jobs put a `PKZL_PROFILE_SCOPE` in their own body, and it then shows on whichever thread ran them.
+
+## Example
+
+`examples/HelloJobs` is a console program (no window or GPU) that walks through the pieces:
+
+- `ParallelFor` rendering a Mandelbrot set, a row per item, on pools of 0 to 31 workers. Rows crossing the set cost far more than others, which the dynamic ranges balance. The image's checksum is the same for every pool size.
+- A merge sort built from nested `JobGroup`s. Each level forks a job for one half, sorts the other half itself, then waits. It finishes even with one worker, because waiting threads help.
+- `Async` on a background pool while "frames" keep running on the frame pool, polling the future between them.
+- Exceptions reaching `JobGroup::Wait` and `std::future::get`.
+
+In a release build on a CPU with 32 hardware threads, the Mandelbrot set took 330 ms on one thread and 15 ms with 31 workers, about 22 times faster. The merge sort was about 5.6 times faster than `std::sort`, limited by its final merges, which each run on one thread. Frames kept a steady 1 ms or so while the background pool worked.
+
+## Design decisions
+
+The choices behind the design, and what was weighed against them.
+
+**Our own scheduler rather than a library.** enkiTS (a small C++11 scheduler with ranged task sets, pinned tasks and helping waits) does almost exactly what the engine needs, and is the fallback if this one proves troublesome: the API could stay, with enkiTS behind it. Taskflow is graph-first and heavily templated; oneTBB is a large binary dependency that hides everything; C++26's `std::execution` was not in the MSVC standard library when this was written, and its sender/receiver model is hard to study. The scheduler is a few hundred lines, and how work is queued and stolen, how a thread waits without wasting itself, and how exceptions and shutdown work are exactly what someone reading an engine wants to see.
+
+**A deque per worker, each behind a mutex.** One shared queue is simpler, but every submission and take contends on one lock, and jobs lose locality. Lock-free Chase–Lev deques remove even the owner's lock, at the cost of memory-ordering code that is hard to get right and harder to test. Locked deques show work stealing, the technique real schedulers use, with structures a reader can reason about (see [Work stealing](#work-stealing)).
+
+**`std::move_only_function<void()>` as the job type.** `std::function` cannot hold move-only captures such as a `std::packaged_task`. A hand-written fixed-size callable never allocates, but is the template machinery the engine avoids, and fails for large captures. Allocation is rare anyway: `ParallelFor` makes one job per worker, and Box3D's tasks capture two pointers.
+
+**Counters, not task graphs.** A `JobGroup` is a counter plus the first exception, the scheme Naughty Dog described in "Parallelizing the Naughty Dog Engine Using Fibers" (GDC 2015). Fork/join, which is all physics, animation and compiling need, is a counter. Explicit task graphs (Taskflow, Unreal's task graph) express arbitrary dependencies, but are a framework in their own right, and `World`'s steps are a sequence with no graph to express. A graph can be built from groups if overlapping steps ever needs one.
+
+**No fibers.** Naughty Dog's engine parks a waiting job, with its stack, so waiting never blocks a thread. Fibers need platform code (`SwitchToFiber` on Windows, `ucontext` or assembly elsewhere); they break thread-local storage, as a fiber can resume on another thread (MSVC needs `/GT` to stop caching thread-local addresses), and locks, which must be unlocked on the thread that locked them; debuggers show parked stacks poorly; and Tracy needs a call around every switch. A wait that helps gets most of the benefit for fork/join work (see [Waiting helps](#waiting-helps)); what fibers add matters only for deep chains of waits the engine does not have.
+
+**Two pools rather than priorities.** Frame work is short and waited for; background work is long and may block on I/O. Sharing workers would let a frame's `ParallelFor` find every worker reading files, and a frame wait help with a two-second compile. Two pools of the same class are the one priority distinction the engine needs, so jobs within a pool have none. The cores are slightly oversubscribed while background work runs, which is acceptable as background threads mostly wait on I/O.
+
+**No main-thread queue.** Work that must run on the main thread (scripts, GLFW, ImGui, GPU submission) is not given to the job system at all. The main thread is not a worker: it takes part only when it waits, which is why a frame pool has one worker fewer than the hardware has threads. Background results come back to it as futures, or as a compile it collects between frames, which it polls.
+
+**Steps stay sequential.** `World`'s steps (gameplay, animation, root motion, physics, late gameplay, transforms) run one after another, each parallel inside. Overlapping them, or simulating frame N+1 while frame N is drawn, would use the cores better, but needs shared state double-buffered and makes the frame much harder to follow.
+
+**Script builds keep their own thread.** `ScriptBuilder` stays on `std::async`: a build waits seconds for an external `dotnet` process, and on the background pool it would hold one of two workers, delaying asset loads behind it.
+
+**No spinning before sleeping** (see [Work stealing](#work-stealing)).
+
+### Not done yet
+
+Left until a profile asks for them:
+
+- **A frame pool sized to the performance cores.** On a CPU with 8 performance and 16 efficiency cores, Box3D steps a little slower with the full 31-worker pool than with 7, as free workers on efficiency cores pick up its tasks (see [Threading](Physics.md#threading)), while animation gains from every core. Telling the cores apart needs platform code.
+- **Lower OS priority for background workers** (`SetThreadPriority`, `pthread_setschedparam`).
+- **Lock-free deques**, if Tracy shows the deques' locks.
+- **Moving the importers' image decoding onto the pool.** They use `std::execution::par`, which runs on the standard library's own threads.
+- **Parallel command recording in the renderer**, once it is CPU-bound: a command allocator per thread and frame in flight, and a `ParallelFor` over passes.
+- **Character movers in parallel.** They query the world one at a time before each step.
 
 ## Testing
 

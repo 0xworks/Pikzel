@@ -308,13 +308,8 @@ void GraphPanel::DrawDocument(Document& document, EditorContext& context) {
 // nothing, a relinked one showing its old share), which misleads more than it helps. So watching
 // pauses until the document matches what plays: saved, and compiling.
 const AnimationGraphInstance* GraphPanel::DrawDebugTarget(Document& document, const EditorContext& context) {
-   AssetId graphId;
-   if (const std::optional<std::filesystem::path> relative = document.path.empty() ? std::nullopt : m_Database.GetAssetsRelativePath(document.path)) {
-      const auto source = std::ranges::find(m_Database.GetSources(), *relative, &AssetSource::path);
-      if (source != m_Database.GetSources().end()) {
-         graphId = source->id;
-      }
-   }
+   const AssetSource* source = FindSource(document);
+   const AssetId graphId = source != nullptr ? source->id : AssetId{};
    std::vector<Entity> characters;
    if (!graphId.IsNull()) {
       context.scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
@@ -754,9 +749,26 @@ void GraphPanel::UpdateJoints(Document& document) const {
 }
 
 
+const AssetSource* GraphPanel::FindSource(const Document& document) const {
+   if (const std::optional<std::filesystem::path> relative = document.path.empty() ? std::nullopt : m_Database.GetAssetsRelativePath(document.path)) {
+      const auto source = std::ranges::find(m_Database.GetSources(), *relative, &AssetSource::path);
+      if (source != m_Database.GetSources().end()) {
+         return &*source;
+      }
+   }
+   return nullptr;
+}
+
+
 bool GraphPanel::Save(Document& document) {
    if (document.path.empty()) {
       return SaveAs(document);
+   }
+   // Its file is being read by the compile under way (see AssetDatabase.h). Saving waits, rather
+   // than racing it: compiling a graph is quick.
+   if (const AssetSource* source = FindSource(document); source != nullptr && m_Database.IsCompiling(source->id)) {
+      PKZL_LOG_WARN("'{}' is being compiled: save it again in a moment", Filesystem::ToUtf8(document.path.filename()));
+      return false;
    }
    try {
       SaveGraph(document.graph, m_Registry, document.path);

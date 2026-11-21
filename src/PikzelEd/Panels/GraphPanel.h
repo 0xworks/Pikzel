@@ -18,6 +18,7 @@ class AssetDatabase;
 class FileDialogs;
 class Graph;
 class NodeRegistry;
+struct AssetSource;
 struct GraphEditResult;
 struct Node;
 struct NodeDebugState;
@@ -77,7 +78,10 @@ private:
    // Reads the joints of the skeleton the document's animation graph is authored against, if it
    // has changed, and gives them to its editor.
    void UpdateJoints(Document& document) const;
-   // Saves document to its file, or asks where if it has none. Returns whether it was saved.
+   // The project's source for the document's file, or null if it has none yet.
+   const AssetSource* FindSource(const Document& document) const;
+   // Saves document to its file, or asks where if it has none. Returns whether it was saved: not
+   // while its file is being compiled.
    bool Save(Document& document);
    bool SaveAs(Document& document);
    void Undo(Document& document);

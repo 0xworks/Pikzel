@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -91,6 +93,28 @@
 // as it is committed, so the result, the records and the log come out the same however many
 // threads did the work.
 //
+// Compiling in the background
+// ---------------------------
+// The editor cannot stop drawing for the seconds a large compile takes, so a compile can also
+// be started and collected later: StartCompile and friends take a copy of each source and queue
+// its import, and return at once. FinishCompile, called between frames, returns nothing until
+// every import is done, and then commits them, as the blocking compile does, which is built on
+// the same two calls (CompileStale is StartCompileStale followed by WaitForCompile). Only the
+// commit changes the database, on the thread that calls FinishCompile, so the database is still
+// used from one thread; the imports touch only their copies.
+//
+// While a compile runs, the sources in it are being read, and their compiled files written, by
+// other threads. So the database refuses what would change them: SetImportSettings throws for a
+// source in the compile, and Refresh, Compile and starting another compile are not allowed at
+// all (Refresh rebuilds the list of sources the compile commits into). Files the editor writes
+// itself, such as a saved mask or material, are its own to hold back: IsCompiling(id) says which
+// sources to leave alone. Sources not in the compile can still be edited, and compiled next.
+//
+// Destroying the database stops a compile: imports not yet started are skipped, and the
+// destructor waits for those running, which cannot be interrupted part way. Nothing is
+// committed, so the database on disk is left as the last commit wrote it, and the sources
+// whose imports did run are compiled again next time, as their import records were not updated.
+//
 // The database needs no GPU, so the editor and the command-line asset compiler share it.
 // Apart from the imports it runs itself, it is not thread-safe: use it from one thread.
 namespace Pikzel {
@@ -156,11 +180,26 @@ struct CompileResult {
    std::vector<AssetId> changedAssets;
 };
 
+// How far a compile started in the background has got.
+struct CompileProgress {
+   uint32_t importedCount = 0;
+   uint32_t sourceCount = 0;
+};
+
 class AssetDatabase {
 public:
    // The project at projectDirectory, which must contain an Assets folder. Call Refresh to
    // scan it.
    explicit AssetDatabase(const std::filesystem::path& projectDirectory);
+   // Stops a compile running in the background, and waits for its running imports (see
+   // "Compiling in the background").
+   ~AssetDatabase();
+
+   // A compile running in the background refers to the database's node registry.
+   AssetDatabase(const AssetDatabase&) = delete;
+   AssetDatabase& operator=(const AssetDatabase&) = delete;
+   AssetDatabase(AssetDatabase&&) = delete;
+   AssetDatabase& operator=(AssetDatabase&&) = delete;
 
    const std::filesystem::path& GetProjectDirectory() const;
    const std::filesystem::path& GetAssetsDirectory() const;
@@ -170,7 +209,7 @@ public:
    // Scans the Assets folder for source files, creates missing .meta files, reads the rest,
    // and works out each source's state. Sources whose .meta cannot be read are skipped,
    // with an error logged, rather than having their .meta replaced. Removes the import
-   // records and compiled assets of sources that no longer exist.
+   // records and compiled assets of sources that no longer exist. Not while compiling.
    void Refresh();
 
    // Compiles every stale source, importing them in parallel on jobs (see "Compiling in
@@ -182,8 +221,33 @@ public:
    // Compiles every source, stale or not, as CompileStale does.
    CompileResult CompileAll(JobPool& jobs);
 
-   // Compiles the source with id sourceId, stale or not, on the calling thread.
+   // Compiles the source with id sourceId, stale or not, on the calling thread. Not while
+   // compiling in the background.
    CompileResult Compile(AssetId sourceId);
+
+   // Starts compiling, in the background, every stale source, every source, or the sources
+   // with the given ids (in the database's order, whatever order they are given in; unknown
+   // ids are ignored). Returns at once; FinishCompile or WaitForCompile collects the result.
+   // A pool with no workers imports straight away, on the calling thread. Not while a compile
+   // is already running: the caller queues what it wants compiled next.
+   void StartCompileStale(JobPool& jobs);
+   void StartCompileAll(JobPool& jobs);
+   void StartCompile(std::span<const AssetId> sourceIds, JobPool& jobs);
+
+   // Whether a compile started in the background has not been collected yet, and whether the
+   // source with id sourceId is in it.
+   bool IsCompiling() const;
+   bool IsCompiling(AssetId sourceId) const;
+   // How many of the compile's sources are imported. Nothing is committed until all are.
+   CompileProgress GetCompileProgress() const;
+
+   // If every import of the compile running in the background is done, commits them, in the
+   // database's order, logs their messages, and returns what the compile did. Otherwise, or if
+   // no compile is running, returns nothing at once. Rethrows an exception an import let out.
+   std::optional<CompileResult> FinishCompile();
+   // Waits for the compile running in the background (helping with its imports), and commits
+   // it. An empty result if none is running.
+   CompileResult WaitForCompile();
 
    // Every source found by the last Refresh, ordered by path.
    const std::vector<AssetSource>& GetSources() const;
@@ -199,7 +263,7 @@ public:
 
    // Saves new import settings for a model source to its .meta file. The source is then
    // stale, and the next CompileStale compiles it with them. Throws std::runtime_error for a
-   // source of another kind, which has no settings.
+   // source of another kind, which has no settings, or one being compiled in the background.
    void SetImportSettings(AssetId sourceId, const ModelImportSettings& settings);
 
    // path relative to the Assets folder, if it is inside it. Nothing if it is not, or is the
@@ -222,6 +286,7 @@ public:
 
 private:
    struct ImportOutcome;
+   struct PendingCompile;
 
    AssetSource* FindSourceForEdit(AssetId sourceId);
    // Reads source and the files it uses, and writes its compiled assets. Touches nothing of
@@ -232,8 +297,10 @@ private:
    // Applies what importing source produced: its state, error, settings and assets, the
    // result's counts and changed assets, and its import record. Logs the import's messages.
    void CommitSource(AssetSource& source, ImportOutcome outcome, CompileResult& result);
-   // Imports the sources at sourceIndices in parallel, then commits them in that order.
-   CompileResult CompileSources(const std::vector<std::size_t>& sourceIndices, JobPool& jobs);
+   // Queues the imports of the sources at sourceIndices, in that order, on jobs.
+   void StartCompileSources(std::vector<std::size_t> sourceIndices, JobPool& jobs);
+   // Commits the finished imports of m_Compile, in order, and ends it.
+   CompileResult CommitCompile();
    void UpdateState(AssetSource& source);
    void RebuildAssetIndex();
 
@@ -248,6 +315,9 @@ private:
    std::unordered_map<AssetId, std::pair<std::size_t, std::size_t>> m_AssetIndex;
    // The node types graph sources are compiled with.
    NodeRegistry m_GraphNodes;
+   // The compile running in the background, if any. Last, so that it is destroyed (stopping
+   // and waiting for its imports) before anything they use.
+   std::unique_ptr<PendingCompile> m_Compile;
 };
 
 }

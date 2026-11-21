@@ -34,7 +34,6 @@ class GraphicsDevice;
 class JobPool;
 class SceneRenderer;
 struct Animator;
-struct CompileResult;
 struct SceneView;
 
 // Plays one clip on its character, away from the scene being edited, with the controls for
@@ -62,8 +61,9 @@ struct SceneView;
 // Clip events are authored in the import settings of the model the clip came from (glTF and
 // FBX cannot carry them), as times in seconds. The viewer edits a copy of the clip's events:
 // they are drawn on the timeline as they are edited, and saved to the model's .meta file and
-// compiled in only when applied, as the asset browser applies its settings. Applying reports
-// the compile to onCompiled, for the editor to reload what changed.
+// compiled in only when applied, as the asset browser applies its settings. Applying asks the
+// editor, through onCompile, to compile the model, which it does in the background, reloading
+// what changed once it is done. While the model is being compiled, its events cannot be applied.
 //
 // Root motion
 // -----------
@@ -87,11 +87,11 @@ struct SceneView;
 // character slows, spread out where it hurries.
 class ClipViewerPanel final : public Panel {
 public:
-   using CompileCallback = std::function<void(const CompileResult&)>;
+   using CompileCallback = std::function<void(AssetId)>;
 
    // jobs is the pool the preview's character is posed on, which must outlive the panel.
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompiled);
+   ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile);
    ~ClipViewerPanel() override;
 
    // Shows the clip, playing on its model, and opens the panel.
@@ -145,7 +145,7 @@ private:
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
    AssetDatabase& m_Database;
-   CompileCallback m_OnCompiled;
+   CompileCallback m_OnCompile;
    uint32_t m_FramesInFlight = 0;
 
    AssetId m_Clip;
