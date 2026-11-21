@@ -23,13 +23,15 @@ const rtm::vector4f s_Min = rtm::vector_set(-0.2f, 0.0f, -0.2f);
 const rtm::vector4f s_Max = rtm::vector_set(0.4f, 1.8f, 0.2f);
 const rtm::vector4f s_Unscaled = rtm::vector_set(1.0f);
 
-pk::Collider Fit(const pk::ColliderShape shape, const rtm::vector4f scale = s_Unscaled) {
+pk::Collider
+Fit(const pk::ColliderShape shape, const rtm::vector4f scale = s_Unscaled) {
    pk::Collider collider{.Shape = shape};
    pk::FitCollider(collider, s_Min, s_Max, scale);
    return collider;
 }
 
-void CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
+void
+CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, 1e-5f));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, 1e-5f));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, 1e-5f));

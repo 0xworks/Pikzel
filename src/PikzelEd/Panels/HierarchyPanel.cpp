@@ -29,7 +29,8 @@ namespace {
 // shows a "not allowed" cursor. Otherwise the drop would fall through to the larger target
 // behind it, the whole window, and dropping an entity onto one of its own descendants would
 // make it a root.
-Entity AcceptEntityDrop(const Scene& scene, const Entity newParent) {
+Entity
+AcceptEntityDrop(const Scene& scene, const Entity newParent) {
    const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
    if (peek == nullptr) {
       return {};
@@ -53,7 +54,8 @@ HierarchyPanel::HierarchyPanel()
 : Panel("Hierarchy") {}
 
 
-void HierarchyPanel::OnImGui(EditorContext& context) {
+void
+HierarchyPanel::OnImGui(EditorContext& context) {
    const Scene& scene = context.scene;
 
    // A selection made elsewhere is revealed: its ancestors are opened as the tree is drawn,
@@ -123,7 +125,8 @@ void HierarchyPanel::OnImGui(EditorContext& context) {
 }
 
 
-void HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
+void
+HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    const Scene& scene = context.scene;
    const bool hasChildren = !scene.Get<Hierarchy>(entity).FirstChild.IsNull();
 
@@ -178,7 +181,8 @@ void HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
 }
 
 
-void HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
+void
+HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
    if (!ImGui::BeginPopupContextItem()) {
       return;
    }
@@ -193,7 +197,8 @@ void HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
 }
 
 
-void HierarchyPanel::DrawCreatePrimitiveMenu(const char* label, const Entity parent) {
+void
+HierarchyPanel::DrawCreatePrimitiveMenu(const char* label, const Entity parent) {
    if (!ImGui::BeginMenu(label)) {
       return;
    }
@@ -208,7 +213,8 @@ void HierarchyPanel::DrawCreatePrimitiveMenu(const char* label, const Entity par
 
 // Each node is both a drag source, carrying its entity's Id, and a drop target that makes the
 // dropped entity its child.
-void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity entity) {
+void
+HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity entity) {
    const Scene& scene = context.scene;
    if (ImGui::BeginDragDropSource()) {
       const Id id = scene.Get<Id>(entity);
@@ -241,7 +247,8 @@ void HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const E
 }
 
 
-void HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
+void
+HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
    const PendingEdit edit = std::exchange(m_PendingEdit, {});
    switch (edit.kind) {
       case PendingEdit::Kind::None:

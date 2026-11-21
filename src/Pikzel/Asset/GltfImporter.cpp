@@ -68,7 +68,8 @@ struct Overloaded : Ts... {
 };
 
 
-uint32_t ToUint32(const std::size_t value, const std::string_view what) {
+uint32_t
+ToUint32(const std::size_t value, const std::string_view what) {
    if (value > std::numeric_limits<uint32_t>::max()) {
       throw std::runtime_error(std::format("Too many {} ({})", what, value));
    }
@@ -76,14 +77,16 @@ uint32_t ToUint32(const std::size_t value, const std::string_view what) {
 }
 
 
-const fastgltf::Accessor* FindAccessor(const fastgltf::Asset& asset, const fastgltf::Primitive& primitive, const std::string_view attribute) {
+const fastgltf::Accessor*
+FindAccessor(const fastgltf::Asset& asset, const fastgltf::Primitive& primitive, const std::string_view attribute) {
    const auto it = primitive.findAttribute(attribute);
    return it != primitive.attributes.end() ? &asset.accessors[it->accessorIndex] : nullptr;
 }
 
 
 // Converts strips and fans to lists, so that every submesh is drawn the same way.
-std::vector<uint32_t> ToTriangleList(const std::vector<uint32_t>& indices, const fastgltf::PrimitiveType type) {
+std::vector<uint32_t>
+ToTriangleList(const std::vector<uint32_t>& indices, const fastgltf::PrimitiveType type) {
    if (type == fastgltf::PrimitiveType::Triangles) {
       return indices;
    }
@@ -113,7 +116,8 @@ std::vector<uint32_t> ToTriangleList(const std::vector<uint32_t>& indices, const
 // Gives each triangle its own three vertices, all with the triangle's face normal. Shared
 // vertices cannot be used, because a vertex where triangles meet needs a different normal
 // for each of them. Skinning data, if there is any, is copied along with each vertex.
-void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
+void
+GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
    std::vector<MeshVertex> flatVertices;
    flatVertices.reserve(indices.size());
    if (!skinVertices.empty()) {
@@ -152,7 +156,8 @@ void GenerateFlatNormals(std::vector<MeshVertex>& vertices, std::vector<SkinVert
 // vertex. Weights are scaled to sum to 1, as glTF requires but exporters do not always
 // manage, and a joint with no weight is set to 0, so that every joint index means something.
 // A vertex with no weight at all is bound wholly to the skin's first joint.
-void ImportSkinVertices(ImportContext& context, const fastgltf::Primitive& primitive, const std::string& meshName, std::vector<SkinVertex>& skinVertices) {
+void
+ImportSkinVertices(ImportContext& context, const fastgltf::Primitive& primitive, const std::string& meshName, std::vector<SkinVertex>& skinVertices) {
    const fastgltf::Asset& asset = context.asset;
    const fastgltf::Accessor* joints = FindAccessor(asset, primitive, "JOINTS_0");
    const fastgltf::Accessor* weights = FindAccessor(asset, primitive, "WEIGHTS_0");
@@ -200,7 +205,8 @@ void ImportSkinVertices(ImportContext& context, const fastgltf::Primitive& primi
 }
 
 
-void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitive, MeshData& mesh) {
+void
+ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitive, MeshData& mesh) {
    ModelData& model = context.model;
    const fastgltf::Asset& asset = context.asset;
 
@@ -338,7 +344,8 @@ void ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitiv
 }
 
 
-MeshData ImportMesh(ImportContext& context, const fastgltf::Mesh& gltfMesh) {
+MeshData
+ImportMesh(ImportContext& context, const fastgltf::Mesh& gltfMesh) {
    MeshData mesh;
    mesh.name = gltfMesh.name;
    mesh.isSkinned = std::ranges::any_of(gltfMesh.primitives, [&](const fastgltf::Primitive& primitive) {
@@ -363,7 +370,8 @@ MeshData ImportMesh(ImportContext& context, const fastgltf::Mesh& gltfMesh) {
 
 // Resolves a material's texture reference to an image in ModelData::images, adding the
 // image (still to be decoded) the first time it is used.
-std::optional<uint32_t> ImportTexture(ImportContext& context, const fastgltf::TextureInfo& textureInfo, const ColorSpace colorSpace) {
+std::optional<uint32_t>
+ImportTexture(ImportContext& context, const fastgltf::TextureInfo& textureInfo, const ColorSpace colorSpace) {
    const fastgltf::Texture& texture = context.asset.textures[textureInfo.textureIndex];
 
    if (textureInfo.texCoordIndex != 0) {
@@ -412,7 +420,8 @@ std::optional<uint32_t> ImportTexture(ImportContext& context, const fastgltf::Te
 // to match other glTF viewers (OpenPBR's default, used for materials made in the editor, is 1).
 // Without its own normal map, glTF's coat is smooth over the base's bumps, which is what an
 // OpenPBR coat without geometry_coat_normal does too.
-void ImportClearcoat(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+void
+ImportClearcoat(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
    if (!gltfMaterial.clearcoat) {
       return;
    }
@@ -443,7 +452,8 @@ void ImportClearcoat(ImportContext& context, const fastgltf::Material& gltfMater
 // standing up from the surface and high is a dusty look, though the lobes' shapes differ.
 // Color and roughness are often packed in one image, roughness in alpha, so both are imported as
 // sRGB, which leaves alpha linear (as for KHR_materials_specular).
-void ImportSheen(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+void
+ImportSheen(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
    if (!gltfMaterial.sheen) {
       return;
    }
@@ -479,7 +489,8 @@ void ImportSheen(ImportContext& context, const fastgltf::Material& gltfMaterial,
 // This is exact for the factors. A roughness texture still multiplies the new roughness, and the
 // anisotropy texture's strength (blue) multiplies a rather than s, which approximates glTF where
 // they vary. The rotation turns the mesh's tangent counterclockwise in both.
-void ImportAnisotropy(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+void
+ImportAnisotropy(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
    if (!gltfMaterial.anisotropy) {
       return;
    }
@@ -503,7 +514,8 @@ void ImportAnisotropy(ImportContext& context, const fastgltf::Material& gltfMate
 // KHR_materials_iridescence: OpenPBR's thin film. glTF gives thicknesses in nanometres, OpenPBR
 // in micrometres. glTF's thickness texture (green) runs from a minimum thickness to the maximum,
 // which becomes thin_film_thickness, as the maximum is the thickness where there is no texture.
-void ImportIridescence(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+void
+ImportIridescence(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
    if (!gltfMaterial.iridescence) {
       return;
    }
@@ -539,7 +551,8 @@ void ImportIridescence(ImportContext& context, const fastgltf::Material& gltfMat
 //    multiplied, so the base color becomes part of the medium's absorption, weaker than glTF's tint
 //    in thin parts and stronger in thick ones. That case is logged.
 //    The base color texture is not folded in: OpenPBR has no texture for transmission_color.
-void ImportTransmission(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+void
+ImportTransmission(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
    if (!gltfMaterial.transmission) {
       return;
    }
@@ -578,7 +591,8 @@ void ImportTransmission(ImportContext& context, const fastgltf::Material& gltfMa
 // specular layers, with the same meaning for most of its values: base color, metalness and
 // perceptual roughness carry over as they are, and so do the index of refraction and the
 // specular weight and color of the extensions.
-MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gltfMaterial) {
+MaterialData
+ImportMaterial(ImportContext& context, const fastgltf::Material& gltfMaterial) {
    MaterialData material;
    material.name = gltfMaterial.name;
 
@@ -664,7 +678,8 @@ MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gl
 // Returns the encoded (PNG or JPEG) bytes of an image. The parser has already loaded
 // external files and decoded base64 data URIs into memory; images stored in a buffer view
 // (as in .glb files) are a range of a loaded buffer.
-std::span<const std::byte> GetEncodedImage(const fastgltf::Asset& asset, const fastgltf::Image& image) {
+std::span<const std::byte>
+GetEncodedImage(const fastgltf::Asset& asset, const fastgltf::Image& image) {
    const auto bytesOf = Overloaded{
       [](const fastgltf::sources::Array& source) {
          return std::span<const std::byte>(source.bytes.data(), source.bytes.size());
@@ -698,7 +713,8 @@ std::span<const std::byte> GetEncodedImage(const fastgltf::Asset& asset, const f
 // scheduled parallel for_each handles well. An exception escaping a parallel algorithm's
 // function terminates the program, so each job catches its own, and the first is rethrown
 // afterwards.
-void DecodeImages(ImportContext& context) {
+void
+DecodeImages(ImportContext& context) {
    std::vector<std::exception_ptr> errors(context.model.images.size());
    const auto indices = std::views::iota(std::size_t{0}, context.model.images.size());
    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](const std::size_t i) {
@@ -725,7 +741,8 @@ void DecodeImages(ImportContext& context) {
 }
 
 
-LightData ImportLight(const fastgltf::Light& gltfLight) {
+LightData
+ImportLight(const fastgltf::Light& gltfLight) {
    LightData light;
    light.name = gltfLight.name;
    light.color = {gltfLight.color.x(), gltfLight.color.y(), gltfLight.color.z()};
@@ -765,7 +782,8 @@ LightData ImportLight(const fastgltf::Light& gltfLight) {
 }
 
 
-void ImportNodes(ImportContext& context) {
+void
+ImportNodes(ImportContext& context) {
    const fastgltf::Asset& asset = context.asset;
    ModelData& model = context.model;
 
@@ -828,7 +846,8 @@ void ImportNodes(ImportContext& context) {
 // (p' = p M), whose matrix is the transpose. So each column of the glTF matrix is a row of
 // the engine's: the first three columns are the x, y and z axes, and the fourth the
 // translation. The bottom row of an affine glTF matrix is (0, 0, 0, 1), and is dropped.
-rtm::matrix3x4f ToRowVectorMatrix(const fastgltf::math::fmat4x4& matrix) {
+rtm::matrix3x4f
+ToRowVectorMatrix(const fastgltf::math::fmat4x4& matrix) {
    const auto row = [&](const std::size_t column) {
       const fastgltf::math::fvec4& c = matrix.col(column);
       return rtm::vector_set(c.x(), c.y(), c.z(), 0.0f);
@@ -837,7 +856,8 @@ rtm::matrix3x4f ToRowVectorMatrix(const fastgltf::math::fmat4x4& matrix) {
 }
 
 
-SkinData ImportSkin(const fastgltf::Asset& asset, const fastgltf::Skin& gltfSkin) {
+SkinData
+ImportSkin(const fastgltf::Asset& asset, const fastgltf::Skin& gltfSkin) {
    SkinData skin;
    skin.name = gltfSkin.name;
    for (const std::size_t joint : gltfSkin.joints) {
@@ -867,7 +887,8 @@ SkinData ImportSkin(const fastgltf::Asset& asset, const fastgltf::Skin& gltfSkin
 // Channels the engine cannot play are skipped and reported: morph target weights, and
 // channels with no target node (which an extension such as KHR_animation_pointer would
 // give a target of its own).
-AnimationData ImportAnimation(ImportContext& context, const fastgltf::Animation& gltfAnimation) {
+AnimationData
+ImportAnimation(ImportContext& context, const fastgltf::Animation& gltfAnimation) {
    const fastgltf::Asset& asset = context.asset;
    AnimationData animation;
    animation.name = gltfAnimation.name;
@@ -948,7 +969,8 @@ AnimationData ImportAnimation(ImportContext& context, const fastgltf::Animation&
 
 // Every joint index in a skinned mesh's vertices must name a joint of each skin the mesh is
 // bound with, or skinning would read past the end of the skin.
-void CheckSkinBindings(const ModelData& model) {
+void
+CheckSkinBindings(const ModelData& model) {
    for (const NodeData& node : model.nodes) {
       if (!node.mesh || !node.skin || !model.meshes[*node.mesh].isSkinned) {
          continue;
@@ -972,7 +994,8 @@ void CheckSkinBindings(const ModelData& model) {
 // skipped features. fastgltf ignores them silently, as the specification allows, but they
 // often change how a model looks: KHR_materials_transmission, for example, makes a surface
 // see-through, and without it the surface is drawn opaque.
-void ReportUnsupportedExtensions(ImportContext& context) {
+void
+ReportUnsupportedExtensions(ImportContext& context) {
    const std::vector<std::string> supported = fastgltf::stringifyExtensionBits(s_SupportedExtensions);
    for (const std::string& extension : context.asset.extensionsUsed) {
       if (!std::ranges::contains(supported, extension)) {
@@ -982,7 +1005,8 @@ void ReportUnsupportedExtensions(ImportContext& context) {
 }
 
 
-fastgltf::Asset Parse(const std::filesystem::path& path, const fastgltf::Options options) {
+fastgltf::Asset
+Parse(const std::filesystem::path& path, const fastgltf::Options options) {
    auto data = fastgltf::GltfDataBuffer::FromPath(path);
    if (data.error() != fastgltf::Error::None) {
       throw std::runtime_error(std::format("Failed to read '{}': {}", path.string(), fastgltf::getErrorMessage(data.error())));
@@ -999,7 +1023,8 @@ fastgltf::Asset Parse(const std::filesystem::path& path, const fastgltf::Options
 }
 
 
-ModelData ImportGltf(const std::filesystem::path& path) {
+ModelData
+ImportGltf(const std::filesystem::path& path) {
    const auto startTime = std::chrono::steady_clock::now();
 
    // Load external buffers and images into memory, split node matrices into translation,
@@ -1061,7 +1086,8 @@ ModelData ImportGltf(const std::filesystem::path& path) {
 }
 
 
-std::vector<std::filesystem::path> ListGltfDependencies(const std::filesystem::path& path) {
+std::vector<std::filesystem::path>
+ListGltfDependencies(const std::filesystem::path& path) {
    // Without the Load* options, fastgltf leaves external buffers and images as the URIs the
    // file gives, which is all that is wanted here.
    const fastgltf::Asset asset = Parse(path, fastgltf::Options::None);

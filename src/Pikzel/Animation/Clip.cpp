@@ -15,7 +15,8 @@ namespace Pikzel {
 
 namespace {
 
-void CheckTrack(const ClipTrack& track, const uint32_t frameCount, const std::size_t valueCount, const std::size_t joint, const std::string_view what) {
+void
+CheckTrack(const ClipTrack& track, const uint32_t frameCount, const std::size_t valueCount, const std::size_t joint, const std::string_view what) {
    if (track.count != 0 && track.count != 1 && track.count != frameCount) {
       throw std::invalid_argument(std::format("Joint {}'s {} track has {} values, but a clip of {} frames needs 0, 1 or {}", joint, what, track.count, frameCount, frameCount));
    }
@@ -34,7 +35,8 @@ struct FramePosition {
 };
 
 
-FramePosition FindFrames(const Clip& clip, const float time) {
+FramePosition
+FindFrames(const Clip& clip, const float time) {
    const uint32_t lastFrame = clip.GetFrameCount() - 1;
    if (lastFrame == 0 || !(time > 0.0f)) {
       // A single frame, or a time at or before the start (or not a number).
@@ -47,7 +49,8 @@ FramePosition FindFrames(const Clip& clip, const float time) {
 
 
 template<typename T, typename Interpolate>
-void SampleTrack(const ClipTrack& track, const std::span<const T> values, const FramePosition& position, T& result, Interpolate interpolate) {
+void
+SampleTrack(const ClipTrack& track, const std::span<const T> values, const FramePosition& position, T& result, Interpolate interpolate) {
    if (track.count == 0) {
       return;
    }
@@ -99,62 +102,74 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
 }
 
 
-float Clip::GetDuration() const {
+float
+Clip::GetDuration() const {
    return m_Duration;
 }
 
 
-uint32_t Clip::GetFrameCount() const {
+uint32_t
+Clip::GetFrameCount() const {
    return m_FrameCount;
 }
 
 
-uint32_t Clip::GetJointCount() const {
+uint32_t
+Clip::GetJointCount() const {
    return static_cast<uint32_t>(m_Joints.size());
 }
 
 
-std::span<const ClipJoint> Clip::GetJoints() const {
+std::span<const ClipJoint>
+Clip::GetJoints() const {
    return m_Joints;
 }
 
 
-std::span<const rtm::quatf> Clip::GetRotations() const {
+std::span<const rtm::quatf>
+Clip::GetRotations() const {
    return m_Rotations;
 }
 
 
-std::span<const rtm::vector4f> Clip::GetTranslations() const {
+std::span<const rtm::vector4f>
+Clip::GetTranslations() const {
    return m_Translations;
 }
 
 
-std::span<const rtm::vector4f> Clip::GetScales() const {
+std::span<const rtm::vector4f>
+Clip::GetScales() const {
    return m_Scales;
 }
 
 
-std::span<const rtm::vqvf> Clip::GetRootMotion() const {
+std::span<const rtm::vqvf>
+Clip::GetRootMotion() const {
    return m_RootMotion;
 }
 
 
-bool Clip::HasRootMotion() const {
+bool
+Clip::HasRootMotion() const {
    return !m_RootMotion.empty();
 }
 
 
-std::span<const ClipEvent> Clip::GetEvents() const {
+std::span<const ClipEvent>
+Clip::GetEvents() const {
    return m_Events;
 }
 
 
-bool Clip::IsAdditive() const {
+bool
+Clip::IsAdditive() const {
    return m_IsAdditive;
 }
 
 
-void SampleClip(const Clip& clip, const Skeleton& skeleton, const float time, const std::span<rtm::vqvf> pose) {
+void
+SampleClip(const Clip& clip, const Skeleton& skeleton, const float time, const std::span<rtm::vqvf> pose) {
    if (clip.GetJointCount() != skeleton.GetJointCount() || pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Sampling a clip of {} joints for a skeleton of {} into a pose of {}; they must all be the same", clip.GetJointCount(), skeleton.GetJointCount(), pose.size()));
    }
@@ -183,7 +198,8 @@ void SampleClip(const Clip& clip, const Skeleton& skeleton, const float time, co
 }
 
 
-rtm::vqvf SampleRootMotion(const Clip& clip, const float time) {
+rtm::vqvf
+SampleRootMotion(const Clip& clip, const float time) {
    const std::span<const rtm::vqvf> track = clip.GetRootMotion();
    if (track.empty()) {
       return rtm::vqv_identity();
@@ -197,7 +213,8 @@ rtm::vqvf SampleRootMotion(const Clip& clip, const float time) {
 
 // Each value of a track becomes its difference from the reference's value for that part of
 // that joint. The tracks keep their ranges, so a track that was constant stays constant.
-Clip MakeAdditiveClip(const Clip& clip, const std::span<const rtm::vqvf> reference) {
+Clip
+MakeAdditiveClip(const Clip& clip, const std::span<const rtm::vqvf> reference) {
    if (clip.IsAdditive()) {
       throw std::invalid_argument("The clip is already additive");
    }

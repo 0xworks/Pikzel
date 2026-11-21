@@ -33,7 +33,8 @@ EditorCamera::EditorCamera(const rtm::vector4f& target, const float distance)
 , m_DefaultFlySpeed(m_FlySpeed) {}
 
 
-void EditorCamera::Update(const CameraInput& input) {
+void
+EditorCamera::Update(const CameraInput& input) {
    constexpr float pi = std::numbers::pi_v<float>;
 
    if (input.isOrbiting || input.isFlying) {
@@ -72,7 +73,8 @@ void EditorCamera::Update(const CameraInput& input) {
 }
 
 
-void EditorCamera::Fly(const CameraInput& input) {
+void
+EditorCamera::Fly(const CameraInput& input) {
    // While flying the wheel sets the speed, as in most editors: a scene's interesting parts
    // can be centimetres or kilometres apart.
    m_FlySpeed = std::clamp(m_FlySpeed * std::pow(s_FlySpeedStep, input.scroll), m_DefaultFlySpeed / s_FlySpeedRange, m_DefaultFlySpeed * s_FlySpeedRange);
@@ -96,7 +98,8 @@ void EditorCamera::Fly(const CameraInput& input) {
 }
 
 
-void EditorCamera::Zoom(const float scroll) {
+void
+EditorCamera::Zoom(const float scroll) {
    // Each notch moves a fixed fraction of the way in or out, so zooming feels the same
    // whatever the distance.
    const float zoomed = m_Distance * std::pow(0.85f, scroll);
@@ -116,7 +119,8 @@ void EditorCamera::Zoom(const float scroll) {
 }
 
 
-void EditorCamera::FrameSphere(const rtm::vector4f& center, const float radius) {
+void
+EditorCamera::FrameSphere(const rtm::vector4f& center, const float radius) {
    m_Target = center;
    // Far enough back for the sphere to fill the view vertically, with a margin.
    m_Distance = 1.1f * radius / std::sin(m_VerticalFov / 2.0f);
@@ -126,33 +130,39 @@ void EditorCamera::FrameSphere(const rtm::vector4f& center, const float radius) 
 }
 
 
-rtm::vector4f EditorCamera::GetOffsetDirection() const {
+rtm::vector4f
+EditorCamera::GetOffsetDirection() const {
    const float cosPitch = std::cos(m_Pitch);
    return rtm::vector_set(cosPitch * std::sin(m_Yaw), std::sin(m_Pitch), cosPitch * std::cos(m_Yaw));
 }
 
 
-rtm::vector4f EditorCamera::GetPosition() const {
+rtm::vector4f
+EditorCamera::GetPosition() const {
    return rtm::vector_add(m_Target, rtm::vector_mul(GetOffsetDirection(), m_Distance));
 }
 
 
-rtm::vector4f EditorCamera::GetForward() const {
+rtm::vector4f
+EditorCamera::GetForward() const {
    return rtm::vector_neg(GetOffsetDirection());
 }
 
 
-rtm::matrix4x4f EditorCamera::GetViewMatrix() const {
+rtm::matrix4x4f
+EditorCamera::GetViewMatrix() const {
    return CreateLookAtMatrix(GetPosition(), m_Target, s_WorldUp);
 }
 
 
-float EditorCamera::GetVerticalFov() const {
+float
+EditorCamera::GetVerticalFov() const {
    return m_VerticalFov;
 }
 
 
-float EditorCamera::GetDistance() const {
+float
+EditorCamera::GetDistance() const {
    return m_Distance;
 }
 

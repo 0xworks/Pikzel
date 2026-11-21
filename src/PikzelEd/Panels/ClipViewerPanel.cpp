@@ -52,13 +52,15 @@ constexpr float s_BreadcrumbInterval = 1.0f / 15.0f;
 constexpr float s_BreadcrumbLifetime = 3.0f;
 
 
-Color ToColor(const ImVec4& color, const float alpha) {
+Color
+ToColor(const ImVec4& color, const float alpha) {
    return Color::FromSrgb(color.x, color.y, color.z, alpha);
 }
 
 
 // As the viewport's grid (see ViewportPanel).
-ViewportGrid::Colors GetGridColors() {
+ViewportGrid::Colors
+GetGridColors() {
    return {
       .minor = ToColor(Theme::GridLine, 0.25f),
       .major = ToColor(Theme::GridLine, 0.5f),
@@ -70,7 +72,8 @@ ViewportGrid::Colors GetGridColors() {
 
 // A sun coming from behind the camera's usual position, over the character's shoulder, so that
 // the side of it seen first is lit, and a sky to go with it.
-void AddLighting(Scene& scene) {
+void
+AddLighting(Scene& scene) {
    const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
    const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f));
    const rtm::vector4f axis = rtm::vector_cross3(from, to);
@@ -83,14 +86,16 @@ void AddLighting(Scene& scene) {
 
 
 // The events of the clip named clipName in a model's import settings.
-std::vector<ClipEvent> GetSavedEvents(const AssetSource& source, const std::string& clipName) {
+std::vector<ClipEvent>
+GetSavedEvents(const AssetSource& source, const std::string& clipName) {
    const auto found = source.settings.clips.find(clipName);
    return found != source.settings.clips.end() ? found->second.events : std::vector<ClipEvent>{};
 }
 
 
 // A button drawn highlighted while what it starts is going on, such as playing forwards.
-bool StateButton(const char* label, const bool isActive) {
+bool
+StateButton(const char* label, const bool isActive) {
    std::optional<ScopedColor> color;
    if (isActive) {
       color.emplace(ImGuiCol_Button, Theme::Accent);
@@ -100,7 +105,8 @@ bool StateButton(const char* label, const bool isActive) {
 
 
 // The clip's last frame index: frames are numbered from 0, at its start, to this, at its end.
-int64_t GetLastFrame(const Clip& clip) {
+int64_t
+GetLastFrame(const Clip& clip) {
    return std::max<int64_t>(static_cast<int64_t>(clip.GetFrameCount()) - 1, 0);
 }
 
@@ -113,7 +119,8 @@ int64_t GetLastFrame(const Clip& clip) {
 // loop, so that stepping forwards from its last frame to its first moves the character a frame
 // on, as playing would, rather than all the way back to where the clip started. The two ways
 // end in the same pose, and differ only in how many strides the character has taken.
-rtm::vqvf GetScrubMotion(const Clip& clip, const float from, const float to, const bool isLooping) {
+rtm::vqvf
+GetScrubMotion(const Clip& clip, const float from, const float to, const bool isLooping) {
    const float duration = clip.GetDuration();
    const auto between = [&](const float a, const float b) {
       return rtm::vqv_mul(SampleRootMotion(clip, b * duration), rtm::vqv_inverse(SampleRootMotion(clip, a * duration)));
@@ -127,18 +134,21 @@ rtm::vqvf GetScrubMotion(const Clip& clip, const float from, const float to, con
 }
 
 
-bool IsIdentity(const rtm::vqvf& motion) {
+bool
+IsIdentity(const rtm::vqvf& motion) {
    return rtm::vector_all_equal3(motion.translation, rtm::vector_zero()) && rtm::quat_get_w(motion.rotation) == 1.0f;
 }
 
 
-Transform Inverse(const Transform& transform) {
+Transform
+Inverse(const Transform& transform) {
    return RelativeTransform(Transform{}, transform, Transform{});
 }
 
 
 // The time of the frame nearest to seconds.
-float SnapToFrame(const Clip& clip, const float seconds) {
+float
+SnapToFrame(const Clip& clip, const float seconds) {
    const int64_t lastFrame = GetLastFrame(clip);
    const float duration = clip.GetDuration();
    if (lastFrame == 0 || !(duration > 0.0f)) {
@@ -175,7 +185,8 @@ ClipViewerPanel::~ClipViewerPanel() {
 }
 
 
-void ClipViewerPanel::Open(const AssetId clip) {
+void
+ClipViewerPanel::Open(const AssetId clip) {
    if (clip != m_Clip) {
       m_Clip = clip;
       m_EditedEvents.clear();
@@ -199,7 +210,8 @@ void ClipViewerPanel::Open(const AssetId clip) {
 }
 
 
-void ClipViewerPanel::BuildPreview() {
+void
+ClipViewerPanel::BuildPreview() {
    m_Scene = Scene();
    m_Character = {};
    m_Problem.clear();
@@ -266,7 +278,8 @@ void ClipViewerPanel::BuildPreview() {
 }
 
 
-void ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
+void
+ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    m_Animation.InvalidateAssets(ids);
    if (m_Renderer) {
       m_Renderer->InvalidateAssets(ids);
@@ -291,7 +304,8 @@ void ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 }
 
 
-void ClipViewerPanel::Update(const float deltaTime) {
+void
+ClipViewerPanel::Update(const float deltaTime) {
    if (!IsOpen() || m_Character.IsNull()) {
       return;
    }
@@ -332,7 +346,8 @@ void ClipViewerPanel::Update(const float deltaTime) {
 }
 
 
-void ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+void
+ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
    PKZL_PROFILE_FUNCTION();
    if (!m_IsImagePlaced || !m_Renderer) {
       return;
@@ -358,7 +373,8 @@ void ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIn
 }
 
 
-SceneView ClipViewerPanel::GetSceneView() const {
+SceneView
+ClipViewerPanel::GetSceneView() const {
    return {
       .viewMatrix = m_Camera.GetViewMatrix(),
       .position = m_Camera.GetPosition(),
@@ -381,7 +397,8 @@ SceneView ClipViewerPanel::GetSceneView() const {
 // ApplyRootMotion works it out for the Animator's entity. Root motion is relative to where the
 // character faces, so each step is applied before the placement so far, as an entity's motion
 // is applied before its Transform.
-void ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
+void
+ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
    if (IsIdentity(motion) || !m_Scene.IsValid(m_Character)) {
       return;
    }
@@ -399,7 +416,8 @@ void ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
 }
 
 
-void ClipViewerPanel::ResetRootMotion() {
+void
+ClipViewerPanel::ResetRootMotion() {
    m_RootPlacement = {};
    m_LastTime = 0.0f;
    m_Trail.clear();
@@ -407,13 +425,15 @@ void ClipViewerPanel::ResetRootMotion() {
 }
 
 
-rtm::vector4f ClipViewerPanel::GetRootPosition() const {
+rtm::vector4f
+ClipViewerPanel::GetRootPosition() const {
    const Entity skeleton = m_Scene.IsValid(m_Character) ? FindAnimatedSkeleton(m_Scene, m_Character) : Entity{};
    return skeleton.IsNull() ? rtm::vector_zero() : m_Scene.ComputeWorldTransform(skeleton).Translation;
 }
 
 
-void ClipViewerPanel::UpdateTrail(const float deltaTime) {
+void
+ClipViewerPanel::UpdateTrail(const float deltaTime) {
    for (Breadcrumb& breadcrumb : m_Trail) {
       breadcrumb.Age += deltaTime;
    }
@@ -443,7 +463,8 @@ void ClipViewerPanel::UpdateTrail(const float deltaTime) {
 // are an editor overlay, not part of what is previewed, and a few dots need no pipeline of their
 // own. The cost is that the character never hides them, which for marks on the ground behind it
 // hardly matters. Each is projected as the renderer projects the scene (see Camera.h).
-void ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) const {
+void
+ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) const {
    if (m_Trail.empty()) {
       return;
    }
@@ -485,17 +506,20 @@ void ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) cons
 }
 
 
-Animator* ClipViewerPanel::FindAnimator() {
+Animator*
+ClipViewerPanel::FindAnimator() {
    return m_Scene.IsValid(m_Character) ? m_Scene.TryGet<Animator>(m_Character) : nullptr;
 }
 
 
-const ClipAsset* ClipViewerPanel::FindClipAsset() {
+const ClipAsset*
+ClipViewerPanel::FindClipAsset() {
    return m_Clip.IsNull() ? nullptr : m_Animation.FindClip(m_Clip);
 }
 
 
-void ClipViewerPanel::OnImGui(EditorContext&) {
+void
+ClipViewerPanel::OnImGui(EditorContext&) {
    const auto showMessage = [](const char* message) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("%s", message);
@@ -535,7 +559,8 @@ void ClipViewerPanel::OnImGui(EditorContext&) {
 
 // Space plays and pauses, the left and right arrows step a frame, and Home and End jump to the
 // ends, while the panel has the focus and no text is being typed.
-void ClipViewerPanel::HandleShortcuts(const Clip& clip) {
+void
+ClipViewerPanel::HandleShortcuts(const Clip& clip) {
    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || ImGui::GetIO().WantTextInput) {
       return;
    }
@@ -561,7 +586,8 @@ void ClipViewerPanel::HandleShortcuts(const Clip& clip) {
 
 // Stepping and jumping pause on a frame, so that it can be looked at. Stepping past an end of a
 // looping clip comes round to the other end.
-void ClipViewerPanel::PauseAtFrame(const Clip& clip, int64_t frame) {
+void
+ClipViewerPanel::PauseAtFrame(const Clip& clip, int64_t frame) {
    Animator& animator = *FindAnimator();
    const int64_t lastFrame = GetLastFrame(clip);
    if (animator.IsLooping && lastFrame > 0) {
@@ -575,7 +601,8 @@ void ClipViewerPanel::PauseAtFrame(const Clip& clip, int64_t frame) {
 
 // A clip that does not loop, and has stopped at the end it is asked to play towards, starts again
 // from the other end.
-void ClipViewerPanel::Play(const float direction) {
+void
+ClipViewerPanel::Play(const float direction) {
    Animator& animator = *FindAnimator();
    if (!animator.IsLooping && (direction > 0.0f ? animator.Time >= 1.0f : animator.Time <= 0.0f)) {
       animator.Time = direction > 0.0f ? 0.0f : 1.0f;
@@ -584,7 +611,8 @@ void ClipViewerPanel::Play(const float direction) {
 }
 
 
-void ClipViewerPanel::DrawToolbar(const Clip& clip) {
+void
+ClipViewerPanel::DrawToolbar(const Clip& clip) {
    Animator& animator = *FindAnimator();
    const int64_t lastFrame = GetLastFrame(clip);
    const auto currentFrame = static_cast<int64_t>(std::lround(animator.Time * static_cast<float>(lastFrame)));
@@ -650,7 +678,8 @@ void ClipViewerPanel::DrawToolbar(const Clip& clip) {
 }
 
 
-void ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
+void
+ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
    if (!ImGui::BeginChild("Preview", {0.0f, height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
       ImGui::EndChild();
@@ -727,7 +756,8 @@ void ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
 }
 
 
-void ClipViewerPanel::Resize(const uint32_t width, const uint32_t height) {
+void
+ClipViewerPanel::Resize(const uint32_t width, const uint32_t height) {
    // As the viewport: the old textures may be in use by frames in flight.
    m_Device.WaitIdle();
    m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
@@ -742,7 +772,8 @@ void ClipViewerPanel::Resize(const uint32_t width, const uint32_t height) {
 // flag scrubs: the clip pauses, and shows the frame under the mouse. Both snap to frames, as a
 // clip has nothing between them but interpolation; holding Alt lets go of the snapping.
 // Double-clicking adds an event where it was clicked.
-void ClipViewerPanel::DrawTimeline(const Clip& clip) {
+void
+ClipViewerPanel::DrawTimeline(const Clip& clip) {
    Animator& animator = *FindAnimator();
    const float duration = clip.GetDuration();
    const int64_t lastFrame = GetLastFrame(clip);
@@ -858,7 +889,8 @@ void ClipViewerPanel::DrawTimeline(const Clip& clip) {
 }
 
 
-void ClipViewerPanel::DrawEvents(const Clip& clip) {
+void
+ClipViewerPanel::DrawEvents(const Clip& clip) {
    Animator& animator = *FindAnimator();
    const float duration = clip.GetDuration();
 
@@ -952,7 +984,8 @@ void ClipViewerPanel::DrawEvents(const Clip& clip) {
 }
 
 
-void ClipViewerPanel::SyncEvents() {
+void
+ClipViewerPanel::SyncEvents() {
    const AssetSource* source = m_Database.FindSource(m_Source);
    if (source == nullptr) {
       return;
@@ -972,7 +1005,8 @@ void ClipViewerPanel::SyncEvents() {
 
 // The rest of the model's import settings are left as they are saved: only the clip's events
 // change, so that applying here never applies, or loses, settings being edited elsewhere.
-void ClipViewerPanel::ApplyEvents() {
+void
+ClipViewerPanel::ApplyEvents() {
    const AssetSource* source = m_Database.FindSource(m_Source);
    // A model being compiled cannot have its settings changed (see AssetDatabase.h); the edits
    // stay, to be applied once it is done.

@@ -76,7 +76,8 @@ void ReportScriptApiException(std::string_view function) noexcept;
 // Every API function is called from managed code and must not let an exception escape; this keeps
 // each one's body to what it does.
 template<typename Function>
-auto CallSafely(const std::string_view name, const std::invoke_result_t<Function> failure, Function&& function) noexcept {
+auto
+CallSafely(const std::string_view name, const std::invoke_result_t<Function> failure, Function&& function) noexcept {
    try {
       return function();
    } catch (...) {

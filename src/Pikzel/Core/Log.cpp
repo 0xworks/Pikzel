@@ -41,7 +41,8 @@ protected:
 };
 
 
-void Init() {
+void
+Init() {
    assert(!s_CoreLogger && !s_AppLogger && "Log::Init() called twice");
 
    // Both loggers write to standard output through one shared sink, so that their
@@ -71,7 +72,8 @@ void Init() {
 }
 
 
-void Shutdown() {
+void
+Shutdown() {
    if (s_CoreLogger) {
       PKZL_CORE_LOG_DEBUG("Logging shut down");
    }
@@ -81,13 +83,15 @@ void Shutdown() {
 }
 
 
-spdlog::logger& GetCoreLogger() {
+spdlog::logger&
+GetCoreLogger() {
    assert(s_CoreLogger && "Log::Init() must be called before logging");
    return *s_CoreLogger;
 }
 
 
-spdlog::logger& GetAppLogger() {
+spdlog::logger&
+GetAppLogger() {
    assert(s_AppLogger && "Log::Init() must be called before logging");
    return *s_AppLogger;
 }
@@ -105,12 +109,14 @@ Capture::~Capture() {
 }
 
 
-std::vector<CapturedMessage> Capture::Take() {
+std::vector<CapturedMessage>
+Capture::Take() {
    return std::exchange(m_Messages, {});
 }
 
 
-void Replay(const std::vector<CapturedMessage>& messages) {
+void
+Replay(const std::vector<CapturedMessage>& messages) {
    for (const CapturedMessage& message : messages) {
       message.logger->log(message.level, "{}", message.text);
    }

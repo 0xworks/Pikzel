@@ -109,12 +109,14 @@ struct ImportContext {
 };
 
 
-std::string ToString(const ufbx_string& text) {
+std::string
+ToString(const ufbx_string& text) {
    return {text.data, text.length};
 }
 
 
-uint32_t ToUint32(const std::size_t value, const std::string_view what) {
+uint32_t
+ToUint32(const std::size_t value, const std::string_view what) {
    if (value > std::numeric_limits<uint32_t>::max()) {
       throw std::runtime_error(std::format("Too many {} ({})", what, value));
    }
@@ -122,7 +124,8 @@ uint32_t ToUint32(const std::size_t value, const std::string_view what) {
 }
 
 
-std::string DescribeError(const ufbx_error& error) {
+std::string
+DescribeError(const ufbx_error& error) {
    std::string description = ToString(error.description);
    if (error.info_length > 0) {
       description += std::format(" ({})", std::string_view(error.info, error.info_length));
@@ -131,7 +134,8 @@ std::string DescribeError(const ufbx_error& error) {
 }
 
 
-ScenePtr LoadScene(const std::filesystem::path& path, const bool isGeometryNeeded) {
+ScenePtr
+LoadScene(const std::filesystem::path& path, const bool isGeometryNeeded) {
    ufbx_load_opts options = {};
 
    // Convert to the engine's space: right-handed, Y up, metres. MODIFY_GEOMETRY folds the
@@ -177,7 +181,8 @@ ScenePtr LoadScene(const std::filesystem::path& path, const bool isGeometryNeede
 // ufbx_matrix is for column vectors (p' = M p), stored as four columns: the x, y and z axes
 // and the translation. The engine uses row vectors (p' = p M), whose matrix is the
 // transpose, so each column becomes a row.
-rtm::matrix3x4f ToRowVectorMatrix(const ufbx_matrix& matrix) {
+rtm::matrix3x4f
+ToRowVectorMatrix(const ufbx_matrix& matrix) {
    const auto row = [&](const std::size_t column, const float w) {
       const ufbx_vec3& c = matrix.cols[column];
       return rtm::vector_set(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z), w);
@@ -186,7 +191,8 @@ rtm::matrix3x4f ToRowVectorMatrix(const ufbx_matrix& matrix) {
 }
 
 
-rtm::vqvf ToVqv(const ufbx_transform& transform) {
+rtm::vqvf
+ToVqv(const ufbx_transform& transform) {
    const ufbx_quat& r = transform.rotation;
    const ufbx_vec3& t = transform.translation;
    const ufbx_vec3& s = transform.scale;
@@ -199,7 +205,8 @@ rtm::vqvf ToVqv(const ufbx_transform& transform) {
 
 // The last component of a path, whichever separator it uses: FBX files written on Windows
 // hold backslash-separated paths, which other platforms would not split.
-std::string_view GetFileName(const std::string_view path) {
+std::string_view
+GetFileName(const std::string_view path) {
    const std::size_t separator = path.find_last_of("/\\");
    return separator == std::string_view::npos ? path : path.substr(separator + 1);
 }
@@ -210,7 +217,8 @@ std::string_view GetFileName(const std::string_view path) {
 // file. A file made on another machine often holds paths that only existed there, so when
 // neither exists, the texture's file name is looked for next to the FBX file and in a
 // Textures folder beside or above it, which is how downloaded models are commonly laid out.
-std::optional<std::filesystem::path> FindTextureFile(const std::filesystem::path& directory, const ufbx_texture_file& file) {
+std::optional<std::filesystem::path>
+FindTextureFile(const std::filesystem::path& directory, const ufbx_texture_file& file) {
    std::vector<std::filesystem::path> candidates;
    // ufbx resolves filename against the FBX file's directory.
    for (const ufbx_string& path : {file.filename, file.absolute_filename}) {
@@ -241,7 +249,8 @@ std::optional<std::filesystem::path> FindTextureFile(const std::filesystem::path
 // The file texture behind a material map, or nothing if the map has no texture (or has one
 // that is switched off). Layered and procedural textures are reduced to their first file
 // texture, which is usually the one that matters.
-const ufbx_texture* GetFileTexture(ImportContext& context, const ufbx_material_map& map) {
+const ufbx_texture*
+GetFileTexture(ImportContext& context, const ufbx_material_map& map) {
    if (map.texture == nullptr || !map.texture_enabled) {
       return nullptr;
    }
@@ -268,7 +277,8 @@ const ufbx_texture* GetFileTexture(ImportContext& context, const ufbx_material_m
 
 // Where a texture's image comes from, or nothing (with a warning, once per file) if it is
 // neither embedded nor found on disk.
-std::optional<ImageSource> FindImageSource(ImportContext& context, const ufbx_texture& texture) {
+std::optional<ImageSource>
+FindImageSource(ImportContext& context, const ufbx_texture& texture) {
    const ufbx_texture_file& file = context.scene.texture_files.data[texture.file_index];
    if (file.content.size > 0) {
       return ImageSource{.content = std::span(static_cast<const std::byte*>(file.content.data), file.content.size)};
@@ -283,7 +293,8 @@ std::optional<ImageSource> FindImageSource(ImportContext& context, const ufbx_te
 }
 
 
-std::string GetImageName(const ufbx_texture& texture) {
+std::string
+GetImageName(const ufbx_texture& texture) {
    const std::string name = ToString(texture.name);
    return name.empty() ? std::string(GetFileName({texture.relative_filename.data, texture.relative_filename.length})) : name;
 }
@@ -291,7 +302,8 @@ std::string GetImageName(const ufbx_texture& texture) {
 
 // Resolves a texture to an image in ModelData::images, adding the image (still to be
 // decoded) the first time it is used.
-std::optional<uint32_t> ImportTexture(ImportContext& context, const ufbx_texture* texture, const ColorSpace colorSpace) {
+std::optional<uint32_t>
+ImportTexture(ImportContext& context, const ufbx_texture* texture, const ColorSpace colorSpace) {
    if (texture == nullptr) {
       return std::nullopt;
    }
@@ -321,7 +333,8 @@ std::optional<uint32_t> ImportTexture(ImportContext& context, const ufbx_texture
 // Packs a material's roughness and metalness textures (either may be missing) into one
 // image, roughness in green and metalness in blue. If both are the same file, it is taken to
 // be packed that way already, as glTF-style exporters write it.
-std::optional<uint32_t> ImportRoughnessMetalness(ImportContext& context, const ufbx_texture* roughness, const ufbx_texture* metalness, const bool isRoughnessInverted) {
+std::optional<uint32_t>
+ImportRoughnessMetalness(ImportContext& context, const ufbx_texture* roughness, const ufbx_texture* metalness, const bool isRoughnessInverted) {
    if (roughness == nullptr && metalness == nullptr) {
       return std::nullopt;
    }
@@ -356,7 +369,8 @@ std::optional<uint32_t> ImportRoughnessMetalness(ImportContext& context, const u
 }
 
 
-ImageData DecodeSource(const ImageSource& source, const ColorSpace colorSpace) {
+ImageData
+DecodeSource(const ImageSource& source, const ColorSpace colorSpace) {
    if (!source.content.empty()) {
       return DecodeImage(source.content, colorSpace);
    }
@@ -373,7 +387,8 @@ ImageData DecodeSource(const ImageSource& source, const ColorSpace colorSpace) {
 // the material's factor alone sets that value. The sources must be the same size; if they
 // are not, the metalness image is left out, as resizing one to match is not worth the code
 // for a case that well-made assets do not have.
-ImageData PackRoughnessMetalness(const PendingImage& pending) {
+ImageData
+PackRoughnessMetalness(const PendingImage& pending) {
    std::optional<ImageData> roughness;
    std::optional<ImageData> metalness;
    if (pending.roughness) {
@@ -417,7 +432,8 @@ ImageData PackRoughnessMetalness(const PendingImage& pending) {
 
 // Decodes every imported image and builds its mip chain, in parallel, as GltfImporter does
 // (see DecodeImages there for why it is arranged this way).
-void DecodeImages(ImportContext& context) {
+void
+DecodeImages(ImportContext& context) {
    std::vector<std::exception_ptr> errors(context.model.images.size());
    // Logged after the loop, in the images' order, from the importing thread: messages logged
    // on the parallel algorithm's threads would come out in a different order each time, and
@@ -459,7 +475,8 @@ void DecodeImages(ImportContext& context) {
 
 // A value from a map, clamped to [0, 1]. Where a texture is connected the value is 1, as the
 // texture replaces it (see ImportMaterial).
-float GetUnitValue(const ufbx_material_map& map, const bool hasTexture) {
+float
+GetUnitValue(const ufbx_material_map& map, const bool hasTexture) {
    return hasTexture ? 1.0f : std::clamp(static_cast<float>(map.value_real), 0.0f, 1.0f);
 }
 
@@ -472,7 +489,8 @@ float GetUnitValue(const ufbx_material_map& map, const bool hasTexture) {
 // different, artistic control). Scalar textures are single-channel images, which the renderer
 // reads from whichever channel the glTF packing uses (red, green or alpha): red and green
 // read a grey image's value, but alpha does not, so a sheen roughness texture is left out.
-void ImportCoat(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
+void
+ImportCoat(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
    const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
    if (!fbxMaterial.features.coat.enabled || !(pbr.coat_factor.value_real > 0.0)) {
       return;
@@ -493,7 +511,8 @@ void ImportCoat(ImportContext& context, const ufbx_material& fbxMaterial, Materi
 
 // Sheen becomes fuzz, as glTF's does (see ImportSheen in GltfImporter.cpp), but these models give
 // sheen a weight of its own, so the weight and color carry over directly.
-void ImportSheen(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
+void
+ImportSheen(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
    const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
    if (!fbxMaterial.features.sheen.enabled || !(pbr.sheen_factor.value_real > 0.0)) {
       return;
@@ -513,7 +532,8 @@ void ImportSheen(ImportContext& context, const ufbx_material& fbxMaterial, Mater
 // is in the file's units, which are converted to metres. FBX has no thickness, so a transmissive
 // solid imports with none, which refracts and absorbs nothing until one is given in the editor;
 // a surface marked thin-walled needs none.
-void ImportTransmission(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
+void
+ImportTransmission(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
    const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
    if (!fbxMaterial.features.transmission.enabled || !(pbr.transmission_factor.value_real > 0.0)) {
       return;
@@ -532,7 +552,8 @@ void ImportTransmission(ImportContext& context, const ufbx_material& fbxMaterial
 
 // A thin film's thickness is in nanometres in these models, as in glTF, and in micrometres in
 // OpenPBR.
-void ImportThinFilm(const ufbx_material& fbxMaterial, MaterialData& material) {
+void
+ImportThinFilm(const ufbx_material& fbxMaterial, MaterialData& material) {
    const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
    if (!(pbr.thin_film_thickness.value_real > 0.0)) {
       return;
@@ -549,7 +570,8 @@ void ImportThinFilm(const ufbx_material& fbxMaterial, MaterialData& material) {
 // same physically based maps, which carry over as glTF's do (see ImportMaterial in
 // GltfImporter.cpp): base color, metalness and roughness as they are, and emission converted
 // from its unitless value with SetGltfEmission.
-MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMaterial) {
+MaterialData
+ImportMaterial(ImportContext& context, const ufbx_material& fbxMaterial) {
    MaterialData material;
    material.name = ToString(fbxMaterial.name);
    const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
@@ -655,7 +677,8 @@ static_assert(sizeof(Corner) == sizeof(MeshVertex) + sizeof(SkinVertex), "Corner
 
 // A vertex's skinning data: its four largest weights (ufbx sorts them, largest first),
 // scaled to sum to 1. A vertex with no weight at all is bound wholly to the first joint.
-SkinVertex GetSkinVertex(const ufbx_skin_deformer& skin, const uint32_t vertex) {
+SkinVertex
+GetSkinVertex(const ufbx_skin_deformer& skin, const uint32_t vertex) {
    SkinVertex result;
    if (vertex >= skin.vertices.count) {
       result.weights = {1.0f, 0.0f, 0.0f, 0.0f};
@@ -681,7 +704,8 @@ SkinVertex GetSkinVertex(const ufbx_skin_deformer& skin, const uint32_t vertex) 
 }
 
 
-Corner GetCorner(const ufbx_mesh& mesh, const ufbx_skin_deformer* skin, const uint32_t index) {
+Corner
+GetCorner(const ufbx_mesh& mesh, const ufbx_skin_deformer* skin, const uint32_t index) {
    Corner corner = {};
    const ufbx_vec3 position = mesh.vertex_position.values.data[mesh.vertex_position.indices.data[index]];
    corner.vertex.position = {static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z)};
@@ -703,7 +727,8 @@ Corner GetCorner(const ufbx_mesh& mesh, const ufbx_skin_deformer* skin, const ui
 
 // The materials a node gives its mesh's material parts. A node can override the mesh's own
 // materials, so instances of one mesh can look different.
-std::vector<const ufbx_material*> GetInstanceMaterials(const ufbx_node& node, const ufbx_mesh& mesh) {
+std::vector<const ufbx_material*>
+GetInstanceMaterials(const ufbx_node& node, const ufbx_mesh& mesh) {
    std::vector<const ufbx_material*> materials;
    for (std::size_t i = 0; i < mesh.material_parts.count; ++i) {
       if (i < node.materials.count) {
@@ -719,7 +744,8 @@ std::vector<const ufbx_material*> GetInstanceMaterials(const ufbx_node& node, co
 
 
 // Appends one material part of a mesh, triangulated, as a submesh.
-void ImportMeshPart(ImportContext& context, const ufbx_mesh& fbxMesh, const ufbx_mesh_part& part, const std::optional<uint32_t> material, MeshData& mesh) {
+void
+ImportMeshPart(ImportContext& context, const ufbx_mesh& fbxMesh, const ufbx_mesh_part& part, const std::optional<uint32_t> material, MeshData& mesh) {
    ModelData& model = context.model;
    const ufbx_skin_deformer* skin = fbxMesh.skin_deformers.count > 0 ? fbxMesh.skin_deformers.data[0] : nullptr;
 
@@ -804,7 +830,8 @@ void ImportMeshPart(ImportContext& context, const ufbx_mesh& fbxMesh, const ufbx
 
 // The ModelData::meshes index of a mesh as a node places it, importing it the first time
 // that mesh is placed with those materials.
-uint32_t ImportMeshInstance(ImportContext& context, const ufbx_node& node, const std::vector<std::optional<uint32_t>>& materialIndices) {
+uint32_t
+ImportMeshInstance(ImportContext& context, const ufbx_node& node, const std::vector<std::optional<uint32_t>>& materialIndices) {
    const ufbx_mesh& fbxMesh = *node.mesh;
    MeshKey key{&fbxMesh, GetInstanceMaterials(node, fbxMesh)};
    if (const auto it = context.meshIndices.find(key); it != context.meshIndices.end()) {
@@ -858,7 +885,8 @@ uint32_t ImportMeshInstance(ImportContext& context, const ufbx_node& node, const
 // Creates a ModelData node for every node of the scene but its implicit root, whose children
 // become the model's root nodes. Nodes are visited depth first, so that each comes after its
 // parent, with an explicit stack so that a deep hierarchy cannot overflow the call stack.
-void ImportNodes(ImportContext& context) {
+void
+ImportNodes(ImportContext& context) {
    const ufbx_scene& scene = context.scene;
    ModelData& model = context.model;
    context.nodeIndices.assign(scene.nodes.count, std::nullopt);
@@ -898,7 +926,8 @@ void ImportNodes(ImportContext& context) {
 }
 
 
-SkinData ImportSkin(const ImportContext& context, const ufbx_skin_deformer& deformer) {
+SkinData
+ImportSkin(const ImportContext& context, const ufbx_skin_deformer& deformer) {
    SkinData skin;
    skin.name = ToString(deformer.name);
    if (deformer.clusters.count > std::numeric_limits<uint16_t>::max() + 1u) {
@@ -920,7 +949,8 @@ SkinData ImportSkin(const ImportContext& context, const ufbx_skin_deformer& defo
 
 
 // Gives each node its mesh (and, for a skinned mesh, its skin).
-void ImportNodeMeshes(ImportContext& context, const std::vector<std::optional<uint32_t>>& materialIndices) {
+void
+ImportNodeMeshes(ImportContext& context, const std::vector<std::optional<uint32_t>>& materialIndices) {
    const ufbx_scene& scene = context.scene;
    for (std::size_t i = 0; i < scene.nodes.count; ++i) {
       const ufbx_node& fbxNode = *scene.nodes.data[i];
@@ -940,7 +970,8 @@ void ImportNodeMeshes(ImportContext& context, const std::vector<std::optional<ui
 // --- Animation ---
 
 template<typename Key, typename ToValue>
-void AddChannel(AnimationData& animation, const uint32_t node, const AnimationPath path, const Key* keys, const std::size_t count, ToValue toValue) {
+void
+AddChannel(AnimationData& animation, const uint32_t node, const AnimationPath path, const Key* keys, const std::size_t count, ToValue toValue) {
    if (count == 0) {
       return;
    }
@@ -967,7 +998,8 @@ void AddChannel(AnimationData& animation, const uint32_t node, const AnimationPa
 // Bakes an animation stack into linearly interpolated keys per node (see ufbx_bake_anim): FBX
 // curves are cubic, per Euler angle and per property, in several rotation orders, so they are
 // evaluated by ufbx rather than kept as they are.
-AnimationData ImportAnimation(ImportContext& context, const ufbx_anim_stack& stack) {
+AnimationData
+ImportAnimation(ImportContext& context, const ufbx_anim_stack& stack) {
    ufbx_bake_opts options = {};
    options.trim_start_time = true;
    options.resample_rate = s_BakeSampleRate;
@@ -1002,7 +1034,8 @@ AnimationData ImportAnimation(ImportContext& context, const ufbx_anim_stack& sta
 // Logs the problems ufbx worked around while loading (broken indices, bad strings and the
 // like), one line per kind of problem. ufbx reports some per element, which for a damaged
 // file can be many of the same.
-void ReportUfbxWarnings(const std::filesystem::path& path, const ufbx_scene& scene) {
+void
+ReportUfbxWarnings(const std::filesystem::path& path, const ufbx_scene& scene) {
    std::map<std::string, std::size_t> counts;
    for (std::size_t i = 0; i < scene.metadata.warnings.count; ++i) {
       const ufbx_warning& warning = scene.metadata.warnings.data[i];
@@ -1016,7 +1049,8 @@ void ReportUfbxWarnings(const std::filesystem::path& path, const ufbx_scene& sce
 }
 
 
-ModelData ImportFbx(const std::filesystem::path& path) {
+ModelData
+ImportFbx(const std::filesystem::path& path) {
    const auto startTime = std::chrono::steady_clock::now();
    const ScenePtr scene = LoadScene(path, true);
    ReportUfbxWarnings(path, *scene);
@@ -1073,7 +1107,8 @@ ModelData ImportFbx(const std::filesystem::path& path) {
 }
 
 
-std::vector<std::filesystem::path> ListFbxDependencies(const std::filesystem::path& path) {
+std::vector<std::filesystem::path>
+ListFbxDependencies(const std::filesystem::path& path) {
    const ScenePtr scene = LoadScene(path, false);
    const std::filesystem::path directory = path.parent_path();
 

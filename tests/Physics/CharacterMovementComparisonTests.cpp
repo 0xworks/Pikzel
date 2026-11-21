@@ -20,25 +20,29 @@ namespace {
 
 constexpr float FrameTime = 1.0f / 60.0f;
 
-pk::Entity AddCharacter(PhysicsFixture& fixture, const pk::CharacterMovement movement) {
+pk::Entity
+AddCharacter(PhysicsFixture& fixture, const pk::CharacterMovement movement) {
    const pk::Entity entity = fixture.scene.CreateEntity("Character");
    fixture.scene.Add<pk::CharacterController>(entity, pk::CharacterController{.Movement = movement});
    return entity;
 }
 
 
-float GetX(const PhysicsFixture& fixture, const pk::Entity entity) {
+float
+GetX(const PhysicsFixture& fixture, const pk::Entity entity) {
    return rtm::vector_get_x(fixture.GetPosition(entity));
 }
 
 
-float GetY(const PhysicsFixture& fixture, const pk::Entity entity) {
+float
+GetY(const PhysicsFixture& fixture, const pk::Entity entity) {
    return rtm::vector_get_y(fixture.GetPosition(entity));
 }
 
 
 // How far a 1 m ball, thrown at a character standing still at 6 m/s, knocks it.
-float KnockedDistance(const pk::CharacterMovement movement) {
+float
+KnockedDistance(const pk::CharacterMovement movement) {
    PhysicsFixture fixture;
    fixture.AddGround();
    const pk::Entity character = AddCharacter(fixture, movement);
@@ -55,7 +59,8 @@ float KnockedDistance(const pk::CharacterMovement movement) {
 
 
 // How fast the character measured itself going along X at the last physics step.
-float GetGroundSpeed(const PhysicsFixture& fixture, const pk::Entity character) {
+float
+GetGroundSpeed(const PhysicsFixture& fixture, const pk::Entity character) {
    return fixture.scene.Get<pk::CharacterController>(character).GroundVelocity.x;
 }
 
@@ -68,7 +73,8 @@ struct PushResult {
 
 // How far a character walking at 3 m/s for 2 s pushes a 1 m cube weighing a tonne, and how fast
 // it measured itself going at the end. maxPushForce is for a kinematic character.
-PushResult Push(const pk::CharacterMovement movement, const float maxPushForce = pk::CharacterController{}.MaxPushForce) {
+PushResult
+Push(const pk::CharacterMovement movement, const float maxPushForce = pk::CharacterController{}.MaxPushForce) {
    PhysicsFixture fixture;
    fixture.AddGround();
    const pk::Entity character = fixture.scene.CreateEntity("Character");

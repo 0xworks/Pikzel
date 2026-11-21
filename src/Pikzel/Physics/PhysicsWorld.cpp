@@ -54,27 +54,32 @@ struct BodySettings {
 };
 
 
-bool AreEqual(const rtm::vector4f a, const rtm::vector4f b) {
+bool
+AreEqual(const rtm::vector4f a, const rtm::vector4f b) {
    return rtm::vector_all_equal3(a, b);
 }
 
 
-bool AreEqual(const Collider& a, const Collider& b) {
+bool
+AreEqual(const Collider& a, const Collider& b) {
    return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.TubeRadius == b.TubeRadius && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution && a.Layer == b.Layer && a.IsSensor == b.IsSensor;
 }
 
 
-bool AreEqual(const b3Filter& a, const b3Filter& b) {
+bool
+AreEqual(const b3Filter& a, const b3Filter& b) {
    return a.categoryBits == b.categoryBits && a.maskBits == b.maskBits && a.groupIndex == b.groupIndex;
 }
 
 
-bool AreEqual(const RigidBody& a, const RigidBody& b) {
+bool
+AreEqual(const RigidBody& a, const RigidBody& b) {
    return a.Type == b.Type && a.LinearDamping == b.LinearDamping && a.AngularDamping == b.AngularDamping && a.GravityScale == b.GravityScale && a.CanSleep == b.CanSleep;
 }
 
 
-bool AreEqual(const BodySettings& a, const BodySettings& b) {
+bool
+AreEqual(const BodySettings& a, const BodySettings& b) {
    if (!AreEqual(a.collider, b.collider) || !AreEqual(a.scale, b.scale) || !AreEqual(a.filter, b.filter) || a.body.has_value() != b.body.has_value()) {
       return false;
    }
@@ -84,18 +89,21 @@ bool AreEqual(const BodySettings& a, const BodySettings& b) {
 
 // Whether two Transforms place an entity the same. Scale is left out: a change of scale changes
 // the body's shape, which BodySettings catches.
-bool IsSamePlacement(const Transform& a, const Transform& b) {
+bool
+IsSamePlacement(const Transform& a, const Transform& b) {
    return AreEqual(a.Translation, b.Translation) && rtm::vector_all_equal(rtm::quat_to_vector(a.Rotation), rtm::quat_to_vector(b.Rotation));
 }
 
 
-BodyType GetSettingsBodyType(const BodySettings& settings) {
+BodyType
+GetSettingsBodyType(const BodySettings& settings) {
    // A Collider without a RigidBody is scenery.
    return settings.body ? settings.body->Type : BodyType::Static;
 }
 
 
-b3BodyType ToB3BodyType(const BodyType type) {
+b3BodyType
+ToB3BodyType(const BodyType type) {
    switch (type) {
       case BodyType::Static:
          return b3_staticBody;
@@ -108,7 +116,8 @@ b3BodyType ToB3BodyType(const BodyType type) {
 }
 
 
-float GetLargestAxis(const rtm::vector4f scale) {
+float
+GetLargestAxis(const rtm::vector4f scale) {
    return std::max({std::abs(rtm::vector_get_x(scale)), std::abs(rtm::vector_get_y(scale)), std::abs(rtm::vector_get_z(scale))});
 }
 
@@ -116,7 +125,8 @@ float GetLargestAxis(const rtm::vector4f scale) {
 // Adds a convex hull of points to body. Box3D works out the hull's faces and edges itself
 // (b3CreateHull, a quickhull), and the shape keeps its own copy, so the hull is freed once the
 // shape has been made.
-void CreateHullShape(const b3BodyId body, const b3ShapeDef& shapeDef, const std::vector<b3Vec3>& points) {
+void
+CreateHullShape(const b3BodyId body, const b3ShapeDef& shapeDef, const std::vector<b3Vec3>& points) {
    const int count = static_cast<int>(points.size());
    b3HullData* hull = b3CreateHull(points.data(), count, count);
    if (hull == nullptr) {
@@ -132,7 +142,8 @@ void CreateHullShape(const b3BodyId body, const b3ShapeDef& shapeDef, const std:
 // of radius bottomRadius, and the same around the top, or a single point if topRadius is zero.
 // The points are scaled along each axis and then moved to centre, so the hull scales as a box
 // does: a cylinder scaled more along X than Z has an oval cross-section.
-std::vector<b3Vec3> MakeRoundHullPoints(const float bottomRadius, const float topRadius, const float height, const rtm::vector4f scale, const rtm::vector4f center) {
+std::vector<b3Vec3>
+MakeRoundHullPoints(const float bottomRadius, const float topRadius, const float height, const rtm::vector4f scale, const rtm::vector4f center) {
    const auto place = [&](const float x, const float y, const float z) {
       return ToB3Vector(rtm::vector_add(center, rtm::vector_mul(rtm::vector_set(x, y, z), scale)));
    };
@@ -165,7 +176,8 @@ std::vector<b3Vec3> MakeRoundHullPoints(const float bottomRadius, const float to
 //    should be noticed by sensors (a visitor) must too. Static shapes are not visitors: they do
 //    not move, so they cannot enter or leave a sensor, and a trigger placed on the floor would
 //    otherwise report the floor.
-b3ShapeDef MakeShapeDef(void* userData, const b3Filter& filter, const bool isSensor, const bool isStatic) {
+b3ShapeDef
+MakeShapeDef(void* userData, const b3Filter& filter, const bool isSensor, const bool isStatic) {
    b3ShapeDef shapeDef = b3DefaultShapeDef();
    shapeDef.userData = userData;
    shapeDef.filter = filter;
@@ -179,7 +191,8 @@ b3ShapeDef MakeShapeDef(void* userData, const b3Filter& filter, const bool isSen
 
 // Adds the collider's shape to body, sized by the entity's world scale (see Collider), starting
 // from shapeDef (see MakeShapeDef).
-void CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, b3ShapeDef shapeDef) {
+void
+CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, b3ShapeDef shapeDef) {
    shapeDef.density = collider.Density;
    shapeDef.baseMaterial.friction = collider.Friction;
    shapeDef.baseMaterial.restitution = collider.Restitution;
@@ -284,19 +297,22 @@ struct PhysicsBody {
 // The entity a shape belongs to. Only for a shape that is still alive, as a query's hits are:
 // Box3D's events can name destroyed shapes, which the world looks up in its own map instead (see
 // Impl::shapeEntities).
-Entity GetEntity(const b3ShapeId shape) {
+Entity
+GetEntity(const b3ShapeId shape) {
    return static_cast<const PhysicsBody*>(b3Shape_GetUserData(shape))->entity;
 }
 
 
-bool IsKinematic(const CharacterController& controller) {
+bool
+IsKinematic(const CharacterController& controller) {
    return controller.Movement == CharacterMovement::Kinematic;
 }
 
 
 // Whether a dynamic character's body must be rebuilt for a change of settings: its capsule, mass
 // or gravity. The others are read by the mover at every step.
-bool IsSameBuild(const CharacterController& a, const CharacterController& b) {
+bool
+IsSameBuild(const CharacterController& a, const CharacterController& b) {
    return a.Radius == b.Radius && a.Height == b.Height && a.StepHeight == b.StepHeight && a.Mass == b.Mass && a.GravityScale == b.GravityScale;
 }
 
@@ -334,7 +350,8 @@ struct KinematicCharacter {
 // Reports what has changed between the entities in previous and those in current, as an End for
 // each that has gone and a Begin for each that is new, and makes previous current.
 template<typename Report>
-void ReportChanges(std::vector<Entity>& previous, const std::vector<Entity>& current, const Report& report) {
+void
+ReportChanges(std::vector<Entity>& previous, const std::vector<Entity>& current, const Report& report) {
    for (const Entity entity : previous) {
       if (!std::ranges::contains(current, entity)) {
          report(entity, TouchPhase::End);
@@ -350,37 +367,44 @@ void ReportChanges(std::vector<Entity>& previous, const std::vector<Entity>& cur
 
 
 // Which JointType each joint component is.
-constexpr JointType GetJointType(const HingeJoint&) {
+constexpr JointType
+GetJointType(const HingeJoint&) {
    return JointType::Hinge;
 }
 
 
-constexpr JointType GetJointType(const SliderJoint&) {
+constexpr JointType
+GetJointType(const SliderJoint&) {
    return JointType::Slider;
 }
 
 
-constexpr JointType GetJointType(const BallJoint&) {
+constexpr JointType
+GetJointType(const BallJoint&) {
    return JointType::Ball;
 }
 
 
-constexpr JointType GetJointType(const FixedJoint&) {
+constexpr JointType
+GetJointType(const FixedJoint&) {
    return JointType::Fixed;
 }
 
 
-constexpr JointType GetJointType(const DistanceJoint&) {
+constexpr JointType
+GetJointType(const DistanceJoint&) {
    return JointType::Distance;
 }
 
 
-constexpr JointType GetJointType(const WheelJoint&) {
+constexpr JointType
+GetJointType(const WheelJoint&) {
    return JointType::Wheel;
 }
 
 
-bool HasJointComponent(const Scene& scene, const Entity entity, const JointType type) {
+bool
+HasJointComponent(const Scene& scene, const Entity entity, const JointType type) {
    switch (type) {
       case JointType::Hinge:
          return scene.Has<HingeJoint>(entity);
@@ -403,7 +427,8 @@ bool HasJointComponent(const Scene& scene, const Entity entity, const JointType 
 // (see Box3DJoints.h): its anchors and axes, what it connects to, and whether those collide. The
 // kinds of joint have different axes, so each is compared if the kind has it.
 template<typename T>
-bool IsSameFrame(const T& a, const T& b) {
+bool
+IsSameFrame(const T& a, const T& b) {
    bool isSame = AreEqual(a.Anchor, b.Anchor) && a.ConnectedBody == b.ConnectedBody && a.CollideConnected == b.CollideConnected;
    if constexpr (requires { a.Axis; }) {
       isSame = isSame && AreEqual(a.Axis, b.Axis);
@@ -485,7 +510,8 @@ struct PhysicsTasks {
 
 
 // Box3D's enqueueTask callback: runs task(taskContext) as a job, and returns the group to wait on.
-void* EnqueueTask(b3TaskCallback* task, void* taskContext, void* userContext, const char* taskName) {
+void*
+EnqueueTask(b3TaskCallback* task, void* taskContext, void* userContext, const char* taskName) {
    PhysicsTasks& tasks = *static_cast<PhysicsTasks*>(userContext);
    if (tasks.usedCount == tasks.groups.size()) {
       tasks.groups.push_back(std::make_unique<JobGroup>(tasks.jobs));
@@ -507,12 +533,14 @@ void* EnqueueTask(b3TaskCallback* task, void* taskContext, void* userContext, co
 
 
 // Box3D's finishTask callback: returns once the task has run, running other jobs meanwhile.
-void FinishTask(void* userTask, void* /*userContext*/) {
+void
+FinishTask(void* userTask, void* /*userContext*/) {
    static_cast<JobGroup*>(userTask)->Wait();
 }
 
 
-CharacterGroundProbe ToCharacterGroundProbe(const GroundProbe& probe) {
+CharacterGroundProbe
+ToCharacterGroundProbe(const GroundProbe& probe) {
    const rtm::vector4f origin = FromB3Pos(probe.origin);
    const auto below = [&](const float distance) {
       return rtm::vector_sub(origin, rtm::vector_set(0.0f, distance, 0.0f));
@@ -1263,7 +1291,8 @@ struct ClosestHit {
 };
 
 
-float FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const float fraction, uint64_t, int, int, void* context) {
+float
+FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const float fraction, uint64_t, int, int, void* context) {
    ClosestHit& closest = *static_cast<ClosestHit*>(context);
    const Entity entity = GetEntity(shape);
    if (entity == closest.ignored) {
@@ -1288,7 +1317,8 @@ PhysicsWorld::PhysicsWorld(JobPool& jobs)
 PhysicsWorld::~PhysicsWorld() = default;
 
 
-void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
+void
+PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
    if (B3_IS_NULL(m_Impl->worldId)) {
       m_Impl->Create();
@@ -1313,29 +1343,34 @@ void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
 }
 
 
-void PhysicsWorld::Clear() {
+void
+PhysicsWorld::Clear() {
    m_Impl->Destroy();
 }
 
 
-void PhysicsWorld::SetCollisionLayers(CollisionLayers layers) {
+void
+PhysicsWorld::SetCollisionLayers(CollisionLayers layers) {
    // Bodies whose filters this changes are rebuilt by the next Update, as for any change of
    // settings (see SyncBodies).
    m_Impl->layers = std::move(layers);
 }
 
 
-const CollisionLayers& PhysicsWorld::GetCollisionLayers() const {
+const CollisionLayers&
+PhysicsWorld::GetCollisionLayers() const {
    return m_Impl->layers;
 }
 
 
-const PhysicsEvents& PhysicsWorld::GetEvents() const {
+const PhysicsEvents&
+PhysicsWorld::GetEvents() const {
    return m_Impl->events;
 }
 
 
-std::optional<PhysicsHit> PhysicsWorld::CastRay(const rtm::vector4f origin, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
+std::optional<PhysicsHit>
+PhysicsWorld::CastRay(const rtm::vector4f origin, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
    if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
       return std::nullopt;
    }
@@ -1348,7 +1383,8 @@ std::optional<PhysicsHit> PhysicsWorld::CastRay(const rtm::vector4f origin, cons
 }
 
 
-std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
+std::optional<PhysicsHit>
+PhysicsWorld::CastSphere(const rtm::vector4f origin, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
    if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
       return std::nullopt;
    }
@@ -1365,14 +1401,16 @@ std::optional<PhysicsHit> PhysicsWorld::CastSphere(const rtm::vector4f origin, c
 }
 
 
-std::vector<Entity> PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, const uint32_t layerMask) const {
+std::vector<Entity>
+PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, const uint32_t layerMask) const {
    std::vector<Entity> entities;
    OverlapSphere(center, radius, entities, layerMask);
    return entities;
 }
 
 
-void PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, std::vector<Entity>& entities, const uint32_t layerMask) const {
+void
+PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius, std::vector<Entity>& entities, const uint32_t layerMask) const {
    entities.clear();
    if (B3_IS_NULL(m_Impl->worldId)) {
       return;
@@ -1394,7 +1432,8 @@ void PhysicsWorld::OverlapSphere(const rtm::vector4f center, const float radius,
 }
 
 
-void PhysicsWorld::GetSensorOverlaps(const Entity sensor, std::vector<Entity>& visitors) const {
+void
+PhysicsWorld::GetSensorOverlaps(const Entity sensor, std::vector<Entity>& visitors) const {
    visitors.clear();
    const auto found = m_Impl->bodies.find(sensor);
    if (found == m_Impl->bodies.end() || B3_IS_NULL(found->second.id)) {
@@ -1429,7 +1468,8 @@ void PhysicsWorld::GetSensorOverlaps(const Entity sensor, std::vector<Entity>& v
 }
 
 
-std::optional<CharacterGroundProbe> PhysicsWorld::InspectGroundProbe(const Entity entity) const {
+std::optional<CharacterGroundProbe>
+PhysicsWorld::InspectGroundProbe(const Entity entity) const {
    if (const auto found = m_Impl->dynamicCharacters.find(entity); found != m_Impl->dynamicCharacters.end()) {
       const std::optional<GroundProbe>& probe = found->second.mover.GetProbe();
       return probe ? std::optional(ToCharacterGroundProbe(*probe)) : std::nullopt;
@@ -1442,17 +1482,20 @@ std::optional<CharacterGroundProbe> PhysicsWorld::InspectGroundProbe(const Entit
 }
 
 
-bool PhysicsWorld::HasBody(const Entity entity) const {
+bool
+PhysicsWorld::HasBody(const Entity entity) const {
    return m_Impl->FindBody(entity) != nullptr;
 }
 
 
-bool PhysicsWorld::HasJoint(const Entity entity, const JointType type) const {
+bool
+PhysicsWorld::HasJoint(const Entity entity, const JointType type) const {
    return m_Impl->FindJoint(entity, type) != nullptr;
 }
 
 
-std::optional<JointPose> PhysicsWorld::InspectJoint(const Entity entity, const JointType type) const {
+std::optional<JointPose>
+PhysicsWorld::InspectJoint(const Entity entity, const JointType type) const {
    const PhysicsJoint* joint = m_Impl->FindJoint(entity, type);
    if (joint == nullptr) {
       return std::nullopt;
@@ -1468,25 +1511,29 @@ std::optional<JointPose> PhysicsWorld::InspectJoint(const Entity entity, const J
 }
 
 
-std::optional<BodyType> PhysicsWorld::GetBodyType(const Entity entity) const {
+std::optional<BodyType>
+PhysicsWorld::GetBodyType(const Entity entity) const {
    const PhysicsBody* body = m_Impl->FindBody(entity);
    return body != nullptr ? std::optional(body->type) : std::nullopt;
 }
 
 
-float PhysicsWorld::GetMass(const Entity entity) const {
+float
+PhysicsWorld::GetMass(const Entity entity) const {
    const PhysicsBody* body = m_Impl->FindDynamicBody(entity);
    return body != nullptr ? b3Body_GetMass(body->id) : 0.0f;
 }
 
 
-rtm::vector4f PhysicsWorld::GetAngularVelocity(const Entity entity) const {
+rtm::vector4f
+PhysicsWorld::GetAngularVelocity(const Entity entity) const {
    const PhysicsBody* body = m_Impl->FindBody(entity);
    return body != nullptr ? FromB3Vector(b3Body_GetAngularVelocity(body->id)) : rtm::vector_zero();
 }
 
 
-void PhysicsWorld::SetAngularVelocity(const Entity entity, const rtm::vector4f velocity) {
+void
+PhysicsWorld::SetAngularVelocity(const Entity entity, const rtm::vector4f velocity) {
    // A dynamic character's body cannot turn (its rotation is locked), so there is nothing to set.
    if (m_Impl->FindDynamicCharacter(entity) != nullptr) {
       return;
@@ -1498,13 +1545,15 @@ void PhysicsWorld::SetAngularVelocity(const Entity entity, const rtm::vector4f v
 }
 
 
-rtm::vector4f PhysicsWorld::GetLinearVelocity(const Entity entity) const {
+rtm::vector4f
+PhysicsWorld::GetLinearVelocity(const Entity entity) const {
    const PhysicsBody* body = m_Impl->FindBody(entity);
    return body != nullptr ? FromB3Vector(b3Body_GetLinearVelocity(body->id)) : rtm::vector_zero();
 }
 
 
-void PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f velocity) {
+void
+PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f velocity) {
    if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       b3Body_SetLinearVelocity(body->id, ToB3Vector(velocity));
       b3Body_SetAwake(body->id, true);
@@ -1516,7 +1565,8 @@ void PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f ve
 }
 
 
-void PhysicsWorld::Teleport(Scene& scene, const Entity entity, const rtm::vector4f position) {
+void
+PhysicsWorld::Teleport(Scene& scene, const Entity entity, const rtm::vector4f position) {
    if (!scene.IsValid(entity)) {
       return;
    }
@@ -1558,7 +1608,8 @@ void PhysicsWorld::Teleport(Scene& scene, const Entity entity, const rtm::vector
 }
 
 
-void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse) {
+void
+PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse) {
    if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       b3Body_ApplyLinearImpulseToCenter(body->id, ToB3Vector(impulse), true);
    }
@@ -1568,7 +1619,8 @@ void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse
 }
 
 
-void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse, const rtm::vector4f point) {
+void
+PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse, const rtm::vector4f point) {
    if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       b3Body_ApplyLinearImpulse(body->id, ToB3Vector(impulse), ToB3Pos(point), true);
    }
@@ -1578,7 +1630,8 @@ void PhysicsWorld::ApplyImpulse(const Entity entity, const rtm::vector4f impulse
 }
 
 
-void PhysicsWorld::ApplyAngularImpulse(const Entity entity, const rtm::vector4f impulse) {
+void
+PhysicsWorld::ApplyAngularImpulse(const Entity entity, const rtm::vector4f impulse) {
    if (m_Impl->FindDynamicCharacter(entity) != nullptr) {
       return;
    }
@@ -1588,14 +1641,16 @@ void PhysicsWorld::ApplyAngularImpulse(const Entity entity, const rtm::vector4f 
 }
 
 
-void PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force) {
+void
+PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force) {
    if (PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       body->force = b3Add(body->force, ToB3Vector(force));
    }
 }
 
 
-void PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force, const rtm::vector4f point) {
+void
+PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force, const rtm::vector4f point) {
    PhysicsBody* body = m_Impl->FindDynamicBody(entity);
    if (body == nullptr) {
       return;
@@ -1612,7 +1667,8 @@ void PhysicsWorld::ApplyForce(const Entity entity, const rtm::vector4f force, co
 }
 
 
-void PhysicsWorld::ApplyTorque(const Entity entity, const rtm::vector4f torque) {
+void
+PhysicsWorld::ApplyTorque(const Entity entity, const rtm::vector4f torque) {
    if (m_Impl->FindDynamicCharacter(entity) != nullptr) {
       return;
    }

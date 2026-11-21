@@ -19,23 +19,27 @@ namespace Pikzel {
 
 namespace {
 
-Transform ToTransform(const rtm::vqvf& transform) {
+Transform
+ToTransform(const rtm::vqvf& transform) {
    return {.Translation = transform.translation, .Rotation = transform.rotation, .Scale = transform.scale};
 }
 
 
-std::string GetNodeName(const ModelNode& node, const uint32_t index) {
+std::string
+GetNodeName(const ModelNode& node, const uint32_t index) {
    return node.name.empty() ? std::format("Node {}", index) : node.name;
 }
 
 
 // The name of the joint a node is, as its skeleton names it (see ModelSplitter).
-std::string GetJointName(const ModelNode& node, const uint32_t index) {
+std::string
+GetJointName(const ModelNode& node, const uint32_t index) {
    return node.name.empty() ? std::format("Joint {}", index) : node.name;
 }
 
 
-void AddLight(Scene& scene, const Entity entity, const LightData& source) {
+void
+AddLight(Scene& scene, const Entity entity, const LightData& source) {
    scene.Add<Light>(entity, Light{.Type = source.type, .Color = source.color, .Intensity = source.intensity, .Range = source.range, .InnerConeAngle = source.innerConeAngle, .OuterConeAngle = source.outerConeAngle});
 }
 
@@ -54,7 +58,8 @@ struct PendingNode {
 }
 
 
-Entity InstantiateModel(Scene& scene, const ModelAsset& model, const Entity parent) {
+Entity
+InstantiateModel(Scene& scene, const ModelAsset& model, const Entity parent) {
    const Entity modelRoot = scene.CreateEntity(model.name.empty() ? std::string("Model") : model.name, parent);
 
    // Which skeleton each node is a joint of, if any.

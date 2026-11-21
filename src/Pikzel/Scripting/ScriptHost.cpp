@@ -44,7 +44,8 @@ constexpr std::string_view AssemblyName = "Pikzel.Managed";
 //
 // load_assembly_and_get_function_pointer is different: it returns the HRESULT of the managed
 // exception that stopped it, so the most likely of those are listed too.
-std::string_view GetHostErrorName(const int32_t code) {
+std::string_view
+GetHostErrorName(const int32_t code) {
    switch (static_cast<uint32_t>(code)) {
       case 0x00000000:
          return "Success";
@@ -113,7 +114,8 @@ std::string_view GetHostErrorName(const int32_t code) {
 }
 
 
-std::string DescribeHostError(const int32_t code) {
+std::string
+DescribeHostError(const int32_t code) {
    return std::format("0x{:08x} {}", static_cast<uint32_t>(code), GetHostErrorName(code));
 }
 
@@ -122,7 +124,8 @@ std::string DescribeHostError(const int32_t code) {
 // in its return codes. By default it prints them to stderr; this sends them to the engine's log
 // instead, where the editor's console shows them. It takes no user data, so it can only use
 // process-wide services, which logging deliberately is.
-void HOSTFXR_CALLTYPE LogHostMessage(const char_t* message) {
+void HOSTFXR_CALLTYPE
+LogHostMessage(const char_t* message) {
    PKZL_CORE_LOG_ERROR(".NET host: {}", Filesystem::ToUtf8(std::filesystem::path(message)));
 }
 
@@ -136,7 +139,8 @@ struct Hostfxr {
 };
 
 
-void* GetExport(void* library, const char* name) {
+void*
+GetExport(void* library, const char* name) {
 #ifdef _WIN32
    void* function = reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
 #else
@@ -153,7 +157,8 @@ void* GetExport(void* library, const char* name) {
 //
 // The library is never unloaded. It, and the runtime it starts, stay loaded until the process
 // exits: CoreCLR does not support being shut down and started again in one process.
-Hostfxr LoadHostfxr() {
+Hostfxr
+LoadHostfxr() {
    // get_hostfxr_path looks in the DOTNET_ROOT environment variable, then the default install
    // location (and on Windows, the location recorded in the registry by the installer).
    std::vector<char_t> path(512);
@@ -237,7 +242,8 @@ private:
 
 // Starts the runtime (or joins it, if it is already running) with the configuration in
 // runtimeConfigPath, and returns its function for loading assemblies.
-load_assembly_and_get_function_pointer_fn GetLoadAssemblyFunction(const Hostfxr& hostfxr, const std::filesystem::path& runtimeConfigPath) {
+load_assembly_and_get_function_pointer_fn
+GetLoadAssemblyFunction(const Hostfxr& hostfxr, const std::filesystem::path& runtimeConfigPath) {
    hostfxr_handle context = nullptr;
    const int32_t initializeResult = hostfxr.initializeForRuntimeConfig(runtimeConfigPath.c_str(), nullptr, &context);
 
@@ -274,7 +280,8 @@ load_assembly_and_get_function_pointer_fn GetLoadAssemblyFunction(const Hostfxr&
 // exception escape: unwinding through managed frames terminates the process. Each one catches
 // everything.
 
-void LogFromManaged(const ScriptLogLevel level, const char* message, const int32_t length) {
+void
+LogFromManaged(const ScriptLogLevel level, const char* message, const int32_t length) {
    try {
       if (length < 0 || (!message && length > 0)) {
          PKZL_CORE_LOG_ERROR("Managed code logged a message with an invalid length ({})", length);
@@ -301,13 +308,15 @@ void LogFromManaged(const ScriptLogLevel level, const char* message, const int32
 }
 
 
-int32_t Multiply(const int32_t a, const int32_t b) {
+int32_t
+Multiply(const int32_t a, const int32_t b) {
    // Wraps on overflow, as C# does, rather than being undefined behaviour.
    return static_cast<int32_t>(static_cast<uint32_t>(a) * static_cast<uint32_t>(b));
 }
 
 
-NativeApi MakeNativeFunctions() {
+NativeApi
+MakeNativeFunctions() {
    NativeApi api = {
       .log = &LogFromManaged,
       .multiply = &Multiply,
@@ -324,7 +333,8 @@ const NativeApi NativeFunctions = MakeNativeFunctions();
 
 // Collects the classes getScriptClasses reports, each with the description of its fields (see
 // ScriptClassReceiver).
-void ReceiveScriptClass(void* receiver, const char* className, const int32_t length, const char* fields, const int32_t fieldsLength) {
+void
+ReceiveScriptClass(void* receiver, const char* className, const int32_t length, const char* fields, const int32_t fieldsLength) {
    try {
       if (length < 0 || (!className && length > 0) || fieldsLength < 0 || (!fields && fieldsLength > 0)) {
          return;
@@ -338,7 +348,8 @@ void ReceiveScriptClass(void* receiver, const char* className, const int32_t len
 
 
 // Keeps the text managed code passes to a ScriptTextReceiver.
-void ReceiveText(void* receiver, const char* text, const int32_t length) {
+void
+ReceiveText(void* receiver, const char* text, const int32_t length) {
    try {
       if (length < 0 || (!text && length > 0)) {
          return;
@@ -350,13 +361,15 @@ void ReceiveText(void* receiver, const char* text, const int32_t length) {
 }
 
 
-int32_t ToLength(const size_t size) {
+int32_t
+ToLength(const size_t size) {
    assert(size <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "too long to pass to managed code");
    return static_cast<int32_t>(size);
 }
 
 
-int32_t ToLength(const std::string_view text) {
+int32_t
+ToLength(const std::string_view text) {
    return ToLength(text.size());
 }
 
@@ -427,7 +440,8 @@ ScriptHost::~ScriptHost() {
 }
 
 
-std::optional<int32_t> ScriptHost::Add(const int32_t a, const int32_t b) {
+std::optional<int32_t>
+ScriptHost::Add(const int32_t a, const int32_t b) {
    AssertOwnerThread();
    int32_t result = 0;
    if (m_ManagedApi.add(a, b, &result) != ScriptResult::Success) {
@@ -437,7 +451,8 @@ std::optional<int32_t> ScriptHost::Add(const int32_t a, const int32_t b) {
 }
 
 
-std::optional<int32_t> ScriptHost::MultiplyThroughNative(const int32_t a, const int32_t b) {
+std::optional<int32_t>
+ScriptHost::MultiplyThroughNative(const int32_t a, const int32_t b) {
    AssertOwnerThread();
    int32_t result = 0;
    if (m_ManagedApi.multiplyThroughNative(a, b, &result) != ScriptResult::Success) {
@@ -447,24 +462,28 @@ std::optional<int32_t> ScriptHost::MultiplyThroughNative(const int32_t a, const 
 }
 
 
-bool ScriptHost::Log(const ScriptLogLevel level, const std::string_view message) {
+bool
+ScriptHost::Log(const ScriptLogLevel level, const std::string_view message) {
    AssertOwnerThread();
    return m_ManagedApi.log(level, message.data(), ToLength(message)) == ScriptResult::Success;
 }
 
 
-bool ScriptHost::ThrowException(const std::string_view message) {
+bool
+ScriptHost::ThrowException(const std::string_view message) {
    AssertOwnerThread();
    return m_ManagedApi.throwException(message.data(), ToLength(message)) == ScriptResult::Success;
 }
 
 
-bool ScriptHost::LoadGameAssembly(const std::filesystem::path& path) {
+bool
+ScriptHost::LoadGameAssembly(const std::filesystem::path& path) {
    return LoadGameAssembly(path, nullptr, {}).has_value();
 }
 
 
-std::optional<ScriptLoadResult> ScriptHost::LoadGameAssembly(const std::filesystem::path& path, ScriptContext* context, const std::span<const ScriptCreate> instances) {
+std::optional<ScriptLoadResult>
+ScriptHost::LoadGameAssembly(const std::filesystem::path& path, ScriptContext* context, const std::span<const ScriptCreate> instances) {
    AssertOwnerThread();
    const std::string utf8Path = Filesystem::ToUtf8(path);
    const ScriptLoad load{
@@ -496,40 +515,47 @@ std::optional<ScriptLoadResult> ScriptHost::LoadGameAssembly(const std::filesyst
 }
 
 
-const std::vector<std::string>& ScriptHost::GetScriptClasses() const {
+const std::vector<std::string>&
+ScriptHost::GetScriptClasses() const {
    return m_ScriptClasses;
 }
 
 
-const std::vector<ScriptComponentName>& ScriptHost::GetComponentTable() const {
+const std::vector<ScriptComponentName>&
+ScriptHost::GetComponentTable() const {
    return m_ComponentTable;
 }
 
 
-const std::vector<ScriptClassDescription>& ScriptHost::GetScriptClassDescriptions() const {
+const std::vector<ScriptClassDescription>&
+ScriptHost::GetScriptClassDescriptions() const {
    return m_ScriptClassDescriptions;
 }
 
 
-const ScriptClassDescription* ScriptHost::FindScriptClass(const std::string_view className) const {
+const ScriptClassDescription*
+ScriptHost::FindScriptClass(const std::string_view className) const {
    const auto found = std::ranges::lower_bound(m_ScriptClassDescriptions, className, {}, &ScriptClassDescription::name);
    return found != m_ScriptClassDescriptions.end() && found->name == className ? &*found : nullptr;
 }
 
 
-bool ScriptHost::UpdateScripts(const ScriptUpdate& update) {
+bool
+ScriptHost::UpdateScripts(const ScriptUpdate& update) {
    AssertOwnerThread();
    return m_ManagedApi.updateScripts(&update) == ScriptResult::Success;
 }
 
 
-bool ScriptHost::DeliverPhysicsEvents(const ScriptEvents& events) {
+bool
+ScriptHost::DeliverPhysicsEvents(const ScriptEvents& events) {
    AssertOwnerThread();
    return m_ManagedApi.deliverPhysicsEvents(&events) == ScriptResult::Success;
 }
 
 
-std::optional<std::string> ScriptHost::GetScriptFields(ScriptContext& context, const uint64_t entity) {
+std::optional<std::string>
+ScriptHost::GetScriptFields(ScriptContext& context, const uint64_t entity) {
    AssertOwnerThread();
    std::optional<std::string> fields;
    if (m_ManagedApi.getScriptFields(&context, entity, &fields, &ReceiveText) != ScriptResult::Success) {
@@ -539,7 +565,8 @@ std::optional<std::string> ScriptHost::GetScriptFields(ScriptContext& context, c
 }
 
 
-bool ScriptHost::SetScriptField(ScriptContext& context, const uint64_t entity, const std::string_view name, const std::string_view value) {
+bool
+ScriptHost::SetScriptField(ScriptContext& context, const uint64_t entity, const std::string_view name, const std::string_view value) {
    AssertOwnerThread();
    int32_t isSet = 0;
    if (m_ManagedApi.setScriptField(&context, entity, name.data(), ToLength(name), value.data(), ToLength(value), &isSet) != ScriptResult::Success) {
@@ -549,7 +576,8 @@ bool ScriptHost::SetScriptField(ScriptContext& context, const uint64_t entity, c
 }
 
 
-void ScriptHost::AssertOwnerThread() const {
+void
+ScriptHost::AssertOwnerThread() const {
    assert(std::this_thread::get_id() == m_OwnerThread && "ScriptHost used from a thread other than the one that created it");
 }
 

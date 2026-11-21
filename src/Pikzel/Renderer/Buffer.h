@@ -29,11 +29,13 @@ enum class BufferUsage : uint32_t {
    Storage = 1 << 4,
 };
 
-constexpr BufferUsage operator|(const BufferUsage lhs, const BufferUsage rhs) {
+constexpr BufferUsage
+operator|(const BufferUsage lhs, const BufferUsage rhs) {
    return static_cast<BufferUsage>(static_cast<uint32_t>(lhs) | static_cast<uint32_t>(rhs));
 }
 
-constexpr bool HasFlag(const BufferUsage usage, const BufferUsage flag) {
+constexpr bool
+HasFlag(const BufferUsage usage, const BufferUsage flag) {
    return (static_cast<uint32_t>(usage) & static_cast<uint32_t>(flag)) != 0;
 }
 

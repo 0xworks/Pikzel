@@ -21,14 +21,16 @@ constexpr float s_ReachMargin = 2e-4f;
 constexpr float s_StraightThreshold = 1e-3f;
 
 
-float Angle(const float cosine) {
+float
+Angle(const float cosine) {
    return std::acos(std::clamp(cosine, -1.0f, 1.0f));
 }
 
 
 // The axis B bends about (see TwoBoneIK.h), signed so that bending by a positive angle about it
 // makes the limb fold, carrying B to the side of the line AC the pose or the pole puts it on.
-rtm::vector4f FindBendAxis(const std::span<const rtm::vqvf> chain, const TwoBoneIKSettings& settings, const float upper, const float lower) {
+rtm::vector4f
+FindBendAxis(const std::span<const rtm::vqvf> chain, const TwoBoneIKSettings& settings, const float upper, const float lower) {
    const rtm::vector4f a = chain[0].translation;
    const rtm::vector4f b = chain[1].translation;
    const rtm::vector4f c = chain[2].translation;
@@ -66,7 +68,8 @@ rtm::vector4f FindBendAxis(const std::span<const rtm::vqvf> chain, const TwoBone
 }
 
 
-IKResult SolveTwoBoneIK(const std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settings) {
+IKResult
+SolveTwoBoneIK(const std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settings) {
    assert(chain.size() == 3 && "Two-bone IK solves a chain of three joints");
    const rtm::vector4f a = chain[0].translation;
    const rtm::vector4f target = settings.target;

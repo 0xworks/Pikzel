@@ -7,7 +7,8 @@
 
 namespace Pikzel {
 
-bool IsSphereInFrustum(const rtm::matrix4x4f& viewProjection, const rtm::vector4f center, const float radius) {
+bool
+IsSphereInFrustum(const rtm::matrix4x4f& viewProjection, const rtm::vector4f center, const float radius) {
    // The rows of the transpose are the columns of the matrix.
    const rtm::matrix4x4f columns = rtm::matrix_transpose(viewProjection);
    const rtm::vector4f x = columns.x_axis;

@@ -37,7 +37,8 @@ struct Arguments {
 };
 
 
-Arguments ParseArguments(const std::span<char*> arguments) {
+Arguments
+ParseArguments(const std::span<char*> arguments) {
    Arguments result;
    for (std::size_t i = 1; i < arguments.size(); ++i) {
       const std::string_view argument = arguments[i];
@@ -60,7 +61,8 @@ Arguments ParseArguments(const std::span<char*> arguments) {
 
 
 // Compiles the project, and returns whether every source is compiled.
-bool CompileProject(const Arguments& arguments) {
+bool
+CompileProject(const Arguments& arguments) {
    pk::AssetDatabase database(arguments.projectPath);
    database.Refresh();
    for (const std::filesystem::path& path : database.GetOrphanedMetaFiles()) {
@@ -85,7 +87,8 @@ bool CompileProject(const Arguments& arguments) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

@@ -40,7 +40,8 @@ constexpr float s_DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 // order. It is ambiguous at the poles (Y at +-90 degrees, "gimbal lock"), where X and Z rotate
 // about the same axis and only their sum is determined, and in general several sets of
 // angles give the same rotation. See RotationEditor for why that matters.
-rtm::quatf FromEulerDegrees(const std::array<float, 3>& degrees) {
+rtm::quatf
+FromEulerDegrees(const std::array<float, 3>& degrees) {
    const rtm::quatf x = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), degrees[0] / s_DegreesPerRadian);
    const rtm::quatf y = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), degrees[1] / s_DegreesPerRadian);
    const rtm::quatf z = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), degrees[2] / s_DegreesPerRadian);
@@ -48,7 +49,8 @@ rtm::quatf FromEulerDegrees(const std::array<float, 3>& degrees) {
 }
 
 
-std::array<float, 3> ToEulerDegrees(const rtm::quatf& rotation) {
+std::array<float, 3>
+ToEulerDegrees(const rtm::quatf& rotation) {
    const float x = rtm::quat_get_x(rotation);
    const float y = rtm::quat_get_y(rotation);
    const float z = rtm::quat_get_z(rotation);
@@ -62,21 +64,24 @@ std::array<float, 3> ToEulerDegrees(const rtm::quatf& rotation) {
 
 
 // rtm::quatf and rtm::vector4f can be the same SIMD type, so this cannot overload ToArray.
-std::array<float, 4> QuatToArray(const rtm::quatf& rotation) {
+std::array<float, 4>
+QuatToArray(const rtm::quatf& rotation) {
    std::array<float, 4> result = {};
    rtm::quat_store(rotation, result.data());
    return result;
 }
 
 
-std::array<float, 3> ToArray(const rtm::vector4f& vector) {
+std::array<float, 3>
+ToArray(const rtm::vector4f& vector) {
    std::array<float, 3> result = {};
    rtm::vector_store3(vector, result.data());
    return result;
 }
 
 
-std::string ToUtf8(const std::filesystem::path& path) {
+std::string
+ToUtf8(const std::filesystem::path& path) {
    const std::u8string text = path.generic_u8string();
    return {text.begin(), text.end()};
 }
@@ -85,12 +90,14 @@ std::string ToUtf8(const std::filesystem::path& path) {
 
 
 // ImGui formats are printf formats, so a % in the unit is doubled to print as itself.
-std::string MakeFloatFormat(const std::string_view unit) {
+std::string
+MakeFloatFormat(const std::string_view unit) {
    return MakeNumberFormat("%.3f", unit);
 }
 
 
-std::string MakeNumberFormat(const std::string_view number, const std::string_view unit) {
+std::string
+MakeNumberFormat(const std::string_view number, const std::string_view unit) {
    std::string format(number);
    if (!unit.empty()) {
       format += ' ';
@@ -105,14 +112,16 @@ std::string MakeNumberFormat(const std::string_view number, const std::string_vi
 }
 
 
-EditResult RotationEditor::Edit(const char* label, rtm::quatf& rotation) {
+EditResult
+RotationEditor::Edit(const char* label, rtm::quatf& rotation) {
    const ScopedId id(label);
    Widgets::Row(label);
    return EditValue(rotation);
 }
 
 
-EditResult RotationEditor::EditValue(rtm::quatf& rotation) {
+EditResult
+RotationEditor::EditValue(rtm::quatf& rotation) {
    if (&rotation != m_Source || QuatToArray(rotation) != m_Rotation) {
       m_Source = &rotation;
       m_Rotation = QuatToArray(rotation);
@@ -137,7 +146,8 @@ namespace {
 // asset it wants (FieldSettings::assetType). Whatever reads it checks the asset anyway, as the
 // animation graph compiler and the animation system check a clip. One that names a type is also
 // chosen from a combo box of the project's assets of that type, by name.
-EditResult DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase& assets) {
+EditResult
+DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase& assets) {
    const ScopedId rowId(label);
    Widgets::Row(label);
    ImGui::SetNextItemWidth(-FLT_MIN);
@@ -185,7 +195,8 @@ EditResult DrawAssetCombo(const char* label, Guid& id, const FieldSettings& sett
 }
 
 
-EditResult DrawGuid(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase* assets) {
+EditResult
+DrawGuid(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase* assets) {
    if (settings.hint == FieldHint::Asset && !settings.assetType.empty() && assets != nullptr && settings.isEditable) {
       return DrawAssetCombo(label, id, settings, *assets);
    }
@@ -229,7 +240,8 @@ EditResult DrawGuid(const char* label, Guid& id, const FieldSettings& settings, 
 }
 
 
-EditResult DrawField(const FieldDescription& field, void* object, RotationEditor& rotations, const AssetDatabase* assets) {
+EditResult
+DrawField(const FieldDescription& field, void* object, RotationEditor& rotations, const AssetDatabase* assets) {
    const FieldSettings& settings = field.settings;
    const char* label = field.label.c_str();
    const Widgets::FloatSettings floatSettings = {

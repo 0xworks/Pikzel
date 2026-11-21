@@ -25,7 +25,8 @@ namespace {
 
 // Runs a job that starts depth - 1 more levels of jobs, fanOut at each level, waiting for them,
 // and counts every job run.
-void RunNested(pk::JobPool& pool, const int depth, const int fanOut, std::atomic<int>& count) {
+void
+RunNested(pk::JobPool& pool, const int depth, const int fanOut, std::atomic<int>& count) {
    ++count;
    if (depth == 0) {
       return;

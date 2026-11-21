@@ -26,7 +26,8 @@ namespace {
 // The path must be absolute, so that a message which merely has a number in parentheses near its
 // start is not taken for one. The path may itself contain parentheses ("Program Files (x86)"), so
 // the location is the first "(digits[,digits]):" in the message.
-std::optional<SourceLocation> ParseSourceLocation(const std::string_view text) {
+std::optional<SourceLocation>
+ParseSourceLocation(const std::string_view text) {
    for (size_t open = text.find('('); open != std::string_view::npos; open = text.find('(', open + 1)) {
       const size_t close = text.find("):", open);
       if (close == std::string_view::npos) {
@@ -117,7 +118,8 @@ private:
 
 namespace {
 
-ImVec4 GetLevelColor(const spdlog::level::level_enum level) {
+ImVec4
+GetLevelColor(const spdlog::level::level_enum level) {
    switch (level) {
       case spdlog::level::trace:
       case spdlog::level::debug:
@@ -153,7 +155,8 @@ ConsolePanel::~ConsolePanel() {
 }
 
 
-void ConsolePanel::OnImGui(EditorContext& /*context*/) {
+void
+ConsolePanel::OnImGui(EditorContext& /*context*/) {
    if (ImGui::Button("Clear")) {
       m_Sink->Clear();
    }

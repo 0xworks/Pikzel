@@ -31,7 +31,8 @@ const std::array s_OneWeight = {1.0f};
 
 // The distance from a point to the ray from origin along direction (a unit vector), or to the
 // origin for a point behind it.
-float DistanceFromRay(const rtm::vector4f& origin, const rtm::vector4f& direction, const rtm::vector4f& point) {
+float
+DistanceFromRay(const rtm::vector4f& origin, const rtm::vector4f& direction, const rtm::vector4f& point) {
    const rtm::vector4f toPoint = rtm::vector_sub(point, origin);
    const float along = rtm::vector_dot3(toPoint, direction);
    if (along < 0.0f) {
@@ -41,7 +42,8 @@ float DistanceFromRay(const rtm::vector4f& origin, const rtm::vector4f& directio
 }
 
 
-float AngleBetween(const rtm::vector4f& a, const rtm::vector4f& b) {
+float
+AngleBetween(const rtm::vector4f& a, const rtm::vector4f& b) {
    return std::acos(std::clamp(static_cast<float>(rtm::vector_dot3(rtm::vector_normalize3(a), rtm::vector_normalize3(b))), -1.0f, 1.0f));
 }
 

@@ -27,7 +27,8 @@ constexpr float Pi = std::numbers::pi_v<float>;
 
 // A character that moves itself (it has no Animator to move it by root motion), turning and
 // changing speed at once, so that each frame's movement is easy to work out.
-pk::Entity AddCharacter(pk::Scene& scene) {
+pk::Entity
+AddCharacter(pk::Scene& scene) {
    const pk::Entity entity = scene.CreateEntity("Character");
    scene.Add<pk::PlayerCharacter>(entity, pk::PlayerCharacter{.WalkSpeed = 2.0f, .RunSpeed = 5.0f, .Acceleration = 0.0f, .TurnRate = 0.0f});
    return entity;
@@ -35,12 +36,14 @@ pk::Entity AddCharacter(pk::Scene& scene) {
 
 
 // The way the entity faces: its local +Z in world space.
-rtm::vector4f GetFacing(const pk::Scene& scene, const pk::Entity entity) {
+rtm::vector4f
+GetFacing(const pk::Scene& scene, const pk::Entity entity) {
    return rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f), scene.Get<pk::Transform>(entity).Rotation);
 }
 
 
-void CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
+void
+CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, 1e-5f));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, 1e-5f));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, 1e-5f));
@@ -180,7 +183,8 @@ namespace {
 
 // A floor with its top at y = 0, and a wall whose face is at z = -2, in front of a character
 // that walks forward along -Z.
-void AddFloorAndWall(pk::Scene& scene) {
+void
+AddFloorAndWall(pk::Scene& scene) {
    const pk::Entity floor = scene.CreateEntity("Floor");
    scene.Get<pk::Transform>(floor).Translation = rtm::vector_set(0.0f, -0.5f, 0.0f);
    scene.Add<pk::Collider>(floor, pk::Collider{.HalfExtents = rtm::vector_set(20.0f, 0.5f, 20.0f)});

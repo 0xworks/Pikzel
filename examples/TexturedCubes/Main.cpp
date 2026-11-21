@@ -96,7 +96,8 @@ struct Mesh {
 
 // A unit cube centred on the origin. Each face has its own four vertices, because vertices
 // at the same corner need different normals and texture coordinates on different faces.
-Mesh BuildCube() {
+Mesh
+BuildCube() {
    struct Face {
       float normal[3];
       // The direction that is "up" in the face's texture.
@@ -154,7 +155,8 @@ Mesh BuildCube() {
 // RGBA8 texels for a checkerboard. The colors are sRGB hex codes, as a paint program would
 // give them, and they are stored as they are: the texture has an sRGB format, so the GPU
 // decodes them to linear values when the shader samples it.
-std::vector<std::byte> BuildCheckerboard(const uint32_t size, const uint32_t squares) {
+std::vector<std::byte>
+BuildCheckerboard(const uint32_t size, const uint32_t squares) {
    constexpr uint32_t light = 0xF2E8D5;
    constexpr uint32_t dark = 0x2E6F95;
    constexpr uint32_t marker = 0xE07A2E;
@@ -181,12 +183,14 @@ std::vector<std::byte> BuildCheckerboard(const uint32_t size, const uint32_t squ
 
 
 // A model matrix from a rotation, a position and a uniform scale.
-rtm::matrix4x4f MakeModelMatrix(const rtm::quatf& rotation, const rtm::vector4f& position, const float scale) {
+rtm::matrix4x4f
+MakeModelMatrix(const rtm::quatf& rotation, const rtm::vector4f& position, const float scale) {
    return rtm::matrix_cast(rtm::matrix_from_vqv(rotation, position, rtm::vector_set(scale)));
 }
 
 
-pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
+pk::GraphicsApi
+ParseGraphicsApi(const std::span<char*> arguments) {
    for (const std::string_view argument : arguments) {
       if (argument == "--d3d12") {
          return pk::GraphicsApi::D3D12;
@@ -196,7 +200,8 @@ pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
 }
 
 
-void Run(const pk::GraphicsApi api) {
+void
+Run(const pk::GraphicsApi api) {
    pk::Window window({.title = "Textured Cubes"});
    pk::GraphicsDevice device({.api = api});
    pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
@@ -337,7 +342,8 @@ void Run(const pk::GraphicsApi api) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

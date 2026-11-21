@@ -24,18 +24,21 @@ namespace {
 constexpr float s_Tolerance = 1e-5f;
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
 
-rtm::quatf RotationZ(const float angle) {
+rtm::quatf
+RotationZ(const float angle) {
    return rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), angle);
 }
 
 
 // Three joints: a root at (0, 1, 0), and two children, each with its rest pose.
-pk::Skeleton MakeSkeleton() {
+pk::Skeleton
+MakeSkeleton() {
    return pk::Skeleton({"Root", "Arm", "Hand"}, {pk::NoParent, 0, 1}, {Translation(0.0f, 1.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f), Translation(0.5f, 0.0f, 0.0f)});
 }
 
@@ -45,7 +48,8 @@ pk::Skeleton MakeSkeleton() {
 //  - the arm's rotation turns about z, 0, a quarter turn, a half turn; its scale is a
 //    constant 2;
 //  - the hand is not animated.
-pk::Clip MakeClip() {
+pk::Clip
+MakeClip() {
    const float pi = std::numbers::pi_v<float>;
    std::vector<pk::ClipJoint> joints(3);
    joints[0].translation = {.first = 0, .count = 3};
@@ -62,7 +66,8 @@ pk::Clip MakeClip() {
 }
 
 
-void CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
+void
+CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
@@ -70,7 +75,8 @@ void CheckVector3(const rtm::vector4f& actual, const float x, const float y, con
 
 
 // The angle a rotation about z turns by, whichever sign the quaternion has.
-float GetAngleZ(const rtm::quatf rotation) {
+float
+GetAngleZ(const rtm::quatf rotation) {
    const float sign = rtm::quat_get_w(rotation) < 0.0f ? -1.0f : 1.0f;
    return 2.0f * std::atan2(sign * rtm::quat_get_z(rotation), sign * rtm::quat_get_w(rotation));
 }

@@ -22,7 +22,8 @@ const pk::AssetId s_Id{.High = 0xaaaa, .Low = 0xbbbb};
 const pk::AssetId s_OtherId{.High = 0xcccc, .Low = 0xdddd};
 
 
-pk::MeshAsset MakeMesh() {
+pk::MeshAsset
+MakeMesh() {
    pk::MeshAsset mesh;
    mesh.name = "Quad";
    for (int i = 0; i < 4; ++i) {
@@ -39,7 +40,8 @@ pk::MeshAsset MakeMesh() {
 // Two joints over three frames: the first's rotation animated, the second's translation
 // constant and its scale animated. A root track moving along z, and two events, given out of
 // order.
-pk::ClipAsset MakeClipAsset() {
+pk::ClipAsset
+MakeClipAsset() {
    std::vector<pk::ClipJoint> joints(2);
    joints[0].rotation = {.first = 0, .count = 3};
    joints[1].translation = {.first = 0, .count = 1};

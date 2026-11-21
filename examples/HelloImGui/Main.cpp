@@ -77,7 +77,8 @@ struct ShapeSettings {
 };
 
 
-std::vector<pk::FieldDescription> DescribeShapeSettings() {
+std::vector<pk::FieldDescription>
+DescribeShapeSettings() {
    return {
       pk::MakeField<&ShapeSettings::Label>("label"),
       pk::MakeField<&ShapeSettings::Kind>("kind", {.enumValues = s_ShapeKindNames}),
@@ -93,12 +94,14 @@ std::vector<pk::FieldDescription> DescribeShapeSettings() {
 
 // ImGui's colors are sRGB (the renderer converts them to linear for the sRGB back buffer), so
 // a linear color is converted before it is given to the draw list.
-ImU32 ToImGuiColor(const std::array<float, 3>& linear) {
+ImU32
+ToImGuiColor(const std::array<float, 3>& linear) {
    return ImGui::ColorConvertFloat4ToU32({pk::LinearToSrgb(linear[0]), pk::LinearToSrgb(linear[1]), pk::LinearToSrgb(linear[2]), 1.0f});
 }
 
 
-void DrawShape(ImDrawList& drawList, const ImVec2 center, const ShapeSettings& settings) {
+void
+DrawShape(ImDrawList& drawList, const ImVec2 center, const ShapeSettings& settings) {
    const float radius = settings.Size * 0.5f * pk::GetUiScale();
    const ImU32 color = ToImGuiColor(settings.Color);
    const float thickness = 2.0_lp;
@@ -236,7 +239,8 @@ private:
 };
 
 
-pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
+pk::GraphicsApi
+ParseGraphicsApi(const std::span<char*> arguments) {
    for (const std::string_view argument : arguments) {
       if (argument == "--d3d12") {
          return pk::GraphicsApi::D3D12;
@@ -248,7 +252,8 @@ pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

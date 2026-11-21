@@ -30,7 +30,8 @@ namespace {
 // rules of CommandLineToArgvW: an argument with spaces or quotes is wrapped in quotes, quotes
 // inside it are escaped with a backslash, and backslashes are doubled only where they come
 // before a quote.
-void AppendQuoted(std::wstring& commandLine, const std::wstring& argument) {
+void
+AppendQuoted(std::wstring& commandLine, const std::wstring& argument) {
    if (!commandLine.empty()) {
       commandLine += L' ';
    }
@@ -94,7 +95,8 @@ private:
 }
 
 
-ProcessResult RunProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
+ProcessResult
+RunProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
    std::wstring commandLine;
    AppendQuoted(commandLine, program.wstring());
    for (const std::string& argument : arguments) {
@@ -143,7 +145,8 @@ ProcessResult RunProcess(const std::filesystem::path& program, const std::span<c
 }
 
 
-void StartProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
+void
+StartProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
    std::wstring commandLine;
    AppendQuoted(commandLine, program.wstring());
    for (const std::string& argument : arguments) {
@@ -165,7 +168,8 @@ void StartProcess(const std::filesystem::path& program, const std::span<const st
 
 // ShellExecute is what Explorer uses to open what is double-clicked: it looks up the file type's
 // or URL scheme's association in the registry. It reports failure as a value of 32 or less.
-void OpenWithDefaultApplication(const std::string& target) {
+void
+OpenWithDefaultApplication(const std::string& target) {
    const std::wstring wideTarget = Filesystem::FromUtf8(target).wstring();
    const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wideTarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
    if (result <= 32) {
@@ -175,7 +179,8 @@ void OpenWithDefaultApplication(const std::string& target) {
 
 #else
 
-ProcessResult RunProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
+ProcessResult
+RunProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
    int pipeEnds[2];
    if (pipe(pipeEnds) != 0) {
       throw std::runtime_error(std::format("Failed to create a pipe to run {}", program.string()));
@@ -227,7 +232,8 @@ ProcessResult RunProcess(const std::filesystem::path& program, const std::span<c
 // a zombie until this process waits for it, which, for a program left running, it never does. So
 // the program is started by a short-lived intermediate child instead, which is waited for here:
 // once it has exited, the program is adopted by init, which waits for it.
-void StartProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
+void
+StartProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
    posix_spawn_file_actions_t actions;
    posix_spawn_file_actions_init(&actions);
    if (!workingDirectory.empty()) {
@@ -261,7 +267,8 @@ void StartProcess(const std::filesystem::path& program, const std::span<const st
 }
 
 
-void OpenWithDefaultApplication(const std::string& target) {
+void
+OpenWithDefaultApplication(const std::string& target) {
    #ifdef __APPLE__
    const std::filesystem::path opener = "open";
    #else

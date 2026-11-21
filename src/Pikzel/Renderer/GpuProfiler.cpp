@@ -92,7 +92,8 @@ GpuProfiler::~GpuProfiler() {
 }
 
 
-void GpuProfiler::Destroy() {
+void
+GpuProfiler::Destroy() {
    const auto& nri = m_Device.GetNri();
    for (FrameQueries& frame : m_Frames) {
       nri.DestroyQueryPool(frame.pool);
@@ -102,7 +103,8 @@ void GpuProfiler::Destroy() {
 }
 
 
-void GpuProfiler::BeginFrame(nri::CommandBuffer& commandBuffer, const uint32_t inFlightIndex) {
+void
+GpuProfiler::BeginFrame(nri::CommandBuffer& commandBuffer, const uint32_t inFlightIndex) {
    if (!m_IsSupported) {
       return;
    }
@@ -127,7 +129,8 @@ void GpuProfiler::BeginFrame(nri::CommandBuffer& commandBuffer, const uint32_t i
 }
 
 
-void GpuProfiler::EndFrame(nri::CommandBuffer& commandBuffer) {
+void
+GpuProfiler::EndFrame(nri::CommandBuffer& commandBuffer) {
    if (!m_IsSupported) {
       return;
    }
@@ -152,7 +155,8 @@ void GpuProfiler::EndFrame(nri::CommandBuffer& commandBuffer) {
 }
 
 
-std::optional<uint32_t> GpuProfiler::BeginZone(nri::CommandBuffer& commandBuffer, const tracy::SourceLocationData& location) {
+std::optional<uint32_t>
+GpuProfiler::BeginZone(nri::CommandBuffer& commandBuffer, const tracy::SourceLocationData& location) {
    // With TRACY_ON_DEMAND, Tracy ignores zones while no profiler is connected, so the
    // timestamps would be wasted.
    if (!m_IsSupported || !___tracy_connected()) {
@@ -177,13 +181,15 @@ std::optional<uint32_t> GpuProfiler::BeginZone(nri::CommandBuffer& commandBuffer
 }
 
 
-void GpuProfiler::EndZone(nri::CommandBuffer& commandBuffer, const uint32_t query) {
+void
+GpuProfiler::EndZone(nri::CommandBuffer& commandBuffer, const uint32_t query) {
    m_Device.GetNri().CmdEndQuery(commandBuffer, *m_Frames[m_InFlightIndex].pool, query + 1);
    ___tracy_emit_gpu_zone_end_serial({.queryId = GetQueryId(query + 1), .context = m_Context});
 }
 
 
-uint16_t GpuProfiler::GetQueryId(const uint32_t query) const {
+uint16_t
+GpuProfiler::GetQueryId(const uint32_t query) const {
    return static_cast<uint16_t>(m_InFlightIndex * s_QueriesPerFrame + query);
 }
 

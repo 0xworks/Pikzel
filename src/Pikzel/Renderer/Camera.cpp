@@ -8,7 +8,8 @@
 
 namespace Pikzel {
 
-rtm::matrix4x4f CreateLookAtMatrix(const rtm::vector4f eye, const rtm::vector4f target, const rtm::vector4f up) {
+rtm::matrix4x4f
+CreateLookAtMatrix(const rtm::vector4f eye, const rtm::vector4f target, const rtm::vector4f up) {
    // The camera's axes in world space. The camera looks down its -Z axis, so its +Z axis
    // ("back") points away from the target.
    const rtm::vector4f forward = rtm::vector_normalize3(rtm::vector_sub(target, eye));
@@ -30,7 +31,8 @@ rtm::matrix4x4f CreateLookAtMatrix(const rtm::vector4f eye, const rtm::vector4f 
 }
 
 
-rtm::matrix4x4f CreatePerspectiveMatrix(const float verticalFov, const float aspectRatio, const float nearDistance) {
+rtm::matrix4x4f
+CreatePerspectiveMatrix(const float verticalFov, const float aspectRatio, const float nearDistance) {
    assert(verticalFov > 0.0f && verticalFov < 3.14159265f && "verticalFov must be between 0 and pi radians");
    assert(aspectRatio > 0.0f && "aspectRatio must be positive");
    assert(nearDistance > 0.0f && "nearDistance must be positive");
@@ -59,7 +61,8 @@ rtm::matrix4x4f CreatePerspectiveMatrix(const float verticalFov, const float asp
 }
 
 
-rtm::matrix4x4f CreateOrthographicMatrix(const float width, const float height, const float nearDistance, const float farDistance) {
+rtm::matrix4x4f
+CreateOrthographicMatrix(const float width, const float height, const float nearDistance, const float farDistance) {
    assert(width > 0.0f && height > 0.0f && "width and height must be positive");
    assert(farDistance > nearDistance && "farDistance must be beyond nearDistance");
 
@@ -80,7 +83,8 @@ rtm::matrix4x4f CreateOrthographicMatrix(const float width, const float height, 
 }
 
 
-rtm::matrix4x4f CreateCubeFaceViewMatrix(const rtm::vector4f position, const uint32_t face) {
+rtm::matrix4x4f
+CreateCubeFaceViewMatrix(const rtm::vector4f position, const uint32_t face) {
    assert(face < 6 && "A cube has faces 0 to 5");
 
    // Each face looks down its own axis. The up directions are chosen so that, once x is

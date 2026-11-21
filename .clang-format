@@ -21,6 +21,7 @@ PPIndentWidth: 3
 
 BreakBeforeBraces: Attach
 BreakConstructorInitializers: BeforeComma
+BreakAfterReturnType: TopLevelDefinitions
 PackConstructorInitializers: Never
 AlignAfterOpenBracket: BlockIndent
 AlignTrailingComments: true

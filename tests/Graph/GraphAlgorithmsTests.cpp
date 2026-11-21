@@ -17,7 +17,8 @@ namespace pk = Pikzel;
 namespace {
 
 // A graph of generic nodes linked as given, by index into the nodes added.
-pk::Graph MakeChain(const std::size_t nodeCount, const std::vector<std::pair<std::size_t, std::size_t>>& links) {
+pk::Graph
+MakeChain(const std::size_t nodeCount, const std::vector<std::pair<std::size_t, std::size_t>>& links) {
    pk::Graph graph("test.outer");
    std::vector<pk::NodeId> ids;
    for (std::size_t i = 0; i < nodeCount; ++i) {
@@ -30,7 +31,8 @@ pk::Graph MakeChain(const std::size_t nodeCount, const std::vector<std::pair<std
 }
 
 
-std::size_t PositionOf(const std::vector<pk::NodeId>& order, const uint32_t id) {
+std::size_t
+PositionOf(const std::vector<pk::NodeId>& order, const uint32_t id) {
    return static_cast<std::size_t>(std::ranges::find(order, pk::NodeId{id}) - order.begin());
 }
 

@@ -19,7 +19,8 @@ struct CastContext {
 };
 
 
-float FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const float fraction, uint64_t, int, int, void* context) {
+float
+FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const float fraction, uint64_t, int, int, void* context) {
    CastContext& cast = *static_cast<CastContext*>(context);
    const b3BodyId body = b3Shape_GetBody(shape);
    if (B3_ID_EQUALS(body, cast.ignored)) {
@@ -35,7 +36,8 @@ float FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal,
 }
 
 
-CharacterGround CastDown(const b3WorldId world, const b3Pos origin, const b3Vec3 offset, const float reach, const float minGroundNormalY, const b3QueryFilter& filter, const b3BodyId ignored) {
+CharacterGround
+CastDown(const b3WorldId world, const b3Pos origin, const b3Vec3 offset, const float reach, const float minGroundNormalY, const b3QueryFilter& filter, const b3BodyId ignored) {
    CastContext cast{.ignored = ignored};
    cast.ground.origin = b3OffsetPos(origin, offset);
    cast.ground.offset = offset;
@@ -47,7 +49,8 @@ CharacterGround CastDown(const b3WorldId world, const b3Pos origin, const b3Vec3
 }
 
 
-CharacterGround FindCharacterGround(const b3WorldId world, const b3Pos origin, const float reach, const float restLength, const float radius, const b3Vec3 heading, const float minGroundNormalY, const b3QueryFilter filter, const b3BodyId ignored) {
+CharacterGround
+FindCharacterGround(const b3WorldId world, const b3Pos origin, const float reach, const float restLength, const float radius, const b3Vec3 heading, const float minGroundNormalY, const b3QueryFilter filter, const b3BodyId ignored) {
    CharacterGround ground = CastDown(world, origin, {0.0f, 0.0f, 0.0f}, reach, minGroundNormalY, filter, ignored);
    if (ground.isWalkable) {
       return ground;

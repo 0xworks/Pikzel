@@ -61,42 +61,50 @@ Skeleton::Skeleton(std::vector<std::string> jointNames, std::vector<uint16_t> pa
 }
 
 
-uint32_t Skeleton::GetJointCount() const {
+uint32_t
+Skeleton::GetJointCount() const {
    return static_cast<uint32_t>(m_Parents.size());
 }
 
 
-std::span<const std::string> Skeleton::GetJointNames() const {
+std::span<const std::string>
+Skeleton::GetJointNames() const {
    return m_JointNames;
 }
 
 
-std::span<const uint16_t> Skeleton::GetParents() const {
+std::span<const uint16_t>
+Skeleton::GetParents() const {
    return m_Parents;
 }
 
 
-std::span<const rtm::vqvf> Skeleton::GetRestPose() const {
+std::span<const rtm::vqvf>
+Skeleton::GetRestPose() const {
    return m_RestPose;
 }
 
 
-std::span<const rtm::vqvf> Skeleton::GetModelRestPose() const {
+std::span<const rtm::vqvf>
+Skeleton::GetModelRestPose() const {
    return m_ModelRestPose;
 }
 
 
-std::span<const rtm::vqvf> Skeleton::GetInverseModelRestPose() const {
+std::span<const rtm::vqvf>
+Skeleton::GetInverseModelRestPose() const {
    return m_InverseModelRestPose;
 }
 
 
-std::span<const float> Skeleton::GetJointLengths() const {
+std::span<const float>
+Skeleton::GetJointLengths() const {
    return m_JointLengths;
 }
 
 
-std::optional<uint16_t> Skeleton::FindJoint(const std::string_view name) const {
+std::optional<uint16_t>
+Skeleton::FindJoint(const std::string_view name) const {
    for (std::size_t i = 0; i < m_JointNames.size(); ++i) {
       if (m_JointNames[i] == name) {
          return static_cast<uint16_t>(i);
@@ -106,7 +114,8 @@ std::optional<uint16_t> Skeleton::FindJoint(const std::string_view name) const {
 }
 
 
-void LocalToModel(const Skeleton& skeleton, const std::span<const rtm::vqvf> local, const std::span<rtm::vqvf> model) {
+void
+LocalToModel(const Skeleton& skeleton, const std::span<const rtm::vqvf> local, const std::span<rtm::vqvf> model) {
    const std::span<const uint16_t> parents = skeleton.GetParents();
    assert(local.size() == parents.size() && model.size() == parents.size() && "LocalToModel needs one transform per joint");
 

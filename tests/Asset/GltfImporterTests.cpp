@@ -78,7 +78,8 @@ constexpr std::string_view s_Gltf = R"({
 })";
 
 
-std::vector<std::byte> BuildBuffer() {
+std::vector<std::byte>
+BuildBuffer() {
    const std::array<float, 9> trianglePositions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
    const std::array<float, 9> triangleNormals = {0, 1, 0, 0, 1, 0, 0, 1, 0};
    const std::array<uint16_t, 4> triangleIndices = {0, 1, 2, 0}; // the last is padding
@@ -97,25 +98,29 @@ std::vector<std::byte> BuildBuffer() {
 }
 
 
-void WriteFile(const std::filesystem::path& path, const std::span<const std::byte> data) {
+void
+WriteFile(const std::filesystem::path& path, const std::span<const std::byte> data) {
    std::ofstream file(path, std::ios::binary);
    file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
 }
 
 
-void WriteFile(const std::filesystem::path& path, const std::string_view text) {
+void
+WriteFile(const std::filesystem::path& path, const std::string_view text) {
    WriteFile(path, std::as_bytes(std::span(text)));
 }
 
 
-void CheckFloat3(const std::array<float, 3>& actual, const float x, const float y, const float z) {
+void
+CheckFloat3(const std::array<float, 3>& actual, const float x, const float y, const float z) {
    CHECK_THAT(actual[0], WithinAbs(x, s_Tolerance));
    CHECK_THAT(actual[1], WithinAbs(y, s_Tolerance));
    CHECK_THAT(actual[2], WithinAbs(z, s_Tolerance));
 }
 
 
-void CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
+void
+CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
@@ -728,7 +733,8 @@ constexpr std::string_view s_SkinnedGltf = R"({
 })";
 
 
-std::vector<std::byte> BuildSkinnedBuffer(const uint8_t lastJoint) {
+std::vector<std::byte>
+BuildSkinnedBuffer(const uint8_t lastJoint) {
    const std::array<float, 9> positions = {0, 1, 0, 1, 0.5f, 0, 0, 0, 0};
    const std::array<uint8_t, 12> joints = {0, 1, 0, 0, 0, 1, 0, 0, lastJoint, 0, 0, 0};
    const std::array<float, 12> weights = {1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 2, 2, 0, 0};

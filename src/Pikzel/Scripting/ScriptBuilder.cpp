@@ -44,7 +44,8 @@ struct BuildJob {
 };
 
 
-bool IsSourceFile(const std::filesystem::path& path) {
+bool
+IsSourceFile(const std::filesystem::path& path) {
    static constexpr std::array extensions = {".cs", ".csproj", ".props", ".targets", ".json"};
    const std::string extension = path.extension().string();
    return std::ranges::contains(extensions, extension);
@@ -55,7 +56,8 @@ bool IsSourceFile(const std::filesystem::path& path) {
 //    X:\Game\Scripts\Spinner.cs(12,7): error CS1002: ; expected [X:\Game\Scripts\GameScripts.csproj]
 // The project in brackets at the end is dropped, as there is only one. MSBuild prints each error
 // twice when it summarises, which --consoleLoggerParameters:NoSummary turns off.
-void ParseBuildOutput(const std::string_view output, ScriptBuildResult& result) {
+void
+ParseBuildOutput(const std::string_view output, ScriptBuildResult& result) {
    size_t start = 0;
    while (start < output.size()) {
       size_t end = output.find('\n', start);
@@ -84,7 +86,8 @@ void ParseBuildOutput(const std::string_view output, ScriptBuildResult& result) 
 
 // Runs on the background thread. Logs nothing: the result is logged on the thread that takes it,
 // so that the build's messages appear in order with everything else.
-ScriptBuildResult RunBuild(const BuildJob& job) {
+ScriptBuildResult
+RunBuild(const BuildJob& job) {
    const auto start = std::chrono::steady_clock::now();
    ScriptBuildResult result;
 
@@ -133,7 +136,8 @@ ScriptBuildResult RunBuild(const BuildJob& job) {
 }
 
 
-void LogScriptBuildResult(const ScriptBuildResult& result) {
+void
+LogScriptBuildResult(const ScriptBuildResult& result) {
    for (const std::string& warning : result.warnings) {
       PKZL_LOG_WARN("{}", warning);
    }
@@ -167,12 +171,14 @@ ScriptBuilder::~ScriptBuilder() {
 }
 
 
-std::filesystem::path ScriptBuilder::GetScriptsDirectory() const {
+std::filesystem::path
+ScriptBuilder::GetScriptsDirectory() const {
    return m_ProjectDirectory / "Scripts";
 }
 
 
-std::filesystem::path ScriptBuilder::FindProjectFile() const {
+std::filesystem::path
+ScriptBuilder::FindProjectFile() const {
    std::error_code error;
    std::filesystem::path found;
    for (const auto& entry : std::filesystem::directory_iterator(GetScriptsDirectory(), error)) {
@@ -187,22 +193,26 @@ std::filesystem::path ScriptBuilder::FindProjectFile() const {
 }
 
 
-bool ScriptBuilder::HasScripts() const {
+bool
+ScriptBuilder::HasScripts() const {
    return !FindProjectFile().empty();
 }
 
 
-std::filesystem::path ScriptBuilder::GetLibraryDirectory() const {
+std::filesystem::path
+ScriptBuilder::GetLibraryDirectory() const {
    return m_ProjectDirectory / "Library" / "Scripts";
 }
 
 
-std::filesystem::path ScriptBuilder::GetOutputAssemblyPath() const {
+std::filesystem::path
+ScriptBuilder::GetOutputAssemblyPath() const {
    return GetLibraryDirectory() / "bin" / BuildConfiguration / FindProjectFile().stem().concat(".dll");
 }
 
 
-void ScriptBuilder::WriteProps() const {
+void
+ScriptBuilder::WriteProps() const {
    const std::filesystem::path directory = GetLibraryDirectory();
    const std::filesystem::path managedDirectory = Filesystem::GetExecutableDirectory() / "Managed";
    std::error_code error;
@@ -219,12 +229,14 @@ void ScriptBuilder::WriteProps() const {
 }
 
 
-bool ScriptBuilder::IsBuildNeeded() const {
+bool
+ScriptBuilder::IsBuildNeeded() const {
    return HasScripts() && ComputeFingerprint() != m_BuildFingerprint;
 }
 
 
-bool ScriptBuilder::PollForChanges() {
+bool
+ScriptBuilder::PollForChanges() {
    const auto now = std::chrono::steady_clock::now();
    if (now - m_LastPoll < PollInterval) {
       return false;
@@ -247,7 +259,8 @@ bool ScriptBuilder::PollForChanges() {
 }
 
 
-bool ScriptBuilder::StartBuild() {
+bool
+ScriptBuilder::StartBuild() {
    if (IsBuilding()) {
       PKZL_LOG_ERROR("The scripts are already being built");
       return false;
@@ -288,12 +301,14 @@ bool ScriptBuilder::StartBuild() {
 }
 
 
-bool ScriptBuilder::IsBuilding() const {
+bool
+ScriptBuilder::IsBuilding() const {
    return m_Build.valid();
 }
 
 
-std::optional<ScriptBuildResult> ScriptBuilder::TakeResult() {
+std::optional<ScriptBuildResult>
+ScriptBuilder::TakeResult() {
    if (!m_Build.valid() || m_Build.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
       return std::nullopt;
    }
@@ -301,13 +316,15 @@ std::optional<ScriptBuildResult> ScriptBuilder::TakeResult() {
 }
 
 
-ScriptBuildResult ScriptBuilder::WaitForResult() {
+ScriptBuildResult
+ScriptBuilder::WaitForResult() {
    assert(m_Build.valid() && "no build is running");
    return m_Build.get();
 }
 
 
-void ScriptBuilder::RemoveUnusedCopies(const std::filesystem::path& assemblyInUse) const {
+void
+ScriptBuilder::RemoveUnusedCopies(const std::filesystem::path& assemblyInUse) const {
    const std::filesystem::path inUse = assemblyInUse.parent_path();
    std::error_code error;
    for (const auto& entry : std::filesystem::directory_iterator(GetCopiesDirectory(), error)) {
@@ -319,12 +336,14 @@ void ScriptBuilder::RemoveUnusedCopies(const std::filesystem::path& assemblyInUs
 }
 
 
-std::filesystem::path ScriptBuilder::GetCopiesDirectory() const {
+std::filesystem::path
+ScriptBuilder::GetCopiesDirectory() const {
    return GetLibraryDirectory() / "Loaded";
 }
 
 
-std::string ScriptBuilder::ComputeFingerprint() const {
+std::string
+ScriptBuilder::ComputeFingerprint() const {
    PKZL_PROFILE_FUNCTION();
    std::vector<std::string> entries;
    std::error_code error;

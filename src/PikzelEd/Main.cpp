@@ -33,7 +33,8 @@ namespace {
 constexpr std::string_view s_Usage = "Usage: PikzelEd [<project directory> [scene.pkscene]] [--d3d12]";
 
 
-pk::EditorSettings ParseArguments(const std::span<char*> arguments) {
+pk::EditorSettings
+ParseArguments(const std::span<char*> arguments) {
    pk::EditorSettings settings;
    for (std::size_t i = 1; i < arguments.size(); ++i) {
       const std::string_view argument = arguments[i];
@@ -58,7 +59,8 @@ pk::EditorSettings ParseArguments(const std::span<char*> arguments) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

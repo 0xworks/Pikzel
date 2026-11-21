@@ -34,14 +34,16 @@ constexpr uint32_t s_InitialSize = 64;
 constexpr float s_PreviewScale = 0.25f;
 
 
-Color ToColor(const ImVec4& color, const float alpha) {
+Color
+ToColor(const ImVec4& color, const float alpha) {
    return Color::FromSrgb(color.x, color.y, color.z, alpha);
 }
 
 
 // The grid is drawn over a tone mapped scene of any brightness, so its lines are a neutral
 // grey, made visible by opacity rather than by contrast with one background.
-ViewportGrid::Colors GetGridColors() {
+ViewportGrid::Colors
+GetGridColors() {
    return {
       .minor = ToColor(Theme::GridLine, 0.25f),
       .major = ToColor(Theme::GridLine, 0.5f),
@@ -52,7 +54,8 @@ ViewportGrid::Colors GetGridColors() {
 
 
 // The undo description of a gizmo drag: "Move Lamp", for example.
-std::string GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& scene, const Entity entity) {
+std::string
+GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& scene, const Entity entity) {
    const std::string label = GetEntityLabel(scene, entity);
    switch (operation) {
       case TransformGizmo::Operation::Translate:
@@ -67,7 +70,8 @@ std::string GetGizmoEditDescription(const TransformGizmo::Operation operation, c
 
 
 // Appends entity and all its descendants to entities.
-void CollectSubtree(const Scene& scene, const Entity entity, std::vector<Entity>& entities) {
+void
+CollectSubtree(const Scene& scene, const Entity entity, std::vector<Entity>& entities) {
    entities.push_back(entity);
    scene.ForEachChild(entity, [&](const Entity child) {
       CollectSubtree(scene, child, entities);
@@ -75,17 +79,20 @@ void CollectSubtree(const Scene& scene, const Entity entity, std::vector<Entity>
 }
 
 
-Texture CreateColorTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
+Texture
+CreateColorTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
    return Texture(device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
 }
 
 
-Texture CreateDepthTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
+Texture
+CreateDepthTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
    return Texture(device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
 }
 
 
-Texture CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
+Texture
+CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
    return Texture(device, {.width = width, .height = height, .format = SceneRenderer::EntityIdFormat, .usage = TextureUsage::ColorAttachment});
 }
 
@@ -114,7 +121,8 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 }
 
 
-void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex) {
+void
+ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex) {
    // Before anything else: a pick made in this slot's previous frame is finished now, even if
    // the panel is hidden this frame.
    CollectPick(scene, inFlightIndex);
@@ -173,17 +181,20 @@ void ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> 
 }
 
 
-bool ViewportPanel::IsIKViewEnabled() const {
+bool
+ViewportPanel::IsIKViewEnabled() const {
    return m_IsIKViewEnabled;
 }
 
 
-bool ViewportPanel::IsPhysicsViewEnabled() const {
+bool
+ViewportPanel::IsPhysicsViewEnabled() const {
    return m_IsPhysicsViewEnabled;
 }
 
 
-SceneView ViewportPanel::GetSceneView(const Scene& scene) const {
+SceneView
+ViewportPanel::GetSceneView(const Scene& scene) const {
    if (IsViewingGameCamera(scene)) {
       const Entity camera = m_Cameras.GetActiveCamera(scene);
       SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
@@ -208,7 +219,8 @@ SceneView ViewportPanel::GetSceneView(const Scene& scene) const {
 }
 
 
-bool ViewportPanel::IsViewingGameCamera(const Scene& scene) const {
+bool
+ViewportPanel::IsViewingGameCamera(const Scene& scene) const {
    return m_IsPlaying && m_IsGameCameraEnabled && !m_Cameras.GetActiveCamera(scene).IsNull();
 }
 
@@ -217,7 +229,8 @@ bool ViewportPanel::IsViewingGameCamera(const Scene& scene) const {
 // never ends, with a triangle above its far edge to show which way is up, as most editors do.
 // The frustum's shape uses the viewport's aspect ratio, which is what the camera would be
 // rendered with if the game ran in a window of the viewport's size.
-void ViewportPanel::AddCameraFrustums(const Scene& scene) {
+void
+ViewportPanel::AddCameraFrustums(const Scene& scene) {
    constexpr float length = 1.0f;
    const float aspectRatio = static_cast<float>(m_ColorTexture.GetWidth()) / static_cast<float>(m_ColorTexture.GetHeight());
    scene.Each<const Camera, const WorldTransform>([&](const Entity entity, const Camera& camera, const WorldTransform& world) {
@@ -254,7 +267,8 @@ ViewportPanel::CameraPreview::CameraPreview(GraphicsDevice& device, const ImGuiR
 }
 
 
-Entity ViewportPanel::GetPreviewCamera(const Scene& scene) const {
+Entity
+ViewportPanel::GetPreviewCamera(const Scene& scene) const {
    if (IsViewingGameCamera(scene) || !scene.IsValid(m_Selection) || !scene.Has<Camera>(m_Selection)) {
       return {};
    }
@@ -262,7 +276,8 @@ Entity ViewportPanel::GetPreviewCamera(const Scene& scene) const {
 }
 
 
-void ViewportPanel::ResizePreview(const uint32_t width, const uint32_t height) {
+void
+ViewportPanel::ResizePreview(const uint32_t width, const uint32_t height) {
    if (m_Preview && m_Preview->color.GetWidth() == width && m_Preview->color.GetHeight() == height) {
       return;
    }
@@ -275,7 +290,8 @@ void ViewportPanel::ResizePreview(const uint32_t width, const uint32_t height) {
 }
 
 
-void ViewportPanel::DrawPreview(const Scene& scene, const Entity camera, const ImVec2 imagePosition, const ImVec2 imageSize) {
+void
+ViewportPanel::DrawPreview(const Scene& scene, const Entity camera, const ImVec2 imagePosition, const ImVec2 imageSize) {
    const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
    const ImVec2 size = {std::floor(imageSize.x * s_PreviewScale), std::floor(imageSize.y * s_PreviewScale)};
    if (size.x < 16.0f || size.y < 16.0f) {
@@ -301,7 +317,8 @@ void ViewportPanel::DrawPreview(const Scene& scene, const Entity camera, const I
 }
 
 
-void ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, CommandList& commandList) {
+void
+ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, CommandList& commandList) {
    CameraPreview& preview = *m_Preview;
    commandList.TransitionTexture(preview.color, preview.isNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
    commandList.TransitionTexture(preview.depth, preview.isNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
@@ -314,7 +331,8 @@ void ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, Comma
 }
 
 
-void ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+void
+ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
    // The panel may have been resized since the click.
    const ScissorRect pixel = {
       .x = static_cast<int32_t>(std::min(m_PickRequest->x, m_EntityIdTexture.GetWidth() - 1)),
@@ -339,7 +357,8 @@ void ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, con
 }
 
 
-void ViewportPanel::CollectPick(const Scene& scene, const uint32_t inFlightIndex) {
+void
+ViewportPanel::CollectPick(const Scene& scene, const uint32_t inFlightIndex) {
    if (!m_IsPickPending[inFlightIndex]) {
       return;
    }
@@ -353,7 +372,8 @@ void ViewportPanel::CollectPick(const Scene& scene, const uint32_t inFlightIndex
 }
 
 
-void ViewportPanel::FrameBounds(const BoundingBox& bounds) {
+void
+ViewportPanel::FrameBounds(const BoundingBox& bounds) {
    const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
    const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min))), 1e-3f);
    m_Camera.FrameSphere(center, radius);
@@ -364,37 +384,44 @@ void ViewportPanel::FrameBounds(const BoundingBox& bounds) {
 }
 
 
-float ViewportPanel::GetEv100() const {
+float
+ViewportPanel::GetEv100() const {
    return m_Ev100;
 }
 
 
-void ViewportPanel::SetEv100(const float ev100) {
+void
+ViewportPanel::SetEv100(const float ev100) {
    m_Ev100 = ev100;
 }
 
 
-bool ViewportPanel::IsGameCameraEnabled() const {
+bool
+ViewportPanel::IsGameCameraEnabled() const {
    return m_IsGameCameraEnabled;
 }
 
 
-void ViewportPanel::SetGameCameraEnabled(const bool isEnabled) {
+void
+ViewportPanel::SetGameCameraEnabled(const bool isEnabled) {
    m_IsGameCameraEnabled = isEnabled;
 }
 
 
-void ViewportPanel::SetCapturesOnClick(const bool isCapturing) {
+void
+ViewportPanel::SetCapturesOnClick(const bool isCapturing) {
    m_CapturesOnClick = isCapturing;
 }
 
 
-bool ViewportPanel::ConsumeCaptureRequest() {
+bool
+ViewportPanel::ConsumeCaptureRequest() {
    return std::exchange(m_IsCaptureRequested, false);
 }
 
 
-void ViewportPanel::OnImGui(EditorContext& context) {
+void
+ViewportPanel::OnImGui(EditorContext& context) {
    const ImVec2 size = ImGui::GetContentRegionAvail();
    if (size.x < 1.0f || size.y < 1.0f) {
       return;
@@ -563,7 +590,8 @@ void ViewportPanel::OnImGui(EditorContext& context) {
 }
 
 
-void ViewportPanel::Resize(const uint32_t width, const uint32_t height) {
+void
+ViewportPanel::Resize(const uint32_t width, const uint32_t height) {
    // The old textures may still be in use by frames in flight, so the GPU is drained before
    // they are destroyed. That stalls the CPU, but only while the panel is being resized. A
    // queue of resources to destroy once their frames complete would avoid the stall, at the
@@ -582,7 +610,8 @@ void ViewportPanel::Resize(const uint32_t width, const uint32_t height) {
 // W, E and R pick the gizmo's operation, as in most 3D editors, while the viewport is hovered
 // or focused. They are left alone while the right button is held, when W and E fly the camera,
 // with Ctrl held, and while text is being typed anywhere.
-void ViewportPanel::HandleGizmoShortcuts() {
+void
+ViewportPanel::HandleGizmoShortcuts() {
    const ImGuiIO& io = ImGui::GetIO();
    const bool isViewportTargeted = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
    if (!isViewportTargeted || io.WantTextInput || io.KeyCtrl || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
@@ -600,7 +629,8 @@ void ViewportPanel::HandleGizmoShortcuts() {
 
 // Viewport settings, floating over the top-left corner of the image. It is a child window,
 // so that it takes the mouse ahead of the viewport underneath.
-void ViewportPanel::DrawOverlay(const Scene& scene) {
+void
+ViewportPanel::DrawOverlay(const Scene& scene) {
    const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
    const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);

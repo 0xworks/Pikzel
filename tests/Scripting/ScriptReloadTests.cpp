@@ -33,7 +33,8 @@ using Catch::Matchers::Equals;
 
 namespace {
 
-std::filesystem::path GetReloadScriptsPath(const std::string_view version) {
+std::filesystem::path
+GetReloadScriptsPath(const std::string_view version) {
    return Filesystem::GetExecutableDirectory() / "TestScripts" / std::format("Reload{}", version) / "ReloadScripts.dll";
 }
 
@@ -116,7 +117,8 @@ public class Built : Pikzel.Script {
 )cs";
 
 
-void WriteFile(const std::filesystem::path& path, const std::string_view text) {
+void
+WriteFile(const std::filesystem::path& path, const std::string_view text) {
    std::filesystem::create_directories(path.parent_path());
    std::ofstream file(path, std::ios::binary);
    file << text;
@@ -125,7 +127,8 @@ void WriteFile(const std::filesystem::path& path, const std::string_view text) {
 
 
 // Polls until the builder reports a change, or a few seconds have passed.
-bool WaitForChange(ScriptBuilder& builder) {
+bool
+WaitForChange(ScriptBuilder& builder) {
    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
    while (std::chrono::steady_clock::now() < deadline) {
       if (builder.PollForChanges()) {

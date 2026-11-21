@@ -47,23 +47,27 @@ JobPool::~JobPool() {
 }
 
 
-uint32_t JobPool::GetFrameThreadCount() {
+uint32_t
+JobPool::GetFrameThreadCount() {
    // hardware_concurrency says 0 when it does not know.
    return std::max(std::thread::hardware_concurrency(), 1u) - 1;
 }
 
 
-uint32_t JobPool::GetThreadCount() const {
+uint32_t
+JobPool::GetThreadCount() const {
    return m_ThreadCount;
 }
 
 
-uint32_t JobPool::GetConcurrency() const {
+uint32_t
+JobPool::GetConcurrency() const {
    return GetThreadCount() + 1;
 }
 
 
-void JobPool::Submit(Job job) {
+void
+JobPool::Submit(Job job) {
    // Counted first (see m_QueuedCount).
    m_QueuedCount.fetch_add(1);
    if (s_WorkerPool == this) {
@@ -86,7 +90,8 @@ void JobPool::Submit(Job job) {
 }
 
 
-bool JobPool::TryTakeJob(Job& job) {
+bool
+JobPool::TryTakeJob(Job& job) {
    const bool isWorker = s_WorkerPool == this;
    if (isWorker) {
       Worker& worker = *m_Workers[s_WorkerIndex];
@@ -125,7 +130,8 @@ bool JobPool::TryTakeJob(Job& job) {
 }
 
 
-bool JobPool::TryRunJob() {
+bool
+JobPool::TryRunJob() {
    Job job;
    if (!TryTakeJob(job)) {
       return false;
@@ -135,7 +141,8 @@ bool JobPool::TryRunJob() {
 }
 
 
-void JobPool::SleepUntil(const std::function<bool()>& isDone) {
+void
+JobPool::SleepUntil(const std::function<bool()>& isDone) {
    std::unique_lock lock(m_SleepMutex);
    m_WakeCondition.wait(lock, [&] {
       return m_QueuedCount.load() > 0 || isDone();
@@ -143,7 +150,8 @@ void JobPool::SleepUntil(const std::function<bool()>& isDone) {
 }
 
 
-void JobPool::WakeWaiters() {
+void
+JobPool::WakeWaiters() {
    // The lock is taken for the same reason as in Submit.
    {
       const std::lock_guard lock(m_SleepMutex);
@@ -152,7 +160,8 @@ void JobPool::WakeWaiters() {
 }
 
 
-void JobPool::RunWorker(const std::stop_token stopToken, const uint32_t index) {
+void
+JobPool::RunWorker(const std::stop_token stopToken, const uint32_t index) {
    s_WorkerPool = this;
    s_WorkerIndex = index;
    PKZL_PROFILE_THREAD_NAME(std::format("{} {}", m_Name, index + 1).c_str());

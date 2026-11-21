@@ -22,7 +22,8 @@ ImFont* s_MonoFont = nullptr;
 // ImGui rasterises glyphs on demand, at whatever size they are drawn, so one font file
 // serves every size and display scale, and nothing needs rebuilding when the scale changes.
 // The size given here is 0: fonts are drawn at style.FontSizeBase (see ApplyStyle).
-ImFont* AddFont(const char* fileName) {
+ImFont*
+AddFont(const char* fileName) {
    const std::filesystem::path path = Filesystem::GetExecutableDirectory() / "Fonts" / fileName;
    if (!std::filesystem::exists(path)) {
       throw std::runtime_error(std::format("Editor font not found: '{}'", path.string()));
@@ -35,7 +36,8 @@ ImFont* AddFont(const char* fileName) {
 }
 
 
-void SetColors(ImGuiStyle& style) {
+void
+SetColors(ImGuiStyle& style) {
    ImVec4* colors = style.Colors;
 
    colors[ImGuiCol_Text] = Text;
@@ -127,7 +129,8 @@ void SetColors(ImGuiStyle& style) {
 //
 // Slightly roomier than ImGui's defaults, with small rounding: an editor is dense, but should
 // not feel cramped.
-void SetSizes(ImGuiStyle& style) {
+void
+SetSizes(ImGuiStyle& style) {
    style.WindowPadding = {8_lp, 8_lp};
    style.WindowMinSize = {32_lp, 32_lp};
    style.WindowBorderHoverPadding = 4_lp;
@@ -191,7 +194,8 @@ void SetSizes(ImGuiStyle& style) {
 }
 
 
-void LoadFonts() {
+void
+LoadFonts() {
    // Noto Sans is a proportional font made for screen text, whose digits are all the same
    // width, so numbers in the properties panel do not shift sideways as they change. The first font
    // added is ImGui's default.
@@ -200,12 +204,14 @@ void LoadFonts() {
 }
 
 
-ImFont* GetMonoFont() {
+ImFont*
+GetMonoFont() {
    return s_MonoFont;
 }
 
 
-void ApplyStyle(const float contentScale) {
+void
+ApplyStyle(const float contentScale) {
    ImGuiStyle& style = ImGui::GetStyle();
    style = ImGuiStyle();
 

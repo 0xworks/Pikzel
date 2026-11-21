@@ -20,7 +20,8 @@ namespace Pikzel {
 
 namespace {
 
-void CheckClipCount(const CompiledAnimationGraph& graph, const std::span<const Clip* const> clips) {
+void
+CheckClipCount(const CompiledAnimationGraph& graph, const std::span<const Clip* const> clips) {
    if (clips.size() != graph.GetClips().size()) {
       throw std::invalid_argument(std::format("An animation graph of {} clip slots was given {} clips", graph.GetClips().size(), clips.size()));
    }
@@ -51,12 +52,14 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 }
 
 
-const CompiledAnimationGraph& AnimationGraphInstance::GetGraph() const {
+const CompiledAnimationGraph&
+AnimationGraphInstance::GetGraph() const {
    return *m_Graph;
 }
 
 
-bool AnimationGraphInstance::SetInput(const std::string_view name, const float value) {
+bool
+AnimationGraphInstance::SetInput(const std::string_view name, const float value) {
    const std::optional<uint32_t> slot = m_Graph->FindInput(name);
    if (!slot) {
       return false;
@@ -66,22 +69,26 @@ bool AnimationGraphInstance::SetInput(const std::string_view name, const float v
 }
 
 
-bool AnimationGraphInstance::SetInput(const std::string_view name, const bool value) {
+bool
+AnimationGraphInstance::SetInput(const std::string_view name, const bool value) {
    return SetInput(name, value ? 1.0f : 0.0f);
 }
 
 
-std::span<float> AnimationGraphInstance::GetInputValues() {
+std::span<float>
+AnimationGraphInstance::GetInputValues() {
    return std::span(m_Values).first(m_Graph->GetInputs().size());
 }
 
 
-std::span<const float> AnimationGraphInstance::GetInputValues() const {
+std::span<const float>
+AnimationGraphInstance::GetInputValues() const {
    return std::span(m_Values).first(m_Graph->GetInputs().size());
 }
 
 
-bool AnimationGraphInstance::SetVector3Input(const std::string_view name, const rtm::vector4f& value) {
+bool
+AnimationGraphInstance::SetVector3Input(const std::string_view name, const rtm::vector4f& value) {
    const std::optional<uint32_t> index = m_Graph->FindVectorInput(name);
    if (!index || m_Graph->GetVectorInputs()[*index].type != AnimationVectorType::Vector3) {
       return false;
@@ -91,7 +98,8 @@ bool AnimationGraphInstance::SetVector3Input(const std::string_view name, const 
 }
 
 
-bool AnimationGraphInstance::SetQuaternionInput(const std::string_view name, const rtm::quatf& value) {
+bool
+AnimationGraphInstance::SetQuaternionInput(const std::string_view name, const rtm::quatf& value) {
    const std::optional<uint32_t> index = m_Graph->FindVectorInput(name);
    if (!index || m_Graph->GetVectorInputs()[*index].type != AnimationVectorType::Quaternion) {
       return false;
@@ -101,13 +109,15 @@ bool AnimationGraphInstance::SetQuaternionInput(const std::string_view name, con
 }
 
 
-void AnimationGraphInstance::SetVectorInput(const uint32_t index, const std::array<float, 4>& value) {
+void
+AnimationGraphInstance::SetVectorInput(const uint32_t index, const std::array<float, 4>& value) {
    const AnimationVectorInput& input = m_Graph->GetVectorInputs()[index];
    std::copy_n(value.begin(), input.GetSlotCount(), m_Values.begin() + input.slot);
 }
 
 
-std::array<float, 4> AnimationGraphInstance::GetVectorInput(const uint32_t index) const {
+std::array<float, 4>
+AnimationGraphInstance::GetVectorInput(const uint32_t index) const {
    const AnimationVectorInput& input = m_Graph->GetVectorInputs()[index];
    std::array<float, 4> value = {};
    std::copy_n(m_Values.begin() + input.slot, input.GetSlotCount(), value.begin());
@@ -115,7 +125,8 @@ std::array<float, 4> AnimationGraphInstance::GetVectorInput(const uint32_t index
 }
 
 
-bool AnimationGraphInstance::SetClipInput(const std::string_view name, const AssetId clip) {
+bool
+AnimationGraphInstance::SetClipInput(const std::string_view name, const AssetId clip) {
    const std::optional<uint32_t> slot = m_Graph->FindClipInput(name);
    if (!slot) {
       return false;
@@ -125,22 +136,26 @@ bool AnimationGraphInstance::SetClipInput(const std::string_view name, const Ass
 }
 
 
-std::span<AssetId> AnimationGraphInstance::GetClipInputValues() {
+std::span<AssetId>
+AnimationGraphInstance::GetClipInputValues() {
    return std::span(m_Clips).first(m_Graph->GetClipInputs().size());
 }
 
 
-std::span<const AssetId> AnimationGraphInstance::GetClipInputValues() const {
+std::span<const AssetId>
+AnimationGraphInstance::GetClipInputValues() const {
    return std::span(m_Clips).first(m_Graph->GetClipInputs().size());
 }
 
 
-std::span<const AssetId> AnimationGraphInstance::GetClips() const {
+std::span<const AssetId>
+AnimationGraphInstance::GetClips() const {
    return m_Clips;
 }
 
 
-void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, const float deltaTime) {
+void
+AnimationGraphInstance::Update(const std::span<const Clip* const> clips, const float deltaTime) {
    CheckClipCount(*m_Graph, clips);
    m_Events.clear();
    m_RootMotion = m_Graph->GetRoot() == NoAnimationNode ? rtm::vqv_identity() : UpdateNode(m_Graph->GetRoot(), clips, deltaTime, nullptr);
@@ -153,7 +168,8 @@ void AnimationGraphInstance::Update(const std::span<const Clip* const> clips, co
 }
 
 
-void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik) {
+void
+AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik) {
    CheckClipCount(*m_Graph, clips);
    if (pose.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Evaluating an animation graph for a skeleton of {} joints into a pose of {}", skeleton.GetJointCount(), pose.size()));
@@ -194,22 +210,26 @@ void AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> cli
 }
 
 
-const rtm::vqvf& AnimationGraphInstance::GetRootMotion() const {
+const rtm::vqvf&
+AnimationGraphInstance::GetRootMotion() const {
    return m_RootMotion;
 }
 
 
-std::span<const AnimationGraphEvent> AnimationGraphInstance::GetEvents() const {
+std::span<const AnimationGraphEvent>
+AnimationGraphInstance::GetEvents() const {
    return m_Events;
 }
 
 
-std::span<const AnimationIKState> AnimationGraphInstance::GetIKStates() const {
+std::span<const AnimationIKState>
+AnimationGraphInstance::GetIKStates() const {
    return m_IKStates;
 }
 
 
-std::vector<AnimationNodeState> AnimationGraphInstance::InspectNodes() const {
+std::vector<AnimationNodeState>
+AnimationGraphInstance::InspectNodes() const {
    std::vector<AnimationNodeState> states(m_Graph->GetNodes().size());
    for (std::size_t i = 0; i < states.size(); ++i) {
       const AnimationGraphNode& node = m_Graph->GetNodes()[i];
@@ -248,7 +268,8 @@ std::vector<AnimationNodeState> AnimationGraphInstance::InspectNodes() const {
 
 
 // Hands the node's share down to its inputs, skipping those UpdateNode and EvaluateNode skip.
-void AnimationGraphInstance::InspectNode(const uint32_t index, const float weight, const std::span<AnimationNodeState> states) const {
+void
+AnimationGraphInstance::InspectNode(const uint32_t index, const float weight, const std::span<AnimationNodeState> states) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    states[index].weight = weight;
    if (!TakesPoses(node.kind)) {
@@ -285,14 +306,16 @@ void AnimationGraphInstance::InspectNode(const uint32_t index, const float weigh
 }
 
 
-std::span<const AnimationGraphInstance::MixedInput> AnimationGraphInstance::MixedInputs::Get() const {
+std::span<const AnimationGraphInstance::MixedInput>
+AnimationGraphInstance::MixedInputs::Get() const {
    return std::span(inputs).first(count);
 }
 
 
 // The weights come from where the point is among the samples (see BlendSpace.h), and those too
 // small to see are dropped.
-AnimationGraphInstance::MixedInputs AnimationGraphInstance::GetMixedInputs(const AnimationGraphNode& node) const {
+AnimationGraphInstance::MixedInputs
+AnimationGraphInstance::GetMixedInputs(const AnimationGraphNode& node) const {
    assert(node.kind == AnimationNodeKind::BlendSpace && "GetMixedInputs on a node that is not a Blend Space");
    MixedInputs mixed;
    const AnimationBlendSpace& blendSpace = m_Graph->GetBlendSpaces()[node.blendSpace];
@@ -315,25 +338,29 @@ AnimationGraphInstance::MixedInputs AnimationGraphInstance::GetMixedInputs(const
 }
 
 
-std::array<float, 2> AnimationGraphInstance::GetBlendSpacePoint(const AnimationGraphNode& node) const {
+std::array<float, 2>
+AnimationGraphInstance::GetBlendSpacePoint(const AnimationGraphNode& node) const {
    const AnimationBlendSpace& blendSpace = m_Graph->GetBlendSpaces()[node.blendSpace];
    return {m_Values[node.value], blendSpace.IsTwoDimensional() ? m_Values[blendSpace.y] : 0.0f};
 }
 
 
-float AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) const {
+float
+AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) const {
    // Written out rather than std::clamp, which would let a NaN through: here it becomes 0.
    const float weight = m_Values[node.value];
    return weight > 0.0f ? std::min(weight, 1.0f) : 0.0f;
 }
 
 
-bool AnimationGraphInstance::IsSynchronised(const AnimationGraphNode& node) const {
+bool
+AnimationGraphInstance::IsSynchronised(const AnimationGraphNode& node) const {
    return m_Values[node.sync] != 0.0f;
 }
 
 
-const Clip* AnimationGraphInstance::FindClip(const AnimationGraphNode& node, const std::span<const Clip* const> clips) {
+const Clip*
+AnimationGraphInstance::FindClip(const AnimationGraphNode& node, const std::span<const Clip* const> clips) {
    const Clip* clip = clips[node.clip];
    return clip != nullptr && clip->IsAdditive() == node.isAdditive ? clip : nullptr;
 }
@@ -346,7 +373,8 @@ const Clip* AnimationGraphInstance::FindClip(const AnimationGraphNode& node, con
 // beyond. Then the next heaviest leads, and then, if none of those it mixes keeps time, any other
 // of its samples. A sample left out of synchronisation never leads, as it would not share the
 // time it led to: an idle among walks keeps its own, and the walks follow the heaviest walk.
-std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index) const {
+std::optional<float>
+AnimationGraphInstance::GetLeaderTime(const uint32_t index) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    switch (node.kind) {
       case AnimationNodeKind::PlayClip:
@@ -423,7 +451,8 @@ std::optional<float> AnimationGraphInstance::GetLeaderTime(const uint32_t index)
 // A Layered Blend or Additive has the root motion of its base, which shares any sync group it
 // is in. Its second input is laid over the base rather than mixed with it, so it keeps time of
 // its own (or of a sync group within it), and its root motion is not used. Its events are.
-rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
+rtm::vqvf
+AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::StateMachine) {
       // A state machine keeps time of its own: no sync group above reaches into it.
@@ -510,7 +539,8 @@ rtm::vqvf AnimationGraphInstance::UpdateNode(const uint32_t index, const std::sp
 // neither knows how the character's stride really changes. Rates were chosen because they cope
 // with every speed: a paused clip (speed 0) has a rate of 0 but an infinite duration, and one
 // playing backwards a negative rate, which blends sensibly, where negative durations would not.
-std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const std::span<const Clip* const> clips) const {
+std::optional<float>
+AnimationGraphInstance::GetRate(const uint32_t index, const std::span<const Clip* const> clips) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::BlendSpace) {
       float rate = 0.0f;
@@ -544,7 +574,8 @@ std::optional<float> AnimationGraphInstance::GetRate(const uint32_t index, const
 }
 
 
-rtm::vqvf AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span) {
+rtm::vqvf
+AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span) {
    m_CrossedEvents.clear();
    FindCrossedEvents(clip, span, m_CrossedEvents);
    for (const uint32_t event : m_CrossedEvents) {
@@ -562,7 +593,8 @@ rtm::vqvf AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const
 // So the buffers are a stack, as deep as such nodes are nested in second inputs, and the
 // compiled graph has counted how deep that is (GetPoseBufferCount). A Blend Space's third
 // input, if it mixes one, reuses the second's buffer once the second has been blended in.
-void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
+void
+AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::IK) {
       EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, poseBuffer);
@@ -646,7 +678,8 @@ void AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<
 
 // The node is left out, passing its input through, at a negligible weight (as a blend leaves out
 // an input), or without a chain or a target to solve with.
-void AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) {
+void
+AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose) {
    AnimationIKState& state = m_IKStates[node.ik];
    const AnimationIK& settings = m_Graph->GetIKs()[node.ik];
    const float weight = GetBlendWeight(node);
@@ -691,7 +724,8 @@ void AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const A
 }
 
 
-float AnimationGraphInstance::GetTransitionWeight(const AnimationGraphNode& node) const {
+float
+AnimationGraphInstance::GetTransitionWeight(const AnimationGraphNode& node) const {
    const MachineState& state = m_Machines[node.stateMachine];
    if (!state.transition) {
       return 0.0f;
@@ -705,7 +739,8 @@ float AnimationGraphInstance::GetTransitionWeight(const AnimationGraphNode& node
 // conditions became true since the last update starts now, and plays this update's time, rather
 // than waiting for the next. Then the states in use are updated (see AnimationGraphInstance.h),
 // each keeping its own time, as a state machine is in no sync group.
-rtm::vqvf AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) {
+rtm::vqvf
+AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) {
    const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
    MachineState& state = m_Machines[node.stateMachine];
 
@@ -761,7 +796,8 @@ rtm::vqvf AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& n
 // Transitions are tried in the order the compiler put them in (by priority, then as authored),
 // and the first that can start wins, so a transition of higher priority is never passed over for
 // a later one whose conditions also hold.
-std::optional<uint32_t> AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) const {
+std::optional<uint32_t>
+AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) const {
    const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
    const AnimationMachineState& state = machine.states[m_Machines[node.stateMachine].current];
    for (uint32_t i = state.firstTransition; i < state.firstTransition + state.transitionCount; ++i) {
@@ -786,7 +822,8 @@ std::optional<uint32_t> AnimationGraphInstance::FindTransition(const AnimationGr
 }
 
 
-bool AnimationGraphInstance::IsConditionTrue(const AnimationTransitionCondition& condition) const {
+bool
+AnimationGraphInstance::IsConditionTrue(const AnimationTransitionCondition& condition) const {
    const float value = m_Values[condition.value];
    switch (condition.test) {
       case TransitionTest::IsTrue:
@@ -807,7 +844,8 @@ bool AnimationGraphInstance::IsConditionTrue(const AnimationTransitionCondition&
 // looping clip reaches its end once in each cycle, so an At End transition from it starts near
 // the end of whichever cycle it is in when its conditions hold. A State Machine's pose is led by
 // its current state, or by the state it is going to.
-std::optional<float> AnimationGraphInstance::GetRemainingTime(const uint32_t index, const std::span<const Clip* const> clips, const float direction) const {
+std::optional<float>
+AnimationGraphInstance::GetRemainingTime(const uint32_t index, const std::span<const Clip* const> clips, const float direction) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::StateMachine) {
       const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
@@ -826,7 +864,8 @@ std::optional<float> AnimationGraphInstance::GetRemainingTime(const uint32_t ind
 }
 
 
-void AnimationGraphInstance::Restart(const uint32_t index, const std::optional<float> time) {
+void
+AnimationGraphInstance::Restart(const uint32_t index, const std::optional<float> time) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    switch (node.kind) {
       case AnimationNodeKind::PlayClip:
@@ -861,7 +900,8 @@ void AnimationGraphInstance::Restart(const uint32_t index, const std::optional<f
 
 // Nodes are matched by the authored node they were compiled from, which survives recompiling:
 // node ids are kept in the graph file, while compiled indices change with every edit.
-void AnimationGraphInstance::CarryOver(const AnimationGraphInstance& previous) {
+void
+AnimationGraphInstance::CarryOver(const AnimationGraphInstance& previous) {
    const CompiledAnimationGraph& old = *previous.m_Graph;
    const std::span<const AnimationGraphInput> inputs = m_Graph->GetInputs();
    for (std::size_t i = 0; i < inputs.size(); ++i) {

@@ -26,7 +26,8 @@ constexpr std::array s_LightTypeValues = {
 }
 
 
-void RegisterSceneComponents(ComponentRegistry& registry) {
+void
+RegisterSceneComponents(ComponentRegistry& registry) {
    // Registered in the order scene files list them and the editor shows them.
 
    registry.Register<Name>("Name")

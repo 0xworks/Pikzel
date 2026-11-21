@@ -24,7 +24,8 @@ namespace {
 constexpr float s_DeltaTime = 1.0f / 60.0f;
 
 
-pk::InputFrame Frame(const std::initializer_list<pk::Key> keysDown) {
+pk::InputFrame
+Frame(const std::initializer_list<pk::Key> keysDown) {
    pk::InputFrame frame;
    for (const pk::Key key : keysDown) {
       frame.keysDown[static_cast<size_t>(key)] = true;
@@ -33,7 +34,8 @@ pk::InputFrame Frame(const std::initializer_list<pk::Key> keysDown) {
 }
 
 
-pk::InputFrame StickFrame(const float x, const float y) {
+pk::InputFrame
+StickFrame(const float x, const float y) {
    pk::InputFrame frame;
    frame.gamepads[0].isConnected = true;
    frame.gamepads[0].axes[static_cast<size_t>(pk::GamepadAxis::LeftX)] = x;
@@ -43,7 +45,8 @@ pk::InputFrame StickFrame(const float x, const float y) {
 
 
 // A typical set of actions: WASD and the left stick to move, Space and the south button to jump.
-std::vector<pk::InputAction> GetActions() {
+std::vector<pk::InputAction>
+GetActions() {
    using enum pk::InputAxisComponent;
    return {
       {
@@ -90,7 +93,8 @@ std::vector<pk::InputAction> GetActions() {
 }
 
 
-void Step(pk::InputState& state, pk::InputMap& map, pk::InputFrame frame) {
+void
+Step(pk::InputState& state, pk::InputMap& map, pk::InputFrame frame) {
    state.Update(std::move(frame));
    map.Update(state, s_DeltaTime);
 }

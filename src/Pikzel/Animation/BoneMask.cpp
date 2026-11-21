@@ -9,7 +9,8 @@
 
 namespace Pikzel {
 
-std::vector<std::string> ResolveBoneMask(const BoneMask& mask, const Skeleton& skeleton, const std::span<float> weights, const ReferenceSkeleton& reference) {
+std::vector<std::string>
+ResolveBoneMask(const BoneMask& mask, const Skeleton& skeleton, const std::span<float> weights, const ReferenceSkeleton& reference) {
    if (weights.size() != skeleton.GetJointCount()) {
       throw std::invalid_argument(std::format("Resolving a bone mask for a skeleton of {} joints into {} weights", skeleton.GetJointCount(), weights.size()));
    }

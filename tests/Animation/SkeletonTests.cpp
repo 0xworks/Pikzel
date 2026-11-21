@@ -23,19 +23,22 @@ namespace {
 constexpr float s_Tolerance = 1e-5f;
 
 
-rtm::vqvf MakeTransform(const rtm::quatf rotation, const float x, const float y, const float z, const float scale = 1.0f) {
+rtm::vqvf
+MakeTransform(const rtm::quatf rotation, const float x, const float y, const float z, const float scale = 1.0f) {
    return rtm::vqv_set(rotation, rtm::vector_set(x, y, z), rtm::vector_set(scale));
 }
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return MakeTransform(rtm::quat_identity(), x, y, z);
 }
 
 
 // A leg: hip at (0, 1, 0) turned a quarter turn about z, knee 0.5 along the hip's x axis
 // (straight down, once turned), and a foot 0.4 further, with an unrelated root beside it.
-pk::Skeleton MakeLeg() {
+pk::Skeleton
+MakeLeg() {
    const rtm::quatf quarterTurn = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), -std::numbers::pi_v<float> / 2.0f);
    return pk::Skeleton(
       {"Hip", "Knee", "Foot", "Prop"},
@@ -45,7 +48,8 @@ pk::Skeleton MakeLeg() {
 }
 
 
-void CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
+void
+CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));

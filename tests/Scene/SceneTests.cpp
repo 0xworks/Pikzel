@@ -44,7 +44,8 @@ struct Health {
 // A tag component: no data, used only to select entities.
 struct Selected {};
 
-std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity parent) {
+std::vector<pk::Entity>
+GetChildren(const pk::Scene& scene, const pk::Entity parent) {
    std::vector<pk::Entity> children;
    scene.ForEachChild(parent, [&children](const pk::Entity child) {
       children.push_back(child);
@@ -52,13 +53,15 @@ std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity par
    return children;
 }
 
-void CheckTranslation(const rtm::matrix3x4f& matrix, const float x, const float y, const float z) {
+void
+CheckTranslation(const rtm::matrix3x4f& matrix, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(matrix.w_axis), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(matrix.w_axis), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(matrix.w_axis), WithinAbs(z, s_Tolerance));
 }
 
-void CheckMatricesEqual(const rtm::matrix3x4f& a, const rtm::matrix3x4f& b) {
+void
+CheckMatricesEqual(const rtm::matrix3x4f& a, const rtm::matrix3x4f& b) {
    const rtm::vector4f aAxes[] = {a.x_axis, a.y_axis, a.z_axis, a.w_axis};
    const rtm::vector4f bAxes[] = {b.x_axis, b.y_axis, b.z_axis, b.w_axis};
    for (int axis = 0; axis < 4; ++axis) {
@@ -603,7 +606,8 @@ namespace {
 // Node 0 (a root) holds the leg's joints, hip (1) and knee (2), and a prop (3) hangs from
 // the knee, which may also carry a light. Node 4, a second root, places the skinned body beside the skeleton, as glTF files
 // often do. Its one animation, "Lift", raises the hip from y = 1 to y = 3 over 2 seconds.
-pk::ImportedModel ImportSkinnedLeg(const pk::ModelImportSettings& settings = {}, const bool hasLampOnKnee = false) {
+pk::ImportedModel
+ImportSkinnedLeg(const pk::ModelImportSettings& settings = {}, const bool hasLampOnKnee = false) {
    pk::ModelData model;
    for (int i = 0; i < 6; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});

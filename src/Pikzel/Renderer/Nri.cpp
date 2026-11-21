@@ -6,7 +6,8 @@
 
 namespace Pikzel {
 
-std::string_view ToString(const nri::Result result) {
+std::string_view
+ToString(const nri::Result result) {
    switch (result) {
       case nri::Result::NOT_READY:
          return "NOT_READY";
@@ -32,14 +33,16 @@ std::string_view ToString(const nri::Result result) {
 }
 
 
-void CheckNri(const nri::Result result, const std::string_view operation) {
+void
+CheckNri(const nri::Result result, const std::string_view operation) {
    if (result != nri::Result::SUCCESS) {
       throw std::runtime_error(std::format("{} failed: {}", operation, ToString(result)));
    }
 }
 
 
-nri::Dim_t ToNriDim(const uint32_t value) {
+nri::Dim_t
+ToNriDim(const uint32_t value) {
    if (value > std::numeric_limits<nri::Dim_t>::max()) {
       throw std::runtime_error(std::format("Texture dimension {} is too large (the maximum is {})", value, std::numeric_limits<nri::Dim_t>::max()));
    }
@@ -49,7 +52,8 @@ nri::Dim_t ToNriDim(const uint32_t value) {
 
 // The engine's Format enum is a small subset of NRI's. The two conversion functions are
 // kept side by side so that adding a format means updating both together.
-nri::Format ToNri(const Format format) {
+nri::Format
+ToNri(const Format format) {
    switch (format) {
       case Format::R32Float:
          return nri::Format::R32_SFLOAT;
@@ -98,7 +102,8 @@ nri::Format ToNri(const Format format) {
 }
 
 
-Format FromNri(const nri::Format format) {
+Format
+FromNri(const nri::Format format) {
    switch (format) {
       case nri::Format::R32_SFLOAT:
          return Format::R32Float;
@@ -146,7 +151,8 @@ Format FromNri(const nri::Format format) {
 }
 
 
-nri::CompareOp ToNri(const CompareOp compareOp) {
+nri::CompareOp
+ToNri(const CompareOp compareOp) {
    switch (compareOp) {
       case CompareOp::Never:
          return nri::CompareOp::NEVER;

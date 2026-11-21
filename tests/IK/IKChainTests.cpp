@@ -33,7 +33,8 @@ constexpr std::array<uint16_t, 6> s_Parents = {pk::NoParent, 0, 1, 2, 3, 2};
 
 // A pose of s_Parents with a rotation and a non-uniform scale on most joints, so that combining
 // transforms in a different order than LocalToModel would show.
-std::vector<rtm::vqvf> MakeTwistedPose() {
+std::vector<rtm::vqvf>
+MakeTwistedPose() {
    return {
       rtm::vqv_set(AxisAngle(0.0f, 1.0f, 0.0f, 0.4f), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(1.0f, 2.0f, 1.0f)),
       rtm::vqv_set(AxisAngle(1.0f, 0.0f, 0.0f, 0.3f), rtm::vector_set(0.0f, 0.2f, 0.0f), rtm::vector_set(1.0f)),
@@ -45,7 +46,8 @@ std::vector<rtm::vqvf> MakeTwistedPose() {
 }
 
 
-pk::Skeleton MakeSkeleton(const std::vector<rtm::vqvf>& rest) {
+pk::Skeleton
+MakeSkeleton(const std::vector<rtm::vqvf>& rest) {
    return pk::Skeleton({"Hips", "Spine", "Chest", "LeftArm", "LeftHand", "RightArm"}, {s_Parents.begin(), s_Parents.end()}, rest);
 }
 

@@ -13,7 +13,8 @@ namespace Pikzel {
 
 namespace {
 
-nri::Topology ToNri(const PrimitiveTopology topology) {
+nri::Topology
+ToNri(const PrimitiveTopology topology) {
    switch (topology) {
       case PrimitiveTopology::PointList:
          return nri::Topology::POINT_LIST;
@@ -30,7 +31,8 @@ nri::Topology ToNri(const PrimitiveTopology topology) {
 }
 
 
-nri::CullMode ToNri(const CullMode cullMode) {
+nri::CullMode
+ToNri(const CullMode cullMode) {
    switch (cullMode) {
       case CullMode::Front:
          return nri::CullMode::FRONT;
@@ -43,7 +45,8 @@ nri::CullMode ToNri(const CullMode cullMode) {
 }
 
 
-nri::DescriptorType ToNri(const DescriptorType type) {
+nri::DescriptorType
+ToNri(const DescriptorType type) {
    switch (type) {
       case DescriptorType::Texture:
          return nri::DescriptorType::TEXTURE;
@@ -62,7 +65,8 @@ nri::DescriptorType ToNri(const DescriptorType type) {
 }
 
 
-void ValidateLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayout>& descriptorSets, const uint32_t pushConstantsSize, const std::vector<RootDescriptor>& rootDescriptors) {
+void
+ValidateLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayout>& descriptorSets, const uint32_t pushConstantsSize, const std::vector<RootDescriptor>& rootDescriptors) {
    // Push constants live in register space 0 (see GraphicsPipelineSettings), so no
    // descriptor set may use it. Each set also needs a space of its own.
    for (std::size_t i = 0; i < descriptorSets.size(); ++i) {
@@ -101,7 +105,8 @@ void ValidateLayout(const GraphicsDevice& device, const std::vector<DescriptorSe
 }
 
 
-void ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettings& settings) {
+void
+ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettings& settings) {
    assert(settings.vertexShader && "GraphicsPipelineSettings::vertexShader must be set");
    if (settings.colorFormat == Format::Unknown && settings.depthFormat == Format::Unknown) {
       throw std::invalid_argument("GraphicsPipelineSettings needs a colorFormat, a depthFormat, or both");
@@ -130,7 +135,8 @@ void ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettin
 
 // Builds the pipeline layout (descriptor sets and push constants) shared by graphics and
 // compute pipelines. shaderStages are the stages that can see the resources.
-nri::PipelineLayout* CreatePipelineLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayout>& descriptorSets, const uint32_t pushConstantsSize, const std::vector<RootDescriptor>& rootDescriptors, const nri::StageBits shaderStages) {
+nri::PipelineLayout*
+CreatePipelineLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayout>& descriptorSets, const uint32_t pushConstantsSize, const std::vector<RootDescriptor>& rootDescriptors, const nri::StageBits shaderStages) {
    // Translate the descriptor set layouts. The ranges of all sets go into one array, which
    // the per-set descriptions point into, so it is filled completely before any pointers
    // into it are taken.
@@ -318,7 +324,8 @@ Pipeline::Pipeline(Pipeline&& other) noexcept
 , m_IsCompute(std::exchange(other.m_IsCompute, false)) {}
 
 
-Pipeline& Pipeline::operator=(Pipeline&& other) noexcept {
+Pipeline&
+Pipeline::operator=(Pipeline&& other) noexcept {
    if (this != &other) {
       Release();
       m_Device = std::exchange(other.m_Device, nullptr);
@@ -334,43 +341,51 @@ Pipeline& Pipeline::operator=(Pipeline&& other) noexcept {
 }
 
 
-bool Pipeline::IsCompute() const {
+bool
+Pipeline::IsCompute() const {
    return m_IsCompute;
 }
 
 
-uint32_t Pipeline::GetVertexStride() const {
+uint32_t
+Pipeline::GetVertexStride() const {
    return m_VertexStride;
 }
 
 
-uint32_t Pipeline::GetPushConstantsSize() const {
+uint32_t
+Pipeline::GetPushConstantsSize() const {
    return m_PushConstantsSize;
 }
 
 
-const std::vector<DescriptorSetLayout>& Pipeline::GetDescriptorSetLayouts() const {
+const std::vector<DescriptorSetLayout>&
+Pipeline::GetDescriptorSetLayouts() const {
    return m_DescriptorSetLayouts;
 }
 
 
-const std::vector<RootDescriptor>& Pipeline::GetRootDescriptors() const {
+const std::vector<RootDescriptor>&
+Pipeline::GetRootDescriptors() const {
    return m_RootDescriptors;
 }
 
 
-nri::Pipeline& Pipeline::GetNriPipeline() const {
+nri::Pipeline&
+Pipeline::GetNriPipeline() const {
    return *m_Pipeline;
 }
 
 
-nri::PipelineLayout& Pipeline::GetNriPipelineLayout() const {
+nri::PipelineLayout&
+Pipeline::GetNriPipelineLayout() const {
    return *m_PipelineLayout;
 }
 
 
 // The caller is responsible for making sure the GPU is no longer using the pipeline.
-void Pipeline::Release() {
+void
+Pipeline::Release() {
    if (m_Device) {
       const auto& nri = m_Device->GetNri();
       nri.DestroyPipeline(m_Pipeline);

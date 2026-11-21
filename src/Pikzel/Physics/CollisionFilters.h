@@ -48,7 +48,8 @@ namespace Pikzel {
 inline constexpr uint64_t SensorCategory = uint64_t{1} << 63;
 
 
-inline b3Filter MakeShapeFilter(const CollisionLayers& layers, const uint32_t layer, const bool isSensor) {
+inline b3Filter
+MakeShapeFilter(const CollisionLayers& layers, const uint32_t layer, const bool isSensor) {
    b3Filter filter = b3DefaultFilter();
    const uint64_t collidesWith = layers.GetCollisionMask(layer);
    if (isSensor) {
@@ -66,7 +67,8 @@ inline b3Filter MakeShapeFilter(const CollisionLayers& layers, const uint32_t la
 // which reaches down to its feet where its capsule does not (see "Sensors at floor level" in
 // docs/Physics.md). It is on the same layer as solidFilter, the character's capsule, so sensors
 // treat it as they would the capsule, but accepts only sensors, so it collides with nothing.
-inline b3Filter MakeSensorVisitorFilter(const b3Filter& solidFilter) {
+inline b3Filter
+MakeSensorVisitorFilter(const b3Filter& solidFilter) {
    b3Filter filter = solidFilter;
    filter.maskBits = SensorCategory;
    return filter;
@@ -76,7 +78,8 @@ inline b3Filter MakeSensorVisitorFilter(const b3Filter& solidFilter) {
 // SensorCategory, so that it is accepted by every solid shape, whatever that shape's layer collides
 // with (a query for Debris finds debris, even though debris collides with nothing on the query's
 // side), but not by a sensor visitor, which accepts nothing else.
-inline b3QueryFilter MakeQueryFilter(const uint32_t layerMask) {
+inline b3QueryFilter
+MakeQueryFilter(const uint32_t layerMask) {
    b3QueryFilter filter = b3DefaultQueryFilter();
    filter.categoryBits = ~SensorCategory;
    filter.maskBits = layerMask;
@@ -87,7 +90,8 @@ inline b3QueryFilter MakeQueryFilter(const uint32_t layerMask) {
 // The queries that move a kinematic character, or find the ground under any character: they
 // hit what a solid shape on the character's layer would collide with, as if the query were that
 // shape.
-inline b3QueryFilter MakeCharacterQueryFilter(const CollisionLayers& layers, const uint32_t layer) {
+inline b3QueryFilter
+MakeCharacterQueryFilter(const CollisionLayers& layers, const uint32_t layer) {
    b3QueryFilter filter = b3DefaultQueryFilter();
    filter.categoryBits = LayerMask(layers.Resolve(layer));
    filter.maskBits = layers.GetCollisionMask(layer);
@@ -98,7 +102,8 @@ inline b3QueryFilter MakeCharacterQueryFilter(const CollisionLayers& layers, con
 // The overlap query that finds the sensors a kinematic character is inside, which has no shape
 // for Box3D's sensors to notice. It finds only sensors, and only those that accept the
 // character's layer.
-inline b3QueryFilter MakeSensorQueryFilter(const CollisionLayers& layers, const uint32_t layer) {
+inline b3QueryFilter
+MakeSensorQueryFilter(const CollisionLayers& layers, const uint32_t layer) {
    b3QueryFilter filter = b3DefaultQueryFilter();
    filter.categoryBits = LayerMask(layers.Resolve(layer));
    filter.maskBits = SensorCategory;

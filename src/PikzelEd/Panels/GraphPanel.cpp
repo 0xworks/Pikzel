@@ -114,7 +114,8 @@ GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGr
 GraphPanel::~GraphPanel() = default;
 
 
-void GraphPanel::Open(const std::filesystem::path& path) {
+void
+GraphPanel::Open(const std::filesystem::path& path) {
    SetOpen(true);
    for (const std::unique_ptr<Document>& document : m_Documents) {
       if (!document->path.empty() && std::filesystem::equivalent(document->path, path)) {
@@ -136,7 +137,8 @@ void GraphPanel::Open(const std::filesystem::path& path) {
 }
 
 
-void GraphPanel::OnImGui(EditorContext& context) {
+void
+GraphPanel::OnImGui(EditorContext& context) {
    DrawToolbar();
 
    if (m_Documents.empty()) {
@@ -195,7 +197,8 @@ void GraphPanel::OnImGui(EditorContext& context) {
 }
 
 
-void GraphPanel::DrawToolbar() {
+void
+GraphPanel::DrawToolbar() {
    if (ImGui::Button("New")) {
       ImGui::OpenPopup("NewGraph");
    }
@@ -246,7 +249,8 @@ void GraphPanel::DrawToolbar() {
 
 // On the left, the graph's inputs, then the selection's properties and the graph's problems
 // below them; the graph on the right.
-void GraphPanel::DrawDocument(Document& document, EditorContext& context) {
+void
+GraphPanel::DrawDocument(Document& document, EditorContext& context) {
    GraphEditResult result;
    const ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
    if (ImGui::BeginTable("Document", 2, tableFlags, ImGui::GetContentRegionAvail())) {
@@ -307,7 +311,8 @@ void GraphPanel::DrawDocument(Document& document, EditorContext& context) {
 // errors, its state would be laid over nodes it was not compiled from (a node added since showing
 // nothing, a relinked one showing its old share), which misleads more than it helps. So watching
 // pauses until the document matches what plays: saved, and compiling.
-const AnimationGraphInstance* GraphPanel::DrawDebugTarget(Document& document, const EditorContext& context) {
+const AnimationGraphInstance*
+GraphPanel::DrawDebugTarget(Document& document, const EditorContext& context) {
    const AssetSource* source = FindSource(document);
    const AssetId graphId = source != nullptr ? source->id : AssetId{};
    std::vector<Entity> characters;
@@ -397,7 +402,8 @@ const AnimationGraphInstance* GraphPanel::DrawDebugTarget(Document& document, co
 // or entered, with its share of the pose. Graph input nodes, in any graph, show their input's
 // value. The Output Pose node has no compiled node of its own, and nodes the compiler left out
 // (those not leading to the output) are shown as they are.
-std::vector<NodeDebugState> GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const {
+std::vector<NodeDebugState>
+GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstance& instance) const {
    const CompiledAnimationGraph& graph = instance.GetGraph();
    const auto getAssetName = [&](const AssetId id) {
       if (id.IsNull()) {
@@ -525,7 +531,8 @@ namespace {
 
 // Warns about each joint named by a node (in a String field hinted as naming a joint) that the
 // skeleton does not have, in graph and the graphs nested in it.
-void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std::span<const JointListEntry> joints, const std::string_view skeletonName, std::vector<NodeId>& path, std::vector<Diagnostic>& diagnostics) {
+void
+CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std::span<const JointListEntry> joints, const std::string_view skeletonName, std::vector<NodeId>& path, std::vector<Diagnostic>& diagnostics) {
    for (const Node& node : graph.GetNodes()) {
       path.push_back(node.id);
       const NodeDescription* description = registry.FindNode(node.type);
@@ -551,7 +558,8 @@ void CheckJointNames(const Graph& graph, const NodeRegistry& registry, const std
 }
 
 
-GraphEditResult GraphPanel::DrawNodeActions(Graph& root, Graph& graph, Node& node) const {
+GraphEditResult
+GraphPanel::DrawNodeActions(Graph& root, Graph& graph, Node& node) const {
    const bool isOneDimensional = node.type == BlendSpace1DNodeType;
    if (!isOneDimensional && node.type != BlendSpace2DNodeType) {
       return {};
@@ -609,7 +617,8 @@ GraphEditResult GraphPanel::DrawNodeActions(Graph& root, Graph& graph, Node& nod
 // A 1D blend space is placed by speed across the ground, whichever way the clip goes, as it is
 // usually driven by how fast the character moves. A 2D one is placed by velocity: X along the
 // character's right (-X, facing +Z), Y forwards, the usual layout for strafing.
-GraphEditResult GraphPanel::PlaceBlendSpaceSamples(const Graph& root, const Graph& graph, Node& node) const {
+GraphEditResult
+GraphPanel::PlaceBlendSpaceSamples(const Graph& root, const Graph& graph, Node& node) const {
    AssetId graphSkeletonId;
    if (const auto* properties = std::any_cast<AnimationGraphProperties>(&root.GetProperties())) {
       graphSkeletonId = properties->Skeleton;
@@ -697,7 +706,8 @@ GraphEditResult GraphPanel::PlaceBlendSpaceSamples(const Graph& root, const Grap
 }
 
 
-void GraphPanel::Validate(Document& document) const {
+void
+GraphPanel::Validate(Document& document) const {
    document.diagnostics = document.loadDiagnostics;
    if (document.graph.GetKind() == AnimationGraphKind) {
       CompileAnimationGraph(document.graph, m_Registry, document.diagnostics);
@@ -717,7 +727,8 @@ void GraphPanel::Validate(Document& document) const {
 }
 
 
-void GraphPanel::UpdateJoints(Document& document) const {
+void
+GraphPanel::UpdateJoints(Document& document) const {
    AssetId skeleton;
    if (const auto* properties = std::any_cast<AnimationGraphProperties>(&document.graph.GetProperties())) {
       skeleton = properties->Skeleton;
@@ -749,7 +760,8 @@ void GraphPanel::UpdateJoints(Document& document) const {
 }
 
 
-const AssetSource* GraphPanel::FindSource(const Document& document) const {
+const AssetSource*
+GraphPanel::FindSource(const Document& document) const {
    if (const std::optional<std::filesystem::path> relative = document.path.empty() ? std::nullopt : m_Database.GetAssetsRelativePath(document.path)) {
       const auto source = std::ranges::find(m_Database.GetSources(), *relative, &AssetSource::path);
       if (source != m_Database.GetSources().end()) {
@@ -760,7 +772,8 @@ const AssetSource* GraphPanel::FindSource(const Document& document) const {
 }
 
 
-bool GraphPanel::Save(Document& document) {
+bool
+GraphPanel::Save(Document& document) {
    if (document.path.empty()) {
       return SaveAs(document);
    }
@@ -785,7 +798,8 @@ bool GraphPanel::Save(Document& document) {
 
 // Graphs are kept in the project's Assets folder, like scenes, where the asset browser lists
 // them and version control sees them.
-bool GraphPanel::SaveAs(Document& document) {
+bool
+GraphPanel::SaveAs(Document& document) {
    const std::filesystem::path directory = document.path.empty() ? m_Database.GetAssetsDirectory() : document.path.parent_path();
    std::optional<std::filesystem::path> path;
    try {
@@ -817,7 +831,8 @@ bool GraphPanel::SaveAs(Document& document) {
 }
 
 
-void GraphPanel::Undo(Document& document) {
+void
+GraphPanel::Undo(Document& document) {
    if (document.history.CanUndo() && !GraphEditor::IsEditing()) {
       document.graph = document.history.Undo();
       Validate(document);
@@ -825,7 +840,8 @@ void GraphPanel::Undo(Document& document) {
 }
 
 
-void GraphPanel::Redo(Document& document) {
+void
+GraphPanel::Redo(Document& document) {
    if (document.history.CanRedo() && !GraphEditor::IsEditing()) {
       document.graph = document.history.Redo();
       Validate(document);
@@ -833,7 +849,8 @@ void GraphPanel::Redo(Document& document) {
 }
 
 
-void GraphPanel::DrawCloseConfirmation() {
+void
+GraphPanel::DrawCloseConfirmation() {
    if (!ImGui::BeginPopupModal("Close Graph", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       return;
    }

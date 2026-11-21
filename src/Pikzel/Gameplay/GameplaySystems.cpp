@@ -21,7 +21,8 @@ constexpr std::array s_SpeedSourceValues = {
 }
 
 
-void RegisterGameplayComponents(ComponentRegistry& registry) {
+void
+RegisterGameplayComponents(ComponentRegistry& registry) {
    // Runtime state (the character's current speed, the camera's orbit) is not registered, so it
    // is neither saved nor shown.
 
@@ -55,7 +56,8 @@ void RegisterGameplayComponents(ComponentRegistry& registry) {
 }
 
 
-void AddGameplaySystems(World& world) {
+void
+AddGameplaySystems(World& world) {
    world.AddGameplaySystem(std::make_unique<PlayerCharacterSystem>());
    world.AddGameplaySystem(std::make_unique<ThirdPersonCameraSystem>());
    world.AddGameplaySystem(std::make_unique<TriggerSystem>());

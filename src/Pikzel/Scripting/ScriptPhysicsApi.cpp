@@ -34,23 +34,27 @@ namespace {
 constexpr int32_t CharacterComponentKind = 100;
 
 
-rtm::vector4f ToVector(const ScriptVector3& vector) {
+rtm::vector4f
+ToVector(const ScriptVector3& vector) {
    return rtm::vector_set(vector.x, vector.y, vector.z, 0.0f);
 }
 
 
-ScriptVector3 ToScriptVector3(const rtm::vector4f vector) {
+ScriptVector3
+ToScriptVector3(const rtm::vector4f vector) {
    return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)};
 }
 
 
-bool IsFinite(const ScriptVector3& vector) {
+bool
+IsFinite(const ScriptVector3& vector) {
    return std::isfinite(vector.x) && std::isfinite(vector.y) && std::isfinite(vector.z);
 }
 
 
 // A vector a script passed in, if it is there and finite. A NaN is refused and logged.
-std::optional<rtm::vector4f> ReadVector(const ScriptVector3* vector, const std::string_view what) {
+std::optional<rtm::vector4f>
+ReadVector(const ScriptVector3* vector, const std::string_view what) {
    if (vector == nullptr) {
       return std::nullopt;
    }
@@ -64,14 +68,16 @@ std::optional<rtm::vector4f> ReadVector(const ScriptVector3* vector, const std::
 
 // The entity a body function is about, or null (after reporting it) for a stale handle or no
 // context.
-Entity ResolveBodyEntity(ScriptContext* context, const uint64_t handle) {
+Entity
+ResolveBodyEntity(ScriptContext* context, const uint64_t handle) {
    return IsScriptContextValid(context) ? ResolveScriptEntity(*context, handle) : Entity{};
 }
 
 
 // Bodies
 
-int32_t GetBodyType(ScriptContext* context, const uint64_t entity, ScriptBodyType* type) {
+int32_t
+GetBodyType(ScriptContext* context, const uint64_t entity, ScriptBodyType* type) {
    return CallSafely("GetBodyType", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       if (resolved.IsNull() || !type) {
@@ -84,7 +90,8 @@ int32_t GetBodyType(ScriptContext* context, const uint64_t entity, ScriptBodyTyp
 }
 
 
-int32_t GetMass(ScriptContext* context, const uint64_t entity, float* mass) {
+int32_t
+GetMass(ScriptContext* context, const uint64_t entity, float* mass) {
    return CallSafely("GetMass", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       if (resolved.IsNull() || !mass) {
@@ -96,7 +103,8 @@ int32_t GetMass(ScriptContext* context, const uint64_t entity, float* mass) {
 }
 
 
-int32_t GetLinearVelocity(ScriptContext* context, const uint64_t entity, ScriptVector3* velocity) {
+int32_t
+GetLinearVelocity(ScriptContext* context, const uint64_t entity, ScriptVector3* velocity) {
    return CallSafely("GetLinearVelocity", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       if (resolved.IsNull() || !velocity) {
@@ -108,7 +116,8 @@ int32_t GetLinearVelocity(ScriptContext* context, const uint64_t entity, ScriptV
 }
 
 
-int32_t SetLinearVelocity(ScriptContext* context, const uint64_t entity, const ScriptVector3* velocity) {
+int32_t
+SetLinearVelocity(ScriptContext* context, const uint64_t entity, const ScriptVector3* velocity) {
    return CallSafely("SetLinearVelocity", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(velocity, "velocity");
@@ -121,7 +130,8 @@ int32_t SetLinearVelocity(ScriptContext* context, const uint64_t entity, const S
 }
 
 
-int32_t GetAngularVelocity(ScriptContext* context, const uint64_t entity, ScriptVector3* velocity) {
+int32_t
+GetAngularVelocity(ScriptContext* context, const uint64_t entity, ScriptVector3* velocity) {
    return CallSafely("GetAngularVelocity", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       if (resolved.IsNull() || !velocity) {
@@ -133,7 +143,8 @@ int32_t GetAngularVelocity(ScriptContext* context, const uint64_t entity, Script
 }
 
 
-int32_t SetAngularVelocity(ScriptContext* context, const uint64_t entity, const ScriptVector3* velocity) {
+int32_t
+SetAngularVelocity(ScriptContext* context, const uint64_t entity, const ScriptVector3* velocity) {
    return CallSafely("SetAngularVelocity", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(velocity, "angular velocity");
@@ -146,7 +157,8 @@ int32_t SetAngularVelocity(ScriptContext* context, const uint64_t entity, const 
 }
 
 
-int32_t ApplyForce(ScriptContext* context, const uint64_t entity, const ScriptVector3* force, const ScriptVector3* point) {
+int32_t
+ApplyForce(ScriptContext* context, const uint64_t entity, const ScriptVector3* force, const ScriptVector3* point) {
    return CallSafely("ApplyForce", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(force, "force");
@@ -164,7 +176,8 @@ int32_t ApplyForce(ScriptContext* context, const uint64_t entity, const ScriptVe
 }
 
 
-int32_t ApplyTorque(ScriptContext* context, const uint64_t entity, const ScriptVector3* torque) {
+int32_t
+ApplyTorque(ScriptContext* context, const uint64_t entity, const ScriptVector3* torque) {
    return CallSafely("ApplyTorque", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(torque, "torque");
@@ -177,7 +190,8 @@ int32_t ApplyTorque(ScriptContext* context, const uint64_t entity, const ScriptV
 }
 
 
-int32_t ApplyImpulse(ScriptContext* context, const uint64_t entity, const ScriptVector3* impulse, const ScriptVector3* point) {
+int32_t
+ApplyImpulse(ScriptContext* context, const uint64_t entity, const ScriptVector3* impulse, const ScriptVector3* point) {
    return CallSafely("ApplyImpulse", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(impulse, "impulse");
@@ -195,7 +209,8 @@ int32_t ApplyImpulse(ScriptContext* context, const uint64_t entity, const Script
 }
 
 
-int32_t ApplyAngularImpulse(ScriptContext* context, const uint64_t entity, const ScriptVector3* impulse) {
+int32_t
+ApplyAngularImpulse(ScriptContext* context, const uint64_t entity, const ScriptVector3* impulse) {
    return CallSafely("ApplyAngularImpulse", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(impulse, "angular impulse");
@@ -208,7 +223,8 @@ int32_t ApplyAngularImpulse(ScriptContext* context, const uint64_t entity, const
 }
 
 
-int32_t Teleport(ScriptContext* context, const uint64_t entity, const ScriptVector3* position) {
+int32_t
+Teleport(ScriptContext* context, const uint64_t entity, const ScriptVector3* position) {
    return CallSafely("Teleport", 0, [&] {
       const Entity resolved = ResolveBodyEntity(context, entity);
       const std::optional<rtm::vector4f> value = ReadVector(position, "position");
@@ -226,14 +242,16 @@ int32_t Teleport(ScriptContext* context, const uint64_t entity, const ScriptVect
 // The entity a query should pass over. A stale handle passes over nothing, quietly: a script
 // that ignores itself, as most do, and then is destroyed, should not have its last queries
 // reported.
-Entity ResolveIgnored(const ScriptContext& context, const uint64_t ignored) {
+Entity
+ResolveIgnored(const ScriptContext& context, const uint64_t ignored) {
    return ignored != 0 ? FromScriptHandle(context, ignored) : Entity{};
 }
 
 
 // A direction to cast along, which must be finite and not zero; it is made unit length, as the
 // physics world expects.
-std::optional<rtm::vector4f> ReadDirection(const ScriptVector3* direction) {
+std::optional<rtm::vector4f>
+ReadDirection(const ScriptVector3* direction) {
    const std::optional<rtm::vector4f> value = ReadVector(direction, "direction");
    if (!value) {
       return std::nullopt;
@@ -247,12 +265,14 @@ std::optional<rtm::vector4f> ReadDirection(const ScriptVector3* direction) {
 }
 
 
-void WriteHit(const ScriptContext& context, const PhysicsHit& hit, ScriptHit& result) {
+void
+WriteHit(const ScriptContext& context, const PhysicsHit& hit, ScriptHit& result) {
    result = {.entity = ToScriptHandle(hit.entity, context.session), .point = ToScriptVector3(hit.point), .normal = ToScriptVector3(hit.normal), .distance = hit.distance};
 }
 
 
-int32_t CastRay(ScriptContext* context, const ScriptVector3* origin, const ScriptVector3* direction, const float maxDistance, const uint64_t ignored, const uint32_t layerMask, ScriptHit* hit) {
+int32_t
+CastRay(ScriptContext* context, const ScriptVector3* origin, const ScriptVector3* direction, const float maxDistance, const uint64_t ignored, const uint32_t layerMask, ScriptHit* hit) {
    return CallSafely("CastRay", 0, [&] {
       if (!IsScriptContextValid(context) || !hit || !std::isfinite(maxDistance)) {
          return 0;
@@ -272,7 +292,8 @@ int32_t CastRay(ScriptContext* context, const ScriptVector3* origin, const Scrip
 }
 
 
-int32_t CastSphere(ScriptContext* context, const ScriptVector3* origin, const float radius, const ScriptVector3* direction, const float maxDistance, const uint64_t ignored, const uint32_t layerMask, ScriptHit* hit) {
+int32_t
+CastSphere(ScriptContext* context, const ScriptVector3* origin, const float radius, const ScriptVector3* direction, const float maxDistance, const uint64_t ignored, const uint32_t layerMask, ScriptHit* hit) {
    return CallSafely("CastSphere", 0, [&] {
       if (!IsScriptContextValid(context) || !hit || !std::isfinite(maxDistance) || !std::isfinite(radius) || radius < 0.0f) {
          return 0;
@@ -296,7 +317,8 @@ int32_t CastSphere(ScriptContext* context, const ScriptVector3* origin, const fl
 // code can pass a Span on the stack or a buffer it keeps, and a query allocates nothing on either
 // side (see "Queries" in docs/Scripting.md). It returns how many there were, so a caller whose
 // buffer was too small knows.
-int32_t OverlapSphere(ScriptContext* context, const ScriptVector3* center, const float radius, const uint32_t layerMask, uint64_t* entities, const int32_t capacity) {
+int32_t
+OverlapSphere(ScriptContext* context, const ScriptVector3* center, const float radius, const uint32_t layerMask, uint64_t* entities, const int32_t capacity) {
    return CallSafely("OverlapSphere", 0, [&] {
       if (!IsScriptContextValid(context) || capacity < 0 || (!entities && capacity > 0) || !std::isfinite(radius) || radius < 0.0f) {
          return 0;
@@ -319,7 +341,8 @@ int32_t OverlapSphere(ScriptContext* context, const ScriptVector3* center, const
 // As OverlapSphere, for the entities inside a sensor (PhysicsWorld::GetSensorOverlaps). A
 // stale sensor handle is reported, as for any other; an entity that is not a sensor has nothing
 // inside it.
-int32_t GetSensorOverlaps(ScriptContext* context, const uint64_t sensor, uint64_t* entities, const int32_t capacity) {
+int32_t
+GetSensorOverlaps(ScriptContext* context, const uint64_t sensor, uint64_t* entities, const int32_t capacity) {
    return CallSafely("GetSensorOverlaps", 0, [&] {
       if (!IsScriptContextValid(context) || capacity < 0 || (!entities && capacity > 0)) {
          return 0;
@@ -344,7 +367,8 @@ int32_t GetSensorOverlaps(ScriptContext* context, const uint64_t sensor, uint64_
 }
 
 
-int32_t FindCollisionLayer(ScriptContext* context, const char* name, const int32_t length) {
+int32_t
+FindCollisionLayer(ScriptContext* context, const char* name, const int32_t length) {
    return CallSafely("FindCollisionLayer", -1, [&] {
       std::string_view layerName;
       if (!IsScriptContextValid(context) || !ToScriptStringView(name, length, layerName)) {
@@ -360,7 +384,8 @@ int32_t FindCollisionLayer(ScriptContext* context, const char* name, const int32
 
 // The entity's CharacterController, or null if the handle is stale or it has none (reported
 // once).
-CharacterController* ResolveCharacter(ScriptContext* context, const uint64_t handle, Entity& entity) {
+CharacterController*
+ResolveCharacter(ScriptContext* context, const uint64_t handle, Entity& entity) {
    if (!IsScriptContextValid(context)) {
       return nullptr;
    }
@@ -376,7 +401,8 @@ CharacterController* ResolveCharacter(ScriptContext* context, const uint64_t han
 }
 
 
-int32_t GetCharacterState(ScriptContext* context, const uint64_t entity, ScriptCharacterState* state) {
+int32_t
+GetCharacterState(ScriptContext* context, const uint64_t entity, ScriptCharacterState* state) {
    return CallSafely("GetCharacterState", 0, [&] {
       Entity resolved;
       const CharacterController* controller = state ? ResolveCharacter(context, entity, resolved) : nullptr;
@@ -399,7 +425,8 @@ int32_t GetCharacterState(ScriptContext* context, const uint64_t entity, ScriptC
 }
 
 
-int32_t SetCharacterVerticalSpeed(ScriptContext* context, const uint64_t entity, const float speed) {
+int32_t
+SetCharacterVerticalSpeed(ScriptContext* context, const uint64_t entity, const float speed) {
    return CallSafely("SetCharacterVerticalSpeed", 0, [&] {
       Entity resolved;
       CharacterController* controller = ResolveCharacter(context, entity, resolved);
@@ -412,7 +439,8 @@ int32_t SetCharacterVerticalSpeed(ScriptContext* context, const uint64_t entity,
 }
 
 
-int32_t JumpCharacter(ScriptContext* context, const uint64_t entity, const float speed) {
+int32_t
+JumpCharacter(ScriptContext* context, const uint64_t entity, const float speed) {
    return CallSafely("JumpCharacter", 0, [&] {
       Entity resolved;
       CharacterController* controller = ResolveCharacter(context, entity, resolved);
@@ -430,7 +458,8 @@ int32_t JumpCharacter(ScriptContext* context, const uint64_t entity, const float
 }
 
 
-void SetScriptPhysicsApiFunctions(NativeApi& api) {
+void
+SetScriptPhysicsApiFunctions(NativeApi& api) {
    api.getBodyType = &GetBodyType;
    api.getMass = &GetMass;
    api.getLinearVelocity = &GetLinearVelocity;

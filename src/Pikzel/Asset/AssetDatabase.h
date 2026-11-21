@@ -135,7 +135,8 @@ enum class AssetImporter : uint8_t {
 
 // Whether the importer produces a model (with ModelImportSettings), rather than a single
 // asset with no settings.
-constexpr bool IsModelImporter(const AssetImporter importer) {
+constexpr bool
+IsModelImporter(const AssetImporter importer) {
    return importer == AssetImporter::Gltf || importer == AssetImporter::Fbx;
 }
 

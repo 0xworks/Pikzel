@@ -54,7 +54,8 @@ struct Tap {
 // even size that is exactly two texels, each weighted 1/2. When halving an odd size, for
 // example 5 -> 2, each destination texel covers 2.5 source texels, so the middle source
 // texel is shared between both.
-std::vector<std::vector<Tap>> ComputeTaps(const uint32_t sourceSize, const uint32_t destinationSize) {
+std::vector<std::vector<Tap>>
+ComputeTaps(const uint32_t sourceSize, const uint32_t destinationSize) {
    const double scale = static_cast<double>(sourceSize) / destinationSize;
    std::vector<std::vector<Tap>> taps(destinationSize);
    for (uint32_t i = 0; i < destinationSize; ++i) {
@@ -73,7 +74,8 @@ std::vector<std::vector<Tap>> ComputeTaps(const uint32_t sourceSize, const uint3
 
 
 // Averages one mip level (linear RGBA floats) down to the next.
-std::vector<float> Downsample(const std::vector<float>& source, const uint32_t sourceWidth, const uint32_t sourceHeight, const uint32_t width, const uint32_t height) {
+std::vector<float>
+Downsample(const std::vector<float>& source, const uint32_t sourceWidth, const uint32_t sourceHeight, const uint32_t width, const uint32_t height) {
    const auto tapsX = ComputeTaps(sourceWidth, width);
    const auto tapsY = ComputeTaps(sourceHeight, height);
 
@@ -110,13 +112,15 @@ std::vector<float> Downsample(const std::vector<float>& source, const uint32_t s
 }
 
 
-uint8_t Quantize(const float value) {
+uint8_t
+Quantize(const float value) {
    return static_cast<uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
 
 // The bytes in one 4x4 block of a block-compressed format.
-uint32_t GetBlockSize(const ImageFormat format) {
+uint32_t
+GetBlockSize(const ImageFormat format) {
    switch (format) {
       case ImageFormat::BC1:
       case ImageFormat::BC4:
@@ -133,14 +137,16 @@ uint32_t GetBlockSize(const ImageFormat format) {
 }
 
 
-bool IsDds(const std::span<const std::byte> fileData) {
+bool
+IsDds(const std::span<const std::byte> fileData) {
    return fileData.size() >= 4 && std::memcmp(fileData.data(), "DDS ", 4) == 0;
 }
 
 
 // Reads a DDS file's mip levels as they are stored. The texel data is copied, not decoded:
 // the GPU decodes block-compressed formats itself (see ImageFormat).
-ImageData DecodeDds(const std::span<const std::byte> fileData, const ColorSpace colorSpace) {
+ImageData
+DecodeDds(const std::span<const std::byte> fileData, const ColorSpace colorSpace) {
    const int fileSize = static_cast<int>(fileData.size());
    ddsktx_texture_info info = {};
    ddsktx_error error = {};
@@ -227,7 +233,8 @@ ImageData DecodeDds(const std::span<const std::byte> fileData, const ColorSpace 
 }
 
 
-std::size_t GetImageSize(const ImageFormat format, const uint32_t width, const uint32_t height, const uint32_t mipCount) {
+std::size_t
+GetImageSize(const ImageFormat format, const uint32_t width, const uint32_t height, const uint32_t mipCount) {
    std::size_t size = 0;
    for (uint32_t mip = 0; mip < mipCount; ++mip) {
       const uint32_t mipWidth = GetMipDimension(width, mip);
@@ -242,7 +249,8 @@ std::size_t GetImageSize(const ImageFormat format, const uint32_t width, const u
 }
 
 
-ImageData DecodeImage(const std::span<const std::byte> fileData, const ColorSpace colorSpace) {
+ImageData
+DecodeImage(const std::span<const std::byte> fileData, const ColorSpace colorSpace) {
    if (fileData.size() > INT_MAX) {
       throw std::runtime_error(std::format("Image file is too large to decode ({} bytes)", fileData.size()));
    }
@@ -272,7 +280,8 @@ ImageData DecodeImage(const std::span<const std::byte> fileData, const ColorSpac
 }
 
 
-HdrImageData DecodeHdrImage(const std::span<const std::byte> fileData) {
+HdrImageData
+DecodeHdrImage(const std::span<const std::byte> fileData) {
    if (fileData.size() > INT_MAX) {
       throw std::runtime_error(std::format("Image file is too large to decode ({} bytes)", fileData.size()));
    }
@@ -302,7 +311,8 @@ HdrImageData DecodeHdrImage(const std::span<const std::byte> fileData) {
 }
 
 
-void ShrinkHdrImage(HdrImageData& image, const uint32_t maxWidth) {
+void
+ShrinkHdrImage(HdrImageData& image, const uint32_t maxWidth) {
    assert(maxWidth > 0);
    if (image.width <= maxWidth) {
       return;
@@ -317,7 +327,8 @@ void ShrinkHdrImage(HdrImageData& image, const uint32_t maxWidth) {
 }
 
 
-void GenerateMipChain(ImageData& image) {
+void
+GenerateMipChain(ImageData& image) {
    assert(image.mipCount == 1 && "GenerateMipChain() expects an image with a single mip level");
    assert(image.format == ImageFormat::RGBA8 && "GenerateMipChain() cannot filter block-compressed images");
    assert(image.texels.size() == static_cast<std::size_t>(image.width) * image.height * s_Channels);

@@ -12,7 +12,8 @@
 
 namespace Pikzel::Filesystem {
 
-std::filesystem::path GetExecutableDirectory() {
+std::filesystem::path
+GetExecutableDirectory() {
 #if defined(_WIN32)
    // GetModuleFileNameW truncates silently if the buffer is too small, so grow it until
    // the returned length is less than the buffer size.
@@ -37,7 +38,8 @@ std::filesystem::path GetExecutableDirectory() {
 }
 
 
-std::vector<std::byte> ReadBinaryFile(const std::filesystem::path& path) {
+std::vector<std::byte>
+ReadBinaryFile(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary | std::ios::ate);
    if (!file) {
       throw std::runtime_error(std::format("Failed to open file '{}'", path.string()));
@@ -53,7 +55,8 @@ std::vector<std::byte> ReadBinaryFile(const std::filesystem::path& path) {
 }
 
 
-void WriteFile(const std::filesystem::path& path, const std::span<const std::byte> contents) {
+void
+WriteFile(const std::filesystem::path& path, const std::span<const std::byte> contents) {
    std::filesystem::path temporaryPath = path;
    temporaryPath += ".tmp";
 
@@ -82,13 +85,15 @@ void WriteFile(const std::filesystem::path& path, const std::span<const std::byt
 }
 
 
-std::string ToUtf8(const std::filesystem::path& path) {
+std::string
+ToUtf8(const std::filesystem::path& path) {
    const std::u8string text = path.u8string();
    return {text.begin(), text.end()};
 }
 
 
-std::filesystem::path FromUtf8(const std::string_view text) {
+std::filesystem::path
+FromUtf8(const std::string_view text) {
    return std::filesystem::path(std::u8string(text.begin(), text.end()));
 }
 

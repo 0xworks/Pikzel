@@ -21,7 +21,8 @@ namespace {
 const pk::AssetId s_SourceId{.High = 0x1234, .Low = 0x5678};
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
@@ -29,7 +30,8 @@ rtm::vqvf Translation(const float x, const float y, const float z) {
 // Two meshes sharing the model's arrays (one with two submeshes), two materials with the
 // same name, an unnamed image used by one of them, and a root node with a light whose child
 // has mesh 1.
-pk::ModelData MakeModel() {
+pk::ModelData
+MakeModel() {
    pk::ModelData model;
    for (int i = 0; i < 9; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
@@ -116,7 +118,8 @@ namespace {
 //    |       +-- 3 Foot
 //    |       +-- 5 Prop (mesh 1)
 //    +-- 4 Body (mesh 0, skin 0)
-pk::ModelData MakeSkinnedModel(const std::vector<uint32_t>& skinJoints) {
+pk::ModelData
+MakeSkinnedModel(const std::vector<uint32_t>& skinJoints) {
    pk::ModelData model;
    for (int i = 0; i < 6; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});
@@ -274,7 +277,8 @@ namespace {
 
 // The leg of MakeSkinnedModel, its hip walking two metres along z over a second while bobbing
 // up and down.
-pk::ModelData MakeWalkingModel() {
+pk::ModelData
+MakeWalkingModel() {
    pk::ModelData model = MakeSkinnedModel({1, 2});
    pk::AnimationData walk{.name = "Walk"};
    walk.channels.push_back({.node = 1, .path = pk::AnimationPath::Translation, .times = {0.0f, 0.5f, 1.0f}, .values = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 0.9f, 1.0f), rtm::vector_set(0.0f, 1.0f, 2.0f)}});

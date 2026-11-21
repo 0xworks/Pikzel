@@ -21,7 +21,8 @@ struct Adjacency {
 };
 
 
-Adjacency BuildAdjacency(const Graph& graph) {
+Adjacency
+BuildAdjacency(const Graph& graph) {
    const std::span<const Node> nodes = graph.GetNodes();
    Adjacency adjacency;
    adjacency.successors.resize(nodes.size());
@@ -37,7 +38,8 @@ Adjacency BuildAdjacency(const Graph& graph) {
 }
 
 
-void VisitGraph(const Graph& graph, const NodeRegistry& registry, std::vector<NodeId>& path, const ChildGraphSlot* slot, const std::function<void(const GraphVisit&)>& visit) {
+void
+VisitGraph(const Graph& graph, const NodeRegistry& registry, std::vector<NodeId>& path, const ChildGraphSlot* slot, const std::function<void(const GraphVisit&)>& visit) {
    visit(GraphVisit{.graph = graph, .path = path, .slot = slot});
    for (const Node& node : graph.GetNodes()) {
       const NodeDescription* description = registry.FindNode(node.type);
@@ -56,7 +58,8 @@ void VisitGraph(const Graph& graph, const NodeRegistry& registry, std::vector<No
 // Kahn's algorithm: repeatedly take a node with no links into it from nodes not yet taken. Each
 // node's in-degree counts its incoming links still to be satisfied; taking a node satisfies the
 // links out of it. If nodes remain that are never ready, they lie on (or after) a cycle.
-std::optional<std::vector<NodeId>> SortTopologically(const Graph& graph) {
+std::optional<std::vector<NodeId>>
+SortTopologically(const Graph& graph) {
    const std::span<const Node> nodes = graph.GetNodes();
    const Adjacency adjacency = BuildAdjacency(graph);
 
@@ -100,7 +103,8 @@ std::optional<std::vector<NodeId>> SortTopologically(const Graph& graph) {
 // link to a node on the current path closes a cycle: the cycle is the part of the path from that
 // node on. The path is kept on an explicit stack, rather than the call stack, so that a long
 // chain of nodes cannot overflow it.
-std::vector<NodeId> FindCycle(const Graph& graph) {
+std::vector<NodeId>
+FindCycle(const Graph& graph) {
    enum class State : uint8_t {
       Unvisited,
       OnPath,
@@ -149,7 +153,8 @@ std::vector<NodeId> FindCycle(const Graph& graph) {
 }
 
 
-std::vector<const Link*> FindLinksTo(const Graph& graph, const PinRef& to) {
+std::vector<const Link*>
+FindLinksTo(const Graph& graph, const PinRef& to) {
    std::vector<const Link*> links;
    for (const Link& link : graph.GetLinks()) {
       if (link.to == to) {
@@ -160,7 +165,8 @@ std::vector<const Link*> FindLinksTo(const Graph& graph, const PinRef& to) {
 }
 
 
-InputSource ResolveInput(const Graph& graph, const NodeId node, const NodeDescription& description, const PinDescription& pin) {
+InputSource
+ResolveInput(const Graph& graph, const NodeId node, const NodeDescription& description, const PinDescription& pin) {
    InputSource source;
    for (const Link& link : graph.GetLinks()) {
       if (link.to.node == node && link.to.pin == pin.name) {
@@ -175,7 +181,8 @@ InputSource ResolveInput(const Graph& graph, const NodeId node, const NodeDescri
 }
 
 
-std::string_view ResolvePinType(const Graph& root, const Node& node, const PinDescription& pin) {
+std::string_view
+ResolvePinType(const Graph& root, const Node& node, const PinDescription& pin) {
    if (node.type != GraphInputNodeType || pin.name != GraphInputNodePin) {
       return pin.type;
    }
@@ -188,7 +195,8 @@ std::string_view ResolvePinType(const Graph& root, const Node& node, const PinDe
 }
 
 
-void ForEachGraph(const Graph& root, const NodeRegistry& registry, const std::function<void(const GraphVisit&)>& visit) {
+void
+ForEachGraph(const Graph& root, const NodeRegistry& registry, const std::function<void(const GraphVisit&)>& visit) {
    std::vector<NodeId> path;
    VisitGraph(root, registry, path, nullptr, visit);
 }

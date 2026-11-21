@@ -16,7 +16,8 @@ namespace {
 constexpr float s_UnitLengthTolerance = 1e-4f;
 
 
-bool IsUnitLength(const std::span<const float> vector) {
+bool
+IsUnitLength(const std::span<const float> vector) {
    float lengthSquared = 0.0f;
    for (const float component : vector) {
       lengthSquared += component * component;
@@ -26,21 +27,24 @@ bool IsUnitLength(const std::span<const float> vector) {
 
 
 // Written as !(x > 0), not x <= 0, so that NaN is rejected too.
-void CheckPositive(const float value, const std::string_view joint, const std::string_view what) {
+void
+CheckPositive(const float value, const std::string_view joint, const std::string_view what) {
    if (!(value > 0.0f) || !std::isfinite(value)) {
       throw std::invalid_argument(std::format("bone '{}' has a {} of {}, which must be positive", joint, what, value));
    }
 }
 
 
-void CheckRange(const float lower, const float upper, const float limit, const std::string_view joint, const std::string_view what) {
+void
+CheckRange(const float lower, const float upper, const float limit, const std::string_view joint, const std::string_view what) {
    if (!(lower >= -limit && upper <= limit && lower <= upper)) {
       throw std::invalid_argument(std::format("bone '{}' has a {} range of {} to {}, which must be in order and within +/-{:.4} radians", joint, what, lower, upper, limit));
    }
 }
 
 
-void CheckShape(const RagdollShape& shape, const std::string_view joint) {
+void
+CheckShape(const RagdollShape& shape, const std::string_view joint) {
    for (const float coordinate : shape.center) {
       if (!std::isfinite(coordinate)) {
          throw std::invalid_argument(std::format("bone '{}' has a shape center that is not a finite position", joint));
@@ -72,7 +76,8 @@ void CheckShape(const RagdollShape& shape, const std::string_view joint) {
 }
 
 
-void CheckJoint(const RagdollJoint& constraint, const std::string_view joint) {
+void
+CheckJoint(const RagdollJoint& constraint, const std::string_view joint) {
    if (!IsUnitLength(constraint.axis)) {
       throw std::invalid_argument(std::format("bone '{}' has a constraint axis that is not a unit vector", joint));
    }
@@ -94,7 +99,8 @@ void CheckJoint(const RagdollJoint& constraint, const std::string_view joint) {
 }
 
 
-void CheckRagdollDefinition(const RagdollDefinition& definition) {
+void
+CheckRagdollDefinition(const RagdollDefinition& definition) {
    if (!(definition.jointFriction >= 0.0f) || !std::isfinite(definition.jointFriction)) {
       throw std::invalid_argument(std::format("the joint friction is {}, which must not be negative", definition.jointFriction));
    }

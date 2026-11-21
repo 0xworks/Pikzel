@@ -93,13 +93,15 @@ TEST_CASE("Playback clamps a time set from outside", "[animation][playback]") {
 namespace {
 
 // A clip of a second with events at its start, a quarter of the way and its end.
-pk::Clip MakeClipWithEvents() {
+pk::Clip
+MakeClipWithEvents() {
    return pk::Clip(1.0f, 2, {}, {}, {}, {}, {}, {{.name = "End", .time = 1.0f}, {.name = "Start", .time = 0.0f}, {.name = "Quarter", .time = 0.25f}});
 }
 
 
 // The names of the events the span passes, in the order it passes them.
-std::vector<std::string> FindEventNames(const pk::Clip& clip, const pk::PlaybackSpan& span) {
+std::vector<std::string>
+FindEventNames(const pk::Clip& clip, const pk::PlaybackSpan& span) {
    std::vector<uint32_t> events;
    pk::FindCrossedEvents(clip, span, events);
    std::vector<std::string> names;

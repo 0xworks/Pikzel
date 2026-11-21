@@ -8,7 +8,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::Entity AddCamera(pk::Scene& scene, const char* name, const bool isPrimary = false) {
+pk::Entity
+AddCamera(pk::Scene& scene, const char* name, const bool isPrimary = false) {
    const pk::Entity entity = scene.CreateEntity(name);
    scene.Add<pk::Camera>(entity, pk::Camera{.IsPrimary = isPrimary});
    return entity;

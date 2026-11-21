@@ -28,12 +28,14 @@ constexpr float s_Tolerance = 1e-4f;
 constexpr float s_Pi = std::numbers::pi_v<float>;
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
 
-rtm::quatf Rotation(const float x, const float y, const float z, const float angle) {
+rtm::quatf
+Rotation(const float x, const float y, const float z, const float angle) {
    return rtm::quat_from_axis_angle(rtm::vector_normalize3(rtm::vector_set(x, y, z)), angle);
 }
 
@@ -44,7 +46,8 @@ const std::vector<std::string> s_Names = {"Hips", "Spine", "Head", "LeftArm", "L
 const std::vector<uint16_t> s_Parents = {pk::NoParent, 0, 1, 1, 3, 0, 5};
 
 
-std::vector<rtm::vqvf> MakeRestPose(const float size = 1.0f) {
+std::vector<rtm::vqvf>
+MakeRestPose(const float size = 1.0f) {
    return {
       Translation(0.0f, 1.0f * size, 0.0f),
       Translation(0.0f, 0.5f * size, 0.0f),
@@ -57,7 +60,8 @@ std::vector<rtm::vqvf> MakeRestPose(const float size = 1.0f) {
 }
 
 
-pk::Skeleton MakeSkeleton(const std::vector<std::string>& names = s_Names, const float size = 1.0f) {
+pk::Skeleton
+MakeSkeleton(const std::vector<std::string>& names = s_Names, const float size = 1.0f) {
    return pk::Skeleton(names, s_Parents, MakeRestPose(size));
 }
 
@@ -65,7 +69,8 @@ pk::Skeleton MakeSkeleton(const std::vector<std::string>& names = s_Names, const
 // The same figure, its joints in the same places, but with each joint's own axes turned
 // differently, as another rig might have them: the same model space rest pose, from other local
 // transforms.
-pk::Skeleton MakeReorientedSkeleton() {
+pk::Skeleton
+MakeReorientedSkeleton() {
    const pk::Skeleton original = MakeSkeleton();
    const std::span<const rtm::vqvf> originalModel = original.GetModelRestPose();
    std::vector<rtm::vqvf> model(originalModel.begin(), originalModel.end());
@@ -81,7 +86,8 @@ pk::Skeleton MakeReorientedSkeleton() {
 
 
 // The figure turned a quarter turn about x in its model space, as a Z-up file's might be.
-pk::Skeleton MakeTurnedSkeleton(const rtm::quatf& turn) {
+pk::Skeleton
+MakeTurnedSkeleton(const rtm::quatf& turn) {
    std::vector<rtm::vqvf> rest = MakeRestPose();
    rest[0] = rtm::vqv_mul(rest[0], rtm::vqv_set(turn, rtm::vector_zero(), rtm::vector_set(1.0f)));
    return pk::Skeleton(s_Names, s_Parents, rest);
@@ -89,7 +95,8 @@ pk::Skeleton MakeTurnedSkeleton(const rtm::quatf& turn) {
 
 
 // A pose of the figure: the arm raised, the spine bent, the hips moved.
-std::vector<rtm::vqvf> MakePose(const pk::Skeleton& skeleton) {
+std::vector<rtm::vqvf>
+MakePose(const pk::Skeleton& skeleton) {
    std::vector<rtm::vqvf> pose(skeleton.GetRestPose().begin(), skeleton.GetRestPose().end());
    pose[0].translation = rtm::vector_add(pose[0].translation, rtm::vector_set(0.2f, -0.1f, 0.3f));
    pose[0].rotation = rtm::quat_mul(pose[0].rotation, Rotation(0.0f, 1.0f, 0.0f, 0.4f));
@@ -100,28 +107,32 @@ std::vector<rtm::vqvf> MakePose(const pk::Skeleton& skeleton) {
 }
 
 
-std::vector<rtm::vqvf> ToModel(const pk::Skeleton& skeleton, const std::vector<rtm::vqvf>& local) {
+std::vector<rtm::vqvf>
+ToModel(const pk::Skeleton& skeleton, const std::vector<rtm::vqvf>& local) {
    std::vector<rtm::vqvf> model(local.size());
    pk::LocalToModel(skeleton, local, model);
    return model;
 }
 
 
-void CheckPoint(const rtm::vector4f& actual, const rtm::vector4f& expected) {
+void
+CheckPoint(const rtm::vector4f& actual, const rtm::vector4f& expected) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(rtm::vector_get_x(expected), s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(rtm::vector_get_y(expected), s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(rtm::vector_get_z(expected), s_Tolerance));
 }
 
 
-void CheckRotation(const rtm::quatf& actual, const rtm::quatf& expected) {
+void
+CheckRotation(const rtm::quatf& actual, const rtm::quatf& expected) {
    // q and -q are the same rotation.
    const float dot = rtm::vector_dot(rtm::quat_to_vector(actual), rtm::quat_to_vector(expected));
    CHECK_THAT(std::abs(dot), WithinAbs(1.0f, s_Tolerance));
 }
 
 
-void CheckTransform(const rtm::vqvf& actual, const rtm::vqvf& expected) {
+void
+CheckTransform(const rtm::vqvf& actual, const rtm::vqvf& expected) {
    CheckRotation(actual.rotation, expected.rotation);
    CheckPoint(actual.translation, expected.translation);
 }
@@ -428,7 +439,8 @@ namespace {
 
 // A Mixamo-like reference skeleton and an Unreal-like character, whose arm has a twist joint the
 // reference lacks.
-pk::Skeleton MakeMixamoArm() {
+pk::Skeleton
+MakeMixamoArm() {
    return pk::Skeleton(
       {"mixamorig:Hips", "mixamorig:Spine", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand"},
       {pk::NoParent, 0, 1, 2, 3},
@@ -437,7 +449,8 @@ pk::Skeleton MakeMixamoArm() {
 }
 
 
-pk::Skeleton MakeUnrealArm() {
+pk::Skeleton
+MakeUnrealArm() {
    return pk::Skeleton(
       {"root", "pelvis", "spine_01", "upperarm_l", "upperarm_twist_01_l", "lowerarm_l", "hand_l"},
       {pk::NoParent, 0, 1, 2, 3, 3, 5},
@@ -504,7 +517,8 @@ TEST_CASE("Bone masks find their joints on another rig through the mask's skelet
 namespace {
 
 // Where something attached to a joint at an offset is, in the skeleton's model space, at rest.
-rtm::vqvf AttachedAtRest(const pk::Skeleton& skeleton, const uint16_t joint, const rtm::vqvf& offset) {
+rtm::vqvf
+AttachedAtRest(const pk::Skeleton& skeleton, const uint16_t joint, const rtm::vqvf& offset) {
    return rtm::vqv_mul(offset, skeleton.GetModelRestPose()[joint]);
 }
 

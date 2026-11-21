@@ -220,7 +220,8 @@ using OwnerOf = FirstMember<Members...>::OwnerType;
 //
 // This is a fold expression over the .* operator, one of the operators C++ allows in folds.
 template<auto... Members>
-auto& FollowMembers(OwnerOf<Members...>& object) {
+auto&
+FollowMembers(OwnerOf<Members...>& object) {
    return (object.*....*Members);
 }
 
@@ -228,7 +229,8 @@ template<auto... Members>
 using FieldValueType = std::remove_reference_t<decltype(FollowMembers<Members...>(std::declval<OwnerOf<Members...>&>()))>;
 
 template<auto... Members>
-void* AccessField(void* object) {
+void*
+AccessField(void* object) {
    return std::addressof(FollowMembers<Members...>(*static_cast<OwnerOf<Members...>*>(object)));
 }
 
@@ -239,33 +241,39 @@ template<typename T, typename Allocator>
 inline constexpr bool s_IsVector<std::vector<T, Allocator>> = true;
 
 template<typename List>
-std::size_t GetListSize(const void* field) {
+std::size_t
+GetListSize(const void* field) {
    return static_cast<const List*>(field)->size();
 }
 
 template<typename List>
-void ResizeList(void* field, const std::size_t size) {
+void
+ResizeList(void* field, const std::size_t size) {
    static_cast<List*>(field)->resize(size);
 }
 
 template<typename List>
-void EraseListElement(void* field, const std::size_t index) {
+void
+EraseListElement(void* field, const std::size_t index) {
    List& list = *static_cast<List*>(field);
    list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
 template<typename List>
-void* GetListElement(void* field, const std::size_t index) {
+void*
+GetListElement(void* field, const std::size_t index) {
    return std::addressof((*static_cast<List*>(field))[index]);
 }
 
 template<typename E>
-int64_t LoadEnum(const void* field) {
+int64_t
+LoadEnum(const void* field) {
    return static_cast<int64_t>(*static_cast<const E*>(field));
 }
 
 template<typename E>
-void StoreEnum(void* field, const int64_t value) {
+void
+StoreEnum(void* field, const int64_t value) {
    *static_cast<E*>(field) = static_cast<E>(value);
 }
 
@@ -279,7 +287,8 @@ inline constexpr bool s_IsRtmType = std::same_as<T, rtm::vector4f> || std::same_
 // position from a rotation; those fields say which they are by using MakeVector3Field,
 // MakeQuaternionField, MakeVector3MapField or MakeQuaternionMapField.
 template<typename T>
-consteval FieldType DeduceFieldType() {
+consteval FieldType
+DeduceFieldType() {
    static_assert(!s_IsRtmType<T>, "RTM vectors and quaternions can be the same C++ type: use MakeVector3Field, MakeQuaternionField, MakeVector3MapField or MakeQuaternionMapField");
    if constexpr (std::same_as<T, bool>) {
       return FieldType::Bool;
@@ -316,7 +325,8 @@ consteval FieldType DeduceFieldType() {
 
 // Whether T is the C++ type that fields of the given type hold.
 template<typename T>
-constexpr bool IsValueTypeOf(const FieldType type) {
+constexpr bool
+IsValueTypeOf(const FieldType type) {
    switch (type) {
       case FieldType::Bool:
          return std::same_as<T, bool>;
@@ -361,7 +371,8 @@ constexpr bool IsValueTypeOf(const FieldType type) {
 }
 
 template<auto... Members>
-FieldDescription MakeFieldDescription(const std::string_view name, const FieldType type, const FieldSettings& settings) {
+FieldDescription
+MakeFieldDescription(const std::string_view name, const FieldType type, const FieldSettings& settings) {
    using Value = FieldValueType<Members...>;
    FieldDescription field;
    field.name = name;
@@ -384,34 +395,39 @@ FieldDescription MakeFieldDescription(const std::string_view name, const FieldTy
 // Describes the member reached through Members (one member pointer, or a chain of them for a
 // member of a nested struct), with its FieldType worked out from the member's type.
 template<auto... Members>
-FieldDescription MakeField(const std::string_view name, const FieldSettings& settings = {}) {
+FieldDescription
+MakeField(const std::string_view name, const FieldSettings& settings = {}) {
    return Detail::MakeFieldDescription<Members...>(name, Detail::DeduceFieldType<Detail::FieldValueType<Members...>>(), settings);
 }
 
 // Describes an rtm::vector4f member that holds a 3D vector (w unused).
 template<auto... Members>
-FieldDescription MakeVector3Field(const std::string_view name, const FieldSettings& settings = {}) {
+FieldDescription
+MakeVector3Field(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, rtm::vector4f>, "A Vector3 field must be an rtm::vector4f");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::Vector3, settings);
 }
 
 // Describes an rtm::quatf member that holds a rotation.
 template<auto... Members>
-FieldDescription MakeQuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
+FieldDescription
+MakeQuaternionField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, rtm::quatf>, "A Quaternion field must be an rtm::quatf");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::Quaternion, settings);
 }
 
 // Describes a std::map<std::string, rtm::vector4f> member that holds 3D vectors by name.
 template<auto... Members>
-FieldDescription MakeVector3MapField(const std::string_view name, const FieldSettings& settings = {}) {
+FieldDescription
+MakeVector3MapField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, std::map<std::string, rtm::vector4f>>, "A Vector3Map field must be a std::map<std::string, rtm::vector4f>");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::Vector3Map, settings);
 }
 
 // Describes a std::map<std::string, rtm::quatf> member that holds rotations by name.
 template<auto... Members>
-FieldDescription MakeQuaternionMapField(const std::string_view name, const FieldSettings& settings = {}) {
+FieldDescription
+MakeQuaternionMapField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, std::map<std::string, rtm::quatf>>, "A QuaternionMap field must be a std::map<std::string, rtm::quatf>");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::QuaternionMap, settings);
 }
@@ -421,7 +437,8 @@ FieldDescription MakeQuaternionMapField(const std::string_view name, const Field
 // Scripting/ScriptFields.h). Files hold the object itself, not a string containing it, so they
 // stay readable and diff cleanly; an empty string is an empty object.
 template<auto... Members>
-FieldDescription MakeJsonObjectField(const std::string_view name, const FieldSettings& settings = {}) {
+FieldDescription
+MakeJsonObjectField(const std::string_view name, const FieldSettings& settings = {}) {
    static_assert(std::same_as<Detail::FieldValueType<Members...>, std::string>, "A JsonObject field must be a std::string");
    return Detail::MakeFieldDescription<Members...>(name, FieldType::JsonObject, settings);
 }
@@ -434,7 +451,8 @@ FieldDescription MakeJsonObjectField(const std::string_view name, const FieldSet
 // floats or of Guids, so that one FieldType covers lists of anything, and an element can be given
 // another field later without changing how the list is saved.
 template<auto... Members>
-FieldDescription MakeListField(const std::string_view name, std::vector<FieldDescription> elementFields, const FieldSettings& settings = {}) {
+FieldDescription
+MakeListField(const std::string_view name, std::vector<FieldDescription> elementFields, const FieldSettings& settings = {}) {
    using List = Detail::FieldValueType<Members...>;
    static_assert(Detail::s_IsVector<List>, "A List field must be a std::vector");
    static_assert(std::is_class_v<typename List::value_type>, "A List field's elements must be a struct, whose fields are described");
@@ -449,14 +467,16 @@ FieldDescription MakeListField(const std::string_view name, std::vector<FieldDes
 
 
 template<typename T>
-T& FieldDescription::Get(void* object) const {
+T&
+FieldDescription::Get(void* object) const {
    assert(Detail::IsValueTypeOf<T>(type) && "Get<T>() with the wrong type for this field");
    return *static_cast<T*>(access(object));
 }
 
 
 template<typename T>
-const T& FieldDescription::Get(const void* object) const {
+const T&
+FieldDescription::Get(const void* object) const {
    assert(Detail::IsValueTypeOf<T>(type) && "Get<T>() with the wrong type for this field");
    // access only computes an address, so it is safe to give it a const object.
    return *static_cast<const T*>(access(const_cast<void*>(object)));

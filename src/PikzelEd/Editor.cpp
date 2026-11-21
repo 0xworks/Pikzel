@@ -76,7 +76,8 @@ constexpr std::array<float, 4> s_IKPoleColor = {1.0f, 0.3f, 0.9f, 1.0f};
 
 
 // Adds a cross of three lines, along the world axes, centred on the point.
-void AddCross(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const float size, const std::array<float, 4>& color) {
+void
+AddCross(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const float size, const std::array<float, 4>& color) {
    for (const rtm::vector4f axis : {rtm::vector_set(size, 0.0f, 0.0f), rtm::vector_set(0.0f, size, 0.0f), rtm::vector_set(0.0f, 0.0f, size)}) {
       lines.push_back({.from = rtm::vector_sub(centre, axis), .to = rtm::vector_add(centre, axis), .color = color});
    }
@@ -87,7 +88,8 @@ void AddCross(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const 
 // to joint, in a color saying whether it reached; a cross on its target; and a cross on its pole,
 // with a line to it from the chain's middle joint, the one the pole bends. Crosses are sized
 // by the chain, so they read the same on a character of any size.
-void AddIKLines(const Scene& scene, const AnimationSystem& animation, std::vector<DebugLine>& lines) {
+void
+AddIKLines(const Scene& scene, const AnimationSystem& animation, std::vector<DebugLine>& lines) {
    scene.Each<const Animator>([&](const Entity entity, const Animator&) {
       for (const IKDebugChain& chain : animation.InspectIK(scene, entity)) {
          float length = 0.0f;
@@ -115,7 +117,8 @@ void AddIKLines(const Scene& scene, const AnimationSystem& animation, std::vecto
 // shines down its entity's -Z axis, so the entity is turned to point -Z along the sunlight:
 // by the shortest rotation from -Z to that direction, about their cross product (see
 // examples/ModelViewer for the derivation).
-void AddSun(Scene& scene) {
+void
+AddSun(Scene& scene) {
    const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
    const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f));
    const rtm::vector4f axis = rtm::vector_cross3(from, to);
@@ -129,7 +132,8 @@ void AddSun(Scene& scene) {
 
 // Adds the sky: a SkyLight with its defaults, a simple sky to go with the sun, which the
 // user can give a panorama.
-void AddSky(Scene& scene) {
+void
+AddSky(Scene& scene) {
    scene.Add<SkyLight>(scene.CreateEntity("Sky Light"));
 }
 
@@ -137,7 +141,8 @@ void AddSky(Scene& scene) {
 // Runs action, logging any exception as an error rather than letting it end the program: a
 // file that fails to open or save is something to tell the user about, not a fatal error.
 template<typename Action>
-void TryFileAction(Action&& action) {
+void
+TryFileAction(Action&& action) {
    try {
       action();
    } catch (const std::exception& e) {
@@ -148,12 +153,14 @@ void TryFileAction(Action&& action) {
 
 // Whether a widget is held, or the gizmo dragged: an edit that will be recorded for undo when
 // it ends. Undoing in the middle of one would restore an earlier state underneath it.
-bool IsEditUnderWay() {
+bool
+IsEditUnderWay() {
    return ImGui::IsAnyItemActive() || TransformGizmo::IsUsing();
 }
 
 
-std::filesystem::path ToAbsolute(const std::filesystem::path& path) {
+std::filesystem::path
+ToAbsolute(const std::filesystem::path& path) {
    return std::filesystem::absolute(path).lexically_normal();
 }
 
@@ -161,7 +168,8 @@ std::filesystem::path ToAbsolute(const std::filesystem::path& path) {
 // Scenes are kept in the project's Assets folder. They refer to the project's assets by id, so
 // a scene from anywhere else would refer to assets this project does not have, and neither the
 // project's settings (the startup scene) nor its version control would see it.
-void CheckSceneIsInProject(const AssetDatabase& database, const std::filesystem::path& path) {
+void
+CheckSceneIsInProject(const AssetDatabase& database, const std::filesystem::path& path) {
    if (!database.GetAssetsRelativePath(path)) {
       throw std::runtime_error(std::format("'{}' is not in this project. Scenes must be kept in the project's Assets folder, '{}'", Filesystem::ToUtf8(ToAbsolute(path)), Filesystem::ToUtf8(database.GetAssetsDirectory())));
    }
@@ -336,7 +344,8 @@ Editor::~Editor() {
 }
 
 
-EditorExit Editor::Run() {
+EditorExit
+Editor::Run() {
    while (!m_Window.ShouldClose() && !m_ExitRequest) {
       // Each pass round the loop is a frame, minimised ones included (see docs/Profiling.md).
       PKZL_PROFILE_FRAME();
@@ -410,7 +419,8 @@ EditorExit Editor::Run() {
 }
 
 
-void Editor::NewScene() {
+void
+Editor::NewScene() {
    Scene scene;
    AddSun(scene);
    AddSky(scene);
@@ -418,14 +428,16 @@ void Editor::NewScene() {
 }
 
 
-void Editor::OpenScene(const std::filesystem::path& path) {
+void
+Editor::OpenScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    SetScene(LoadScene(path, m_Components), ToAbsolute(path));
    PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_ScenePath), m_World.GetScene().GetEntityCount());
 }
 
 
-void Editor::SaveScene(const std::filesystem::path& path) {
+void
+Editor::SaveScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    const std::filesystem::path absolutePath = ToAbsolute(path);
    Pikzel::SaveScene(m_World.GetScene(), m_Components, absolutePath);
@@ -444,7 +456,8 @@ void Editor::SaveScene(const std::filesystem::path& path) {
 }
 
 
-void Editor::SetStartupScene(const std::filesystem::path& scenePath) {
+void
+Editor::SetStartupScene(const std::filesystem::path& scenePath) {
    ProjectSettings settings = m_ProjectSettings;
    if (scenePath.empty()) {
       settings.startupScene.clear();
@@ -466,12 +479,14 @@ void Editor::SetStartupScene(const std::filesystem::path& scenePath) {
 }
 
 
-bool Editor::IsStartupScene() const {
+bool
+Editor::IsStartupScene() const {
    return !m_ScenePath.empty() && !m_ProjectSettings.startupScene.empty() && m_AssetDatabase.GetAssetsRelativePath(m_ScenePath) == m_ProjectSettings.startupScene;
 }
 
 
-void Editor::SetScene(Scene scene, std::filesystem::path path) {
+void
+Editor::SetScene(Scene scene, std::filesystem::path path) {
    // A scene being played is replaced along with the rest: there is nothing left to stop.
    DiscardPlay();
 
@@ -495,7 +510,8 @@ void Editor::SetScene(Scene scene, std::filesystem::path path) {
 }
 
 
-void Editor::ReloadProjectSettings() {
+void
+Editor::ReloadProjectSettings() {
    try {
       m_ProjectSettings = LoadProjectSettings(m_AssetDatabase.GetProjectDirectory());
       m_World.SetInputActions(m_ProjectSettings.inputActions);
@@ -506,7 +522,8 @@ void Editor::ReloadProjectSettings() {
 }
 
 
-void Editor::SetCollisionLayers(const CollisionLayers& layers) {
+void
+Editor::SetCollisionLayers(const CollisionLayers& layers) {
    ProjectSettings settings = m_ProjectSettings;
    settings.collisionLayers = layers;
    // Changed only once saved, as for the startup scene, so the editor never shows layers the
@@ -523,7 +540,8 @@ void Editor::SetCollisionLayers(const CollisionLayers& layers) {
 }
 
 
-void Editor::StartScriptBuild() {
+void
+Editor::StartScriptBuild() {
    ScriptBuilder& builder = m_ScriptProject.GetBuilder();
    if (m_ScriptHost && builder.HasScripts() && !builder.IsBuilding()) {
       builder.StartBuild();
@@ -531,7 +549,8 @@ void Editor::StartScriptBuild() {
 }
 
 
-void Editor::UpdateScripts() {
+void
+Editor::UpdateScripts() {
    PKZL_PROFILE_FUNCTION();
    if (!m_ScriptHost) {
       return;
@@ -547,7 +566,8 @@ void Editor::UpdateScripts() {
 }
 
 
-void Editor::FinishScriptBuild(const ScriptBuildResult& result) {
+void
+Editor::FinishScriptBuild(const ScriptBuildResult& result) {
    LogScriptBuildResult(result);
    m_HasScriptBuildFailed = !result.isSuccess;
    if (result.isSuccess) {
@@ -575,7 +595,8 @@ void Editor::FinishScriptBuild(const ScriptBuildResult& result) {
 }
 
 
-bool Editor::EnsureScriptsBuilt() {
+bool
+Editor::EnsureScriptsBuilt() {
    ScriptBuilder& builder = m_ScriptProject.GetBuilder();
    if (!m_ScriptHost || !builder.HasScripts()) {
       return true;
@@ -593,14 +614,16 @@ bool Editor::EnsureScriptsBuilt() {
 }
 
 
-void Editor::OpenInCodeEditor(const SourceLocation& location) {
+void
+Editor::OpenInCodeEditor(const SourceLocation& location) {
    TryFileAction([&] {
       Pikzel::OpenInCodeEditor(m_CodeEditor, location);
    });
 }
 
 
-void Editor::OpenScriptClass(const std::string& className) {
+void
+Editor::OpenScriptClass(const std::string& className) {
    if (const std::optional<SourceLocation> location = m_ScriptProject.FindClass(className)) {
       OpenInCodeEditor(*location);
    } else {
@@ -609,7 +632,8 @@ void Editor::OpenScriptClass(const std::string& className) {
 }
 
 
-void Editor::OpenScriptProject() {
+void
+Editor::OpenScriptProject() {
    TryFileAction([&] {
       const std::filesystem::path solution = m_ScriptProject.PrepareSolution();
       OpenProjectInCodeEditor(m_CodeEditor, {.folder = m_ScriptProject.GetScriptsDirectory(), .projectFile = m_ScriptProject.FindProjectFile(), .solutionFile = solution});
@@ -619,17 +643,20 @@ void Editor::OpenScriptProject() {
 
 // Both only ask: the compile starts in UpdateAssetCompile, between frames, once any compile
 // already running is committed. Refresh is not allowed while one runs, and is deferred with it.
-void Editor::CompileChangedAssets() {
+void
+Editor::CompileChangedAssets() {
    m_IsAssetRefreshQueued = true;
 }
 
 
-void Editor::CompileAssets(const std::span<const AssetId> sourceIds) {
+void
+Editor::CompileAssets(const std::span<const AssetId> sourceIds) {
    m_QueuedAssetCompiles.insert(m_QueuedAssetCompiles.end(), sourceIds.begin(), sourceIds.end());
 }
 
 
-void Editor::UpdateAssetCompile() {
+void
+Editor::UpdateAssetCompile() {
    if (m_AssetDatabase.IsCompiling()) {
       const std::optional<CompileResult> result = m_AssetDatabase.FinishCompile();
       if (!result) {
@@ -662,7 +689,8 @@ void Editor::UpdateAssetCompile() {
 // drops its GPU copies, which it reloads through the asset manager as soon as something draws
 // them. Entities already created from a model keep the hierarchy they were created with: only
 // what they refer to, such as meshes, is reloaded.
-void Editor::ReloadCompiledAssets(const CompileResult& result) {
+void
+Editor::ReloadCompiledAssets(const CompileResult& result) {
    if (result.compiledCount > 0 || result.failedCount > 0) {
       PKZL_LOG_INFO("Compiled {} asset source{} ({} failed)", result.compiledCount, result.compiledCount == 1 ? "" : "s", result.failedCount);
    }
@@ -680,21 +708,24 @@ void Editor::ReloadCompiledAssets(const CompileResult& result) {
 }
 
 
-void Editor::Undo() {
+void
+Editor::Undo() {
    if (m_History.CanUndo() && !IsEditUnderWay()) {
       m_Context.selection = m_History.Undo(m_World.GetScene(), m_Components);
    }
 }
 
 
-void Editor::Redo() {
+void
+Editor::Redo() {
    if (m_History.CanRedo() && !IsEditUnderWay()) {
       m_Context.selection = m_History.Redo(m_World.GetScene(), m_Components);
    }
 }
 
 
-void Editor::Play() {
+void
+Editor::Play() {
    if (IsPlaying()) {
       return;
    }
@@ -713,7 +744,8 @@ void Editor::Play() {
 }
 
 
-void Editor::Stop() {
+void
+Editor::Stop() {
    if (!IsPlaying()) {
       return;
    }
@@ -731,7 +763,8 @@ void Editor::Stop() {
 }
 
 
-void Editor::DiscardPlay() {
+void
+Editor::DiscardPlay() {
    if (!IsPlaying()) {
       return;
    }
@@ -745,13 +778,15 @@ void Editor::DiscardPlay() {
 }
 
 
-bool Editor::IsPlaying() const {
+bool
+Editor::IsPlaying() const {
    return m_World.IsSimulating();
 }
 
 
 // A step while playing pauses first, so that the scene is left frozen on the frame stepped to.
-void Editor::StepFrame() {
+void
+Editor::StepFrame() {
    if (!IsPlaying()) {
       return;
    }
@@ -764,7 +799,8 @@ void Editor::StepFrame() {
 // nothing down otherwise, with the cursor left where the game last saw it, so that it does not
 // move while idle. Going idle releases whatever the game saw held, so keys do not stick. Capturing
 // resumes the world's input (see CaptureInput).
-InputFrame Editor::RouteGameInput(InputFrame windowInput) const {
+InputFrame
+Editor::RouteGameInput(InputFrame windowInput) const {
    if (m_Context.isInputCaptured) {
       return windowInput;
    }
@@ -776,7 +812,8 @@ InputFrame Editor::RouteGameInput(InputFrame windowInput) const {
 
 // The world runs the frame: previewing while editing, so that clips play but nothing moves, and
 // simulating while playing (see World.h).
-void Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
+void
+Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
    m_World.Update(std::move(gameInput), deltaTime);
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
@@ -784,7 +821,8 @@ void Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
 }
 
 
-void Editor::CaptureInput() {
+void
+Editor::CaptureInput() {
    // The game starts again from what is held now, with nothing pressed and the cursor not moving:
    // the click that gave the viewport the input is the editor's, not a shot fired in the game.
    m_World.ResumeInput();
@@ -797,7 +835,8 @@ void Editor::CaptureInput() {
 }
 
 
-void Editor::ReleaseInput() {
+void
+Editor::ReleaseInput() {
    m_Window.SetCursorMode(CursorMode::Normal);
    ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -805,7 +844,8 @@ void Editor::ReleaseInput() {
 }
 
 
-void Editor::UpdateInputCapture(const bool escapePressed) {
+void
+Editor::UpdateInputCapture(const bool escapePressed) {
    if (m_Context.isInputCaptured) {
       if (escapePressed || !IsPlaying() || m_World.IsPaused() || !m_Window.IsFocused()) {
          ReleaseInput();
@@ -816,7 +856,8 @@ void Editor::UpdateInputCapture(const bool escapePressed) {
 }
 
 
-void Editor::UpdateTitle() {
+void
+Editor::UpdateTitle() {
    const std::string name = m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.filename());
    m_Window.SetTitle(std::format("{}{} - PikzelEd", name, IsPlaying() ? " [Playing]" : ""));
 }
@@ -826,7 +867,8 @@ void Editor::UpdateTitle() {
 // would show it as a small floating window. It joins the tabs it would share in the default
 // layout instead (the viewport's, for the clip viewer and the material editor, which need the
 // room, and the console's for the rest), and from then on the layout remembers it like any other.
-void Editor::DockNewPanel(const Panel& panel) {
+void
+Editor::DockNewPanel(const Panel& panel) {
    const std::string& name = panel.GetName();
    if (ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
       return;
@@ -848,7 +890,8 @@ void Editor::DockNewPanel(const Panel& panel) {
 //
 // The handler is added before the first frame, which is when ImGuiLayer reads the file. A
 // panel the file does not mention (one new to the editor) keeps the state it was created with.
-void Editor::AddPanelSettingsHandler() {
+void
+Editor::AddPanelSettingsHandler() {
    ImGuiSettingsHandler handler;
    handler.TypeName = "Panel";
    handler.TypeHash = ImHashStr(handler.TypeName);
@@ -891,7 +934,8 @@ void Editor::AddPanelSettingsHandler() {
 //    Program=C:\Program Files\JetBrains\JetBrains Rider 2026.2\bin\rider64.exe
 //    FileArguments=--line {line} --column {column} {file}
 //    ProjectArguments={project}
-void Editor::AddCodeEditorSettingsHandler() {
+void
+Editor::AddCodeEditorSettingsHandler() {
    ImGuiSettingsHandler handler;
    handler.TypeName = "CodeEditor";
    handler.TypeHash = ImHashStr(handler.TypeName);
@@ -933,7 +977,8 @@ void Editor::AddCodeEditorSettingsHandler() {
 // Records which panels are open, after they have drawn: closing one from its tab or the View
 // menu, or a panel opening itself to show something, all change it. A change marks ImGui's
 // settings as needing saving, as moving a panel does.
-void Editor::SavePanelStates() {
+void
+Editor::SavePanelStates() {
    for (const std::unique_ptr<Panel>& panel : m_Panels) {
       const bool isOpen = panel->IsOpen();
       const auto [saved, isNew] = m_SavedPanelStates.try_emplace(panel->GetName(), isOpen);
@@ -945,7 +990,8 @@ void Editor::SavePanelStates() {
 }
 
 
-void Editor::DrawUi() {
+void
+Editor::DrawUi() {
    PKZL_PROFILE_FUNCTION();
    // ImGuizmo keeps per-frame state of its own, reset here before any panel draws a gizmo.
    TransformGizmo::BeginFrame();
@@ -975,7 +1021,8 @@ void Editor::DrawUi() {
 }
 
 
-void Editor::DrawMenuBar() {
+void
+Editor::DrawMenuBar() {
    if (!ImGui::BeginMainMenuBar()) {
       return;
    }
@@ -1165,7 +1212,8 @@ void Editor::DrawMenuBar() {
 // Making and opening scripts, and choosing the code editor that opens them. A custom editor's
 // program and arguments are typed into the menu itself. Changing the choice marks ImGui's
 // settings as needing saving, which saves it (see AddCodeEditorSettingsHandler).
-void Editor::DrawScriptsMenu() {
+void
+Editor::DrawScriptsMenu() {
    if (!ImGui::BeginMenu("Scripts")) {
       return;
    }
@@ -1220,7 +1268,8 @@ void Editor::DrawScriptsMenu() {
 // Play, pause and step buttons in the middle of the menu bar, where they are always to hand, as
 // in other engines' editors. While playing, the play button becomes Stop and takes the accent
 // color, so that it is obvious the scene is not the one being edited.
-void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested) {
+void
+Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested) {
    const ImGuiStyle& style = ImGui::GetStyle();
    // Fixed widths, so that the buttons do not shift as their labels change.
    const float buttonWidth = ImGui::CalcTextSize("Resume").x + 2.0f * style.FramePadding.x;
@@ -1255,7 +1304,8 @@ void Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRe
 }
 
 
-void Editor::DrawStatus() {
+void
+Editor::DrawStatus() {
    struct Status {
       std::string text;
       ImVec4 color;
@@ -1303,7 +1353,8 @@ void Editor::DrawStatus() {
 // about keys and buttons released over the dialog: the Ctrl of Ctrl+S, or the mouse button that
 // clicked the dialog's OK. ImGui would go on thinking they were held down. Its input state is
 // cleared afterwards so that it starts afresh.
-void Editor::RunFileAction() {
+void
+Editor::RunFileAction() {
    if (m_FileAction == FileAction::None) {
       return;
    }
@@ -1347,7 +1398,8 @@ void Editor::RunFileAction() {
 // ImGui saves the layout when the editor closes and restores it next time, so the default
 // layout is only built when there is none: on the very first run, after the settings file is
 // deleted, or after View > Reset Layout removes the saved one.
-void Editor::DrawDockSpace() {
+void
+Editor::DrawDockSpace() {
    const ImGuiID dockSpaceId = ImGui::GetID("EditorDockSpace");
    const ImGuiViewport* viewport = ImGui::GetMainViewport();
 

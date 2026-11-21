@@ -57,7 +57,8 @@ constexpr float s_HalfHeight = 9.0f;
 
 // Appends an axis-aligned rectangle, as two triangles, given its center and size in
 // layout units. Vertices are in counter-clockwise order, the engine's front-facing winding.
-void AddRect(std::vector<Vertex>& vertices, const float centerX, const float centerY, const float width, const float height, const pk::Color& color) {
+void
+AddRect(std::vector<Vertex>& vertices, const float centerX, const float centerY, const float width, const float height, const pk::Color& color) {
    const float left = (centerX - width / 2.0f) / s_HalfWidth;
    const float right = (centerX + width / 2.0f) / s_HalfWidth;
    const float bottom = (centerY - height / 2.0f) / s_HalfHeight;
@@ -73,7 +74,8 @@ void AddRect(std::vector<Vertex>& vertices, const float centerX, const float cen
 }
 
 
-std::vector<Vertex> BuildTestPattern() {
+std::vector<Vertex>
+BuildTestPattern() {
    std::vector<Vertex> vertices;
 
    // Blending test. Later shapes are drawn over earlier ones, so the green bar comes first.
@@ -93,7 +95,8 @@ std::vector<Vertex> BuildTestPattern() {
 }
 
 
-pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
+pk::GraphicsApi
+ParseGraphicsApi(const std::span<char*> arguments) {
    for (const std::string_view argument : arguments) {
       if (argument == "--d3d12") {
          return pk::GraphicsApi::D3D12;
@@ -103,7 +106,8 @@ pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
 }
 
 
-void Run(const pk::GraphicsApi api) {
+void
+Run(const pk::GraphicsApi api) {
    pk::Window window({.title = "sRGB Test"});
    pk::GraphicsDevice device({.api = api});
    pk::SwapChain swapChain(device, window);
@@ -163,7 +167,8 @@ void Run(const pk::GraphicsApi api) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

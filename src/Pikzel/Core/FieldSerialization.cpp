@@ -28,18 +28,21 @@ namespace {
 // encoding, which on Windows is often not UTF-8 and would mangle non-ASCII names, so paths
 // go through the char8_t forms instead.
 
-std::string ToUtf8(const std::filesystem::path& path) {
+std::string
+ToUtf8(const std::filesystem::path& path) {
    const std::u8string text = path.generic_u8string();
    return {text.begin(), text.end()};
 }
 
 
-std::filesystem::path FromUtf8(const std::string_view text) {
+std::filesystem::path
+FromUtf8(const std::string_view text) {
    return std::filesystem::path(std::u8string(text.begin(), text.end()));
 }
 
 
-std::string ToSavedPath(const std::filesystem::path& path, const std::filesystem::path& baseDirectory) {
+std::string
+ToSavedPath(const std::filesystem::path& path, const std::filesystem::path& baseDirectory) {
    if (path.empty() || baseDirectory.empty()) {
       return ToUtf8(path);
    }
@@ -52,7 +55,8 @@ std::string ToSavedPath(const std::filesystem::path& path, const std::filesystem
 }
 
 
-std::filesystem::path FromSavedPath(const std::string_view text, const std::filesystem::path& baseDirectory) {
+std::filesystem::path
+FromSavedPath(const std::string_view text, const std::filesystem::path& baseDirectory) {
    const std::filesystem::path path = FromUtf8(text);
    if (path.empty() || path.is_absolute() || baseDirectory.empty()) {
       return path;
@@ -65,18 +69,21 @@ std::filesystem::path FromSavedPath(const std::string_view text, const std::file
 
 // RTM's getters return proxy objects that convert to float (so that the same call can also
 // give a SIMD scalar), hence the casts.
-Json WriteVector3(const rtm::vector4f& vector) {
+Json
+WriteVector3(const rtm::vector4f& vector) {
    return Json::array({static_cast<float>(rtm::vector_get_x(vector)), static_cast<float>(rtm::vector_get_y(vector)), static_cast<float>(rtm::vector_get_z(vector))});
 }
 
 
-Json WriteQuaternion(const rtm::quatf& quaternion) {
+Json
+WriteQuaternion(const rtm::quatf& quaternion) {
    return Json::array({static_cast<float>(rtm::quat_get_x(quaternion)), static_cast<float>(rtm::quat_get_y(quaternion)), static_cast<float>(rtm::quat_get_z(quaternion)), static_cast<float>(rtm::quat_get_w(quaternion))});
 }
 
 
 template<std::size_t N>
-std::array<float, N> ReadFloats(const Json& value, const std::string_view what) {
+std::array<float, N>
+ReadFloats(const Json& value, const std::string_view what) {
    if (!value.is_array() || value.size() != N) {
       throw std::runtime_error(std::format("'{}' must be an array of {} numbers", what, N));
    }
@@ -88,13 +95,15 @@ std::array<float, N> ReadFloats(const Json& value, const std::string_view what) 
 }
 
 
-rtm::vector4f ReadVector3(const Json& value, const std::string_view what) {
+rtm::vector4f
+ReadVector3(const Json& value, const std::string_view what) {
    const auto [x, y, z] = ReadFloats<3>(value, what);
    return rtm::vector_set(x, y, z, 0.0f);
 }
 
 
-rtm::quatf ReadQuaternion(const Json& value, const std::string_view what) {
+rtm::quatf
+ReadQuaternion(const Json& value, const std::string_view what) {
    const auto [x, y, z, w] = ReadFloats<4>(value, what);
    const rtm::quatf quaternion = rtm::quat_set(x, y, z, w);
    // Only unit quaternions are rotations, and values typed by hand may not be one, so they
@@ -111,7 +120,8 @@ rtm::quatf ReadQuaternion(const Json& value, const std::string_view what) {
 }
 
 
-float ReadFloat(const Json& value, const std::string_view what) {
+float
+ReadFloat(const Json& value, const std::string_view what) {
    if (!value.is_number()) {
       throw std::runtime_error(std::format("'{}' must be a number", what));
    }
@@ -123,7 +133,8 @@ float ReadFloat(const Json& value, const std::string_view what) {
 }
 
 
-uint32_t ReadUint32(const Json& value, const std::string_view what) {
+uint32_t
+ReadUint32(const Json& value, const std::string_view what) {
    if (!value.is_number_unsigned() || value.get<uint64_t>() > std::numeric_limits<uint32_t>::max()) {
       throw std::runtime_error(std::format("'{}' must be a whole number from 0 to {}", what, std::numeric_limits<uint32_t>::max()));
    }
@@ -131,7 +142,8 @@ uint32_t ReadUint32(const Json& value, const std::string_view what) {
 }
 
 
-const std::string& ReadString(const Json& value, const std::string_view what) {
+const std::string&
+ReadString(const Json& value, const std::string_view what) {
    if (!value.is_string()) {
       throw std::runtime_error(std::format("'{}' must be a string", what));
    }
@@ -140,7 +152,8 @@ const std::string& ReadString(const Json& value, const std::string_view what) {
 
 
 // A Guid written as 32 hexadecimal digits, or as an empty string for none.
-Guid ReadGuid(const Json& value, const std::string_view what) {
+Guid
+ReadGuid(const Json& value, const std::string_view what) {
    const std::string& text = ReadString(value, what);
    if (text.empty()) {
       return {};
@@ -154,7 +167,8 @@ Guid ReadGuid(const Json& value, const std::string_view what) {
 
 
 // An Id written as hexadecimal digits, or as an empty string for none.
-Id ReadId(const Json& value, const std::string_view what) {
+Id
+ReadId(const Json& value, const std::string_view what) {
    const std::string& text = ReadString(value, what);
    Id id;
    const char* const end = text.data() + text.size();
@@ -165,14 +179,16 @@ Id ReadId(const Json& value, const std::string_view what) {
 }
 
 
-void RequireObject(const Json& value, const std::string_view what) {
+void
+RequireObject(const Json& value, const std::string_view what) {
    if (!value.is_object()) {
       throw std::runtime_error(std::format("'{}' must be an object", what));
    }
 }
 
 
-Json WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory) {
+Json
+WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory) {
    switch (field.type) {
       case FieldType::Bool:
          return field.Get<bool>(object);
@@ -296,7 +312,8 @@ Json WriteField(const FieldDescription& field, const void* object, const std::fi
 }
 
 
-void ReadField(const FieldDescription& field, const Json& value, void* object, const std::string_view what, const std::filesystem::path& baseDirectory) {
+void
+ReadField(const FieldDescription& field, const Json& value, void* object, const std::string_view what, const std::filesystem::path& baseDirectory) {
    switch (field.type) {
       case FieldType::Bool:
          if (!value.is_boolean()) {
@@ -438,7 +455,8 @@ void ReadField(const FieldDescription& field, const Json& value, void* object, c
 }
 
 
-bool IsFieldValueAbsent(const FieldDescription& field, const void* object) {
+bool
+IsFieldValueAbsent(const FieldDescription& field, const void* object) {
    switch (field.type) {
       case FieldType::OptionalFloat:
          return !field.Get<std::optional<float>>(object).has_value();

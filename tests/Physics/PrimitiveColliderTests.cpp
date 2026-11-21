@@ -22,7 +22,8 @@ namespace {
 const rtm::vector4f s_Down = rtm::vector_set(0.0f, -1.0f, 0.0f);
 
 // The height of whatever a ray cast straight down at (x, z) hits first, or nothing.
-std::optional<float> HeightAt(const PhysicsFixture& fixture, const float x, const float z) {
+std::optional<float>
+HeightAt(const PhysicsFixture& fixture, const float x, const float z) {
    const std::optional<pk::PhysicsHit> hit = fixture.physics.CastRay(rtm::vector_set(x, 10.0f, z), s_Down, 20.0f);
    if (!hit) {
       return std::nullopt;

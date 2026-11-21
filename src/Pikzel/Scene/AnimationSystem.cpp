@@ -39,7 +39,8 @@ namespace Pikzel {
 namespace {
 
 template<typename T>
-void Wait(AssetHandle<T>& handle) {
+void
+Wait(AssetHandle<T>& handle) {
    try {
       handle.Wait();
    } catch (const std::exception&) {
@@ -51,7 +52,8 @@ void Wait(AssetHandle<T>& handle) {
 // The transform from entity's space to ancestor's: the Transforms of entity and of each of
 // its ancestors below ancestor, combined, with the joints of any attached to joints. Identity
 // when entity is ancestor, which must be entity or one of its ancestors.
-Transform FindTransformToAncestor(const Scene& scene, const Entity entity, const Entity ancestor) {
+Transform
+FindTransformToAncestor(const Scene& scene, const Entity entity, const Entity ancestor) {
    Transform toAncestor;
    for (Entity current = entity; current != ancestor; current = scene.GetParent(current)) {
       assert(!current.IsNull() && "FindTransformToAncestor() needs an ancestor of the entity");
@@ -75,7 +77,8 @@ constexpr std::size_t s_CharactersPerRange = 4;
 
 // The world space transform of the Animator's target input of the name, if it has one: a fixed
 // transform gameplay set, or else the transform of an entity that still exists.
-std::optional<Transform> FindTargetTransform(const Scene& scene, const Animator& animator, const std::string& name) {
+std::optional<Transform>
+FindTargetTransform(const Scene& scene, const Animator& animator, const std::string& name) {
    if (const auto fixed = animator.TargetTransforms.find(name); fixed != animator.TargetTransforms.end()) {
       return fixed->second;
    }
@@ -98,7 +101,8 @@ AnimationSystem::AnimationSystem(AssetManager& assets, JobPool& jobs)
 , m_Jobs(jobs) {}
 
 
-AssetHandle<SkeletonAsset>& AnimationSystem::RequestSkeleton(const AssetId id) {
+AssetHandle<SkeletonAsset>&
+AnimationSystem::RequestSkeleton(const AssetId id) {
    const auto [slot, isNew] = m_Skeletons.try_emplace(id);
    if (isNew) {
       slot->second = m_Assets.Load<SkeletonAsset>(id);
@@ -107,7 +111,8 @@ AssetHandle<SkeletonAsset>& AnimationSystem::RequestSkeleton(const AssetId id) {
 }
 
 
-AssetHandle<ClipAsset>& AnimationSystem::RequestClip(const AssetId id) {
+AssetHandle<ClipAsset>&
+AnimationSystem::RequestClip(const AssetId id) {
    const auto [slot, isNew] = m_Clips.try_emplace(id);
    if (isNew) {
       slot->second = m_Assets.Load<ClipAsset>(id);
@@ -116,7 +121,8 @@ AssetHandle<ClipAsset>& AnimationSystem::RequestClip(const AssetId id) {
 }
 
 
-AssetHandle<AnimationGraphAsset>& AnimationSystem::RequestGraph(const AssetId id) {
+AssetHandle<AnimationGraphAsset>&
+AnimationSystem::RequestGraph(const AssetId id) {
    const auto [slot, isNew] = m_Graphs.try_emplace(id);
    if (isNew) {
       slot->second = m_Assets.Load<AnimationGraphAsset>(id);
@@ -125,7 +131,8 @@ AssetHandle<AnimationGraphAsset>& AnimationSystem::RequestGraph(const AssetId id
 }
 
 
-AssetHandle<BoneMaskAsset>& AnimationSystem::RequestMask(const AssetId id) {
+AssetHandle<BoneMaskAsset>&
+AnimationSystem::RequestMask(const AssetId id) {
    const auto [slot, isNew] = m_Masks.try_emplace(id);
    if (isNew) {
       slot->second = m_Assets.Load<BoneMaskAsset>(id);
@@ -134,7 +141,8 @@ AssetHandle<BoneMaskAsset>& AnimationSystem::RequestMask(const AssetId id) {
 }
 
 
-void AnimationSystem::LoadAssets(const Scene& scene) {
+void
+AnimationSystem::LoadAssets(const Scene& scene) {
    PKZL_PROFILE_FUNCTION();
    scene.Each<const SkeletonPose>([&](Entity, const SkeletonPose& pose) {
       if (!pose.Skeleton.IsNull()) {
@@ -193,7 +201,8 @@ void AnimationSystem::LoadAssets(const Scene& scene) {
 }
 
 
-void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
+void
+AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
    for (const AssetId id : ids) {
       // Masks and IK chains are also resolved through the skeletons they were authored against,
       // which are not part of their keys, so a skeleton that changed resolves them all again: a
@@ -238,7 +247,8 @@ void AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
 }
 
 
-void AnimationSystem::ReleaseAssets() {
+void
+AnimationSystem::ReleaseAssets() {
    m_Skeletons.clear();
    m_Clips.clear();
    m_Graphs.clear();
@@ -253,17 +263,20 @@ void AnimationSystem::ReleaseAssets() {
 }
 
 
-const ClipAsset* AnimationSystem::FindClip(const AssetId id) {
+const ClipAsset*
+AnimationSystem::FindClip(const AssetId id) {
    return id.IsNull() ? nullptr : RequestClip(id).Get();
 }
 
 
-const SkeletonAsset* AnimationSystem::FindSkeleton(const AssetId id) {
+const SkeletonAsset*
+AnimationSystem::FindSkeleton(const AssetId id) {
    return id.IsNull() ? nullptr : RequestSkeleton(id).Get();
 }
 
 
-AnimationGraphInstance* AnimationSystem::FindGraphInstance(const Scene& scene, const Entity entity) {
+AnimationGraphInstance*
+AnimationSystem::FindGraphInstance(const Scene& scene, const Entity entity) {
    if (!scene.Has<Animator>(entity) || scene.Get<const Animator>(entity).Graph.IsNull()) {
       return nullptr;
    }
@@ -272,7 +285,8 @@ AnimationGraphInstance* AnimationSystem::FindGraphInstance(const Scene& scene, c
 }
 
 
-const Clip* AnimationSystem::FindPlayableClip(const AssetId clipId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+const Clip*
+AnimationSystem::FindPlayableClip(const AssetId clipId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
    const ClipAsset* clipAsset = FindClip(clipId);
    if (clipAsset == nullptr) {
       return nullptr;
@@ -323,7 +337,8 @@ const Clip* AnimationSystem::FindPlayableClip(const AssetId clipId, const AssetI
 }
 
 
-const Retarget& AnimationSystem::FindRetarget(const AssetId sourceId, const SkeletonAsset& source, const AssetId targetId, const SkeletonAsset& target) {
+const Retarget&
+AnimationSystem::FindRetarget(const AssetId sourceId, const SkeletonAsset& source, const AssetId targetId, const SkeletonAsset& target) {
    const auto key = std::pair(sourceId, targetId);
    if (const auto found = m_Retargets.find(key); found != m_Retargets.end()) {
       return found->second;
@@ -362,7 +377,8 @@ const Retarget& AnimationSystem::FindRetarget(const AssetId sourceId, const Skel
 }
 
 
-std::optional<ReferenceSkeleton> AnimationSystem::FindReferenceSkeleton(const AssetId referenceId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+std::optional<ReferenceSkeleton>
+AnimationSystem::FindReferenceSkeleton(const AssetId referenceId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
    if (referenceId.IsNull() || referenceId == skeletonId) {
       return ReferenceSkeleton{};
    }
@@ -377,7 +393,8 @@ std::optional<ReferenceSkeleton> AnimationSystem::FindReferenceSkeleton(const As
 }
 
 
-std::span<const float> AnimationSystem::FindMaskWeights(const AssetId maskId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+std::span<const float>
+AnimationSystem::FindMaskWeights(const AssetId maskId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
    const auto key = std::pair(maskId, skeletonId);
    if (const auto found = m_MaskWeights.find(key); found != m_MaskWeights.end()) {
       return found->second;
@@ -400,7 +417,8 @@ std::span<const float> AnimationSystem::FindMaskWeights(const AssetId maskId, co
 }
 
 
-std::span<const ResolvedIKChain> AnimationSystem::FindIKChains(const AssetId graphId, const AnimationGraphAsset& graph, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+std::span<const ResolvedIKChain>
+AnimationSystem::FindIKChains(const AssetId graphId, const AnimationGraphAsset& graph, const AssetId skeletonId, const SkeletonAsset& skeleton) {
    const auto key = std::pair(graphId, skeletonId);
    if (const auto found = m_IKChains.find(key); found != m_IKChains.end()) {
       return found->second;
@@ -430,13 +448,15 @@ struct AnimationSystem::EvaluationScratch {
 };
 
 
-bool AnimationSystem::GatherClip(const Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, Character& character) {
+bool
+AnimationSystem::GatherClip(const Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, Character& character) {
    character.clip = FindPlayableClip(animator.Clip, skeletonId, skeleton);
    return character.clip != nullptr;
 }
 
 
-bool AnimationSystem::GatherGraph(const Scene& scene, const Entity entity, const Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, Character& character) {
+bool
+AnimationSystem::GatherGraph(const Scene& scene, const Entity entity, const Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, Character& character) {
    GraphPlayer& player = m_GraphPlayers[scene.Get<const Id>(entity)];
    player.lastUpdate = m_UpdateCount;
    if (player.graph.GetId() != animator.Graph || player.instance == nullptr) {
@@ -495,7 +515,8 @@ bool AnimationSystem::GatherGraph(const Scene& scene, const Entity entity, const
 }
 
 
-void AnimationSystem::Evaluate(const Scene& scene, const Character& character, const float deltaTime, const bool willApplyRootMotion, EvaluationScratch& scratch) {
+void
+AnimationSystem::Evaluate(const Scene& scene, const Character& character, const float deltaTime, const bool willApplyRootMotion, EvaluationScratch& scratch) {
    Animator& animator = *character.animator;
    const Skeleton& skeleton = character.skeleton->skeleton;
    scratch.localPose.resize(skeleton.GetJointCount());
@@ -601,7 +622,8 @@ void AnimationSystem::Evaluate(const Scene& scene, const Character& character, c
 }
 
 
-void AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willApplyRootMotion) {
+void
+AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willApplyRootMotion) {
    PKZL_PROFILE_FUNCTION();
    ++m_UpdateCount;
    // Every skeleton starts the update in its rest pose, and Animators play their clips over
@@ -679,7 +701,8 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime, const bool wil
 // Last, once every skeleton has its final pose for the update. The joint is found by name each
 // time, which is a short search of the skeleton's names for each attached entity: cheap next to
 // posing the skeleton, and nothing to go stale when the joint's name or the skeleton changes.
-void AnimationSystem::UpdateSockets(Scene& scene) {
+void
+AnimationSystem::UpdateSockets(Scene& scene) {
    scene.Each<Socket>([&](const Entity entity, Socket& socket) {
       const Entity parent = scene.GetParent(entity);
       const SkeletonPose* pose = parent.IsNull() ? nullptr : scene.TryGet<SkeletonPose>(parent);
@@ -709,7 +732,8 @@ void AnimationSystem::UpdateSockets(Scene& scene) {
 }
 
 
-std::vector<IKDebugChain> AnimationSystem::InspectIK(const Scene& scene, const Entity entity) const {
+std::vector<IKDebugChain>
+AnimationSystem::InspectIK(const Scene& scene, const Entity entity) const {
    std::vector<IKDebugChain> chains;
    if (!scene.Has<Animator>(entity) || scene.Get<const Animator>(entity).Graph.IsNull()) {
       return chains;
@@ -763,7 +787,8 @@ std::vector<IKDebugChain> AnimationSystem::InspectIK(const Scene& scene, const E
 // origin, its feet, rather than about the Animator entity's. It is worked out afresh every
 // update from the current Transforms, so it stays right whatever moves or turns the
 // entities in between.
-void AnimationSystem::ApplyRootMotion(Scene& scene) const {
+void
+AnimationSystem::ApplyRootMotion(Scene& scene) const {
    PKZL_PROFILE_FUNCTION();
    scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
       // Most characters are not moving, and some are moved by something else: leave their

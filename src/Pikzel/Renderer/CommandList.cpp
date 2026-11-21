@@ -11,14 +11,16 @@ namespace Pikzel {
 
 namespace {
 
-nri::BindPoint GetBindPoint(const Pipeline& pipeline) {
+nri::BindPoint
+GetBindPoint(const Pipeline& pipeline) {
    return pipeline.IsCompute() ? nri::BindPoint::COMPUTE : nri::BindPoint::GRAPHICS;
 }
 
 
 // What each state means to the GPU: which accesses happen, in which layout, at which
 // pipeline stages. Shader reads can happen in any shader stage the engine uses.
-nri::AccessLayoutStage ToNri(const TextureState state) {
+nri::AccessLayoutStage
+ToNri(const TextureState state) {
    switch (state) {
       case TextureState::ShaderResource:
          return {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER};
@@ -39,7 +41,8 @@ nri::AccessLayoutStage ToNri(const TextureState state) {
 }
 
 
-nri::AccessStage ToNri(const BufferState state) {
+nri::AccessStage
+ToNri(const BufferState state) {
    switch (state) {
       case BufferState::VertexBuffer:
          return {nri::AccessBits::VERTEX_BUFFER, nri::StageBits::VERTEX_SHADER};
@@ -62,17 +65,20 @@ RenderTarget::RenderTarget(nri::Descriptor& view, const uint32_t width, const ui
 , m_Height(height) {}
 
 
-uint32_t RenderTarget::GetWidth() const {
+uint32_t
+RenderTarget::GetWidth() const {
    return m_Width;
 }
 
 
-uint32_t RenderTarget::GetHeight() const {
+uint32_t
+RenderTarget::GetHeight() const {
    return m_Height;
 }
 
 
-nri::Descriptor& RenderTarget::GetNriView() const {
+nri::Descriptor&
+RenderTarget::GetNriView() const {
    return *m_View;
 }
 
@@ -83,7 +89,8 @@ CommandList::CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuf
 , m_GpuProfiler(gpuProfiler) {}
 
 
-void CommandList::BeginRendering(const RenderPassSettings& settings) {
+void
+CommandList::BeginRendering(const RenderPassSettings& settings) {
    assert((settings.colorTarget || settings.depthTarget) && "RenderPassSettings needs a colorTarget, a depthTarget, or both");
    assert((!settings.colorTarget || !settings.depthTarget || (settings.colorTarget->GetWidth() == settings.depthTarget->GetWidth() && settings.colorTarget->GetHeight() == settings.depthTarget->GetHeight())) && "The color and depth targets of a pass must be the same size");
 
@@ -128,25 +135,29 @@ void CommandList::BeginRendering(const RenderPassSettings& settings) {
 }
 
 
-void CommandList::EndRendering() {
+void
+CommandList::EndRendering() {
    m_Nri->CmdEndRendering(*m_CommandBuffer);
    m_BoundPipeline = nullptr;
 }
 
 
-void CommandList::SetViewport(const Viewport& viewport) {
+void
+CommandList::SetViewport(const Viewport& viewport) {
    const nri::Viewport nriViewport = {viewport.x, viewport.y, viewport.width, viewport.height, viewport.minDepth, viewport.maxDepth};
    m_Nri->CmdSetViewports(*m_CommandBuffer, &nriViewport, 1);
 }
 
 
-void CommandList::SetScissor(const ScissorRect& scissor) {
+void
+CommandList::SetScissor(const ScissorRect& scissor) {
    const nri::Rect rect = {static_cast<int16_t>(scissor.x), static_cast<int16_t>(scissor.y), static_cast<nri::Dim_t>(scissor.width), static_cast<nri::Dim_t>(scissor.height)};
    m_Nri->CmdSetScissors(*m_CommandBuffer, &rect, 1);
 }
 
 
-void CommandList::BindPipeline(const Pipeline& pipeline) {
+void
+CommandList::BindPipeline(const Pipeline& pipeline) {
    // NRI binds the layout (which resources the shaders expect) separately from the
    // pipeline itself. Every engine pipeline owns its layout, so both are bound here.
    m_Nri->CmdSetPipelineLayout(*m_CommandBuffer, GetBindPoint(pipeline), pipeline.GetNriPipelineLayout());
@@ -155,7 +166,8 @@ void CommandList::BindPipeline(const Pipeline& pipeline) {
 }
 
 
-void CommandList::BindVertexBuffer(const Buffer& buffer, const uint64_t offset) {
+void
+CommandList::BindVertexBuffer(const Buffer& buffer, const uint64_t offset) {
    assert(m_BoundPipeline && "BindPipeline() must be called before BindVertexBuffer()");
 
    const nri::VertexBufferDesc vertexBuffer = {
@@ -167,14 +179,16 @@ void CommandList::BindVertexBuffer(const Buffer& buffer, const uint64_t offset) 
 }
 
 
-void CommandList::BindIndexBuffer(const Buffer& buffer, const IndexType indexType, const uint64_t offset) {
+void
+CommandList::BindIndexBuffer(const Buffer& buffer, const IndexType indexType, const uint64_t offset) {
    const auto nriIndexType = indexType == IndexType::UInt16 ? nri::IndexType::UINT16 : nri::IndexType::UINT32;
    m_Nri->CmdSetIndexBuffer(*m_CommandBuffer, buffer.GetNriBuffer(), offset, nriIndexType);
    m_IsIndexBufferBound = true;
 }
 
 
-void CommandList::BindDescriptorSet(const uint32_t setIndex, const DescriptorSet& descriptorSet) {
+void
+CommandList::BindDescriptorSet(const uint32_t setIndex, const DescriptorSet& descriptorSet) {
    assert(m_BoundPipeline && "BindPipeline() must be called before BindDescriptorSet()");
    assert(setIndex < m_BoundPipeline->GetDescriptorSetLayouts().size() && "The bound pipeline has no descriptor set at this index");
 
@@ -187,7 +201,8 @@ void CommandList::BindDescriptorSet(const uint32_t setIndex, const DescriptorSet
 }
 
 
-void CommandList::PushConstants(const std::span<const std::byte> data) {
+void
+CommandList::PushConstants(const std::span<const std::byte> data) {
    assert(m_BoundPipeline && "BindPipeline() must be called before PushConstants()");
    assert(data.size() <= m_BoundPipeline->GetPushConstantsSize() && "More push constants than the pipeline's pushConstantsSize");
 
@@ -202,7 +217,8 @@ void CommandList::PushConstants(const std::span<const std::byte> data) {
 }
 
 
-void CommandList::SetRootDescriptor(const uint32_t index, const Buffer& buffer) {
+void
+CommandList::SetRootDescriptor(const uint32_t index, const Buffer& buffer) {
    assert(m_BoundPipeline && "BindPipeline() must be called before SetRootDescriptor()");
    const auto& rootDescriptors = m_BoundPipeline->GetRootDescriptors();
    assert(index < rootDescriptors.size() && "The bound pipeline has no root descriptor at this index");
@@ -231,26 +247,30 @@ void CommandList::SetRootDescriptor(const uint32_t index, const Buffer& buffer) 
 }
 
 
-void CommandList::Draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex, const uint32_t firstInstance) {
+void
+CommandList::Draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex, const uint32_t firstInstance) {
    assert(m_BoundPipeline && "BindPipeline() must be called before Draw()");
    m_Nri->CmdDraw(*m_CommandBuffer, {vertexCount, instanceCount, firstVertex, firstInstance});
 }
 
 
-void CommandList::DrawIndexed(const uint32_t indexCount, const uint32_t instanceCount, const uint32_t firstIndex, const int32_t vertexOffset, const uint32_t firstInstance) {
+void
+CommandList::DrawIndexed(const uint32_t indexCount, const uint32_t instanceCount, const uint32_t firstIndex, const int32_t vertexOffset, const uint32_t firstInstance) {
    assert(m_BoundPipeline && "BindPipeline() must be called before DrawIndexed()");
    assert(m_IsIndexBufferBound && "BindIndexBuffer() must be called before DrawIndexed()");
    m_Nri->CmdDrawIndexed(*m_CommandBuffer, {indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
 }
 
 
-void CommandList::Dispatch(const uint32_t groupCountX, const uint32_t groupCountY, const uint32_t groupCountZ) {
+void
+CommandList::Dispatch(const uint32_t groupCountX, const uint32_t groupCountY, const uint32_t groupCountZ) {
    assert(m_BoundPipeline && m_BoundPipeline->IsCompute() && "A compute pipeline must be bound before Dispatch()");
    m_Nri->CmdDispatch(*m_CommandBuffer, {groupCountX, groupCountY, groupCountZ});
 }
 
 
-void CommandList::TransitionTexture(const Texture& texture, const TextureState before, const TextureState after, const uint32_t firstMip, const uint32_t mipCount) {
+void
+CommandList::TransitionTexture(const Texture& texture, const TextureState before, const TextureState after, const uint32_t firstMip, const uint32_t mipCount) {
    assert(firstMip < texture.GetMipCount() && "firstMip is beyond the texture's mip levels");
    nri::TextureBarrierDesc barrier = {};
    barrier.texture = &texture.GetNriTexture();
@@ -267,7 +287,8 @@ void CommandList::TransitionTexture(const Texture& texture, const TextureState b
 }
 
 
-void CommandList::TransitionBuffer(const Buffer& buffer, const BufferState before, const BufferState after) {
+void
+CommandList::TransitionBuffer(const Buffer& buffer, const BufferState before, const BufferState after) {
    nri::BufferBarrierDesc barrier = {};
    barrier.buffer = &buffer.GetNriBuffer();
    barrier.before = ToNri(before);
@@ -280,7 +301,8 @@ void CommandList::TransitionBuffer(const Buffer& buffer, const BufferState befor
 }
 
 
-void CommandList::CopyTexture(const Texture& source, const Texture& destination, const uint32_t destinationMip) {
+void
+CommandList::CopyTexture(const Texture& source, const Texture& destination, const uint32_t destinationMip) {
    assert(destinationMip < destination.GetMipCount() && "CopyTexture() destinationMip is beyond the destination's mip levels");
    assert(source.GetFormat() == destination.GetFormat() && "CopyTexture() needs textures of the same format");
    assert(GetMipDimension(destination.GetWidth(), destinationMip) == source.GetWidth() && GetMipDimension(destination.GetHeight(), destinationMip) == source.GetHeight() && "CopyTexture() needs the destination level to be the size of the source");
@@ -301,7 +323,8 @@ void CommandList::CopyTexture(const Texture& source, const Texture& destination,
 }
 
 
-void CommandList::CopyTextureToBuffer(const Texture& texture, const ScissorRect& region, const Buffer& buffer, const uint32_t rowPitch) {
+void
+CommandList::CopyTextureToBuffer(const Texture& texture, const ScissorRect& region, const Buffer& buffer, const uint32_t rowPitch) {
    assert(buffer.IsHostReadable() && "CopyTextureToBuffer() needs a buffer created with isHostReadable");
    assert(region.x >= 0 && region.y >= 0 && region.x + region.width <= texture.GetWidth() && region.y + region.height <= texture.GetHeight() && "CopyTextureToBuffer() region must be inside the texture");
    assert(static_cast<uint64_t>(rowPitch) * region.height <= buffer.GetSize() && "CopyTextureToBuffer() buffer is too small for the region");
@@ -339,12 +362,14 @@ void CommandList::CopyTextureToBuffer(const Texture& texture, const ScissorRect&
 }
 
 
-nri::CommandBuffer& CommandList::GetNriCommandBuffer() const {
+nri::CommandBuffer&
+CommandList::GetNriCommandBuffer() const {
    return *m_CommandBuffer;
 }
 
 
-GpuProfiler* CommandList::GetGpuProfiler() const {
+GpuProfiler*
+CommandList::GetGpuProfiler() const {
    return m_GpuProfiler;
 }
 

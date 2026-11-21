@@ -22,7 +22,8 @@ namespace {
 
 // Finds a joint by name, through the reference skeleton if there is one (see
 // FindRetargetedJoint), or says why it cannot.
-std::optional<uint16_t> FindNamedJoint(const Skeleton& skeleton, const ReferenceSkeleton& reference, const std::string& name, std::string& problem) {
+std::optional<uint16_t>
+FindNamedJoint(const Skeleton& skeleton, const ReferenceSkeleton& reference, const std::string& name, std::string& problem) {
    if (name.empty()) {
       problem = "No joint is named";
       return std::nullopt;
@@ -35,18 +36,21 @@ std::optional<uint16_t> FindNamedJoint(const Skeleton& skeleton, const Reference
 }
 
 
-rtm::vector4f ToVector(const std::array<float, 3>& value) {
+rtm::vector4f
+ToVector(const std::array<float, 3>& value) {
    return rtm::vector_set(value[0], value[1], value[2]);
 }
 
 
 // A unit axis, or fallback if the authored one has no length.
-rtm::vector4f ToAxis(const std::array<float, 3>& value, const rtm::vector4f& fallback) {
+rtm::vector4f
+ToAxis(const std::array<float, 3>& value, const rtm::vector4f& fallback) {
    return rtm::vector_normalize3(ToVector(value), fallback);
 }
 
 
-ResolvedIKChain ResolveTwoBone(const AnimationIK& ik, const Skeleton& skeleton, const ReferenceSkeleton& reference) {
+ResolvedIKChain
+ResolveTwoBone(const AnimationIK& ik, const Skeleton& skeleton, const ReferenceSkeleton& reference) {
    ResolvedIKChain resolved;
    const std::span<const uint16_t> parents = skeleton.GetParents();
    const std::optional<uint16_t> end = FindNamedJoint(skeleton, reference, ik.joints.empty() ? std::string() : ik.joints[0], resolved.problem);
@@ -86,7 +90,8 @@ ResolvedIKChain ResolveTwoBone(const AnimationIK& ik, const Skeleton& skeleton, 
 
 
 // A chain from the first joint named to the last, of at least minLength joints.
-ResolvedIKChain ResolveFirstToLast(const AnimationIK& ik, const Skeleton& skeleton, const ReferenceSkeleton& reference, const std::size_t minLength) {
+ResolvedIKChain
+ResolveFirstToLast(const AnimationIK& ik, const Skeleton& skeleton, const ReferenceSkeleton& reference, const std::size_t minLength) {
    ResolvedIKChain resolved;
    if (ik.joints.size() != 2) {
       resolved.problem = "Name the chain's first and last joints";
@@ -111,7 +116,8 @@ ResolvedIKChain ResolveFirstToLast(const AnimationIK& ik, const Skeleton& skelet
 }
 
 
-std::vector<ResolvedIKChain> ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton, const ReferenceSkeleton& reference) {
+std::vector<ResolvedIKChain>
+ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton, const ReferenceSkeleton& reference) {
    std::vector<ResolvedIKChain> chains;
    chains.reserve(iks.size());
    for (const AnimationIK& ik : iks) {
@@ -131,7 +137,8 @@ std::vector<ResolvedIKChain> ResolveIKChains(const std::span<const AnimationIK> 
 }
 
 
-IKResult ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, const float weight, const std::span<rtm::vqvf> pose, std::vector<rtm::vqvf>& scratch) {
+IKResult
+ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, const float weight, const std::span<rtm::vqvf> pose, std::vector<rtm::vqvf>& scratch) {
    assert(!chain.joints.empty() && "ApplyIK on a chain that was not resolved");
    const std::size_t count = chain.joints.size();
    scratch.resize(2 * count);

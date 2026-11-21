@@ -45,7 +45,8 @@ using PinRenames = std::vector<std::pair<std::string, std::string>>;
 
 // Brings a version 1 graph, and the graphs nested in it, to version 2 (see s_FormatVersion).
 // Works on the JSON before it is read, so that the reader only ever sees the current form.
-void MigrateFromVersion1(Json& graph, const bool isRoot) {
+void
+MigrateFromVersion1(Json& graph, const bool isRoot) {
    if (!graph.is_object()) {
       return;
    }
@@ -87,7 +88,8 @@ void MigrateFromVersion1(Json& graph, const bool isRoot) {
 
 
 // Brings a document of an older format version to the current one, a version at a time.
-void MigrateDocument(Json& document, const int64_t version) {
+void
+MigrateDocument(Json& document, const int64_t version) {
    if (version < 2) {
       MigrateFromVersion1(document, true);
    }
@@ -98,7 +100,8 @@ void MigrateDocument(Json& document, const int64_t version) {
 
 // The saved fields of object, by name, as described. An optional value that is absent is left
 // out of the file, and reads back as absent, as in scene files.
-Json WriteFields(const std::span<const FieldDescription> fields, const void* object, const std::filesystem::path& baseDirectory) {
+Json
+WriteFields(const std::span<const FieldDescription> fields, const void* object, const std::filesystem::path& baseDirectory) {
    Json json = Json::object();
    for (const FieldDescription& field : fields) {
       if (!field.settings.isSaved) {
@@ -113,12 +116,14 @@ Json WriteFields(const std::span<const FieldDescription> fields, const void* obj
 }
 
 
-Json WritePinRef(const PinRef& pin) {
+Json
+WritePinRef(const PinRef& pin) {
    return Json::array({static_cast<uint32_t>(pin.node), pin.pin});
 }
 
 
-Json WriteGraphInput(const GraphInput& input, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
+Json
+WriteGraphInput(const GraphInput& input, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
    Json json = {{"name", input.name}, {"type", input.type}};
    if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
       json["default"] = WriteField(*field, &input.defaultValue, baseDirectory);
@@ -138,7 +143,8 @@ Json WriteGraphInput(const GraphInput& input, const NodeRegistry& registry, cons
 Json WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory, const bool isRoot);
 
 
-Json WriteNode(const Node& node, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
+Json
+WriteNode(const Node& node, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
    // A node this program could not read is written back exactly as it was read.
    if (node.unknownData) {
       return Json::parse(*node.unknownData);
@@ -170,7 +176,8 @@ Json WriteNode(const Node& node, const NodeRegistry& registry, const std::filesy
 
 // A child graph has the same form as the root, without the file's format and version, and
 // without graph inputs, which only the root declares.
-Json WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory, const bool isRoot) {
+Json
+WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory, const bool isRoot) {
    Json json = {{"kind", graph.GetKind()}};
    const GraphKindDescription* kind = registry.FindGraphKind(graph.GetKind());
 
@@ -222,7 +229,8 @@ Json WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::fil
 
 // --- Reading ---
 
-PinRef ReadPinRef(const Json& value, const std::string_view what) {
+PinRef
+ReadPinRef(const Json& value, const std::string_view what) {
    if (!value.is_array() || value.size() != 2) {
       throw std::runtime_error(std::format("'{}' must be a node id and a pin name, such as [3, \"result\"]", what));
    }
@@ -231,7 +239,8 @@ PinRef ReadPinRef(const Json& value, const std::string_view what) {
 }
 
 
-NodeId ReadNodeId(const Json& value, const std::string_view what) {
+NodeId
+ReadNodeId(const Json& value, const std::string_view what) {
    const uint32_t id = ReadUint32(value, what);
    if (id == 0) {
       throw std::runtime_error(std::format("'{}' is zero, which is not a valid node id", what));
@@ -554,7 +563,8 @@ private:
 }
 
 
-std::string SerializeGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
+std::string
+SerializeGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
    Json document = {{"format", s_FormatName}, {"version", s_FormatVersion}};
    for (auto& [key, value] : WriteGraph(graph, registry, baseDirectory, true).items()) {
       document[key] = std::move(value);
@@ -564,7 +574,8 @@ std::string SerializeGraph(const Graph& graph, const NodeRegistry& registry, con
 }
 
 
-Graph DeserializeGraph(const std::string_view text, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics, const std::filesystem::path& baseDirectory, const GraphMigrations* migrations) {
+Graph
+DeserializeGraph(const std::string_view text, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics, const std::filesystem::path& baseDirectory, const GraphMigrations* migrations) {
    Json document;
    try {
       document = Json::parse(text);
@@ -593,13 +604,15 @@ Graph DeserializeGraph(const std::string_view text, const NodeRegistry& registry
 }
 
 
-void SaveGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& path) {
+void
+SaveGraph(const Graph& graph, const NodeRegistry& registry, const std::filesystem::path& path) {
    const std::string text = SerializeGraph(graph, registry, path.parent_path());
    Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
 }
 
 
-Graph LoadGraph(const std::filesystem::path& path, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics, const GraphMigrations* migrations) {
+Graph
+LoadGraph(const std::filesystem::path& path, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics, const GraphMigrations* migrations) {
    const std::vector<std::byte> contents = Filesystem::ReadBinaryFile(path);
    const std::string_view text(reinterpret_cast<const char*>(contents.data()), contents.size());
    try {

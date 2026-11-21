@@ -39,12 +39,14 @@ constexpr int64_t s_FormatVersion = 2;
 // number as a double, which represents integers exactly only up to 2^53. A random 64-bit Id
 // would be silently rounded to a different Id.
 
-std::string ToText(const Id id) {
+std::string
+ToText(const Id id) {
    return std::format("{}", id);
 }
 
 
-Id ParseId(const Json& value, const std::string_view what) {
+Id
+ParseId(const Json& value, const std::string_view what) {
    if (!value.is_string()) {
       throw std::runtime_error(std::format("'{}' must be a string of hexadecimal digits", what));
    }
@@ -64,7 +66,8 @@ Id ParseId(const Json& value, const std::string_view what) {
 
 // Unknown fields and components are skipped rather than rejected, so that a file written by
 // a newer version of the engine, with things this one does not know, still loads.
-void WarnUnknownField(const std::string_view owner, const std::string_view key) {
+void
+WarnUnknownField(const std::string_view owner, const std::string_view key) {
    PKZL_CORE_LOG_WARN("Scene file: skipped unknown field '{}' of {}", key, owner);
 }
 
@@ -75,7 +78,8 @@ void WarnUnknownField(const std::string_view owner, const std::string_view key) 
 // ComponentRegistry.h), and each field by the code shared with other file formats (see
 // FieldSerialization.h), so this file knows nothing about any particular component.
 
-Json WriteComponent(const ComponentDescription& description, const void* component, const std::filesystem::path& baseDirectory) {
+Json
+WriteComponent(const ComponentDescription& description, const void* component, const std::filesystem::path& baseDirectory) {
    Json json = Json::object();
    for (const FieldDescription& field : description.fields) {
       if (!field.settings.isSaved) {
@@ -94,7 +98,8 @@ Json WriteComponent(const ComponentDescription& description, const void* compone
 
 // Reads the fields the description knows and warns about the rest. A field that is absent
 // keeps the value already in the component: its default, for a component that was just added.
-void ReadComponent(const ComponentDescription& description, const Json& json, void* component, const std::filesystem::path& baseDirectory) {
+void
+ReadComponent(const ComponentDescription& description, const Json& json, void* component, const std::filesystem::path& baseDirectory) {
    RequireObject(json, description.name);
    for (const auto& [key, value] : json.items()) {
       const FieldDescription* field = description.FindField(key);
@@ -116,7 +121,8 @@ void ReadComponent(const ComponentDescription& description, const Json& json, vo
 
 // --- Entities ---
 
-Json WriteEntity(const Scene& scene, const ComponentRegistry& registry, const Entity entity, const std::filesystem::path& baseDirectory) {
+Json
+WriteEntity(const Scene& scene, const ComponentRegistry& registry, const Entity entity, const std::filesystem::path& baseDirectory) {
    Json json = {{"id", ToText(scene.Get<Id>(entity))}};
    if (const Entity parent = scene.GetParent(entity); !parent.IsNull()) {
       json["parent"] = ToText(scene.Get<Id>(parent));
@@ -136,7 +142,8 @@ Json WriteEntity(const Scene& scene, const ComponentRegistry& registry, const En
 
 // skippedMeshes counts the version 1 MeshInstances skipped (see s_FormatVersion), which
 // are reported once for the whole file rather than once each.
-void ReadComponents(Scene& scene, const ComponentRegistry& registry, const Entity entity, const Json& components, const std::filesystem::path& baseDirectory, const int64_t version, uint32_t& skippedMeshes) {
+void
+ReadComponents(Scene& scene, const ComponentRegistry& registry, const Entity entity, const Json& components, const std::filesystem::path& baseDirectory, const int64_t version, uint32_t& skippedMeshes) {
    RequireObject(components, "components");
    for (const auto& [name, value] : components.items()) {
       if (version < 2 && name == "MeshInstance") {
@@ -159,7 +166,8 @@ void ReadComponents(Scene& scene, const ComponentRegistry& registry, const Entit
 // Runs read for each entity of the file, adding the entity's position and Id to any error,
 // so that a message says which entity in a long file is wrong.
 template<typename Func>
-void ForEachEntity(const Json& entities, Func&& read) {
+void
+ForEachEntity(const Json& entities, Func&& read) {
    for (std::size_t i = 0; i < entities.size(); ++i) {
       const Json& entity = entities[i];
       try {
@@ -182,7 +190,8 @@ void ForEachEntity(const Json& entities, Func&& read) {
 }
 
 
-std::string SerializeScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
+std::string
+SerializeScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
    // Roots are sorted by Id because the scene's storage order depends on the order entities
    // were created and destroyed, and loading recreates them in a different order. Sorting
    // makes the file depend only on the scene's contents, so saving an unchanged scene gives
@@ -226,7 +235,8 @@ std::string SerializeScene(const Scene& scene, const ComponentRegistry& registry
 }
 
 
-Scene DeserializeScene(const std::string_view text, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
+Scene
+DeserializeScene(const std::string_view text, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
    Json document;
    try {
       document = Json::parse(text);
@@ -319,13 +329,15 @@ Scene DeserializeScene(const std::string_view text, const ComponentRegistry& reg
 }
 
 
-void SaveScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& path) {
+void
+SaveScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& path) {
    const std::string text = SerializeScene(scene, registry, path.parent_path());
    Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
 }
 
 
-Scene LoadScene(const std::filesystem::path& path, const ComponentRegistry& registry) {
+Scene
+LoadScene(const std::filesystem::path& path, const ComponentRegistry& registry) {
    const std::vector<std::byte> contents = Filesystem::ReadBinaryFile(path);
    const std::string_view text(reinterpret_cast<const char*>(contents.data()), contents.size());
    try {

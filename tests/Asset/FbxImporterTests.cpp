@@ -233,7 +233,8 @@ Connections:  {
 
 
 // An uncompressed 24-bit TGA of 2 x 2 red texels. TGA stores blue, green, red.
-std::vector<std::byte> BuildRedTga() {
+std::vector<std::byte>
+BuildRedTga() {
    std::vector<std::byte> tga(18, std::byte{0});
    tga[2] = std::byte{2};  // uncompressed true color
    tga[12] = std::byte{2}; // width
@@ -246,32 +247,37 @@ std::vector<std::byte> BuildRedTga() {
 }
 
 
-void WriteFile(const std::filesystem::path& path, const std::string_view contents) {
+void
+WriteFile(const std::filesystem::path& path, const std::string_view contents) {
    std::ofstream file(path, std::ios::binary);
    file.write(contents.data(), static_cast<std::streamsize>(contents.size()));
 }
 
 
-void WriteFile(const std::filesystem::path& path, const std::vector<std::byte>& contents) {
+void
+WriteFile(const std::filesystem::path& path, const std::vector<std::byte>& contents) {
    std::ofstream file(path, std::ios::binary);
    file.write(reinterpret_cast<const char*>(contents.data()), static_cast<std::streamsize>(contents.size()));
 }
 
 
-std::optional<uint32_t> FindNode(const pk::ModelData& model, const std::string_view name) {
+std::optional<uint32_t>
+FindNode(const pk::ModelData& model, const std::string_view name) {
    const auto it = std::ranges::find(model.nodes, name, &pk::NodeData::name);
    return it != model.nodes.end() ? std::optional(static_cast<uint32_t>(it - model.nodes.begin())) : std::nullopt;
 }
 
 
-void CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
+void
+CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
 }
 
 
-void CheckMatrix(const rtm::matrix3x4f& actual, const rtm::matrix3x4f& expected) {
+void
+CheckMatrix(const rtm::matrix3x4f& actual, const rtm::matrix3x4f& expected) {
    for (const auto axis : {rtm::axis4::x, rtm::axis4::y, rtm::axis4::z, rtm::axis4::w}) {
       const rtm::vector4f a = rtm::matrix_get_axis(actual, axis);
       const rtm::vector4f e = rtm::matrix_get_axis(expected, axis);

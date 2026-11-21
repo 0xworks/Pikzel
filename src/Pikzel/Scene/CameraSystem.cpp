@@ -7,23 +7,27 @@
 
 namespace Pikzel {
 
-void CameraSystem::Push(const Entity camera) {
+void
+CameraSystem::Push(const Entity camera) {
    Remove(camera);
    m_Stack.push_back(camera);
 }
 
 
-void CameraSystem::Remove(const Entity camera) {
+void
+CameraSystem::Remove(const Entity camera) {
    std::erase(m_Stack, camera);
 }
 
 
-void CameraSystem::Clear() {
+void
+CameraSystem::Clear() {
    m_Stack.clear();
 }
 
 
-Entity CameraSystem::GetActiveCamera(const Scene& scene) const {
+Entity
+CameraSystem::GetActiveCamera(const Scene& scene) const {
    // Entries for destroyed entities are passed over rather than dropped, since this is const.
    // Their handles carry the version of the slot they had (see Entity), so they do not come to
    // mean a new entity in the same slot, short of the slot being reused thousands of times while
@@ -37,7 +41,8 @@ Entity CameraSystem::GetActiveCamera(const Scene& scene) const {
 }
 
 
-const std::vector<Entity>& CameraSystem::GetStack() const {
+const std::vector<Entity>&
+CameraSystem::GetStack() const {
    return m_Stack;
 }
 

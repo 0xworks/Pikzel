@@ -28,12 +28,14 @@ static_assert(offsetof(GridConstants, minorColor) == 64);
 static_assert(sizeof(GridConstants) == 128, "GridConstants must match the shader's layout, within the 128 bytes of push constants every GPU supports");
 
 
-std::array<float, 4> ToFloat4(const Color& color) {
+std::array<float, 4>
+ToFloat4(const Color& color) {
    return {color.r, color.g, color.b, color.a};
 }
 
 
-Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
+Pipeline
+CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
    const Shader vertexShader(device, "ViewportGrid", "VertexMain");
    const Shader fragmentShader(device, "ViewportGrid", "FragmentMain");
    return Pipeline(
@@ -61,7 +63,8 @@ ViewportGrid::ViewportGrid(GraphicsDevice& device, const Format colorFormat, con
 }
 
 
-void ViewportGrid::Render(const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Colors& colors, const rtm::matrix3x4f& placement) {
+void
+ViewportGrid::Render(const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Colors& colors, const rtm::matrix3x4f& placement) {
    // The same projection the scene renderer uses, so the grid's depths agree with the scene's.
    const float aspectRatio = static_cast<float>(colorTarget.GetWidth()) / static_cast<float>(colorTarget.GetHeight());
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);

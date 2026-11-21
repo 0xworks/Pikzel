@@ -29,17 +29,20 @@
 namespace Pikzel {
 
 // The display's scale setting: 1 at 100%, 1.5 at 150%, and so on.
-inline float GetUiScale() {
+inline float
+GetUiScale() {
    return ImGui::GetStyle().FontScaleDpi;
 }
 
 
-inline float operator""_lp(const long double logicalPixels) {
+inline float
+operator""_lp(const long double logicalPixels) {
    return std::round(static_cast<float>(logicalPixels) * GetUiScale());
 }
 
 
-inline float operator""_lp(const unsigned long long logicalPixels) {
+inline float
+operator""_lp(const unsigned long long logicalPixels) {
    return std::round(static_cast<float>(logicalPixels) * GetUiScale());
 }
 

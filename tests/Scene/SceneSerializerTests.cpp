@@ -46,7 +46,8 @@ const pk::AssetId s_RobotMesh{.High = 0x0123456789abcdefull, .Low = 0x0011223344
 
 
 // The engine's own components, which decide what scene files contain.
-const pk::ComponentRegistry& GetComponents() {
+const pk::ComponentRegistry&
+GetComponents() {
    static const pk::ComponentRegistry registry = [] {
       pk::ComponentRegistry components;
       pk::RegisterSceneComponents(components);
@@ -56,7 +57,8 @@ const pk::ComponentRegistry& GetComponents() {
 }
 
 
-std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity parent) {
+std::vector<pk::Entity>
+GetChildren(const pk::Scene& scene, const pk::Entity parent) {
    std::vector<pk::Entity> children;
    scene.ForEachChild(parent, [&children](const pk::Entity child) {
       children.push_back(child);
@@ -65,12 +67,14 @@ std::vector<pk::Entity> GetChildren(const pk::Scene& scene, const pk::Entity par
 }
 
 
-std::string GetName(const pk::Scene& scene, const pk::Entity entity) {
+std::string
+GetName(const pk::Scene& scene, const pk::Entity entity) {
    return scene.Get<pk::Name>(entity).Value;
 }
 
 
-void CheckVectorsEqual(const rtm::vector4f& actual, const float x, const float y, const float z) {
+void
+CheckVectorsEqual(const rtm::vector4f& actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
@@ -82,7 +86,8 @@ void CheckVectorsEqual(const rtm::vector4f& actual, const float x, const float y
 //     ├ Body  (MeshInstance)
 //     └ <unnamed>
 // Sun (directional)
-pk::Scene CreateTestScene() {
+pk::Scene
+CreateTestScene() {
    pk::Scene scene(1234);
 
    const pk::Entity lamp = scene.CreateEntity("Lamp");
@@ -104,7 +109,8 @@ pk::Scene CreateTestScene() {
 }
 
 
-pk::Entity FindByName(const pk::Scene& scene, const std::string& name) {
+pk::Entity
+FindByName(const pk::Scene& scene, const std::string& name) {
    pk::Entity found;
    scene.Each<const pk::Name>([&](const pk::Entity entity, const pk::Name& entityName) {
       if (entityName.Value == name) {
@@ -117,7 +123,8 @@ pk::Entity FindByName(const pk::Scene& scene, const std::string& name) {
 
 
 // A minimal scene file around the given entities array.
-std::string MakeSceneFile(const std::string& entities, const int version = 2) {
+std::string
+MakeSceneFile(const std::string& entities, const int version = 2) {
    return std::format(R"({{"format": "Pikzel Scene", "version": {}, "entities": {}}})", version, entities);
 }
 

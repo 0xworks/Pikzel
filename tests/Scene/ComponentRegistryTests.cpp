@@ -49,7 +49,8 @@ constexpr std::array s_MoodValues = {
 };
 
 
-pk::ComponentRegistry CreateRegistry() {
+pk::ComponentRegistry
+CreateRegistry() {
    pk::ComponentRegistry registry;
    pk::RegisterSceneComponents(registry);
    registry.Register<Gadget>("Gadget")

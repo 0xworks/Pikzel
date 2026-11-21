@@ -24,22 +24,26 @@ namespace Pikzel {
 
 namespace {
 
-bool IsSeparator(const char c) {
+bool
+IsSeparator(const char c) {
    return c == '_' || c == '-' || c == '.' || c == ' ';
 }
 
 
-bool IsDigit(const char c) {
+bool
+IsDigit(const char c) {
    return std::isdigit(static_cast<unsigned char>(c)) != 0;
 }
 
 
-bool IsUpper(const char c) {
+bool
+IsUpper(const char c) {
    return std::isupper(static_cast<unsigned char>(c)) != 0;
 }
 
 
-bool IsLower(const char c) {
+bool
+IsLower(const char c) {
    return std::islower(static_cast<unsigned char>(c)) != 0;
 }
 
@@ -47,7 +51,8 @@ bool IsLower(const char c) {
 // The 24 rotations that take axes to axes, as rotation matrices whose rows are where the x, y and
 // z axes go (row vectors, as everywhere): each row is a different axis, positive or negative, and
 // the three make a right-handed frame. The identity comes first.
-std::vector<std::array<std::array<float, 3>, 3>> MakeAxisRotations() {
+std::vector<std::array<std::array<float, 3>, 3>>
+MakeAxisRotations() {
    std::vector<std::array<std::array<float, 3>, 3>> rotations;
    std::array<int, 3> axes = {0, 1, 2};
    do {
@@ -74,7 +79,8 @@ std::vector<std::array<std::array<float, 3>, 3>> MakeAxisRotations() {
 // Σ (C aᵢ) · bᵢ is largest. That is the rotation that least-squares fitting (Kabsch's or Horn's
 // method) would find, restricted to the 24 candidates, and like it, is not affected by the two
 // sets being of different sizes. Identity unless another candidate does strictly better.
-rtm::quatf FindAxisRotation(const std::span<const rtm::vector4f> source, const std::span<const rtm::vector4f> target) {
+rtm::quatf
+FindAxisRotation(const std::span<const rtm::vector4f> source, const std::span<const rtm::vector4f> target) {
    assert(source.size() == target.size());
    // With fewer than three points, there is no telling which way the skeleton faces.
    if (source.size() < 3) {
@@ -133,14 +139,16 @@ rtm::quatf FindAxisRotation(const std::span<const rtm::vector4f> source, const s
 
 // The rotation D in the source's model space, seen from the target's: C⁻¹ D C, applied left to
 // right (into the source's space, D, back out).
-rtm::quatf ChangeSpace(const rtm::quatf& rotation, const rtm::quatf& orientation) {
+rtm::quatf
+ChangeSpace(const rtm::quatf& rotation, const rtm::quatf& orientation) {
    return rtm::quat_mul(rtm::quat_mul(rtm::quat_conjugate(orientation), rotation), orientation);
 }
 
 
 // The shortest rotation that turns direction from onto direction to, neither of which need be of
 // unit length. The identity if either is too short to have a direction.
-rtm::quatf RotationBetween(const rtm::vector4f& from, const rtm::vector4f& to) {
+rtm::quatf
+RotationBetween(const rtm::vector4f& from, const rtm::vector4f& to) {
    constexpr float minLength = 1e-6f;
    const float fromLength = rtm::vector_length3(from);
    const float toLength = rtm::vector_length3(to);
@@ -167,13 +175,15 @@ rtm::quatf RotationBetween(const rtm::vector4f& from, const rtm::vector4f& to) {
 // Words that start a name without saying which joint it is: exporters' and rigs' prefixes
 // ("DEF-Spine" in Blender's Rigify, "Bip01 L Thigh" in 3ds Max's Biped, "mixamorig_Hips" where
 // an exporter has replaced the colon). Only dropped from the start of a name.
-bool IsPrefixWord(const std::string_view word) {
+bool
+IsPrefixWord(const std::string_view word) {
    return word == "def" || word == "bip" || word == "sec" || word == "adj" || word == "mixamorig";
 }
 
 
 // Words that mark the end joint of a chain: a tip, that nothing is usually bound to.
-bool IsTipWord(const std::string_view word) {
+bool
+IsTipWord(const std::string_view word) {
    return word == "end" || word == "leaf" || word == "tip" || word == "nub";
 }
 
@@ -187,7 +197,8 @@ bool IsTipWord(const std::string_view word) {
 // The upper and lower joints of a limb have the same canonical name ("arm", "leg"): they are told
 // apart by their order in the chain (see "Joint map" in Retarget.h), since no two naming schemes
 // agree on what to call them. Add names here as rigs that need them come along.
-const std::unordered_map<std::string_view, std::string_view>& GetJointSynonyms() {
+const std::unordered_map<std::string_view, std::string_view>&
+GetJointSynonyms() {
    static const std::unordered_map<std::string_view, std::string_view> s_Synonyms = [] {
       const std::vector<std::pair<std::string_view, std::vector<std::string_view>>> groups = {
          {"hips", {"hips", "hip", "pelvis"}},
@@ -221,7 +232,8 @@ const std::unordered_map<std::string_view, std::string_view>& GetJointSynonyms()
 // A name split into lower-case words, at separators, at changes from lower to upper case
 // ("LeftHand"), at a capital followed by a small letter after other capitals ("IKFoot" is "IK",
 // "Foot"), and between letters and digits ("Spine1").
-std::vector<std::string> SplitWords(const std::string_view name) {
+std::vector<std::string>
+SplitWords(const std::string_view name) {
    std::vector<std::string> words;
    std::string word;
    for (std::size_t i = 0; i < name.size(); ++i) {
@@ -252,7 +264,8 @@ std::vector<std::string> SplitWords(const std::string_view name) {
 
 
 // Which side a word says, if it is a side.
-std::string_view FindSide(const std::string_view word) {
+std::string_view
+FindSide(const std::string_view word) {
    if (word == "l" || word == "left") {
       return "left";
    }
@@ -272,7 +285,8 @@ struct JointNameParts {
 };
 
 
-JointNameParts SplitJointName(std::string_view name) {
+JointNameParts
+SplitJointName(std::string_view name) {
    if (const std::size_t prefixEnd = name.find_last_of(":|"); prefixEnd != std::string_view::npos) {
       name = name.substr(prefixEnd + 1);
    }
@@ -337,7 +351,8 @@ JointNameParts SplitJointName(std::string_view name) {
 }
 
 
-std::string JoinJointName(const JointNameParts& parts) {
+std::string
+JoinJointName(const JointNameParts& parts) {
    std::string name = parts.base;
    if (!parts.side.empty()) {
       name += ' ';
@@ -357,7 +372,8 @@ std::string JoinJointName(const JointNameParts& parts) {
 // three, left out, has its turn carried by the top one, since rotations are carried over in
 // model space (see "Rotation" in Retarget.h). A joint of one chain pairs with the first of the
 // other.
-void PairChains(const std::vector<uint16_t>& sourceChain, const std::vector<uint16_t>& targetChain, std::vector<uint16_t>& sourceJoints) {
+void
+PairChains(const std::vector<uint16_t>& sourceChain, const std::vector<uint16_t>& targetChain, std::vector<uint16_t>& sourceJoints) {
    const bool isSourceShorter = sourceChain.size() < targetChain.size();
    const std::vector<uint16_t>& shorter = isSourceShorter ? sourceChain : targetChain;
    const std::vector<uint16_t>& longer = isSourceShorter ? targetChain : sourceChain;
@@ -373,7 +389,8 @@ void PairChains(const std::vector<uint16_t>& sourceChain, const std::vector<uint
 // Appends a track holding values (one per frame) to array, or just the first if they are all the
 // same, as isSame judges.
 template<typename T, typename Get, typename IsSame>
-ClipTrack AddTrack(std::vector<T>& array, const uint32_t frameCount, Get get, IsSame isSame) {
+ClipTrack
+AddTrack(std::vector<T>& array, const uint32_t frameCount, Get get, IsSame isSame) {
    ClipTrack track{.first = static_cast<uint32_t>(array.size()), .count = 1};
    const T first = get(0);
    array.push_back(first);
@@ -392,12 +409,14 @@ ClipTrack AddTrack(std::vector<T>& array, const uint32_t frameCount, Get get, Is
 }
 
 
-std::string NormalizeJointName(const std::string_view name) {
+std::string
+NormalizeJointName(const std::string_view name) {
    return JoinJointName(SplitJointName(name));
 }
 
 
-std::vector<std::string> NormalizeJointNames(const Skeleton& skeleton) {
+std::vector<std::string>
+NormalizeJointNames(const Skeleton& skeleton) {
    const std::span<const std::string> names = skeleton.GetJointNames();
    const std::span<const uint16_t> parents = skeleton.GetParents();
 
@@ -556,47 +575,56 @@ Retarget::Retarget(const Skeleton& source, const Skeleton& target)
 }
 
 
-uint32_t Retarget::GetSourceJointCount() const {
+uint32_t
+Retarget::GetSourceJointCount() const {
    return m_SourceJointCount;
 }
 
 
-uint32_t Retarget::GetTargetJointCount() const {
+uint32_t
+Retarget::GetTargetJointCount() const {
    return static_cast<uint32_t>(m_SourceJoints.size());
 }
 
 
-std::span<const uint16_t> Retarget::GetSourceJoints() const {
+std::span<const uint16_t>
+Retarget::GetSourceJoints() const {
    return m_SourceJoints;
 }
 
 
-uint32_t Retarget::GetMappedJointCount() const {
+uint32_t
+Retarget::GetMappedJointCount() const {
    return m_MappedJointCount;
 }
 
 
-bool Retarget::IsTranslated(const uint16_t targetJoint) const {
+bool
+Retarget::IsTranslated(const uint16_t targetJoint) const {
    return m_IsTranslated[targetJoint];
 }
 
 
-rtm::quatf Retarget::GetOrientation() const {
+rtm::quatf
+Retarget::GetOrientation() const {
    return rtm::quat_load(m_Orientation.data());
 }
 
 
-float Retarget::GetScale() const {
+float
+Retarget::GetScale() const {
    return m_Scale;
 }
 
 
-bool Retarget::IsUsable() const {
+bool
+Retarget::IsUsable() const {
    return m_MappedJointCount > 0;
 }
 
 
-void RetargetPose(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const std::span<const rtm::vqvf> sourcePose, const std::span<rtm::vqvf> targetPose, std::vector<rtm::vqvf>& scratch) {
+void
+RetargetPose(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const std::span<const rtm::vqvf> sourcePose, const std::span<rtm::vqvf> targetPose, std::vector<rtm::vqvf>& scratch) {
    const uint32_t sourceCount = source.GetJointCount();
    const uint32_t targetCount = target.GetJointCount();
    assert(retarget.GetSourceJointCount() == sourceCount && retarget.GetTargetJointCount() == targetCount && "RetargetPose needs the skeletons the retarget was made for");
@@ -639,14 +667,16 @@ void RetargetPose(const Retarget& retarget, const Skeleton& source, const Skelet
 }
 
 
-rtm::vqvf RetargetRootMotion(const Retarget& retarget, const rtm::vqvf& motion) {
+rtm::vqvf
+RetargetRootMotion(const Retarget& retarget, const rtm::vqvf& motion) {
    const rtm::quatf orientation = retarget.GetOrientation();
    const rtm::vector4f translation = rtm::vector_mul(rtm::quat_mul_vector3(motion.translation, orientation), retarget.GetScale());
    return rtm::vqv_set(rtm::quat_normalize(ChangeSpace(motion.rotation, orientation)), translation, motion.scale);
 }
 
 
-Clip RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& source, const Skeleton& target) {
+Clip
+RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& source, const Skeleton& target) {
    if (clip.GetJointCount() != source.GetJointCount() || retarget.GetSourceJointCount() != source.GetJointCount() || retarget.GetTargetJointCount() != target.GetJointCount()) {
       throw std::invalid_argument(std::format("Retargeting a clip of {} joints from a skeleton of {} to one of {}, with a retarget made for {} and {}", clip.GetJointCount(), source.GetJointCount(), target.GetJointCount(), retarget.GetSourceJointCount(), retarget.GetTargetJointCount()));
    }
@@ -708,7 +738,8 @@ Clip RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& so
 }
 
 
-std::optional<uint16_t> FindRetargetedJoint(const std::string_view name, const Skeleton& target, const ReferenceSkeleton& reference) {
+std::optional<uint16_t>
+FindRetargetedJoint(const std::string_view name, const Skeleton& target, const ReferenceSkeleton& reference) {
    if (const std::optional<uint16_t> joint = target.FindJoint(name)) {
       return joint;
    }
@@ -730,7 +761,8 @@ std::optional<uint16_t> FindRetargetedJoint(const std::string_view name, const S
 }
 
 
-std::optional<RetargetedAttachment> RetargetAttachment(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const uint16_t sourceJoint, const rtm::vqvf& offset) {
+std::optional<RetargetedAttachment>
+RetargetAttachment(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const uint16_t sourceJoint, const rtm::vqvf& offset) {
    assert(retarget.GetSourceJointCount() == source.GetJointCount() && retarget.GetTargetJointCount() == target.GetJointCount() && "RetargetAttachment needs the Retarget from source to target");
    assert(sourceJoint < source.GetJointCount());
 

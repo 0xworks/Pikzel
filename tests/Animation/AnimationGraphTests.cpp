@@ -45,36 +45,42 @@ const pk::AssetId s_OtherMaskId{.High = 2, .Low = 2};
 
 // A blend of two poses by a weight, as compiled: a Blend Space 1D with samples at 0 and 1, whose
 // X is the weight. Reads its X from value slot value and its Synchronise flag from sync.
-pk::AnimationGraphNode MakeBlendNode(const uint32_t value, const uint32_t sync, const uint32_t state = 0, const uint32_t blendSpace = 0) {
+pk::AnimationGraphNode
+MakeBlendNode(const uint32_t value, const uint32_t sync, const uint32_t state = 0, const uint32_t blendSpace = 0) {
    return {.kind = pk::AnimationNodeKind::BlendSpace, .value = value, .sync = sync, .blendSpace = blendSpace, .state = state};
 }
 
 
-pk::AnimationBlendSpace MakeTwoPoseBlendSpace(const uint32_t a, const uint32_t b) {
+pk::AnimationBlendSpace
+MakeTwoPoseBlendSpace(const uint32_t a, const uint32_t b) {
    return {.inputs = {a, b}, .positions = {0.0f, 1.0f}};
 }
 
 
 // The inputs of a compiled Blend Space: its samples' nodes.
-std::span<const uint32_t> GetBlendInputs(const pk::CompiledAnimationGraph& graph, const pk::AnimationGraphNode& node) {
+std::span<const uint32_t>
+GetBlendInputs(const pk::CompiledAnimationGraph& graph, const pk::AnimationGraphNode& node) {
    return graph.GetBlendSpaces()[node.blendSpace].inputs;
 }
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
 
 // One joint, at rest at (0, 1, 0).
-pk::Skeleton MakeSkeleton() {
+pk::Skeleton
+MakeSkeleton() {
    return pk::Skeleton({"Root"}, {pk::NoParent}, {Translation(0.0f, 1.0f, 0.0f)});
 }
 
 
 // A clip of two seconds, in three frames, whose joint moves from x = 0 to x = 4 and whose root
 // track moves from z = 0 to z = 2, with an event at 1 second.
-pk::Clip MakeClip() {
+pk::Clip
+MakeClip() {
    std::vector<pk::ClipJoint> joints(1);
    joints[0].translation = {.first = 0, .count = 3};
    return pk::Clip(
@@ -92,27 +98,31 @@ pk::Clip MakeClip() {
 
 // A clip of one second, in two frames, that holds its joint at x = 10 and whose root track
 // moves sideways, from x = 0 to x = 1.
-pk::Clip MakeStrafeClip() {
+pk::Clip
+MakeStrafeClip() {
    std::vector<pk::ClipJoint> joints(1);
    joints[0].translation = {.first = 0, .count = 1};
    return pk::Clip(1.0f, 2, std::move(joints), {}, {rtm::vector_set(10.0f, 1.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)});
 }
 
 
-float GetX(const rtm::vqvf& transform) {
+float
+GetX(const rtm::vqvf& transform) {
    return rtm::vector_get_x(transform.translation);
 }
 
 
 // Two joints: a root at rest at (0, 1, 0), and an arm below it at (1, 0, 0).
-pk::Skeleton MakeArmSkeleton() {
+pk::Skeleton
+MakeArmSkeleton() {
    return pk::Skeleton({"Root", "Arm"}, {pk::NoParent, 0}, {Translation(0.0f, 1.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)});
 }
 
 
 // A clip of MakeArmSkeleton of two seconds, in three frames, whose root moves from x = 0 to
 // x = 4, and whose arm stays at x = 1. Its root track moves from z = 0 to z = 2.
-pk::Clip MakeBodyClip() {
+pk::Clip
+MakeBodyClip() {
    std::vector<pk::ClipJoint> joints(2);
    joints[0].translation = {.first = 0, .count = 3};
    joints[1].translation = {.first = 3, .count = 1};
@@ -122,7 +132,8 @@ pk::Clip MakeBodyClip() {
 
 // A clip of MakeArmSkeleton of one second, in two frames, holding the root at x = 10 and the
 // arm at x = 20. Its root track moves sideways, from x = 0 to x = 1.
-pk::Clip MakeArmsClip() {
+pk::Clip
+MakeArmsClip() {
    std::vector<pk::ClipJoint> joints(2);
    joints[0].translation = {.first = 0, .count = 1};
    joints[1].translation = {.first = 1, .count = 1};
@@ -238,7 +249,8 @@ struct AnimationGraphFixture {
 };
 
 
-bool HasDiagnosticAt(const std::vector<pk::Diagnostic>& diagnostics, const pk::DiagnosticSeverity severity, const pk::NodeId node) {
+bool
+HasDiagnosticAt(const std::vector<pk::Diagnostic>& diagnostics, const pk::DiagnosticSeverity severity, const pk::NodeId node) {
    for (const pk::Diagnostic& diagnostic : diagnostics) {
       if (diagnostic.severity == severity && diagnostic.path == std::vector{node}) {
          return true;

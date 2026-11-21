@@ -20,7 +20,8 @@ namespace {
 // renormalizing, gives the rotation about that axis that the original is closest to, with the
 // remainder (the swing) a rotation about a horizontal axis. Whether the swing comes before or
 // after the twist makes no difference to the twist.
-rtm::quatf ExtractYaw(const rtm::quatf rotation) {
+rtm::quatf
+ExtractYaw(const rtm::quatf rotation) {
    const float y = rtm::quat_get_y(rotation);
    const float w = rtm::quat_get_w(rotation);
    const float length = std::sqrt(y * y + w * w);
@@ -33,7 +34,8 @@ rtm::quatf ExtractYaw(const rtm::quatf rotation) {
 
 
 // The part of a model space transform that the mask says is root motion.
-rtm::vqvf ApplyMask(const rtm::vqvf& model, const RootMotionMask& mask) {
+rtm::vqvf
+ApplyMask(const rtm::vqvf& model, const RootMotionMask& mask) {
    rtm::quatf rotation = rtm::quat_identity();
    switch (mask.rotation) {
       case RootMotionRotation::None:
@@ -57,7 +59,8 @@ rtm::vqvf ApplyMask(const rtm::vqvf& model, const RootMotionMask& mask) {
 
 
 // How far the root track moves from one normalized time to another: R[to] then inverse(R[from]).
-rtm::vqvf GetMotionBetween(const Clip& clip, const float from, const float to) {
+rtm::vqvf
+GetMotionBetween(const Clip& clip, const float from, const float to) {
    const float duration = clip.GetDuration();
    return rtm::vqv_mul(SampleRootMotion(clip, to * duration), rtm::vqv_inverse(SampleRootMotion(clip, from * duration)));
 }
@@ -65,7 +68,8 @@ rtm::vqvf GetMotionBetween(const Clip& clip, const float from, const float to) {
 }
 
 
-std::vector<rtm::vqvf> ExtractRootMotion(const std::span<rtm::vqvf> jointFrames, const std::span<const rtm::vqvf> parentFrames, const RootMotionMask& mask) {
+std::vector<rtm::vqvf>
+ExtractRootMotion(const std::span<rtm::vqvf> jointFrames, const std::span<const rtm::vqvf> parentFrames, const RootMotionMask& mask) {
    if (jointFrames.size() != parentFrames.size()) {
       throw std::invalid_argument(std::format("Extracting root motion from {} frames of a joint with {} of its parent; they must be the same", jointFrames.size(), parentFrames.size()));
    }
@@ -87,7 +91,8 @@ std::vector<rtm::vqvf> ExtractRootMotion(const std::span<rtm::vqvf> jointFrames,
 }
 
 
-rtm::vqvf GetRootMotion(const Clip& clip, const PlaybackSpan& span) {
+rtm::vqvf
+GetRootMotion(const Clip& clip, const PlaybackSpan& span) {
    if (!clip.HasRootMotion()) {
       return rtm::vqv_identity();
    }
@@ -119,7 +124,8 @@ rtm::vqvf GetRootMotion(const Clip& clip, const PlaybackSpan& span) {
 }
 
 
-rtm::vector4f GetRootMotionVelocity(const Clip& clip) {
+rtm::vector4f
+GetRootMotionVelocity(const Clip& clip) {
    const float duration = clip.GetDuration();
    if (!clip.HasRootMotion() || duration <= 0.0f) {
       return rtm::vector_zero();

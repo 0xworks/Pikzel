@@ -14,13 +14,15 @@ namespace pk = Pikzel;
 
 namespace {
 
-void WriteText(const std::filesystem::path& path, const std::string_view text) {
+void
+WriteText(const std::filesystem::path& path, const std::string_view text) {
    std::filesystem::create_directories(path.parent_path());
    std::ofstream(path, std::ios::binary) << text;
 }
 
 
-std::string ReadText(const std::filesystem::path& path) {
+std::string
+ReadText(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary);
    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }

@@ -13,7 +13,8 @@ namespace Pikzel {
 
 namespace {
 
-std::string GetLabel(const Scene& scene, const Entity entity) {
+std::string
+GetLabel(const Scene& scene, const Entity entity) {
    const Name* name = scene.TryGet<Name>(entity);
    return name != nullptr && !name->Value.empty() ? name->Value : std::string("an entity");
 }
@@ -21,7 +22,8 @@ std::string GetLabel(const Scene& scene, const Entity entity) {
 }
 
 
-void TriggerSystem::LateUpdate(GameplayContext& context) {
+void
+TriggerSystem::LateUpdate(GameplayContext& context) {
    Scene& scene = context.scene;
    for (const SensorEvent& event : context.physics.GetEvents().sensors) {
       // Either entity may be gone: destroyed by an earlier event in this list (a pickup two
@@ -51,7 +53,8 @@ void TriggerSystem::LateUpdate(GameplayContext& context) {
 }
 
 
-void TriggerSystem::Reset() {
+void
+TriggerSystem::Reset() {
    m_CollectedValue = 0;
 }
 

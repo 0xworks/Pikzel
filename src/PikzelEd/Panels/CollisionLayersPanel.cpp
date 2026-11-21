@@ -19,7 +19,8 @@ CollisionLayersPanel::CollisionLayersPanel(ChangeFunction onChange)
 }
 
 
-void CollisionLayersPanel::OnImGui(EditorContext& context) {
+void
+CollisionLayersPanel::OnImGui(EditorContext& context) {
    if (!m_IsTyping) {
       m_Editing = context.collisionLayers;
    }
@@ -37,7 +38,8 @@ void CollisionLayersPanel::OnImGui(EditorContext& context) {
 }
 
 
-bool CollisionLayersPanel::DrawNames(CollisionLayers& layers) {
+bool
+CollisionLayersPanel::DrawNames(CollisionLayers& layers) {
    bool isCommitted = false;
    bool isTyping = false;
    for (uint32_t layer = 0; layer < layers.GetLayerCount(); ++layer) {
@@ -91,7 +93,8 @@ bool CollisionLayersPanel::DrawNames(CollisionLayers& layers) {
 }
 
 
-bool CollisionLayersPanel::DrawMatrix(CollisionLayers& layers) {
+bool
+CollisionLayersPanel::DrawMatrix(CollisionLayers& layers) {
    bool isChanged = false;
    const uint32_t count = layers.GetLayerCount();
    // One row per layer, with a box for each layer up to and including itself: the lower

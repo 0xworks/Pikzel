@@ -3,7 +3,8 @@
 
 namespace Pikzel {
 
-Entity FindPrimaryCamera(const Scene& scene) {
+Entity
+FindPrimaryCamera(const Scene& scene) {
    Entity best;
    bool isBestPrimary = false;
    scene.Each<const Camera>([&](const Entity entity, const Camera& camera) {
@@ -20,7 +21,8 @@ Entity FindPrimaryCamera(const Scene& scene) {
 }
 
 
-uint32_t CountPrimaryCameras(const Scene& scene) {
+uint32_t
+CountPrimaryCameras(const Scene& scene) {
    uint32_t count = 0;
    scene.Each<const Camera>([&](Entity, const Camera& camera) {
       if (camera.IsPrimary) {

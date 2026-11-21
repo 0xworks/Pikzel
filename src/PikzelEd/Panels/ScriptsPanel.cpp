@@ -28,7 +28,8 @@ ScriptsPanel::ScriptsPanel(const ScriptProject& project, Callbacks callbacks)
 }
 
 
-void ScriptsPanel::Refresh() {
+void
+ScriptsPanel::Refresh() {
    m_Files.clear();
    const std::filesystem::path scripts = m_Project.GetScriptsDirectory();
    for (const std::filesystem::path& path : m_Project.FindSourceFiles()) {
@@ -44,13 +45,15 @@ void ScriptsPanel::Refresh() {
 }
 
 
-void ScriptsPanel::RequestNewScript() {
+void
+ScriptsPanel::RequestNewScript() {
    SetOpen(true);
    m_IsNewScriptRequested = true;
 }
 
 
-void ScriptsPanel::OnImGui(EditorContext& context) {
+void
+ScriptsPanel::OnImGui(EditorContext& context) {
    if (ImGui::Button("New Script...")) {
       m_IsNewScriptRequested = true;
    }
@@ -103,7 +106,8 @@ void ScriptsPanel::OnImGui(EditorContext& context) {
 }
 
 
-void ScriptsPanel::DrawFile(const SourceFile& file, const EditorContext& context) {
+void
+ScriptsPanel::DrawFile(const SourceFile& file, const EditorContext& context) {
    const ScopedId id(file.label.c_str());
    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DrawLinesToNodes | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
    if (file.classes.empty()) {
@@ -137,7 +141,8 @@ void ScriptsPanel::DrawFile(const SourceFile& file, const EditorContext& context
 }
 
 
-void ScriptsPanel::DrawNewScriptDialog() {
+void
+ScriptsPanel::DrawNewScriptDialog() {
    if (!ImGui::BeginPopupModal(NewScriptPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       return;
    }

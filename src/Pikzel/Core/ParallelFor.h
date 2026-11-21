@@ -33,7 +33,8 @@ namespace Pikzel {
 // If the body throws, the first exception is rethrown once every range has been run; the other
 // ranges still run.
 template<typename Body>
-void ParallelFor(JobPool& pool, const std::size_t count, const std::size_t grainSize, Body&& body) {
+void
+ParallelFor(JobPool& pool, const std::size_t count, const std::size_t grainSize, Body&& body) {
    if (count == 0) {
       return;
    }

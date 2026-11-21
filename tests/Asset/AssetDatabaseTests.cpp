@@ -63,13 +63,15 @@ constexpr std::string_view s_Gltf = R"({
 constexpr std::array<float, 9> s_Positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
 
 
-void WriteText(const std::filesystem::path& path, const std::string_view text) {
+void
+WriteText(const std::filesystem::path& path, const std::string_view text) {
    std::filesystem::create_directories(path.parent_path());
    std::ofstream(path, std::ios::binary) << text;
 }
 
 
-void WriteTriangle(const std::filesystem::path& directory) {
+void
+WriteTriangle(const std::filesystem::path& directory) {
    WriteText(directory / "Triangle.gltf", s_Gltf);
    const auto bytes = std::as_bytes(std::span(s_Positions));
    std::ofstream(directory / "Triangle.bin", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -78,7 +80,8 @@ void WriteTriangle(const std::filesystem::path& directory) {
 
 // A 2x1 Radiance HDR panorama, uncompressed: (1, 0.5, 0.25) and (6, 4, 2). See the HDR test
 // in ImageTests.cpp for the encoding.
-void WritePanorama(const std::filesystem::path& path) {
+void
+WritePanorama(const std::filesystem::path& path) {
    std::string file = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n";
    for (const int value : {128, 64, 32, 129, 192, 128, 64, 131}) {
       file.push_back(static_cast<char>(value));
@@ -87,14 +90,16 @@ void WritePanorama(const std::filesystem::path& path) {
 }
 
 
-std::string ReadText(const std::filesystem::path& path) {
+std::string
+ReadText(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary);
    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
 
 // Moves a file's modification time forward, as editing it would.
-void Touch(const std::filesystem::path& path) {
+void
+Touch(const std::filesystem::path& path) {
    std::filesystem::last_write_time(path, std::filesystem::last_write_time(path) + std::chrono::seconds(5));
 }
 

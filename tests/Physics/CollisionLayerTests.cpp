@@ -25,14 +25,16 @@ constexpr float FrameTime = 1.0f / 60.0f;
 const rtm::vector4f s_Down = rtm::vector_set(0.0f, -1.0f, 0.0f);
 
 
-pk::Entity AddBoxOnLayer(PhysicsFixture& fixture, const rtm::vector4f position, const rtm::vector4f halfExtents, const uint32_t layer) {
+pk::Entity
+AddBoxOnLayer(PhysicsFixture& fixture, const rtm::vector4f position, const rtm::vector4f halfExtents, const uint32_t layer) {
    const pk::Entity entity = fixture.AddBox(position, halfExtents);
    fixture.scene.Get<pk::Collider>(entity).Layer = layer;
    return entity;
 }
 
 
-pk::Entity AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position, const pk::CharacterMovement movement) {
+pk::Entity
+AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position, const pk::CharacterMovement movement) {
    const pk::Entity entity = fixture.scene.CreateEntity("Character");
    fixture.scene.Get<pk::Transform>(entity).Translation = position;
    fixture.scene.Add<pk::CharacterController>(entity, pk::CharacterController{.Movement = movement});
@@ -40,7 +42,8 @@ pk::Entity AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position, c
 }
 
 
-void Walk(PhysicsFixture& fixture, const pk::Entity character, const rtm::vector4f velocity, const float seconds) {
+void
+Walk(PhysicsFixture& fixture, const pk::Entity character, const rtm::vector4f velocity, const float seconds) {
    for (float time = 0.0f; time < seconds; time += FrameTime) {
       pk::Transform& transform = fixture.scene.Get<pk::Transform>(character);
       transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_mul(velocity, FrameTime));

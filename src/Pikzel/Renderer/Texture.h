@@ -34,11 +34,13 @@ enum class TextureUsage : uint32_t {
    Storage = 1 << 3,
 };
 
-constexpr TextureUsage operator|(const TextureUsage lhs, const TextureUsage rhs) {
+constexpr TextureUsage
+operator|(const TextureUsage lhs, const TextureUsage rhs) {
    return static_cast<TextureUsage>(static_cast<uint32_t>(lhs) | static_cast<uint32_t>(rhs));
 }
 
-constexpr bool HasFlag(const TextureUsage usage, const TextureUsage flag) {
+constexpr bool
+HasFlag(const TextureUsage usage, const TextureUsage flag) {
    return (static_cast<uint32_t>(usage) & static_cast<uint32_t>(flag)) != 0;
 }
 
@@ -74,7 +76,8 @@ struct TextureSettings {
 uint32_t GetFullMipCount(uint32_t width, uint32_t height);
 
 // The size of one dimension of mip level mipLevel, given the full-size dimension.
-constexpr uint32_t GetMipDimension(const uint32_t dimension, const uint32_t mipLevel) {
+constexpr uint32_t
+GetMipDimension(const uint32_t dimension, const uint32_t mipLevel) {
    const uint32_t mipDimension = dimension >> mipLevel;
    return mipDimension > 0 ? mipDimension : 1;
 }

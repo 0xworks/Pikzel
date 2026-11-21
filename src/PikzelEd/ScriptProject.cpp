@@ -208,7 +208,8 @@ constexpr std::array<std::string_view, 77> CSharpKeywords = {
 };
 
 
-std::string ReadTextFile(const std::filesystem::path& path) {
+std::string
+ReadTextFile(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary);
    std::ostringstream text;
    text << file.rdbuf();
@@ -218,7 +219,8 @@ std::string ReadTextFile(const std::filesystem::path& path) {
 
 // The namespace new scripts go in: the project's RootNamespace, which is what an IDE uses for a
 // new class too, or Game, which new projects have, if the project does not say.
-std::string FindRootNamespace(const std::filesystem::path& projectFile) {
+std::string
+FindRootNamespace(const std::filesystem::path& projectFile) {
    static const std::regex rootNamespace(R"(<RootNamespace>\s*([A-Za-z_][\w.]*)\s*</RootNamespace>)");
    const std::string text = ReadTextFile(projectFile);
    std::smatch match;
@@ -233,7 +235,8 @@ std::string FindRootNamespace(const std::filesystem::path& projectFile) {
 // and notes whether one is open at its end. They become spaces rather than being removed, so that
 // columns stay where they were. Strings are not recognised, so a // or /* inside one is taken as
 // a comment: harmless here, where only declarations are looked for.
-std::string BlankComments(std::string line, bool& isInBlockComment) {
+std::string
+BlankComments(std::string line, bool& isInBlockComment) {
    size_t i = 0;
    while (i < line.size()) {
       if (isInBlockComment) {
@@ -259,13 +262,15 @@ std::string BlankComments(std::string line, bool& isInBlockComment) {
 
 
 // The part of a full class name after its namespace.
-std::string_view GetShortName(const std::string_view fullName) {
+std::string_view
+GetShortName(const std::string_view fullName) {
    const size_t dot = fullName.rfind('.');
    return dot == std::string_view::npos ? fullName : fullName.substr(dot + 1);
 }
 
 
-void WriteTextFile(const std::filesystem::path& path, const std::string_view text) {
+void
+WriteTextFile(const std::filesystem::path& path, const std::string_view text) {
    std::ofstream file(path, std::ios::binary);
    file << text;
    if (!file) {
@@ -282,7 +287,8 @@ ScriptProject::ScriptProject(std::filesystem::path projectDirectory)
 , m_Builder(m_ProjectDirectory) {}
 
 
-void ScriptProject::Create(const std::filesystem::path& projectDirectory) {
+void
+ScriptProject::Create(const std::filesystem::path& projectDirectory) {
    const std::filesystem::path scripts = projectDirectory / "Scripts";
    std::error_code error;
    std::filesystem::create_directories(scripts, error);
@@ -294,22 +300,26 @@ void ScriptProject::Create(const std::filesystem::path& projectDirectory) {
 }
 
 
-bool ScriptProject::Exists() const {
+bool
+ScriptProject::Exists() const {
    return !FindProjectFile().empty();
 }
 
 
-ScriptBuilder& ScriptProject::GetBuilder() {
+ScriptBuilder&
+ScriptProject::GetBuilder() {
    return m_Builder;
 }
 
 
-const ScriptBuilder& ScriptProject::GetBuilder() const {
+const ScriptBuilder&
+ScriptProject::GetBuilder() const {
    return m_Builder;
 }
 
 
-std::vector<std::filesystem::path> ScriptProject::FindSourceFiles() const {
+std::vector<std::filesystem::path>
+ScriptProject::FindSourceFiles() const {
    std::vector<std::filesystem::path> files;
    std::error_code error;
    const std::filesystem::path scripts = GetScriptsDirectory();
@@ -323,7 +333,8 @@ std::vector<std::filesystem::path> ScriptProject::FindSourceFiles() const {
 }
 
 
-std::vector<ScriptClassDeclaration> ScriptProject::FindClasses() const {
+std::vector<ScriptClassDeclaration>
+ScriptProject::FindClasses() const {
    static const std::regex namespacePattern(R"(\bnamespace\s+([A-Za-z_][\w.]*))");
    static const std::regex classPattern(R"(\bclass\s+([A-Za-z_]\w*))");
 
@@ -352,7 +363,8 @@ std::vector<ScriptClassDeclaration> ScriptProject::FindClasses() const {
 }
 
 
-std::optional<SourceLocation> ScriptProject::FindClass(const std::string_view fullName) const {
+std::optional<SourceLocation>
+ScriptProject::FindClass(const std::string_view fullName) const {
    const std::vector<ScriptClassDeclaration> classes = FindClasses();
    if (const auto found = std::ranges::find(classes, fullName, &ScriptClassDeclaration::fullName); found != classes.end()) {
       return found->location;
@@ -367,7 +379,8 @@ std::optional<SourceLocation> ScriptProject::FindClass(const std::string_view fu
 }
 
 
-bool ScriptProject::IsValidClassName(const std::string_view name) {
+bool
+ScriptProject::IsValidClassName(const std::string_view name) {
    if (name.empty() || (name.front() >= '0' && name.front() <= '9')) {
       return false;
    }
@@ -378,7 +391,8 @@ bool ScriptProject::IsValidClassName(const std::string_view name) {
 }
 
 
-std::filesystem::path ScriptProject::CreateScript(const std::string_view className) const {
+std::filesystem::path
+ScriptProject::CreateScript(const std::string_view className) const {
    if (!IsValidClassName(className)) {
       throw std::runtime_error(std::format("'{}' cannot name a C# class: use letters, digits and _, not starting with a digit, and not a C# keyword", className));
    }
@@ -396,7 +410,8 @@ std::filesystem::path ScriptProject::CreateScript(const std::string_view classNa
 }
 
 
-std::filesystem::path ScriptProject::PrepareSolution() const {
+std::filesystem::path
+ScriptProject::PrepareSolution() const {
    const std::filesystem::path projectFile = FindProjectFile();
    if (projectFile.empty()) {
       throw std::runtime_error("The project has no C# project to open: its Scripts folder must hold exactly one .csproj. Scripts > New Script makes one.");
@@ -411,12 +426,14 @@ std::filesystem::path ScriptProject::PrepareSolution() const {
 }
 
 
-std::filesystem::path ScriptProject::GetScriptsDirectory() const {
+std::filesystem::path
+ScriptProject::GetScriptsDirectory() const {
    return m_Builder.GetScriptsDirectory();
 }
 
 
-std::filesystem::path ScriptProject::FindProjectFile() const {
+std::filesystem::path
+ScriptProject::FindProjectFile() const {
    return m_Builder.FindProjectFile();
 }
 

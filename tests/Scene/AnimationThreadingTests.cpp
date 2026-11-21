@@ -40,7 +40,8 @@ const pk::AssetId s_LayeredGraphId{.High = 7, .Low = 2};
 const pk::AssetId s_ReachGraphId{.High = 7, .Low = 3};
 const pk::AssetId s_ArmMaskId{.High = 7, .Low = 4};
 
-rtm::vector4f RotationAbout(const rtm::vector4f& axis, const float angle) {
+rtm::vector4f
+RotationAbout(const rtm::vector4f& axis, const float angle) {
    return rtm::quat_to_vector(rtm::quat_from_axis_angle(axis, angle));
 }
 
@@ -49,7 +50,8 @@ rtm::vector4f RotationAbout(const rtm::vector4f& axis, const float angle) {
 // that is not a joint, with two clips: "Walk", which carries the hips forward a metre a second
 // (taken out as root motion) and sways the spine, and "Wave", which swings the arm. extraJointCount more joints hang in a chain
 // from the hand, still in both clips, to give the character as many joints as a real one.
-pk::ImportedModel ImportCharacter(const int extraJointCount) {
+pk::ImportedModel
+ImportCharacter(const int extraJointCount) {
    pk::ModelData model;
    for (int i = 0; i < 3; ++i) {
       model.vertices.push_back({.position = {float(i), 0.0f, 0.0f}});

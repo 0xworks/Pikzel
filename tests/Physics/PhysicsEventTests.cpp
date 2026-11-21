@@ -22,7 +22,8 @@ namespace {
 constexpr float FrameTime = 1.0f / 60.0f;
 
 
-pk::Entity AddSensor(PhysicsFixture& fixture, const rtm::vector4f position, const rtm::vector4f halfExtents) {
+pk::Entity
+AddSensor(PhysicsFixture& fixture, const rtm::vector4f position, const rtm::vector4f halfExtents) {
    const pk::Entity entity = fixture.AddBox(position, halfExtents);
    pk::Collider& collider = fixture.scene.Get<pk::Collider>(entity);
    collider.IsSensor = true;
@@ -66,7 +67,8 @@ struct EventLog {
 };
 
 
-pk::Entity AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position) {
+pk::Entity
+AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position) {
    const pk::Entity entity = fixture.scene.CreateEntity("Character");
    fixture.scene.Get<pk::Transform>(entity).Translation = position;
    fixture.scene.Add<pk::CharacterController>(entity);
@@ -74,7 +76,8 @@ pk::Entity AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position) {
 }
 
 
-void Walk(PhysicsFixture& fixture, EventLog& log, const pk::Entity character, const rtm::vector4f velocity, const float seconds) {
+void
+Walk(PhysicsFixture& fixture, EventLog& log, const pk::Entity character, const rtm::vector4f velocity, const float seconds) {
    for (float time = 0.0f; time < seconds; time += FrameTime) {
       pk::Transform& transform = fixture.scene.Get<pk::Transform>(character);
       transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_mul(velocity, FrameTime));

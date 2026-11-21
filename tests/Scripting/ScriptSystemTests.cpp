@@ -41,7 +41,8 @@ using Catch::Matchers::Equals;
 
 namespace {
 
-std::filesystem::path GetTestScriptsPath() {
+std::filesystem::path
+GetTestScriptsPath() {
    return Filesystem::GetExecutableDirectory() / "TestScripts" / "TestScripts.dll";
 }
 
@@ -91,7 +92,8 @@ struct ScriptFixture {
 };
 
 
-InputFrame WithKeysDown(std::initializer_list<Key> keys) {
+InputFrame
+WithKeysDown(std::initializer_list<Key> keys) {
    InputFrame frame;
    for (const Key key : keys) {
       frame.keysDown[static_cast<size_t>(key)] = true;
@@ -100,7 +102,8 @@ InputFrame WithKeysDown(std::initializer_list<Key> keys) {
 }
 
 
-bool AreClose(const float a, const float b) {
+bool
+AreClose(const float a, const float b) {
    return std::abs(a - b) < 1e-5f;
 }
 

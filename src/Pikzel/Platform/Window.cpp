@@ -27,13 +27,15 @@ namespace {
 int s_WindowCount = 0;
 
 
-void GlfwErrorCallback(const int error, const char* description) {
+void
+GlfwErrorCallback(const int error, const char* description) {
    PKZL_CORE_LOG_ERROR("GLFW error {}: {}", error, description);
 }
 
 
 // GLFW's key codes, like the engine's, are named after positions on a US layout (see Key).
-std::optional<Key> ToKey(const int glfwKey) {
+std::optional<Key>
+ToKey(const int glfwKey) {
    if (glfwKey >= GLFW_KEY_A && glfwKey <= GLFW_KEY_Z) {
       return static_cast<Key>(static_cast<int>(Key::A) + (glfwKey - GLFW_KEY_A));
    }
@@ -147,7 +149,8 @@ std::optional<Key> ToKey(const int glfwKey) {
 
 // GLFW numbers mouse buttons from 0 (left), 1 (right), 2 (middle), and then the extra buttons,
 // which the engine's enumeration lists in the same order.
-std::optional<MouseButton> ToMouseButton(const int glfwButton) {
+std::optional<MouseButton>
+ToMouseButton(const int glfwButton) {
    if (glfwButton >= 0 && glfwButton < static_cast<int>(MouseButtonCount)) {
       return static_cast<MouseButton>(glfwButton);
    }
@@ -155,7 +158,8 @@ std::optional<MouseButton> ToMouseButton(const int glfwButton) {
 }
 
 
-InputFrame& GetInput(GLFWwindow* glfwWindow) {
+InputFrame&
+GetInput(GLFWwindow* glfwWindow) {
    return *static_cast<InputFrame*>(glfwGetWindowUserPointer(glfwWindow));
 }
 
@@ -166,7 +170,8 @@ InputFrame& GetInput(GLFWwindow* glfwWindow) {
 static_assert(GamepadButtonCount == GLFW_GAMEPAD_BUTTON_LAST + 1);
 static_assert(GamepadAxisCount == GLFW_GAMEPAD_AXIS_LAST + 1);
 
-GamepadState ReadGamepad(const int joystick) {
+GamepadState
+ReadGamepad(const int joystick) {
    GamepadState gamepad;
    GLFWgamepadstate glfwState;
    if (!glfwGetGamepadState(joystick, &glfwState)) {
@@ -282,28 +287,33 @@ Window::~Window() {
 }
 
 
-void Window::PollEvents() {
+void
+Window::PollEvents() {
    PKZL_PROFILE_FUNCTION();
    glfwPollEvents();
 }
 
 
-void Window::WaitEvents() {
+void
+Window::WaitEvents() {
    glfwWaitEvents();
 }
 
 
-bool Window::ShouldClose() const {
+bool
+Window::ShouldClose() const {
    return glfwWindowShouldClose(m_Window);
 }
 
 
-void Window::SetTitle(const std::string& title) {
+void
+Window::SetTitle(const std::string& title) {
    glfwSetWindowTitle(m_Window, title.c_str());
 }
 
 
-FramebufferSize Window::GetFramebufferSize() const {
+FramebufferSize
+Window::GetFramebufferSize() const {
    int width = 0;
    int height = 0;
    glfwGetFramebufferSize(m_Window, &width, &height);
@@ -311,7 +321,8 @@ FramebufferSize Window::GetFramebufferSize() const {
 }
 
 
-float Window::GetContentScale() const {
+float
+Window::GetContentScale() const {
    float xScale = 1.0f;
    float yScale = 1.0f;
    glfwGetWindowContentScale(m_Window, &xScale, &yScale);
@@ -319,18 +330,21 @@ float Window::GetContentScale() const {
 }
 
 
-bool Window::IsMinimized() const {
+bool
+Window::IsMinimized() const {
    const auto size = GetFramebufferSize();
    return size.width == 0 || size.height == 0;
 }
 
 
-bool Window::IsFocused() const {
+bool
+Window::IsFocused() const {
    return glfwGetWindowAttrib(m_Window, GLFW_FOCUSED) == GLFW_TRUE;
 }
 
 
-NativeWindowHandle Window::GetNativeHandle() const {
+NativeWindowHandle
+Window::GetNativeHandle() const {
 #if defined(_WIN32)
    return Win32WindowHandle{glfwGetWin32Window(m_Window)};
 #elif defined(__linux__)
@@ -346,7 +360,8 @@ NativeWindowHandle Window::GetNativeHandle() const {
 }
 
 
-InputFrame Window::ConsumeInputFrame() {
+InputFrame
+Window::ConsumeInputFrame() {
    for (size_t i = 0; i < MaxGamepads; ++i) {
       m_Input.gamepads[i] = ReadGamepad(GLFW_JOYSTICK_1 + static_cast<int>(i));
    }
@@ -360,7 +375,8 @@ InputFrame Window::ConsumeInputFrame() {
 }
 
 
-void Window::SetCursorMode(const CursorMode mode) {
+void
+Window::SetCursorMode(const CursorMode mode) {
    const bool isCaptured = mode == CursorMode::Captured;
    glfwSetInputMode(m_Window, GLFW_CURSOR, isCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
    if (glfwRawMouseMotionSupported()) {
@@ -369,12 +385,14 @@ void Window::SetCursorMode(const CursorMode mode) {
 }
 
 
-CursorMode Window::GetCursorMode() const {
+CursorMode
+Window::GetCursorMode() const {
    return glfwGetInputMode(m_Window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED ? CursorMode::Captured : CursorMode::Normal;
 }
 
 
-GLFWwindow* Window::GetGlfwWindow() const {
+GLFWwindow*
+Window::GetGlfwWindow() const {
    return m_Window;
 }
 

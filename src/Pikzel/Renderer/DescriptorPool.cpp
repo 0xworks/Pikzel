@@ -24,7 +24,8 @@ DescriptorPool::~DescriptorPool() {
 }
 
 
-nri::DescriptorPool& DescriptorPool::GetNriDescriptorPool() const {
+nri::DescriptorPool&
+DescriptorPool::GetNriDescriptorPool() const {
    return *m_DescriptorPool;
 }
 

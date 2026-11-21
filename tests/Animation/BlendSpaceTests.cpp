@@ -19,7 +19,8 @@ constexpr float s_Tolerance = 1e-5f;
 
 
 // Each sample's weight, with those not listed at 0.
-std::vector<float> ToDense(const pk::BlendSpaceWeights& weights, const std::size_t sampleCount) {
+std::vector<float>
+ToDense(const pk::BlendSpaceWeights& weights, const std::size_t sampleCount) {
    std::vector<float> dense(sampleCount, 0.0f);
    for (const pk::BlendSpaceWeight& weight : weights.Get()) {
       REQUIRE(weight.sample < sampleCount);
@@ -29,7 +30,8 @@ std::vector<float> ToDense(const pk::BlendSpaceWeights& weights, const std::size
 }
 
 
-void CheckSumsToOne(const pk::BlendSpaceWeights& weights) {
+void
+CheckSumsToOne(const pk::BlendSpaceWeights& weights) {
    float total = 0.0f;
    for (const pk::BlendSpaceWeight& weight : weights.Get()) {
       CHECK(weight.weight >= 0.0f);
@@ -41,7 +43,8 @@ void CheckSumsToOne(const pk::BlendSpaceWeights& weights) {
 
 // Where the weights put the point: the samples' positions blended by them. Inside the
 // triangulation this is the point itself.
-std::array<float, 2> Reconstruct(const std::span<const std::array<float, 2>> positions, const pk::BlendSpaceWeights& weights) {
+std::array<float, 2>
+Reconstruct(const std::span<const std::array<float, 2>> positions, const pk::BlendSpaceWeights& weights) {
    std::array<float, 2> point = {};
    for (const pk::BlendSpaceWeight& weight : weights.Get()) {
       point[0] += weight.weight * positions[weight.sample][0];

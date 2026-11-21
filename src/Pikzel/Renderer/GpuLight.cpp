@@ -9,7 +9,8 @@
 
 namespace Pikzel {
 
-GpuLight ToGpuLight(const Light& light, const rtm::matrix3x4f& world) {
+GpuLight
+ToGpuLight(const Light& light, const rtm::matrix3x4f& world) {
    GpuLight gpuLight;
    rtm::vector_store3(world.w_axis, gpuLight.position.data());
    // With row vectors, the matrix's z_axis row is where the local Z axis ends up. It is

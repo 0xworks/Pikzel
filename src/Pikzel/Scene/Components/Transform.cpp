@@ -19,7 +19,8 @@ constexpr float s_MinAxisLength = 1e-6f;
 
 
 // A unit vector perpendicular to v, which must have unit length.
-rtm::vector4f AnyPerpendicular(const rtm::vector4f v) {
+rtm::vector4f
+AnyPerpendicular(const rtm::vector4f v) {
    // Crossing with the world axis least aligned with v keeps the result well away from zero.
    const float absX = rtm::scalar_abs(rtm::vector_get_x(v));
    const float absY = rtm::scalar_abs(rtm::vector_get_y(v));
@@ -36,7 +37,8 @@ rtm::vector4f AnyPerpendicular(const rtm::vector4f v) {
 
 // value / divisor on each axis, or fallback's value on axes where divisor is too close to
 // zero to divide by.
-rtm::vector4f DivideOrKeep(const rtm::vector4f value, const rtm::vector4f divisor, const rtm::vector4f fallback) {
+rtm::vector4f
+DivideOrKeep(const rtm::vector4f value, const rtm::vector4f divisor, const rtm::vector4f fallback) {
    const std::array<float, 3> values = {rtm::vector_get_x(value), rtm::vector_get_y(value), rtm::vector_get_z(value)};
    const std::array<float, 3> divisors = {rtm::vector_get_x(divisor), rtm::vector_get_y(divisor), rtm::vector_get_z(divisor)};
    const std::array<float, 3> fallbacks = {rtm::vector_get_x(fallback), rtm::vector_get_y(fallback), rtm::vector_get_z(fallback)};
@@ -48,12 +50,14 @@ rtm::vector4f DivideOrKeep(const rtm::vector4f value, const rtm::vector4f diviso
 }
 
 
-bool HasNegativeComponent(const rtm::vector4f scale) {
+bool
+HasNegativeComponent(const rtm::vector4f scale) {
    return rtm::vector_any_less_than3(scale, rtm::vector_zero());
 }
 
 
-bool HasCollapsedAxis(const rtm::vector4f scale) {
+bool
+HasCollapsedAxis(const rtm::vector4f scale) {
    return rtm::vector_any_less_equal3(rtm::vector_abs(scale), rtm::vector_set(s_MinAxisLength));
 }
 
@@ -71,7 +75,8 @@ bool HasCollapsedAxis(const rtm::vector4f scale) {
 // axis exact and the Y axis in the same plane, which is what a viewer notices most, and it is
 // cheap. (The closest rotation in the least-squares sense comes from a polar decomposition,
 // which needs an iterative solve or an SVD; nothing here needs that precision.)
-Transform TransformFromMatrix(const rtm::matrix3x4f& matrix) {
+Transform
+TransformFromMatrix(const rtm::matrix3x4f& matrix) {
    rtm::vector4f x = matrix.x_axis;
    const rtm::vector4f y = matrix.y_axis;
    const rtm::vector4f z = matrix.z_axis;
@@ -126,7 +131,8 @@ Transform TransformFromMatrix(const rtm::matrix3x4f& matrix) {
 }
 
 
-Transform CombineTransforms(const Transform& local, const Transform& parent) {
+Transform
+CombineTransforms(const Transform& local, const Transform& parent) {
    // RTM orders products as local_to_world = vqv_mul(local_to_parent, parent_to_world), the
    // same order as row-vector matrices.
    const rtm::vqvf world = rtm::vqv_mul(rtm::vqv_set(local.Rotation, local.Translation, local.Scale), rtm::vqv_set(parent.Rotation, parent.Translation, parent.Scale));
@@ -144,7 +150,8 @@ Transform CombineTransforms(const Transform& local, const Transform& parent) {
 // The rotation line is only how vqv_mul combines when neither scale is negative. Otherwise it
 // combines through matrices (see CombineTransforms), so the rotation is recovered the same
 // way: from the matrix world * parent^-1, with the local scale divided back out of its axes.
-Transform RelativeTransform(const Transform& world, const Transform& parent, const Transform& fallback) {
+Transform
+RelativeTransform(const Transform& world, const Transform& parent, const Transform& fallback) {
    const rtm::quatf inverseParentRotation = rtm::quat_conjugate(parent.Rotation);
 
    Transform local;
@@ -173,7 +180,8 @@ Transform RelativeTransform(const Transform& world, const Transform& parent, con
 }
 
 
-rtm::matrix3x4f MatrixFromTransform(const Transform& transform) {
+rtm::matrix3x4f
+MatrixFromTransform(const Transform& transform) {
    return rtm::matrix_from_vqv(transform.Rotation, transform.Translation, transform.Scale);
 }
 

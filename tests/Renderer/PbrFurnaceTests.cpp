@@ -89,7 +89,8 @@ struct FurnaceOutput {
    std::array<std::array<float, 3>, s_AbsorptionCaseCount> absorption;
 };
 
-std::unique_ptr<pk::GraphicsDevice> TryCreateDevice() {
+std::unique_ptr<pk::GraphicsDevice>
+TryCreateDevice() {
    try {
       return std::make_unique<pk::GraphicsDevice>();
    } catch (const std::exception&) {
@@ -98,7 +99,8 @@ std::unique_ptr<pk::GraphicsDevice> TryCreateDevice() {
 }
 
 
-FurnaceOutput RunFurnace(pk::GraphicsDevice& device) {
+FurnaceOutput
+RunFurnace(pk::GraphicsDevice& device) {
    // A white sky and ground: radiance 1 from every direction.
    const pk::EnvironmentMaps environment(device, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f});
 

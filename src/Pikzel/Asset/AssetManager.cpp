@@ -10,7 +10,8 @@ namespace Pikzel {
 namespace AssetDetail {
 
 template<typename T>
-void Slot<T>::Load(const std::filesystem::path& directory) {
+void
+Slot<T>::Load(const std::filesystem::path& directory) {
    PKZL_PROFILE_SCOPE("Load asset");
    PKZL_PROFILE_ZONE_TEXT("{} {}", GetAssetTypeName(AssetTraits<T>::Type), id);
    try {
@@ -54,14 +55,16 @@ AssetManager::~AssetManager() {
 }
 
 
-void AssetManager::Invalidate(const AssetId id) {
+void
+AssetManager::Invalidate(const AssetId id) {
    const std::scoped_lock lock(m_CacheMutex);
    m_Cache.erase(id);
    m_AddedAssets.erase(id);
 }
 
 
-std::shared_ptr<AssetDetail::SlotBase> AssetManager::FindSlot(const AssetId id) {
+std::shared_ptr<AssetDetail::SlotBase>
+AssetManager::FindSlot(const AssetId id) {
    const std::scoped_lock lock(m_CacheMutex);
    const auto found = m_Cache.find(id);
    if (found == m_Cache.end()) {
@@ -77,7 +80,8 @@ std::shared_ptr<AssetDetail::SlotBase> AssetManager::FindSlot(const AssetId id) 
 }
 
 
-void AssetManager::StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
+void
+AssetManager::StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
    if (m_Jobs.GetThreadCount() == 0) {
       slot->Load(m_Directory);
       return;

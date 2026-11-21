@@ -39,7 +39,8 @@ struct MeshInstance {
 };
 
 // The material that instance overrides submesh's with, or nothing if it keeps the mesh's own.
-inline std::optional<AssetId> FindMaterialOverride(const MeshInstance& instance, const std::size_t submesh) {
+inline std::optional<AssetId>
+FindMaterialOverride(const MeshInstance& instance, const std::size_t submesh) {
    if (submesh < instance.Materials.size() && !instance.Materials[submesh].Material.IsNull()) {
       return instance.Materials[submesh].Material;
    }

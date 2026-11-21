@@ -19,7 +19,8 @@ constexpr uint32_t s_MaskSetIndex = 0;
 constexpr uint32_t s_MaskRange = 0;
 
 
-Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat) {
+Pipeline
+CreatePipeline(GraphicsDevice& device, const Format colorFormat) {
    const Shader vertexShader(device, "SelectionOutline", "VertexMain");
    const Shader fragmentShader(device, "SelectionOutline", "FragmentMain");
    return Pipeline(
@@ -39,7 +40,8 @@ Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat) {
 }
 
 
-Texture CreateMask(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
+Texture
+CreateMask(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
    return Texture(device, {.width = width, .height = height, .format = SceneRenderer::EntityIdFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
 }
 
@@ -55,14 +57,16 @@ SelectionOutline::SelectionOutline(GraphicsDevice& device, const Format colorFor
 }
 
 
-void SelectionOutline::Resize(const uint32_t width, const uint32_t height) {
+void
+SelectionOutline::Resize(const uint32_t width, const uint32_t height) {
    m_Mask = CreateMask(m_Device, width, height);
    m_MaskSet.SetTexture(s_MaskRange, m_Mask);
    m_IsMaskNew = true;
 }
 
 
-void SelectionOutline::Render(SceneRenderer& sceneRenderer, const Scene& scene, const SceneView& view, const std::span<const Entity> entities, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Color& color, const float outlineWidth) {
+void
+SelectionOutline::Render(SceneRenderer& sceneRenderer, const Scene& scene, const SceneView& view, const std::span<const Entity> entities, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget, const Color& color, const float outlineWidth) {
    commandList.TransitionTexture(m_Mask, m_IsMaskNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
    m_IsMaskNew = false;
    sceneRenderer.RenderEntityMask(scene, view, commandList, m_Mask.GetRenderTarget(), depthTarget, entities);

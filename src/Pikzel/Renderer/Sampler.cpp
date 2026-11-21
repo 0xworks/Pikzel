@@ -9,7 +9,8 @@ namespace Pikzel {
 
 namespace {
 
-nri::Filter ToNri(const Filter filter) {
+nri::Filter
+ToNri(const Filter filter) {
    switch (filter) {
       case Filter::Nearest:
          return nri::Filter::NEAREST;
@@ -20,7 +21,8 @@ nri::Filter ToNri(const Filter filter) {
 }
 
 
-nri::AddressMode ToNri(const AddressMode addressMode) {
+nri::AddressMode
+ToNri(const AddressMode addressMode) {
    switch (addressMode) {
       case AddressMode::MirroredRepeat:
          return nri::AddressMode::MIRRORED_REPEAT;
@@ -36,7 +38,8 @@ nri::AddressMode ToNri(const AddressMode addressMode) {
 
 
 // NRI takes any color, and maps these three onto the predefined border colors each API has.
-nri::Color ToNri(const BorderColor borderColor) {
+nri::Color
+ToNri(const BorderColor borderColor) {
    nri::Color color = {};
    switch (borderColor) {
       case BorderColor::OpaqueBlack:
@@ -88,7 +91,8 @@ Sampler::Sampler(Sampler&& other) noexcept
 , m_Sampler(std::exchange(other.m_Sampler, nullptr)) {}
 
 
-Sampler& Sampler::operator=(Sampler&& other) noexcept {
+Sampler&
+Sampler::operator=(Sampler&& other) noexcept {
    if (this != &other) {
       Release();
       m_Device = std::exchange(other.m_Device, nullptr);
@@ -98,13 +102,15 @@ Sampler& Sampler::operator=(Sampler&& other) noexcept {
 }
 
 
-nri::Descriptor& Sampler::GetNriSampler() const {
+nri::Descriptor&
+Sampler::GetNriSampler() const {
    return *m_Sampler;
 }
 
 
 // The caller is responsible for making sure the GPU is no longer using the sampler.
-void Sampler::Release() {
+void
+Sampler::Release() {
    if (m_Device) {
       m_Device->GetNri().DestroyDescriptor(m_Sampler);
       m_Sampler = nullptr;

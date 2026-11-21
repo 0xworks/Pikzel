@@ -24,27 +24,32 @@ constexpr float s_Tolerance = 1e-5f;
 constexpr float s_Pi = std::numbers::pi_v<float>;
 
 
-rtm::vqvf Make(const rtm::quatf rotation, const float x, const float y, const float z) {
+rtm::vqvf
+Make(const rtm::quatf rotation, const float x, const float y, const float z) {
    return rtm::vqv_set(rotation, rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return Make(rtm::quat_identity(), x, y, z);
 }
 
 
-rtm::quatf RotationX(const float angle) {
+rtm::quatf
+RotationX(const float angle) {
    return rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), angle);
 }
 
 
-rtm::quatf RotationY(const float angle) {
+rtm::quatf
+RotationY(const float angle) {
    return rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), angle);
 }
 
 
-void CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
+void
+CheckVector3(const rtm::vector4f& actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
@@ -52,14 +57,16 @@ void CheckVector3(const rtm::vector4f& actual, const float x, const float y, con
 
 
 // Whether two rotations are the same, whichever sign their quaternions have.
-void CheckRotation(const rtm::quatf actual, const rtm::quatf expected) {
+void
+CheckRotation(const rtm::quatf actual, const rtm::quatf expected) {
    CHECK_THAT(std::abs(rtm::vector_dot(rtm::quat_to_vector(actual), rtm::quat_to_vector(expected))), WithinAbs(1.0f, s_Tolerance));
 }
 
 
 // A clip of no joints, lasting a second, whose root track moves along z from 0 to 2 at a
 // steady speed over three frames.
-pk::Clip MakeWalk() {
+pk::Clip
+MakeWalk() {
    return pk::Clip(1.0f, 3, {}, {}, {}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 0.0f, 1.0f), Translation(0.0f, 0.0f, 2.0f)});
 }
 

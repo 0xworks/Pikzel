@@ -18,7 +18,8 @@ constexpr float s_Tolerance = 1e-5f;
 
 
 // A translation channel with keys at 1 and 3 seconds, from x = 2 to x = 6.
-pk::AnimationChannelData MakeTranslationChannel(const pk::AnimationInterpolation interpolation) {
+pk::AnimationChannelData
+MakeTranslationChannel(const pk::AnimationInterpolation interpolation) {
    return {.path = pk::AnimationPath::Translation, .interpolation = interpolation, .times = {1.0f, 3.0f}, .values = {rtm::vector_set(2.0f, 0.0f, 0.0f), rtm::vector_set(6.0f, 0.0f, 0.0f)}};
 }
 

@@ -17,7 +17,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::Skeleton MakeSkeleton() {
+pk::Skeleton
+MakeSkeleton() {
    const rtm::vqvf rest = rtm::vqv_identity();
    return pk::Skeleton({"Hips", "Spine", "LeftArm", "RightArm"}, {pk::NoParent, 0, 1, 1}, {rest, rest, rest, rest});
 }

@@ -24,7 +24,8 @@ namespace Pikzel {
 namespace {
 
 // Checks a blend space's samples (see the constructor), and works out its triangulation.
-void PrepareBlendSpace(const uint32_t index, AnimationBlendSpace& blendSpace) {
+void
+PrepareBlendSpace(const uint32_t index, AnimationBlendSpace& blendSpace) {
    const std::size_t count = blendSpace.inputs.size();
    if (count == 0) {
       throw std::invalid_argument(std::format("Blend space {} of an animation graph has no samples", index));
@@ -58,7 +59,8 @@ void PrepareBlendSpace(const uint32_t index, AnimationBlendSpace& blendSpace) {
 
 
 // Checks a blend space's unsynchronised samples: sorted, apart, and samples it has.
-void CheckUnsynchronisedSamples(const uint32_t index, const AnimationBlendSpace& blendSpace) {
+void
+CheckUnsynchronisedSamples(const uint32_t index, const AnimationBlendSpace& blendSpace) {
    const std::vector<uint32_t>& samples = blendSpace.unsynchronised;
    for (std::size_t i = 0; i < samples.size(); ++i) {
       if (samples[i] >= blendSpace.inputs.size() || (i > 0 && !(samples[i - 1] < samples[i]))) {
@@ -70,7 +72,8 @@ void CheckUnsynchronisedSamples(const uint32_t index, const AnimationBlendSpace&
 
 // Whether a test can be made of a graph input of the type: a Bool on or off, a trigger only on
 // (it is off in every update but the one it fires in), a Float compared with a value.
-bool CanTest(const AnimationValueType type, const TransitionTest test) {
+bool
+CanTest(const AnimationValueType type, const TransitionTest test) {
    switch (test) {
       case TransitionTest::IsTrue:
          return type == AnimationValueType::Bool || type == AnimationValueType::Trigger;
@@ -86,7 +89,8 @@ bool CanTest(const AnimationValueType type, const TransitionTest test) {
 
 // Checks a state machine's ranges and indices (see the constructor). Its states' poses are
 // checked by the caller, as any node's inputs are.
-void CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, const std::span<const AnimationGraphInput> inputs) {
+void
+CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, const std::span<const AnimationGraphInput> inputs) {
    const auto fail = [&](const std::string_view problem) {
       throw std::invalid_argument(std::format("State machine {} of an animation graph {}", index, problem));
    };
@@ -137,7 +141,8 @@ void CheckStateMachine(const uint32_t index, const AnimationStateMachine& machin
 
 // Checks an IK's joints (see the constructor). Its values are checked by the constructor, which
 // knows the slots, and its input pose by the caller, as any node's inputs are.
-void CheckIKJoints(const uint32_t index, const AnimationIK& ik) {
+void
+CheckIKJoints(const uint32_t index, const AnimationIK& ik) {
    const auto fail = [&](const std::string_view problem) {
       throw std::invalid_argument(std::format("IK {} of an animation graph {}", index, problem));
    };
@@ -162,17 +167,20 @@ void CheckIKJoints(const uint32_t index, const AnimationIK& ik) {
 }
 
 
-bool AnimationBlendSpace::IsTwoDimensional() const {
+bool
+AnimationBlendSpace::IsTwoDimensional() const {
    return !points.empty();
 }
 
 
-bool AnimationBlendSpace::IsSynchronised(const uint32_t sample) const {
+bool
+AnimationBlendSpace::IsSynchronised(const uint32_t sample) const {
    return !std::ranges::binary_search(unsynchronised, sample);
 }
 
 
-uint32_t AnimationVectorInput::GetSlotCount() const {
+uint32_t
+AnimationVectorInput::GetSlotCount() const {
    return type == AnimationVectorType::Vector3 ? 3 : 4;
 }
 
@@ -377,72 +385,86 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
 }
 
 
-std::span<const AnimationGraphNode> CompiledAnimationGraph::GetNodes() const {
+std::span<const AnimationGraphNode>
+CompiledAnimationGraph::GetNodes() const {
    return m_Nodes;
 }
 
 
-uint32_t CompiledAnimationGraph::GetRoot() const {
+uint32_t
+CompiledAnimationGraph::GetRoot() const {
    return m_Root;
 }
 
 
-std::span<const AssetId> CompiledAnimationGraph::GetClips() const {
+std::span<const AssetId>
+CompiledAnimationGraph::GetClips() const {
    return m_Clips;
 }
 
 
-std::span<const AnimationGraphInput> CompiledAnimationGraph::GetInputs() const {
+std::span<const AnimationGraphInput>
+CompiledAnimationGraph::GetInputs() const {
    return m_Inputs;
 }
 
 
-std::span<const float> CompiledAnimationGraph::GetConstants() const {
+std::span<const float>
+CompiledAnimationGraph::GetConstants() const {
    return m_Constants;
 }
 
 
-std::span<const std::string> CompiledAnimationGraph::GetClipInputs() const {
+std::span<const std::string>
+CompiledAnimationGraph::GetClipInputs() const {
    return m_ClipInputs;
 }
 
 
-std::span<const AssetId> CompiledAnimationGraph::GetMasks() const {
+std::span<const AssetId>
+CompiledAnimationGraph::GetMasks() const {
    return m_Masks;
 }
 
 
-std::span<const AnimationBlendSpace> CompiledAnimationGraph::GetBlendSpaces() const {
+std::span<const AnimationBlendSpace>
+CompiledAnimationGraph::GetBlendSpaces() const {
    return m_BlendSpaces;
 }
 
 
-std::span<const AnimationStateMachine> CompiledAnimationGraph::GetStateMachines() const {
+std::span<const AnimationStateMachine>
+CompiledAnimationGraph::GetStateMachines() const {
    return m_StateMachines;
 }
 
 
-std::span<const AnimationIK> CompiledAnimationGraph::GetIKs() const {
+std::span<const AnimationIK>
+CompiledAnimationGraph::GetIKs() const {
    return m_IKs;
 }
 
 
-std::span<const std::string> CompiledAnimationGraph::GetTargetInputs() const {
+std::span<const std::string>
+CompiledAnimationGraph::GetTargetInputs() const {
    return m_TargetInputs;
 }
 
 
-std::span<const AnimationVectorInput> CompiledAnimationGraph::GetVectorInputs() const {
+std::span<const AnimationVectorInput>
+CompiledAnimationGraph::GetVectorInputs() const {
    return m_VectorInputs;
 }
 
 
-std::span<const AnimationTargetTransform> CompiledAnimationGraph::GetTargetTransforms() const {
+std::span<const AnimationTargetTransform>
+CompiledAnimationGraph::GetTargetTransforms() const {
    return m_TargetTransforms;
 }
 
 
-std::optional<uint32_t> CompiledAnimationGraph::FindInput(const std::string_view name) const {
+std::optional<uint32_t>
+CompiledAnimationGraph::FindInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_Inputs, name, &AnimationGraphInput::name);
    if (input == m_Inputs.end()) {
       return std::nullopt;
@@ -451,7 +473,8 @@ std::optional<uint32_t> CompiledAnimationGraph::FindInput(const std::string_view
 }
 
 
-std::optional<uint32_t> CompiledAnimationGraph::FindClipInput(const std::string_view name) const {
+std::optional<uint32_t>
+CompiledAnimationGraph::FindClipInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_ClipInputs, name);
    if (input == m_ClipInputs.end()) {
       return std::nullopt;
@@ -460,7 +483,8 @@ std::optional<uint32_t> CompiledAnimationGraph::FindClipInput(const std::string_
 }
 
 
-std::optional<uint32_t> CompiledAnimationGraph::FindTargetInput(const std::string_view name) const {
+std::optional<uint32_t>
+CompiledAnimationGraph::FindTargetInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_TargetInputs, name);
    if (input == m_TargetInputs.end()) {
       return std::nullopt;
@@ -469,7 +493,8 @@ std::optional<uint32_t> CompiledAnimationGraph::FindTargetInput(const std::strin
 }
 
 
-std::optional<uint32_t> CompiledAnimationGraph::FindVectorInput(const std::string_view name) const {
+std::optional<uint32_t>
+CompiledAnimationGraph::FindVectorInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_VectorInputs, name, &AnimationVectorInput::name);
    if (input == m_VectorInputs.end()) {
       return std::nullopt;
@@ -478,7 +503,8 @@ std::optional<uint32_t> CompiledAnimationGraph::FindVectorInput(const std::strin
 }
 
 
-uint32_t CompiledAnimationGraph::GetValueCount() const {
+uint32_t
+CompiledAnimationGraph::GetValueCount() const {
    uint32_t count = static_cast<uint32_t>(m_Inputs.size() + m_Constants.size());
    for (const AnimationVectorInput& input : m_VectorInputs) {
       count += input.GetSlotCount();
@@ -487,12 +513,14 @@ uint32_t CompiledAnimationGraph::GetValueCount() const {
 }
 
 
-uint32_t CompiledAnimationGraph::GetStateCount() const {
+uint32_t
+CompiledAnimationGraph::GetStateCount() const {
    return m_StateCount;
 }
 
 
-uint32_t CompiledAnimationGraph::GetPoseBufferCount() const {
+uint32_t
+CompiledAnimationGraph::GetPoseBufferCount() const {
    return m_PoseBufferCount;
 }
 
@@ -1271,7 +1299,8 @@ private:
 }
 
 
-std::optional<CompiledAnimationGraph> CompileAnimationGraph(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics) {
+std::optional<CompiledAnimationGraph>
+CompileAnimationGraph(const Graph& graph, const NodeRegistry& registry, std::vector<Diagnostic>& diagnostics) {
    const std::vector<Diagnostic> validation = ValidateGraph(graph, registry);
    diagnostics.insert(diagnostics.end(), validation.begin(), validation.end());
    if (HasErrors(validation)) {

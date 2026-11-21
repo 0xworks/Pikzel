@@ -51,7 +51,8 @@ enum class ImageFormat : uint8_t {
    BC7,
 };
 
-constexpr bool IsBlockCompressed(const ImageFormat format) {
+constexpr bool
+IsBlockCompressed(const ImageFormat format) {
    return format != ImageFormat::RGBA8;
 }
 

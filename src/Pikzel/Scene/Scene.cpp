@@ -17,26 +17,30 @@ Scene::Scene(const uint64_t idSeed)
 : m_IdGenerator(idSeed) {}
 
 
-Entity Scene::CreateEntity(const Entity parent) {
+Entity
+Scene::CreateEntity(const Entity parent) {
    return CreateEntityInternal(GenerateId(), parent);
 }
 
 
-Entity Scene::CreateEntity(std::string name, const Entity parent) {
+Entity
+Scene::CreateEntity(std::string name, const Entity parent) {
    const Entity entity = CreateEntityInternal(GenerateId(), parent);
    m_Registry.emplace<Name>(ToEntt(entity), std::move(name));
    return entity;
 }
 
 
-Entity Scene::CreateEntityWithId(const Id id, const Entity parent) {
+Entity
+Scene::CreateEntityWithId(const Id id, const Entity parent) {
    assert(id.Value != 0 && "Zero is not a valid Id");
    assert(!m_EntitiesById.contains(id) && "Another entity in the scene already has this Id");
    return CreateEntityInternal(id, parent);
 }
 
 
-Entity Scene::CreateEntityInternal(const Id id, const Entity parent) {
+Entity
+Scene::CreateEntityInternal(const Id id, const Entity parent) {
    assert((parent.IsNull() || IsValid(parent)) && "Creating an entity needs a valid parent, or none");
 
    const entt::entity entity = m_Registry.create();
@@ -52,7 +56,8 @@ Entity Scene::CreateEntityInternal(const Id id, const Entity parent) {
 }
 
 
-Id Scene::GenerateId() {
+Id
+Scene::GenerateId() {
    // Retrying on zero or on a collision is all but free: with 64 random bits, the loop
    // body runs a second time with negligible probability.
    while (true) {
@@ -64,7 +69,8 @@ Id Scene::GenerateId() {
 }
 
 
-void Scene::DestroyEntity(const Entity entity) {
+void
+Scene::DestroyEntity(const Entity entity) {
    assert(IsValid(entity) && "DestroyEntity() needs a valid entity");
 
    // Detach the subtree from the rest of the hierarchy first. Inside the subtree the links
@@ -92,29 +98,34 @@ void Scene::DestroyEntity(const Entity entity) {
 }
 
 
-bool Scene::IsValid(const Entity entity) const {
+bool
+Scene::IsValid(const Entity entity) const {
    return m_Registry.valid(ToEntt(entity));
 }
 
 
-Entity Scene::FindEntity(const Id id) const {
+Entity
+Scene::FindEntity(const Id id) const {
    const auto found = m_EntitiesById.find(id);
    return found != m_EntitiesById.end() ? found->second : Entity{};
 }
 
 
-Entity Scene::FindEntityByHandle(const uint32_t handle) const {
+Entity
+Scene::FindEntityByHandle(const uint32_t handle) const {
    const Entity entity{handle};
    return IsValid(entity) ? entity : Entity{};
 }
 
 
-std::size_t Scene::GetEntityCount() const {
+std::size_t
+Scene::GetEntityCount() const {
    return m_EntitiesById.size();
 }
 
 
-void Scene::SetParent(const Entity child, const Entity parent) {
+void
+Scene::SetParent(const Entity child, const Entity parent) {
    assert(IsValid(child) && "SetParent() needs a valid child");
    assert((parent.IsNull() || IsValid(parent)) && "SetParent() needs a valid parent, or none");
    assert(child != parent && "An entity cannot be its own parent");
@@ -128,12 +139,14 @@ void Scene::SetParent(const Entity child, const Entity parent) {
 }
 
 
-Entity Scene::GetParent(const Entity entity) const {
+Entity
+Scene::GetParent(const Entity entity) const {
    return Get<Hierarchy>(entity).Parent;
 }
 
 
-bool Scene::IsAncestorOf(const Entity ancestor, const Entity entity) const {
+bool
+Scene::IsAncestorOf(const Entity ancestor, const Entity entity) const {
    assert(IsValid(ancestor) && IsValid(entity) && "IsAncestorOf() needs valid entities");
    for (Entity current = GetParent(entity); !current.IsNull(); current = GetParent(current)) {
       if (current == ancestor) {
@@ -144,7 +157,8 @@ bool Scene::IsAncestorOf(const Entity ancestor, const Entity entity) const {
 }
 
 
-void Scene::UpdateWorldTransforms() {
+void
+Scene::UpdateWorldTransforms() {
    PKZL_PROFILE_FUNCTION();
    // Depth-first from each root, so that an entity is always visited after its parent and
    // its parent's world transform is ready. Each stack entry carries the parent's world
@@ -178,7 +192,8 @@ void Scene::UpdateWorldTransforms() {
 }
 
 
-Transform Scene::ComputeWorldTransform(const Entity entity) const {
+Transform
+Scene::ComputeWorldTransform(const Entity entity) const {
    // Combining part by part is not associative when scales are non-uniform: each step applies
    // the parent's world scale to the child's own axes. To agree with UpdateWorldTransforms, the
    // world transform is built the same way, from the root down, so the chain of ancestors is
@@ -195,24 +210,28 @@ Transform Scene::ComputeWorldTransform(const Entity entity) const {
 }
 
 
-Transform Scene::ComputeParentWorldTransform(const Entity entity) const {
+Transform
+Scene::ComputeParentWorldTransform(const Entity entity) const {
    const Entity parent = GetParent(entity);
    return parent.IsNull() ? Transform{} : ToChildSpace(entity, ComputeWorldTransform(parent));
 }
 
 
-Transform Scene::ToChildSpace(const Entity child, const Transform& parentWorld) const {
+Transform
+Scene::ToChildSpace(const Entity child, const Transform& parentWorld) const {
    const Socket* socket = m_Registry.try_get<const Socket>(ToEntt(child));
    return socket != nullptr ? CombineTransforms(socket->JointTransform, parentWorld) : parentWorld;
 }
 
 
-rtm::matrix3x4f Scene::ComputeWorldMatrix(const Entity entity) const {
+rtm::matrix3x4f
+Scene::ComputeWorldMatrix(const Entity entity) const {
    return MatrixFromTransform(ComputeWorldTransform(entity));
 }
 
 
-void Scene::Link(const Entity child, const Entity parent) {
+void
+Scene::Link(const Entity child, const Entity parent) {
    Hierarchy& childHierarchy = GetHierarchy(child);
    assert(childHierarchy.Parent.IsNull() && childHierarchy.PrevSibling.IsNull() && childHierarchy.NextSibling.IsNull() && "Link() needs an unlinked entity");
    if (parent.IsNull()) {
@@ -239,7 +258,8 @@ void Scene::Link(const Entity child, const Entity parent) {
 }
 
 
-void Scene::Unlink(const Entity child) {
+void
+Scene::Unlink(const Entity child) {
    Hierarchy& childHierarchy = GetHierarchy(child);
    if (childHierarchy.Parent.IsNull()) {
       return;
@@ -260,7 +280,8 @@ void Scene::Unlink(const Entity child) {
 }
 
 
-Hierarchy& Scene::GetHierarchy(const Entity entity) {
+Hierarchy&
+Scene::GetHierarchy(const Entity entity) {
    return m_Registry.get<Hierarchy>(ToEntt(entity));
 }
 
