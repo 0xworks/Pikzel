@@ -26,6 +26,10 @@
 //       "specular_color_texture": "",
 //       "specular_roughness_anisotropy": 0.0,
 //       "specular_roughness_anisotropy_texture": "",
+//       "transmission_weight": 0.0,
+//       "transmission_color": [1.0, 1.0, 1.0],
+//       "transmission_depth": 0.0,
+//       "transmission_weight_texture": "",
 //       "coat_weight": 0.0,
 //       "coat_color": [1.0, 1.0, 1.0],
 //       "coat_roughness": 0.0,
@@ -56,6 +60,8 @@
 //       "thin_film_thickness_texture_min": 0.0,
 //       "occlusion_texture": "",
 //       "occlusion_strength": 1.0,
+//       "thickness": 0.0,
+//       "thickness_texture": "",
 //       "alpha_mode": "Opaque",
 //       "alpha_cutoff": 0.5,
 //       "double_sided": false
@@ -71,10 +77,16 @@
 // out takes OpenPBR's default, so a hand-written file need only give what it changes; the
 // editor writes them all, so that a file says everything about its material.
 //
-// The optional layers (coat, fuzz, thin film) and specular anisotropy are off at their defaults:
-// a weight of 0. They were added to version 2 when the renderer gained them; files written
-// before simply leave them out. thin_film_thickness is in micrometres, as OpenPBR gives it, and
-// geometry_tangent_rotation in radians.
+// The optional layers (transmission, coat, fuzz, thin film) and specular anisotropy are off at
+// their defaults: a weight of 0. They were added to version 2 when the renderer gained them;
+// files written before simply leave them out. thin_film_thickness is in micrometres, as OpenPBR
+// gives it, and geometry_tangent_rotation in radians.
+//
+// Other lengths are in metres, like every length in the engine: transmission_depth, and the
+// engine's thickness (the thickness of a transmissive solid, in the mesh's own space, which
+// OpenPBR does not have; see MaterialData). OpenPBR's specification takes lengths in centimetres
+// unless an asset says otherwise, so a transmission_depth here is a hundredth of the value the
+// specification's examples would give for the same material: 1 cm is 0.01.
 //
 // Version 1 files held glTF metallic-roughness materials. They are not read: the engine moved
 // to OpenPBR while few material files existed, and converting them was not worth keeping a

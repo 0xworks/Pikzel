@@ -44,7 +44,7 @@ namespace {
 //  - KHR_materials_specular sets a dielectric's specular weight and color (see ImportMaterial).
 //  - KHR_materials_ior sets a dielectric's index of refraction (see ImportMaterial).
 //  - KHR_lights_punctual adds directional, point and spot lights (see ImportLight).
-constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_materials_ior | fastgltf::Extensions::KHR_materials_clearcoat | fastgltf::Extensions::KHR_materials_sheen | fastgltf::Extensions::KHR_materials_anisotropy | fastgltf::Extensions::KHR_materials_iridescence | fastgltf::Extensions::KHR_lights_punctual;
+constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantization | fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_emissive_strength | fastgltf::Extensions::KHR_materials_specular | fastgltf::Extensions::KHR_materials_ior | fastgltf::Extensions::KHR_materials_clearcoat | fastgltf::Extensions::KHR_materials_sheen | fastgltf::Extensions::KHR_materials_anisotropy | fastgltf::Extensions::KHR_materials_iridescence | fastgltf::Extensions::KHR_materials_transmission | fastgltf::Extensions::KHR_materials_volume | fastgltf::Extensions::KHR_lights_punctual;
 
 
 // State shared by the steps of one import.
@@ -522,6 +522,57 @@ void ImportIridescence(ImportContext& context, const fastgltf::Material& gltfMat
 }
 
 
+// KHR_materials_transmission and KHR_materials_volume: OpenPBR's transmission, and the engine's
+// thickness. Must run after the base color is imported.
+//
+//  - transmissionFactor and its texture's red channel are transmission_weight.
+//  - Without a volume, or with a thicknessFactor of 0, glTF treats the surface as thin-walled.
+//  - With one, the thickness (its factor and its texture's green channel, in the mesh's own space)
+//    becomes the engine's, since OpenPBR has none. The attenuation distance and color are
+//    transmission_depth and transmission_color, which have the same meaning (the color white light
+//    has after that distance). glTF's default distance, infinity, absorbs nothing, which OpenPBR
+//    says with a depth of 0 and a white color.
+//  - glTF tints transmitted light by the base color as well, and OpenPBR does not: its base_color
+//    is the diffuse body's color, which transmission replaces. So the base color factor is folded
+//    into transmission_color. That is exact where transmission_color is a tint (thin-walled, or
+//    no absorption). With absorption as well, OpenPBR cannot express both: the two colors are
+//    multiplied, so the base color becomes part of the medium's absorption, weaker than glTF's tint
+//    in thin parts and stronger in thick ones. That case is logged.
+//    The base color texture is not folded in: OpenPBR has no texture for transmission_color.
+void ImportTransmission(ImportContext& context, const fastgltf::Material& gltfMaterial, MaterialData& material) {
+   if (!gltfMaterial.transmission) {
+      return;
+   }
+   const fastgltf::MaterialTransmission& transmission = *gltfMaterial.transmission;
+   material.transmissionWeight = std::clamp(static_cast<float>(transmission.transmissionFactor), 0.0f, 1.0f);
+   if (transmission.transmissionTexture) {
+      material.transmissionWeightImage = ImportTexture(context, *transmission.transmissionTexture, ColorSpace::Linear);
+   }
+
+   const fastgltf::MaterialVolume* volume = gltfMaterial.volume ? &*gltfMaterial.volume : nullptr;
+   material.isThinWalled = volume == nullptr || !(volume->thicknessFactor > 0.0f);
+   if (!material.isThinWalled) {
+      material.transmissionThickness = volume->thicknessFactor;
+      if (volume->thicknessTexture) {
+         material.transmissionThicknessImage = ImportTexture(context, *volume->thicknessTexture, ColorSpace::Linear);
+      }
+      if (std::isfinite(volume->attenuationDistance) && volume->attenuationDistance > 0.0f) {
+         const auto& color = volume->attenuationColor;
+         material.transmissionDepth = volume->attenuationDistance;
+         material.transmissionColor = {std::clamp(color.x(), 0.0f, 1.0f), std::clamp(color.y(), 0.0f, 1.0f), std::clamp(color.z(), 0.0f, 1.0f)};
+      }
+   }
+
+   const auto& baseColor = material.baseColor;
+   if (material.transmissionDepth > 0.0f && baseColor != std::array{1.0f, 1.0f, 1.0f}) {
+      PKZL_CORE_LOG_WARN("Material '{}' has a base color and an attenuation color; OpenPBR's transmission has one color, so the base color is absorbed by the medium rather than tinting its surface.", material.name);
+   }
+   for (std::size_t i = 0; i < 3; ++i) {
+      material.transmissionColor[i] *= baseColor[i];
+   }
+}
+
+
 // Converts a glTF material into an OpenPBR one (see docs/AssetImport.md for the mapping and
 // where it is approximate). glTF's metallic-roughness model is a subset of OpenPBR's base and
 // specular layers, with the same meaning for most of its values: base color, metalness and
@@ -591,6 +642,7 @@ MaterialData ImportMaterial(ImportContext& context, const fastgltf::Material& gl
    ImportSheen(context, gltfMaterial, material);
    ImportAnisotropy(context, gltfMaterial, material);
    ImportIridescence(context, gltfMaterial, material);
+   ImportTransmission(context, gltfMaterial, material);
 
    switch (gltfMaterial.alphaMode) {
       case fastgltf::AlphaMode::Opaque:

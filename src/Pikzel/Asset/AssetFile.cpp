@@ -42,7 +42,8 @@ namespace {
 //     their targets from value slots.
 // 20: materials hold OpenPBR parameters.
 // 21: materials' OpenPBR coat, fuzz, thin film and specular anisotropy.
-constexpr uint32_t s_AssetFileVersion = 21;
+// 22: materials' OpenPBR transmission and thickness.
+constexpr uint32_t s_AssetFileVersion = 22;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -301,6 +302,10 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    WriteOptionalId(writer, material.specularColorTexture);
    writer.Write(material.specularRoughnessAnisotropy);
    WriteOptionalId(writer, material.specularAnisotropyTexture);
+   writer.Write(material.transmissionWeight);
+   writer.Write(material.transmissionColor);
+   writer.Write(material.transmissionDepth);
+   WriteOptionalId(writer, material.transmissionWeightTexture);
    writer.Write(material.thinFilmWeight);
    writer.Write(material.thinFilmThickness);
    writer.Write(material.thinFilmIor);
@@ -331,6 +336,8 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.Write(material.tangentRotation);
    WriteOptionalId(writer, material.occlusionTexture);
    writer.Write(material.occlusionStrength);
+   writer.Write(material.transmissionThickness);
+   WriteOptionalId(writer, material.transmissionThicknessTexture);
    writer.Write(material.alphaMode);
    writer.Write(material.alphaCutoff);
    writer.Write(static_cast<uint8_t>(material.isDoubleSided));
@@ -353,6 +360,10 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.specularColorTexture = ReadOptionalId(reader);
    material.specularRoughnessAnisotropy = reader.Read<float>();
    material.specularAnisotropyTexture = ReadOptionalId(reader);
+   material.transmissionWeight = reader.Read<float>();
+   material.transmissionColor = reader.Read<std::array<float, 3>>();
+   material.transmissionDepth = reader.Read<float>();
+   material.transmissionWeightTexture = ReadOptionalId(reader);
    material.thinFilmWeight = reader.Read<float>();
    material.thinFilmThickness = reader.Read<float>();
    material.thinFilmIor = reader.Read<float>();
@@ -383,6 +394,8 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.tangentRotation = reader.Read<float>();
    material.occlusionTexture = ReadOptionalId(reader);
    material.occlusionStrength = reader.Read<float>();
+   material.transmissionThickness = reader.Read<float>();
+   material.transmissionThicknessTexture = ReadOptionalId(reader);
    material.alphaMode = ReadEnum(reader, AlphaMode::Blend, "A material's alpha mode");
    material.alphaCutoff = reader.Read<float>();
    material.isDoubleSided = ReadFlag(reader);

@@ -29,6 +29,10 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    material.specularColorTexture = pk::AssetId{.High = 7, .Low = 8};
    material.specularRoughnessAnisotropy = 0.6f;
    material.specularAnisotropyTexture = pk::AssetId{.High = 13, .Low = 14};
+   material.transmissionWeight = 0.9f;
+   material.transmissionColor = {0.5f, 0.75f, 1.0f};
+   material.transmissionDepth = 0.02f;
+   material.transmissionWeightTexture = pk::AssetId{.High = 27, .Low = 28};
    material.thinFilmWeight = 0.75f;
    material.thinFilmThickness = 0.4f;
    material.thinFilmIor = 1.3f;
@@ -59,6 +63,8 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    material.tangentRotation = 1.25f;
    material.occlusionTexture = pk::AssetId{.High = 11, .Low = 12};
    material.occlusionStrength = 0.5f;
+   material.transmissionThickness = 0.05f;
+   material.transmissionThicknessTexture = pk::AssetId{.High = 29, .Low = 30};
    material.alphaMode = pk::AlphaMode::Mask;
    material.alphaCutoff = 0.25f;
    material.isDoubleSided = true;
@@ -73,6 +79,9 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    CHECK(text.find(R"("fuzz_roughness": 0.65)") != std::string::npos);
    CHECK(text.find(R"("thin_film_thickness": 0.4)") != std::string::npos);
    CHECK(text.find(R"("specular_roughness_anisotropy": 0.6)") != std::string::npos);
+   // Lengths are in metres.
+   CHECK(text.find(R"("transmission_depth": 0.02)") != std::string::npos);
+   CHECK(text.find(R"("thickness": 0.05)") != std::string::npos);
    CHECK(text.find(R"("alpha_mode": "Mask")") != std::string::npos);
    // Floats are written in their shortest form, not as the doubles they widen to.
    CHECK(text.find("0.8,") != std::string::npos);
@@ -110,6 +119,11 @@ TEST_CASE("Material files without the optional layers leave them off", "[asset][
    CHECK(material.thinFilmIor == 1.4f);
    CHECK(material.specularRoughnessAnisotropy == 0.0f);
    CHECK(material.tangentRotation == 0.0f);
+   CHECK(material.transmissionWeight == 0.0f);
+   CHECK(material.transmissionColor == std::array{1.0f, 1.0f, 1.0f});
+   CHECK(material.transmissionDepth == 0.0f);
+   CHECK(material.transmissionThickness == 0.0f);
+   CHECK_FALSE(material.isThinWalled);
 
    // A new material is darkened by its coat, as OpenPBR's default is; glTF imports are not.
    CHECK(pk::CreateNewMaterial().coatDarkening == 1.0f);
@@ -153,12 +167,20 @@ TEST_CASE("Material files that are not, or hold bad values, are rejected", "[ass
    CHECK_THROWS_AS(parse(R"(, "thin_film_ior": -1)"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"(, "thin_film_thickness_texture_min": -1)"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"(, "geometry_tangent_rotation": "left")"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "transmission_weight": 1.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "transmission_weight": -0.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "transmission_color": [1, 1.2, 1])"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "transmission_depth": -0.01)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "transmission_weight_texture": "nonsense")"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "thickness": -1)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "thickness_texture": 5)"), std::runtime_error);
    // OpenPBR allows these beyond the usual 0 to 1 (and 1 to 3 for the index of refraction).
    CHECK(parse(R"(, "emission_color": [10, 5, 0])").emissionColor[0] == 10.0f);
    CHECK(parse(R"(, "specular_weight": 2)").specularWeight == 2.0f);
    CHECK(parse(R"(, "specular_ior": 0.75)").specularIor == 0.75f);
    CHECK(parse(R"(, "coat_ior": 3.5)").coatIor == 3.5f);
    CHECK(parse(R"(, "thin_film_thickness": 2.5)").thinFilmThickness == 2.5f);
+   CHECK(parse(R"(, "transmission_depth": 25)").transmissionDepth == 25.0f);
 }
 
 

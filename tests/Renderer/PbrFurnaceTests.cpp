@@ -32,8 +32,10 @@ namespace pk = Pikzel;
 namespace {
 
 // Must match PbrFurnace.slang.
-constexpr uint32_t s_CaseCount = 36;
+constexpr uint32_t s_CaseCount = 54;
 constexpr uint32_t s_ViewCount = 3;
+constexpr uint32_t s_AbsorptionCaseCount = 4;
+constexpr uint32_t s_OutputRowCount = 3;
 
 // The materials PbrFurnace.slang makes, in its order, and how close to 1 each must reflect.
 struct FurnaceMaterial {
@@ -63,6 +65,13 @@ constexpr std::array<FurnaceMaterial, s_CaseCount / s_ViewCount> s_Materials = {
    // GetDielectricSpecularAlbedo).
    {"thin film over dielectric", 0.05f},
    {"thin film over metal", 0.05f},
+   // Transmissive: what each reflects plus what it lets through must make 1.
+   {"glass", 0.02f},
+   {"smooth water", 0.02f},
+   {"rough diamond", 0.02f},
+   {"half transmissive dielectric", 0.02f},
+   {"coat over glass", 0.02f},
+   {"fuzz and half coat over glass", 0.02f},
    {"colored coat and fuzz over dielectric", 0.05f, false},
 }};
 
@@ -75,6 +84,11 @@ struct FurnaceResult {
    std::array<float, 3> environment;
 };
 
+struct FurnaceOutput {
+   std::vector<FurnaceResult> results;
+   std::array<std::array<float, 3>, s_AbsorptionCaseCount> absorption;
+};
+
 std::unique_ptr<pk::GraphicsDevice> TryCreateDevice() {
    try {
       return std::make_unique<pk::GraphicsDevice>();
@@ -84,7 +98,7 @@ std::unique_ptr<pk::GraphicsDevice> TryCreateDevice() {
 }
 
 
-std::vector<FurnaceResult> RunFurnace(pk::GraphicsDevice& device) {
+FurnaceOutput RunFurnace(pk::GraphicsDevice& device) {
    // A white sky and ground: radiance 1 from every direction.
    const pk::EnvironmentMaps environment(device, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f});
 
@@ -99,7 +113,7 @@ std::vector<FurnaceResult> RunFurnace(pk::GraphicsDevice& device) {
    };
    const pk::Pipeline pipeline(device, pk::ComputePipelineSettings{.computeShader = &shader, .descriptorSets = {layout}});
 
-   const pk::Texture output(device, {.width = s_CaseCount, .height = 2, .format = pk::Format::RGBA32Float, .usage = pk::TextureUsage::Storage});
+   const pk::Texture output(device, {.width = s_CaseCount, .height = s_OutputRowCount, .format = pk::Format::RGBA32Float, .usage = pk::TextureUsage::Storage});
    const pk::Sampler sampler(device, {.filter = pk::Filter::Linear, .addressMode = pk::AddressMode::ClampToEdge});
 
    const pk::DescriptorPool pool(device, {.setCount = 1, .textureCount = 3, .samplerCount = 1, .storageTextureCount = 1});
@@ -113,7 +127,7 @@ std::vector<FurnaceResult> RunFurnace(pk::GraphicsDevice& device) {
    constexpr uint32_t texelSize = 4 * sizeof(float);
    const uint32_t alignment = device.GetTextureCopyRowAlignment();
    const uint32_t rowPitch = (s_CaseCount * texelSize + alignment - 1) / alignment * alignment;
-   const pk::Buffer readback(device, pk::BufferSettings{.size = rowPitch * 2, .isHostReadable = true});
+   const pk::Buffer readback(device, pk::BufferSettings{.size = rowPitch * s_OutputRowCount, .isHostReadable = true});
 
    device.RunCommands(
       [&](pk::CommandList& commands) {
@@ -123,14 +137,16 @@ std::vector<FurnaceResult> RunFurnace(pk::GraphicsDevice& device) {
          commands.BindDescriptorSet(0, set);
          commands.Dispatch(s_CaseCount);
          commands.TransitionTexture(output, Storage, CopySource);
-         commands.CopyTextureToBuffer(output, {.width = s_CaseCount, .height = 2}, readback, rowPitch);
+         commands.CopyTextureToBuffer(output, {.width = s_CaseCount, .height = s_OutputRowCount}, readback, rowPitch);
       },
       &pool
    );
 
-   std::vector<std::byte> bytes(rowPitch * 2);
+   std::vector<std::byte> bytes(rowPitch * s_OutputRowCount);
    readback.Read(bytes);
-   std::vector<FurnaceResult> results(s_CaseCount);
+   FurnaceOutput furnace;
+   std::vector<FurnaceResult>& results = furnace.results;
+   results.resize(s_CaseCount);
    for (uint32_t i = 0; i < s_CaseCount; ++i) {
       std::array<float, 4> albedo;
       std::array<float, 4> shaded;
@@ -138,7 +154,12 @@ std::vector<FurnaceResult> RunFurnace(pk::GraphicsDevice& device) {
       std::memcpy(shaded.data(), bytes.data() + rowPitch + i * texelSize, texelSize);
       results[i] = {{albedo[0], albedo[1], albedo[2]}, {shaded[0], shaded[1], shaded[2]}};
    }
-   return results;
+   for (uint32_t i = 0; i < s_AbsorptionCaseCount; ++i) {
+      std::array<float, 4> absorption;
+      std::memcpy(absorption.data(), bytes.data() + 2 * rowPitch + i * texelSize, texelSize);
+      furnace.absorption[i] = {absorption[0], absorption[1], absorption[2]};
+   }
+   return furnace;
 }
 
 }
@@ -149,7 +170,8 @@ TEST_CASE("OpenPBR materials pass the white furnace test", "[renderer][gpu]") {
    if (!device) {
       SKIP("No GPU: the furnace test runs the shaders on the GPU.");
    }
-   const std::vector<FurnaceResult> results = RunFurnace(*device);
+   const FurnaceOutput output = RunFurnace(*device);
+   const std::vector<FurnaceResult>& results = output.results;
 
    for (uint32_t i = 0; i < s_CaseCount; ++i) {
       const FurnaceMaterial& material = s_Materials[i / s_ViewCount];
@@ -165,6 +187,32 @@ TEST_CASE("OpenPBR materials pass the white furnace test", "[renderer][gpu]") {
          }
          // Environment lighting agrees with the lobes it approximates.
          CHECK(std::abs(result.environment[channel] - result.albedo[channel]) <= material.tolerance);
+      }
+   }
+}
+
+
+TEST_CASE("Transmission absorbs by the Beer-Lambert law", "[renderer][gpu]") {
+   const std::unique_ptr<pk::GraphicsDevice> device = TryCreateDevice();
+   if (!device) {
+      SKIP("No GPU: the test runs the shaders on the GPU.");
+   }
+   const FurnaceOutput output = RunFurnace(*device);
+
+   // The cases PbrFurnace.slang evaluates for a color of (0.25, 0.5, 0.8) at a depth of 0.1: at
+   // distance 0 nothing is absorbed; at the depth the light has the color; at twice the depth,
+   // the color squared; and with no depth the color is a tint, whatever the distance.
+   constexpr std::array<float, 3> color = {0.25f, 0.5f, 0.8f};
+   const std::array<std::array<float, 3>, s_AbsorptionCaseCount> expected = {{
+      {1.0f, 1.0f, 1.0f},
+      color,
+      {color[0] * color[0], color[1] * color[1], color[2] * color[2]},
+      color,
+   }};
+   for (uint32_t i = 0; i < s_AbsorptionCaseCount; ++i) {
+      for (int channel = 0; channel < 3; ++channel) {
+         INFO(std::format("case {}, channel {}", i, channel));
+         CHECK(std::abs(output.absorption[i][channel] - expected[i][channel]) <= 1e-4f);
       }
    }
 }

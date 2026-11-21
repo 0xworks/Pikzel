@@ -8,14 +8,16 @@
 //
 // OpenPBR describes a surface as a stack of layers. From the bottom up:
 //  - the base: a mix, by metalness, of a metal and a dielectric, where the dielectric is a
-//    glossy specular interface over a diffuse body. Its specular lobes may be anisotropic, and
-//    may carry an iridescent thin film;
+//    glossy specular interface over a body that is diffuse, transmissive (glass, water) or a mix
+//    of the two. Its specular lobes may be anisotropic, and may carry an iridescent thin film;
 //  - the coat, a clear or tinted layer of varnish over the base;
 //  - the fuzz, a layer of fibres or dust over everything.
 // Each lobe is a function of its own (EvaluateDielectricSpecular, EvaluateMetalSpecular,
 // EvaluateDiffuse, EvaluateCoat, EvaluateFuzz), each with its directional albedo beside it, and
-// EvaluateReflectance combines them as the specification's layering does. The coat, fuzz,
-// anisotropy and thin film are optional: a material says which it uses in a bit mask
+// EvaluateReflectance combines them as the specification's layering does. Transmission is not a
+// reflection, so it is not among them: EvaluateTransmissionWeight says how much of the light
+// arriving from behind the surface it lets through to the eye, and the caller supplies that light
+// (see "Transmission"). The coat, fuzz, anisotropy, thin film and transmission are optional: a material says which it uses in a bit mask
 // (Surface.features), and the code for each is skipped behind a branch on its bit. The branch
 // is the same for every pixel of a draw, so the GPU does not diverge on it.
 //
@@ -51,6 +53,7 @@ static const uint MATERIAL_FEATURE_COAT = 1;
 static const uint MATERIAL_FEATURE_FUZZ = 2;
 static const uint MATERIAL_FEATURE_ANISOTROPY = 4;
 static const uint MATERIAL_FEATURE_THIN_FILM = 8;
+static const uint MATERIAL_FEATURE_TRANSMISSION = 32;
 
 // A material, evaluated at one point: OpenPBR's parameters, named as in the specification
 // but in camelCase (see MaterialData in ModelData.h for each one's meaning and range).
@@ -69,6 +72,14 @@ struct Surface {
    float specularRoughness;
    float specularRoughnessAnisotropy;
    float specularIor;
+   // Transmission. The depth is in metres; 0 makes transmissionColor a tint at the surface.
+   float transmissionWeight;
+   float3 transmissionColor;
+   float transmissionDepth;
+   // How far refracted light travels inside the object before it leaves, in metres in world
+   // space: the material's thickness, scaled as the mesh is. The engine's setting, outside
+   // OpenPBR (see "Transmission" below). 0 for a thin-walled surface.
+   float transmissionThickness;
    // Thin film. The thickness is in micrometres.
    float thinFilmWeight;
    float thinFilmThickness;
@@ -679,6 +690,12 @@ float3 GetDiffuseColor(Surface surface) {
    return surface.baseWeight * surface.baseColor;
 }
 
+// The fraction of the dielectric's body that scatters diffusely rather than transmitting:
+// 1 - transmission_weight (see "Transmission").
+float GetDiffuseFraction(Surface surface) {
+   return HasFeature(surface, MATERIAL_FEATURE_TRANSMISSION) ? 1.0 - surface.transmissionWeight : 1.0;
+}
+
 // The diffuse lobe, for light from l seen from v. singleScatteringAlbedoV is
 // GetEonSingleScatteringAlbedo for N.V, computed once per pixel (see SurfaceView).
 float3 EvaluateDiffuse(Surface surface, float nDotL, float nDotV, float lDotV, float singleScatteringAlbedoV) {
@@ -812,7 +829,8 @@ float3 GetCoatDarkening(Surface surface, float coatNDotV) {
    const float baseRoughness = lerp(dielectricRoughness, surface.specularRoughness, surface.baseMetalness);
    const float k = lerp(internalSmooth, internalRough, baseRoughness);
 
-   const float3 dielectricAlbedo = surface.specularColor * dielectricF0 + (1.0 - dielectricF0) * GetDiffuseColor(surface);
+   // A transmissive body reflects nothing back up: light entering it leaves through the far side.
+   const float3 dielectricAlbedo = surface.specularColor * dielectricF0 + (1.0 - dielectricF0) * GetDiffuseFraction(surface) * GetDiffuseColor(surface);
    const float3 metalAlbedo = surface.specularWeight * GetMetalF0(surface);
    const float3 baseAlbedo = saturate(lerp(dielectricAlbedo, metalAlbedo, surface.baseMetalness));
    const float3 darkening = (1.0 - k) / max(1.0 - baseAlbedo * k, 1e-4);
@@ -903,12 +921,13 @@ float EvaluateFuzzLobe(float3 lobeL, float2 ltcInverse) {
 //
 // The whole stack, in the specification's order, from the bottom:
 //
-//    f_dielectric = f_dielectric_specular * specular_color + (1 - E_dielectric(v)) * f_diffuse
+//    f_dielectric = f_dielectric_specular * specular_color + (1 - E_dielectric(v)) * (1 - T) * f_diffuse
 //    f_base       = lerp(f_dielectric, f_metal_specular, base_metalness)
 //    f_coated     = C f_coat + lerp(1, T_coat^2 (1 - E_coat(v)), C) * darkening * f_base
 //    f_surface    = F f_fuzz + (1 - F E_fuzz(v)) * f_coated
 //
-// with C = coat_weight, F = fuzz_weight, T_coat^2 the coat's absorption on the way in and out,
+// with T = transmission_weight (the rest of the body transmits; see "Transmission"),
+// C = coat_weight, F = fuzz_weight, T_coat^2 the coat's absorption on the way in and out,
 // and darkening as GetCoatDarkening gives it. Each weight is a coverage: a coat of weight 0.5
 // covers half of the surface, so its lobe is halved and half of the base is left uncovered.
 // The fuzz's albedo scaling is untinted: its color tints its own reflection, but it lets light
@@ -1042,7 +1061,7 @@ float3 EvaluateBase(Surface surface, SurfaceView view, float3 l) {
 
    const float3 dielectricSpecular = surface.specularColor * EvaluateDielectricSpecular(surface, view.dielectricF0, view.dielectricF90, vDotH, microfacetLobe) * view.dielectricCompensation;
    const float3 diffuse = EvaluateDiffuse(surface, nDotL, view.nDotV, dot(l, view.v), view.diffuseSingleScatteringAlbedo);
-   const float3 dielectric = dielectricSpecular + (1.0 - saturate(view.dielectricAlbedo)) * diffuse;
+   const float3 dielectric = dielectricSpecular + (1.0 - saturate(view.dielectricAlbedo)) * GetDiffuseFraction(surface) * diffuse;
 
    const float3 metal = EvaluateMetalSpecular(surface, vDotH, microfacetLobe) * view.metalCompensation;
 
@@ -1070,6 +1089,95 @@ float3 EvaluateReflectance(Surface surface, SurfaceView view, float3 l) {
    }
    return reflectance;
 }
+
+// ------------------------------------------------------------------------------------
+// Transmission
+// ------------------------------------------------------------------------------------
+//
+// Glass, water, gems: a dielectric whose body lets light through rather than scattering it
+// diffusely. OpenPBR makes transmission a choice for the dielectric's body, beside the diffuse
+// slab, mixed by transmission_weight T:
+//
+//    f_dielectric = specular_color f_dielectric_specular + (1 - E_dielectric(v)) lerp(f_diffuse, f_transmission, T)
+//
+// The interface is unchanged: light it reflects is never transmitted, as it never reaches the
+// diffuse body either. The transmitted lobe has the interface's roughness and index of
+// refraction, so rough glass is a blurred, refracted view of what is behind it.
+//
+// A rasteriser cannot follow the refracted light through the scene. What it can do is look up
+// the light arriving from behind the surface in a copy of the opaque scene (see "Scene colour" in
+// docs/SceneRenderer.md), where the refracted ray is assumed to leave the object, at a level of
+// the copy's blur chain chosen by the lobe's roughness. That lookup is a raster-only
+// approximation, so it is the caller's (Model.slang). What stays here, pure like the lobes, is:
+//
+//  - the direction light is refracted in, by Snell's law (GetTransmissionDirection);
+//  - how much of the light arriving from behind reaches the eye (EvaluateTransmissionWeight):
+//    the transmissive fraction of the dielectric, less what its interface reflects, less what
+//    the coat and fuzz above it reflect or absorb. A white, non-absorbing glass under uniform
+//    white light reflects some of it and transmits the rest: the white furnace test checks that
+//    the two add up to 1;
+//  - the medium's absorption over the distance travelled (EvaluateTransmissionAbsorption).
+//
+// Punctual lights seen through the surface are left out: the BTDF's response to each light (a
+// highlight on the far side of a rough pane) would be a lobe of its own. A light is seen through
+// the glass only if it is in the copy, as the sky and emissive surfaces are.
+
+// The direction light from the eye travels in once refracted into the surface, from air into a
+// medium of index specular_ior. A coat on top does not change it: refraction through a parallel
+// layer leaves the final direction depending only on the outermost and innermost indices.
+// Entering a denser medium never reflects totally; for an index below 1 it can, and the ray then
+// carries on unbent.
+float3 GetTransmissionDirection(Surface surface, float3 v) {
+   const float3 t = refract(-v, surface.normal, 1.0 / surface.specularIor);
+   return dot(t, t) > 0.0 ? t : -v;
+}
+
+// The fraction of the light arriving from behind the surface, along the refracted ray, that
+// leaves towards the eye, before the medium's absorption. Weighted like the diffuse lobe it
+// replaces: by T, by (1 - base_metalness), and by 1 - E_dielectric(v), the light the interface
+// does not reflect; then through the coat, which absorbs it once on its way out and reflects
+// E_coat of it back, and the fuzz, as for the rest of the base (see EvaluateReflectance).
+//
+// Under a coat, the interface's reflection is darkened: part of it reflects back down off the
+// coat's underside (see GetCoatDarkening). Over a diffuse body that light is absorbed; a
+// transmissive body sends it on through instead. So the transmissive part takes all the light its
+// interface does not return to the eye, 1 - E_dielectric(v) * darkening, which keeps reflection
+// and transmission adding up to 1 (the white furnace test showed 7% lost at grazing angles
+// otherwise).
+float3 EvaluateTransmissionWeight(Surface surface, SurfaceView view) {
+   if (!HasFeature(surface, MATERIAL_FEATURE_TRANSMISSION)) {
+      return 0.0;
+   }
+   const bool isCoated = HasFeature(surface, MATERIAL_FEATURE_COAT);
+   const float3 returned = saturate(view.dielectricAlbedo) * (isCoated ? view.coatDarkening : 1.0);
+   float3 weight = surface.transmissionWeight * (1.0 - surface.baseMetalness) * (1.0 - returned);
+   if (isCoated) {
+      weight *= lerp(float3(1.0), GetCoatTransmittance(surface, view.coatPathLengthV) * (1.0 - view.coatAlbedo), surface.coatWeight);
+   }
+   if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
+      weight *= 1.0 - surface.fuzzWeight * view.fuzzAlbedo;
+   }
+   return weight;
+}
+
+// The fraction of light the medium lets through after a distance (in metres), by the
+// Beer-Lambert law: light travelling a distance d through a medium of extinction coefficient sigma
+// keeps exp(-sigma d) of itself, per channel. OpenPBR sets sigma through the color white light has
+// at depth D = transmission_depth, exp(-sigma D) = transmission_color, so
+//
+//    sigma = -ln(transmission_color) / D,    T(d) = exp(-sigma d) = transmission_color^(d / D)
+//
+// which is 1 at d = 0 and transmission_color at d = D: a thin sliver of tinted glass is nearly
+// clear, a thick block deeply colored. With D = 0 there is no medium, and the color is a plain
+// tint applied at the surface, as for a thin-walled surface, which light crosses without
+// travelling inside. A channel of 0 is kept slightly above it, so that the logarithm stays finite.
+float3 EvaluateTransmissionAbsorption(float3 color, float depth, float distance) {
+   if (depth <= 0.0) {
+      return color;
+   }
+   return pow(max(color, 1e-4), distance / depth);
+}
+
 
 // ------------------------------------------------------------------------------------
 // Emission
@@ -1265,7 +1373,7 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // the incoming radiance, and an approximation otherwise: it keeps EON's flatter look towards
    // the silhouette, but not its back-scattering towards a bright part of the environment.
    const float3 irradiance = SampleIrradiance(maps, n);
-   const float3 diffuse = (1.0 - saturate(view.dielectricAlbedo)) * GetDiffuseAlbedo(surface, view.diffuseSingleScatteringAlbedo) * irradiance;
+   const float3 diffuse = (1.0 - saturate(view.dielectricAlbedo)) * GetDiffuseFraction(surface) * GetDiffuseAlbedo(surface, view.diffuseSingleScatteringAlbedo) * irradiance;
 
    // Specular, by the split-sum approximation: the environment seen in the mirror direction
    // through a lobe of this roughness, times the lobe's directional albedo, as the table gives

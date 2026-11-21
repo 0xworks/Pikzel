@@ -163,7 +163,8 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       nri::DescriptorPoolDesc poolDesc = {};
       poolDesc.descriptorSetMaxNum = 1024;
       poolDesc.constantBufferMaxNum = 1024;
-      // Each material's set holds 15 textures (see GetMaterialSetLayout).
+      // Each material's set holds 17 textures (see GetMaterialSetLayout), so this leaves room for
+      // over 900 materials besides the renderer's own sets.
       poolDesc.textureMaxNum = 16384;
       poolDesc.samplerMaxNum = 256;
       poolDesc.storageTextureMaxNum = 256;

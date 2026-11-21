@@ -177,6 +177,10 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
       {"specular_color_texture", WriteTexture(material.specularColorTexture)},
       {"specular_roughness_anisotropy", ToJsonNumber(material.specularRoughnessAnisotropy)},
       {"specular_roughness_anisotropy_texture", WriteTexture(material.specularAnisotropyTexture)},
+      {"transmission_weight", ToJsonNumber(material.transmissionWeight)},
+      {"transmission_color", ToJsonNumbers(material.transmissionColor)},
+      {"transmission_depth", ToJsonNumber(material.transmissionDepth)},
+      {"transmission_weight_texture", WriteTexture(material.transmissionWeightTexture)},
       {"coat_weight", ToJsonNumber(material.coatWeight)},
       {"coat_color", ToJsonNumbers(material.coatColor)},
       {"coat_roughness", ToJsonNumber(material.coatRoughness)},
@@ -207,6 +211,8 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
       {"thin_film_thickness_texture_min", ToJsonNumber(material.thinFilmThicknessMin)},
       {"occlusion_texture", WriteTexture(material.occlusionTexture)},
       {"occlusion_strength", ToJsonNumber(material.occlusionStrength)},
+      {"thickness", ToJsonNumber(material.transmissionThickness)},
+      {"thickness_texture", WriteTexture(material.transmissionThicknessTexture)},
       {"alpha_mode", s_AlphaModeNames[static_cast<std::size_t>(material.alphaMode)]},
       {"alpha_cutoff", ToJsonNumber(material.alphaCutoff)},
       {"double_sided", material.isDoubleSided},
@@ -222,10 +228,10 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
 // in water. The normal scales only stretch the normals' x and y, and the tangent rotation is an
 // angle, so any value is valid for them.
 //
-// The coat, fuzz, thin film and anisotropy fields were added to version 2 rather than starting
-// version 3: each is optional, and its default leaves its layer out, so every version 2 file
-// written before them still means exactly what it did. A new version is for a change that would
-// make old files read differently.
+// The coat, fuzz, thin film, anisotropy and transmission fields, and the thickness, were added to
+// version 2 rather than starting version 3: each is optional, and its default leaves its layer
+// out, so every version 2 file written before them still means exactly what it did. A new
+// version is for a change that would make old files read differently.
 MaterialAsset ParseMaterialSource(const std::string_view text) {
    Json json;
    try {
@@ -265,6 +271,10 @@ MaterialAsset ParseMaterialSource(const std::string_view text) {
    reader.ReadTexture("specular_color_texture", material.specularColorTexture);
    reader.ReadFloat("specular_roughness_anisotropy", material.specularRoughnessAnisotropy, 0.0f, 1.0f);
    reader.ReadTexture("specular_roughness_anisotropy_texture", material.specularAnisotropyTexture);
+   reader.ReadFloat("transmission_weight", material.transmissionWeight, 0.0f, 1.0f);
+   reader.ReadColor("transmission_color", material.transmissionColor, 1.0f);
+   reader.ReadFloat("transmission_depth", material.transmissionDepth, 0.0f, s_Unlimited);
+   reader.ReadTexture("transmission_weight_texture", material.transmissionWeightTexture);
    reader.ReadFloat("coat_weight", material.coatWeight, 0.0f, 1.0f);
    reader.ReadColor("coat_color", material.coatColor, 1.0f);
    reader.ReadFloat("coat_roughness", material.coatRoughness, 0.0f, 1.0f);
@@ -295,6 +305,8 @@ MaterialAsset ParseMaterialSource(const std::string_view text) {
    reader.ReadFloat("thin_film_thickness_texture_min", material.thinFilmThicknessMin, 0.0f, s_Unlimited);
    reader.ReadTexture("occlusion_texture", material.occlusionTexture);
    reader.ReadFloat("occlusion_strength", material.occlusionStrength, 0.0f, 1.0f);
+   reader.ReadFloat("thickness", material.transmissionThickness, 0.0f, s_Unlimited);
+   reader.ReadTexture("thickness_texture", material.transmissionThicknessTexture);
    reader.ReadAlphaMode(material.alphaMode);
    reader.ReadFloat("alpha_cutoff", material.alphaCutoff, 0.0f, 1.0f);
    reader.ReadBool("double_sided", material.isDoubleSided);

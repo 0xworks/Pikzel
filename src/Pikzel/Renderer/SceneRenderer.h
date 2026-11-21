@@ -78,8 +78,10 @@ struct ScissorRect;
 //     HDR target (see below);
 //  4. the environment, as a skybox behind them (unless the SkyLight hides it);
 //  5. the scene colour copy: the HDR target as it now is, copied with a chain of blurrier mip
-//     levels for blended surfaces to read (see below), if the view has any blended surfaces;
-//  6. blended surfaces, back to front;
+//     levels for transmissive surfaces to read (see below), if the view has any transparent
+//     surfaces;
+//  6. transparent surfaces, back to front: blended ones, and transmissive ones, which refract
+//     the copy;
 //  7. bloom: the HDR target downsampled into a chain of ever smaller, blurrier images, and
 //     back up again, summing them (see Bloom.slang), unless the view turns it off;
 //  8. tone mapping, from the HDR target, with the bloom mixed in, into the caller's target;
@@ -111,15 +113,20 @@ struct ScissorRect;
 // and blurred. That needs the image behind it while it is being drawn, which the HDR target
 // cannot provide, since a texture cannot be read where it is being rendered into. So the main
 // pass is split in two: after the opaque surfaces and the skybox, the HDR target is copied into
-// the view's scene colour texture, and the blended surfaces are drawn in a second pass with the
-// copy bound in their frame set. Mip 0 is a full-size copy, so that clear glass is sharp; each
+// the view's scene colour texture, and the transparent surfaces (blended or transmissive) are
+// drawn in a second pass with the copy bound in their frame set. Mip 0 is a full-size copy, so that clear glass is sharp; each
 // further level is downsampled from the one before with Bloom.slang's 13-tap filter, so a rough
-// surface can read a blurrier level (see CopySceneColor). Only blended surfaces may read it:
+// surface can read a blurrier level (see CopySceneColor). Only the second pass may read it:
 // during the opaque pass it is bound, but holds nothing yet.
 //
-// A view with no blended surfaces skips the copy, the chain and the split, since nothing would
-// read them. The copy is of opaque surfaces only: a transmissive surface does not see other
-// blended surfaces behind it, nor anything off screen. See docs/SceneRenderer.md.
+// A transmissive surface is drawn in the second pass whatever its alpha mode, so that it comes
+// after the copy. Unless it is also alpha blended, it is drawn there as an opaque surface,
+// writing depth: its shader's output already includes what is seen through it, and writing
+// depth keeps the nearest face of a double-sided glass in front of its far side.
+//
+// A view with no transparent surfaces skips the copy, the chain and the split, since nothing
+// would read them. The copy is of opaque surfaces only: a transmissive surface does not see
+// other transparent surfaces behind it, nor anything off screen. See docs/SceneRenderer.md.
 //
 // Several views per frame
 // -----------------------
@@ -262,7 +269,7 @@ private:
       std::vector<DescriptorSet> bloomDownsampleSets;
       // Set i adds mip i + 1 into mip i.
       std::vector<DescriptorSet> bloomUpsampleSets;
-      // The copy of the opaque scene that blended surfaces read, with its mip chain (see "Scene
+      // The copy of the opaque scene that transmissive surfaces read, with its mip chain (see "Scene
       // colour" above). Set i writes mip i + 1 from mip i; mip 0 is copied, and needs none.
       std::optional<Texture> sceneColor;
       std::vector<DescriptorSet> sceneColorDownsampleSets;
@@ -346,7 +353,7 @@ private:
    void SkinMeshes(const Scene& scene, CommandList& commandList);
 
    // Collects one DrawItem per submesh of every MeshInstance into m_OpaqueItems and
-   // m_BlendedItems, sorted for drawing, and returns the box around them all. Skinned meshes
+   // m_TransparentItems, sorted for drawing, and returns the box around them all. Skinned meshes
    // are drawn as SkinMeshes left them for the frame.
    std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye);
 
@@ -365,7 +372,7 @@ private:
 
    // Records the copy of the HDR target (in the ColorAttachment state, and left in it) into the
    // view's scene colour texture, and the passes that build its mip chain, leaving every level
-   // in the ShaderResource state for the blended surfaces to read.
+   // in the ShaderResource state for the transparent surfaces to read.
    void CopySceneColor(CommandList& commandList, const ViewResources& resources);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
@@ -386,7 +393,7 @@ private:
    // Bilinear and clamped, for the bloom chain: blurring at the edge of the image repeats its
    // edge rather than wrapping light in from the opposite side.
    Sampler m_BloomSampler;
-   // Trilinear and clamped, for blended surfaces reading the scene colour chain: between levels
+   // Trilinear and clamped, for transmissive surfaces reading the scene colour chain: between levels
    // as well as texels, since the level comes from a roughness, and clamped so that a
    // refracted ray leaving the screen repeats its edge.
    Sampler m_SceneColorSampler;
@@ -465,7 +472,8 @@ private:
 
    // The current view's draws, kept between views only to reuse their memory.
    std::vector<DrawItem> m_OpaqueItems;
-   std::vector<DrawItem> m_BlendedItems;
+   // Blended and transmissive surfaces: drawn after the scene colour copy, back to front.
+   std::vector<DrawItem> m_TransparentItems;
 
    bool m_HasWarnedAboutLightCount = false;
    bool m_HasWarnedAboutSkyLightCount = false;

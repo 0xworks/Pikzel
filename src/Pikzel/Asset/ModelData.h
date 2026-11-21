@@ -118,9 +118,10 @@ enum class AlphaMode : uint8_t {
 // https://academysoftwarefoundation.github.io/OpenPBR/), as the importers convert it from
 // glTF's metallic-roughness model (see docs/AssetImport.md for the mapping).
 //
-// Only the parameters the renderer implements are here: OpenPBR's base, specular, emission and
-// geometry groups. The coat, fuzz, thin film, transmission and subsurface layers are added when
-// the renderer implements them (see docs/OpenPbrPlan.md). Each field is named after its
+// Only the parameters the renderer implements are here: OpenPBR's base, specular, transmission,
+// coat, fuzz, thin film, emission and geometry groups. Subsurface scattering, the transmission
+// medium's scattering and dispersion are added when the renderer implements them (see
+// docs/OpenPbrPlan.md). Each field is named after its
 // OpenPBR parameter in camelCase, and has the specification's default; the ranges in the
 // comments are the specification's too. Colors are linear (Rec.709 primaries).
 //
@@ -173,6 +174,24 @@ struct MaterialData {
    // direction in tangent space in red and green (mapped from -1 to 1 into 0 to 1), which
    // replaces the mesh tangent, and a multiplier of specular_roughness_anisotropy in blue.
    std::optional<uint32_t> specularAnisotropyImage;
+
+   // --- Transmission ---
+
+   // transmission_weight, 0 to 1: how much of the dielectric's body lets light through, refracted,
+   // rather than scattering it diffusely, as glass and water do. Metals are never transmissive.
+   float transmissionWeight = 0.0f;
+   // transmission_color, 0 to 1. With transmission_depth 0, a tint on the light passing through
+   // the surface. Above 0, the color white light takes on after travelling that depth inside the
+   // medium, which sets how strongly the medium absorbs each color (Beer-Lambert): a thin sliver
+   // is nearly clear, a thick block deeply colored.
+   std::array<float, 3> transmissionColor = {1.0f, 1.0f, 1.0f};
+   // transmission_depth, 0 and up, in metres: the distance at which transmitted light has
+   // transmission_color. 0 makes the color a tint rather than a medium. The OpenPBR specification
+   // takes its lengths in centimetres unless told otherwise; the engine uses metres for every length
+   // (see docs/OpenPbrPlan.md).
+   float transmissionDepth = 0.0f;
+   // transmission_weight in red (linear), as KHR_materials_transmission packs it.
+   std::optional<uint32_t> transmissionWeightImage;
 
    // --- Thin film ---
 
@@ -247,8 +266,9 @@ struct MaterialData {
    // cut out or ignored, is the alpha mode's choice.
    float geometryOpacity = 1.0f;
    // geometry_thin_walled: the surface is the boundary of a thin shell (a leaf, a soap
-   // bubble) rather than of a solid. Stored for the transmission and subsurface layers, which
-   // are the only parts of OpenPBR it changes.
+   // bubble, a window pane drawn as one face) rather than of a solid. Light passing through it is
+   // not bent, and travels no distance inside, so it is tinted by transmission_color as it is.
+   // Only transmission (and, later, subsurface scattering) depends on it.
    bool isThinWalled = false;
    // geometry_normal, as a tangent-space normal map (linear), with a scale on its tilt.
    std::optional<uint32_t> normalImage;
@@ -264,6 +284,15 @@ struct MaterialData {
    // Ambient occlusion in red (linear): how much of the environment each point sees.
    std::optional<uint32_t> occlusionImage;
    float occlusionStrength = 1.0f;
+
+   // The thickness of a transmissive solid, in metres in the mesh's own space, which a rasteriser
+   // needs to know where refracted light leaves the object and how far it travelled inside.
+   // OpenPBR has no thickness: it is defined for renderers that trace rays through the real
+   // geometry. Like glTF's KHR_materials_volume, from which it is imported, it is a per-material
+   // value, multiplied by its texture's green channel (linear). 0 refracts and absorbs nothing,
+   // as for a thin-walled surface. Unused by thin-walled surfaces.
+   float transmissionThickness = 0.0f;
+   std::optional<uint32_t> transmissionThicknessImage;
 
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;

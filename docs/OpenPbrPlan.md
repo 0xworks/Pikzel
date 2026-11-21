@@ -100,6 +100,19 @@ Done (2026-11-20). [Lighting.md](Lighting.md#how-the-lobes-combine) describes th
 
 Transmission first, planned in detail below; subsurface and volume scattering after it, planned when transmission is done. Each needs renderer features as well as shading:
 
+**Transmission, steps 1 to 5: done (2026-11-21).** Dispersion (step 6), subsurface and volume scattering are not done. [Lighting.md](Lighting.md#transmission) describes transmission and its approximations, [AssetImport.md](AssetImport.md#materials) the glTF and FBX mappings, and [SceneRenderer.md](SceneRenderer.md#scene-colour) how transmissive surfaces are drawn. Where the work differed from the plan:
+
+- **Transmissive surfaces write depth** unless they are blended (step 2). Without it, a double-sided glass object drew its far side over its near side. Blended surfaces behind a glass are hidden by it, which the copy already implied.
+- **Transmissive surfaces cast no shadows.** They are kept out of the shadow passes; coloured shadows need shadow maps that store transmittance.
+- **The coat's darkening sends light into transmission** (step 3). The light a coat reflects back down onto a transmissive body is transmitted, not absorbed, so the transmitted part is *1 − E_dielectric(v) × darkening* rather than *1 − E_dielectric(v)*. Found by the white furnace test, which lost 7% at grazing angles for glass under a coat otherwise.
+- **A metalness texture keeps transmission on.** A material counts as a metal, and skips transmission, only with a metalness of 1 and no metalness texture: glTF leaves the factor at 1 when a texture holds the metalness (`TransmissionRoughnessTest` does).
+- **Thin-walled surfaces, and solids with no thickness yet, use the color as a plain tint**, whatever their depth, since light travels no distance inside them.
+- **The base color texture is not folded into `transmission_color`,** only the factor: OpenPBR's transmission color has no texture.
+- **FBX has no thickness,** so FBX transmissive solids neither refract nor absorb until one is set.
+- **The material descriptor set has 17 textures** (transmission weight and thickness), so the device's pool still holds over 900 materials.
+- **Reference scenes** `TransmissionTest`, `TransmissionRoughnessTest`, `AttenuationTest` and `IORTestGrid` were checked by eye (see [Checking it](Lighting.md#checking-it)); `TransmissionThinwallTest`, `DragonAttenuation` and `MosquitoInAmber` were not. The roughness blur heuristic looked good enough on `TransmissionRoughnessTest`, which was compared with the Khronos screenshot, not the Khronos viewer itself.
+- **The material editor's Transmission group** was built and the editor runs, but the group has not been tried by hand.
+
 - **Prerequisites,** both built: an HDR render target with a separate tone mapping pass (see [HDR target](SceneRenderer.md#hdr-target)), and a copy of the opaque scene, with a chain of blurrier mip levels, that blended surfaces can read (see [Scene colour](SceneRenderer.md#scene-colour)).
 - **Transmission:** refraction through clear and rough glass and water, with absorption, and thin-walled surfaces for leaves, paper and bubbles. The steps below.
 - **Subsurface:** a screen-space diffusion pass (separable, as in Jimenez et al. 2015) for skin, wax and marble, with `subsurface_color` as plain diffuse until it exists, as the specification allows. Not planned in detail yet.
@@ -174,12 +187,11 @@ Each of these is a known artefact of refracting through a screen-space copy, sha
 
 #### Length units
 
-Open, to decide before step 1. Two lengths are involved: `transmission_depth` (and `subsurface_radius` later), which OpenPBR defines, and the engine's thickness, which glTF gives in the mesh's units, metres. This plan has so far recorded OpenPBR's lengths as centimetres; that needs confirming against the specification's text first, since some of its predecessors (Standard Surface) used scene units. If the specification does fix centimetres, the choices are:
+Decided (2026-11-21): **metres everywhere**, in `.pkmat` files, in the engine and in the shader. Confirmed against the specification (v1.1.2, its Metadata section): it gives lengths in centimetres unless a unit is given, "If no unit is given, the length is assumed to be in centimeters". So a `.pkmat` `transmission_depth` is the specification's value divided by 100. Two lengths are involved: `transmission_depth` (and `subsurface_radius` later), which OpenPBR defines, and the engine's thickness, which glTF gives in the mesh's units, metres.
 
-- **Metres in `.pkmat` files and in the engine** (recommended). The engine, glTF and the physics all work in metres, so imported values need no conversion and the editor shows the units the rest of the editor uses. The cost is that a `.pkmat` value under an OpenPBR name differs from the specification's by a factor of 100, which `MaterialFile.h` and the editor's tooltips must say. Exchanging OpenPBR files with other tools is not a goal (see [Not in this plan](#not-in-this-plan)).
-- **Centimetres in `.pkmat` files, metres in the engine.** Files then match the specification exactly, as the parameter names do, and the importer and the loader convert. Every reader of a file must remember which unit each length has.
+The engine, glTF and the physics all work in metres, so imported values need no conversion and the editor shows the units the rest of the editor uses. The alternative, centimetres in `.pkmat` files to match the specification and metres inside the engine, would make every reader of a file remember which unit each length has. Exchanging OpenPBR files with other tools is not a goal (see [Not in this plan](#not-in-this-plan)).
 
-Either way the shader sees metres.
+The cost: a `.pkmat` value under an OpenPBR name differs from the specification's by a factor of 100. `MaterialFile.h` and the editor's tooltips say so.
 
 #### Tests
 
@@ -213,7 +225,7 @@ Decided on 2026-11-20, except where noted.
 - **Emission in nits.** OpenPBR's `emission_luminance` is in nits (cd/m²). The engine currently adds emission after exposure, relative to display white, so an emissive factor of 1 shows as white at any exposure. Tier 1 switches to nits, making emission physical and consistent with lights and the sky (`Intensity`); glTF's unitless emission gets a documented conversion factor. Emissive surfaces then respond to exposure like everything else. Done in tier 1: the factor, `GltfEmissionLuminance`, is 1.2 × 2¹⁵ ≈ 39,000 nits, display white at the default exposure of EV100 15, so imported models look as before in the default lighting (see [Emission](Lighting.md#emission)).
 - **Version 1 material files: refused.** Decided while implementing tier 1, replacing the plan to convert them: few existed, and the user deletes them.
 - **Coat darkening: 0 on glTF import, 1 when authored.** glTF's clearcoat has no darkening, so importing with `coat_darkening = 0` matches other glTF viewers. Materials made in the editor start with OpenPBR's default of 1, which is more realistic.
-- **Length units in tier 3: open.** `transmission_depth` and `subsurface_radius` are lengths, and the engine works in metres. The options and a recommendation are in [Length units](#length-units).
+- **Length units in tier 3: metres.** `transmission_depth` and `subsurface_radius` are stored and used in metres, like every other length in the engine, even where the specification uses another unit. See [Length units](#length-units).
 - **Color space: linear Rec.709.** OpenPBR recommends ACEScg for exchange. The engine keeps rendering in linear Rec.709 (sRGB primaries): ACEScg is metadata for exchanging OpenPBR files, which the engine does not do.
 
 ## Not in this plan
