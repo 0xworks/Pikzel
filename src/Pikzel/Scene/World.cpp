@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/World.h"
+#include "Pikzel/Core/Profiler.h"
 
 #include <algorithm>
 #include <utility>
@@ -11,6 +12,7 @@ World::World(AssetManager& assets, std::vector<InputAction> actions)
 
 
 void World::SetScene(Scene scene) {
+   PKZL_PROFILE_FUNCTION();
    // Cleared while the old scene is still there, as gameplay systems may tidy up against it
    // (scripts get OnDestroy, see Scripting/ScriptSystem.h).
    ClearRuntimeState();
@@ -25,6 +27,7 @@ void World::SetScene(Scene scene) {
 
 
 void World::Update(InputFrame input, const float deltaTime) {
+   PKZL_PROFILE_FUNCTION();
    // 1. Clock.
    const float frameTime = std::clamp(deltaTime, 0.0f, MaxDeltaTime);
    const bool isAdvancing = !m_IsPaused || m_IsStepRequested;
@@ -54,6 +57,7 @@ void World::Update(InputFrame input, const float deltaTime) {
    const bool isRunningGame = m_IsSimulating && isAdvancing;
    GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .physics = m_Physics, .deltaTime = m_DeltaTime};
    if (isRunningGame) {
+      PKZL_PROFILE_SCOPE("Gameplay");
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
          system->Update(context);
       }
@@ -76,6 +80,7 @@ void World::Update(InputFrame input, const float deltaTime) {
 
    // 7. Late gameplay.
    if (isRunningGame) {
+      PKZL_PROFILE_SCOPE("Late gameplay");
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
          system->LateUpdate(context);
       }

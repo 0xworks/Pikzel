@@ -1,10 +1,12 @@
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/Frustum.h"
 #include "Pikzel/Renderer/GpuLight.h"
+#include "Pikzel/Renderer/GpuProfiler.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Renderer/ShaderTypes.h"
@@ -1062,6 +1064,7 @@ std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const Materi
 // staging ring on a transfer queue, without waiting, is the full solution, for when
 // streaming large worlds needs it.
 bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration timeBudget) {
+   PKZL_PROFILE_FUNCTION();
    const auto start = std::chrono::steady_clock::now();
    bool hasUploaded = false;
    const auto isOverBudget = [&] {
@@ -1290,6 +1293,7 @@ const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const MeshInstance& instanc
 // A panorama still loading, or one that failed, is replaced by the sky, so the scene is
 // always lit by something.
 const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
+   PKZL_PROFILE_FUNCTION();
    if (!skyLight.Panorama.IsNull()) {
       EnvironmentSlot& slot = RequestEnvironment(skyLight.Panorama);
       if (!slot.resource && !slot.isFailed) {
@@ -1381,6 +1385,8 @@ std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) cons
 
 
 void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "Skinning");
    const uint32_t inFlightIndex = m_InFlightIndex;
    std::unordered_map<uint32_t, SkinnedDraw>& skinnedDraws = m_SkinnedDraws[inFlightIndex];
    skinnedDraws.clear();
@@ -1478,6 +1484,7 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
 
 
 std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
+   PKZL_PROFILE_FUNCTION();
    const uint32_t inFlightIndex = m_InFlightIndex;
    m_OpaqueItems.clear();
    m_TransparentItems.clear();
@@ -1668,6 +1675,7 @@ SceneRenderer::EntityIdResources& SceneRenderer::AcquireEntityIdResources() {
 
 
 void SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+   PKZL_PROFILE_FUNCTION();
    assert(inFlightIndex < m_ViewResources.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
    m_InFlightIndex = inFlightIndex;
    m_ViewCount = 0;
@@ -1712,6 +1720,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& fra
 
 
 void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget) {
+   PKZL_PROFILE_FUNCTION();
    assert(m_HasBegunFrame && m_BoundEnvironment != nullptr && "Call BeginFrame before Render");
    ViewResources& resources = AcquireViewResources();
    const EnvironmentMaps& environmentMaps = *m_BoundEnvironment;
@@ -1783,6 +1792,8 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // fragment shaders to finish reading them, and the previous view's, if this frame has
    // several. The transitions cover every layer.
    if (hasCascades) {
+      PKZL_PROFILE_SCOPE("Cascade shadows");
+      PKZL_PROFILE_GPU_SCOPE(commandList, "Cascade shadows");
       commandList.TransitionTexture(m_CascadeShadowMap, TextureState::ShaderResource, TextureState::DepthAttachment);
       for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
          DrawShadowCasters(commandList, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, [&](const DrawItem& item) {
@@ -1797,25 +1808,29 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // pass's view, or entirely beyond the light's range, where the light does not reach.
    // Layers no light uses this frame are left as they are: no light's shadowIndex refers to
    // them.
-   if (localShadows.spotCount > 0) {
-      commandList.TransitionTexture(m_SpotShadowMaps, TextureState::ShaderResource, TextureState::DepthAttachment);
-   }
-   if (localShadows.pointCount > 0) {
-      commandList.TransitionTexture(m_PointShadowMaps, TextureState::ShaderResource, TextureState::DepthAttachment);
-   }
-   for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
-      const LocalShadowPassData& pass = localShadows.passes[i];
-      const RenderTarget target = (pass.isPointLight ? m_PointShadowMaps : m_SpotShadowMaps).GetRenderTarget(pass.layer);
-      DrawShadowCasters(commandList, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, [&](const DrawItem& item) {
-         const rtm::vector4f center = item.GetCenter();
-         return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(pass.viewProjection, center, item.radius);
-      });
-   }
-   if (localShadows.spotCount > 0) {
-      commandList.TransitionTexture(m_SpotShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
-   }
-   if (localShadows.pointCount > 0) {
-      commandList.TransitionTexture(m_PointShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
+   {
+      PKZL_PROFILE_SCOPE("Local shadows");
+      PKZL_PROFILE_GPU_SCOPE(commandList, "Local shadows");
+      if (localShadows.spotCount > 0) {
+         commandList.TransitionTexture(m_SpotShadowMaps, TextureState::ShaderResource, TextureState::DepthAttachment);
+      }
+      if (localShadows.pointCount > 0) {
+         commandList.TransitionTexture(m_PointShadowMaps, TextureState::ShaderResource, TextureState::DepthAttachment);
+      }
+      for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
+         const LocalShadowPassData& pass = localShadows.passes[i];
+         const RenderTarget target = (pass.isPointLight ? m_PointShadowMaps : m_SpotShadowMaps).GetRenderTarget(pass.layer);
+         DrawShadowCasters(commandList, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, [&](const DrawItem& item) {
+            const rtm::vector4f center = item.GetCenter();
+            return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(pass.viewProjection, center, item.radius);
+         });
+      }
+      if (localShadows.spotCount > 0) {
+         commandList.TransitionTexture(m_SpotShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
+      }
+      if (localShadows.pointCount > 0) {
+         commandList.TransitionTexture(m_PointShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
+      }
    }
 
    PrepareViewTargets(resources, colorTarget.GetWidth(), colorTarget.GetHeight());
@@ -1872,29 +1887,33 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
    };
 
-   for (const DrawItem& item : m_OpaqueItems) {
-      draw(item);
-   }
+   {
+      PKZL_PROFILE_SCOPE("Opaque pass");
+      PKZL_PROFILE_GPU_SCOPE(commandList, "Opaque pass");
+      for (const DrawItem& item : m_OpaqueItems) {
+         draw(item);
+      }
 
-   // The skybox, after opaque geometry so that the depth test skips the pixels it covers,
-   // and before transparent surfaces, which must be drawn over it. The view's translation is
-   // left out: the environment is infinitely far away. Clip space goes back to a world
-   // direction through the inverse view-projection, then into the environment's space; with
-   // row vectors the matrix applied first is on the left.
-   if (m_IsBackgroundVisible) {
-      const rtm::matrix4x4f& viewMatrix = view.viewMatrix;
-      const rtm::vector4f noTranslation = rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f);
-      const rtm::matrix4x4f viewRotation = rtm::matrix_set(viewMatrix.x_axis, viewMatrix.y_axis, viewMatrix.z_axis, noTranslation);
-      const rtm::matrix4x4f toEnvironment = rtm::matrix_set(rtm::vector_set_w(worldToEnvironment.x_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.y_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.z_axis, 0.0f), noTranslation);
-      const SkyboxConstants skyboxConstants = {
-         .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection)), toEnvironment)),
-         .scale = m_EnvironmentIntensity * frameConstants.exposure,
-      };
-      commandList.BindPipeline(m_SkyboxPipeline);
-      commandList.BindDescriptorSet(0, m_SkyboxSet);
-      commandList.PushConstants(skyboxConstants);
-      commandList.Draw(3);
-      boundPipeline = nullptr;
+      // The skybox, after opaque geometry so that the depth test skips the pixels it covers,
+      // and before transparent surfaces, which must be drawn over it. The view's translation is
+      // left out: the environment is infinitely far away. Clip space goes back to a world
+      // direction through the inverse view-projection, then into the environment's space; with
+      // row vectors the matrix applied first is on the left.
+      if (m_IsBackgroundVisible) {
+         const rtm::matrix4x4f& viewMatrix = view.viewMatrix;
+         const rtm::vector4f noTranslation = rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f);
+         const rtm::matrix4x4f viewRotation = rtm::matrix_set(viewMatrix.x_axis, viewMatrix.y_axis, viewMatrix.z_axis, noTranslation);
+         const rtm::matrix4x4f toEnvironment = rtm::matrix_set(rtm::vector_set_w(worldToEnvironment.x_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.y_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.z_axis, 0.0f), noTranslation);
+         const SkyboxConstants skyboxConstants = {
+            .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection)), toEnvironment)),
+            .scale = m_EnvironmentIntensity * frameConstants.exposure,
+         };
+         commandList.BindPipeline(m_SkyboxPipeline);
+         commandList.BindDescriptorSet(0, m_SkyboxSet);
+         commandList.PushConstants(skyboxConstants);
+         commandList.Draw(3);
+         boundPipeline = nullptr;
+      }
    }
 
    // Transparent surfaces (blended or transmissive), in a second pass over the same targets,
@@ -1907,6 +1926,8 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    // A view with no transparent surfaces skips the copy and the split entirely: nothing would
    // read the copy, and the copy and its chain cost about as much as a full-screen pass.
    if (!m_TransparentItems.empty()) {
+      PKZL_PROFILE_SCOPE("Transparent pass");
+      PKZL_PROFILE_GPU_SCOPE(commandList, "Transparent pass");
       commandList.EndRendering();
       CopySceneColor(commandList, resources);
       commandList.BeginRendering({.colorTarget = &hdrTarget, .depthTarget = &depthTarget});
@@ -1936,17 +1957,21 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       .bloomStrength = isBloomEnabled ? std::min(view.bloomStrength, 1.0f) : 0.0f,
       .bloomScale = 1.0f / static_cast<float>(bloomTexture.GetMipCount()),
    };
-   commandList.BeginRendering({.colorTarget = &colorTarget});
-   commandList.BindPipeline(m_ToneMapPipeline);
-   commandList.BindDescriptorSet(0, resources.toneMapSet);
-   commandList.PushConstants(toneMapConstants);
-   commandList.Draw(3);
+   {
+      PKZL_PROFILE_SCOPE("Tone map");
+      PKZL_PROFILE_GPU_SCOPE(commandList, "Tone map");
+      commandList.BeginRendering({.colorTarget = &colorTarget});
+      commandList.BindPipeline(m_ToneMapPipeline);
+      commandList.BindDescriptorSet(0, resources.toneMapSet);
+      commandList.PushConstants(toneMapConstants);
+      commandList.Draw(3);
 
-   if (view.isSkeletonViewEnabled || !view.debugLines.empty()) {
-      DrawLines(scene, view, rtm::matrix_mul(view.viewMatrix, projection), commandList, resources.lineVertices);
+      if (view.isSkeletonViewEnabled || !view.debugLines.empty()) {
+         DrawLines(scene, view, rtm::matrix_mul(view.viewMatrix, projection), commandList, resources.lineVertices);
+      }
+
+      commandList.EndRendering();
    }
-
-   commandList.EndRendering();
 }
 
 
@@ -2016,6 +2041,8 @@ void SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t 
 // other way. Each barrier also makes the next pass wait for the one before, whose result it
 // reads. No barrier ever covers a level that a pass is still using in another state.
 void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& resources) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "Bloom");
    using enum TextureState;
    const Texture& bloom = *resources.bloomTexture;
    const uint32_t mipCount = bloom.GetMipCount();
@@ -2061,6 +2088,8 @@ void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& r
 // ColorAttachment to CopySource and back, which also makes the copy wait for the opaque
 // surfaces and the skybox to be drawn, and the transparent surfaces wait for the copy to read it.
 void SceneRenderer::CopySceneColor(CommandList& commandList, const ViewResources& resources) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "Scene colour copy");
    using enum TextureState;
    const Texture& hdr = *resources.hdrTarget;
    const Texture& sceneColor = *resources.sceneColor;
@@ -2164,6 +2193,8 @@ void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, 
 
 
 void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "Entity IDs");
    assert(m_HasBegunFrame && "Call BeginFrame before rendering entity ids");
    EntityIdResources& resources = AcquireEntityIdResources();
 

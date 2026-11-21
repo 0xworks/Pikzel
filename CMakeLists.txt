@@ -51,6 +51,18 @@ endif()
 # Turn off to check that every source file includes what it uses.
 option(PKZL_USE_PCH "Use precompiled headers for the larger Pikzel targets" ON)
 
+# Profiling with Tracy (see docs/Profiling.md). Off by default: an instrumented program runs a
+# profiler thread and listens on a socket, which a normal build has no use for, and timings from
+# an unoptimised debug build mislead more than they help. The windows-x64-profile and
+# linux-profile presets turn it on in an optimised build. With it off, the PKZL_PROFILE_* macros
+# expand to nothing and Tracy is neither downloaded nor linked.
+option(PKZL_ENABLE_PROFILING "Instrument the engine for the Tracy profiler" OFF)
+# With profiling on, Tracy's tools (the profiler GUI, tracy-capture and tracy-csvexport) are built
+# too, from the same Tracy source, so that their versions match, and put in bin beside the
+# programs (see cmake/Dependencies.cmake).
+include(CMakeDependentOption)
+cmake_dependent_option(PKZL_BUILD_TRACY_PROFILER "Build the Tracy profiler GUI, tracy-capture and tracy-csvexport into bin (needs PKZL_ENABLE_PROFILING)" ON "PKZL_ENABLE_PROFILING" OFF)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerOptions)
 include(PrecompiledHeaders)

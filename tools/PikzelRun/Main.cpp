@@ -26,6 +26,7 @@
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Input/InputCodes.h"
 #include "Pikzel/Input/InputState.h"
@@ -203,6 +204,7 @@ bool Run(const Arguments& arguments) {
          std::this_thread::sleep_until(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(static_cast<float>(frame) * s_DeltaTime)));
       }
       world.Update(MakeInput(arguments.holds, frame), s_DeltaTime);
+      PKZL_PROFILE_FRAME();
    }
    PKZL_LOG_INFO("Stopped after {} frames ({:.1f} s)", arguments.frameCount, static_cast<float>(arguments.frameCount) * s_DeltaTime);
    return true;

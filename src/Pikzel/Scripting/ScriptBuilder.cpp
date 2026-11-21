@@ -2,6 +2,7 @@
 
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Platform/Process.h"
 
 #include <algorithm>
@@ -280,6 +281,7 @@ bool ScriptBuilder::StartBuild() {
       .copyDirectory = std::move(copyDirectory),
    };
    m_Build = std::async(std::launch::async, [job = std::move(job)] {
+      PKZL_PROFILE_SCOPE("Build scripts");
       return RunBuild(job);
    });
    return true;

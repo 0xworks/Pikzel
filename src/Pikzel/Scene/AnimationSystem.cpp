@@ -8,6 +8,7 @@
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
@@ -120,6 +121,7 @@ AssetHandle<BoneMaskAsset>& AnimationSystem::RequestMask(const AssetId id) {
 
 
 void AnimationSystem::LoadAssets(const Scene& scene) {
+   PKZL_PROFILE_FUNCTION();
    scene.Each<const SkeletonPose>([&](Entity, const SkeletonPose& pose) {
       if (!pose.Skeleton.IsNull()) {
          Wait(RequestSkeleton(pose.Skeleton));
@@ -558,6 +560,7 @@ bool AnimationSystem::PlayGraph(const Scene& scene, const Entity entity, const E
 
 
 void AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willApplyRootMotion) {
+   PKZL_PROFILE_FUNCTION();
    ++m_UpdateCount;
    // Every skeleton starts the update in its rest pose, and Animators play their clips over
    // it. A skeleton that nothing animates, because its Animator was removed or it never had
@@ -704,6 +707,7 @@ std::vector<IKDebugChain> AnimationSystem::InspectIK(const Scene& scene, const E
 // update from the current Transforms, so it stays right whatever moves or turns the
 // entities in between.
 void AnimationSystem::ApplyRootMotion(Scene& scene) const {
+   PKZL_PROFILE_FUNCTION();
    scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
       // Most characters are not moving, and some are moved by something else: leave their
       // Transforms exactly as they are.

@@ -1,5 +1,6 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Physics/Box3DConversions.h"
 #include "Pikzel/Physics/Box3DJoints.h"
 #include "Pikzel/Physics/CollisionFilters.h"
@@ -1220,6 +1221,7 @@ PhysicsWorld::~PhysicsWorld() = default;
 
 
 void PhysicsWorld::Update(Scene& scene, const float deltaTime) {
+   PKZL_PROFILE_FUNCTION();
    if (B3_IS_NULL(m_Impl->worldId)) {
       m_Impl->Create();
    }

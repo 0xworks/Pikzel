@@ -444,6 +444,101 @@ if(PKZL_BUILD_TESTS)
    list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
 endif()
 
+# Tracy: frame profiler. Only fetched when PKZL_ENABLE_PROFILING is on (see the top-level
+# CMakeLists.txt and docs/Profiling.md).
+#
+# Tracy is a client library compiled into the program, which records timed zones, frame marks,
+# plots and messages, and streams them over a socket to the Tracy profiler GUI, a separate
+# program. It was chosen because it is the established open-source frame profiler for games:
+# nanosecond-resolution CPU zones cheap enough to leave in shipping-quality code, GPU zones,
+# lock and memory tracking, and a viewer good enough that there is no reason to write one.
+#
+# The client and the GUI talk over a network protocol that changes between releases, so the GUI
+# must be the same version as the tag below.
+#
+# Options, set as cache entries so that a build directory can override them:
+#  - TRACY_ENABLE: compiles the client in. Without it Tracy's macros are empty; Pikzel's own
+#    macros (Core/Profiler.h) go further and do not include Tracy at all.
+#  - TRACY_ON_DEMAND: records nothing until a profiler connects. Without it, the client buffers
+#    everything from the moment the program starts, which grows without limit if nothing ever
+#    connects. With it, an instrumented build that is not being profiled pays only for a flag
+#    check per zone.
+#  - TRACY_ONLY_LOCALHOST: the client listens on the loopback interface only. By default it
+#    accepts connections from anywhere on the network and announces itself there, which a
+#    development build has no need for. Turn it off to profile a program on another machine.
+#  - TRACY_NO_CRASH_HANDLER: Tracy's crash handler catches access violations, to send the last
+#    of the profile before the program dies. The .NET runtime that runs C# scripts raises
+#    access violations on purpose, to turn null dereferences into NullReferenceExceptions, and
+#    Tracy would take those for crashes and end the program.
+if(PKZL_ENABLE_PROFILING)
+   set(TRACY_ENABLE ON CACHE BOOL "")
+   set(TRACY_ON_DEMAND ON CACHE BOOL "")
+   set(TRACY_ONLY_LOCALHOST ON CACHE BOOL "")
+   set(TRACY_NO_CRASH_HANDLER ON CACHE BOOL "")
+
+   FetchContent_Declare(
+      tracy
+      GIT_REPOSITORY https://github.com/wolfpld/tracy.git
+      GIT_TAG v0.15.0
+      GIT_SHALLOW TRUE
+      SYSTEM
+   )
+   FetchContent_MakeAvailable(tracy)
+
+   # Tracy's tools are built from the same source, so that their versions always match the
+   # client's, and copied into the runtime output directory beside the programs they profile:
+   #  - tracy-profiler: the profiler GUI, which connects to an instrumented program.
+   #  - tracy-capture: records a trace from the command line, with no GUI, into a .tracy file that
+   #    the profiler opens later; for example from PikzelRun on a build machine.
+   #  - tracy-csvexport: prints a trace's zone statistics as CSV, for scripts and comparisons.
+   #
+   # Each is built as an external project, which configures and builds it as a separate CMake
+   # project at build time, rather than with add_subdirectory. They are applications with their
+   # own settings (C++20, link-time optimisation, AVX2) and their own copies of libraries (GLFW,
+   # Dear ImGui, zstd, capstone and others), fetched by their own builds; in this build tree they
+   # would clash with the engine's targets and options. They are always built optimised, whatever
+   # the engine's build type, and only once: they are not rebuilt unless their build directories
+   # are deleted. Their downloads share one cache, so each library is fetched once.
+   #
+   # The profiler's build also downloads pandoc (to embed its user manual) into the user's cache
+   # directory. On Linux it needs the Wayland, EGL, xkbcommon and wayland-protocols development
+   # packages (or configure with PKZL_BUILD_TRACY_PROFILER=OFF and install the tools some other
+   # way).
+   if(PKZL_BUILD_TRACY_PROFILER)
+      include(ExternalProject)
+
+      # Builds Tracy's tool `name` (a target of the project in the Tracy source's `subdirectory`)
+      # and copies its executable into the runtime output directory.
+      function(pikzel_add_tracy_tool name subdirectory)
+         ExternalProject_Add(
+            ${name}
+            SOURCE_DIR "${tracy_SOURCE_DIR}/${subdirectory}"
+            BINARY_DIR "${CMAKE_BINARY_DIR}/tracy-tools/${name}"
+            PREFIX "${CMAKE_BINARY_DIR}/tracy-tools/${name}-prefix"
+            CMAKE_ARGS
+               -DCMAKE_BUILD_TYPE=Release
+               -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+               -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+               -DCPM_SOURCE_CACHE=${CMAKE_BINARY_DIR}/tracy-tools/cpm-cache
+               # As for the engine (see the top-level CMakeLists.txt): the tools do not use C++20
+               # modules, and with scanning on, some CMake versions fail to build their C libraries.
+               -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+            BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target ${name}
+            INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different "<BINARY_DIR>/${name}${CMAKE_EXECUTABLE_SUFFIX}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            # In Ninja's console pool, so they build one at a time, showing their progress, rather
+            # than three large builds competing with each other and the engine's for the CPU.
+            USES_TERMINAL_CONFIGURE TRUE
+            USES_TERMINAL_BUILD TRUE
+         )
+         set_target_properties(${name} PROPERTIES FOLDER "ThirdParty")
+      endfunction()
+
+      pikzel_add_tracy_tool(tracy-profiler profiler)
+      pikzel_add_tracy_tool(tracy-capture capture)
+      pikzel_add_tracy_tool(tracy-csvexport csvexport)
+   endif()
+endif()
+
 # Slang: shader compiler.
 #
 # Shaders are compiled at build time by the slangc command-line compiler (see Shaders.cmake),
@@ -507,7 +602,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain TracyClient)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

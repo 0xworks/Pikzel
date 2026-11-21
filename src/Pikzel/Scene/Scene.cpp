@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Scene/Components/Socket.h"
 
 #include <rtm/matrix3x4f.h>
@@ -144,6 +145,7 @@ bool Scene::IsAncestorOf(const Entity ancestor, const Entity entity) const {
 
 
 void Scene::UpdateWorldTransforms() {
+   PKZL_PROFILE_FUNCTION();
    // Depth-first from each root, so that an entity is always visited after its parent and
    // its parent's world transform is ready. Each stack entry carries the parent's world
    // transform with it, so nothing needs to be looked up twice. The world transform is

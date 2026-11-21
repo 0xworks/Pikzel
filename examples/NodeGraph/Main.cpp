@@ -26,6 +26,7 @@
 #include "MathNodes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/GraphValidation.h"
@@ -175,6 +176,7 @@ public:
 
    void Run() {
       while (!m_Window.ShouldClose()) {
+         PKZL_PROFILE_FRAME();
          pk::Window::PollEvents();
          if (m_Window.IsMinimized()) {
             pk::Window::WaitEvents();

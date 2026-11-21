@@ -86,6 +86,7 @@ The project is built around the following technologies.
 | meshoptimizer | Mesh optimisation |
 | KTX-Software | Texture processing |
 | spdlog | Logging |
+| Tracy | Profiling |
 | Catch2 | Unit testing |
 
 Additional libraries and technologies may be introduced as development progresses.
@@ -230,6 +231,21 @@ build/windows-x64-debug/bin/HelloTriangle --d3d12
 The larger targets (the engine, the editor, the ImGui layer and the tests) use precompiled headers for the standard library and the large third-party headers. This roughly halves a full rebuild. It is on by default (`PKZL_USE_PCH`). Every source file still includes what it uses, so configure with `PKZL_USE_PCH=OFF` to check that a change hasn't come to rely on the precompiled header. See [`cmake/PrecompiledHeaders.cmake`](cmake/PrecompiledHeaders.cmake) for what is included and why.
 
 
+#### Profiling (Tracy)
+
+The engine is instrumented for the [Tracy](https://github.com/wolfpld/tracy) profiler: CPU zones for the frame's steps, GPU timings for the renderer's passes, and frame marks. It is off by default (`PKZL_ENABLE_PROFILING`), and the instrumentation then compiles to nothing. The profile presets turn it on in an optimised build:
+
+```bash
+cmake --preset windows-x64-profile
+```
+
+```bash
+cmake --build --preset windows-x64-profile
+```
+
+This also builds the Tracy profiler, from the same source so that the versions match, into `build/windows-x64-profile/bin/tracy-profiler.exe`, with the `tracy-capture` and `tracy-csvexport` command-line tools beside it. Run a program from that folder, start the profiler beside it and connect. See [`docs/Profiling.md`](docs/Profiling.md) for what is instrumented and how.
+
+
 #### Tests
 
 Unit tests use [Catch2](https://github.com/catchorg/Catch2) and are built by default (`PKZL_BUILD_TESTS`). Run them with:
@@ -250,7 +266,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/OpenPbrPlan.md`](docs/OpenPbrPlan.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md) and [`docs/Editor.md`](docs/Editor.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/OpenPbrPlan.md`](docs/OpenPbrPlan.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md), [`docs/Editor.md`](docs/Editor.md) and [`docs/Profiling.md`](docs/Profiling.md)) |
 
 
 ## Project Status
@@ -267,7 +283,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Windowing and input (GLFW)
 - [x] Unit test framework (Catch2)
 - [ ] Job system
-- [ ] Profiling (Tracy)
+- [x] Profiling (Tracy): CPU zones, GPU pass timings and frame marks, compiled out unless enabled
 - [ ] Memory allocation strategy (`std::pmr` where it helps)
 
 ### Rendering
