@@ -41,11 +41,11 @@ Keeping EnTT behind this boundary is what lets the storage be changed later (see
 
 ### Queries declare what they read and write
 
-`Each<Components...>` passes components listed as `const` by const reference and the rest by mutable reference. On a `const Scene`, every listed component must be `const`. This makes the template argument list an exact statement of what a loop reads and what it writes. For now that is documentation and type safety; when the job system arrives, it is the information a scheduler needs to decide which loops can run at the same time. No separate dependency declaration will be needed.
+`Each<Components...>` passes components listed as `const` by const reference and the rest by mutable reference. On a `const Scene`, every listed component must be `const`. This makes the template argument list an exact statement of what a loop reads and what it writes. For now that is documentation and type safety: the job system (see [JobSystem.md](JobSystem.md)) does not schedule loops by it, since `World`'s steps run one after another. It is, though, the information a scheduler would need to decide which loops can run at the same time, with no separate dependency declaration.
 
 ### Rules that keep it simple
 
-- **Single-threaded.** A Scene is not internally synchronised. Parallel work over a scene will come with the job system, built on the access declarations above.
+- **Structure changes on one thread.** A Scene is not internally synchronised. Jobs may work over it in parallel, as animation does when it poses characters (see [Animation.md](Animation.md#threading)), as long as they make no structural changes, each writes only the components of the entities it was given, and nothing writes what they read while they run (see [Rules for jobs](JobSystem.md#rules-for-jobs)).
 - **No structural changes during iteration.** Adding or removing components of a type being iterated, or creating or destroying entities, inside `Each` is not allowed. Deferred changes (command buffers) will lift this when they are needed.
 - **References are short-lived.** A reference returned by `Get` stays valid until a component of the same type is added to or removed from any entity, since that can reallocate the type's storage. Store `Entity` handles, not component pointers.
 

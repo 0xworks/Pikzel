@@ -1,6 +1,6 @@
 # ECS Storage and the Job System
 
-This note records why Pikzel uses EnTT's sparse-set storage rather than an archetype ECS, and how the scene layer should be shaped so that a job system can be added later without revisiting that choice. The scene layer itself is described in [Scene.md](Scene.md); the job system does not exist yet.
+This note records why Pikzel uses EnTT's sparse-set storage rather than an archetype ECS, and how the scene layer is shaped so that the job system can work over it without revisiting that choice. The scene layer itself is described in [Scene.md](Scene.md), and the job system in [JobSystem.md](JobSystem.md). The note was written before the job system existed; [Where things stand](#where-things-stand) says which of its decisions have since been carried out.
 
 ## The two storage models
 
@@ -46,7 +46,7 @@ The profile archetype storage is optimised for (very large numbers of homogeneou
 
 ## Alternatives considered
 
-- **Flecs.** Mature and fast, with relationships, a query language and tooling. It is also a framework that owns scheduling, with its own pipeline, phases and worker threads. That overlaps with the job system Pikzel intends to build, makes it harder to keep ECS details inside the scene layer, and its large C core is a poor fit for the codebase's educational goal.
+- **Flecs.** Mature and fast, with relationships, a query language and tooling. It is also a framework that owns scheduling, with its own pipeline, phases and worker threads. That overlaps with the job system Pikzel intended to build (and since has), makes it harder to keep ECS details inside the scene layer, and its large C core is a poor fit for the codebase's educational goal.
 - **gaia-ecs.** A smaller C++ archetype ECS with chunks and a job system. Less proven, with a narrow maintainer base.
 - **A custom archetype ECS.** High educational value and a reasonable size (tables, transitions between them, query caches, command buffers), but a real diversion from the engine's stated focus areas. Worth reconsidering only if measurement justifies it.
 
@@ -61,3 +61,13 @@ Use EnTT, and shape the scene layer so that the storage choice stays contained:
 3. **Route structural changes through command buffers** from the start, even before anything runs in parallel.
 4. **Introduce parallelism in stages.** First run non-conflicting systems concurrently. Then add a parallel-for over a query's index ranges. Do not attempt per-chunk pipelining.
 5. **Revisit only on evidence.** If profiling shows multi-component iteration to be a bottleneck, first try an owning group for the hot query. Replacing the storage with an archetype implementation behind the same API is the last resort, and points 1 to 3 are what keep that option open.
+
+## Where things stand
+
+The job system now exists (see [JobSystem.md](JobSystem.md)), and the decisions above have played out as follows:
+
+1. **EnTT is behind `Scene` and `Entity`**, as planned.
+2. **Component access is declared** by the template arguments of `Each` (see [Scene.md](Scene.md#queries-declare-what-they-read-and-write)). No scheduler reads it yet: `World`'s steps run one after another, each depending on the last, so there are no systems to run side by side (see [Counters, not task graphs](JobSystem.md#design-decisions)).
+3. **Command buffers have not been added.** Structural changes during iteration are still not allowed, and parallel jobs make none.
+4. **Parallelism came within systems first**, the reverse of the order planned. Animation splits its characters into index ranges with `ParallelFor` (see [Animation.md](Animation.md#threading)), and Box3D spreads its steps over the job system itself. Index-range splitting has been sufficient, as expected for per-character work.
+5. **No owning groups or storage changes** have been needed so far.

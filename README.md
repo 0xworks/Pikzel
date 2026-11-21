@@ -122,7 +122,7 @@ Planned functionality includes:
 
 ### Asset Compiler
 
-A separate asset-processing pipeline converts source assets into runtime-ready resources (see [docs/AssetSystem.md](docs/AssetSystem.md)). Sources carry their ids and import settings in `.meta` files, and compile into binary assets that load without parsing. The editor compiles a project as it changes; `PikzelAssetCompiler` does the same from the command line:
+A separate asset-processing pipeline converts source assets into runtime-ready resources (see [docs/AssetSystem.md](docs/AssetSystem.md)). Sources carry their ids and import settings in `.meta` files, and compile into binary assets that load in the background without parsing. Sources compile in parallel on the engine's job system; the editor compiles a project in the background as it changes, and keeps drawing with the old assets until the compile is done. `PikzelAssetCompiler` does the same from the command line:
 
 ```bash
 build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
@@ -138,7 +138,7 @@ Still to come: subsurface scattering, automatic exposure, reflection probes, clu
 
 ## Animation and IK
 
-Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)). Characters are posed in parallel on the engine's job system, with the same results on any number of threads.
 
 Still to come:
 
@@ -266,7 +266,7 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/OpenPbrPlan.md`](docs/OpenPbrPlan.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md), [`docs/Editor.md`](docs/Editor.md), [`docs/Profiling.md`](docs/Profiling.md), [`docs/JobSystem.md`](docs/JobSystem.md) and [`docs/JobSystemPlan.md`](docs/JobSystemPlan.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/OpenPbrPlan.md`](docs/OpenPbrPlan.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md), [`docs/Editor.md`](docs/Editor.md), [`docs/Profiling.md`](docs/Profiling.md) and [`docs/JobSystem.md`](docs/JobSystem.md)) |
 
 
 ## Project Status
@@ -334,7 +334,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Mesh optimisation (meshoptimizer)
 - [ ] Standalone texture sources
 - [x] Parallel compiling, on the job system
-- [ ] Background compiling in the editor
+- [x] Background compiling in the editor
 - [ ] Unloading unused assets
 - [ ] Packaging for shipping
 
@@ -384,8 +384,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Retarget profiles
 - [ ] Animating non-joint nodes
 - [ ] Morph targets
+- [x] Multithreaded evaluation
 - [ ] Animation compression
-- [ ] Multithreaded evaluation
 - [ ] Motion matching
 
 ### Inverse Kinematics
