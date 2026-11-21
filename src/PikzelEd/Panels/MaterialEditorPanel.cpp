@@ -162,12 +162,12 @@ bool ContainsIgnoringCase(const std::string_view text, const std::string_view se
 }
 
 
-MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompiled, PreviewMaterialCallback onPreviewMaterial)
+MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile, PreviewMaterialCallback onPreviewMaterial)
 : Panel("Material Editor", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
 , m_Device(device)
 , m_Assets(assets)
 , m_Database(database)
-, m_OnCompiled(std::move(onCompiled))
+, m_OnCompile(std::move(onCompile))
 , m_OnPreviewMaterial(std::move(onPreviewMaterial))
 , m_FramesInFlight(framesInFlight)
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
@@ -321,10 +321,14 @@ void MaterialEditorPanel::OnImGui(EditorContext&) {
    ImGui::TextUnformatted(m_Name.c_str());
    if (m_EditedMaterial != m_SavedMaterial) {
       ImGui::SameLine();
-      if (ImGui::Button("Apply")) {
-         m_IsApplyRequested = true;
+      const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
+      {
+         const ScopedDisabled disabled(isBeingCompiled);
+         if (ImGui::Button("Apply")) {
+            m_IsApplyRequested = true;
+         }
       }
-      ImGui::SetItemTooltip("Save the material to its file, and compile it.");
+      ImGui::SetItemTooltip(isBeingCompiled ? "The material is being compiled. It can be applied once that is done." : "Save the material to its file, and compile it.");
       ImGui::SameLine();
       if (ImGui::Button("Revert")) {
          m_EditedMaterial = m_SavedMaterial;
@@ -647,7 +651,7 @@ void MaterialEditorPanel::DrawProperties() {
 
 void MaterialEditorPanel::Apply() {
    const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr) {
+   if (source == nullptr || m_Database.IsCompiling(m_Source)) {
       return;
    }
    try {
@@ -657,7 +661,7 @@ void MaterialEditorPanel::Apply() {
       return;
    }
    m_SavedMaterial = m_EditedMaterial;
-   m_OnCompiled(m_Database.Compile(m_Source));
+   m_OnCompile(m_Source);
 }
 
 

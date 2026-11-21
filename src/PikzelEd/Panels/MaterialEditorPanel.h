@@ -28,7 +28,6 @@ class AssetManager;
 class CommandList;
 class GraphicsDevice;
 class SceneRenderer;
-struct CompileResult;
 struct SceneView;
 
 // Edits a material file (.pkmat, see Asset/MaterialFile.h), with a preview of the material on a
@@ -42,6 +41,10 @@ struct SceneView;
 // gives it to the asset manager and the scene's renderer (see SceneRenderer::ReplaceMaterial).
 // Revert, opening another material, or closing the panel without applying shows the saved
 // material again, so the scene never goes on showing edits that no file holds.
+//
+// Applying asks the editor, through onCompile, to compile the material, which it does in the
+// background. While the material is being compiled, its file is being read, so it cannot be
+// applied until the compile is done.
 //
 // The preview
 // -----------
@@ -59,7 +62,7 @@ struct SceneView;
 // the color space the slot reads (see DrawTextureRow).
 class MaterialEditorPanel final : public Panel {
 public:
-   using CompileCallback = std::function<void(const CompileResult&)>;
+   using CompileCallback = std::function<void(AssetId)>;
    using PreviewMaterialCallback = std::function<void(AssetId, const MaterialAsset&)>;
 
    // A texture offered for a material's texture slot (see DrawTextureRow).
@@ -80,7 +83,7 @@ public:
    };
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompiled, PreviewMaterialCallback onPreviewMaterial);
+   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile, PreviewMaterialCallback onPreviewMaterial);
    ~MaterialEditorPanel() override;
 
    // Edits the material file with this source id, and opens the panel.
@@ -128,7 +131,7 @@ private:
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
    AssetDatabase& m_Database;
-   CompileCallback m_OnCompiled;
+   CompileCallback m_OnCompile;
    PreviewMaterialCallback m_OnPreviewMaterial;
    uint32_t m_FramesInFlight = 0;
 

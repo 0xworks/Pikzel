@@ -11,6 +11,7 @@
 #include <functional>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,10 +20,8 @@
 namespace Pikzel {
 
 class AssetDatabase;
-class JobPool;
 struct AssetInfo;
 struct AssetSource;
-struct CompileResult;
 
 // Shows the project's source assets, and the assets compiled from them.
 //
@@ -37,9 +36,12 @@ struct CompileResult;
 // its import settings, if it has any, which can be changed and applied. Applying writes the source's .meta
 // file and compiles it again, and the renderer then reloads whatever changed.
 //
-// The panel changes the database (compiling, saving settings), but what follows a compile,
-// reloading the changed assets, involves the asset manager and the renderer, which the panel
-// knows nothing about. It reports each compile to onCompiled, which the editor gives it.
+// The panel saves settings to the database, but compiling is the editor's: compiles run in the
+// background, one at a time, and what follows one, reloading the changed assets, involves the
+// asset manager and the renderer, which the panel knows nothing about. So it asks the editor,
+// through onRefresh (look for changed sources and compile them) and onCompile (compile these
+// sources), and shows how far a compile under way has got. A source being compiled says so, and
+// its settings or mask cannot be applied until the compile is done.
 //
 // Graph files (.pkgraph) are sources like any other, compiled into animation graph assets, but
 // edited in the editor rather than in another program: double-clicking one reports it to
@@ -58,7 +60,8 @@ struct CompileResult;
 // model, and changing them means changing the model. A new material opens in the editor.
 class AssetBrowserPanel final : public Panel {
 public:
-   using CompileCallback = std::function<void(const CompileResult&)>;
+   using RefreshCallback = std::function<void()>;
+   using CompileCallback = std::function<void(std::span<const AssetId>)>;
    using OpenGraphCallback = std::function<void(const std::filesystem::path&)>;
    using OpenClipCallback = std::function<void(AssetId)>;
    using OpenMaterialCallback = std::function<void(AssetId)>;
@@ -80,8 +83,10 @@ public:
       int32_t parent = -1;
    };
 
-   // Changed sources are compiled on jobs, a pool for background work.
-   AssetBrowserPanel(AssetDatabase& database, JobPool& jobs, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial);
+   AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial);
+
+   // Forgets what was read from compiled files, after a compile changed them.
+   void InvalidateAssets(std::span<const AssetId> ids);
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -105,10 +110,12 @@ private:
    // name, or name followed by a number if that is taken, which is selected and opened in the
    // material editor once the database has found it.
    void CreateMaterial(const std::filesystem::path& folder, std::string_view name, const MaterialAsset& material);
+   // Whether the source is in the compile under way, and so must not be changed.
+   bool IsBeingCompiled(const AssetSource& source) const;
 
    AssetDatabase& m_Database;
-   JobPool& m_Jobs;
-   CompileCallback m_OnCompiled;
+   RefreshCallback m_OnRefresh;
+   CompileCallback m_OnCompile;
    OpenGraphCallback m_OnOpenGraph;
    OpenClipCallback m_OnOpenClip;
    OpenMaterialCallback m_OnOpenMaterial;
@@ -135,7 +142,8 @@ private:
    std::vector<MaskJoint> m_MaskJoints;
    AssetId m_MaskJointsSkeleton;
 
-   // A source just created (a mask or a material), to select once a refresh has found it.
+   // A source just created (a mask or a material), to select once a refresh has found it, which
+   // may be a few frames later if a compile is under way.
    std::optional<std::filesystem::path> m_CreatedSource;
 
    // What was asked for while drawing, done once the panel has been drawn (see OnImGui).

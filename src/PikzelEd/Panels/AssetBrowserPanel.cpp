@@ -283,24 +283,40 @@ void SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& save
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, JobPool& jobs, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial)
+AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial)
 : Panel("Assets")
 , m_Database(database)
-, m_Jobs(jobs)
-, m_OnCompiled(std::move(onCompiled))
+, m_OnRefresh(std::move(onRefresh))
+, m_OnCompile(std::move(onCompile))
 , m_OnOpenGraph(std::move(onOpenGraph))
 , m_OnOpenClip(std::move(onOpenClip))
 , m_OnOpenMaterial(std::move(onOpenMaterial)) {}
 
 
-// Compiling and refreshing change the database's list of sources, which the tree is drawn
-// from, so buttons and menus only note what was asked for, and it is done once the panel has
-// been drawn.
+void AssetBrowserPanel::InvalidateAssets(std::span<const AssetId>) {
+   // The skeletons may have changed. Read again when next drawn.
+   m_JointsSource = {};
+   m_MaskJointsSkeleton = {};
+}
+
+
+// Saving changes a source's file, which the tree is drawn from, so buttons and menus only note
+// what was asked for, and it is done once the panel has been drawn. Compiles are only asked
+// for: the editor starts them between frames.
 void AssetBrowserPanel::OnImGui(EditorContext&) {
    if (ImGui::Button("Refresh")) {
       m_IsRefreshRequested = true;
    }
    ImGui::SetItemTooltip("Look for new, changed and removed files in the Assets folder, and compile what changed. The editor also does this whenever its window regains focus.");
+   ImGui::SameLine();
+   if (ImGui::Button("Reimport All")) {
+      std::vector<AssetId> sources;
+      for (const AssetSource& source : m_Database.GetSources()) {
+         sources.push_back(source.id);
+      }
+      m_OnCompile(sources);
+   }
+   ImGui::SetItemTooltip("Compile every source again, whether it changed or not.");
    ImGui::SameLine();
    if (ImGui::Button("New Material")) {
       const AssetSource* selected = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
@@ -321,6 +337,14 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
          }
          ImGui::EndTooltip();
       }
+   }
+   if (m_Database.IsCompiling()) {
+      const CompileProgress progress = m_Database.GetCompileProgress();
+      ImGui::SameLine();
+      const float fraction = progress.sourceCount > 0 ? static_cast<float>(progress.importedCount) / static_cast<float>(progress.sourceCount) : 1.0f;
+      const std::string text = std::format("Compiling {}/{}", progress.importedCount, progress.sourceCount);
+      ImGui::ProgressBar(fraction, ImVec2(ImGui::CalcTextSize("Compiling 0000/0000").x + ImGui::GetStyle().FramePadding.x * 2.0f, 0.0f), text.c_str());
+      ImGui::SetItemTooltip("Sources are being compiled in the background. Those being compiled cannot be changed until it is done; the assets they produce replace the ones in use once every source is done.");
    }
 
    const ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
@@ -356,7 +380,7 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
    }
 
    if (std::exchange(m_IsMaskSaveRequested, false)) {
-      if (const AssetSource* source = m_Database.FindSource(m_EditedMaskSource)) {
+      if (const AssetSource* source = m_Database.FindSource(m_EditedMaskSource); source != nullptr && !IsBeingCompiled(*source)) {
          try {
             SaveBoneMaskSource(m_Database.GetAssetsDirectory() / source->path, m_EditedMask);
             m_SavedMask = m_EditedMask;
@@ -367,28 +391,38 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
       }
    }
    if (std::exchange(m_IsRefreshRequested, false)) {
-      m_Database.Refresh();
-      m_OnCompiled(m_Database.CompileStale(m_Jobs));
-      m_JointsSource = {};
-      if (const std::optional<std::filesystem::path> created = std::exchange(m_CreatedSource, std::nullopt)) {
-         const auto source = std::ranges::find(m_Database.GetSources(), *created, &AssetSource::path);
-         if (source != m_Database.GetSources().end()) {
-            m_SelectedSource = source->id;
-            if (source->importer == AssetImporter::Material) {
-               m_OnOpenMaterial(source->id);
-            }
+      m_OnRefresh();
+   }
+   // The refresh that finds a new source may wait for a compile under way, so it is looked for
+   // until it is found.
+   if (m_CreatedSource) {
+      const auto source = std::ranges::find(m_Database.GetSources(), *m_CreatedSource, &AssetSource::path);
+      if (source != m_Database.GetSources().end()) {
+         m_CreatedSource.reset();
+         m_SelectedSource = source->id;
+         if (source->importer == AssetImporter::Material) {
+            m_OnOpenMaterial(source->id);
          }
       }
    }
    if (std::exchange(m_IsApplyRequested, false)) {
-      m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
-      m_ReimportRequest = m_EditedSettingsSource;
+      try {
+         m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
+         m_ReimportRequest = m_EditedSettingsSource;
+      } catch (const std::exception& e) {
+         PKZL_LOG_ERROR("{}", e.what());
+      }
    }
    if (const std::optional<AssetId> source = std::exchange(m_ReimportRequest, std::nullopt)) {
-      m_OnCompiled(m_Database.Compile(*source));
-      // The skeletons may have changed.
-      m_JointsSource = {};
+      m_OnCompile({&*source, 1});
    }
+}
+
+
+// Its files are being read, and its compiled files written, on other threads, so it is not
+// changed until the compile is done (see "Compiling in the background" in AssetDatabase.h).
+bool AssetBrowserPanel::IsBeingCompiled(const AssetSource& source) const {
+   return m_Database.IsCompiling(source.id);
 }
 
 
@@ -465,7 +499,11 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
 
    // A source that is not compiled says so after its name. A failed one may still have the
    // assets of its last successful compile, which stay usable.
-   if (source.state != AssetSourceState::Compiled) {
+   if (IsBeingCompiled(source)) {
+      const ScopedTreeRowStyle rowStyle;
+      ImGui::SameLine();
+      ImGui::TextDisabled("(compiling)");
+   } else if (source.state != AssetSourceState::Compiled) {
       const ScopedTreeRowStyle rowStyle;
       ImGui::SameLine();
       const bool isFailed = source.state == AssetSourceState::Failed;
@@ -638,6 +676,11 @@ void AssetBrowserPanel::DrawDetails() {
          break;
       }
    }
+   // What is shown above is from before the compile, which replaces it once it is done.
+   const bool isBeingCompiled = IsBeingCompiled(*source);
+   if (isBeingCompiled) {
+      ImGui::TextDisabled("Compiling...");
+   }
    ImGui::Spacing();
 
    if (source->importer == AssetImporter::Mask) {
@@ -656,6 +699,7 @@ void AssetBrowserPanel::DrawDetails() {
       if (ImGui::Button("Reimport")) {
          m_ReimportRequest = source->id;
       }
+      ImGui::SetItemTooltip("Import the source again.%s", isBeingCompiled ? " It is being compiled now, so it is compiled again once that is done." : "");
       return;
    }
 
@@ -672,10 +716,13 @@ void AssetBrowserPanel::DrawDetails() {
    // is offered, so that there is no reimporting that quietly ignores changes not yet applied.
    ImGui::Spacing();
    if (m_EditedSettings != source->settings) {
-      if (ImGui::Button("Apply & Reimport")) {
-         m_IsApplyRequested = true;
+      {
+         const ScopedDisabled disabled(isBeingCompiled);
+         if (ImGui::Button("Apply & Reimport")) {
+            m_IsApplyRequested = true;
+         }
       }
-      ImGui::SetItemTooltip("Save these settings to the source's .meta file, and reimport it with them.");
+      ImGui::SetItemTooltip(isBeingCompiled ? "The source is being compiled. Its settings can be applied once that is done." : "Save these settings to the source's .meta file, and reimport it with them.");
       ImGui::SameLine();
       if (ImGui::Button("Revert")) {
          m_EditedSettings = source->settings;
@@ -772,10 +819,14 @@ void AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
 
    ImGui::Spacing();
    if (m_EditedMask != m_SavedMask) {
-      if (ImGui::Button("Apply")) {
-         m_IsMaskSaveRequested = true;
+      const bool isBeingCompiled = IsBeingCompiled(source);
+      {
+         const ScopedDisabled disabled(isBeingCompiled);
+         if (ImGui::Button("Apply")) {
+            m_IsMaskSaveRequested = true;
+         }
       }
-      ImGui::SetItemTooltip("Save the mask to its file, and compile it.");
+      ImGui::SetItemTooltip(isBeingCompiled ? "The mask is being compiled. It can be saved once that is done." : "Save the mask to its file, and compile it.");
       ImGui::SameLine();
       if (ImGui::Button("Revert")) {
          m_EditedMask = m_SavedMask;

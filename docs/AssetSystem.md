@@ -155,11 +155,40 @@ What is not independent is the database itself: each source's state, its list of
 
 Committing in a fixed order makes the result, the import records and the log the same however the imports were shared out and whichever finished first. Messages an import logs itself (an importer's warnings, a graph's diagnostics) would still come out in whatever order the imports ran, so they are held back: an import runs inside a `Log::Capture`, which keeps what the calling thread logs instead of passing it to the sinks, and its commit logs them with `Log::Replay` before its own "Compiled" or "Failed" line. The capture is done in the logger rather than in a sink, so every sink, the editor's console among them, sees the same order. A test compiles a project of models that each log a warning, a broken model and a panorama on pools of 0, 1, 4 and 8 workers, and compares the results, logs and records.
 
-`PikzelAssetCompiler` compiles on a pool of a worker for each hardware thread but one. The editor compiles on its background pool, and still waits for the compile: it stops drawing until it is done (see [Editor.md](Editor.md#assets)).
+`PikzelAssetCompiler` compiles on a pool of a worker for each hardware thread but one. The editor compiles on its background pool, without waiting (below).
 
 The FBX and glTF importers already decode a model's images in parallel themselves, with `std::execution::par` (see [AssetImport.md](AssetImport.md)), on the standard library's own threads. Those run beside the pool's workers while a large model imports. Moving that loop onto the pool, as a `ParallelFor` nested in the import's job, would keep all the work on one set of threads, but means passing the pool into the importers; it is left until a profile shows the two competing.
 
 Apart from the imports it runs itself, the database is single-threaded: the editor and the compiler both call it from one thread.
+
+### Compiling in the background
+
+A blocking compile is fine for the command-line compiler, but the editor would stop drawing for as long as a large model takes to import. So a compile can also be started and collected later:
+
+```cpp
+database.StartCompileStale(backgroundJobs);   // or StartCompileAll, or StartCompile(ids, ...)
+
+// Once a frame, between frames:
+if (const std::optional<Pikzel::CompileResult> result = database.FinishCompile()) {
+   // every import was done: committed, logged, and here is what changed
+}
+```
+
+`StartCompile` takes a copy of each source on the calling thread, runs an import job for each in a `JobGroup` the database holds, and returns. `FinishCompile` returns nothing until the group is done (`JobGroup::IsDone`), and then commits every import in the database's order, exactly as a blocking compile does. In fact the blocking compiles are built on it: `CompileStale` is `StartCompileStale` followed by `WaitForCompile`, which waits on the group, helping with its imports, and commits. There is one way of compiling, with two ways of collecting it, rather than a blocking path and an asynchronous one to keep in step. `GetCompileProgress` counts the imports done, for a progress bar; nothing is committed until all are.
+
+The database could have handed back a `std::future` (from `JobPool::Async`) for the caller to hold, but the outcomes are the database's own private type, and the caller would have had to give the future back to be committed. Holding the compile itself keeps the half-done state where it is enforced.
+
+**What a compile running in the background allows.** Only the commit changes the database, on the thread that calls `FinishCompile`, so the database is still used from one thread. But while the imports run, other threads are reading the compile's sources and their `.meta` files and writing their compiled files, and the commit will index into the database's list of sources. So:
+
+- `Refresh` is not allowed, as it rebuilds the list of sources the commit indexes into, and nor are `Compile` and starting another compile: one compile runs at a time. These are programmer errors, and asserted. A caller wanting another compile queues it, as the editor does (see [Editor.md](Editor.md#assets)).
+- `SetImportSettings` throws for a source in the compile: its import has read, or is about to read, the `.meta`, and committing it would replace the new settings with the ones it read. Sources not in the compile can be edited freely, and compiled next.
+- Files the editor writes itself (a saved graph, mask or material) are not the database's to refuse. `IsCompiling(id)` says whether a source is in the compile, and the editor's panels do not save a source while it is.
+
+Refusing, rather than deferring the edit until the compile is done, was chosen because it is simpler and as good in practice: a deferred edit would have to be stored, applied later, and its failure reported later still, all for a wait of a second or two, while refusing costs a greyed-out Apply button and keeps the edit in the panel until it can be applied.
+
+**Stopping.** The compile holds a `std::stop_source`, and each import job checks it before starting. Destroying the database requests the stop, and the group's destructor then waits: imports not yet started are skipped (the destroying thread helps run them, and they return at once), and those running finish, as an importer cannot be interrupted part way. Nothing is committed, so no import record changes. A source whose import did run has had its compiled files rewritten, with the same contents as before unless the source changed, in which case its record still describes the old source, so it is stale and compiled again next time. A test destroys a database with its imports queued behind a blocked worker, and another with them running.
+
+A pool with no workers runs a group's jobs only when something waits for the group, so `StartCompile` on such a pool runs the imports straight away, as `AssetManager::Load` does.
 
 ## Loading
 
@@ -264,7 +293,7 @@ The scene renderer is given an `AssetManager` and loads what it draws on demand:
 
 ### In the editor
 
-The editor opens a project. It compiles changed sources when it starts and whenever its window regains focus, shows the project in the asset browser, and adds models to the scene when they are dragged from it. See [Editor.md](Editor.md#assets).
+The editor opens a project. It compiles changed sources when it starts and, in the background, whenever its window regains focus, shows the project in the asset browser, and adds models to the scene when they are dragged from it. See [Editor.md](Editor.md#assets).
 
 ### Reloading
 
@@ -296,7 +325,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
 - `MaterialFileTests.cpp`: material files round-trip every field, fields left out take glTF's defaults, and values out of glTF's ranges are rejected.
-- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, and material and bone mask files compiling into assets of their own.
+- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, material and bone mask files compiling into assets of their own, the same results, records and log on any number of threads, and compiles in the background: collected once done and matching a blocking compile, refusing new settings for a source being compiled, and stopped without a commit when the database is destroyed.
 
 ## Not yet
 

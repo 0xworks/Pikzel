@@ -18,11 +18,13 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <ranges>
@@ -31,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -107,6 +110,37 @@ struct TestProject {
    }
 
    TemporaryDirectory directory;
+};
+
+
+// Keeps a pool's one worker busy until released, so that jobs queued behind it stay queued.
+class WorkerBlocker {
+public:
+   explicit WorkerBlocker(pk::JobPool& jobs)
+   : m_Blocker(jobs.Async([this] {
+      m_IsBlocking = true;
+      m_IsBlocking.notify_one();
+      m_IsReleased.wait(false);
+   })) {
+      // Until the worker has taken it, a thread waiting on the pool could take it instead.
+      m_IsBlocking.wait(false);
+   }
+
+   ~WorkerBlocker() {
+      Release();
+   }
+
+   void Release() {
+      if (!m_IsReleased.exchange(true)) {
+         m_IsReleased.notify_one();
+         m_Blocker.get();
+      }
+   }
+
+private:
+   std::atomic<bool> m_IsBlocking = false;
+   std::atomic<bool> m_IsReleased = false;
+   std::future<void> m_Blocker;
 };
 
 }
@@ -673,4 +707,160 @@ TEST_CASE("Compiling on any number of threads gives the same results, records an
       CHECK(parallel.messages == serial.messages);
       CHECK(parallel.records == serial.records);
    }
+}
+
+
+TEST_CASE("A compile started in the background, and collected once done, matches a blocking one", "[asset][database][jobs]") {
+   const TestProject project("DatabaseBackground");
+   const std::filesystem::path assets = project.directory.GetPath() / "Assets";
+   for (const char* folder : {"A", "B", "C", "D"}) {
+      WriteTriangle(assets / folder);
+   }
+   WriteTriangle(assets / "Broken");
+   std::filesystem::remove(assets / "Broken" / "Triangle.bin");
+   WritePanorama(assets / "Sky.hdr");
+
+   pk::JobPool jobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const auto readRecords = [&] {
+      std::vector<std::string> records;
+      for (const pk::AssetSource& source : database.GetSources()) {
+         records.push_back(ReadText(project.directory.GetPath() / "Library" / "Imports" / std::format("{}.json", source.id)));
+      }
+      return records;
+   };
+   database.StartCompileAll(jobs);
+   CHECK(database.IsCompiling());
+   CHECK(database.IsCompiling(database.GetSources().front().id));
+   CHECK_FALSE(database.IsCompiling(pk::GenerateGuid()));
+   CHECK(database.GetCompileProgress().sourceCount == 7);
+   // As the editor does between frames. Nothing is committed until every import is done.
+   std::optional<pk::CompileResult> background;
+   bool isUntouched = true;
+   while (!(background = database.FinishCompile())) {
+      isUntouched = isUntouched && std::ranges::all_of(database.GetSources(), [](const pk::AssetSource& source) {
+                       return source.state == pk::AssetSourceState::Stale;
+                    });
+      std::this_thread::yield();
+   }
+   CHECK(isUntouched);
+   const std::vector<std::string> backgroundRecords = readRecords();
+
+   const pk::CompileResult blocking = database.CompileAll(jobs);
+   CHECK_FALSE(database.IsCompiling());
+   CHECK(database.GetCompileProgress().sourceCount == 0);
+   CHECK(background->compiledCount == blocking.compiledCount);
+   CHECK(background->failedCount == blocking.failedCount);
+   CHECK(background->failedCount == 1);
+   CHECK(background->changedAssets == blocking.changedAssets);
+   CHECK(readRecords() == backgroundRecords);
+   // Collected: nothing more to finish.
+   CHECK_FALSE(database.FinishCompile());
+   CHECK(database.WaitForCompile().compiledCount == 0);
+
+   SECTION("only the sources asked for, in the database's order") {
+      std::vector<pk::AssetId> wanted;
+      for (const pk::AssetSource& source : database.GetSources() | std::views::reverse | std::views::take(2)) {
+         wanted.push_back(source.id);
+      }
+      wanted.push_back(pk::GenerateGuid());
+      database.StartCompile(wanted, jobs);
+      CHECK(database.GetCompileProgress().sourceCount == 2);
+      const pk::CompileResult result = database.WaitForCompile();
+      CHECK(result.compiledCount + result.failedCount == 2);
+      CHECK(database.GetCompileProgress().sourceCount == 0);
+   }
+
+   SECTION("with a pool of no workers, the imports run before it returns") {
+      pk::JobPool noWorkers;
+      database.StartCompileAll(noWorkers);
+      CHECK(database.GetCompileProgress().importedCount == 7);
+      const std::optional<pk::CompileResult> result = database.FinishCompile();
+      REQUIRE(result);
+      CHECK(result->changedAssets == blocking.changedAssets);
+   }
+}
+
+
+TEST_CASE("Sources being compiled in the background cannot have their settings changed", "[asset][database][jobs]") {
+   const TestProject project("DatabaseCompileEdits");
+   WriteTriangle(project.directory.GetPath() / "Assets" / "Other");
+   pk::JobPool jobs({.name = "Background worker", .threadCount = 1});
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   REQUIRE(database.GetSources().size() == 2);
+   const pk::AssetId compiling = database.GetSources()[0].id;
+   const pk::AssetId other = database.GetSources()[1].id;
+
+   WorkerBlocker blocker(jobs);
+   database.StartCompile(std::span(&compiling, 1), jobs);
+   REQUIRE(database.IsCompiling(compiling));
+   CHECK_FALSE(database.FinishCompile());
+
+   pk::ModelImportSettings settings;
+   settings.scale = 2.0f;
+   CHECK_THROWS_AS(database.SetImportSettings(compiling, settings), std::runtime_error);
+   CHECK(database.FindSource(compiling)->settings.scale == 1.0f);
+   // A source not in the compile is left free to edit, and is compiled next.
+   database.SetImportSettings(other, settings);
+   CHECK(database.FindSource(other)->state == pk::AssetSourceState::Stale);
+
+   blocker.Release();
+   const pk::CompileResult result = database.WaitForCompile();
+   CHECK(result.compiledCount == 1);
+   CHECK(database.FindSource(compiling)->state == pk::AssetSourceState::Compiled);
+   CHECK(database.FindSource(other)->settings.scale == 2.0f);
+   database.SetImportSettings(compiling, settings);
+   CHECK(database.CompileStale(jobs).compiledCount == 2);
+}
+
+
+TEST_CASE("A database destroyed mid-compile stops it without hanging or committing", "[asset][database][jobs]") {
+   const TestProject project("DatabaseCompileShutdown");
+   const std::filesystem::path assets = project.directory.GetPath() / "Assets";
+   for (const char* folder : {"A", "B", "C", "D", "E", "F"}) {
+      WriteTriangle(assets / folder);
+   }
+   const std::filesystem::path imports = project.directory.GetPath() / "Library" / "Imports";
+   const auto countRecords = [&] {
+      return std::filesystem::exists(imports) ? std::distance(std::filesystem::directory_iterator(imports), std::filesystem::directory_iterator()) : 0;
+   };
+
+   SECTION("with its imports still queued") {
+      pk::JobPool jobs({.name = "Background worker", .threadCount = 1});
+      WorkerBlocker blocker(jobs);
+      {
+         pk::AssetDatabase database(project.directory.GetPath());
+         database.Refresh();
+         database.StartCompileStale(jobs);
+         CHECK(database.GetCompileProgress().sourceCount == 7);
+      }
+      // The destructor returned with the worker still blocked: the queued imports were skipped.
+      CHECK(countRecords() == 0);
+      const std::filesystem::path compiled = project.directory.GetPath() / "Library" / "Assets";
+      CHECK((!std::filesystem::exists(compiled) || std::ranges::none_of(std::filesystem::recursive_directory_iterator(compiled), [](const std::filesystem::directory_entry& entry) {
+         return entry.is_regular_file();
+      })));
+   }
+
+   SECTION("with its imports running") {
+      pk::JobPool jobs({.name = "Background worker", .threadCount = 4});
+      {
+         pk::AssetDatabase database(project.directory.GetPath());
+         database.Refresh();
+         database.StartCompileStale(jobs);
+      }
+      // However far the imports got, none was committed.
+      CHECK(countRecords() == 0);
+   }
+
+   // Every source is still stale, and compiles as normal.
+   pk::JobPool jobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   CHECK(std::ranges::all_of(database.GetSources(), [](const pk::AssetSource& source) {
+      return source.state == pk::AssetSourceState::Stale;
+   }));
+   CHECK(database.CompileStale(jobs).compiledCount == 7);
 }

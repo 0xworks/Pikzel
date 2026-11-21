@@ -151,12 +151,12 @@ float SnapToFrame(const Clip& clip, const float seconds) {
 }
 
 
-ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompiled)
+ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile)
 : Panel("Clip Viewer", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
 , m_Device(device)
 , m_Assets(assets)
 , m_Database(database)
-, m_OnCompiled(std::move(onCompiled))
+, m_OnCompile(std::move(onCompile))
 , m_FramesInFlight(framesInFlight)
 , m_Animation(assets, jobs)
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
@@ -869,10 +869,14 @@ void ClipViewerPanel::DrawEvents(const Clip& clip) {
    ImGui::SetItemTooltip("Add an event at the playhead.");
    ImGui::SameLine();
    if (m_EditedEvents != m_SavedEvents) {
-      if (ImGui::Button("Apply & Reimport")) {
-         m_IsApplyRequested = true;
+      const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
+      {
+         const ScopedDisabled disabled(isBeingCompiled);
+         if (ImGui::Button("Apply & Reimport")) {
+            m_IsApplyRequested = true;
+         }
       }
-      ImGui::SetItemTooltip("Save the events to the model's .meta file, and reimport it with them.");
+      ImGui::SetItemTooltip(isBeingCompiled ? "The model is being compiled. The events can be applied once that is done." : "Save the events to the model's .meta file, and reimport it with them.");
       ImGui::SameLine();
       if (ImGui::Button("Revert")) {
          m_EditedEvents = m_SavedEvents;
@@ -970,7 +974,9 @@ void ClipViewerPanel::SyncEvents() {
 // change, so that applying here never applies, or loses, settings being edited elsewhere.
 void ClipViewerPanel::ApplyEvents() {
    const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr) {
+   // A model being compiled cannot have its settings changed (see AssetDatabase.h); the edits
+   // stay, to be applied once it is done.
+   if (source == nullptr || m_Database.IsCompiling(m_Source)) {
       return;
    }
    ModelImportSettings settings = source->settings;
@@ -981,7 +987,7 @@ void ClipViewerPanel::ApplyEvents() {
       settings.clips.erase(m_ClipName);
    }
    m_Database.SetImportSettings(m_Source, settings);
-   m_OnCompiled(m_Database.Compile(m_Source));
+   m_OnCompile(m_Source);
 }
 
 }
