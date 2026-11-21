@@ -27,8 +27,8 @@ namespace Pikzel {
 // A skeleton is posed apart from what animates it. Each update, the AnimationSystem puts
 // every SkeletonPose in its skeleton's rest pose, and an Animator at or above it then plays a
 // clip over that (see Animator). Without an Animator the skeleton stands in its rest pose,
-// and its meshes are still drawn. Procedural animation, IK and ragdolls will read and write
-// the same pose.
+// and its meshes are still drawn. Ragdolls write the same pose once physics has moved the limbs
+// (see Scene/RagdollSystem.h), and procedural animation will too.
 //
 // Skeleton is set when a model is instantiated, from the skeleton its skinned meshes are
 // bound to, rather than chosen by hand, and kept so that the character goes on working if
@@ -36,7 +36,8 @@ namespace Pikzel {
 struct SkeletonPose {
    AssetId Skeleton;
 
-   // Runtime state, written by AnimationSystem::Update and not saved.
+   // Runtime state, written by AnimationSystem::Update (and a simulated ragdoll's
+   // RagdollSystem::UpdateAfterPhysics) and not saved.
 
    // Each joint's transform in the skeleton's model space (this entity's), in the current
    // pose: joint i of the skeleton named by PoseSkeleton. Empty until that skeleton has

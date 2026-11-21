@@ -8,6 +8,7 @@ namespace Pikzel {
 
 World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actions)
 : m_Animation(assets, jobs)
+, m_Ragdolls(assets)
 , m_Physics(jobs)
 , m_InputMap(std::move(actions)) {}
 
@@ -21,8 +22,10 @@ World::SetScene(Scene scene) {
    // Released before the new scene loads, so that assets only the old scene used are not kept
    // loaded alongside the new scene's while it loads.
    m_Animation.ReleaseAssets();
+   m_Ragdolls.ReleaseAssets();
    m_Scene = std::move(scene);
    m_Animation.LoadAssets(m_Scene);
+   m_Ragdolls.LoadAssets(m_Scene);
    m_Animation.Update(m_Scene, 0.0f, false);
    m_Scene.UpdateWorldTransforms();
 }
@@ -75,10 +78,16 @@ World::Update(InputFrame input, const float deltaTime) {
       m_Animation.ApplyRootMotion(m_Scene);
    }
 
-   // 6. Physics. While paused it still runs, with no time passing, to catch up with anything moved
-   // in the meantime (see "Pausing and stepping" in World.h).
+   // 6a, 6 and 6b. Ragdolls, physics and ragdolls again. While paused they still run, with no time
+   // passing, to catch up with anything moved in the meantime (see "Pausing and stepping" in
+   // World.h). Ragdolls are runtime state, so previewing builds none.
    if (m_IsSimulating) {
+      m_Ragdolls.UpdateBeforePhysics(m_Scene, m_Physics, m_DeltaTime);
       m_Physics.Update(m_Scene, m_DeltaTime);
+      // Sockets follow joints, and the ragdolls may have moved some since animation placed them.
+      if (m_Ragdolls.UpdateAfterPhysics(m_Scene, m_Physics, m_DeltaTime)) {
+         m_Animation.UpdateSockets(m_Scene);
+      }
    }
 
    // 7. Late gameplay.
@@ -188,6 +197,18 @@ World::GetCameras() const {
 }
 
 
+RagdollSystem&
+World::GetRagdolls() {
+   return m_Ragdolls;
+}
+
+
+const RagdollSystem&
+World::GetRagdolls() const {
+   return m_Ragdolls;
+}
+
+
 PhysicsWorld&
 World::GetPhysics() {
    return m_Physics;
@@ -215,6 +236,7 @@ World::GetInputMap() const {
 void
 World::ClearRuntimeState() {
    m_Cameras.Clear();
+   m_Ragdolls.Clear();
    m_Physics.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();

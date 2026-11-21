@@ -223,6 +223,7 @@ target_sources(
       Scene/Components/Identity.h
       Scene/Components/Light.h
       Scene/Components/MeshInstance.h
+      Scene/Components/Ragdoll.h
       Scene/Components/SkeletonPose.h
       Scene/Components/Socket.h
       Scene/Components/Transform.h
@@ -238,6 +239,8 @@ target_sources(
       Scene/ModelInstantiation.cpp
       Scene/PrimitiveInstantiation.h
       Scene/PrimitiveInstantiation.cpp
+      Scene/RagdollSystem.h
+      Scene/RagdollSystem.cpp
       Scene/Scene.h
       Scene/Scene.cpp
       Scene/SceneComponents.h

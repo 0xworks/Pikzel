@@ -1,5 +1,6 @@
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Ragdoll.h"
 
 #include <rtm/matrix3x3f.h>
 #include <rtm/quatf.h>
@@ -276,6 +277,18 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&CharacterController::AirControl>("airControl", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
       .Field<&CharacterController::MaxGroundForce>("maxGroundForce", {.min = 0.0f, .max = 1e6f, .speed = 0.002f, .unit = "N", .isLogarithmic = true})
       .Field<&CharacterController::MaxAirForce>("maxAirForce", {.min = 0.0f, .max = 1e6f, .speed = 0.002f, .unit = "N", .isLogarithmic = true});
+
+   // The Ragdoll component is declared in Scene, beside the Animator it goes with, as it names an
+   // asset, which physics knows nothing of; but it is registered here, with the physics
+   // components, as a program without physics has no use for it.
+   registry.Register<Ragdoll>("Ragdoll")
+      .Field<&Ragdoll::Asset>("asset", {.hint = FieldHint::Asset, .assetType = "ragdoll"})
+      .Field<&Ragdoll::IsSimulated>("isSimulated", {.label = "Simulated"})
+      .Field<&Ragdoll::IsKinematicWhenAnimated>("isKinematicWhenAnimated", {.label = "Kinematic When Animated"})
+      .Field<&Ragdoll::BlendInTime>("blendInTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&Ragdoll::BlendOutTime>("blendOutTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&Ragdoll::Layer>("layer", {.hint = FieldHint::CollisionLayer})
+      .Field<&Ragdoll::Weight>("weight", {.isSaved = false, .isEditable = false});
 
    // Joints. Angles are stored in radians and shown in degrees (FieldHint::Angle), as everywhere
    // in the engine; so are angular speeds, per second.

@@ -175,6 +175,11 @@ public:
    // take the movement and decide itself where the character can go.
    void ApplyRootMotion(Scene& scene) const;
 
+   // Gives each Socket its joint's transform from its parent's pose (see "Sockets" above). Update
+   // does this last; call it again after changing a pose afterwards, as the RagdollSystem does
+   // once physics has moved the limbs (see World.h).
+   void UpdateSockets(Scene& scene);
+
    // The clip, if it has loaded; null while it loads, or if it failed to. Starts loading it
    // the first time it is asked for. For tools that show a clip's length and frames, such as
    // the editor's clip viewer.
@@ -280,9 +285,6 @@ private:
    // lets characters be evaluated on several threads at once. It reads other entities'
    // Transforms and Sockets, for IK targets, which nothing writes during the step.
    static void Evaluate(const Scene& scene, const Character& character, float deltaTime, bool willApplyRootMotion, EvaluationScratch& scratch);
-
-   // Gives each Socket its joint's transform from its parent's pose (see "Sockets" above).
-   void UpdateSockets(Scene& scene);
 
    AssetManager& m_Assets;
    JobPool& m_Jobs;

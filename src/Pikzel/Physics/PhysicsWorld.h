@@ -346,6 +346,16 @@ public:
    // character by that move.
    std::optional<CharacterGroundProbe> InspectGroundProbe(Entity entity) const;
 
+   // Takes a character with a CharacterController out of the world, or puts it back, as a
+   // ragdoll does while it simulates the character's body (see Scene/RagdollSystem.h): while
+   // suspended, its capsule is gone, so it neither holds the body up nor is found by queries, and
+   // its Transform is left to whatever moves it, without being moved or swept. Put back, it
+   // starts again where its Transform is then, as a character placed there new: a dynamic
+   // character's body is rebuilt, at rest. Runtime state, forgotten by Clear; suspending an
+   // entity with no CharacterController holds until it has one, or the entity is destroyed.
+   void SetCharacterSuspended(Entity entity, bool isSuspended);
+   bool IsCharacterSuspended(Entity entity) const;
+
    // Whether the entity has a body in the simulation, since the last Update: a collider, or a
    // character with dynamic movement.
    bool HasBody(Entity entity) const;

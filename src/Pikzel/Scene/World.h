@@ -6,6 +6,7 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/GameplaySystem.h"
+#include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <memory>
@@ -37,11 +38,17 @@ class JobPool;
 //     inputs, a character's Transform) shows in the same frame.
 //  4. Animation. Every skeleton is posed (see AnimationSystem::Update).
 //  5. Root motion. Characters are moved by how far their animation moved them.
+// 6a. Ragdolls, before physics. Ragdolls are switched on and off, built at the animated pose,
+//     given the animated pose to follow while animated, and given their relaxed springs and soft
+//     limits while simulated (see RagdollSystem::UpdateBeforePhysics).
 //  6. Physics. The physics world catches up with the scene, characters with a CharacterController
 //     are moved as far as the world lets them towards where steps 3 and 5 put them, and the
-//     simulation advances, moving dynamic bodies (see Physics/PhysicsWorld.h). After root
-//     motion, so that physics has the final say on where characters go; before late gameplay,
-//     so that a camera follows where a character really ended up.
+//     simulation advances, moving dynamic bodies and ragdolls (see Physics/PhysicsWorld.h). After
+//     root motion, so that physics has the final say on where characters go; before late
+//     gameplay, so that a camera follows where a character really ended up.
+// 6b. Ragdolls, after physics. Simulated ragdolls are written into their skeletons' poses, their
+//     characters moved after their pelvises, and the poses blended between ragdoll and
+//     animation; then sockets follow the joints again (see RagdollSystem::UpdateAfterPhysics).
 //  7. Late gameplay. Each gameplay system's LateUpdate: for code that follows where characters
 //     ended up this frame, such as a camera following one.
 //  8. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
@@ -66,7 +73,7 @@ class JobPool;
 // stay written in one place.
 //
 // Runtime state is what the world keeps outside the scene's entities: the camera stack, the
-// physics simulation, the clock's pause, and anything gameplay systems keep (see
+// physics simulation and its ragdolls, the clock's pause, and anything gameplay systems keep (see
 // GameplaySystem::Reset). It is not saved with the scene. Stopping the simulation clears it, so that an editor that restores a played
 // scene's entities gets back a world that matches them. State that gameplay keeps in components
 // (a camera's orbit, say) is part of the entities, and comes back with them.
@@ -152,6 +159,8 @@ public:
    const AnimationSystem& GetAnimation() const;
    CameraSystem& GetCameras();
    const CameraSystem& GetCameras() const;
+   RagdollSystem& GetRagdolls();
+   const RagdollSystem& GetRagdolls() const;
    PhysicsWorld& GetPhysics();
    const PhysicsWorld& GetPhysics() const;
    const InputState& GetInput() const;
@@ -163,6 +172,7 @@ private:
 
    Scene m_Scene;
    AnimationSystem m_Animation;
+   RagdollSystem m_Ragdolls;
    CameraSystem m_Cameras;
    PhysicsWorld m_Physics;
    InputState m_Input;

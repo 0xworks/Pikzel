@@ -13,7 +13,7 @@ A `World` runs one frame of a scene in a fixed order (see [Scene.md](Scene.md#th
 3. **Gameplay** (`GameplaySystem::Update`)
 4. Animation
 5. Root motion
-6. Physics
+6. Physics (with ragdolls just before and after it)
 7. **Late gameplay** (`GameplaySystem::LateUpdate`)
 8. Transforms
 

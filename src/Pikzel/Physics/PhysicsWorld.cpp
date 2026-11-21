@@ -33,6 +33,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -676,6 +677,8 @@ struct PhysicsWorld::Impl {
    // The Box3D group index of the last ragdoll built: each ragdoll's is one less (see "Ragdolls" in
    // PhysicsWorld.h).
    int lastRagdollGroup = 0;
+   // Characters taken out of the world (see PhysicsWorld::SetCharacterSuspended).
+   std::unordered_set<Entity> suspendedCharacters;
    // Simulated time not yet stepped, in seconds: less than one step.
    float accumulator = 0.0f;
 
@@ -735,6 +738,7 @@ struct PhysicsWorld::Impl {
       dynamicCharacters.clear();
       ragdolls.clear();
       lastRagdollGroup = 0;
+      suspendedCharacters.clear();
       accumulator = 0.0f;
       shapeEntities.clear();
       retiredShapes.clear();
@@ -853,7 +857,7 @@ struct PhysicsWorld::Impl {
    void SyncDynamicCharacters(Scene& scene, const float deltaTime) {
       std::erase_if(dynamicCharacters, [&](auto& entry) {
          const CharacterController* controller = scene.IsValid(entry.first) ? scene.TryGet<CharacterController>(entry.first) : nullptr;
-         if (controller != nullptr && !IsKinematic(*controller)) {
+         if (controller != nullptr && !IsKinematic(*controller) && !suspendedCharacters.contains(entry.first)) {
             return false;
          }
          RetireShapes(entry.second.body.id);
@@ -862,7 +866,7 @@ struct PhysicsWorld::Impl {
       });
 
       scene.Each<CharacterController, const Transform>([&](const Entity entity, CharacterController& controller, const Transform&) {
-         if (IsKinematic(controller)) {
+         if (IsKinematic(controller) || suspendedCharacters.contains(entity)) {
             return;
          }
          const Transform world = scene.ComputeWorldTransform(entity);
@@ -1110,7 +1114,7 @@ struct PhysicsWorld::Impl {
    void MoveCharacters(Scene& scene, const float deltaTime) {
       std::erase_if(characters, [&](auto& entry) {
          const CharacterController* controller = scene.IsValid(entry.first) ? scene.TryGet<CharacterController>(entry.first) : nullptr;
-         if (controller != nullptr && IsKinematic(*controller)) {
+         if (controller != nullptr && IsKinematic(*controller) && !suspendedCharacters.contains(entry.first)) {
             return false;
          }
          // Whatever it touched and was inside, it no longer is.
@@ -1119,7 +1123,7 @@ struct PhysicsWorld::Impl {
       });
 
       scene.Each<CharacterController, Transform>([&](const Entity entity, CharacterController& controller, Transform& transform) {
-         if (!IsKinematic(controller)) {
+         if (!IsKinematic(controller) || suspendedCharacters.contains(entity)) {
             return;
          }
          const Transform world = scene.ComputeWorldTransform(entity);
@@ -1654,6 +1658,9 @@ PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    }
    const bool isAdvancing = deltaTime > 0.0f;
    m_Impl->events.Clear();
+   std::erase_if(m_Impl->suspendedCharacters, [&](const Entity entity) {
+      return !scene.IsValid(entity);
+   });
    m_Impl->SyncBodies(scene, isAdvancing);
    m_Impl->SyncDynamicCharacters(scene, deltaTime);
    m_Impl->SyncJoints(scene);
@@ -1809,6 +1816,24 @@ PhysicsWorld::InspectGroundProbe(const Entity entity) const {
       return std::nullopt;
    }
    return ToCharacterGroundProbe(*found->second.mover.probe);
+}
+
+
+void
+PhysicsWorld::SetCharacterSuspended(const Entity entity, const bool isSuspended) {
+   // The next Update takes the character out of the world, or builds it again, as it does for a
+   // controller removed or added.
+   if (isSuspended) {
+      m_Impl->suspendedCharacters.insert(entity);
+   } else {
+      m_Impl->suspendedCharacters.erase(entity);
+   }
+}
+
+
+bool
+PhysicsWorld::IsCharacterSuspended(const Entity entity) const {
+   return m_Impl->suspendedCharacters.contains(entity);
 }
 
 
