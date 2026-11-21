@@ -111,7 +111,7 @@ Planned subsystems include:
 
 ### Editor
 
-The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser, a clip viewer, a bone mask editor and an animation graph editor, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
+The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser, a material editor, a clip viewer, a bone mask editor and an animation graph editor, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
 
 Planned functionality includes:
 
@@ -129,6 +129,12 @@ build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
 
 glTF and FBX models, including skeletons and animation clips with root motion extraction, are supported today. Texture compression, mesh optimisation and animation compression are planned.
 
+## Rendering
+
+The renderer is built on NVIDIA NRI, with Vulkan always available and D3D12 optional, and Slang shaders (see [docs/Renderer.md](docs/Renderer.md) and [docs/SceneRenderer.md](docs/SceneRenderer.md)). Materials follow the [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) surface model: base and specular layers with F82-tint metals and multiple-scattering compensation, and optional coat, fuzz, thin film, anisotropy and transmission (see [docs/Lighting.md](docs/Lighting.md) and [docs/OpenPbrPlan.md](docs/OpenPbrPlan.md)). glTF materials are mapped onto OpenPBR on import, and materials of a project's own are edited in the editor and can override a mesh's material per instance. Lighting is in physical units, with image-based lighting from HDR environments, cascaded and local light shadows, and a camera exposure. The scene is drawn into an HDR target and finished by bloom and tone mapping.
+
+Still to come: subsurface scattering, automatic exposure, reflection probes, clustered lighting for many lights, GPU-driven rendering, and ray tracing.
+
 ## Animation and IK
 
 Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)).
@@ -145,19 +151,19 @@ Animation graphs are built on the engine's node graph framework (see [docs/NodeG
 
 ## Physics
 
-Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get box, sphere and capsule colliders, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's character movers: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates. A kinematic character goes exactly where it is told; a dynamic one is a body with mass, knocked aside by heavy things and carried by moving platforms.
+Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get primitive colliders, fitted to their models, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Collision layers say what touches what, sensors report what enters and leaves them, and gameplay is told of contacts and hits. Bodies can be connected by joints, which can break. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's character movers: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates. A kinematic character goes exactly where it is told; a dynamic one is a body with mass, knocked aside by heavy things and carried by moving platforms.
 
-Still to come: mesh and convex hull colliders from models, collision layers, contact and trigger events, joints, and ragdolls.
+Still to come: mesh and convex hull colliders from models, ragdolls and powered ragdolls, and multithreaded stepping.
 
 ## Scripting
 
-The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), transforms, input actions and the clock. They drive rigid bodies, joints and characters, run ray, sphere and overlap queries without allocating, and are told of sensor, contact, hit and joint break events in one batched call after the physics step. `PikzelRun` plays a scene headlessly, with scripted key presses:
+The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), typed wrappers for the engine's components (`Get<T>()`, `Add<T>()` and so on, generated from its component registry), input actions, cameras and the clock. They drive rigid bodies, joints and characters, run ray, sphere and overlap queries without allocating, and are told of sensor, contact, hit and joint break events in one batched call after the physics step. Scripts are rebuilt and reloaded while the game plays, keeping their fields, and the fields a script exposes are edited in the properties panel and saved with the scene. `PikzelRun` plays a scene headlessly, with scripted key presses:
 
 ```bash
 build/windows-x64-debug/bin/PikzelRun path/to/MyGame Level.pkscene --frames 600 --hold W:0-600
 ```
 
-Still to come: hot reload during play, and script fields in the editor.
+Still to come: animation events in scripts, and components defined by a game's own scripts.
 
 ## Development Philosophy
 
@@ -244,14 +250,14 @@ ctest --preset windows-x64-debug
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
-| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md) and [`docs/Editor.md`](docs/Editor.md)) |
+| `docs/` | Design notes for engine subsystems (start with [`docs/Renderer.md`](docs/Renderer.md), [`docs/AssetImport.md`](docs/AssetImport.md), [`docs/AssetSystem.md`](docs/AssetSystem.md), [`docs/Lighting.md`](docs/Lighting.md), [`docs/OpenPbrPlan.md`](docs/OpenPbrPlan.md), [`docs/Scene.md`](docs/Scene.md), [`docs/SceneSerialization.md`](docs/SceneSerialization.md), [`docs/ComponentReflection.md`](docs/ComponentReflection.md), [`docs/NodeGraph.md`](docs/NodeGraph.md), [`docs/SceneRenderer.md`](docs/SceneRenderer.md), [`docs/Animation.md`](docs/Animation.md), [`docs/IK.md`](docs/IK.md), [`docs/Input.md`](docs/Input.md), [`docs/Gameplay.md`](docs/Gameplay.md), [`docs/Physics.md`](docs/Physics.md), [`docs/Scripting.md`](docs/Scripting.md) and [`docs/Editor.md`](docs/Editor.md)) |
 
 
 ## Project Status
 
 <em>Early development / Initial architecture</em>
 
-The foundations (core, rendering, scene, editor, assets, node graphs) are in place, and animation and IK are well under way. Ticked items are done; the rest are planned, roughly in order within each area.
+The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics and scripting are well under way, and AI and audio are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
 
 ### Core and Platform
 
@@ -270,14 +276,17 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Vulkan backend, with optional D3D12 selectable at run time
 - [x] Slang shader compilation (SPIR-V and DXIL)
 - [x] Buffers, textures, samplers, depth, mipmaps and cube maps
-- [x] Physically based shading with glTF materials and normal mapping
+- [x] Physically based shading with normal mapping
+- [x] OpenPBR materials: base, specular, coat, fuzz, thin film and anisotropy
+- [x] Transmission (refraction through the scene behind)
 - [x] HDR environments and image-based lighting
 - [x] Directional shadows (stabilised cascades) and local light shadows
 - [x] Scene renderer driven by the ECS
 - [x] GPU skinning (compute)
+- [x] HDR render target, tone mapping and bloom
+- [ ] Subsurface scattering
 - [ ] Shader reflection to generate or verify pipeline layouts
 - [ ] Memory sub-allocation and asynchronous uploads
-- [ ] HDR render target and post-processing (tone mapping pass, bloom, ...)
 - [ ] Clustered lighting for many lights
 - [ ] Instancing and GPU-driven rendering
 - [ ] Ray tracing, denoising and upscaling
@@ -293,6 +302,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Game cameras, switched with a camera stack, shown in play mode
 - [x] Gameplay systems in C++, run by the world before animation and after root motion
 - [x] Third person player character and orbit camera, driven by input and root motion
+- [x] Built-in primitive meshes
 - [ ] Prefabs
 - [ ] Scenes as assets
 
@@ -323,6 +333,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Import settings editing and reimport
 - [x] Clip viewer: scrubbing, frame stepping and event editing
 - [x] Bone mask editor
+- [x] Material editor and per-instance material overrides
 - [ ] Unsaved-change tracking
 - [ ] Viewport icons for lights and other mesh-less entities
 - [ ] Asset thumbnails, moving and renaming assets
@@ -375,14 +386,15 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 ### Physics
 
 - [x] Physics engine choice (Box3D)
-- [x] Rigid bodies and primitive colliders (box, sphere, capsule)
+- [x] Rigid bodies and primitive colliders, fitted to models
 - [x] Fixed time step with interpolation
 - [x] Collision queries (raycasts, sphere casts, overlaps)
-- [x] Character controller, driven by root motion
+- [x] Character controller, kinematic or dynamic, driven by root motion
+- [x] Collision layers, sensors, contact and hit events
+- [x] Joints, with breaking
 - [ ] Mesh and convex hull colliders from models
-- [ ] Collision layers, contact and trigger events
-- [ ] Constraints and joints
 - [ ] Ragdolls and physics-driven animation
+- [ ] Multithreaded stepping
 
 ### Scripting
 
@@ -393,10 +405,12 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Entity, transform, input and time API
 - [x] Physics API
 - [x] Physics events
-- [ ] Animation events
 - [x] Exceptions contained at the boundary, and per script
-- [ ] Hot reload
-- [ ] Script fields in the editor
+- [x] Hot reload
+- [x] Script fields in the editor
+- [x] Typed component access
+- [ ] Animation events
+- [ ] Game-defined components
 
 ### AI
 
