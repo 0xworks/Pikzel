@@ -36,6 +36,7 @@ target_sources(
       Asset/PrimitiveMeshesTests.cpp
       Asset/ProjectSettingsTests.cpp
       Core/GuidTests.cpp
+      Core/JobPoolTests.cpp
       Gameplay/GameplayTestUtils.h
       Gameplay/PlayerCharacterTests.cpp
       Gameplay/ThirdPersonCameraTests.cpp
@@ -155,4 +156,7 @@ foreach(version IN ITEMS V1 V2)
 endforeach()
 
 include(Catch)
-catch_discover_tests(PikzelTests)
+# The job system's tests are discovered apart from the others so that they can have a timeout: a
+# scheduler bug shows as a deadlock, which would otherwise hang ctest rather than fail.
+catch_discover_tests(PikzelTests TEST_SPEC "~[jobs]")
+catch_discover_tests(PikzelTests TEST_SPEC "[jobs]" PROPERTIES TIMEOUT 60)

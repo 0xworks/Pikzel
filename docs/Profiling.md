@@ -58,6 +58,8 @@ Zones are placed where a frame's time is spent and where it is decided, not on e
 
 **Assets.** Each asset load on the loader threads is a `Load asset` zone, labelled with the asset's type and id (shown when the zone is selected). The loader threads are named `Asset loader`, and an `Assets queued` plot shows how many loads are waiting. Asset compiling (`AssetDatabase::Refresh`, `CompileStale`, `CompileAll`, and `CompileSource` labelled with the source's path) shows what a project's import time is spent on. The background script build is a `Build scripts` zone, and `ScriptSystem::ReloadScripts` times a hot reload.
 
+**Jobs.** The job system's worker threads are named after their pool and number ("Frame worker 3"), and a thread waiting for jobs (`JobGroup::Wait`, and so `ParallelFor`) shows a `Wait for jobs` zone: zones nested in it are jobs it ran while helping, and gaps are time it slept while other threads finished (see [JobSystem.md](JobSystem.md#profiling)).
+
 ## The macros
 
 Instrumentation uses macros, which map one to one onto Tracy's:
