@@ -56,7 +56,7 @@ Zones are placed where a frame's time is spent and where it is decided, not on e
 
 **GPU zones**, for the passes that do the GPU's work (see below): `Skinning`, `Cascade shadows`, `Local shadows`, `Opaque pass`, `Transparent pass` (with `Scene colour copy` inside it), `Bloom`, `Tone map` (with debug lines), `Entity IDs` (the editor's picking and selection outline) and `ImGui`.
 
-**Assets.** Each asset load on the loader threads is a `Load asset` zone, labelled with the asset's type and id (shown when the zone is selected). The loader threads are named `Asset loader`, and an `Assets queued` plot shows how many loads are waiting. Asset compiling (`AssetDatabase::Refresh`, `CompileStale`, `CompileAll`, and `CompileSource` labelled with the source's path) shows what a project's import time is spent on. The background script build is a `Build scripts` zone, and `ScriptSystem::ReloadScripts` times a hot reload.
+**Assets.** Each asset load is a `Load asset` zone, labelled with the asset's type and id (shown when the zone is selected), on whichever background worker ran it, and an `Assets queued` plot shows how many of the manager's loads are waiting for a worker. Asset compiling (`AssetDatabase::Refresh`, `CompileStale`, `CompileAll`, and an `Import source` zone for each source, labelled with its path, on whichever thread imported it) shows what a project's import time is spent on. The background script build is a `Build scripts` zone, and `ScriptSystem::ReloadScripts` times a hot reload.
 
 **Jobs.** The job system's worker threads are named after their pool and number ("Frame worker 3"), and a thread waiting for jobs (`JobGroup::Wait`, and so `ParallelFor`) shows a `Wait for jobs` zone: zones nested in it are jobs it ran while helping, and gaps are time it slept while other threads finished (see [JobSystem.md](JobSystem.md#profiling)).
 
@@ -116,6 +116,6 @@ An instrumented program also takes about half a second longer to start: Tracy ca
 ## Not done yet
 
 - **Memory.** Tracy can track every allocation (`TracyAlloc`/`TracyFree`, usually from a replaced global `operator new`), and show allocations per frame and leaks. It is left out for now: replacing `operator new` affects every allocation in the program, including the third-party libraries', costs a call stack capture per allocation if call stacks are wanted, and needs care with allocations made before the profiler starts or freed after it stops. It is worth adding, opt-in, when memory use is being worked on, alongside the planned `std::pmr` allocators, which give natural points to report from.
-- **Locks.** Tracy can show contention on mutexes (`TracyLockable`). The asset manager's queue is the only lock that matters so far; it will be worth it with the job system.
+- **Locks.** Tracy can show contention on mutexes (`TracyLockable`). The job pool's deques and the asset manager's cache are the locks that matter so far, and none has shown up in a profile.
 - **Log messages.** spdlog could forward log lines to Tracy (`TracyMessage`), so that they appear on the timeline where they happened.
 - **An editor view.** The editor could show frame and pass timings itself, without Tracy, from the same GPU timestamps (the "Profiler view" in the README's editor list).

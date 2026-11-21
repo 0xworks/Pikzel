@@ -108,7 +108,8 @@ pk::ImportedModel ImportCharacter(const int extraJointCount) {
 // reaching the hand for a target entity. Characters start at different times and speeds and
 // with different inputs, so that no two poses are the same.
 struct Crowd {
-   pk::AssetManager assets{{}};
+   pk::JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   pk::AssetManager assets{{}, backgroundJobs};
    pk::Scene scene;
    std::vector<pk::Entity> characters;
    std::vector<pk::Entity> skeletons;

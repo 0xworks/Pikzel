@@ -4,11 +4,14 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/MaterialFile.h"
+#include "Pikzel/Core/JobPool.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
 #include <rtm/vector4f.h>
 
@@ -16,14 +19,19 @@
 #include <any>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <ranges>
+#include <regex>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pk = Pikzel;
 
@@ -105,6 +113,8 @@ struct TestProject {
 
 
 TEST_CASE("Sources get .meta files and compile into assets", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseCompile");
    pk::AssetDatabase database(project.directory.GetPath());
    database.Refresh();
@@ -116,7 +126,7 @@ TEST_CASE("Sources get .meta files and compile into assets", "[asset][database]"
    CHECK(std::filesystem::exists(project.GetModels() / "Triangle.gltf.meta"));
    CHECK(std::filesystem::exists(project.directory.GetPath() / "Library" / ".gitignore"));
 
-   const pk::CompileResult result = database.CompileStale();
+   const pk::CompileResult result = database.CompileStale(jobs);
    CHECK(result.compiledCount == 1);
    CHECK(result.failedCount == 0);
    CHECK(source.state == pk::AssetSourceState::Compiled);
@@ -136,7 +146,8 @@ TEST_CASE("Sources get .meta files and compile into assets", "[asset][database]"
    }
 
    // The runtime loads what was compiled.
-   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    // The handles are kept: an asset lives only as long as a handle to it.
    const auto modelHandle = manager.Load<pk::ModelAsset>(source.id);
    const pk::ModelAsset& model = modelHandle.Wait();
@@ -151,13 +162,15 @@ TEST_CASE("Sources get .meta files and compile into assets", "[asset][database]"
 
 
 TEST_CASE("Unchanged sources are not compiled again, and keep their ids", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseUnchanged");
    pk::AssetId sourceId;
    pk::AssetId meshId;
    {
       pk::AssetDatabase database(project.directory.GetPath());
       database.Refresh();
-      database.CompileStale();
+      database.CompileStale(jobs);
       sourceId = database.GetSources()[0].id;
       meshId = database.GetSources()[0].assets[1].id;
    }
@@ -167,19 +180,21 @@ TEST_CASE("Unchanged sources are not compiled again, and keep their ids", "[asse
    database.Refresh();
    CHECK(database.GetSources()[0].id == sourceId);
    CHECK(database.GetSources()[0].state == pk::AssetSourceState::Compiled);
-   CHECK(database.CompileStale().compiledCount == 0);
+   CHECK(database.CompileStale(jobs).compiledCount == 0);
 
    // Compiling again gives every asset the same id.
-   CHECK(database.CompileAll().compiledCount == 1);
+   CHECK(database.CompileAll(jobs).compiledCount == 1);
    CHECK(database.GetSources()[0].assets[1].id == meshId);
 }
 
 
 TEST_CASE("Changing a source, a file it reads, or its settings makes it stale", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseStale");
    pk::AssetDatabase database(project.directory.GetPath());
    database.Refresh();
-   database.CompileStale();
+   database.CompileStale(jobs);
 
    SECTION("the source") {
       Touch(project.GetModels() / "Triangle.gltf");
@@ -200,20 +215,22 @@ TEST_CASE("Changing a source, a file it reads, or its settings makes it stale", 
 
    database.Refresh();
    CHECK(database.GetSources()[0].state == pk::AssetSourceState::Stale);
-   CHECK(database.CompileStale().compiledCount == 1);
+   CHECK(database.CompileStale(jobs).compiledCount == 1);
 }
 
 
 TEST_CASE("Import settings are saved in the .meta file and used when compiling", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseSettings");
    pk::AssetDatabase database(project.directory.GetPath());
    database.Refresh();
-   database.CompileStale();
+   database.CompileStale(jobs);
    const pk::AssetId id = database.GetSources()[0].id;
 
    database.SetImportSettings(id, {.scale = 2.0f, .isLightImportEnabled = false});
    CHECK(database.GetSources()[0].state == pk::AssetSourceState::Stale);
-   database.CompileStale();
+   database.CompileStale(jobs);
 
    pk::AssetDatabase reopened(project.directory.GetPath());
    reopened.Refresh();
@@ -266,10 +283,12 @@ TEST_CASE("Root motion and clip settings are saved in the .meta file, readably",
 
 
 TEST_CASE("Moving a source with its .meta keeps its id; removing it removes its assets", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseMove");
    pk::AssetDatabase database(project.directory.GetPath());
    database.Refresh();
-   database.CompileStale();
+   database.CompileStale(jobs);
    const pk::AssetSource source = database.GetSources()[0];
 
    SECTION("moved with its .meta") {
@@ -312,25 +331,27 @@ TEST_CASE("A copy of a source with its .meta gets a new id", "[asset][database]"
 
 
 TEST_CASE("A source that fails to compile is reported, and not retried until it changes", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseFailure");
    std::filesystem::remove(project.GetModels() / "Triangle.bin");
    pk::AssetDatabase database(project.directory.GetPath());
    database.Refresh();
 
-   const pk::CompileResult result = database.CompileStale();
+   const pk::CompileResult result = database.CompileStale(jobs);
    CHECK(result.failedCount == 1);
    CHECK(database.GetSources()[0].state == pk::AssetSourceState::Failed);
    CHECK_FALSE(database.GetSources()[0].error.empty());
 
    database.Refresh();
    CHECK(database.GetSources()[0].state == pk::AssetSourceState::Failed);
-   CHECK(database.CompileStale().failedCount == 0);
+   CHECK(database.CompileStale(jobs).failedCount == 0);
 
    // Fixed: compiles.
    WriteTriangle(project.GetModels());
    Touch(project.GetModels() / "Triangle.gltf");
    database.Refresh();
-   CHECK(database.CompileStale().compiledCount == 1);
+   CHECK(database.CompileStale(jobs).compiledCount == 1);
 }
 
 
@@ -348,6 +369,8 @@ TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]
 
 
 TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseHdr");
    const std::filesystem::path skies = project.directory.GetPath() / "Assets" / "Skies";
    WritePanorama(skies / "Noon.hdr");
@@ -368,14 +391,15 @@ TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") 
    CHECK(meta.find("settings") == std::string::npos);
    CHECK_THROWS_AS(database.SetImportSettings(source->id, {}), std::runtime_error);
 
-   const pk::CompileResult result = database.CompileStale();
+   const pk::CompileResult result = database.CompileStale(jobs);
    CHECK(result.failedCount == 0);
    REQUIRE(source->assets.size() == 1);
    CHECK(source->assets[0].id == source->id);
    CHECK(source->assets[0].type == pk::AssetType::Environment);
    CHECK(source->assets[0].name == "Noon");
 
-   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    const auto handle = manager.Load<pk::EnvironmentAsset>(source->id);
    const pk::EnvironmentAsset& environment = handle.Wait();
    CHECK(environment.panorama.width == 2);
@@ -384,11 +408,13 @@ TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") 
 
    // Compiled once, it is not compiled again.
    database.Refresh();
-   CHECK(database.CompileStale().compiledCount == 0);
+   CHECK(database.CompileStale(jobs).compiledCount == 0);
 }
 
 
 TEST_CASE("Animation graph files compile into animation graph assets, or report their errors", "[asset][database][animation]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseGraph");
    const std::filesystem::path graphs = project.directory.GetPath() / "Assets" / "Graphs";
    std::filesystem::create_directories(graphs);
@@ -413,7 +439,7 @@ TEST_CASE("Animation graph files compile into animation graph assets, or report 
       return nullptr;
    };
    REQUIRE(findGraph() != nullptr);
-   CHECK(database.CompileStale().failedCount == 1);
+   CHECK(database.CompileStale(jobs).failedCount == 1);
    CHECK(findGraph()->state == pk::AssetSourceState::Failed);
    CHECK(findGraph()->error.find("Choose a clip") != std::string::npos);
 
@@ -424,7 +450,7 @@ TEST_CASE("Animation graph files compile into animation graph assets, or report 
    pk::SaveGraph(graph, registry, graphs / "Walk.pkgraph");
    Touch(graphs / "Walk.pkgraph");
    database.Refresh();
-   CHECK(database.CompileStale().compiledCount == 1);
+   CHECK(database.CompileStale(jobs).compiledCount == 1);
    const pk::AssetSource& source = *findGraph();
    CHECK(source.state == pk::AssetSourceState::Compiled);
    REQUIRE(source.assets.size() == 1);
@@ -432,7 +458,8 @@ TEST_CASE("Animation graph files compile into animation graph assets, or report 
    CHECK(source.assets[0].type == pk::AssetType::AnimationGraph);
    CHECK(source.assets[0].name == "Walk");
 
-   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    const auto handle = manager.Load<pk::AnimationGraphAsset>(source.id);
    const pk::AnimationGraphAsset& asset = handle.Wait();
    REQUIRE(asset.graph.GetClips().size() == 1);
@@ -508,6 +535,8 @@ TEST_CASE("Additive clip settings are saved in the .meta file", "[asset][databas
 
 
 TEST_CASE("Bone mask files compile into bone mask assets, or report their errors", "[asset][database][animation]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseMask");
    const std::filesystem::path path = project.directory.GetPath() / "Assets" / "Upper Body.pkmask";
    const pk::AssetId skeleton{.High = 7, .Low = 8};
@@ -520,14 +549,15 @@ TEST_CASE("Bone mask files compile into bone mask assets, or report their errors
       return source != database.GetSources().end() ? &*source : nullptr;
    };
    REQUIRE(findMask() != nullptr);
-   database.CompileStale();
+   database.CompileStale(jobs);
    const pk::AssetSource& source = *findMask();
    CHECK(source.state == pk::AssetSourceState::Compiled);
    REQUIRE(source.assets.size() == 1);
    CHECK(source.assets[0].id == source.id);
    CHECK(source.assets[0].type == pk::AssetType::BoneMask);
 
-   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    const auto handle = manager.Load<pk::BoneMaskAsset>(source.id);
    const pk::BoneMaskAsset& asset = handle.Wait();
    CHECK(asset.name == "Upper Body");
@@ -538,12 +568,14 @@ TEST_CASE("Bone mask files compile into bone mask assets, or report their errors
    WriteText(path, R"({"format": "Pikzel Bone Mask", "version": 1, "skeleton": "", "weights": {"Spine": 2}})");
    Touch(path);
    database.Refresh();
-   CHECK(database.CompileStale().failedCount == 1);
+   CHECK(database.CompileStale(jobs).failedCount == 1);
    CHECK(findMask()->state == pk::AssetSourceState::Failed);
 }
 
 
 TEST_CASE("Material files compile into material assets named after the file, or report their errors", "[asset][database][material]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
    const TestProject project("DatabaseMaterial");
    const std::filesystem::path path = project.directory.GetPath() / "Assets" / "Red Plastic.pkmat";
    pk::MaterialAsset material = pk::CreateNewMaterial();
@@ -557,14 +589,15 @@ TEST_CASE("Material files compile into material assets named after the file, or 
       return source != database.GetSources().end() ? &*source : nullptr;
    };
    REQUIRE(findMaterial() != nullptr);
-   database.CompileStale();
+   database.CompileStale(jobs);
    const pk::AssetSource& source = *findMaterial();
    CHECK(source.state == pk::AssetSourceState::Compiled);
    REQUIRE(source.assets.size() == 1);
    CHECK(source.assets[0].id == source.id);
    CHECK(source.assets[0].type == pk::AssetType::Material);
 
-   pk::AssetManager manager({.directory = database.GetCompiledDirectory()});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    const auto handle = manager.Load<pk::MaterialAsset>(source.id);
    material.name = "Red Plastic";
    CHECK(handle.Wait() == material);
@@ -572,6 +605,72 @@ TEST_CASE("Material files compile into material assets named after the file, or 
    WriteText(path, R"({"format": "Pikzel Material", "version": 2, "specular_roughness": 2})");
    Touch(path);
    database.Refresh();
-   CHECK(database.CompileStale().failedCount == 1);
+   CHECK(database.CompileStale(jobs).failedCount == 1);
    CHECK(findMaterial()->state == pk::AssetSourceState::Failed);
+}
+
+
+TEST_CASE("Compiling on any number of threads gives the same results, records and log", "[asset][database][jobs]") {
+   // Several models, each of whose imports logs a warning (settings for a clip it does not
+   // have), one that fails, and a panorama, so that imports running at once would interleave
+   // their messages if they were not held back.
+   const TestProject project("DatabaseParallel");
+   const std::filesystem::path assets = project.directory.GetPath() / "Assets";
+   for (const char* folder : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
+      WriteTriangle(assets / folder);
+   }
+   WriteTriangle(assets / "Broken");
+   std::filesystem::remove(assets / "Broken" / "Triangle.bin");
+   WritePanorama(assets / "Sky.hdr");
+
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   for (const pk::AssetSource& source : database.GetSources()) {
+      if (pk::IsModelImporter(source.importer)) {
+         pk::ModelImportSettings settings;
+         settings.clips["Missing"] = {};
+         database.SetImportSettings(source.id, settings);
+      }
+   }
+
+   struct Run {
+      pk::CompileResult result;
+      std::vector<std::string> messages;
+      std::vector<std::string> records;
+   };
+   const auto compile = [&](const uint32_t threadCount) {
+      pk::JobPool jobs({.name = "Compile worker", .threadCount = threadCount});
+      const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(256);
+      sink->set_pattern("%l %v");
+      spdlog::logger& logger = pk::Log::GetCoreLogger();
+      logger.sinks().push_back(sink);
+      Run run{.result = database.CompileAll(jobs)};
+      logger.sinks().pop_back();
+
+      // The glTF importer logs how long it took, which varies.
+      const std::regex duration("in [0-9.]+ ms");
+      for (const std::string& message : sink->last_formatted()) {
+         run.messages.push_back(std::regex_replace(message, duration, "in ? ms"));
+      }
+      for (const pk::AssetSource& source : database.GetSources()) {
+         run.records.push_back(ReadText(project.directory.GetPath() / "Library" / "Imports" / std::format("{}.json", source.id)));
+      }
+      return run;
+   };
+
+   const Run serial = compile(0);
+   CHECK(serial.result.compiledCount == 10);
+   CHECK(serial.result.failedCount == 1);
+   CHECK(std::ranges::count_if(serial.messages, [](const std::string& message) {
+            return message.contains("no clip of that name");
+         }) == 9);
+   for (const uint32_t threadCount : {1u, 4u, 8u}) {
+      CAPTURE(threadCount);
+      const Run parallel = compile(threadCount);
+      CHECK(parallel.result.compiledCount == serial.result.compiledCount);
+      CHECK(parallel.result.failedCount == serial.result.failedCount);
+      CHECK(parallel.result.changedAssets == serial.result.changedAssets);
+      CHECK(parallel.messages == serial.messages);
+      CHECK(parallel.records == serial.records);
+   }
 }

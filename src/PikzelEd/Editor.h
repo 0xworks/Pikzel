@@ -237,9 +237,11 @@ private:
    // destroyed, after the panels have gone.
    std::map<std::string, bool, std::less<>> m_SavedPanelStates;
    ImGuiLayer m_ImGui;
-   // The worker threads for the frame's work, such as stepping physics. Before the world, and
-   // anything else that runs jobs on it, so that it is destroyed after them.
+   // The worker threads for the frame's work, such as stepping physics, and for background
+   // work, such as loading and compiling assets. Before the world, the asset manager and
+   // anything else that runs jobs on them, so that they are destroyed after them.
    JobPool m_FrameJobs;
+   JobPool m_BackgroundJobs;
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.
    AssetDatabase m_AssetDatabase;

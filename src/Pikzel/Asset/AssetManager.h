@@ -2,21 +2,19 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/JobGroup.h"
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 // Loading assets at run time.
 //
@@ -38,18 +36,29 @@
 //
 // Threading
 // ---------
-// Loads run on a few loader threads owned by the manager. Reading a file and checking its
-// contents is independent per asset, so loads simply run in parallel; the only shared
-// state is the cache and the queue of loads, each guarded by a mutex. A slot's status is
-// an atomic, written by the loader thread once the asset is complete (release) and read by
-// the handles (acquire), so a handle that sees Loaded also sees the whole asset. A loaded
-// asset never changes, so any number of threads may read it without locking.
+// Each load is a job on a background job pool (see Core/JobPool.h) that the program owns
+// and gives the manager: a pool kept apart from frame work, since a load blocks on file
+// I/O. Reading a file and checking its contents is independent per asset, so loads simply
+// run in parallel; the only shared state is the cache, guarded by a mutex. A slot's status
+// is an atomic, written by the job once the asset is complete (release) and read by the
+// handles (acquire), so a handle that sees Loaded also sees the whole asset. A loaded asset
+// never changes, so any number of threads may read it without locking.
 //
-// A queued load whose handles have all gone is skipped, so asking for an asset and
-// dropping the handle before it loads costs almost nothing.
+// A load's job holds its slot weakly, so a load whose handles have all gone before its
+// turn comes is skipped, and asking for an asset and dropping the handle before it loads
+// costs almost nothing.
 //
-// The loader threads are the manager's own because the engine has no job system yet. When
-// it has one, loads become jobs and these threads go; the interface does not change.
+// With a pool of no workers, Load reads the asset straight away, on the calling thread, as
+// JobPool::Async does: there is no thread to run it later.
+//
+// Shutdown
+// --------
+// The manager's loads are a JobGroup, and it owns a std::stop_source whose token every load
+// holds. Its destructor requests the stop, then waits for the group: the load running on
+// each worker finishes, and the loads still queued see the stop and fail their slots rather
+// than read their files. (They are failed, not left loading, because handles may outlive
+// the manager, and a slot left loading would block Wait forever.) While it waits, the
+// destroying thread helps run the queued loads, and possibly other jobs on the same pool.
 namespace Pikzel {
 
 enum class AssetStatus : uint8_t {
@@ -61,7 +70,7 @@ enum class AssetStatus : uint8_t {
 namespace AssetDetail {
 
 // What every handle to one asset shares. The type-independent part, which the manager's
-// cache and loader threads work with.
+// cache and load jobs work with.
 struct SlotBase {
    SlotBase(const AssetId id, const AssetType type)
    : id(id)
@@ -72,7 +81,7 @@ struct SlotBase {
    SlotBase(const SlotBase&) = delete;
    SlotBase& operator=(const SlotBase&) = delete;
 
-   // Reads the asset from its compiled file under directory. Called on a loader thread.
+   // Reads the asset from its compiled file under directory. Called by a load job.
    virtual void Load(const std::filesystem::path& directory) = 0;
 
    // Publishes the outcome of a load and wakes any thread waiting for it.
@@ -172,17 +181,18 @@ struct AssetManagerSettings {
    // Where compiled asset files are read from. Empty for a manager that only holds assets
    // given to it with Add (as tests and ModelViewer do).
    std::filesystem::path directory;
-   uint32_t loaderThreadCount = 2;
 };
 
 
 class AssetManager {
 public:
-   explicit AssetManager(const AssetManagerSettings& settings);
-   // Waits for any load in progress to finish; queued loads are abandoned.
+   // Loads run on jobs, which should be a pool for background work, as loads block on file
+   // I/O. The pool must outlive the manager.
+   AssetManager(const AssetManagerSettings& settings, JobPool& jobs);
+   // Waits for any load in progress to finish; queued loads are abandoned (see "Shutdown").
    ~AssetManager();
 
-   // Loader threads refer to the manager, so it stays where it is.
+   // Load jobs refer to the manager, so it stays where it is.
    AssetManager(const AssetManager&) = delete;
    AssetManager& operator=(const AssetManager&) = delete;
    AssetManager(AssetManager&&) = delete;
@@ -209,24 +219,26 @@ public:
 private:
    // Returns the cached slot for id if it is still alive, or null.
    std::shared_ptr<AssetDetail::SlotBase> FindSlot(AssetId id);
-   void Enqueue(const std::shared_ptr<AssetDetail::SlotBase>& slot);
-   void RunLoader(std::stop_token stopToken);
+   // Starts a job that loads slot, or loads it now if the pool has no workers.
+   void StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot);
 
    const std::filesystem::path m_Directory;
+   JobPool& m_Jobs;
 
    std::mutex m_CacheMutex;
    std::unordered_map<AssetId, std::weak_ptr<AssetDetail::SlotBase>> m_Cache;
    // Assets given with Add, kept alive by the manager.
    std::unordered_map<AssetId, std::shared_ptr<AssetDetail::SlotBase>> m_AddedAssets;
 
-   std::mutex m_QueueMutex;
-   std::condition_variable_any m_QueueCondition;
-   // Weak, so that a load nobody wants any more is skipped.
-   std::deque<std::weak_ptr<AssetDetail::SlotBase>> m_Queue;
+   // Loads started and not yet begun, for the profiler's "Assets queued" plot. Counted only
+   // in profiling builds, as the counting is inside PKZL_PROFILE_PLOT.
+   std::atomic<int64_t> m_QueuedCount = 0;
 
-   // Last, so that the threads are stopped and joined before anything they use is
-   // destroyed.
-   std::vector<std::jthread> m_Loaders;
+   // Requested by the destructor, to make queued loads give up (see "Shutdown").
+   std::stop_source m_StopSource;
+   // Last, so that it is destroyed first: its destructor waits for the loads, which use the
+   // members above.
+   JobGroup m_Loads;
 };
 
 
@@ -252,7 +264,7 @@ AssetHandle<T> AssetManager::Load(const AssetId id) {
       }
       m_Cache[id] = slot;
    }
-   Enqueue(slot);
+   StartLoad(slot);
    return AssetHandle<T>(std::move(slot));
 }
 

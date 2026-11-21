@@ -419,6 +419,10 @@ ImageData PackRoughnessMetalness(const PendingImage& pending) {
 // (see DecodeImages there for why it is arranged this way).
 void DecodeImages(ImportContext& context) {
    std::vector<std::exception_ptr> errors(context.model.images.size());
+   // Logged after the loop, in the images' order, from the importing thread: messages logged
+   // on the parallel algorithm's threads would come out in a different order each time, and
+   // escape the asset database's Log::Capture.
+   std::vector<std::string> warnings(context.model.images.size());
    const auto indices = std::views::iota(std::size_t{0}, context.model.images.size());
    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](const std::size_t i) {
       ImageData& image = context.model.images[i];
@@ -432,12 +436,17 @@ void DecodeImages(ImportContext& context) {
          if (image.mipCount == 1 && !IsBlockCompressed(image.format)) {
             GenerateMipChain(image);
          } else if (image.mipCount == 1 && std::max(image.width, image.height) > 4) {
-            PKZL_CORE_LOG_WARN("Image '{}' is block-compressed with no mip levels, so it will alias when drawn small", image.name);
+            warnings[i] = std::format("Image '{}' is block-compressed with no mip levels, so it will alias when drawn small", image.name);
          }
       } catch (const std::exception& e) {
          errors[i] = std::make_exception_ptr(std::runtime_error(std::format("Image '{}': {}", image.name, e.what())));
       }
    });
+   for (const std::string& warning : warnings) {
+      if (!warning.empty()) {
+         PKZL_CORE_LOG_WARN("{}", warning);
+      }
+   }
    for (const std::exception_ptr& error : errors) {
       if (error) {
          std::rethrow_exception(error);

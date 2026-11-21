@@ -711,7 +711,8 @@ TEST_CASE("Instantiating a skinned model", "[Scene][animation]") {
 
 TEST_CASE("The animation system moves entities attached to joints with the joints", "[Scene][animation]") {
    pk::ImportedModel imported = ImportSkinnedLeg();
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(imported.clips[0].id, std::move(imported.clips[0].asset));
    pk::Scene scene;
@@ -760,7 +761,8 @@ TEST_CASE("The animation system moves entities attached to joints with the joint
 
 TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]") {
    pk::ImportedModel imported = ImportSkinnedLeg();
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(imported.clips[0].id, std::move(imported.clips[0].asset));
    pk::Scene scene;
@@ -815,7 +817,8 @@ TEST_CASE("The animation system plays an Animator's graph, in place of its clip"
    pk::ImportedModel imported = ImportSkinnedLeg();
    const pk::AssetId clipId = imported.clips[0].id;
    const pk::AssetId graphId{.High = 9, .Low = 9};
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(clipId, std::move(imported.clips[0].asset));
    // A Play Clip of the leg's clip at twice its speed, with the speed as a constant (slot 1,
@@ -885,7 +888,8 @@ TEST_CASE("The animation system gives a graph's clip inputs the Animator's clips
    pk::ImportedModel imported = ImportSkinnedLeg();
    const pk::AssetId clipId = imported.clips[0].id;
    const pk::AssetId graphId{.High = 9, .Low = 9};
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(clipId, std::move(imported.clips[0].asset));
    // A Play Clip of the clip input "lift", which has no default, at twice its speed.
@@ -932,7 +936,8 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
    settings.clips["Lift"].events = {{.name = "Halfway", .time = 1.0f}};
    pk::ImportedModel imported = ImportSkinnedLeg(settings);
    const pk::AssetId clipId = imported.clips[0].id;
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(clipId, std::move(imported.clips[0].asset));
    pk::Scene scene;
@@ -1013,7 +1018,8 @@ TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[
 
    scene.Add<pk::Animator>(character);
    pk::Animator& animator = scene.Get<pk::Animator>(character);
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    pk::JobPool jobs;
    pk::AnimationSystem animation(assets, jobs);
    CHECK(pk::FindAnimatedSkeleton(scene, character) == armature);
@@ -1064,7 +1070,8 @@ TEST_CASE("The animation system gives a graph's IK nodes their targets in the sk
    pk::ImportedModel imported = ImportSkinnedLeg();
    const pk::AssetId clipId = imported.clips[0].id;
    const pk::AssetId graphId{.High = 9, .Low = 9};
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(clipId, std::move(imported.clips[0].asset));
    // The leg held at the start of its clip (a speed of 0, constant slot 0), and a FABRIK from
@@ -1139,7 +1146,8 @@ TEST_CASE("An Animator's Vector3 input values reach its graph, in the skeleton's
    pk::ImportedModel imported = ImportSkinnedLeg();
    const pk::AssetId clipId = imported.clips[0].id;
    const pk::AssetId graphId{.High = 9, .Low = 10};
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
    assets.Add(clipId, std::move(imported.clips[0].asset));
    // As above, but the FABRIK reaches for the Vector3 input "point" (slots 0 to 2), whose default

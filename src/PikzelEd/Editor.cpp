@@ -175,9 +175,10 @@ Editor::Editor(const EditorSettings& settings)
 , m_SwapChain(m_Device, m_Window)
 , m_ImGui(m_Window, m_Device, m_SwapChain, Filesystem::GetExecutableDirectory() / "PikzelEd.ini")
 , m_FrameJobs({.name = "Frame worker", .threadCount = JobPool::GetFrameThreadCount()})
+, m_BackgroundJobs({.name = "Background worker", .threadCount = 2})
 , m_AssetDatabase(settings.projectPath)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
-, m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
+, m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_World(m_AssetManager, m_FrameJobs, m_ProjectSettings.inputActions)
@@ -251,6 +252,7 @@ Editor::Editor(const EditorSettings& settings)
    m_MaterialEditor = materialEditor.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
       m_AssetDatabase,
+      m_BackgroundJobs,
       [this](const CompileResult& result) {
          ReloadCompiledAssets(result);
       },
@@ -609,7 +611,9 @@ void Editor::OpenScriptProject() {
 
 void Editor::CompileChangedAssets() {
    m_AssetDatabase.Refresh();
-   ReloadCompiledAssets(m_AssetDatabase.CompileStale());
+   // On the background pool, as imports block on file I/O, but still waited for here: the
+   // editor stops drawing until the compile is done.
+   ReloadCompiledAssets(m_AssetDatabase.CompileStale(m_BackgroundJobs));
 }
 
 

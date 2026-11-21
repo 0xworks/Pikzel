@@ -415,8 +415,10 @@ void Run(const Options& options) {
    }
 
    // The model's parts become assets, held in memory by the asset manager. The model's id
-   // would normally come from its .meta file; any new id does here.
-   pk::AssetManager assets({});
+   // would normally come from its .meta file; any new id does here. Nothing is loaded from
+   // files, but the manager still needs a pool to load on.
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    pk::ImportedModel imported = pk::SplitModel(std::move(model), pk::GenerateGuid(), options.modelPath.stem().string(), settings);
    for (auto& texture : imported.textures) {
       assets.Add(texture.id, std::move(texture.asset));
