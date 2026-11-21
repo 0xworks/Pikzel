@@ -5,6 +5,7 @@
 #include "Pikzel/Renderer/Texture.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -19,6 +20,7 @@ struct Texture;
 
 namespace Pikzel {
 
+class GpuProfiler;
 class GraphicsDevice;
 class Window;
 
@@ -177,6 +179,11 @@ private:
 
    std::vector<FrameResources> m_Frames;
    nri::Fence* m_FrameFence = nullptr;
+
+#if defined(PKZL_ENABLE_PROFILING)
+   // Records the GPU zones of each frame's commands (see Renderer/GpuProfiler.h).
+   std::unique_ptr<GpuProfiler> m_GpuProfiler;
+#endif
 
    // Number of frames submitted so far. Frame N signals m_FrameFence with the value N + 1,
    // and is presented with present ID N + 1.

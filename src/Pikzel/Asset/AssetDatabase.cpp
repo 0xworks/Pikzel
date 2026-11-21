@@ -10,6 +10,7 @@
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 
 #include <nlohmann/json.hpp>
@@ -645,6 +646,7 @@ std::optional<std::filesystem::path> AssetDatabase::GetAssetsRelativePath(const 
 
 
 void AssetDatabase::Refresh() {
+   PKZL_PROFILE_FUNCTION();
    m_Sources.clear();
    m_OrphanedMetaFiles.clear();
 
@@ -770,8 +772,10 @@ void AssetDatabase::UpdateState(AssetSource& source) {
 
 
 void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
+   PKZL_PROFILE_FUNCTION();
    const std::filesystem::path sourcePath = m_AssetsDirectory / source.path;
    const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
+   PKZL_PROFILE_ZONE_TEXT("{}", name);
    const std::vector<AssetInfo> previousAssets = source.assets;
 
    ImportRecord record{.importerVersion = GetImporterVersion(source.importer), .assetFileVersion = GetAssetFileVersion()};
@@ -882,6 +886,7 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
 
 
 CompileResult AssetDatabase::CompileStale() {
+   PKZL_PROFILE_FUNCTION();
    CompileResult result;
    for (AssetSource& source : m_Sources) {
       if (source.state == AssetSourceState::Stale) {
@@ -894,6 +899,7 @@ CompileResult AssetDatabase::CompileStale() {
 
 
 CompileResult AssetDatabase::CompileAll() {
+   PKZL_PROFILE_FUNCTION();
    CompileResult result;
    for (AssetSource& source : m_Sources) {
       CompileSource(source, result);
@@ -904,6 +910,7 @@ CompileResult AssetDatabase::CompileAll() {
 
 
 CompileResult AssetDatabase::Compile(const AssetId sourceId) {
+   PKZL_PROFILE_FUNCTION();
    CompileResult result;
    if (AssetSource* source = FindSourceForEdit(sourceId)) {
       CompileSource(*source, result);

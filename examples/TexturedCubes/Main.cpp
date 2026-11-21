@@ -22,6 +22,7 @@
 // the engine is built with PKZL_ENABLE_D3D12). The result should look identical on both.
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/Camera.h"
@@ -269,6 +270,7 @@ void Run(const pk::GraphicsApi api) {
    PKZL_LOG_INFO("Expect: a large spinning cube with four small cubes orbiting through its corners, each correctly hidden where it is inside the large cube.");
 
    while (!window.ShouldClose()) {
+      PKZL_PROFILE_FRAME();
       pk::Window::PollEvents();
 
       if (window.IsMinimized()) {

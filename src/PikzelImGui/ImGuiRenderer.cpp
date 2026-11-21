@@ -1,5 +1,7 @@
 #include "PikzelImGui/ImGuiRenderer.h"
 #include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Core/Profiler.h"
+#include "Pikzel/Renderer/GpuProfiler.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Shader.h"
 
@@ -137,6 +139,8 @@ ImGuiRenderer::~ImGuiRenderer() {
 
 
 void ImGuiRenderer::Render(ImDrawData& drawData, CommandList& commandList, const RenderTarget& target, const uint32_t inFlightIndex, const std::optional<Color> clearColor) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "ImGui");
    assert(inFlightIndex < m_FrameBuffers.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
 
    // Texture requests come first: this frame's draw commands may refer to new textures.

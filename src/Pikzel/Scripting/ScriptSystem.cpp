@@ -1,6 +1,7 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Physics/PhysicsEvents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
@@ -67,6 +68,7 @@ ScriptSystem::~ScriptSystem() {
 
 
 void ScriptSystem::Update(GameplayContext& context) {
+   PKZL_PROFILE_FUNCTION();
    m_Scene = &context.scene;
    m_Actions = &context.actions;
    m_Physics = &context.physics;
@@ -125,6 +127,7 @@ void ScriptSystem::Update(GameplayContext& context) {
 // events, then contacts, then hits, then joint breaks (see "Physics events" in
 // docs/Scripting.md). Each event is told to the first entity's script, then the second's.
 void ScriptSystem::LateUpdate(GameplayContext& context) {
+   PKZL_PROFILE_FUNCTION();
    m_Events.clear();
    m_Statistics.eventCount = 0;
    if (m_Instances.empty() || m_Scene == nullptr) {
@@ -219,6 +222,7 @@ const ScriptStatistics& ScriptSystem::GetStatistics() const {
 
 
 std::optional<ScriptLoadResult> ScriptSystem::ReloadScripts(const std::filesystem::path& path) {
+   PKZL_PROFILE_FUNCTION();
    if (m_Instances.empty() || m_Scene == nullptr) {
       return m_Host.LoadGameAssembly(path, nullptr, {});
    }

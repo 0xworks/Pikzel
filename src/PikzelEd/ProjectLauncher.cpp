@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "PikzelEd/RecentProjects.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
@@ -116,6 +117,7 @@ ProjectLauncher::~ProjectLauncher() {
 
 std::optional<std::filesystem::path> ProjectLauncher::Run() {
    while (!m_Window.ShouldClose() && !m_ChosenProject) {
+      PKZL_PROFILE_FRAME();
       Window::PollEvents();
       if (m_Window.IsMinimized()) {
          Window::WaitEvents();

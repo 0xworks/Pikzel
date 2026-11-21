@@ -61,6 +61,7 @@
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Camera.h"
@@ -506,6 +507,7 @@ void Run(const Options& options) {
    pk::InputState input;
    auto lastFrameTime = std::chrono::steady_clock::now();
    while (!window.ShouldClose()) {
+      PKZL_PROFILE_FRAME();
       pk::Window::PollEvents();
 
       if (window.IsMinimized()) {

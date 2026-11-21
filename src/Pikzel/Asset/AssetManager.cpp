@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 
 #include <algorithm>
 #include <exception>
@@ -11,6 +12,8 @@ namespace AssetDetail {
 
 template<typename T>
 void Slot<T>::Load(const std::filesystem::path& directory) {
+   PKZL_PROFILE_SCOPE("Load asset");
+   PKZL_PROFILE_ZONE_TEXT("{} {}", GetAssetTypeName(AssetTraits<T>::Type), id);
    try {
       if (directory.empty()) {
          throw std::runtime_error(std::format("Asset {} has not been added, and there is no asset directory to load it from", id));
@@ -45,6 +48,7 @@ AssetManager::AssetManager(const AssetManagerSettings& settings)
    m_Loaders.reserve(threadCount);
    for (uint32_t i = 0; i < threadCount; ++i) {
       m_Loaders.emplace_back([this](const std::stop_token stopToken) {
+         PKZL_PROFILE_THREAD_NAME("Asset loader");
          RunLoader(stopToken);
       });
    }
@@ -97,6 +101,7 @@ void AssetManager::Enqueue(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
    {
       const std::scoped_lock lock(m_QueueMutex);
       m_Queue.push_back(slot);
+      PKZL_PROFILE_PLOT("Assets queued", static_cast<int64_t>(m_Queue.size()));
    }
    m_QueueCondition.notify_one();
 }
@@ -115,6 +120,7 @@ void AssetManager::RunLoader(const std::stop_token stopToken) {
          }
          slot = m_Queue.front().lock();
          m_Queue.pop_front();
+         PKZL_PROFILE_PLOT("Assets queued", static_cast<int64_t>(m_Queue.size()));
       }
       // Null if every handle to it went before its turn came: nobody wants it any more.
       if (slot) {

@@ -20,6 +20,7 @@
 // the engine is built with PKZL_ENABLE_D3D12).
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Color.h"
@@ -144,6 +145,7 @@ public:
 
    void Run() {
       while (!m_Window.ShouldClose()) {
+         PKZL_PROFILE_FRAME();
          pk::Window::PollEvents();
          if (m_Window.IsMinimized()) {
             pk::Window::WaitEvents();

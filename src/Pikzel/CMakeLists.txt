@@ -79,6 +79,7 @@ target_sources(
       Core/Id.h
       Core/Log.h
       Core/Log.cpp
+      Core/Profiler.h
       Core/Reflection.h
       Core/Reflection.cpp
 
@@ -173,6 +174,7 @@ target_sources(
       Renderer/GpuAssets.cpp
       Renderer/GpuLight.h
       Renderer/GpuLight.cpp
+      Renderer/GpuProfiler.h
       Renderer/GraphicsDevice.h
       Renderer/GraphicsDevice.cpp
       Renderer/Nri.h
@@ -311,6 +313,15 @@ target_compile_definitions(
       PKZL_VK_BINDING_OFFSET_SHADER_RESOURCE=${PKZL_VK_BINDING_OFFSET_SHADER_RESOURCE}
       $<$<BOOL:${PKZL_ENABLE_D3D12}>:PKZL_HAS_D3D12>
 )
+
+# Profiling (see Core/Profiler.h and docs/Profiling.md). PKZL_ENABLE_PROFILING is PUBLIC, and so
+# is Tracy, because the PKZL_PROFILE_* macros are used by programs too (the editor marks its
+# frames) and expand to Tracy calls there. The GPU profiler is only compiled when it is used.
+if(PKZL_ENABLE_PROFILING)
+   target_sources(Pikzel PRIVATE Renderer/GpuProfiler.cpp)
+   target_compile_definitions(Pikzel PUBLIC PKZL_ENABLE_PROFILING)
+   target_link_libraries(Pikzel PUBLIC Tracy::TracyClient)
+endif()
 
 # The managed assembly is loaded at run time, not linked, so the engine does not depend on it:
 # the programs that run scripts (the editor, PikzelRun, the tests) do. It could not be the other way

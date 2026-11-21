@@ -9,6 +9,7 @@
 // the engine is built with PKZL_ENABLE_D3D12).
 
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/Color.h"
@@ -87,6 +88,7 @@ void Run(const pk::GraphicsApi api) {
    );
 
    while (!window.ShouldClose()) {
+      PKZL_PROFILE_FRAME();
       pk::Window::PollEvents();
 
       if (window.IsMinimized()) {

@@ -1,6 +1,8 @@
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Platform/Window.h"
+#include "Pikzel/Renderer/GpuProfiler.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 
@@ -80,6 +82,10 @@ SwapChain::SwapChain(GraphicsDevice& device, const Window& window, const SwapCha
 
       const auto size = window.GetFramebufferSize();
       CreateSwapChain(size.width, size.height);
+
+#if defined(PKZL_ENABLE_PROFILING)
+      m_GpuProfiler = std::make_unique<GpuProfiler>(device, settings.framesInFlight);
+#endif
    } catch (...) {
       DestroyAll();
       throw;
@@ -98,6 +104,7 @@ SwapChain::~SwapChain() {
 
 
 std::optional<Frame> SwapChain::BeginFrame() {
+   PKZL_PROFILE_FUNCTION();
    assert(!m_IsFrameInProgress && "BeginFrame() called twice without EndFrame()");
 
    const auto& nri = m_Device.GetNri();
@@ -120,27 +127,34 @@ std::optional<Frame> SwapChain::BeginFrame() {
    //  - D3D12 ignores the ID and waits on a frame latency object, which starts out allowing
    //    framesInFlight frames and must be waited on every frame, from the first. Skipping
    //    waits would let extra frames queue up.
-   const uint64_t framesSinceCreation = m_FrameIndex - m_FirstFrameIndex;
-   const bool isPresentQueued = framesSinceCreation >= framesInFlight;
-   if (isPresentQueued || m_Device.GetApi() == GraphicsApi::D3D12) {
-      const uint64_t presentId = isPresentQueued ? m_FrameIndex - framesInFlight + 1 : 1; // any non-zero ID for D3D12
-      const auto presentWaitResult = nri.WaitForPresent(*m_SwapChain, presentId);
-      if (presentWaitResult == nri::Result::OUT_OF_DATE) {
-         m_IsOutOfDate = true;
-         return std::nullopt;
+   //
+   // Time spent here is time the CPU is ahead of the GPU or the display, which makes this zone
+   // the first thing to look at in a profile: a long wait means the frame is GPU-bound (or
+   // limited by v-sync), not CPU-bound.
+   {
+      PKZL_PROFILE_SCOPE("Wait for frame");
+      const uint64_t framesSinceCreation = m_FrameIndex - m_FirstFrameIndex;
+      const bool isPresentQueued = framesSinceCreation >= framesInFlight;
+      if (isPresentQueued || m_Device.GetApi() == GraphicsApi::D3D12) {
+         const uint64_t presentId = isPresentQueued ? m_FrameIndex - framesInFlight + 1 : 1; // any non-zero ID for D3D12
+         const auto presentWaitResult = nri.WaitForPresent(*m_SwapChain, presentId);
+         if (presentWaitResult == nri::Result::OUT_OF_DATE) {
+            m_IsOutOfDate = true;
+            return std::nullopt;
+         }
+         // UNSUPPORTED means the device has no waitable swap chain; frames are then paced by
+         // the fence and acquire alone.
+         if (presentWaitResult != nri::Result::UNSUPPORTED) {
+            CheckNri(presentWaitResult, "WaitForPresent");
+         }
       }
-      // UNSUPPORTED means the device has no waitable swap chain; frames are then paced by
-      // the fence and acquire alone.
-      if (presentWaitResult != nri::Result::UNSUPPORTED) {
-         CheckNri(presentWaitResult, "WaitForPresent");
-      }
-   }
 
-   // Wait until the GPU has finished the frame that last used this frame's resources:
-   // frame (m_FrameIndex - framesInFlight), which signalled the fence with one more than
-   // its index.
-   if (m_FrameIndex >= framesInFlight) {
-      nri.Wait(*m_FrameFence, m_FrameIndex - framesInFlight + 1);
+      // Wait until the GPU has finished the frame that last used this frame's resources:
+      // frame (m_FrameIndex - framesInFlight), which signalled the fence with one more than
+      // its index.
+      if (m_FrameIndex >= framesInFlight) {
+         nri.Wait(*m_FrameFence, m_FrameIndex - framesInFlight + 1);
+      }
    }
    const FrameResources& frame = m_Frames[m_FrameIndex % framesInFlight];
 
@@ -193,9 +207,15 @@ std::optional<Frame> SwapChain::BeginFrame() {
    barrierDesc.textureNum = barrierCount;
    nri.CmdBarrier(*frame.commandBuffer, barrierDesc);
 
+   GpuProfiler* gpuProfiler = nullptr;
+#if defined(PKZL_ENABLE_PROFILING)
+   gpuProfiler = m_GpuProfiler.get();
+   gpuProfiler->BeginFrame(*frame.commandBuffer, static_cast<uint32_t>(m_FrameIndex % framesInFlight));
+#endif
+
    m_IsFrameInProgress = true;
    return Frame{
-      .commandList = CommandList(nri, *frame.commandBuffer),
+      .commandList = CommandList(nri, *frame.commandBuffer, gpuProfiler),
       .backBuffer = RenderTarget(*backBuffer.colorAttachment, m_Width, m_Height),
       .depthBuffer = m_DepthBuffer ? std::optional(m_DepthBuffer->GetRenderTarget()) : std::nullopt,
       .inFlightIndex = static_cast<uint32_t>(m_FrameIndex % framesInFlight),
@@ -204,6 +224,7 @@ std::optional<Frame> SwapChain::BeginFrame() {
 
 
 void SwapChain::EndFrame() {
+   PKZL_PROFILE_FUNCTION();
    assert(m_IsFrameInProgress && "EndFrame() called without a successful BeginFrame()");
 
    const auto& nri = m_Device.GetNri();
@@ -223,6 +244,10 @@ void SwapChain::EndFrame() {
    barrierDesc.textures = &toPresent;
    barrierDesc.textureNum = 1;
    nri.CmdBarrier(*frame.commandBuffer, barrierDesc);
+
+#if defined(PKZL_ENABLE_PROFILING)
+   m_GpuProfiler->EndFrame(*frame.commandBuffer);
+#endif
 
    CheckNri(nri.EndCommandBuffer(*frame.commandBuffer), "EndCommandBuffer");
 
@@ -369,6 +394,9 @@ void SwapChain::RecreateSwapChain(const uint32_t width, const uint32_t height) {
 
 
 void SwapChain::DestroyAll() {
+#if defined(PKZL_ENABLE_PROFILING)
+   m_GpuProfiler.reset();
+#endif
    DestroySwapChain();
 
    const auto& nri = m_Device.GetNri();

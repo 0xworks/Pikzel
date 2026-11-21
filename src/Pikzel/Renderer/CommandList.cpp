@@ -77,9 +77,10 @@ nri::Descriptor& RenderTarget::GetNriView() const {
 }
 
 
-CommandList::CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer)
+CommandList::CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer, GpuProfiler* gpuProfiler)
 : m_Nri(&nri)
-, m_CommandBuffer(&commandBuffer) {}
+, m_CommandBuffer(&commandBuffer)
+, m_GpuProfiler(gpuProfiler) {}
 
 
 void CommandList::BeginRendering(const RenderPassSettings& settings) {
@@ -335,6 +336,16 @@ void CommandList::CopyTextureToBuffer(const Texture& texture, const ScissorRect&
    desc.globals = &barrier;
    desc.globalNum = 1;
    m_Nri->CmdBarrier(*m_CommandBuffer, desc);
+}
+
+
+nri::CommandBuffer& CommandList::GetNriCommandBuffer() const {
+   return *m_CommandBuffer;
+}
+
+
+GpuProfiler* CommandList::GetGpuProfiler() const {
+   return m_GpuProfiler;
 }
 
 }

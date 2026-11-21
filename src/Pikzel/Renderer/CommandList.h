@@ -17,6 +17,7 @@ namespace Pikzel {
 
 class Buffer;
 class DescriptorSet;
+class GpuProfiler;
 class Pipeline;
 class Texture;
 struct NriInterface;
@@ -146,7 +147,10 @@ enum class BufferState : uint8_t {
 // texture transitions happen outside rendering passes.
 class CommandList {
 public:
-   CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer);
+   // gpuProfiler, if given, records the GPU zones in this command list (see
+   // Renderer/GpuProfiler.h). The swap chain gives one to its frames' command lists when the engine
+   // is built with profiling.
+   CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuffer, GpuProfiler* gpuProfiler = nullptr);
 
    // Starts a rendering pass. The viewport and scissor rectangle are set to cover the whole
    // target, which is what most passes want.
@@ -230,9 +234,14 @@ public:
    // the frame's in-flight slot comes round again.
    void CopyTextureToBuffer(const Texture& texture, const ScissorRect& region, const Buffer& buffer, uint32_t rowPitch);
 
+   // Renderer internal.
+   nri::CommandBuffer& GetNriCommandBuffer() const;
+   GpuProfiler* GetGpuProfiler() const;
+
 private:
    const NriInterface* m_Nri = nullptr;
    nri::CommandBuffer* m_CommandBuffer = nullptr;
+   GpuProfiler* m_GpuProfiler = nullptr;
    const Pipeline* m_BoundPipeline = nullptr;
    bool m_IsIndexBufferBound = false;
 };

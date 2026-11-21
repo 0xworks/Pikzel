@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -328,6 +329,8 @@ Editor::~Editor() {
 
 EditorExit Editor::Run() {
    while (!m_Window.ShouldClose() && !m_ExitRequest) {
+      // Each pass round the loop is a frame, minimised ones included (see docs/Profiling.md).
+      PKZL_PROFILE_FRAME();
       Window::PollEvents();
 
       // Sources may have been changed by other programs while the editor was in the
@@ -726,6 +729,7 @@ InputFrame Editor::RouteGameInput(InputFrame windowInput) const {
 // The world runs the frame: previewing while editing, so that clips play but nothing moves, and
 // simulating while playing (see World.h).
 void Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
+   PKZL_PROFILE_FUNCTION();
    m_World.Update(std::move(gameInput), deltaTime);
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
    m_ClipViewer->Update(std::min(deltaTime, World::MaxDeltaTime));
@@ -894,6 +898,7 @@ void Editor::SavePanelStates() {
 
 
 void Editor::DrawUi() {
+   PKZL_PROFILE_FUNCTION();
    // ImGuizmo keeps per-frame state of its own, reset here before any panel draws a gizmo.
    TransformGizmo::BeginFrame();
 
