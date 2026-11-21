@@ -702,6 +702,7 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
    m_World.GetAnimation().InvalidateAssets(result.changedAssets);
+   m_World.GetRagdolls().InvalidateAssets(result.changedAssets);
    m_AssetBrowser->InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
    m_MaterialEditor->InvalidateAssets(result.changedAssets);

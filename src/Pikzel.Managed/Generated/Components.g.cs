@@ -525,9 +525,64 @@ public readonly partial struct CharacterController : IComponent<CharacterControl
    }
 }
 
+// The Ragdoll component.
+public readonly partial struct Ragdoll : IComponent<Ragdoll> {
+   private const int ComponentIndex = 10;
+
+   internal Ragdoll(Entity entity) {
+      Entity = entity;
+   }
+
+   // The entity whose component this is.
+   public Entity Entity { get; }
+
+   static int IComponent<Ragdoll>.ComponentIndex => ComponentIndex;
+
+   static Ragdoll IComponent<Ragdoll>.Create(Entity entity) => new(entity);
+
+   // A ragdoll asset.
+   public AssetId Asset {
+      get => ComponentAccess.GetAsset(Entity, ComponentIndex, 0);
+      set => ComponentAccess.SetAsset(Entity, ComponentIndex, 0, value);
+   }
+
+   public bool IsSimulated {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 1, value);
+   }
+
+   public bool IsKinematicWhenAnimated {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 2);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 2, value);
+   }
+
+   // In s. Edited from 0 to 10.
+   public float BlendInTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 3);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 3, value);
+   }
+
+   // In s. Edited from 0 to 10.
+   public float BlendOutTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
+   }
+
+   // A collision layer, by its index (see Physics.GetLayer).
+   public uint Layer {
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 5, value);
+   }
+
+   // Read only: the engine writes it.
+   public float Weight {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+   }
+}
+
 // The HingeJoint component.
 public readonly partial struct HingeJoint : IComponent<HingeJoint> {
-   private const int ComponentIndex = 10;
+   private const int ComponentIndex = 11;
 
    internal HingeJoint(Entity entity) {
       Entity = entity;
@@ -643,7 +698,7 @@ public readonly partial struct HingeJoint : IComponent<HingeJoint> {
 
 // The SliderJoint component.
 public readonly partial struct SliderJoint : IComponent<SliderJoint> {
-   private const int ComponentIndex = 11;
+   private const int ComponentIndex = 12;
 
    internal SliderJoint(Entity entity) {
       Entity = entity;
@@ -759,7 +814,7 @@ public readonly partial struct SliderJoint : IComponent<SliderJoint> {
 
 // The BallJoint component.
 public readonly partial struct BallJoint : IComponent<BallJoint> {
-   private const int ComponentIndex = 12;
+   private const int ComponentIndex = 13;
 
    internal BallJoint(Entity entity) {
       Entity = entity;
@@ -890,7 +945,7 @@ public readonly partial struct BallJoint : IComponent<BallJoint> {
 
 // The FixedJoint component.
 public readonly partial struct FixedJoint : IComponent<FixedJoint> {
-   private const int ComponentIndex = 13;
+   private const int ComponentIndex = 14;
 
    internal FixedJoint(Entity entity) {
       Entity = entity;
@@ -963,7 +1018,7 @@ public readonly partial struct FixedJoint : IComponent<FixedJoint> {
 
 // The DistanceJoint component.
 public readonly partial struct DistanceJoint : IComponent<DistanceJoint> {
-   private const int ComponentIndex = 14;
+   private const int ComponentIndex = 15;
 
    internal DistanceJoint(Entity entity) {
       Entity = entity;
@@ -1080,7 +1135,7 @@ public readonly partial struct DistanceJoint : IComponent<DistanceJoint> {
 
 // The WheelJoint component.
 public readonly partial struct WheelJoint : IComponent<WheelJoint> {
-   private const int ComponentIndex = 15;
+   private const int ComponentIndex = 16;
 
    internal WheelJoint(Entity entity) {
       Entity = entity;
@@ -1252,7 +1307,7 @@ public enum PlayerCharacterSpeedInputSource {
 
 // The PlayerCharacter component.
 public readonly partial struct PlayerCharacter : IComponent<PlayerCharacter> {
-   private const int ComponentIndex = 16;
+   private const int ComponentIndex = 17;
 
    internal PlayerCharacter(Entity entity) {
       Entity = entity;
@@ -1303,7 +1358,7 @@ public readonly partial struct PlayerCharacter : IComponent<PlayerCharacter> {
 
 // The ThirdPersonCamera component.
 public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera> {
-   private const int ComponentIndex = 17;
+   private const int ComponentIndex = 18;
 
    internal ThirdPersonCamera(Entity entity) {
       Entity = entity;
@@ -1353,7 +1408,7 @@ public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera>
 
 // The Pickup component.
 public readonly partial struct Pickup : IComponent<Pickup> {
-   private const int ComponentIndex = 18;
+   private const int ComponentIndex = 19;
 
    internal Pickup(Entity entity) {
       Entity = entity;
@@ -1374,7 +1429,7 @@ public readonly partial struct Pickup : IComponent<Pickup> {
 
 // The KillZone component.
 public readonly partial struct KillZone : IComponent<KillZone> {
-   private const int ComponentIndex = 19;
+   private const int ComponentIndex = 20;
 
    internal KillZone(Entity entity) {
       Entity = entity;
@@ -1473,6 +1528,15 @@ internal static class ComponentTable {
             {"name":"airControl","type":"Float","isEditable":true},
             {"name":"maxGroundForce","type":"Float","isEditable":true},
             {"name":"maxAirForce","type":"Float","isEditable":true}
+         ]},
+         {"name": "Ragdoll", "fields": [
+            {"name":"asset","type":"Guid(Asset)","isEditable":true},
+            {"name":"isSimulated","type":"Bool","isEditable":true},
+            {"name":"isKinematicWhenAnimated","type":"Bool","isEditable":true},
+            {"name":"blendInTime","type":"Float","isEditable":true},
+            {"name":"blendOutTime","type":"Float","isEditable":true},
+            {"name":"layer","type":"Uint32","isEditable":true},
+            {"name":"weight","type":"Float","isEditable":false}
          ]},
          {"name": "HingeJoint", "fields": [
             {"name":"connectedBody","type":"Id(Entity)","isEditable":true},

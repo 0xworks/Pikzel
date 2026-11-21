@@ -82,6 +82,7 @@ target_sources(
       Scene/ComponentRegistryTests.cpp
       Scene/EntitySnapshotTests.cpp
       Scene/MeshBoundsTests.cpp
+      Scene/RagdollSystemTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
       Scene/WorldTests.cpp
