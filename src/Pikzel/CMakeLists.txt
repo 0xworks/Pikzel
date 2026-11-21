@@ -77,8 +77,13 @@ target_sources(
       Core/Guid.h
       Core/Guid.cpp
       Core/Id.h
+      Core/JobGroup.h
+      Core/JobGroup.cpp
+      Core/JobPool.h
+      Core/JobPool.cpp
       Core/Log.h
       Core/Log.cpp
+      Core/ParallelFor.h
       Core/Profiler.h
       Core/Reflection.h
       Core/Reflection.cpp
