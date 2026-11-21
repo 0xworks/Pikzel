@@ -7,7 +7,7 @@
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
 //   space1  descriptor set  (b0, t0-t6, s0-s2)    per frame: camera, exposure, lights, environment, shadow maps, scene colour
-//   space2  descriptor set  (b0, t0-t14, s0)      per material: constants, textures, sampler
+//   space2  descriptor set  (b0, t0-t16, s0)      per material: constants, textures, sampler
 //
 // The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow map with
 // the same push constants and material set, but its frame set holds only b1, the cascade's
@@ -148,6 +148,15 @@ struct MaterialConstants {
    float thinFilmThickness;
    float thinFilmThicknessMin;
    float thinFilmIor;
+   // The transmission. Its weight is multiplied with the red channel of its texture. The depth is
+   // in metres, and 0 for a thin-walled surface, whose color is a tint.
+   float3 transmissionColor;
+   float transmissionWeight;
+   float transmissionDepth;
+   // In metres in the mesh's own space, multiplied with the green channel of its texture. 0 for a
+   // thin-walled surface.
+   float transmissionThickness;
+   float2 padding;
 };
 
 // The material has an anisotropy texture, whose direction replaces the tangent's. A white
@@ -173,7 +182,7 @@ SamplerComparisonState g_ShadowSampler : register(s1, space1);
 // The opaque scene and skybox as they were before blended surfaces were drawn, in exposed
 // values, full size in mip 0 and blurrier in each level after, with a trilinear, clamped
 // sampler: what a transmissive surface sees behind it (see "Scene colour" in
-// docs/SceneRenderer.md). Only blended surfaces may read it. During the opaque pass it is
+// docs/SceneRenderer.md). Only surfaces drawn after the copy, blended or transmissive, may read it. During the opaque pass it is
 // bound but holds nothing meaningful, since it is copied after that pass.
 Texture2D g_SceneColor : register(t6, space1);
 SamplerState g_SceneColorSampler : register(s2, space1);
@@ -192,7 +201,8 @@ Texture2D g_SpecularColor : register(t6, space2);      // sRGB: specular color i
 // The optional layers' textures, read only by materials that use the layer (see features).
 // Their channels follow the glTF extensions they come from, so that one image can hold
 // several: the coat's weight and roughness in R and G, the fuzz's color and roughness in RGB
-// and A, the thin film's weight and thickness in R and G.
+// and A, the thin film's weight and thickness in R and G, the transmission's weight in R and the
+// thickness in G.
 Texture2D g_CoatWeight : register(t7, space2);         // linear: coat weight in R
 Texture2D g_CoatRoughness : register(t8, space2);      // linear: coat roughness in G
 Texture2D g_CoatNormal : register(t9, space2);         // linear: tangent-space normal, as g_Normal
@@ -201,6 +211,8 @@ Texture2D g_FuzzRoughness : register(t11, space2);     // fuzz roughness in A
 Texture2D g_Anisotropy : register(t12, space2);        // linear: direction in RG ([-1, 1] as [0, 1]), strength in B
 Texture2D g_ThinFilmWeight : register(t13, space2);    // linear: thin film weight in R
 Texture2D g_ThinFilmThickness : register(t14, space2); // linear: thin film thickness in G
+Texture2D g_TransmissionWeight : register(t15, space2);    // linear: transmission weight in R
+Texture2D g_TransmissionThickness : register(t16, space2); // linear: thickness in G
 SamplerState g_Sampler : register(s0, space2);
 
 struct VertexInput {
@@ -467,6 +479,47 @@ float SamplePointShadow(float3 worldPosition, float3 geometricNormal, Light ligh
    return sum / 9.0;
 }
 
+// How much the model matrix stretches lengths along the surface's normal: what a thickness in
+// the mesh's own space becomes in world space. A normal n_o in the mesh's space becomes
+// n_w = n_o M^-T in world space (see VertexMain), so n_o = n_w M^T, and a length along it is
+// scaled by |n_o M| / |n_o|. For a rotation with a uniform scale this is the scale.
+float GetScaleAlongNormal(float3 worldNormal) {
+   const float3x3 linear = (float3x3)g_Draw.model;
+   const float3 meshNormal = mul(linear, worldNormal);
+   return length(mul(meshNormal, linear)) / max(length(meshNormal), 1e-8);
+}
+
+// The light arriving from behind a transmissive surface, along the refracted ray, from the copy
+// of the opaque scene, already exposed (see Transmission in Pbr.slang).
+//
+// The ray is assumed to leave the object a fixed distance along the refracted direction, the
+// surface's thickness: that exit point is projected into the copy and sampled there. This is
+// glTF's model (KHR_materials_volume) and the Khronos sample viewer's. The second interface, where
+// the ray leaves, is ignored, so a solid glass ball bends light once, like a thick lens, rather
+// than twice. A thin-walled surface has no thickness, so it samples the copy just behind its own
+// pixel, unbent.
+//
+// Rough surfaces read a blurrier level of the copy's chain. Each level is twice as blurred as the
+// one before, so the level grows with the logarithm of the blur's width; the Khronos sample
+// viewer's heuristic scales the copy's full chain by the roughness, and by how far the index of
+// refraction is from 1, since an interface that barely bends light barely blurs it however
+// rough. It ignores how far behind the surface the background is.
+float3 SampleTransmission(Surface surface, float3 worldPosition, float3 v) {
+   const float3 direction = GetTransmissionDirection(surface, v);
+   const float4 clip = mul(float4(worldPosition + direction * surface.transmissionThickness, 1.0), g_Frame.viewProjection);
+   // Clip space has +y up and texture coordinates +v down. A point behind the eye (a thick
+   // surface seen from very close) has no place on screen: it falls back to the surface's own.
+   const float4 surfaceClip = mul(float4(worldPosition, 1.0), g_Frame.viewProjection);
+   const float4 exitClip = clip.w > 1e-4 ? clip : surfaceClip;
+   const float2 uv = float2(exitClip.x / exitClip.w * 0.5 + 0.5, exitClip.y / exitClip.w * -0.5 + 0.5);
+
+   float width, height, mipCount;
+   g_SceneColor.GetDimensions(0, width, height, mipCount);
+   const float roughness = GetBaseRoughness(surface);
+   const float level = min(log2(max(width, height)) * roughness * saturate(2.0 * surface.specularIor - 2.0), mipCount - 1.0);
+   return g_SceneColor.SampleLevel(g_SceneColorSampler, uv, level).rgb;
+}
+
 [shader("vertex")]
 VertexOutput VertexMain(VertexInput input) {
    const float4 worldPosition = mul(float4(input.position, 1.0), g_Draw.model);
@@ -579,6 +632,13 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
       surface.coatDarkening = g_Material.coatDarkening;
       surface.coatNormal = DecodeNormalMap(g_CoatNormal.Sample(g_Sampler, input.uv).xy, g_Material.coatNormalScale, vertexNormal, tangent.xyz, bitangent);
    }
+   if (HasFeature(surface, MATERIAL_FEATURE_TRANSMISSION)) {
+      surface.transmissionWeight = saturate(g_Material.transmissionWeight * g_TransmissionWeight.Sample(g_Sampler, input.uv).r);
+      surface.transmissionColor = g_Material.transmissionColor;
+      surface.transmissionDepth = g_Material.transmissionDepth;
+      const float meshThickness = g_Material.transmissionThickness * g_TransmissionThickness.Sample(g_Sampler, input.uv).g;
+      surface.transmissionThickness = meshThickness * GetScaleAlongNormal(normalize(vertexNormal));
+   }
    if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
       surface.fuzzWeight = g_Material.fuzzWeight;
       surface.fuzzColor = g_Material.fuzzColor * g_FuzzColor.Sample(g_Sampler, input.uv).rgb;
@@ -629,11 +689,21 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // emitter is brighter on screen in a dark scene, where the camera opens up, than in
    // daylight.
    radiance += EvaluateEmission(surface, view);
-   const float3 color = radiance * g_Frame.exposure;
+   float3 color = radiance * g_Frame.exposure;
+
+   // What is seen through a transmissive surface: the light from behind it, from the copy of the
+   // scene, absorbed by the medium over the distance the ray travels inside, and weighted by what
+   // the layers above let through. The copy is already exposed.
+   if (HasFeature(surface, MATERIAL_FEATURE_TRANSMISSION)) {
+      const float3 behind = SampleTransmission(surface, input.worldPosition, v);
+      const float3 absorption = EvaluateTransmissionAbsorption(surface.transmissionColor, surface.transmissionDepth, surface.transmissionThickness);
+      color += behind * absorption * EvaluateTransmissionWeight(surface, view);
+   }
 
    // Exposed but not tone mapped: the target is the view's HDR image, which ToneMap.slang
    // turns into display values once everything is drawn. Blended surfaces therefore blend
-   // light with light. Alpha only matters for blended materials.
+   // light with light. Alpha only matters for blended materials: a transmissive surface that is
+   // not blended is drawn with an opaque pipeline, which ignores it.
    return float4(color, opacity);
 }
 

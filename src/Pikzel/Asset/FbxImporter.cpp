@@ -499,6 +499,28 @@ void ImportSheen(ImportContext& context, const ufbx_material& fbxMaterial, Mater
 }
 
 
+// Transmission, as these models define it (Standard Surface's, from which OpenPBR's comes): a
+// weight (with a texture), a color, and a depth that turns the color into absorption. The depth
+// is in the file's units, which are converted to metres. FBX has no thickness, so a transmissive
+// solid imports with none, which refracts and absorbs nothing until one is given in the editor;
+// a surface marked thin-walled needs none.
+void ImportTransmission(ImportContext& context, const ufbx_material& fbxMaterial, MaterialData& material) {
+   const ufbx_material_pbr_maps& pbr = fbxMaterial.pbr;
+   if (!fbxMaterial.features.transmission.enabled || !(pbr.transmission_factor.value_real > 0.0)) {
+      return;
+   }
+   material.transmissionWeightImage = ImportTexture(context, GetFileTexture(context, pbr.transmission_factor), ColorSpace::Linear);
+   material.transmissionWeight = GetUnitValue(pbr.transmission_factor, material.transmissionWeightImage.has_value());
+   const ufbx_vec3& color = pbr.transmission_color.value_vec3;
+   material.transmissionColor = {std::clamp(static_cast<float>(color.x), 0.0f, 1.0f), std::clamp(static_cast<float>(color.y), 0.0f, 1.0f), std::clamp(static_cast<float>(color.z), 0.0f, 1.0f)};
+   // FBX's default unit, where the file gives none, is the centimetre.
+   const double unitMeters = context.scene.settings.original_unit_meters > 0.0 ? context.scene.settings.original_unit_meters : 0.01;
+   const double depth = pbr.transmission_depth.value_real * unitMeters;
+   material.transmissionDepth = depth > 0.0 ? static_cast<float>(depth) : 0.0f;
+   material.isThinWalled = fbxMaterial.features.thin_walled.enabled;
+}
+
+
 // A thin film's thickness is in nanometres in these models, as in glTF, and in micrometres in
 // OpenPBR.
 void ImportThinFilm(const ufbx_material& fbxMaterial, MaterialData& material) {
@@ -601,9 +623,7 @@ MaterialData ImportMaterial(ImportContext& context, const ufbx_material& fbxMate
    // Only physically based shading models have these. ufbx also maps a Phong material's
    // transparency to transmission, but that is covered by opacity above.
    if (fbxMaterial.features.pbr.enabled) {
-      if (fbxMaterial.features.transmission.enabled && pbr.transmission_factor.value_real > 0.0) {
-         context.ignoredFeatures.insert("transmission (see-through materials)");
-      }
+      ImportTransmission(context, fbxMaterial, material);
       ImportCoat(context, fbxMaterial, material);
       ImportSheen(context, fbxMaterial, material);
       ImportThinFilm(fbxMaterial, material);

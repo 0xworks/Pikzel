@@ -38,7 +38,12 @@ struct GpuMaterial {
    DescriptorSet descriptorSet;
    // The textures the descriptor set binds, so that reloading one also rebuilds this.
    std::vector<AssetId> textures;
+   // Alpha blended by opacity (AlphaMode::Blend): drawn without writing depth.
    bool isBlended = false;
+   // Refracts the scene behind it (MaterialFeatureTransmission), which it reads from the copy of
+   // the opaque scene, so it is drawn after the copy, with the blended surfaces. Unless it is also
+   // blended, it is drawn as an opaque surface there, writing depth.
+   bool isTransmissive = false;
    bool isAlphaTested = false;
    bool isDoubleSided = false;
 };
@@ -102,6 +107,8 @@ struct MaterialTextures {
    const Texture& specularAnisotropy;
    const Texture& thinFilmWeight;
    const Texture& thinFilmThickness;
+   const Texture& transmissionWeight;
+   const Texture& transmissionThickness;
 };
 
 // Positions of the material descriptor set's ranges (see GetMaterialSetLayout), which is how
@@ -123,6 +130,8 @@ enum MaterialBinding : uint32_t {
    MaterialBindingSpecularAnisotropy,
    MaterialBindingThinFilmWeight,
    MaterialBindingThinFilmThickness,
+   MaterialBindingTransmissionWeight,
+   MaterialBindingTransmissionThickness,
    MaterialBindingSampler,
 };
 
@@ -140,10 +149,11 @@ enum MaterialFeature : uint32_t {
    MaterialFeatureThinFilm = 8,
    // The material has an anisotropy texture. Only set with MaterialFeatureAnisotropy.
    MaterialFeatureAnisotropyTexture = 16,
+   MaterialFeatureTransmission = 32,
 };
 
 // Which features a material uses: each layer whose weight (for anisotropy, its strength) is
-// above 0. A layer of weight 0 has no effect, so leaving its bit clear changes only the cost.
+// above 0. Transmission also needs a dielectric: a fully metallic material has none. A layer of weight 0 has no effect, so leaving its bit clear changes only the cost.
 uint32_t GetMaterialFeatures(const MaterialAsset& material);
 
 // The textures a material uses, in the order of MaterialBinding's texture slots, empty where
@@ -151,7 +161,7 @@ uint32_t GetMaterialFeatures(const MaterialAsset& material);
 // are left out, so that they are neither loaded nor bound.
 std::array<std::optional<AssetId>, s_MaterialTextureCount> GetMaterialTextureIds(const MaterialAsset& material);
 
-// The material descriptor set: constants b0, textures t0-t14 and sampler s0, in space2, in
+// The material descriptor set: constants b0, textures t0-t16 and sampler s0, in space2, in
 // the order of MaterialBinding. The main and shadow pipelines both use this layout, so one
 // descriptor set per material serves both.
 DescriptorSetLayout GetMaterialSetLayout();

@@ -48,6 +48,11 @@ struct MaterialConstants {
    float thinFilmThickness;
    float thinFilmThicknessMin;
    float thinFilmIor;
+   std::array<float, 3> transmissionColor;
+   float transmissionWeight;
+   float transmissionDepth;
+   float transmissionThickness;
+   std::array<float, 2> padding;
 };
 
 static_assert(offsetof(MaterialConstants, baseColor) == 0);
@@ -80,7 +85,12 @@ static_assert(offsetof(MaterialConstants, thinFilmWeight) == 144);
 static_assert(offsetof(MaterialConstants, thinFilmThickness) == 148);
 static_assert(offsetof(MaterialConstants, thinFilmThicknessMin) == 152);
 static_assert(offsetof(MaterialConstants, thinFilmIor) == 156);
-static_assert(sizeof(MaterialConstants) == 160);
+static_assert(offsetof(MaterialConstants, transmissionColor) == 160);
+static_assert(offsetof(MaterialConstants, transmissionWeight) == 172);
+static_assert(offsetof(MaterialConstants, transmissionDepth) == 176);
+static_assert(offsetof(MaterialConstants, transmissionThickness) == 180);
+// Padded to whole 16-byte rows, as constant buffers are.
+static_assert(sizeof(MaterialConstants) == 192);
 
 }
 
@@ -101,6 +111,13 @@ uint32_t GetMaterialFeatures(const MaterialAsset& material) {
    }
    if (material.thinFilmWeight > 0.0f) {
       features |= MaterialFeatureThinFilm;
+   }
+   // A wholly metallic surface transmits nothing. A metalness texture can lower the metalness
+   // below its factor (glTF's factor defaults to 1 and is usually left there when the texture
+   // holds the metalness), so only a factor of 1 with no texture rules transmission out.
+   const bool isWhollyMetallic = material.baseMetalness >= 1.0f && !material.metalnessRoughnessTexture;
+   if (material.transmissionWeight > 0.0f && !isWhollyMetallic) {
+      features |= MaterialFeatureTransmission;
    }
    return features;
 }
@@ -127,6 +144,8 @@ std::array<std::optional<AssetId>, s_MaterialTextureCount> GetMaterialTextureIds
       ifUsed(MaterialFeatureAnisotropy, material.specularAnisotropyTexture),
       ifUsed(MaterialFeatureThinFilm, material.thinFilmWeightTexture),
       ifUsed(MaterialFeatureThinFilm, material.thinFilmThicknessTexture),
+      ifUsed(MaterialFeatureTransmission, material.transmissionWeightTexture),
+      ifUsed(MaterialFeatureTransmission, material.isThinWalled ? std::nullopt : material.transmissionThicknessTexture),
    };
 }
 
@@ -151,6 +170,8 @@ DescriptorSetLayout GetMaterialSetLayout() {
          {.type = DescriptorType::Texture, .baseRegister = 12},
          {.type = DescriptorType::Texture, .baseRegister = 13},
          {.type = DescriptorType::Texture, .baseRegister = 14},
+         {.type = DescriptorType::Texture, .baseRegister = 15},
+         {.type = DescriptorType::Texture, .baseRegister = 16},
          {.type = DescriptorType::Sampler, .baseRegister = 0},
       },
    };
@@ -254,6 +275,7 @@ MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
    // in nits, which the emission color texture then tints.
    const auto& color = material.emissionColor;
    const float luminance = material.emissionLuminance;
+   const bool hasThickness = !material.isThinWalled && material.transmissionThickness > 0.0f;
    return {
       .baseColor = material.baseColor,
       .baseWeight = material.baseWeight,
@@ -288,6 +310,14 @@ MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
       // Without a thickness texture, the white placeholder picks thinFilmThickness itself.
       .thinFilmThicknessMin = material.thinFilmThicknessMin,
       .thinFilmIor = material.thinFilmIor,
+      .transmissionColor = material.transmissionColor,
+      .transmissionWeight = material.transmissionWeight,
+      // A thin-walled surface has no thickness: light crosses it without travelling inside, so
+      // there is no distance to absorb over, and the color is a plain tint, as a depth of 0
+      // makes it (see EvaluateTransmissionAbsorption). So is a solid's without a thickness yet.
+      .transmissionDepth = hasThickness ? material.transmissionDepth : 0.0f,
+      .transmissionThickness = hasThickness ? material.transmissionThickness : 0.0f,
+      .padding = {},
    };
 }
 
@@ -302,6 +332,7 @@ Buffer CreateMaterialConstants(GraphicsDevice& device, const MaterialAsset& mate
 // buffer: the flags that choose its pipeline, the textures it uses, and its descriptor set.
 void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
    gpuMaterial.isBlended = material.alphaMode == AlphaMode::Blend;
+   gpuMaterial.isTransmissive = (GetMaterialFeatures(material) & MaterialFeatureTransmission) != 0;
    gpuMaterial.isAlphaTested = material.alphaMode == AlphaMode::Mask;
    gpuMaterial.isDoubleSided = material.isDoubleSided;
    gpuMaterial.textures.clear();
@@ -328,6 +359,8 @@ void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const
    set.SetTexture(MaterialBindingSpecularAnisotropy, textures.specularAnisotropy);
    set.SetTexture(MaterialBindingThinFilmWeight, textures.thinFilmWeight);
    set.SetTexture(MaterialBindingThinFilmThickness, textures.thinFilmThickness);
+   set.SetTexture(MaterialBindingTransmissionWeight, textures.transmissionWeight);
+   set.SetTexture(MaterialBindingTransmissionThickness, textures.transmissionThickness);
    set.SetSampler(MaterialBindingSampler, sampler);
 }
 

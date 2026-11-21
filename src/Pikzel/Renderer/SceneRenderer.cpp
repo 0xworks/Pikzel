@@ -250,7 +250,7 @@ constexpr uint32_t s_MinBloomMipSize = 8;
 // Bloom.slang declares a group size of 8x8 threads.
 constexpr uint32_t s_BloomGroupSize = 8;
 
-// The copy of the opaque scene that blended surfaces read (see "Scene colour" in
+// The copy of the opaque scene that transmissive surfaces read (see "Scene colour" in
 // SceneRenderer.h). Mip 0 is the HDR target's full size, so that smooth refraction, which
 // samples it, is as sharp as the scene behind it; half size would blur every clear pane of
 // glass, which is the commonest case, and the copy is cheap next to the main pass. Each
@@ -929,7 +929,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    m_IsSkinnedVertexBufferUsed.resize(settings.framesInFlight, false);
    m_SkinnedDraws.resize(settings.framesInFlight);
 
-   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, GetGltfDefaultMaterial(), {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
+   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, GetGltfDefaultMaterial(), {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
 
    // Every layer of every shadow map is cleared before anything else happens. The main pass
    // has them all bound, including layers no light uses this frame, and D3D12 does not
@@ -1045,6 +1045,8 @@ std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const Materi
       .specularAnisotropy = textureOr(slot(MaterialBindingSpecularAnisotropy), m_WhiteTexture),
       .thinFilmWeight = textureOr(slot(MaterialBindingThinFilmWeight), m_WhiteTexture),
       .thinFilmThickness = textureOr(slot(MaterialBindingThinFilmThickness), m_WhiteTexture),
+      .transmissionWeight = textureOr(slot(MaterialBindingTransmissionWeight), m_WhiteTexture),
+      .transmissionThickness = textureOr(slot(MaterialBindingTransmissionThickness), m_WhiteTexture),
    };
 }
 
@@ -1478,7 +1480,7 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
 std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
    const uint32_t inFlightIndex = m_InFlightIndex;
    m_OpaqueItems.clear();
-   m_BlendedItems.clear();
+   m_TransparentItems.clear();
    std::optional<BoundingBox> bounds;
    const std::unordered_map<uint32_t, SkinnedDraw>& skinnedDraws = m_SkinnedDraws[inFlightIndex];
 
@@ -1531,7 +1533,7 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
          const BoundingBox submeshBounds = TransformBounds(skinned != nullptr ? skinned->bounds : submesh.bounds, world);
          GrowBounds(bounds, submeshBounds);
          const GpuMaterial& material = GetSubmeshMaterial(instance, i, submesh);
-         std::vector<DrawItem>& items = material.isBlended ? m_BlendedItems : m_OpaqueItems;
+         std::vector<DrawItem>& items = material.isBlended || material.isTransmissive ? m_TransparentItems : m_OpaqueItems;
          DrawItem& item = items.emplace_back(DrawItem{
             .constants = constants,
             .mesh = mesh,
@@ -1557,9 +1559,10 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
    });
 
    // "Over" blending is order dependent: each blended surface must be drawn after everything
-   // behind it. Sorting whole submeshes by their centres is the usual approximation; it
+   // behind it. Transmissive surfaces are sorted with them, so that one in front of a blended
+   // surface covers it, and one behind is covered. Sorting whole submeshes by their centres is the usual approximation; it
    // fails where blended surfaces intersect or enclose each other.
-   std::ranges::sort(m_BlendedItems, [&](const DrawItem& a, const DrawItem& b) {
+   std::ranges::sort(m_TransparentItems, [&](const DrawItem& a, const DrawItem& b) {
       return rtm::vector_distance3(a.GetCenter(), eye) > rtm::vector_distance3(b.GetCenter(), eye);
    });
 
@@ -1874,7 +1877,7 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
    }
 
    // The skybox, after opaque geometry so that the depth test skips the pixels it covers,
-   // and before blended surfaces, which must be drawn over it. The view's translation is
+   // and before transparent surfaces, which must be drawn over it. The view's translation is
    // left out: the environment is infinitely far away. Clip space goes back to a world
    // direction through the inverse view-projection, then into the environment's space; with
    // row vectors the matrix applied first is on the left.
@@ -1894,19 +1897,21 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
       boundPipeline = nullptr;
    }
 
-   // Blended surfaces, in a second pass over the same targets, after the opaque scene has been
-   // copied for them to read (see "Scene colour" in SceneRenderer.h). The pass has to be split
-   // there: a texture cannot be copied while it is being rendered into. Neither target is
-   // cleared, so the second pass carries on from what the first left.
+   // Transparent surfaces (blended or transmissive), in a second pass over the same targets,
+   // after the opaque scene has been copied for them to read (see "Scene colour" in
+   // SceneRenderer.h). The pass has to be split there: a texture cannot be copied while it is
+   // being rendered into. Neither target is cleared, so the second pass carries on from what the
+   // first left. Transmissive surfaces that are not blended use the opaque pipelines, which write
+   // depth (see draw).
    //
-   // A view with no blended surfaces skips the copy and the split entirely: nothing would read
-   // the copy, and the copy and its chain cost about as much as a full-screen pass.
-   if (!m_BlendedItems.empty()) {
+   // A view with no transparent surfaces skips the copy and the split entirely: nothing would
+   // read the copy, and the copy and its chain cost about as much as a full-screen pass.
+   if (!m_TransparentItems.empty()) {
       commandList.EndRendering();
       CopySceneColor(commandList, resources);
       commandList.BeginRendering({.colorTarget = &hdrTarget, .depthTarget = &depthTarget});
       boundPipeline = nullptr;
-      for (const DrawItem& item : m_BlendedItems) {
+      for (const DrawItem& item : m_TransparentItems) {
          draw(item);
       }
    }
@@ -2054,7 +2059,7 @@ void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& r
 // The barriers follow bloom's pattern (see RenderBloom): each level moves from Storage to
 // ShaderResource once written, so that the next pass can read it. The HDR target goes from
 // ColorAttachment to CopySource and back, which also makes the copy wait for the opaque
-// surfaces and the skybox to be drawn, and the blended surfaces wait for the copy to read it.
+// surfaces and the skybox to be drawn, and the transparent surfaces wait for the copy to read it.
 void SceneRenderer::CopySceneColor(CommandList& commandList, const ViewResources& resources) {
    using enum TextureState;
    const Texture& hdr = *resources.hdrTarget;
@@ -2216,7 +2221,7 @@ void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, Com
    for (const DrawItem& item : m_OpaqueItems) {
       draw(item);
    }
-   for (const DrawItem& item : m_BlendedItems) {
+   for (const DrawItem& item : m_TransparentItems) {
       draw(item);
    }
 

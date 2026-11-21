@@ -13,6 +13,10 @@
 // layering approximations that environment lighting relies on agree with the lobes they stand
 // in for.
 //
+// A transmissive material reflects part of the light and lets the rest through, so for it the
+// test adds EvaluateTransmissionWeight, the light it lets through from behind, which in the
+// furnace is also white: reflection and transmission together must make 1.
+//
 // The integral uses multiple importance sampling (Veach 1997): each sample is drawn from one
 // of three distributions, cosine-weighted (for the diffuse and fuzz lobes) and the GGX
 // distributions of the base and the coat, and weighted by the balance heuristic, so that
@@ -21,7 +25,7 @@
 import Pbr;
 
 // Must match the output texture's width in PbrFurnaceTests.cpp.
-static const uint CASE_COUNT = 36;
+static const uint CASE_COUNT = 54;
 static const uint THREAD_COUNT = 256;
 static const uint SAMPLES_PER_THREAD = 4096;
 
@@ -30,7 +34,8 @@ TextureCube g_IrradianceMap : register(t0);
 TextureCube g_SpecularMap : register(t1);
 Texture2D g_BrdfLookupTable : register(t2);
 SamplerState g_Sampler : register(s0);
-// One column per case: row 0 the integral of f cos, row 1 ShadeEnvironment.
+// One column per case: row 0 the integral of f cos, row 1 ShadeEnvironment, each plus the
+// transmission weight. Row 2's first ABSORPTION_CASE_COUNT columns hold the Beer-Lambert checks.
 RWTexture2D<float4> g_Output : register(u0);
 
 groupshared float3 s_Sums[THREAD_COUNT];
@@ -72,6 +77,12 @@ void AddFuzz(inout Surface surface, float roughness) {
    surface.fuzzWeight = 1.0;
    surface.fuzzColor = 1.0;
    surface.fuzzRoughness = roughness;
+}
+
+void AddTransmission(inout Surface surface, float weight) {
+   surface.features |= MATERIAL_FEATURE_TRANSMISSION;
+   surface.transmissionWeight = weight;
+   surface.transmissionColor = 1.0;
 }
 
 void AddThinFilm(inout Surface surface, float thickness) {
@@ -129,6 +140,41 @@ Surface MakeMaterial(uint index) {
       AddThinFilm(surface, 0.4);
       return surface;
    }
+   case 11: {
+      Surface surface = MakeDielectric(0.5, 0.0);
+      AddTransmission(surface, 1.0);
+      return surface;
+   }
+   case 12: {
+      Surface surface = MakeDielectric(0.05, 0.0);
+      surface.specularIor = 1.33;
+      AddTransmission(surface, 1.0);
+      return surface;
+   }
+   case 13: {
+      Surface surface = MakeDielectric(0.9, 0.0);
+      surface.specularIor = 2.4;
+      AddTransmission(surface, 1.0);
+      return surface;
+   }
+   case 14: {
+      Surface surface = MakeDielectric(0.3, 0.5);
+      AddTransmission(surface, 0.5);
+      return surface;
+   }
+   case 15: {
+      Surface surface = MakeDielectric(0.2, 0.0);
+      AddTransmission(surface, 1.0);
+      AddCoat(surface, 1.0, 0.3);
+      return surface;
+   }
+   case 16: {
+      Surface surface = MakeDielectric(0.4, 0.0);
+      AddTransmission(surface, 1.0);
+      AddCoat(surface, 0.5, 0.1);
+      AddFuzz(surface, 0.5);
+      return surface;
+   }
    default: {
       // Colored: absorbs, and so must reflect less than 1.
       Surface surface = MakeDielectric(0.4, 0.5);
@@ -139,6 +185,24 @@ Surface MakeMaterial(uint index) {
       surface.fuzzColor = float3(0.8, 0.3, 0.3);
       return surface;
    }
+   }
+}
+
+// The Beer-Lambert checks, for a color of (0.25, 0.5, 0.8) at a depth of 0.1 m: at distance 0,
+// at the depth, at twice the depth, and with no depth (a tint). Must match PbrFurnaceTests.cpp.
+static const uint ABSORPTION_CASE_COUNT = 4;
+
+float3 EvaluateAbsorptionCase(uint index) {
+   const float3 color = float3(0.25, 0.5, 0.8);
+   switch (index) {
+   case 0:
+      return EvaluateTransmissionAbsorption(color, 0.1, 0.0);
+   case 1:
+      return EvaluateTransmissionAbsorption(color, 0.1, 0.1);
+   case 2:
+      return EvaluateTransmissionAbsorption(color, 0.1, 0.2);
+   default:
+      return EvaluateTransmissionAbsorption(color, 0.0, 0.3);
    }
 }
 
@@ -249,7 +313,13 @@ void IntegrateFurnace(uint3 groupId : SV_GroupID, uint threadIndex : SV_GroupInd
       }
    }
    if (threadIndex == 0) {
-      g_Output[uint2(caseIndex, 0)] = float4(s_Sums[0] / float(THREAD_COUNT), 1.0);
-      g_Output[uint2(caseIndex, 1)] = float4(ShadeEnvironment(surface, view, environment, 1.0), 1.0);
+      // The furnace's light arriving from behind is white too, so the transmitted light is the
+      // weight itself.
+      const float3 transmission = EvaluateTransmissionWeight(surface, view);
+      g_Output[uint2(caseIndex, 0)] = float4(s_Sums[0] / float(THREAD_COUNT) + transmission, 1.0);
+      g_Output[uint2(caseIndex, 1)] = float4(ShadeEnvironment(surface, view, environment, 1.0) + transmission, 1.0);
+   }
+   if (caseIndex == 0 && threadIndex < ABSORPTION_CASE_COUNT) {
+      g_Output[uint2(threadIndex, 2)] = float4(EvaluateAbsorptionCase(threadIndex), 1.0);
    }
 }

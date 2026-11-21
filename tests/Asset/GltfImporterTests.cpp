@@ -552,6 +552,89 @@ TEST_CASE("glTF clearcoat, sheen, anisotropy and iridescence become OpenPBR laye
 }
 
 
+TEST_CASE("glTF transmission and volume become OpenPBR transmission", "[asset][gltf]") {
+   // "Pane" is transmissive without a volume, with a tinted base color and a weight texture.
+   // "Block" has a volume with a thickness texture and absorption. "Flat" has a volume of
+   // thickness 0. "Clear" has a volume with glTF's default, infinite, attenuation distance and a
+   // tinted base color. "Amber" has absorption and a tinted base color, which OpenPBR cannot both
+   // express. "Opaque" uses neither extension.
+   const TemporaryDirectory directory("GltfTransmission");
+   WriteFile(directory.GetPath() / "Glass.gltf", R"({
+      "asset": {"version": "2.0"},
+      "extensionsUsed": ["KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_ior"],
+      "images": [{"name": "Map", "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43+DQAAAGgQJAY6O3bwAAAABJRU5ErkJggg=="}],
+      "textures": [{"source": 0}],
+      "materials": [
+         {"name": "Pane", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 1.0, 0.25, 1.0]}, "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 0.75, "transmissionTexture": {"index": 0}}
+         }},
+         {"name": "Block", "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 1.0},
+            "KHR_materials_volume": {"thicknessFactor": 0.2, "thicknessTexture": {"index": 0}, "attenuationDistance": 0.05, "attenuationColor": [0.9, 0.5, 0.1]},
+            "KHR_materials_ior": {"ior": 1.45}
+         }},
+         {"name": "Flat", "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 1.0},
+            "KHR_materials_volume": {"thicknessFactor": 0.0, "attenuationDistance": 0.05, "attenuationColor": [0.9, 0.5, 0.1]}
+         }},
+         {"name": "Clear", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.9, 1.0, 1.0]}, "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 1.0},
+            "KHR_materials_volume": {"thicknessFactor": 1.5, "attenuationColor": [0.2, 0.2, 0.2]}
+         }},
+         {"name": "Amber", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 0.5, 0.5, 1.0]}, "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 1.0},
+            "KHR_materials_volume": {"thicknessFactor": 0.1, "attenuationDistance": 0.02, "attenuationColor": [0.8, 0.6, 0.2]}
+         }},
+         {"name": "Opaque"}
+      ]
+   })");
+
+   const pk::ModelData model = pk::ImportGltf(directory.GetPath() / "Glass.gltf");
+   REQUIRE(model.materials.size() == 6);
+
+   // Without a volume the surface is thin-walled, and glTF's base color tint becomes
+   // transmission_color, since OpenPBR's transmission is not tinted by base_color.
+   const pk::MaterialData& pane = model.materials[0];
+   CHECK_THAT(pane.transmissionWeight, WithinAbs(0.75f, s_Tolerance));
+   CHECK(pane.transmissionWeightImage == 0u);
+   CHECK(pane.isThinWalled);
+   CheckFloat3(pane.transmissionColor, 0.5f, 1.0f, 0.25f);
+   CHECK(pane.transmissionDepth == 0.0f);
+   CHECK(pane.transmissionThickness == 0.0f);
+
+   // A volume gives the depth, color and thickness, in metres, and a solid.
+   const pk::MaterialData& block = model.materials[1];
+   CHECK_FALSE(block.isThinWalled);
+   CHECK_THAT(block.transmissionThickness, WithinAbs(0.2f, s_Tolerance));
+   CHECK(block.transmissionThicknessImage == 0u);
+   CHECK_THAT(block.transmissionDepth, WithinAbs(0.05f, s_Tolerance));
+   CheckFloat3(block.transmissionColor, 0.9f, 0.5f, 0.1f);
+   CHECK_THAT(block.specularIor, WithinAbs(1.45f, s_Tolerance));
+
+   // A thickness of 0 makes it thin-walled, and its attenuation is then unused.
+   const pk::MaterialData& flat = model.materials[2];
+   CHECK(flat.isThinWalled);
+   CHECK(flat.transmissionDepth == 0.0f);
+   CheckFloat3(flat.transmissionColor, 1.0f, 1.0f, 1.0f);
+
+   // An infinite attenuation distance absorbs nothing: a depth of 0, and the base color as a tint.
+   const pk::MaterialData& clear = model.materials[3];
+   CHECK_FALSE(clear.isThinWalled);
+   CHECK(clear.transmissionDepth == 0.0f);
+   CheckFloat3(clear.transmissionColor, 0.8f, 0.9f, 1.0f);
+
+   // With both, the absorption is kept, with the base color multiplied in.
+   const pk::MaterialData& amber = model.materials[4];
+   CHECK_THAT(amber.transmissionDepth, WithinAbs(0.02f, s_Tolerance));
+   CheckFloat3(amber.transmissionColor, 0.8f, 0.3f, 0.1f);
+
+   const pk::MaterialData& opaque = model.materials[5];
+   CHECK(opaque.transmissionWeight == 0.0f);
+   CHECK_FALSE(opaque.isThinWalled);
+   CheckFloat3(opaque.transmissionColor, 1.0f, 1.0f, 1.0f);
+}
+
+
 TEST_CASE("glTF emission becomes an OpenPBR color and luminance", "[asset][gltf]") {
    pk::MaterialData material;
    pk::SetGltfEmission(material, {0.0f, 0.0f, 0.0f});
@@ -565,13 +648,13 @@ TEST_CASE("glTF emission becomes an OpenPBR color and luminance", "[asset][gltf]
 
 
 TEST_CASE("Extensions a file uses but the importer does not support are reported", "[asset][gltf]") {
-   // KHR_materials_transmission is used but not required, so the file imports, without it.
+   // KHR_materials_dispersion is used but not required, so the file imports, without it.
    // KHR_lights_punctual is supported, so it must not be reported.
    const TemporaryDirectory directory("GltfUnsupportedExtension");
    WriteFile(directory.GetPath() / "Glass.gltf", R"({
       "asset": {"version": "2.0"},
-      "extensionsUsed": ["KHR_materials_transmission", "KHR_lights_punctual"],
-      "materials": [{"name": "Glass", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}}}]
+      "extensionsUsed": ["KHR_materials_dispersion", "KHR_lights_punctual"],
+      "materials": [{"name": "Glass", "extensions": {"KHR_materials_dispersion": {"dispersion": 1.0}}}]
    })");
 
    // Capture what the importer logs, alongside the usual console output.
@@ -588,7 +671,7 @@ TEST_CASE("Extensions a file uses but the importer does not support are reported
    };
    const auto warning = std::ranges::find_if(messages, isWarning);
    REQUIRE(warning != messages.end());
-   CHECK(warning->contains("extension KHR_materials_transmission"));
+   CHECK(warning->contains("extension KHR_materials_dispersion"));
    CHECK_FALSE(warning->contains("KHR_lights_punctual"));
 }
 

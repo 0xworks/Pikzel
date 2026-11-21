@@ -71,6 +71,12 @@ struct MaterialAsset {
    float specularRoughnessAnisotropy = 0.0f;
    std::optional<AssetId> specularAnisotropyTexture;
 
+   // Transmission. The depth is in metres.
+   float transmissionWeight = 0.0f;
+   std::array<float, 3> transmissionColor = {1.0f, 1.0f, 1.0f};
+   float transmissionDepth = 0.0f;
+   std::optional<AssetId> transmissionWeightTexture;
+
    // Thin film.
    float thinFilmWeight = 0.0f;
    float thinFilmThickness = 0.5f;
@@ -112,6 +118,9 @@ struct MaterialAsset {
    // Engine settings, outside OpenPBR.
    std::optional<AssetId> occlusionTexture;
    float occlusionStrength = 1.0f;
+   // In metres, in the mesh's own space.
+   float transmissionThickness = 0.0f;
+   std::optional<AssetId> transmissionThicknessTexture;
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
    bool isDoubleSided = false;

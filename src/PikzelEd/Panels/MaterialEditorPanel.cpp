@@ -74,7 +74,7 @@ struct MaterialTextureSlot {
    ColorSpace colorSpace;
 };
 
-constexpr std::array<MaterialTextureSlot, 15> s_MaterialTextureSlots = {{
+constexpr std::array<MaterialTextureSlot, 17> s_MaterialTextureSlots = {{
    {&MaterialAsset::baseColorTexture, "Base Color", ColorSpace::Srgb},
    {&MaterialAsset::metalnessRoughnessTexture, "Metalness Roughness", ColorSpace::Linear},
    {&MaterialAsset::normalTexture, "Normal", ColorSpace::Linear},
@@ -83,6 +83,8 @@ constexpr std::array<MaterialTextureSlot, 15> s_MaterialTextureSlots = {{
    {&MaterialAsset::specularWeightTexture, "Specular Weight", ColorSpace::Srgb},
    {&MaterialAsset::specularColorTexture, "Specular Color", ColorSpace::Srgb},
    {&MaterialAsset::specularAnisotropyTexture, "Anisotropy", ColorSpace::Linear},
+   {&MaterialAsset::transmissionWeightTexture, "Transmission Weight", ColorSpace::Linear},
+   {&MaterialAsset::transmissionThicknessTexture, "Thickness", ColorSpace::Linear},
    {&MaterialAsset::coatWeightTexture, "Coat Weight", ColorSpace::Linear},
    {&MaterialAsset::coatRoughnessTexture, "Coat Roughness", ColorSpace::Linear},
    {&MaterialAsset::coatNormalTexture, "Coat Normal", ColorSpace::Linear},
@@ -508,6 +510,29 @@ void MaterialEditorPanel::DrawProperties() {
 
    // The optional layers. Each is off at weight 0, so its other settings are greyed out until it
    // has a weight, and the renderer skips it (see GetMaterialFeatures).
+   //
+   // OpenPBR gives lengths in centimetres unless told otherwise; the engine uses metres for all of
+   // them, so the depth is shown in metres (see MaterialFile.h).
+   ImGui::SeparatorText("Transmission");
+   if (const PropertyTable table("Transmission"); table) {
+      Widgets::Float("Weight", material.transmissionWeight, unitRange);
+      ImGui::SetItemTooltip("transmission_weight: how much of the surface lets light through, refracted, as glass and water do, rather than scattering it diffusely. 0 for none. Metals do not transmit.");
+      ImGui::BeginDisabled(material.transmissionWeight <= 0.0f);
+      DrawTextureRow("Weight Map", material.transmissionWeightTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Transmission weight in its red channel, multiplied by the weight.");
+      Widgets::LinearColor("Color", material.transmissionColor);
+      ImGui::SetItemTooltip("transmission_color: with a depth of 0, a tint on the light passing through. With a depth, the color white light takes on after travelling that far inside, so thicker parts are more deeply colored.");
+      Widgets::Float("Depth", material.transmissionDepth, {.speed = 0.001f, .min = 0.0f, .max = 10.0f, .format = "%.3f m", .isLogarithmic = true});
+      ImGui::SetItemTooltip("transmission_depth, in metres (the OpenPBR specification uses centimetres: 1 cm is 0.01 here): the distance at which light inside has the transmission color. 0 makes the color a tint instead. Unused by thin-walled surfaces.");
+      ImGui::BeginDisabled(material.isThinWalled);
+      Widgets::Float("Thickness", material.transmissionThickness, {.speed = 0.001f, .min = 0.0f, .max = 10.0f, .format = "%.3f m", .isLogarithmic = true});
+      ImGui::SetItemTooltip("The engine's setting, outside OpenPBR: how thick the object is, in metres in the mesh's own space, which sets how far light is bent and how much it is absorbed. 0 neither bends nor absorbs, like a thin-walled surface. Thin-walled surfaces (under Geometry) have none.");
+      DrawTextureRow("Thickness Map", material.transmissionThicknessTexture, ColorSpace::Linear);
+      ImGui::SetItemTooltip("Thickness in its green channel, multiplied by the thickness, as KHR_materials_volume packs it.");
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+   }
+
    ImGui::SeparatorText("Coat");
    if (const PropertyTable table("Coat"); table) {
       Widgets::Float("Weight", material.coatWeight, unitRange);
@@ -578,7 +603,7 @@ void MaterialEditorPanel::DrawProperties() {
       Widgets::Float("Opacity", material.geometryOpacity, unitRange);
       ImGui::SetItemTooltip("geometry_opacity: how much of the surface is there, used as the alpha mode says. Multiplied by the base color map's alpha.");
       Widgets::Checkbox("Thin Walled", material.isThinWalled);
-      ImGui::SetItemTooltip("geometry_thin_walled: the surface is a thin shell, such as a leaf or a soap bubble. Only matters for transmission and subsurface scattering, which the renderer does not have yet.");
+      ImGui::SetItemTooltip("geometry_thin_walled: the surface is a thin shell, such as a leaf, a soap bubble or a window pane modelled as one face. Light passing through is not bent, and is tinted by the transmission color rather than absorbed over a distance. Only matters for transmission.");
       DrawTextureRow("Normal Map", material.normalTexture, ColorSpace::Linear);
       ImGui::SetItemTooltip("geometry_normal, as a tangent-space normal map.");
       Widgets::Float("Normal Scale", material.normalScale, {.speed = 0.01f});
