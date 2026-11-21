@@ -168,6 +168,11 @@ public:
    // horizon. None for an entity with no ragdoll.
    std::optional<RagdollFacing> GetFacing(const PhysicsWorld& physics, Entity entity) const;
 
+   // A ragdoll or skeleton asset, loaded on first request, for tools (the editor's physics view
+   // draws ragdolls with them). Null while it loads, if it failed to, or for a null id.
+   const RagdollAsset* FindRagdoll(AssetId id);
+   const SkeletonAsset* FindSkeleton(AssetId id);
+
 private:
    // A ragdoll asset bound to a skeleton, or why it could not be.
    struct BoundRagdoll {

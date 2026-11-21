@@ -24,6 +24,7 @@
 #include "PikzelEd/Panels/InputPanel.h"
 #include "PikzelEd/Panels/MaterialEditorPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
+#include "PikzelEd/Panels/RagdollEditorPanel.h"
 #include "PikzelEd/Panels/ScriptsPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/PhysicsDebugLines.h"
@@ -259,6 +260,10 @@ Editor::Editor(const EditorSettings& settings)
       }
    );
    m_MaterialEditor = materialEditor.get();
+   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_AssetDatabase, m_World.GetAnimation(), [this](const AssetId source) {
+      CompileAssets({&source, 1});
+   });
+   m_RagdollEditor = ragdollEditor.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
       m_AssetDatabase,
       [this] {
@@ -275,6 +280,9 @@ Editor::Editor(const EditorSettings& settings)
       },
       [this](const AssetId material) {
          m_MaterialEditor->Open(material);
+      },
+      [this](const AssetId ragdoll) {
+         m_RagdollEditor->Open(ragdoll);
       }
    );
    m_AssetBrowser = assetBrowser.get();
@@ -282,6 +290,7 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::move(graphPanel));
    m_Panels.push_back(std::move(clipViewer));
    m_Panels.push_back(std::move(materialEditor));
+   m_Panels.push_back(std::move(ragdollEditor));
    auto scriptsPanel = std::make_unique<ScriptsPanel>(
       m_ScriptProject,
       ScriptsPanel::Callbacks{
@@ -408,6 +417,12 @@ Editor::Run() {
       }
       if (m_Viewport->IsPhysicsViewEnabled()) {
          AddPhysicsLines(m_World.GetScene(), m_World.GetPhysics(), debugLines);
+      }
+      // Ragdolls with the physics view, and always while one is being edited, so that it can be
+      // seen on the character without turning on everything else the physics view draws.
+      const std::optional<RagdollPreview> ragdollPreview = m_RagdollEditor->GetPreview();
+      if (m_Viewport->IsPhysicsViewEnabled() || ragdollPreview) {
+         AddRagdollLines(m_World.GetScene(), m_World.GetRagdolls(), ragdollPreview ? &*ragdollPreview : nullptr, debugLines);
       }
       m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
@@ -706,6 +721,7 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    m_AssetBrowser->InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
    m_MaterialEditor->InvalidateAssets(result.changedAssets);
+   m_RagdollEditor->InvalidateAssets(result.changedAssets);
 }
 
 
@@ -1430,6 +1446,9 @@ Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("Assets", bottom);
       ImGui::DockBuilderDockWindow("Console", bottom);
       ImGui::DockBuilderDockWindow("Scripts", bottom);
+      // Not with the viewport, unlike the other editors: the ragdoll is edited on the character in
+      // the viewport.
+      ImGui::DockBuilderDockWindow("Ragdoll Editor", bottom);
       // The graph panel, clip viewer and material editor share the centre with the viewport, as tabs behind it.
       ImGui::DockBuilderDockWindow("Graph", center);
       ImGui::DockBuilderDockWindow("Clip Viewer", center);

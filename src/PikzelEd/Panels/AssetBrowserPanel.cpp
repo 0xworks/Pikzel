@@ -3,8 +3,10 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/MaterialFile.h"
+#include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "PikzelEd/RagdollMeshes.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -112,15 +114,15 @@ DragAsset(const AssetId id, const std::string& label) {
 // slot, and a texture onto a material's.
 bool
 IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture || type == AssetType::Ragdoll;
 }
 
 
 // Whether a source compiles into a single asset that is edited in the editor (a graph, a bone
-// mask or a material), and so is drawn as a leaf, with nothing to open.
+// mask, a material or a ragdoll), and so is drawn as a leaf, with nothing to open.
 bool
 IsEditedSource(const AssetSource& source) {
-   return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask || source.importer == AssetImporter::Material;
+   return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask || source.importer == AssetImporter::Material || source.importer == AssetImporter::Ragdoll;
 }
 
 
@@ -295,14 +297,15 @@ SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial)
+AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial, OpenRagdollCallback onOpenRagdoll)
 : Panel("Assets")
 , m_Database(database)
 , m_OnRefresh(std::move(onRefresh))
 , m_OnCompile(std::move(onCompile))
 , m_OnOpenGraph(std::move(onOpenGraph))
 , m_OnOpenClip(std::move(onOpenClip))
-, m_OnOpenMaterial(std::move(onOpenMaterial)) {}
+, m_OnOpenMaterial(std::move(onOpenMaterial))
+, m_OnOpenRagdoll(std::move(onOpenRagdoll)) {}
 
 
 void
@@ -416,6 +419,8 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
          m_SelectedSource = source->id;
          if (source->importer == AssetImporter::Material) {
             m_OnOpenMaterial(source->id);
+         } else if (source->importer == AssetImporter::Ragdoll) {
+            m_OnOpenRagdoll(source->id);
          }
       }
    }
@@ -503,6 +508,11 @@ AssetBrowserPanel::DrawSource(const AssetSource& source) {
          m_OnOpenMaterial(source.id);
       }
       ImGui::SetItemTooltip("Double-click to edit the material; drag it onto a material slot of a Mesh Instance.");
+   } else if (source.importer == AssetImporter::Ragdoll) {
+      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+         m_OnOpenRagdoll(source.id);
+      }
+      ImGui::SetItemTooltip("Double-click to edit the ragdoll; drag it onto a Ragdoll component's Asset.");
    }
    if (const AssetInfo* asset = FindDraggableAsset(source)) {
       DragAsset(asset->id, label);
@@ -560,6 +570,10 @@ AssetBrowserPanel::DrawSource(const AssetSource& source) {
             CreateMask(source, asset);
          }
          ImGui::SetItemTooltip("Start a bone mask for this skeleton, in a new file beside the model.");
+         if (ImGui::MenuItem("New Ragdoll")) {
+            CreateRagdoll(source, asset);
+         }
+         ImGui::SetItemTooltip("Start a ragdoll for this skeleton, fitted to the meshes skinned to it, in a new file beside the model, and open it in the ragdoll editor.");
          ImGui::EndPopup();
       }
       if (asset.type == AssetType::Material && ImGui::BeginPopupContextItem("MaterialMenu")) {
@@ -714,6 +728,13 @@ AssetBrowserPanel::DrawDetails() {
       ImGui::SetItemTooltip("Open the material in the material editor. Double-clicking it does too.");
       return;
    }
+   if (source->importer == AssetImporter::Ragdoll) {
+      if (ImGui::Button("Edit Ragdoll")) {
+         m_OnOpenRagdoll(source->id);
+      }
+      ImGui::SetItemTooltip("Open the ragdoll in the ragdoll editor. Double-clicking it does too.");
+      return;
+   }
    if (!IsModelImporter(source->importer)) {
       ImGui::TextDisabled("No import settings");
       if (ImGui::Button("Reimport")) {
@@ -770,6 +791,36 @@ AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& skelet
    }
    try {
       SaveBoneMaskSource(m_Database.GetAssetsDirectory() / path, {.skeleton = skeleton.id});
+      m_CreatedSource = path;
+      m_IsRefreshRequested = true;
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+   }
+}
+
+
+// The fit is only a starting point, so a skeleton that cannot be fitted (one with no hips) still
+// gets its file, with no bones, for bones to be added by hand.
+void
+AssetBrowserPanel::CreateRagdoll(const AssetSource& source, const AssetInfo& skeleton) {
+   RagdollSource ragdoll{.skeleton = skeleton.id};
+   try {
+      std::vector<AssetId> meshes;
+      for (const SkinnedMesh& mesh : FindSkinnedMeshes(m_Database, skeleton.id)) {
+         meshes.push_back(mesh.id);
+      }
+      ragdoll.ragdoll = FitRagdollToMeshes(m_Database, skeleton.id, meshes);
+   } catch (const std::exception& e) {
+      PKZL_LOG_WARN("Cannot fit a ragdoll to the skeleton '{}', so it starts with no bones: {}", skeleton.name, e.what());
+   }
+   const std::filesystem::path folder = source.path.parent_path();
+   const std::string name = MakeFileName(std::format("{} Ragdoll", skeleton.name));
+   std::filesystem::path path = folder / Filesystem::FromUtf8(name + std::string(RagdollFileExtension));
+   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
+      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", name, number, RagdollFileExtension));
+   }
+   try {
+      SaveRagdollSource(m_Database.GetAssetsDirectory() / path, ragdoll);
       m_CreatedSource = path;
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
