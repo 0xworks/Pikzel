@@ -2,6 +2,9 @@
 
 #include <spdlog/spdlog.h>
 
+#include <string>
+#include <vector>
+
 // Engine logging, built on spdlog.
 //
 // There are two loggers: "CORE" for messages from the engine itself and "APP" for
@@ -27,6 +30,50 @@ void Shutdown();
 
 spdlog::logger& GetCoreLogger();
 spdlog::logger& GetAppLogger();
+
+// A message held back by a Capture, to be logged later.
+struct CapturedMessage {
+   spdlog::logger* logger = nullptr;
+   spdlog::level::level_enum level = spdlog::level::info;
+   std::string text;
+};
+
+// Holds back the messages logged on the calling thread while it exists, rather than letting them
+// reach the sinks, so that they can be logged later with Replay.
+//
+// For work that runs in parallel but whose messages should come out in a fixed order, as if it
+// had run one piece after another: each piece captures its messages, and once all are done the
+// messages are replayed piece by piece (see AssetDatabase::CompileStale). Only messages logged at
+// a level the logger lets through are captured.
+//
+// Captures nest: a capture made while another is active on the same thread takes the messages
+// until it is destroyed, and then the outer one takes them again. That matters on a thread that
+// waits for jobs, which may run another piece of work, with its own capture, in the middle of
+// its own.
+class Capture {
+public:
+   Capture();
+   ~Capture();
+
+   // The capture is found through a thread-local pointer to it, so it stays where it is.
+   Capture(const Capture&) = delete;
+   Capture& operator=(const Capture&) = delete;
+   Capture(Capture&&) = delete;
+   Capture& operator=(Capture&&) = delete;
+
+   // The messages captured so far, in the order they were logged. The capture is left empty, and
+   // goes on capturing.
+   std::vector<CapturedMessage> Take();
+
+private:
+   friend class CapturingLogger;
+
+   Capture* m_Previous = nullptr;
+   std::vector<CapturedMessage> m_Messages;
+};
+
+// Logs messages a Capture held back, in order, through the loggers they were logged with.
+void Replay(const std::vector<CapturedMessage>& messages);
 
 }
 

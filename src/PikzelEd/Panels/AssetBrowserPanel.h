@@ -19,6 +19,7 @@
 namespace Pikzel {
 
 class AssetDatabase;
+class JobPool;
 struct AssetInfo;
 struct AssetSource;
 struct CompileResult;
@@ -79,7 +80,8 @@ public:
       int32_t parent = -1;
    };
 
-   AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial);
+   // Changed sources are compiled on jobs, a pool for background work.
+   AssetBrowserPanel(AssetDatabase& database, JobPool& jobs, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial);
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -105,6 +107,7 @@ private:
    void CreateMaterial(const std::filesystem::path& folder, std::string_view name, const MaterialAsset& material);
 
    AssetDatabase& m_Database;
+   JobPool& m_Jobs;
    CompileCallback m_OnCompiled;
    OpenGraphCallback m_OnOpenGraph;
    OpenClipCallback m_OnOpenClip;

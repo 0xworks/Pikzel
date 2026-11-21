@@ -9,7 +9,9 @@
 #include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/ParallelFor.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 
@@ -22,6 +24,7 @@
 #include <cmath>
 #include <exception>
 #include <format>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -771,80 +774,119 @@ void AssetDatabase::UpdateState(AssetSource& source) {
 }
 
 
-void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
-   PKZL_PROFILE_FUNCTION();
-   const std::filesystem::path sourcePath = m_AssetsDirectory / source.path;
+// What importing a source produced, for CommitSource to apply.
+struct AssetDatabase::ImportOutcome {
+   // Whether the import succeeded. If not, record.error says why.
+   bool isImported = false;
+   // The record to write, but for its assets if the import failed: those are the previous
+   // compile's, which only the database knows.
+   ImportRecord record;
+   // The settings read from the source's .meta file, if it could be read.
+   std::optional<ModelImportSettings> settings;
+   // What the import logged, held back so that imports running in parallel are logged in the
+   // database's order.
+   std::vector<Log::CapturedMessage> messages;
+};
+
+
+AssetDatabase::ImportOutcome AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::path assetsDirectory, const std::filesystem::path compiledDirectory, const NodeRegistry& graphNodes) {
+   PKZL_PROFILE_SCOPE("Import source");
+   const std::filesystem::path sourcePath = assetsDirectory / source.path;
    const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
    PKZL_PROFILE_ZONE_TEXT("{}", name);
-   const std::vector<AssetInfo> previousAssets = source.assets;
+   Log::Capture capture;
 
-   ImportRecord record{.importerVersion = GetImporterVersion(source.importer), .assetFileVersion = GetAssetFileVersion()};
+   ImportOutcome outcome{.record = {.importerVersion = GetImporterVersion(source.importer), .assetFileVersion = GetAssetFileVersion()}};
+   ImportRecord& record = outcome.record;
    std::vector<std::filesystem::path> inputs = {sourcePath};
    try {
       record.metaHash = HashText(ReadTextFile(GetMetaPath(sourcePath)));
-      const MetaFile meta = ReadMeta(ReadTextFile(GetMetaPath(sourcePath)), source.importer);
-      source.settings = meta.settings;
+      outcome.settings = ReadMeta(ReadTextFile(GetMetaPath(sourcePath)), source.importer).settings;
 
       // The main asset first, so that it is always assets[0].
       if (IsModelImporter(source.importer)) {
          const bool isGltf = source.importer == AssetImporter::Gltf;
-         ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath) : ImportFbx(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), source.settings);
+         ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath) : ImportFbx(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), *outcome.settings);
          for (std::filesystem::path& dependency : isGltf ? ListGltfDependencies(sourcePath) : ListFbxDependencies(sourcePath)) {
             inputs.push_back(std::move(dependency));
          }
 
-         WriteAssetFile(m_CompiledDirectory, imported.model.id, imported.model.asset);
+         WriteAssetFile(compiledDirectory, imported.model.id, imported.model.asset);
          record.assets.push_back(Describe(imported.model, source.id));
          for (const auto& mesh : imported.meshes) {
-            WriteAssetFile(m_CompiledDirectory, mesh.id, mesh.asset);
+            WriteAssetFile(compiledDirectory, mesh.id, mesh.asset);
             record.assets.push_back(Describe(mesh, source.id));
          }
          for (const auto& material : imported.materials) {
-            WriteAssetFile(m_CompiledDirectory, material.id, material.asset);
+            WriteAssetFile(compiledDirectory, material.id, material.asset);
             record.assets.push_back(Describe(material, source.id));
          }
          for (const auto& texture : imported.textures) {
-            WriteAssetFile(m_CompiledDirectory, texture.id, texture.asset);
+            WriteAssetFile(compiledDirectory, texture.id, texture.asset);
             record.assets.push_back(Describe(texture, source.id));
          }
          for (const auto& skeleton : imported.skeletons) {
-            WriteAssetFile(m_CompiledDirectory, skeleton.id, skeleton.asset);
+            WriteAssetFile(compiledDirectory, skeleton.id, skeleton.asset);
             record.assets.push_back(Describe(skeleton, source.id));
          }
          for (const auto& clip : imported.clips) {
-            WriteAssetFile(m_CompiledDirectory, clip.id, clip.asset);
+            WriteAssetFile(compiledDirectory, clip.id, clip.asset);
             record.assets.push_back(Describe(clip, source.id));
          }
       } else if (source.importer == AssetImporter::Graph) {
          // A graph is a single asset, whose id is the source's own.
-         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = CompileGraphFile(sourcePath, m_GraphNodes, name)};
-         WriteAssetFile(m_CompiledDirectory, graph.id, graph.asset);
+         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = CompileGraphFile(sourcePath, graphNodes, name)};
+         WriteAssetFile(compiledDirectory, graph.id, graph.asset);
          record.assets.push_back(Describe(graph, source.id));
       } else if (source.importer == AssetImporter::Mask) {
          // A mask is a single asset, whose id is the source's own. Its file is already the
          // mask: compiling checks it, and puts it in the form the runtime loads.
          BoneMaskSource mask = LoadBoneMaskSource(sourcePath);
          ImportedAsset<BoneMaskAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .skeleton = mask.skeleton, .mask = std::move(mask.mask)}};
-         WriteAssetFile(m_CompiledDirectory, imported.id, imported.asset);
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
       } else if (source.importer == AssetImporter::Material) {
          // A material is a single asset, whose id is the source's own, named after its file.
          ImportedAsset<MaterialAsset> imported{.id = source.id, .asset = LoadMaterialSource(sourcePath)};
          imported.asset.name = Filesystem::ToUtf8(source.path.stem());
-         WriteAssetFile(m_CompiledDirectory, imported.id, imported.asset);
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
       } else {
          // A panorama is a single asset, whose id is the source's own.
          ImportedAsset<EnvironmentAsset> environment{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(sourcePath))}};
          ShrinkHdrImage(environment.asset.panorama, s_MaxPanoramaWidth);
-         WriteAssetFile(m_CompiledDirectory, environment.id, environment.asset);
+         WriteAssetFile(compiledDirectory, environment.id, environment.asset);
          record.assets.push_back(Describe(environment, source.id));
       }
 
+      outcome.isImported = true;
+   } catch (const std::exception& e) {
+      record.error = e.what();
+   }
+
+   for (const std::filesystem::path& input : inputs) {
+      if (std::optional<FileStamp> stamp = StampFile(assetsDirectory, input)) {
+         record.files.push_back(std::move(*stamp));
+      }
+   }
+   outcome.messages = capture.Take();
+   return outcome;
+}
+
+
+void AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, CompileResult& result) {
+   const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
+   Log::Replay(outcome.messages);
+   if (outcome.settings) {
+      source.settings = *outcome.settings;
+   }
+
+   ImportRecord& record = outcome.record;
+   if (outcome.isImported) {
       // Assets the source no longer produces (a mesh deleted, or renamed, in the modelling
       // tool) are removed, so nothing goes on loading an outdated copy.
       std::vector<AssetInfo> removed;
-      for (const AssetInfo& previous : previousAssets) {
+      for (const AssetInfo& previous : source.assets) {
          if (!std::ranges::contains(record.assets, previous.id, &AssetInfo::id)) {
             removed.push_back(previous);
             result.changedAssets.push_back(previous.id);
@@ -859,22 +901,16 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
       source.error.clear();
       ++result.compiledCount;
       PKZL_CORE_LOG_INFO("Compiled '{}': {} assets", name, record.assets.size());
-   } catch (const std::exception& e) {
+   } else {
       // The previous compile's assets are kept, and still listed, so that scenes using
       // them go on working with the last good version until the source is fixed.
-      record.error = e.what();
-      record.assets = previousAssets;
+      record.assets = source.assets;
       source.state = AssetSourceState::Failed;
       source.error = record.error;
       ++result.failedCount;
       PKZL_CORE_LOG_ERROR("Failed to compile '{}': {}", name, record.error);
    }
 
-   for (const std::filesystem::path& input : inputs) {
-      if (std::optional<FileStamp> stamp = StampFile(m_AssetsDirectory, input)) {
-         record.files.push_back(std::move(*stamp));
-      }
-   }
    source.assets = record.assets;
    try {
       WriteTextFile(m_ImportsDirectory / std::format("{}.json", source.id), WriteRecord(record));
@@ -885,27 +921,45 @@ void AssetDatabase::CompileSource(AssetSource& source, CompileResult& result) {
 }
 
 
-CompileResult AssetDatabase::CompileStale() {
-   PKZL_PROFILE_FUNCTION();
-   CompileResult result;
-   for (AssetSource& source : m_Sources) {
-      if (source.state == AssetSourceState::Stale) {
-         CompileSource(source, result);
+CompileResult AssetDatabase::CompileSources(const std::vector<std::size_t>& sourceIndices, JobPool& jobs) {
+   // Imports run in parallel, each on a copy of its source; nothing changes m_Sources until
+   // they are all done. One source per range: an import takes milliseconds to seconds, so
+   // handing them out one at a time balances them best.
+   std::vector<ImportOutcome> outcomes(sourceIndices.size());
+   ParallelFor(jobs, sourceIndices.size(), 1, [&](const std::size_t begin, const std::size_t end) {
+      for (std::size_t i = begin; i < end; ++i) {
+         outcomes[i] = ImportSource(m_Sources[sourceIndices[i]], m_AssetsDirectory, m_CompiledDirectory, m_GraphNodes);
       }
+   });
+
+   // Committed in the database's order, whatever order the imports finished in, so that the
+   // result, the records and the log are the same on any number of threads.
+   CompileResult result;
+   for (std::size_t i = 0; i < sourceIndices.size(); ++i) {
+      CommitSource(m_Sources[sourceIndices[i]], std::move(outcomes[i]), result);
    }
    RebuildAssetIndex();
    return result;
 }
 
 
-CompileResult AssetDatabase::CompileAll() {
+CompileResult AssetDatabase::CompileStale(JobPool& jobs) {
    PKZL_PROFILE_FUNCTION();
-   CompileResult result;
-   for (AssetSource& source : m_Sources) {
-      CompileSource(source, result);
+   std::vector<std::size_t> sourceIndices;
+   for (std::size_t i = 0; i < m_Sources.size(); ++i) {
+      if (m_Sources[i].state == AssetSourceState::Stale) {
+         sourceIndices.push_back(i);
+      }
    }
-   RebuildAssetIndex();
-   return result;
+   return CompileSources(sourceIndices, jobs);
+}
+
+
+CompileResult AssetDatabase::CompileAll(JobPool& jobs) {
+   PKZL_PROFILE_FUNCTION();
+   std::vector<std::size_t> sourceIndices(m_Sources.size());
+   std::ranges::iota(sourceIndices, std::size_t{0});
+   return CompileSources(sourceIndices, jobs);
 }
 
 
@@ -913,7 +967,7 @@ CompileResult AssetDatabase::Compile(const AssetId sourceId) {
    PKZL_PROFILE_FUNCTION();
    CompileResult result;
    if (AssetSource* source = FindSourceForEdit(sourceId)) {
-      CompileSource(*source, result);
+      CommitSource(*source, ImportSource(*source, m_AssetsDirectory, m_CompiledDirectory, m_GraphNodes), result);
       RebuildAssetIndex();
    }
    return result;

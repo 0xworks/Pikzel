@@ -80,9 +80,22 @@
 // A failed import is recorded too, with its error, so that a broken source is not retried
 // (and its error repeated) every time the project is checked, only when it changes.
 //
+// Compiling in parallel
+// ---------------------
+// CompileStale and CompileAll import their sources in parallel, on a job pool given to them
+// (see Core/JobPool.h), as each import reads its own files and writes compiled files named by
+// ids no other source produces. Importing a source is split from recording the outcome:
+// ImportSource does the work without touching the database, and CommitSource then applies
+// what it produced (the source's state, the import record, the result's counts), one source
+// at a time, in the database's order. The messages an import logs are held back and logged
+// as it is committed, so the result, the records and the log come out the same however many
+// threads did the work.
+//
 // The database needs no GPU, so the editor and the command-line asset compiler share it.
-// It is not thread-safe: use it from one thread.
+// Apart from the imports it runs itself, it is not thread-safe: use it from one thread.
 namespace Pikzel {
+
+class JobPool;
 
 // What compiles a source, chosen by its file's extension.
 enum class AssetImporter : uint8_t {
@@ -160,14 +173,16 @@ public:
    // records and compiled assets of sources that no longer exist.
    void Refresh();
 
-   // Compiles every stale source. Errors are logged, and recorded in the source; one
-   // source failing does not stop the others.
-   CompileResult CompileStale();
+   // Compiles every stale source, importing them in parallel on jobs (see "Compiling in
+   // parallel"), and returns once all are done. Imports block on file I/O, so jobs should be
+   // a pool for background work. Errors are logged, and recorded in the source; one source
+   // failing does not stop the others.
+   CompileResult CompileStale(JobPool& jobs);
 
-   // Compiles every source, stale or not.
-   CompileResult CompileAll();
+   // Compiles every source, stale or not, as CompileStale does.
+   CompileResult CompileAll(JobPool& jobs);
 
-   // Compiles the source with id sourceId, stale or not.
+   // Compiles the source with id sourceId, stale or not, on the calling thread.
    CompileResult Compile(AssetId sourceId);
 
    // Every source found by the last Refresh, ordered by path.
@@ -206,8 +221,19 @@ public:
    static void CreateProject(const std::filesystem::path& directory);
 
 private:
+   struct ImportOutcome;
+
    AssetSource* FindSourceForEdit(AssetId sourceId);
-   void CompileSource(AssetSource& source, CompileResult& result);
+   // Reads source and the files it uses, and writes its compiled assets. Touches nothing of
+   // the database, so that sources can be imported in parallel: static, taking what it needs
+   // by value (and the node registry, which nothing changes while it runs, by reference),
+   // with its messages held back for CommitSource to log.
+   static ImportOutcome ImportSource(AssetSource source, std::filesystem::path assetsDirectory, std::filesystem::path compiledDirectory, const NodeRegistry& graphNodes);
+   // Applies what importing source produced: its state, error, settings and assets, the
+   // result's counts and changed assets, and its import record. Logs the import's messages.
+   void CommitSource(AssetSource& source, ImportOutcome outcome, CompileResult& result);
+   // Imports the sources at sourceIndices in parallel, then commits them in that order.
+   CompileResult CompileSources(const std::vector<std::size_t>& sourceIndices, JobPool& jobs);
    void UpdateState(AssetSource& source);
    void RebuildAssetIndex();
 

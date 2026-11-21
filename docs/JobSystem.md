@@ -2,7 +2,7 @@
 
 The job system spreads work across the machine's cores. A system with work that splits into independent pieces, such as posing many characters, hands the pieces to a pool of worker threads as *jobs*, and the thread that handed them over helps run them until they are done. The code is in `src/Pikzel/Core/`: `JobPool.h`, `JobGroup.h` and `ParallelFor.h`.
 
-Box3D's stepping and animation use it (see [Threading](Physics.md#threading) in Physics.md and [Threading](Animation.md#threading) in Animation.md). [JobSystemPlan.md](JobSystemPlan.md) surveys what else will (asset loading and compiling), why the design is what it is rather than a library or fibers, and the order the consumers move onto it.
+Box3D's stepping and animation use the frame pool (see [Threading](Physics.md#threading) in Physics.md and [Threading](Animation.md#threading) in Animation.md); asset loading and compiling use the background pool (see [Threading](AssetSystem.md#threading) and [Compiling in parallel](AssetSystem.md#compiling-in-parallel) in AssetSystem.md). [JobSystemPlan.md](JobSystemPlan.md) explains why the design is what it is rather than a library or fibers, and the order the consumers moved onto it.
 
 ## Pieces
 
@@ -36,7 +36,7 @@ std::future<CompileResult> result = backgroundPool.Async([sources] { return Comp
 There is no global pool. A program makes the pools it needs and passes them, by reference, to what uses them, as it does with its `AssetManager`. An engine usually wants two pools of the same class:
 
 - **A frame pool**, with a worker for each core but one (the main thread is the last), for work that must be done within the frame and is waited for: physics, animation.
-- **A background pool**, with a few workers, for work that is long or blocks on I/O, and that no frame waits for: loading, compiling.
+- **A background pool**, with a few workers (two in the editor and `PikzelRun`), for work that is long or blocks on I/O, and that no frame waits for: loading, compiling. `PikzelAssetCompiler`, which does nothing else, compiles on a pool with a worker for each hardware thread but one.
 
 Keeping them apart means a frame's work never queues behind a two-second compile, and a thread waiting for frame work never picks one up (see [Waiting helps](#waiting-helps)).
 
@@ -84,7 +84,7 @@ A group destroyed without `Wait`, or with an exception `Wait` has not rethrown, 
 
 A `JobGroup`'s destructor waits for its jobs, as `std::jthread`'s destructor joins its thread. A function that starts jobs therefore cannot return, or unwind from an exception, while they run, so jobs may capture its locals by reference. That is *structured concurrency*: the jobs' lifetime is nested inside the scope that started them, and a whole class of dangling-reference bugs cannot be written.
 
-A pool's destructor tells its workers to stop through their `std::stop_token`s, which wakes them, and joins them once each has finished the job it is running. Jobs still queued are destroyed without running: an `Async` future whose job never ran reports `std::future_errc::broken_promise`. Work that should stop early, such as a queue of loads when the asset manager goes away, is told to by its owner: the owner keeps a `std::stop_source`, its jobs capture the token and return at once if a stop is requested, and the owner's destructor requests the stop and then waits for its group. Cancellation belongs to the owner rather than to the pool.
+A pool's destructor tells its workers to stop through their `std::stop_token`s, which wakes them, and joins them once each has finished the job it is running. Jobs still queued are destroyed without running: an `Async` future whose job never ran reports `std::future_errc::broken_promise`. Work that should stop early, such as a queue of loads when the asset manager goes away, is told to by its owner: the owner keeps a `std::stop_source`, its jobs capture the token and return at once if a stop is requested, and the owner's destructor requests the stop and then waits for its group. Cancellation belongs to the owner rather than to the pool. `AssetManager` works this way: its queued loads, on seeing the stop, mark their assets failed rather than loading them, since handles to them may outlive the manager.
 
 ## Rules for jobs
 
@@ -94,7 +94,7 @@ Breaking these deadlocks or races rather than failing cleanly, so they are worth
 2. **No spin-waiting for another job.** The spinning thread may be the one that would have run that job, which then sits underneath the spinner on the same stack and never finishes. (Box3D's solver tasks spin on each other, which is safe only because their orchestrator is the thread that calls `b3World_Step`, which never runs them; so `b3World_Step` must not itself be called from a job.)
 3. **Nothing that must run on the main thread:** managed scripts, GLFW, Dear ImGui, GPU submission.
 4. **No structural changes to a scene while jobs read it:** no entities created or destroyed, no components added or removed. A job writes only to the items it was given. EnTT allows different threads to access different entities and components, as long as no storage changes shape.
-5. **Logging is safe but unordered.** The loggers are thread-safe; messages from jobs come out in whatever order the jobs ran. Where order matters, collect messages per item and log them afterwards.
+5. **Logging is safe but unordered.** The loggers are thread-safe; messages from jobs come out in whatever order the jobs ran. Where order matters, collect messages per item and log them afterwards. For code that logs deep inside libraries of its own, such as an importer, a `Log::Capture` made at the top of the job holds back everything the thread logs, and `Log::Replay` logs it later, in whatever order the caller chooses; the asset database does this, so a parallel compile logs as a serial one would. A capture belongs to the thread that made it, so messages logged on threads the job starts itself (a parallel algorithm's) are not captured.
 
 ## Memory ordering
 

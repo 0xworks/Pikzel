@@ -28,7 +28,8 @@ namespace {
 // A world with nothing to load: scenes without models need no compiled assets.
 struct WorldFixture {
    TemporaryDirectory directory{"WorldTests"};
-   pk::AssetManager assets{{.directory = directory.GetPath()}};
+   pk::JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   pk::AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    pk::JobPool jobs;
    pk::World world{assets, jobs, {{.name = "Jump", .bindings = {{.source = pk::Key::Space}}}}};
 };

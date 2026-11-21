@@ -42,7 +42,8 @@ std::filesystem::path GetReloadScriptsPath(const std::string_view version) {
 struct ReloadFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptReloadTests"};
-   AssetManager assets{{.directory = directory.GetPath()}};
+   JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    JobPool jobs;
    World world{assets, jobs, {}};
    ScriptSystem* scripts = nullptr;
@@ -379,7 +380,8 @@ TEST_CASE("The script builder builds in the background, into a copy, and notices
 
    ScriptHost host;
    TemporaryDirectory assetDirectory("ScriptBuilderAssets");
-   AssetManager assets({.directory = assetDirectory.GetPath()});
+   JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   AssetManager assets({.directory = assetDirectory.GetPath()}, backgroundJobs);
    JobPool jobs;
    World world(assets, jobs, {});
    auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents());

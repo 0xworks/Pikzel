@@ -75,7 +75,8 @@ std::string WithoutCarriageReturns(std::string text) {
 struct ScriptFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptComponentTests"};
-   AssetManager assets{{.directory = directory.GetPath()}};
+   JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    JobPool jobs;
    World world{assets, jobs, {}};
 
@@ -104,7 +105,8 @@ struct ScriptFixture {
 // what the generated C# never does, such as setting a read-only field, which has no setter there.
 struct NativeFixture {
    TemporaryDirectory directory{"ScriptComponentNativeTests"};
-   AssetManager assets{{.directory = directory.GetPath()}};
+   JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    JobPool jobs;
    World world{assets, jobs, {}};
    NativeApi api{};

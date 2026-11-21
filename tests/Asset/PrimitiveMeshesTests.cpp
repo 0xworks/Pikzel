@@ -122,7 +122,8 @@ TEST_CASE("Primitive assets have fixed, distinct ids", "[asset][primitive]") {
 
 
 TEST_CASE("Primitive assets load from an asset manager once added", "[asset][primitive]") {
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    pk::AddPrimitiveAssets(assets);
 
    const pk::AssetHandle<pk::MeshAsset> torus = assets.Load<pk::MeshAsset>(pk::GetPrimitiveMeshId(pk::PrimitiveShape::Torus));

@@ -48,7 +48,8 @@ std::filesystem::path GetScriptsPath(const std::string_view name) {
 struct FieldFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptFieldTests"};
-   AssetManager assets{{.directory = directory.GetPath()}};
+   JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    JobPool jobs;
    World world{assets, jobs, {}};
    ScriptSystem* scripts = nullptr;

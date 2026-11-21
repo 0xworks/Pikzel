@@ -27,7 +27,7 @@ ModelAsset ──InstantiateModel──► Scene: entities with Transform, MeshI
                                     │ reads only: Each<const MeshInstance, const WorldTransform>
                                     │             Each<const Light, const WorldTransform>
                                     ▼
-      mesh ids not seen before ──► AssetManager::Load ──► loader threads ──► uploaded in later frames
+      mesh ids not seen before ──► AssetManager::Load ──► background jobs ──► uploaded in later frames
                                     │                                       (GPU, owned by the renderer)
                                     ▼
                          draw list, lights, shadow passes ──► Frame's command list
@@ -68,7 +68,7 @@ It keeps three caches, keyed by asset id: meshes (a vertex and an index buffer, 
 
 Loading proceeds in stages, each started by the one before:
 
-1. Gathering draws meets a `MeshInstance` whose mesh is not in the cache, and asks the asset manager for it. Loading happens on the manager's threads; the frame goes on without it.
+1. Gathering draws meets a `MeshInstance` whose mesh is not in the cache, and asks the asset manager for it. Loading happens on the background job pool; the frame goes on without it.
 2. At the start of each frame (`BeginFrame`), the renderer uploads what has finished loading (`UploadLoadedAssets`). An uploaded mesh asks for its materials.
 3. A loaded material asks for its textures, and is created once they have all been uploaded, since its descriptor set binds them. A texture that failed to load is replaced by white, as a missing one is.
 

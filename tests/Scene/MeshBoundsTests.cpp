@@ -36,7 +36,8 @@ void CheckVector(const rtm::vector4f actual, const float x, const float y, const
 
 
 TEST_CASE("Mesh bounds are measured in the root's space", "[scene][bounds]") {
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    assets.Add(s_Mesh, pk::MeshAsset{.name = "Box", .bounds = {rtm::vector_set(-1.0f, 0.0f, -0.5f), rtm::vector_set(1.0f, 2.0f, 0.5f)}});
 
    pk::Scene scene{uint64_t{1}};
@@ -74,7 +75,8 @@ TEST_CASE("Mesh bounds are measured in the root's space", "[scene][bounds]") {
 
 
 TEST_CASE("Skinned mesh bounds are of the bind pose", "[scene][bounds]") {
-   pk::AssetManager assets({});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
    pk::MeshAsset mesh{.name = "Skinned", .bounds = {rtm::vector_set(-30.0f, 0.0f, -20.0f), rtm::vector_set(30.0f, 180.0f, 20.0f)}};
    mesh.skin = pk::MeshSkin{.skeleton = s_Skeleton};
    assets.Add(s_Mesh, std::move(mesh));

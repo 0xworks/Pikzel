@@ -37,7 +37,8 @@ struct GameplayFixture {
    }
 
    TemporaryDirectory directory{"GameplayTests"};
-   Pikzel::AssetManager assets{{.directory = directory.GetPath()}};
+   Pikzel::JobPool backgroundJobs{{.name = "Background worker", .threadCount = 2}};
+   Pikzel::AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    Pikzel::JobPool jobs;
    Pikzel::World world{assets, jobs, MakeActions()};
 

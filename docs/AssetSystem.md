@@ -112,9 +112,10 @@ Because ids come from names rather than positions, a model re-exported with its 
 `AssetDatabase` does the source-side work:
 
 ```cpp
+Pikzel::JobPool jobs({.name = "Compile worker", .threadCount = Pikzel::JobPool::GetFrameThreadCount()});
 Pikzel::AssetDatabase database("MyGame");   // must contain an Assets folder
 database.Refresh();                          // scan Assets, create missing .meta files
-const Pikzel::CompileResult result = database.CompileStale();
+const Pikzel::CompileResult result = database.CompileStale(jobs);
 ```
 
 Compiling a source runs its importer, chosen by the file's extension and named in its `.meta` (`"importer"`), so that a `.meta` copied beside the wrong kind of file is reported rather than misread:
@@ -143,14 +144,30 @@ A failed compile is recorded too, with its error. The source is not retried, and
 
 `CompileResult::changedAssets` lists every asset whose file was written or removed, which is what anything holding a loaded copy needs to reload (see [Reloading](#reloading)).
 
-The database is single-threaded: the editor and the compiler both call it from one thread. Compiling sources in parallel is a clear future gain for large projects, since each source compiles independently.
+### Compiling in parallel
+
+Each source compiles independently: it reads its own files and writes compiled files under ids that no other source produces. So `CompileStale` and `CompileAll` import their sources in parallel, on a job pool they are given (see [JobSystem.md](JobSystem.md)), one source per job, and return when all are done. Imports read files and can run for seconds, so the pool should be one for background work, not the frame pool. `Compile`, for a single source, runs on the calling thread.
+
+What is not independent is the database itself: each source's state, its list of assets, the result's counts and changed assets, the import record. Compiling a source is therefore split in two:
+
+- **`ImportSource`** does the work: reads the `.meta`, runs the importer, writes the compiled files, stamps the files it read. It is a static member that takes a copy of the source and the directories by value (and the graph node registry, which nothing changes while it runs, by reference), so it cannot touch the database, and any number can run at once.
+- **`CommitSource`** applies what an import produced to the database, writes its import record and logs the outcome. Commits run one at a time, on the calling thread, after every import has finished, in the database's order (sources sorted by path).
+
+Committing in a fixed order makes the result, the import records and the log the same however the imports were shared out and whichever finished first. Messages an import logs itself (an importer's warnings, a graph's diagnostics) would still come out in whatever order the imports ran, so they are held back: an import runs inside a `Log::Capture`, which keeps what the calling thread logs instead of passing it to the sinks, and its commit logs them with `Log::Replay` before its own "Compiled" or "Failed" line. The capture is done in the logger rather than in a sink, so every sink, the editor's console among them, sees the same order. A test compiles a project of models that each log a warning, a broken model and a panorama on pools of 0, 1, 4 and 8 workers, and compares the results, logs and records.
+
+`PikzelAssetCompiler` compiles on a pool of a worker for each hardware thread but one. The editor compiles on its background pool, and still waits for the compile: it stops drawing until it is done (see [Editor.md](Editor.md#assets)).
+
+The FBX and glTF importers already decode a model's images in parallel themselves, with `std::execution::par` (see [AssetImport.md](AssetImport.md)), on the standard library's own threads. Those run beside the pool's workers while a large model imports. Moving that loop onto the pool, as a `ParallelFor` nested in the import's job, would keep all the work on one set of threads, but means passing the pool into the importers; it is left until a profile shows the two competing.
+
+Apart from the imports it runs itself, the database is single-threaded: the editor and the compiler both call it from one thread.
 
 ## Loading
 
 `AssetManager` is the runtime side. It is given the directory of compiled assets, and nothing else:
 
 ```cpp
-Pikzel::AssetManager assets({.directory = database.GetCompiledDirectory()});
+Pikzel::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});   // before the manager
+Pikzel::AssetManager assets({.directory = database.GetCompiledDirectory()}, backgroundJobs);
 
 Pikzel::AssetHandle<Pikzel::MeshAsset> mesh = assets.Load<Pikzel::MeshAsset>(id);
 // ...later, without blocking:
@@ -159,7 +176,7 @@ if (const Pikzel::MeshAsset* data = mesh.Get()) { /* loaded */ }
 const Pikzel::ModelAsset& model = assets.Load<Pikzel::ModelAsset>(modelId).Wait();
 ```
 
-`Load` returns at once, and the file is read on one of the manager's loader threads. The compiled file's header names the asset's type and id, and the reader checks both, along with every count, index and size in the data, against what it asked for, so a damaged or mismatched file fails to load with an error rather than being misread. A failed load is reported through the handle (`IsFailed`, `GetError`, or the exception `Wait` throws), and logged once.
+`Load` returns at once, and the file is read by a job on the job pool the manager was given. The compiled file's header names the asset's type and id, and the reader checks both, along with every count, index and size in the data, against what it asked for, so a damaged or mismatched file fails to load with an error rather than being misread. A failed load is reported through the handle (`IsFailed`, `GetError`, or the exception `Wait` throws), and logged once.
 
 ### Lifetime: shared ownership, for once
 
@@ -171,11 +188,15 @@ Handles are typed (`AssetHandle<MeshAsset>`), and the slot records the type it w
 
 ### Threading
 
-Loads are independent, so they simply run in parallel on a couple of loader threads (`std::jthread`, stopped and joined when the manager is destroyed). The queue and the cache are each guarded by a mutex. A slot's status is an atomic: the loader thread fills in the asset and then stores `Loaded` with release ordering, and handles read it with acquire ordering, so a handle that sees `Loaded` sees the whole asset. A loaded asset is immutable, so any number of threads can read it without locks. `Wait` blocks with `std::atomic::wait` rather than polling.
+Each load is a job on a job pool the program owns and gives the manager (see [JobSystem.md](JobSystem.md)). Loads block on file I/O, so the pool is one for background work, kept apart from the frame pool: a frame's work never queues behind a file read, and a thread waiting for frame work never picks one up. The editor, `PikzelRun` and the tests make a background pool of two workers, before the manager, so that it is destroyed after it.
 
-The queue holds weak pointers too: a load whose handles were all dropped before it started is skipped.
+Loads are independent, so they simply run in parallel. The cache is guarded by a mutex. A slot's status is an atomic: the job fills in the asset and then stores `Loaded` with release ordering, and handles read it with acquire ordering, so a handle that sees `Loaded` sees the whole asset. A loaded asset is immutable, so any number of threads can read it without locks. `Wait` blocks with `std::atomic::wait` rather than polling.
 
-The threads are the manager's own because the engine has no job system yet. When it does, a load becomes a job, and nothing outside the manager changes.
+A load's job holds the slot's `weak_ptr`, the directory and a stop token, all by value. A load whose handles were all dropped before its job ran finds the slot expired and is skipped.
+
+With a pool of no workers, `Load` reads the file straight away, on the calling thread, as `JobPool::Async` does: there is no thread to run the job later, and a handle's `Wait` would block forever on a load that only a waiting `JobGroup` would ever run.
+
+**Shutdown.** The manager's loads are a `JobGroup`, and it owns a `std::stop_source`. Its destructor requests the stop, then the group's destructor waits: a load already running finishes, and the queued loads, which the destroying thread helps run, see the stop and fail their slots instead of reading their files. They are failed rather than left loading because handles can outlive the manager, and `Wait` on a slot left loading would never return. Cancelling is the manager's own business, through its stop token, rather than a feature of the pool, which knows nothing of slots.
 
 ### Assets without files
 

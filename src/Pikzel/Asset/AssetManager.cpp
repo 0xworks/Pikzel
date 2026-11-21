@@ -3,7 +3,6 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 
-#include <algorithm>
 #include <exception>
 
 namespace Pikzel {
@@ -42,35 +41,15 @@ template struct Slot<BoneMaskAsset>;
 }
 
 
-AssetManager::AssetManager(const AssetManagerSettings& settings)
-: m_Directory(settings.directory) {
-   const uint32_t threadCount = std::max(settings.loaderThreadCount, 1u);
-   m_Loaders.reserve(threadCount);
-   for (uint32_t i = 0; i < threadCount; ++i) {
-      m_Loaders.emplace_back([this](const std::stop_token stopToken) {
-         PKZL_PROFILE_THREAD_NAME("Asset loader");
-         RunLoader(stopToken);
-      });
-   }
-}
+AssetManager::AssetManager(const AssetManagerSettings& settings, JobPool& jobs)
+: m_Directory(settings.directory)
+, m_Jobs(jobs)
+, m_Loads(jobs) {}
 
 
 AssetManager::~AssetManager() {
-   // jthread's destructor would do this one thread at a time; asking them all first lets
-   // them finish their current loads in parallel.
-   for (std::jthread& loader : m_Loaders) {
-      loader.request_stop();
-   }
-   m_Loaders.clear();
-
-   // Loads still queued will never run. Handles may outlive the manager, so their slots are
-   // failed rather than left loading forever, which would leave Wait() blocked.
-   for (const std::weak_ptr<AssetDetail::SlotBase>& queued : m_Queue) {
-      if (const std::shared_ptr<AssetDetail::SlotBase> slot = queued.lock()) {
-         slot->error = std::format("Asset {} was not loaded: the asset manager was destroyed", slot->id);
-         slot->Finish(AssetStatus::Failed);
-      }
-   }
+   // m_Loads, destroyed first of the members, then waits for the loads.
+   m_StopSource.request_stop();
 }
 
 
@@ -97,36 +76,28 @@ std::shared_ptr<AssetDetail::SlotBase> AssetManager::FindSlot(const AssetId id) 
 }
 
 
-void AssetManager::Enqueue(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
-   {
-      const std::scoped_lock lock(m_QueueMutex);
-      m_Queue.push_back(slot);
-      PKZL_PROFILE_PLOT("Assets queued", static_cast<int64_t>(m_Queue.size()));
+void AssetManager::StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
+   if (m_Jobs.GetThreadCount() == 0) {
+      slot->Load(m_Directory);
+      return;
    }
-   m_QueueCondition.notify_one();
-}
-
-
-void AssetManager::RunLoader(const std::stop_token stopToken) {
-   while (true) {
-      std::shared_ptr<AssetDetail::SlotBase> slot;
-      {
-         std::unique_lock lock(m_QueueMutex);
-         // Returns false if stop was requested while waiting.
-         if (!m_QueueCondition.wait(lock, stopToken, [this] {
-                return !m_Queue.empty();
-             })) {
-            return;
-         }
-         slot = m_Queue.front().lock();
-         m_Queue.pop_front();
-         PKZL_PROFILE_PLOT("Assets queued", static_cast<int64_t>(m_Queue.size()));
-      }
+   PKZL_PROFILE_PLOT("Assets queued", m_QueuedCount.fetch_add(1) + 1);
+   // The job holds what it needs by value, apart from the count, which the destructor's wait
+   // keeps alive. The slot is held weakly, so that a load nobody wants any more is skipped.
+   m_Loads.Run([this, weakSlot = std::weak_ptr(slot), directory = m_Directory, stopToken = m_StopSource.get_token()] {
+      PKZL_PROFILE_PLOT("Assets queued", m_QueuedCount.fetch_sub(1) - 1);
       // Null if every handle to it went before its turn came: nobody wants it any more.
-      if (slot) {
-         slot->Load(m_Directory);
+      const std::shared_ptr<AssetDetail::SlotBase> slot = weakSlot.lock();
+      if (!slot) {
+         return;
       }
-   }
+      if (stopToken.stop_requested()) {
+         slot->error = std::format("Asset {} was not loaded: the asset manager was destroyed", slot->id);
+         slot->Finish(AssetStatus::Failed);
+         return;
+      }
+      slot->Load(directory);
+   });
 }
 
 }

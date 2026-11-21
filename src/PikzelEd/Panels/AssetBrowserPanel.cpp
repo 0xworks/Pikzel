@@ -283,9 +283,10 @@ void SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& save
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial)
+AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, JobPool& jobs, CompileCallback onCompiled, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial)
 : Panel("Assets")
 , m_Database(database)
+, m_Jobs(jobs)
 , m_OnCompiled(std::move(onCompiled))
 , m_OnOpenGraph(std::move(onOpenGraph))
 , m_OnOpenClip(std::move(onOpenClip))
@@ -367,7 +368,7 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
    }
    if (std::exchange(m_IsRefreshRequested, false)) {
       m_Database.Refresh();
-      m_OnCompiled(m_Database.CompileStale());
+      m_OnCompiled(m_Database.CompileStale(m_Jobs));
       m_JointsSource = {};
       if (const std::optional<std::filesystem::path> created = std::exchange(m_CreatedSource, std::nullopt)) {
          const auto source = std::ranges::find(m_Database.GetSources(), *created, &AssetSource::path);

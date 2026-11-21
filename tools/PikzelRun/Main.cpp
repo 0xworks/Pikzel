@@ -152,9 +152,10 @@ pk::InputFrame MakeInput(const std::vector<KeyHold>& holds, const int frame) {
 bool Run(const Arguments& arguments) {
    const pk::AssetDatabase database(arguments.projectPath);
    const pk::ProjectSettings settings = pk::LoadProjectSettings(database.GetProjectDirectory());
-   // Before the world, which runs jobs on it.
+   // Before the world and the asset manager, which run jobs on them.
    pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
-   pk::AssetManager assets({.directory = database.GetCompiledDirectory()});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    pk::AddPrimitiveAssets(assets);
 
    pk::ComponentRegistry components;

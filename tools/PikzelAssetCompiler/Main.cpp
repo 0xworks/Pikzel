@@ -6,11 +6,15 @@
 // that changed since it was last compiled into the project's Library folder, as the editor does when it opens a
 // project (see Asset/AssetDatabase.h). --force compiles every source, changed or not.
 //
+// Sources are imported in parallel, on a worker for each hardware thread but one (the main thread helps), and their
+// results logged in the order of their paths, so the output is the same however the work was shared out.
+//
 // It exits with 1 if any source has failed to compile, including one that failed before and has not changed since,
 // so a build script can stop on a broken asset.
 
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 
 #include <cstddef>
@@ -63,7 +67,9 @@ bool CompileProject(const Arguments& arguments) {
       PKZL_LOG_WARN("'{}' has no source file beside it", pk::Filesystem::ToUtf8(path));
    }
 
-   const pk::CompileResult result = arguments.isForced ? database.CompileAll() : database.CompileStale();
+   // Compiling is all this program does, so its pool uses the whole machine.
+   pk::JobPool jobs({.name = "Compile worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
+   const pk::CompileResult result = arguments.isForced ? database.CompileAll(jobs) : database.CompileStale(jobs);
 
    std::size_t failedCount = 0;
    for (const pk::AssetSource& source : database.GetSources()) {

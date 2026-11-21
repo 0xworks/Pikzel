@@ -333,7 +333,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Texture compression (KTX-Software)
 - [ ] Mesh optimisation (meshoptimizer)
 - [ ] Standalone texture sources
-- [ ] Parallel and background compiling
+- [x] Parallel compiling, on the job system
+- [ ] Background compiling in the editor
 - [ ] Unloading unused assets
 - [ ] Packaging for shipping
 
