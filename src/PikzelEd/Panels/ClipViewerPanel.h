@@ -31,6 +31,7 @@ class AssetDatabase;
 class AssetManager;
 class CommandList;
 class GraphicsDevice;
+class JobPool;
 class SceneRenderer;
 struct Animator;
 struct CompileResult;
@@ -88,8 +89,9 @@ class ClipViewerPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(const CompileResult&)>;
 
+   // jobs is the pool the preview's character is posed on, which must outlive the panel.
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompiled);
+   ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompiled);
    ~ClipViewerPanel() override;
 
    // Shows the clip, playing on its model, and opens the panel.

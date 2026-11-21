@@ -226,7 +226,7 @@ Editor::Editor(const EditorSettings& settings)
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
-   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const CompileResult& result) {
+   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_FrameJobs, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const CompileResult& result) {
       ReloadCompiledAssets(result);
    });
    m_ClipViewer = clipViewer.get();

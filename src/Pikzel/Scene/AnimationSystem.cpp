@@ -7,7 +7,9 @@
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/ParallelFor.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -29,6 +31,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -60,6 +64,15 @@ Transform FindTransformToAncestor(const Scene& scene, const Entity entity, const
 }
 
 
+// How many characters each range of the evaluate step holds (see ParallelFor). Small ranges
+// balance characters of uneven cost (one with IK and layers beside one playing a clip) across
+// threads best, and spread even a small cast over several threads; each range costs a claim from
+// ParallelFor's counter and its scratch buffers' allocations. Posing a character of 65 joints takes
+// a few microseconds in a release build, and ranges of one made the evaluate step's total work
+// about 10% more than ranges of 16, so four is a middle way.
+constexpr std::size_t s_CharactersPerRange = 4;
+
+
 // The world space transform of the Animator's target input of the name, if it has one: a fixed
 // transform gameplay set, or else the transform of an entity that still exists.
 std::optional<Transform> FindTargetTransform(const Scene& scene, const Animator& animator, const std::string& name) {
@@ -80,8 +93,9 @@ std::optional<Transform> FindTargetTransform(const Scene& scene, const Animator&
 }
 
 
-AnimationSystem::AnimationSystem(AssetManager& assets)
-: m_Assets(assets) {}
+AnimationSystem::AnimationSystem(AssetManager& assets, JobPool& jobs)
+: m_Assets(assets)
+, m_Jobs(jobs) {}
 
 
 AssetHandle<SkeletonAsset>& AnimationSystem::RequestSkeleton(const AssetId id) {
@@ -406,37 +420,23 @@ std::span<const ResolvedIKChain> AnimationSystem::FindIKChains(const AssetId gra
 }
 
 
-bool AnimationSystem::PlayClip(Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const std::span<rtm::vqvf> localPose) {
-   const Clip* clip = FindPlayableClip(animator.Clip, skeletonId, skeleton);
-   if (clip == nullptr) {
-      return false;
-   }
+struct AnimationSystem::EvaluationScratch {
+   // A character's joint-local pose, before it is taken to model space.
+   std::vector<rtm::vqvf> localPose;
+   // The events a clip passed, as indices into the clip's events.
+   std::vector<uint32_t> crossedEvents;
+   // The values of a graph's target inputs, in the skeleton's model space.
+   std::vector<std::optional<rtm::vqvf>> targets;
+};
 
-   // The span starts where the time is now, so a time set directly (by scrubbing) since the
-   // last update moves nothing and fires nothing.
-   const float speed = animator.Speed * animator.PlaybackRate;
-   const float startTime = ClampNormalizedTime(animator.Time);
-   const PlaybackStep step = AdvancePlayback(animator.Time, clip->GetDuration(), deltaTime, speed, animator.IsLooping);
-   const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
 
-   animator.RootMotion = GetRootMotion(*clip, span);
-   m_CrossedEvents.clear();
-   FindCrossedEvents(*clip, span, m_CrossedEvents);
-   for (const uint32_t event : m_CrossedEvents) {
-      animator.Events.push_back({.name = clip->GetEvents()[event].name, .clip = animator.Clip});
-   }
-
-   SampleClip(*clip, skeleton.skeleton, animator.Time * clip->GetDuration(), localPose);
-   // An additive clip holds differences rather than a pose. Played on its own, it is shown
-   // added to the rest pose, which is what a clip made additive against the rest pose was.
-   if (clip->IsAdditive()) {
-      ApplyAdditive(skeleton.skeleton.GetRestPose(), localPose, 1.0f, {}, localPose);
-   }
-   return true;
+bool AnimationSystem::GatherClip(const Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, Character& character) {
+   character.clip = FindPlayableClip(animator.Clip, skeletonId, skeleton);
+   return character.clip != nullptr;
 }
 
 
-bool AnimationSystem::PlayGraph(const Scene& scene, const Entity entity, const Entity skeletonEntity, Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, const float deltaTime, const bool willApplyRootMotion, const std::span<rtm::vqvf> localPose) {
+bool AnimationSystem::GatherGraph(const Scene& scene, const Entity entity, const Animator& animator, const AssetId skeletonId, const SkeletonAsset& skeleton, Character& character) {
    GraphPlayer& player = m_GraphPlayers[scene.Get<const Id>(entity)];
    player.lastUpdate = m_UpdateCount;
    if (player.graph.GetId() != animator.Graph || player.instance == nullptr) {
@@ -459,36 +459,9 @@ bool AnimationSystem::PlayGraph(const Scene& scene, const Entity entity, const E
       player.previousGraph = {};
    }
 
-   // The Animator's inputs are the source of truth: each update, every graph input takes the
-   // Animator's value for it, or the graph's default if the Animator has none. Inputs the
-   // Animator names that the graph does not have (renamed, or removed) are ignored.
+   // Clip inputs are copied here rather than with the other inputs (see Evaluate), as which clips
+   // the slots play decides which clips are looked up.
    const CompiledAnimationGraph& graph = player.instance->GetGraph();
-   const std::span<const AnimationGraphInput> inputs = graph.GetInputs();
-   const std::span<float> inputValues = player.instance->GetInputValues();
-   for (std::size_t i = 0; i < inputs.size(); ++i) {
-      // A trigger is on only in the update after it was fired, and is not a saved setting.
-      if (inputs[i].type == AnimationValueType::Trigger) {
-         inputValues[i] = std::ranges::contains(animator.Triggers, inputs[i].name) ? 1.0f : 0.0f;
-         continue;
-      }
-      const auto value = animator.Inputs.find(inputs[i].name);
-      inputValues[i] = value != animator.Inputs.end() ? value->second : inputs[i].defaultValue;
-   }
-   animator.Triggers.clear();
-   const std::span<const AnimationVectorInput> vectorInputs = graph.GetVectorInputs();
-   for (uint32_t i = 0; i < vectorInputs.size(); ++i) {
-      const AnimationVectorInput& input = vectorInputs[i];
-      std::array<float, 4> value = input.defaultValue;
-      if (input.type == AnimationVectorType::Vector3) {
-         if (const auto saved = animator.Vector3Inputs.find(input.name); saved != animator.Vector3Inputs.end()) {
-            value = {rtm::vector_get_x(saved->second), rtm::vector_get_y(saved->second), rtm::vector_get_z(saved->second), 0.0f};
-         }
-      } else if (const auto saved = animator.QuaternionInputs.find(input.name); saved != animator.QuaternionInputs.end()) {
-         const rtm::quatf rotation = rtm::quat_normalize(saved->second);
-         value = {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)};
-      }
-      player.instance->SetVectorInput(i, value);
-   }
    const std::span<const std::string> clipInputs = graph.GetClipInputs();
    const std::span<AssetId> clipInputValues = player.instance->GetClipInputValues();
    for (std::size_t i = 0; i < clipInputs.size(); ++i) {
@@ -504,58 +477,127 @@ bool AnimationSystem::PlayGraph(const Scene& scene, const Entity entity, const E
    // the background takes a few frames, and a character dropping to its rest pose for those
    // frames, then snapping back, looks far worse than one carrying on a moment longer.
    const std::span<const AssetId> clips = player.instance->GetClips();
-   m_GraphClips.clear();
+   player.clips.clear();
    for (std::size_t i = 0; i < clips.size(); ++i) {
       AssetId& shown = player.shownClips[i];
       if (clips[i] != shown && (clips[i].IsNull() || RequestClip(clips[i]).GetStatus() != AssetStatus::Loading || shown.IsNull())) {
          shown = clips[i];
       }
-      m_GraphClips.push_back(shown.IsNull() ? nullptr : FindPlayableClip(shown, skeletonId, skeleton));
+      player.clips.push_back(shown.IsNull() ? nullptr : FindPlayableClip(shown, skeletonId, skeleton));
    }
-
-   // The Animator's speed scales the graph's time, as it scales its clip's.
-   player.instance->Update(m_GraphClips, deltaTime * animator.Speed * animator.PlaybackRate);
-   animator.RootMotion = player.instance->GetRootMotion();
-   for (const AnimationGraphEvent& event : player.instance->GetEvents()) {
-      if (event.kind == AnimationGraphEventKind::Clip) {
-         animator.Events.push_back({.name = m_GraphClips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
-      } else {
-         const AnimationEventKind kind = event.kind == AnimationGraphEventKind::StateEntered ? AnimationEventKind::StateEntered : AnimationEventKind::StateExited;
-         animator.Events.push_back({.kind = kind, .name = graph.GetStateMachines()[event.stateMachine].states[event.state].name});
-      }
-   }
-   m_GraphMasks.clear();
+   player.masks.clear();
    for (const AssetId mask : graph.GetMasks()) {
-      m_GraphMasks.push_back(FindMaskWeights(mask, skeletonId, skeleton));
+      player.masks.push_back(FindMaskWeights(mask, skeletonId, skeleton));
    }
+   character.player = &player;
+   character.chains = graph.GetIKs().empty() ? std::span<const ResolvedIKChain>() : FindIKChains(player.graph.GetId(), *player.graph.Get(), skeletonId, skeleton);
+   return true;
+}
 
-   // Targets, now that the update's root motion is known (see "IK" in AnimationSystem.h). A
-   // target's model space transform is its world transform relative to the skeleton entity's,
-   // and, if root motion will move the character, relative to where it will move it to: the
-   // skeleton entity's world transform W becomes M W, root motion M applied first, so a point p in
-   // world space is at p W⁻¹ M⁻¹ in the skeleton's space then (row vectors, as everywhere).
-   const std::span<const std::string> targetInputs = graph.GetTargetInputs();
-   m_GraphTargets.assign(targetInputs.size(), std::nullopt);
-   if (!targetInputs.empty()) {
-      const Transform skeletonWorld = scene.ComputeWorldTransform(skeletonEntity);
-      const Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
-      const Transform inverseMotion = RelativeTransform(Transform{}, motion, Transform{});
-      for (std::size_t i = 0; i < targetInputs.size(); ++i) {
-         const std::optional<Transform> world = FindTargetTransform(scene, animator, targetInputs[i]);
-         if (!world) {
+
+void AnimationSystem::Evaluate(const Scene& scene, const Character& character, const float deltaTime, const bool willApplyRootMotion, EvaluationScratch& scratch) {
+   Animator& animator = *character.animator;
+   const Skeleton& skeleton = character.skeleton->skeleton;
+   scratch.localPose.resize(skeleton.GetJointCount());
+   const std::span<rtm::vqvf> localPose = scratch.localPose;
+
+   if (character.clip != nullptr) {
+      const Clip& clip = *character.clip;
+      // The span starts where the time is now, so a time set directly (by scrubbing) since the
+      // last update moves nothing and fires nothing.
+      const float speed = animator.Speed * animator.PlaybackRate;
+      const float startTime = ClampNormalizedTime(animator.Time);
+      const PlaybackStep step = AdvancePlayback(animator.Time, clip.GetDuration(), deltaTime, speed, animator.IsLooping);
+      const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
+
+      animator.RootMotion = GetRootMotion(clip, span);
+      scratch.crossedEvents.clear();
+      FindCrossedEvents(clip, span, scratch.crossedEvents);
+      for (const uint32_t event : scratch.crossedEvents) {
+         animator.Events.push_back({.name = clip.GetEvents()[event].name, .clip = animator.Clip});
+      }
+
+      SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
+      // An additive clip holds differences rather than a pose. Played on its own, it is shown
+      // added to the rest pose, which is what a clip made additive against the rest pose was.
+      if (clip.IsAdditive()) {
+         ApplyAdditive(skeleton.GetRestPose(), localPose, 1.0f, {}, localPose);
+      }
+   } else {
+      GraphPlayer& player = *character.player;
+      AnimationGraphInstance& instance = *player.instance;
+
+      // The Animator's inputs are the source of truth: each update, every graph input takes the
+      // Animator's value for it, or the graph's default if the Animator has none. Inputs the
+      // Animator names that the graph does not have (renamed, or removed) are ignored.
+      const CompiledAnimationGraph& graph = instance.GetGraph();
+      const std::span<const AnimationGraphInput> inputs = graph.GetInputs();
+      const std::span<float> inputValues = instance.GetInputValues();
+      for (std::size_t i = 0; i < inputs.size(); ++i) {
+         // A trigger is on only in the update after it was fired, and is not a saved setting.
+         if (inputs[i].type == AnimationValueType::Trigger) {
+            inputValues[i] = std::ranges::contains(animator.Triggers, inputs[i].name) ? 1.0f : 0.0f;
             continue;
          }
-         Transform model = RelativeTransform(*world, skeletonWorld, Transform{});
-         if (willApplyRootMotion && animator.IsRootMotionApplied) {
-            model = CombineTransforms(model, inverseMotion);
-         }
-         m_GraphTargets[i] = rtm::vqv_set(model.Rotation, model.Translation, model.Scale);
+         const auto value = animator.Inputs.find(inputs[i].name);
+         inputValues[i] = value != animator.Inputs.end() ? value->second : inputs[i].defaultValue;
       }
-   }
-   const std::span<const ResolvedIKChain> chains = graph.GetIKs().empty() ? std::span<const ResolvedIKChain>() : FindIKChains(player.graph.GetId(), *player.graph.Get(), skeletonId, skeleton);
+      animator.Triggers.clear();
+      const std::span<const AnimationVectorInput> vectorInputs = graph.GetVectorInputs();
+      for (uint32_t i = 0; i < vectorInputs.size(); ++i) {
+         const AnimationVectorInput& input = vectorInputs[i];
+         std::array<float, 4> value = input.defaultValue;
+         if (input.type == AnimationVectorType::Vector3) {
+            if (const auto saved = animator.Vector3Inputs.find(input.name); saved != animator.Vector3Inputs.end()) {
+               value = {rtm::vector_get_x(saved->second), rtm::vector_get_y(saved->second), rtm::vector_get_z(saved->second), 0.0f};
+            }
+         } else if (const auto saved = animator.QuaternionInputs.find(input.name); saved != animator.QuaternionInputs.end()) {
+            const rtm::quatf rotation = rtm::quat_normalize(saved->second);
+            value = {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)};
+         }
+         instance.SetVectorInput(i, value);
+      }
 
-   player.instance->EvaluatePose(m_GraphClips, skeleton.skeleton, localPose, m_GraphMasks, {.chains = chains, .targets = m_GraphTargets});
-   return true;
+      // The Animator's speed scales the graph's time, as it scales its clip's.
+      instance.Update(player.clips, deltaTime * animator.Speed * animator.PlaybackRate);
+      animator.RootMotion = instance.GetRootMotion();
+      for (const AnimationGraphEvent& event : instance.GetEvents()) {
+         if (event.kind == AnimationGraphEventKind::Clip) {
+            animator.Events.push_back({.name = player.clips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
+         } else {
+            const AnimationEventKind kind = event.kind == AnimationGraphEventKind::StateEntered ? AnimationEventKind::StateEntered : AnimationEventKind::StateExited;
+            animator.Events.push_back({.kind = kind, .name = graph.GetStateMachines()[event.stateMachine].states[event.state].name});
+         }
+      }
+
+      // Targets, now that the update's root motion is known (see "IK" in AnimationSystem.h). A
+      // target's model space transform is its world transform relative to the skeleton entity's,
+      // and, if root motion will move the character, relative to where it will move it to: the
+      // skeleton entity's world transform W becomes M W, root motion M applied first, so a point p
+      // in world space is at p W⁻¹ M⁻¹ in the skeleton's space then (row vectors, as everywhere).
+      const std::span<const std::string> targetInputs = graph.GetTargetInputs();
+      scratch.targets.assign(targetInputs.size(), std::nullopt);
+      if (!targetInputs.empty()) {
+         const Transform skeletonWorld = scene.ComputeWorldTransform(character.skeletonEntity);
+         const Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};
+         const Transform inverseMotion = RelativeTransform(Transform{}, motion, Transform{});
+         for (std::size_t i = 0; i < targetInputs.size(); ++i) {
+            const std::optional<Transform> world = FindTargetTransform(scene, animator, targetInputs[i]);
+            if (!world) {
+               continue;
+            }
+            Transform model = RelativeTransform(*world, skeletonWorld, Transform{});
+            if (willApplyRootMotion && animator.IsRootMotionApplied) {
+               model = CombineTransforms(model, inverseMotion);
+            }
+            scratch.targets[i] = rtm::vqv_set(model.Rotation, model.Translation, model.Scale);
+         }
+      }
+
+      instance.EvaluatePose(player.clips, skeleton, localPose, player.masks, {.chains = character.chains, .targets = scratch.targets});
+   }
+
+   LocalToModel(skeleton, localPose, character.pose->ModelPose);
 }
 
 
@@ -581,33 +623,48 @@ void AnimationSystem::Update(Scene& scene, const float deltaTime, const bool wil
       pose.PoseSkeleton = pose.Skeleton;
    });
 
-   scene.Each<Animator>([&](const Entity entity, Animator& animator) {
-      animator.RootMotion = rtm::vqv_identity();
-      animator.Events.clear();
+   // Gather: everything that touches the system's shared state, one Animator after another, in
+   // scene order, so that problems are reported in the same order every time.
+   {
+      PKZL_PROFILE_SCOPE("Gather characters");
+      m_Characters.clear();
+      scene.Each<Animator>([&](const Entity entity, Animator& animator) {
+         animator.RootMotion = rtm::vqv_identity();
+         animator.Events.clear();
 
-      const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
-      if (skeletonEntity.IsNull()) {
-         if (const Id id = scene.Get<const Id>(entity); m_AnimatorsWithoutSkeleton.insert(id).second) {
-            PKZL_CORE_LOG_WARN("Animator of entity {} has no skeleton to play: there is no SkeletonPose on its entity or below it", id);
+         const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
+         if (skeletonEntity.IsNull()) {
+            if (const Id id = scene.Get<const Id>(entity); m_AnimatorsWithoutSkeleton.insert(id).second) {
+               PKZL_CORE_LOG_WARN("Animator of entity {} has no skeleton to play: there is no SkeletonPose on its entity or below it", id);
+            }
+            return;
          }
-         return;
-      }
-      SkeletonPose& pose = scene.Get<SkeletonPose>(skeletonEntity);
-      // Not loaded yet: the clip waits for it, rather than playing on unseen.
-      if (pose.ModelPose.empty()) {
-         return;
-      }
-      const SkeletonAsset& skeleton = *RequestSkeleton(pose.Skeleton).Get();
+         SkeletonPose& pose = scene.Get<SkeletonPose>(skeletonEntity);
+         // Not loaded yet: the clip waits for it, rather than playing on unseen.
+         if (pose.ModelPose.empty()) {
+            return;
+         }
+         Character character{.animator = &animator, .pose = &pose, .skeletonEntity = skeletonEntity, .skeleton = RequestSkeleton(pose.Skeleton).Get()};
+         // With nothing to play yet, the skeleton stays at rest.
+         const bool isPlaying = animator.Graph.IsNull() ? GatherClip(animator, pose.Skeleton, *character.skeleton, character) : GatherGraph(scene, entity, animator, pose.Skeleton, *character.skeleton, character);
+         if (isPlaying) {
+            m_Characters.push_back(character);
+         }
+      });
+   }
 
-      const uint32_t jointCount = skeleton.skeleton.GetJointCount();
-      m_LocalPose.resize(jointCount);
-      const std::span<rtm::vqvf> localPose(m_LocalPose.data(), jointCount);
-      // With nothing to play yet, the skeleton stays at rest.
-      const bool isPlaying = animator.Graph.IsNull() ? PlayClip(animator, pose.Skeleton, skeleton, deltaTime, localPose) : PlayGraph(scene, entity, skeletonEntity, animator, pose.Skeleton, skeleton, deltaTime, willApplyRootMotion, localPose);
-      if (isPlaying) {
-         LocalToModel(skeleton.skeleton, localPose, pose.ModelPose);
+   // Evaluate: characters are independent, so they are posed in parallel, each writing only its
+   // own Animator, SkeletonPose and graph instance. No two characters share a SkeletonPose, as an
+   // Animator never plays a skeleton another Animator plays (see FindAnimatedSkeleton). Each range
+   // of characters makes its own scratch buffers.
+   ParallelFor(m_Jobs, m_Characters.size(), s_CharactersPerRange, [&](const std::size_t begin, const std::size_t end) {
+      PKZL_PROFILE_SCOPE("Evaluate characters");
+      EvaluationScratch scratch;
+      for (std::size_t i = begin; i < end; ++i) {
+         Evaluate(scene, m_Characters[i], deltaTime, willApplyRootMotion, scratch);
       }
    });
+   m_Characters.clear();
 
    // Instances no Animator played in this update belong to Animators, or entities, that are
    // gone, or that no longer play a graph.

@@ -23,6 +23,7 @@
 namespace Pikzel {
 
 class Clip;
+class JobPool;
 class Scene;
 class Skeleton;
 struct Animator;
@@ -104,12 +105,37 @@ struct IKDebugChain {
 // Update, so attached entities follow this update's pose, root motion included, once world
 // transforms are updated.
 //
-// Characters are independent of each other, so this loop is the natural first job for a job
-// system once there is one.
+// Threading
+// ---------
+// Characters are independent of each other, so Update poses them in parallel, on the job pool the
+// system is given (see Core/JobPool.h), in three steps:
+//
+//  1. Gather (serial). One pass over the Animators, in scene order, does everything that touches
+//     the system's shared state: requesting skeletons, clips, graphs and masks, retargeting clips,
+//     resolving masks and IK chains, making graph instances, and reporting problems. Each
+//     Animator with something to play becomes a Character holding all that evaluating it needs.
+//  2. Evaluate (ParallelFor over the characters). Each advances its clip or graph, takes its IK
+//     targets into its skeleton's space and poses its skeleton, writing only its own Animator,
+//     SkeletonPose and graph instance. It reads other entities' Transforms and Sockets, for IK
+//     targets, which nothing writes during this step, and changes nothing about the scene's
+//     structure. No two characters share a SkeletonPose, as an Animator never plays a skeleton
+//     another Animator plays (see FindAnimatedSkeleton).
+//  3. Finish (serial). Graph instances no Animator played are dropped, and sockets updated.
+//
+// The caches are filled lazily, the first time something is asked for, which is why the gather
+// step exists: a cache filled from several threads at once would need locks, and whatever it
+// reported would come out in a different order every run. The rest pose pass before the gather,
+// and ApplyRootMotion, which walks hierarchies whose Transforms it writes, stay serial; both are
+// cheap next to evaluating.
+//
+// Each character is posed from its own state alone, and nothing is combined across characters,
+// so the poses are the same, bit for bit, whatever the number of threads and whichever thread
+// posed which character. With a pool of no workers, Update runs entirely on the calling thread.
 class AnimationSystem {
 public:
-   // Skeletons are loaded through assets, which must outlive the system.
-   explicit AnimationSystem(AssetManager& assets);
+   // Skeletons are loaded through assets, and characters are posed on jobs (see "Threading"
+   // above), both of which must outlive the system.
+   AnimationSystem(AssetManager& assets, JobPool& jobs);
 
    // Loads every skeleton, clip, graph and bone mask the scene uses, waiting until they have loaded
    // (or failed), so that the next Update poses every character. For when a scene is opened.
@@ -181,6 +207,11 @@ private:
       // is still loading keeps playing this one until it has loaded, rather than dropping to the
       // rest pose for the frames in between.
       std::vector<AssetId> shownClips;
+      // The clip each slot plays and the weights of each mask in this update, resolved in the
+      // gather step for the evaluate step to read. Kept between updates, so that they allocate
+      // only when the graph changes.
+      std::vector<const Clip*> clips;
+      std::vector<std::span<const float>> masks;
       // The Update that last played it, to drop those no Animator plays any more.
       uint64_t lastUpdate = 0;
       // While its graph is being loaded again after being recompiled: the instance of the old
@@ -218,17 +249,43 @@ private:
    // that cannot be. Empty while the graph's skeleton is loading.
    std::span<const ResolvedIKChain> FindIKChains(AssetId graphId, const AnimationGraphAsset& graph, AssetId skeletonId, const SkeletonAsset& skeleton);
 
-   // Plays the Animator's clip, or its graph, for deltaTime seconds, into the joint-local pose.
-   // Returns false, leaving the pose as it is, if there is nothing to play yet.
-   bool PlayClip(Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, std::span<rtm::vqvf> localPose);
-   // entity is the Animator's, and skeletonEntity that of the SkeletonPose it plays, whose space
-   // targets are taken into.
-   bool PlayGraph(const Scene& scene, Entity entity, Entity skeletonEntity, Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, float deltaTime, bool willApplyRootMotion, std::span<rtm::vqvf> localPose);
+   // One character to pose in an update's evaluate step (see "Threading" above): everything
+   // that evaluating it needs, resolved in the gather step. The pointers are valid until the end
+   // of the update.
+   struct Character {
+      Animator* animator = nullptr;
+      SkeletonPose* pose = nullptr;
+      // The entity of the SkeletonPose, whose space IK targets are taken into.
+      Entity skeletonEntity;
+      const SkeletonAsset* skeleton = nullptr;
+      // What it plays: a clip, or else a graph through its player.
+      const Clip* clip = nullptr;
+      GraphPlayer* player = nullptr;
+      std::span<const ResolvedIKChain> chains;
+   };
+
+   // Buffers that evaluating a character fills in (see Evaluate), made once for each range of
+   // characters a job evaluates.
+   struct EvaluationScratch;
+
+   // The gather step for one Animator: resolves what its clip, or its graph, needs to play, into
+   // character. Returns false if there is nothing to play yet. Serial: these look up and fill the
+   // system's shared caches, and report problems.
+   bool GatherClip(const Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, Character& character);
+   bool GatherGraph(const Scene& scene, Entity entity, const Animator& animator, AssetId skeletonId, const SkeletonAsset& skeleton, Character& character);
+
+   // The evaluate step for one character: advances its clip or graph by deltaTime seconds and
+   // poses its skeleton. Static, so that it cannot reach the system's caches, and it writes only
+   // the character's own Animator, SkeletonPose and graph instance (and scratch), which is what
+   // lets characters be evaluated on several threads at once. It reads other entities'
+   // Transforms and Sockets, for IK targets, which nothing writes during the step.
+   static void Evaluate(const Scene& scene, const Character& character, float deltaTime, bool willApplyRootMotion, EvaluationScratch& scratch);
 
    // Gives each Socket its joint's transform from its parent's pose (see "Sockets" above).
    void UpdateSockets(Scene& scene);
 
    AssetManager& m_Assets;
+   JobPool& m_Jobs;
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
    std::unordered_map<AssetId, AssetHandle<ClipAsset>> m_Clips;
    std::unordered_map<AssetId, AssetHandle<AnimationGraphAsset>> m_Graphs;
@@ -256,19 +313,10 @@ private:
    std::unordered_set<Id> m_AnimatorsWithoutSkeleton;
    // The entities of Sockets whose joint cannot be found, each reported once.
    std::unordered_set<Id> m_UnresolvedSockets;
-   // A clip's joint-local pose, before it is taken to model space. Kept between updates so
-   // that it allocates only when a bigger skeleton comes along.
-   std::vector<rtm::vqvf> m_LocalPose;
-   // The events an Animator's clip passed, as indices into the clip's events. Kept between
-   // updates for the same reason.
-   std::vector<uint32_t> m_CrossedEvents;
-   // The clips of the graph being played, one per clip slot, and its masks, one per mask slot,
-   // for the instance. Kept for the same reason.
-   std::vector<const Clip*> m_GraphClips;
-   std::vector<std::span<const float>> m_GraphMasks;
-   // The values of the graph's target inputs, in the skeleton's model space. Kept for the same
-   // reason.
-   std::vector<std::optional<rtm::vqvf>> m_GraphTargets;
+   // The characters gathered in this update. Kept between updates so that it allocates only when
+   // there are more characters than before, and emptied at the end of each, as it points into the
+   // scene.
+   std::vector<Character> m_Characters;
 };
 
 }

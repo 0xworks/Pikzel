@@ -2,7 +2,7 @@
 
 The job system spreads work across the machine's cores. A system with work that splits into independent pieces, such as posing many characters, hands the pieces to a pool of worker threads as *jobs*, and the thread that handed them over helps run them until they are done. The code is in `src/Pikzel/Core/`: `JobPool.h`, `JobGroup.h` and `ParallelFor.h`.
 
-Box3D's stepping is its first user (see [Threading](Physics.md#threading) in Physics.md). [JobSystemPlan.md](JobSystemPlan.md) surveys what else will use it (animation, asset loading and compiling), why the design is what it is rather than a library or fibers, and the order the consumers move onto it.
+Box3D's stepping and animation use it (see [Threading](Physics.md#threading) in Physics.md and [Threading](Animation.md#threading) in Animation.md). [JobSystemPlan.md](JobSystemPlan.md) surveys what else will (asset loading and compiling), why the design is what it is rather than a library or fibers, and the order the consumers move onto it.
 
 ## Pieces
 
