@@ -150,14 +150,14 @@ float SnapToFrame(const Clip& clip, const float seconds) {
 }
 
 
-ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompiled)
+ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompiled)
 : Panel("Clip Viewer", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
 , m_Device(device)
 , m_Assets(assets)
 , m_Database(database)
 , m_OnCompiled(std::move(onCompiled))
 , m_FramesInFlight(framesInFlight)
-, m_Animation(assets)
+, m_Animation(assets, jobs)
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
 , m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
 , m_Image(imGuiRenderer, m_ColorTexture)

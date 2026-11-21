@@ -87,9 +87,8 @@ class JobPool;
 // ---------
 // Update runs on the calling thread, which must not be running a job itself, and the steps run one
 // after another. A step may spread its own work across the world's job pool, and returns once that
-// work is done, so the steps keep their order: physics hands Box3D the pool (see
-// Physics/PhysicsWorld.h), and animation will be next, as characters are independent of each
-// other (see AnimationSystem).
+// work is done, so the steps keep their order: animation poses characters in parallel (see
+// "Threading" in AnimationSystem.h), and physics hands Box3D the pool (see Physics/PhysicsWorld.h).
 class World {
 public:
    // The longest frame the clock advances by, in seconds.

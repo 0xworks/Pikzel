@@ -60,6 +60,7 @@
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Input/InputState.h"
@@ -440,7 +441,11 @@ void Run(const Options& options) {
    pk::GraphicsDevice device({.api = options.api});
    pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
    pk::SceneRenderer renderer(device, assets, swapChain);
-   pk::AnimationSystem animation(assets);
+   // The worker threads characters are posed on (see Core/JobPool.h), before the animation
+   // system that uses them, so that they outlive it. A model holds one character, or a few, but
+   // the pool is sized for a frame's work as a game's would be.
+   pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
+   pk::AnimationSystem animation(assets, frameJobs);
 
    // The model's nodes become entities, whose MeshInstances name the mesh assets. The
    // renderer uploads those meshes, and their materials and textures, before the first

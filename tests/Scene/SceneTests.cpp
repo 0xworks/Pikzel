@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Light.h"
@@ -723,7 +724,8 @@ TEST_CASE("The animation system moves entities attached to joints with the joint
    scene.Get<pk::Transform>(sticker).Translation = rtm::vector_set(0.0f, 0.0f, 0.2f);
    scene.Get<pk::Transform>(modelRoot).Translation = rtm::vector_set(5.0f, 0.0f, 0.0f);
 
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
 
    // At rest the knee is at y = 0.5, so the prop, 0.1 along X from it, is at (0.1, 0.5, 0) in the
@@ -768,7 +770,8 @@ TEST_CASE("The animation system plays each Animator's clip", "[Scene][animation]
    pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
    const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
 
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
 
    // Half a second of a two-second clip is a quarter of the way: the hip is at y = 1.5, and
@@ -828,7 +831,8 @@ TEST_CASE("The animation system plays an Animator's graph, in place of its clip"
    animator.Graph = graphId;
    const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
 
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
 
    // Half a second of a two-second clip at double speed is halfway: the hip is at y = 2. The
@@ -895,7 +899,8 @@ TEST_CASE("The animation system gives a graph's clip inputs the Animator's clips
    pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
    animator.Graph = graphId;
    const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
 
    // With no clip for the input, the skeleton stands at rest (the hip at y = 1).
@@ -938,7 +943,8 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
    const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
    REQUIRE_FALSE(root.IsNull());
    const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
 
    // The hip stays where it started relative to the skeleton, and the model rises instead,
@@ -1008,7 +1014,8 @@ TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[
    scene.Add<pk::Animator>(character);
    pk::Animator& animator = scene.Get<pk::Animator>(character);
    pk::AssetManager assets({});
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    CHECK(pk::FindAnimatedSkeleton(scene, character) == armature);
 
    // Moving the Character must put every point of the skeleton where moving the Armature by
@@ -1084,7 +1091,8 @@ TEST_CASE("The animation system gives a graph's IK nodes their targets in the sk
    animator.Targets["reach"] = scene.Get<const pk::Id>(target);
    const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
 
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
    // The hip to knee direction in world space, after an update.
    const auto legDirection = [&] {
@@ -1148,7 +1156,8 @@ TEST_CASE("An Animator's Vector3 input values reach its graph, in the skeleton's
    pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
    animator.Graph = graphId;
    const pk::SkeletonPose& pose = scene.Get<pk::SkeletonPose>(root);
-   pk::AnimationSystem animation(assets);
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
    animation.LoadAssets(scene);
    // The hip to knee direction in the skeleton's space.
    const auto legDirection = [&] {
