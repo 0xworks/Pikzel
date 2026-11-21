@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
@@ -37,7 +38,8 @@ struct GameplayFixture {
 
    TemporaryDirectory directory{"GameplayTests"};
    Pikzel::AssetManager assets{{.directory = directory.GetPath()}};
-   Pikzel::World world{assets, MakeActions()};
+   Pikzel::JobPool jobs;
+   Pikzel::World world{assets, jobs, MakeActions()};
 
    GameplayFixture() {
       Pikzel::AddGameplaySystems(world);

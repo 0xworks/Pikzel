@@ -174,12 +174,13 @@ Editor::Editor(const EditorSettings& settings)
 , m_Device({.api = settings.api})
 , m_SwapChain(m_Device, m_Window)
 , m_ImGui(m_Window, m_Device, m_SwapChain, Filesystem::GetExecutableDirectory() / "PikzelEd.ini")
+, m_FrameJobs({.name = "Frame worker", .threadCount = JobPool::GetFrameThreadCount()})
 , m_AssetDatabase(settings.projectPath)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()})
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
-, m_World(m_AssetManager, m_ProjectSettings.inputActions)
+, m_World(m_AssetManager, m_FrameJobs, m_ProjectSettings.inputActions)
 , m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);

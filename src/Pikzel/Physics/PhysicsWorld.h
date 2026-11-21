@@ -14,6 +14,7 @@
 
 namespace Pikzel {
 
+class JobPool;
 class Scene;
 
 // What a query hit: the entity whose collider it hit, where, and how far along the query that
@@ -167,10 +168,17 @@ struct JointPose {
 //
 // Threading
 // ---------
-// Update, and every other function, must be called from one thread at a time. Box3D can spread a
-// step across worker threads, given a task system; the engine does not have a job system yet, so
-// it runs on the calling thread. When there is one, Box3D will be handed it (b3WorldDef's
-// enqueueTask and finishTask), without changing this interface.
+// Update, and every other function, must be called from one thread at a time. Within Update, Box3D
+// spreads each step across the job pool the world is given (see Core/JobPool.h), through the task
+// callbacks of its world definition (b3WorldDef's enqueueTask and finishTask): each task Box3D
+// enqueues becomes a job in a JobGroup of its own, and Box3D's wait for a task is the group's Wait,
+// which runs queued jobs while it waits, as Box3D requires (see "Physics" in docs/Physics.md).
+//
+// The thread calling Update must not be running a job itself. Box3D's solver tasks spin, waiting
+// for the thread that called b3World_Step to move the solver on, which is safe only if that
+// thread never picks one of them up while waiting; a thread waiting inside a job might (see
+// "Rules for jobs" in Core/JobGroup.h). Box3D is deterministic whatever the number of threads, so
+// the simulation is the same on a pool of any size, given the same scene.
 //
 // Why a pointer to an implementation? The Box3D world, and the records that tie its bodies to
 // entities, are held in a struct defined in PhysicsWorld.cpp. World.h includes this header, and
@@ -189,7 +197,9 @@ public:
    // PhysicsEvents.h). Slower contacts, such as a body settling, report only that they began.
    static constexpr float HitSpeedThreshold = 1.0f;
 
-   PhysicsWorld();
+   // Box3D's steps run on jobs, which must outlive the world. With a pool of no workers, Box3D
+   // steps on the calling thread alone.
+   explicit PhysicsWorld(JobPool& jobs);
    ~PhysicsWorld();
 
    PhysicsWorld(const PhysicsWorld&) = delete;

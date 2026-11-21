@@ -25,6 +25,7 @@
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
@@ -151,6 +152,8 @@ pk::InputFrame MakeInput(const std::vector<KeyHold>& holds, const int frame) {
 bool Run(const Arguments& arguments) {
    const pk::AssetDatabase database(arguments.projectPath);
    const pk::ProjectSettings settings = pk::LoadProjectSettings(database.GetProjectDirectory());
+   // Before the world, which runs jobs on it.
+   pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
    pk::AssetManager assets({.directory = database.GetCompiledDirectory()});
    pk::AddPrimitiveAssets(assets);
 
@@ -162,7 +165,7 @@ bool Run(const Arguments& arguments) {
 
    // Before the world, so that it outlives the world's ScriptSystem, which ends the scripts.
    pk::ScriptHost scripts;
-   pk::World world(assets, settings.inputActions);
+   pk::World world(assets, frameJobs, settings.inputActions);
    pk::AddGameplaySystems(world);
    world.GetPhysics().SetCollisionLayers(settings.collisionLayers);
 

@@ -63,6 +63,7 @@ target_sources(
       Physics/JointTests.cpp
       Physics/PhysicsTestUtils.h
       Physics/PhysicsEventTests.cpp
+      Physics/PhysicsThreadingTests.cpp
       Physics/PhysicsWorldTests.cpp
       Physics/PrimitiveColliderTests.cpp
       Renderer/CameraTests.cpp

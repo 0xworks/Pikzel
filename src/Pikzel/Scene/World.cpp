@@ -6,8 +6,9 @@
 
 namespace Pikzel {
 
-World::World(AssetManager& assets, std::vector<InputAction> actions)
+World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actions)
 : m_Animation(assets)
+, m_Physics(jobs)
 , m_InputMap(std::move(actions)) {}
 
 

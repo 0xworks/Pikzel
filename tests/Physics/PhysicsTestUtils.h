@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -10,10 +11,15 @@
 
 #include <cstdint>
 
-// A scene with a physics world, and helpers for building simple levels in it out of boxes.
+// A scene with a physics world, and helpers for building simple levels in it out of boxes. Box3D
+// steps on the test's thread alone unless the fixture is given worker threads.
 struct PhysicsFixture {
+   explicit PhysicsFixture(const uint32_t threadCount = 0)
+   : jobs({.threadCount = threadCount}) {}
+
+   Pikzel::JobPool jobs;
    Pikzel::Scene scene{uint64_t{1}};
-   Pikzel::PhysicsWorld physics;
+   Pikzel::PhysicsWorld physics{jobs};
 
    // A static box, of the given half size, centred at position.
    Pikzel::Entity AddBox(const rtm::vector4f position, const rtm::vector4f halfExtents, const rtm::quatf rotation = rtm::quat_identity()) {

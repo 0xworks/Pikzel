@@ -72,7 +72,7 @@ struct JobPoolSettings {
 
 class JobPool {
 public:
-   explicit JobPool(const JobPoolSettings& settings);
+   explicit JobPool(const JobPoolSettings& settings = {});
    ~JobPool();
 
    // Workers refer to the pool, so it stays where it is.
@@ -80,6 +80,10 @@ public:
    JobPool& operator=(const JobPool&) = delete;
    JobPool(JobPool&&) = delete;
    JobPool& operator=(JobPool&&) = delete;
+
+   // One worker for each hardware thread but one: the size of a pool for frame work, which uses
+   // every core while the main thread, the last, waits on it.
+   static uint32_t GetFrameThreadCount();
 
    uint32_t GetThreadCount() const;
 

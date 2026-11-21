@@ -1,4 +1,5 @@
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/GameplaySystem.h"
@@ -28,7 +29,8 @@ namespace {
 struct WorldFixture {
    TemporaryDirectory directory{"WorldTests"};
    pk::AssetManager assets{{.directory = directory.GetPath()}};
-   pk::World world{assets, {{.name = "Jump", .bindings = {{.source = pk::Key::Space}}}}};
+   pk::JobPool jobs;
+   pk::World world{assets, jobs, {{.name = "Jump", .bindings = {{.source = pk::Key::Space}}}}};
 };
 
 

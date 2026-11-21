@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/SceneComponents.h"
@@ -48,7 +49,8 @@ struct FieldFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptFieldTests"};
    AssetManager assets{{.directory = directory.GetPath()}};
-   World world{assets, {}};
+   JobPool jobs;
+   World world{assets, jobs, {}};
    ScriptSystem* scripts = nullptr;
 
    explicit FieldFixture(const std::filesystem::path& assembly = GetScriptsPath("TestScripts.dll")) {

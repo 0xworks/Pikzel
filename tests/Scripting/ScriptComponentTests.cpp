@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Gameplay/ThirdPersonCamera.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
@@ -75,7 +76,8 @@ struct ScriptFixture {
    ScriptHost host;
    TemporaryDirectory directory{"ScriptComponentTests"};
    AssetManager assets{{.directory = directory.GetPath()}};
-   World world{assets, {}};
+   JobPool jobs;
+   World world{assets, jobs, {}};
 
    ScriptFixture() {
       REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
@@ -103,7 +105,8 @@ struct ScriptFixture {
 struct NativeFixture {
    TemporaryDirectory directory{"ScriptComponentNativeTests"};
    AssetManager assets{{.directory = directory.GetPath()}};
-   World world{assets, {}};
+   JobPool jobs;
+   World world{assets, jobs, {}};
    NativeApi api{};
    std::vector<ScriptComponentBinding> bindings;
    std::unordered_set<uint64_t> reportedStaleHandles;
