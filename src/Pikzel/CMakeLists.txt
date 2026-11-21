@@ -67,6 +67,8 @@ target_sources(
       Asset/ProjectSettings.cpp
       Asset/RagdollFile.h
       Asset/RagdollFile.cpp
+      Asset/RagdollFitting.h
+      Asset/RagdollFitting.cpp
       Asset/Tangents.h
       Asset/Tangents.cpp
 

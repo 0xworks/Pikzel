@@ -16,14 +16,19 @@
 //       "version": 1,
 //       "skeleton": "3fa2c0ffee0123456789abcdef0123e1",
 //       "jointFriction": 5.0,
+//       "relaxedHertz": 0.5,
+//       "relaxedDampingRatio": 1.0,
+//       "limitFriction": 20.0,
+//       "softLimitAngle": 0.25,
 //       "bones": [
 //          {"name": "Hips", "shape": "capsule", "center": [0, 0.05, 0], "axis": [1, 0, 0],
 //           "radius": 0.12, "halfLength": 0.08, "density": 1000},
 //          {"name": "LeftUpLeg", "parent": "Hips", "shape": "capsule", ...,
 //           "constraint": {"kind": "ball", "axis": [0, -1, 0], "coneAngle": 0.8,
-//                          "lowerTwist": -0.3, "upperTwist": 0.3}},
+//                          "coneAxis": [0, -0.7071, 0.7071], "lowerTwist": -0.3, "upperTwist": 0.3}},
 //          {"name": "LeftLeg", "parent": "LeftUpLeg", ...,
-//           "constraint": {"kind": "hinge", "axis": [1, 0, 0], "lowerAngle": 0, "upperAngle": 2.4}}
+//           "constraint": {"kind": "hinge", "axis": [1, 0, 0], "lowerAngle": 0, "upperAngle": 2.4},
+//           "relaxedRotation": [0.4226, 0, 0, 0.9063]}
 //       ]
 //    }
 //
@@ -31,7 +36,11 @@
 // radius and halfLength, a sphere its radius, a box its halfExtents and rotation (x, y, z, w).
 // A field left out takes its default (see RagdollDefinition.h), and an axis or rotation that is
 // not of unit length is normalised, so that a file can be written by hand. The root bone has no
-// parent and no constraint; every other bone has both.
+// parent, constraint or relaxed rotation; every other bone has a parent and a constraint. A cone
+// axis is written only for a cone moved off the bone's axis, and a relaxed rotation only when it is
+// not the bind pose. The relaxed spring and soft limit fields came after the first files were
+// written, still in version 1: their defaults turn both off, so a file without them means what it
+// did.
 //
 // The skeleton is the one the ragdoll was made from and is edited against, as for a bone mask.
 // The ragdoll itself names its joints, so it suits any skeleton with joints of those names. Bones

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,8 @@ enum class RagdollShapeType : uint8_t {
    Box,
 };
 
-// A bone's collision shape, in its joint's space (metres, before any scale on the character).
+// A bone's collision shape, in its joint's frame: the joint's position and rotation in the bind
+// pose, but not its scale, so that sizes are in metres (before any scale on the character).
 // Every shape has a center; the other fields apply to some shapes only, and are kept for the
 // others, so that switching the type in the editor and back loses nothing.
 struct RagdollShape {
@@ -65,17 +67,26 @@ enum class RagdollJointType : uint8_t {
 };
 
 // How a bone is held to its parent bone. The joint sits at the bone's joint, with its axis in the
-// bone's joint space. Angles are in radians, measured from the skeleton's bind pose: the parent's
-// side of the joint is the same frame carried into the parent bone's space in the bind pose, so a
-// ragdoll in its bind pose has every joint at zero swing, twist and angle. Ranges are Box3D's own
-// (see CheckRagdollDefinition).
+// bone's joint frame (see RagdollShape). Angles are in radians, measured from the skeleton's bind
+// pose: the parent's side of the joint is the same frame carried into the parent bone's space in
+// the bind pose, so a ragdoll in its bind pose has every joint at zero twist and angle, and at zero
+// swing unless coneAxis moves the cone. Ranges are Box3D's own (see CheckRagdollDefinition).
 struct RagdollJoint {
    RagdollJointType type = RagdollJointType::Ball;
-   // A unit vector: the ball's twist axis and the center of its cone, or the hinge's axle.
+   // A unit vector: the ball's twist axis, or the hinge's axle. It turns with the bone.
    std::array<float, 3> axis = {0.0f, 1.0f, 0.0f};
-   // Ball: how far the axis may swing from where it is in the bind pose, in any direction, from
-   // 0 to pi / 2, and how far the bone may twist about it either way.
+   // Ball: how far the axis may swing from the center of the cone, in any direction, from 0 to
+   // pi / 2, and how far the bone may twist about it either way.
    float coneAngle = 0.5f;
+   // Ball: the center of the cone, a unit vector in the bone's joint frame as it is in the bind
+   // pose, but fixed to the parent: the parent's side of the joint is the bone's frame turned by
+   // the shortest rotation from axis to coneAxis, then carried into the parent's space in the bind
+   // pose. Box3D's cone is at most pi / 2 wide, which is less than a shoulder or hip swings from
+   // the limb's bind direction, so aiming the cone between the limb's extremes, rather than at
+   // its bind direction, lets one cone cover the range. None for a cone centered on axis, where
+   // it is in the bind pose. The angle between axis and coneAxis must be within coneAngle, so the
+   // bind pose is inside the cone.
+   std::optional<std::array<float, 3>> coneAxis;
    float lowerTwistAngle = -0.3f;
    float upperTwistAngle = 0.3f;
    // Hinge: the range of its angle, turning right-handed about the axis.
@@ -94,6 +105,12 @@ struct RagdollBone {
    RagdollShape shape;
    // Unused for the root bone.
    RagdollJoint constraint;
+   // The rotation the bone relaxes towards, relative to its parent, as a change from the bind
+   // pose: a unit quaternion (x, y, z, w) in the bone's joint frame, applied after the bind pose's
+   // rotation of the bone relative to its parent. Identity is the bind pose. A weak spring at each
+   // joint pulls the bone towards it while the ragdoll is limp, standing in for muscles at rest
+   // (see relaxedHertz). Unused for the root bone.
+   std::array<float, 4> relaxedRotation = {0.0f, 0.0f, 0.0f, 1.0f};
 
    bool operator==(const RagdollBone&) const = default;
 };
@@ -105,6 +122,18 @@ struct RagdollDefinition {
    // The torque, in newton metres, that every joint resists turning with: enough that a limp
    // ragdoll folds rather than flopping like a sack of loose limbs.
    float jointFriction = 5.0f;
+   // The spring pulling each bone towards its relaxed rotation: its frequency, in hertz, and its
+   // damping ratio (1 for critical damping). A frequency of 0 turns the spring off. It is meant to
+   // be weak, well under 1 Hz, so that it barely shows while the ragdoll falls, but decides the
+   // pose it lands and comes to rest in.
+   float relaxedHertz = 0.0f;
+   float relaxedDampingRatio = 1.0f;
+   // Soft limits: within softLimitAngle of a limit, a joint's friction rises from jointFriction to
+   // limitFriction at the limit (newton metres), so the joint slows as it nears the limit, as
+   // ligaments do, rather than stopping dead at it. A softLimitAngle of 0 turns them off, leaving
+   // only Box3D's hard limits.
+   float limitFriction = 0.0f;
+   float softLimitAngle = 0.0f;
 
    bool operator==(const RagdollDefinition&) const = default;
 };
@@ -116,9 +145,10 @@ inline constexpr float MaxRagdollJointAngle = 0.99f * std::numbers::pi_v<float>;
 
 // Throws std::invalid_argument, naming the bone, if the definition is not one that the physics
 // world can build: two bones for one joint, a parent not declared before its child (which also
-// rules out cycles), more than one root, an axis or rotation that is
-// not of unit length, a size or density that is not positive, negative joint friction, or a
-// limit outside Box3D's ranges or with its lower end above its upper. It cannot check the joints
+// rules out cycles), more than one root, an axis or rotation that is not of unit length, a size or
+// density that is not positive, a negative friction, spring setting or soft limit angle, a limit
+// outside Box3D's ranges or with its lower end above its upper, or a cone that leaves the bind
+// pose outside it. It cannot check the joints
 // against a skeleton, which it does not know (see above).
 void CheckRagdollDefinition(const RagdollDefinition& definition);
 

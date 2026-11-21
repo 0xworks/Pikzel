@@ -85,6 +85,9 @@ WriteJoint(const RagdollJoint& joint) {
    };
    if (joint.type == RagdollJointType::Ball) {
       json["coneAngle"] = ToJsonNumber(joint.coneAngle);
+      if (joint.coneAxis) {
+         json["coneAxis"] = ToJsonNumbers(*joint.coneAxis);
+      }
       json["lowerTwist"] = ToJsonNumber(joint.lowerTwistAngle);
       json["upperTwist"] = ToJsonNumber(joint.upperTwistAngle);
    } else {
@@ -220,10 +223,18 @@ ReadBone(const Json& json, const std::size_t index) {
       limits.type = static_cast<RagdollJointType>(joint.ReadName("kind", s_JointNames, static_cast<std::size_t>(limits.type)));
       joint.ReadUnit("axis", limits.axis);
       joint.ReadFloat("coneAngle", limits.coneAngle);
+      if (joint.Find("coneAxis") != nullptr) {
+         std::array<float, 3> coneAxis = {};
+         joint.ReadUnit("coneAxis", coneAxis);
+         limits.coneAxis = coneAxis;
+      }
       joint.ReadFloat("lowerTwist", limits.lowerTwistAngle);
       joint.ReadFloat("upperTwist", limits.upperTwistAngle);
       joint.ReadFloat("lowerAngle", limits.lowerAngle);
       joint.ReadFloat("upperAngle", limits.upperAngle);
+      fields.ReadUnit("relaxedRotation", bone.relaxedRotation);
+   } else if (fields.Find("relaxedRotation") != nullptr) {
+      throw std::runtime_error(std::format("{} has a relaxed rotation, but no parent to relax towards", boneWhere));
    }
    return bone;
 }
@@ -242,6 +253,10 @@ WriteRagdollSource(const RagdollSource& source) {
       json.update(WriteShape(bone.shape));
       if (!bone.parent.empty()) {
          json["constraint"] = WriteJoint(bone.constraint);
+         // Written only when the bone relaxes somewhere other than its bind pose.
+         if (bone.relaxedRotation != RagdollBone{}.relaxedRotation) {
+            json["relaxedRotation"] = ToJsonNumbers(bone.relaxedRotation);
+         }
       }
       bones.push_back(std::move(json));
    }
@@ -250,6 +265,10 @@ WriteRagdollSource(const RagdollSource& source) {
       {"version", s_Version},
       {"skeleton", source.skeleton.IsNull() ? std::string() : std::format("{}", source.skeleton)},
       {"jointFriction", ToJsonNumber(source.ragdoll.jointFriction)},
+      {"relaxedHertz", ToJsonNumber(source.ragdoll.relaxedHertz)},
+      {"relaxedDampingRatio", ToJsonNumber(source.ragdoll.relaxedDampingRatio)},
+      {"limitFriction", ToJsonNumber(source.ragdoll.limitFriction)},
+      {"softLimitAngle", ToJsonNumber(source.ragdoll.softLimitAngle)},
       {"bones", std::move(bones)},
    };
    return json.dump(3) + "\n";
@@ -288,6 +307,10 @@ ParseRagdollSource(const std::string_view text) {
    }
    const FieldReader root(json, "the ragdoll");
    root.ReadFloat("jointFriction", source.ragdoll.jointFriction);
+   root.ReadFloat("relaxedHertz", source.ragdoll.relaxedHertz);
+   root.ReadFloat("relaxedDampingRatio", source.ragdoll.relaxedDampingRatio);
+   root.ReadFloat("limitFriction", source.ragdoll.limitFriction);
+   root.ReadFloat("softLimitAngle", source.ragdoll.softLimitAngle);
    if (const Json* bones = root.Find("bones")) {
       if (!bones->is_array()) {
          throw std::runtime_error("'bones' must be an array of bones");

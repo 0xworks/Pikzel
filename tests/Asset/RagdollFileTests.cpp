@@ -20,12 +20,16 @@ namespace pk = Pikzel;
 namespace {
 
 // A small humanoid's worth of bones: a capsule pelvis, a box chest on a ball joint, a sphere head,
-// and a leg of a ball-jointed thigh and a hinged shin.
+// and a leg of a ball-jointed thigh, its cone aimed forwards, and a hinged shin that relaxes bent.
 pk::RagdollSource
 MakeRagdoll() {
    pk::RagdollSource source{.skeleton = {.High = 1, .Low = 2}};
    pk::RagdollDefinition& ragdoll = source.ragdoll;
    ragdoll.jointFriction = 4.5f;
+   ragdoll.relaxedHertz = 0.5f;
+   ragdoll.relaxedDampingRatio = 0.9f;
+   ragdoll.limitFriction = 20.0f;
+   ragdoll.softLimitAngle = 0.25f;
    ragdoll.bones.push_back({.joint = "Hips", .shape = {.center = {0.0f, 0.05f, 0.0f}, .axis = {1.0f, 0.0f, 0.0f}, .radius = 0.12f, .halfLength = 0.08f, .density = 1050.0f}});
    ragdoll.bones.push_back({
       .joint = "Spine2",
@@ -43,13 +47,15 @@ MakeRagdoll() {
       .joint = "LeftUpLeg",
       .parent = "Hips",
       .shape = {.center = {0.0f, 0.22f, 0.0f}, .radius = 0.08f, .halfLength = 0.15f},
-      .constraint = {.type = pk::RagdollJointType::Ball, .axis = {0.0f, -1.0f, 0.0f}, .coneAngle = 0.8f, .lowerTwistAngle = -0.3f, .upperTwistAngle = 0.3f},
+      .constraint = {.type = pk::RagdollJointType::Ball, .axis = {0.0f, -1.0f, 0.0f}, .coneAngle = 0.8f, .coneAxis = std::array{0.0f, -0.8f, 0.6f}, .lowerTwistAngle = -0.3f, .upperTwistAngle = 0.3f},
    });
    ragdoll.bones.push_back({
       .joint = "LeftLeg",
       .parent = "LeftUpLeg",
       .shape = {.center = {0.0f, 0.2f, 0.0f}, .radius = 0.06f, .halfLength = 0.16f},
       .constraint = {.type = pk::RagdollJointType::Hinge, .axis = {1.0f, 0.0f, 0.0f}, .lowerAngle = 0.0f, .upperAngle = 2.4f},
+      // 50 degrees about the axle.
+      .relaxedRotation = {0.42261827f, 0.0f, 0.0f, 0.90630776f},
    });
    return source;
 }
@@ -86,6 +92,12 @@ TEST_CASE("Ragdoll files round-trip, keeping their bones' order and only each sh
    // A sphere writes no axis or extents, and the root no constraint.
    CHECK(text.find(R"("kind": "hinge")") != std::string::npos);
    CHECK(text.find(R"("lowerTwist")") != std::string::npos);
+   CHECK(text.find(R"("relaxedHertz": 0.5)") != std::string::npos);
+   CHECK(text.find(R"("softLimitAngle": 0.25)") != std::string::npos);
+   // Only the thigh's cone is moved, and only the shin relaxes away from its bind pose.
+   CHECK(text.find(R"("coneAxis")") == text.rfind(R"("coneAxis")"));
+   CHECK(text.find(R"("relaxedRotation")") == text.rfind(R"("relaxedRotation")"));
+   CHECK(text.find(R"("relaxedRotation")") > text.find("\"LeftLeg\""));
 
    // Fields a shape does not write come back as their defaults, so compare with those reset.
    pk::RagdollSource expected = source;
@@ -142,6 +154,13 @@ TEST_CASE("Ragdoll files written by hand take defaults and have their axes norma
    CHECK(spine.constraint.type == pk::RagdollJointType::Hinge);
    CHECK(spine.constraint.axis == std::array{1.0f, 0.0f, 0.0f});
    CHECK(spine.constraint.lowerAngle == -1.0f);
+
+   // Fields added after the first files were written take defaults that leave those files meaning
+   // what they did: no relaxed spring, no soft limits, cones on the bones' axes, bind pose relaxed.
+   CHECK(source.ragdoll.relaxedHertz == 0.0f);
+   CHECK(source.ragdoll.softLimitAngle == 0.0f);
+   CHECK(!spine.constraint.coneAxis);
+   CHECK(spine.relaxedRotation == std::array{0.0f, 0.0f, 0.0f, 1.0f});
 }
 
 
@@ -165,6 +184,8 @@ TEST_CASE("Ragdoll files that are not, or are of fields of the wrong type, are r
    CHECK_THROWS_AS(parse(R"([{"name": "Hips"}, {"name": "Spine", "parent": "Hips"}])"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"([{"name": "Hips"}, {"name": "Spine", "parent": "Hips", "constraint": {"kind": "slider"}}])"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"([{"name": "Hips"}, {"name": "Spine", "parent": "Hips", "constraint": [1]}])"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"([{"name": "Hips", "relaxedRotation": [0, 0, 0, 1]}])"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"([{"name": "Hips"}, {"name": "Spine", "parent": "Hips", "constraint": {"kind": "ball", "coneAxis": [0, 1]}}])"), std::runtime_error);
 }
 
 
@@ -241,6 +262,32 @@ TEST_CASE("Ragdolls with bad bones, parents, sizes or limits are rejected", "[as
          ragdoll.bones[4].constraint.axis = {0.0f, 0.0f, 0.0f};
       });
    }
+   SECTION("Negative springs, frictions and soft limits") {
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.relaxedHertz = -1.0f;
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.relaxedDampingRatio = -0.5f;
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.limitFriction = -1.0f;
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.softLimitAngle = -0.1f;
+      });
+   }
+   SECTION("Bad cone axes and relaxed rotations") {
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.bones[3].constraint.coneAxis = std::array{0.0f, 0.0f, 0.0f};
+      });
+      // A cone that leaves the bind pose outside it.
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.bones[3].constraint.coneAxis = std::array{0.0f, 0.0f, 1.0f};
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.bones[4].relaxedRotation = {0.0f, 0.0f, 0.0f, 0.0f};
+      });
+   }
    SECTION("Negative joint friction") {
       CheckRejected([](pk::RagdollDefinition& ragdoll) {
          ragdoll.jointFriction = -1.0f;
@@ -279,6 +326,8 @@ TEST_CASE("Ragdolls check only the fields their shape and constraint use", "[ass
    source.ragdoll.bones[2].shape.halfLength = -1.0f;
    source.ragdoll.bones[4].constraint.coneAngle = 10.0f;
    source.ragdoll.bones[0].constraint.axis = {0.0f, 0.0f, 0.0f};
+   source.ragdoll.bones[0].relaxedRotation = {0.0f, 0.0f, 0.0f, 0.0f};
+   source.ragdoll.bones[4].constraint.coneAxis = std::array{0.0f, 0.0f, 0.0f};
    CHECK_NOTHROW(pk::CheckRagdollDefinition(source.ragdoll));
 }
 

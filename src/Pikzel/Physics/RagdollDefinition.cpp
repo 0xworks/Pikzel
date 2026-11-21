@@ -1,5 +1,6 @@
 #include "Pikzel/Physics/RagdollDefinition.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <span>
@@ -87,6 +88,18 @@ CheckJoint(const RagdollJoint& constraint, const std::string_view joint) {
             throw std::invalid_argument(std::format("bone '{}' has a cone angle of {}, which must be from 0 to {:.4} radians", joint, constraint.coneAngle, MaxRagdollConeAngle));
          }
          CheckRange(constraint.lowerTwistAngle, constraint.upperTwistAngle, MaxRagdollJointAngle, joint, "twist");
+         if (constraint.coneAxis) {
+            const std::array<float, 3>& center = *constraint.coneAxis;
+            if (!IsUnitLength(center)) {
+               throw std::invalid_argument(std::format("bone '{}' has a cone axis that is not a unit vector", joint));
+            }
+            // The bind pose's swing is the angle between the axis and the cone's center.
+            const float dot = constraint.axis[0] * center[0] + constraint.axis[1] * center[1] + constraint.axis[2] * center[2];
+            const float swing = std::acos(std::clamp(dot, -1.0f, 1.0f));
+            if (swing > constraint.coneAngle + s_UnitLengthTolerance) {
+               throw std::invalid_argument(std::format("bone '{}' has its axis {:.4} radians from its cone axis, outside its cone of {:.4} radians, so its bind pose is beyond its limit", joint, swing, constraint.coneAngle));
+            }
+         }
          break;
       case RagdollJointType::Hinge:
          CheckRange(constraint.lowerAngle, constraint.upperAngle, MaxRagdollJointAngle, joint, "hinge angle");
@@ -101,9 +114,16 @@ CheckJoint(const RagdollJoint& constraint, const std::string_view joint) {
 
 void
 CheckRagdollDefinition(const RagdollDefinition& definition) {
-   if (!(definition.jointFriction >= 0.0f) || !std::isfinite(definition.jointFriction)) {
-      throw std::invalid_argument(std::format("the joint friction is {}, which must not be negative", definition.jointFriction));
-   }
+   const auto checkNotNegative = [](const float value, const std::string_view what) {
+      if (!(value >= 0.0f) || !std::isfinite(value)) {
+         throw std::invalid_argument(std::format("the {} is {}, which must not be negative", what, value));
+      }
+   };
+   checkNotNegative(definition.jointFriction, "joint friction");
+   checkNotNegative(definition.relaxedHertz, "relaxed spring's frequency");
+   checkNotNegative(definition.relaxedDampingRatio, "relaxed spring's damping ratio");
+   checkNotNegative(definition.limitFriction, "limit friction");
+   checkNotNegative(definition.softLimitAngle, "soft limit angle");
    // The joints of the bones checked so far: a parent must be among them.
    std::unordered_set<std::string_view> declared;
    for (const RagdollBone& bone : definition.bones) {
@@ -124,6 +144,9 @@ CheckRagdollDefinition(const RagdollDefinition& definition) {
             throw std::invalid_argument(std::format("bone '{}' has parent '{}', which is not a bone declared before it", bone.joint, bone.parent));
          }
          CheckJoint(bone.constraint, bone.joint);
+         if (!IsUnitLength(bone.relaxedRotation)) {
+            throw std::invalid_argument(std::format("bone '{}' has a relaxed rotation that is not a unit quaternion", bone.joint));
+         }
       }
       CheckShape(bone.shape, bone.joint);
       declared.insert(bone.joint);

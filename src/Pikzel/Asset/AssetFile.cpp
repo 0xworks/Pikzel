@@ -43,7 +43,8 @@ namespace {
 // 20: materials hold OpenPBR parameters.
 // 21: materials' OpenPBR coat, fuzz, thin film and specular anisotropy.
 // 22: materials' OpenPBR transmission and thickness.
-constexpr uint32_t s_AssetFileVersion = 22;
+// 23: ragdolls' cone axes, relaxed rotations, relaxed springs and soft limits.
+constexpr uint32_t s_AssetFileVersion = 23;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -1040,13 +1041,19 @@ ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
 }
 
 
-// A ragdoll's skeleton and joint friction, then its bones in order, each its joint, its parent,
-// its shape (every field, whatever the type, as the editor keeps them) and its constraint.
+// A ragdoll's skeleton, joint friction, relaxed spring and soft limits, then its bones in order,
+// each its joint, its parent, its shape (every field, whatever the type, as the editor keeps
+// them), its constraint (its cone axis as a flag and a vector, the vector zero if there is none)
+// and its relaxed rotation.
 void
 WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
    writer.WriteString(asset.name);
    WriteId(writer, asset.skeleton);
    writer.Write(asset.ragdoll.jointFriction);
+   writer.Write(asset.ragdoll.relaxedHertz);
+   writer.Write(asset.ragdoll.relaxedDampingRatio);
+   writer.Write(asset.ragdoll.limitFriction);
+   writer.Write(asset.ragdoll.softLimitAngle);
    writer.WriteCount(asset.ragdoll.bones.size());
    for (const RagdollBone& bone : asset.ragdoll.bones) {
       writer.WriteString(bone.joint);
@@ -1068,6 +1075,9 @@ WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
       writer.Write(joint.upperTwistAngle);
       writer.Write(joint.lowerAngle);
       writer.Write(joint.upperAngle);
+      writer.Write(static_cast<uint8_t>(joint.coneAxis.has_value()));
+      writer.Write(joint.coneAxis.value_or(std::array<float, 3>{}));
+      writer.Write(bone.relaxedRotation);
    }
 }
 
@@ -1077,8 +1087,12 @@ ReadData(BinaryReader& reader, RagdollAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
    asset.ragdoll.jointFriction = reader.Read<float>();
-   // A bone is at least its two names' lengths, two enumerators and 24 floats.
-   asset.ragdoll.bones.resize(reader.ReadCount(2 * sizeof(uint32_t) + 2 + 24 * sizeof(float)));
+   asset.ragdoll.relaxedHertz = reader.Read<float>();
+   asset.ragdoll.relaxedDampingRatio = reader.Read<float>();
+   asset.ragdoll.limitFriction = reader.Read<float>();
+   asset.ragdoll.softLimitAngle = reader.Read<float>();
+   // A bone is at least its two names' lengths, two enumerators, a flag and 31 floats.
+   asset.ragdoll.bones.resize(reader.ReadCount(2 * sizeof(uint32_t) + 3 + 31 * sizeof(float)));
    for (RagdollBone& bone : asset.ragdoll.bones) {
       bone.joint = reader.ReadString();
       bone.parent = reader.ReadString();
@@ -1099,6 +1113,12 @@ ReadData(BinaryReader& reader, RagdollAsset& asset) {
       joint.upperTwistAngle = reader.Read<float>();
       joint.lowerAngle = reader.Read<float>();
       joint.upperAngle = reader.Read<float>();
+      const bool hasConeAxis = ReadFlag(reader);
+      const auto coneAxis = reader.Read<std::array<float, 3>>();
+      if (hasConeAxis) {
+         joint.coneAxis = coneAxis;
+      }
+      bone.relaxedRotation = reader.Read<std::array<float, 4>>();
    }
    // Checked again, as the physics world relies on it (a parent before its child, limits Box3D
    // accepts), and a damaged file should be reported rather than built.
