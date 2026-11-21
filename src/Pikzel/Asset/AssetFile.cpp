@@ -232,7 +232,7 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::BoneMask, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::Ragdoll, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -998,6 +998,74 @@ void ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
 }
 
 
+// A ragdoll's skeleton and joint friction, then its bones in order, each its joint, its parent,
+// its shape (every field, whatever the type, as the editor keeps them) and its constraint.
+void WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
+   writer.WriteString(asset.name);
+   WriteId(writer, asset.skeleton);
+   writer.Write(asset.ragdoll.jointFriction);
+   writer.WriteCount(asset.ragdoll.bones.size());
+   for (const RagdollBone& bone : asset.ragdoll.bones) {
+      writer.WriteString(bone.joint);
+      writer.WriteString(bone.parent);
+      const RagdollShape& shape = bone.shape;
+      writer.Write(shape.type);
+      writer.Write(shape.center);
+      writer.Write(shape.axis);
+      writer.Write(shape.radius);
+      writer.Write(shape.halfLength);
+      writer.Write(shape.halfExtents);
+      writer.Write(shape.rotation);
+      writer.Write(shape.density);
+      const RagdollJoint& joint = bone.constraint;
+      writer.Write(joint.type);
+      writer.Write(joint.axis);
+      writer.Write(joint.coneAngle);
+      writer.Write(joint.lowerTwistAngle);
+      writer.Write(joint.upperTwistAngle);
+      writer.Write(joint.lowerAngle);
+      writer.Write(joint.upperAngle);
+   }
+}
+
+
+void ReadData(BinaryReader& reader, RagdollAsset& asset) {
+   asset.name = reader.ReadString();
+   asset.skeleton = ReadId(reader);
+   asset.ragdoll.jointFriction = reader.Read<float>();
+   // A bone is at least its two names' lengths, two enumerators and 24 floats.
+   asset.ragdoll.bones.resize(reader.ReadCount(2 * sizeof(uint32_t) + 2 + 24 * sizeof(float)));
+   for (RagdollBone& bone : asset.ragdoll.bones) {
+      bone.joint = reader.ReadString();
+      bone.parent = reader.ReadString();
+      RagdollShape& shape = bone.shape;
+      shape.type = ReadEnum(reader, RagdollShapeType::Box, "A ragdoll bone's shape type");
+      shape.center = reader.Read<std::array<float, 3>>();
+      shape.axis = reader.Read<std::array<float, 3>>();
+      shape.radius = reader.Read<float>();
+      shape.halfLength = reader.Read<float>();
+      shape.halfExtents = reader.Read<std::array<float, 3>>();
+      shape.rotation = reader.Read<std::array<float, 4>>();
+      shape.density = reader.Read<float>();
+      RagdollJoint& joint = bone.constraint;
+      joint.type = ReadEnum(reader, RagdollJointType::Hinge, "A ragdoll bone's constraint type");
+      joint.axis = reader.Read<std::array<float, 3>>();
+      joint.coneAngle = reader.Read<float>();
+      joint.lowerTwistAngle = reader.Read<float>();
+      joint.upperTwistAngle = reader.Read<float>();
+      joint.lowerAngle = reader.Read<float>();
+      joint.upperAngle = reader.Read<float>();
+   }
+   // Checked again, as the physics world relies on it (a parent before its child, limits Box3D
+   // accepts), and a damaged file should be reported rather than built.
+   try {
+      CheckRagdollDefinition(asset.ragdoll);
+   } catch (const std::invalid_argument& e) {
+      throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
+   }
+}
+
+
 template<typename T>
 std::vector<std::byte> Serialize(const AssetId id, const T& asset) {
    BinaryWriter writer;
@@ -1061,6 +1129,11 @@ std::vector<std::byte> SerializeAsset(const AssetId id, const AnimationGraphAsse
 
 
 std::vector<std::byte> SerializeAsset(const AssetId id, const BoneMaskAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
+std::vector<std::byte> SerializeAsset(const AssetId id, const RagdollAsset& asset) {
    return Serialize(id, asset);
 }
 
@@ -1131,6 +1204,7 @@ template SkeletonAsset DeserializeAsset<SkeletonAsset>(std::span<const std::byte
 template ClipAsset DeserializeAsset<ClipAsset>(std::span<const std::byte>, AssetId);
 template AnimationGraphAsset DeserializeAsset<AnimationGraphAsset>(std::span<const std::byte>, AssetId);
 template BoneMaskAsset DeserializeAsset<BoneMaskAsset>(std::span<const std::byte>, AssetId);
+template RagdollAsset DeserializeAsset<RagdollAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -1141,6 +1215,7 @@ template void WriteAssetFile<SkeletonAsset>(const std::filesystem::path&, AssetI
 template void WriteAssetFile<ClipAsset>(const std::filesystem::path&, AssetId, const ClipAsset&);
 template void WriteAssetFile<AnimationGraphAsset>(const std::filesystem::path&, AssetId, const AnimationGraphAsset&);
 template void WriteAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetId, const BoneMaskAsset&);
+template void WriteAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId, const RagdollAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -1151,5 +1226,6 @@ template SkeletonAsset ReadAssetFile<SkeletonAsset>(const std::filesystem::path&
 template ClipAsset ReadAssetFile<ClipAsset>(const std::filesystem::path&, AssetId);
 template AnimationGraphAsset ReadAssetFile<AnimationGraphAsset>(const std::filesystem::path&, AssetId);
 template BoneMaskAsset ReadAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetId);
+template RagdollAsset ReadAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId);
 
 }

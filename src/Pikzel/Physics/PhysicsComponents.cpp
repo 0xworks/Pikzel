@@ -304,7 +304,7 @@ void RegisterPhysicsComponents(ComponentRegistry& registry) {
       AddCommonJointFields(builder);
       builder.Vector3Field<&BallJoint::Axis>("axis", {.speed = 0.01f})
          .Field<&BallJoint::IsConeLimitEnabled>("isConeLimitEnabled", {.label = "Cone Limit"})
-         .Field<&BallJoint::ConeAngle>("coneAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = Pi})
+         .Field<&BallJoint::ConeAngle>("coneAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = Pi / 2.0f})
          .Field<&BallJoint::IsTwistLimitEnabled>("isTwistLimitEnabled", {.label = "Twist Limit"})
          .Field<&BallJoint::LowerTwistAngle>("lowerTwistAngle", s_HalfTurnAngle)
          .Field<&BallJoint::UpperTwistAngle>("upperTwistAngle", s_HalfTurnAngle)

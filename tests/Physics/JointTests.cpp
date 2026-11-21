@@ -169,6 +169,26 @@ TEST_CASE("A ball joint keeps its pivot, and its cone limit holds", "[physics][j
 }
 
 
+TEST_CASE("A ball joint's cone wider than Box3D supports is narrowed to a quarter turn", "[physics][joints]") {
+   PhysicsFixture fixture;
+   // Box3D asserts on a cone wider than pi / 2, so the joint is built with pi / 2: the box topples
+   // onto its side, and no further.
+   const pk::Entity box = AddDynamicBox(fixture, rtm::vector_set(0.0f, 5.5f, 0.0f), rtm::vector_set(0.1f, 0.5f, 0.1f));
+   fixture.scene.Add<pk::BallJoint>(box, pk::BallJoint{.Anchor = rtm::vector_set(0.0f, -0.5f, 0.0f), .IsConeLimitEnabled = true, .ConeAngle = 170.0f * Degree});
+   fixture.physics.Update(fixture.scene, FrameTime);
+   fixture.physics.ApplyImpulse(box, rtm::vector_set(5.0f, 0.0f, 2.0f));
+
+   float widest = 0.0f;
+   for (int i = 0; i < 120; ++i) {
+      fixture.physics.Update(fixture.scene, FrameTime);
+      widest = std::max(widest, fixture.scene.Get<pk::BallJoint>(box).CurrentConeAngle);
+   }
+
+   CHECK(widest > 60.0f * Degree);
+   CHECK(widest < 95.0f * Degree);
+}
+
+
 TEST_CASE("A chain of ball joints hangs together", "[physics][joints]") {
    PhysicsFixture fixture;
    // Five links, each 0.4 m long, hanging sideways from a point in the world, each joined at its

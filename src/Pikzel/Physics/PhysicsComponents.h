@@ -431,7 +431,8 @@ struct BallJoint {
    bool CollideConnected = false;
    float BreakForce = 0.0f;
    float BreakTorque = 0.0f;
-   // How far Axis may swing away from where it was when the joint was built, in any direction.
+   // How far Axis may swing away from where it was when the joint was built, in any direction:
+   // from 0 to pi / 2, the widest cone Box3D supports.
    bool IsConeLimitEnabled = false;
    float ConeAngle = std::numbers::pi_v<float> / 4.0f;
    // Limits on how far the entity may twist about Axis.

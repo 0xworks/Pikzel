@@ -810,7 +810,7 @@ public readonly partial struct BallJoint : IComponent<BallJoint> {
       set => ComponentAccess.SetBool(Entity, ComponentIndex, 6, value);
    }
 
-   // An angle, in radians. Edited from 0 to 3.1415927.
+   // An angle, in radians. Edited from 0 to 1.5707964.
    public float ConeAngle {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);

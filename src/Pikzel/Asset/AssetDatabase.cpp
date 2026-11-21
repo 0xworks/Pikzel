@@ -8,6 +8,7 @@
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Asset/ProjectSettings.h"
+#include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
@@ -65,6 +66,8 @@ constexpr std::string_view s_MaskImporter = "mask";
 constexpr uint32_t s_MaskImporterVersion = 1;
 constexpr std::string_view s_MaterialImporter = "material";
 constexpr uint32_t s_MaterialImporterVersion = 1;
+constexpr std::string_view s_RagdollImporter = "ragdoll";
+constexpr uint32_t s_RagdollImporterVersion = 1;
 
 // The widest a panorama is kept. The renderer turns a panorama into a cube of 512 x 512
 // texels per face (see EnvironmentMaps.cpp), whose faces each span 90 degrees, so about
@@ -136,6 +139,9 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
    if (extension == MaterialFileExtension) {
       return AssetImporter::Material;
    }
+   if (extension == RagdollFileExtension) {
+      return AssetImporter::Ragdoll;
+   }
    return std::nullopt;
 }
 
@@ -154,6 +160,8 @@ std::string_view GetImporterName(const AssetImporter importer) {
          return s_MaskImporter;
       case AssetImporter::Material:
          return s_MaterialImporter;
+      case AssetImporter::Ragdoll:
+         return s_RagdollImporter;
    }
    return s_GltfImporter;
 }
@@ -173,6 +181,8 @@ uint32_t GetImporterVersion(const AssetImporter importer) {
          return s_MaskImporterVersion;
       case AssetImporter::Material:
          return s_MaterialImporterVersion;
+      case AssetImporter::Ragdoll:
+         return s_RagdollImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -514,7 +524,7 @@ std::string WriteRecord(const ImportRecord& record) {
 
 
 std::optional<AssetType> ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -875,6 +885,15 @@ AssetDatabase::ImportOutcome AssetDatabase::ImportSource(const AssetSource sourc
          // mask: compiling checks it, and puts it in the form the runtime loads.
          BoneMaskSource mask = LoadBoneMaskSource(sourcePath);
          ImportedAsset<BoneMaskAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .skeleton = mask.skeleton, .mask = std::move(mask.mask)}};
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
+      } else if (source.importer == AssetImporter::Ragdoll) {
+         // A ragdoll is a single asset, whose id is the source's own, checked as it is read. Its
+         // joints are checked against a skeleton only when it is used (see RagdollFile.h): the
+         // skeleton is another source's asset, which may not be compiled yet, and a change to it
+         // would not recompile this source.
+         RagdollSource ragdoll = LoadRagdollSource(sourcePath);
+         ImportedAsset<RagdollAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .skeleton = ragdoll.skeleton, .ragdoll = std::move(ragdoll.ragdoll)}};
          WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
       } else if (source.importer == AssetImporter::Material) {
