@@ -62,8 +62,9 @@
 //    graph  .pkgraph      an AnimationGraphAsset: the graph, compiled (see Animation/AnimationGraph.h)
 //    mask   .pkmask       a BoneMaskAsset: the mask, checked (see BoneMaskFile.h)
 //    material .pkmat      a MaterialAsset: the material, checked (see MaterialFile.h)
+//    ragdoll .pkragdoll   a RagdollAsset: the ragdoll, checked (see RagdollFile.h)
 //
-// Only model sources have import settings so far; an HDR, graph, mask or material source's .meta holds
+// Only model sources have import settings so far; an HDR, graph, mask, material or ragdoll source's .meta holds
 // only its id.
 //
 // A graph file fails to compile if it has errors, or is not an animation graph: the only kind
@@ -129,6 +130,7 @@ enum class AssetImporter : uint8_t {
    Graph,
    Mask,
    Material,
+   Ragdoll,
 };
 
 // Whether the importer produces a model (with ModelImportSettings), rather than a single

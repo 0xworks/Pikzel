@@ -35,6 +35,7 @@ target_sources(
       Asset/ModelSplitterTests.cpp
       Asset/PrimitiveMeshesTests.cpp
       Asset/ProjectSettingsTests.cpp
+      Asset/RagdollFileTests.cpp
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp
       Gameplay/GameplayTestUtils.h

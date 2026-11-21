@@ -208,7 +208,8 @@ void ApplyDrive(const b3JointId id, const SliderJoint& joint) {
 void ApplyDrive(const b3JointId id, const BallJoint& joint) {
    ApplyBreak(id, joint);
    b3SphericalJoint_EnableConeLimit(id, joint.IsConeLimitEnabled);
-   b3SphericalJoint_SetConeLimit(id, std::clamp(joint.ConeAngle, 0.0f, std::numbers::pi_v<float>));
+   // Box3D asserts that a cone angle is at most pi / 2.
+   b3SphericalJoint_SetConeLimit(id, std::clamp(joint.ConeAngle, 0.0f, std::numbers::pi_v<float> / 2.0f));
    b3SphericalJoint_EnableTwistLimit(id, joint.IsTwistLimitEnabled);
    b3SphericalJoint_SetTwistLimits(id, joint.LowerTwistAngle, joint.UpperTwistAngle);
    b3SphericalJoint_EnableSpring(id, joint.IsSpringEnabled);

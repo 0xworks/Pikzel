@@ -65,6 +65,8 @@ target_sources(
       Asset/PrimitiveMeshes.cpp
       Asset/ProjectSettings.h
       Asset/ProjectSettings.cpp
+      Asset/RagdollFile.h
+      Asset/RagdollFile.cpp
       Asset/Tangents.h
       Asset/Tangents.cpp
 
@@ -149,6 +151,8 @@ target_sources(
       Physics/PhysicsEvents.h
       Physics/PhysicsWorld.h
       Physics/PhysicsWorld.cpp
+      Physics/RagdollDefinition.h
+      Physics/RagdollDefinition.cpp
 
       Platform/Process.h
       Platform/Process.cpp

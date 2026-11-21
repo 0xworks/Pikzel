@@ -4,6 +4,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/MaterialFile.h"
+#include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Graph/GraphSerializer.h"
@@ -604,6 +605,47 @@ TEST_CASE("Bone mask files compile into bone mask assets, or report their errors
    database.Refresh();
    CHECK(database.CompileStale(jobs).failedCount == 1);
    CHECK(findMask()->state == pk::AssetSourceState::Failed);
+}
+
+
+TEST_CASE("Ragdoll files compile into ragdoll assets, or report their errors", "[asset][database][ragdoll]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
+   const TestProject project("DatabaseRagdoll");
+   const std::filesystem::path path = project.directory.GetPath() / "Assets" / "Humanoid.pkragdoll";
+   pk::RagdollSource ragdoll{.skeleton = {.High = 7, .Low = 8}};
+   ragdoll.ragdoll.bones.push_back({.joint = "Hips"});
+   ragdoll.ragdoll.bones.push_back({.joint = "LeftUpLeg", .parent = "Hips", .constraint = {.coneAngle = 0.8f}});
+   pk::SaveRagdollSource(path, ragdoll);
+
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   const auto findRagdoll = [&]() -> const pk::AssetSource* {
+      const auto source = std::ranges::find(database.GetSources(), pk::AssetImporter::Ragdoll, &pk::AssetSource::importer);
+      return source != database.GetSources().end() ? &*source : nullptr;
+   };
+   REQUIRE(findRagdoll() != nullptr);
+   database.CompileStale(jobs);
+   const pk::AssetSource& source = *findRagdoll();
+   CHECK(source.state == pk::AssetSourceState::Compiled);
+   REQUIRE(source.assets.size() == 1);
+   CHECK(source.assets[0].id == source.id);
+   CHECK(source.assets[0].type == pk::AssetType::Ragdoll);
+
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
+   const auto handle = manager.Load<pk::RagdollAsset>(source.id);
+   const pk::RagdollAsset& asset = handle.Wait();
+   CHECK(asset.name == "Humanoid");
+   CHECK(asset.skeleton == ragdoll.skeleton);
+   CHECK(asset.ragdoll == ragdoll.ragdoll);
+
+   // A parent that is not a bone fails to compile.
+   WriteText(path, R"({"format": "Pikzel Ragdoll", "version": 1, "bones": [{"name": "Hips"}, {"name": "Head", "parent": "Neck", "constraint": {"kind": "ball"}}]})");
+   Touch(path);
+   database.Refresh();
+   CHECK(database.CompileStale(jobs).failedCount == 1);
+   CHECK(findRagdoll()->state == pk::AssetSourceState::Failed);
 }
 
 

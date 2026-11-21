@@ -7,6 +7,7 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Physics/RagdollDefinition.h"
 
 #include <rtm/types.h>
 
@@ -41,6 +42,7 @@ enum class AssetType : uint8_t {
    Clip,
    AnimationGraph,
    BoneMask,
+   Ragdoll,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -253,6 +255,17 @@ struct BoneMaskAsset {
    BoneMask mask;
 };
 
+// A ragdoll (see Physics/RagdollDefinition.h) as an asset: compiled from a ragdoll file
+// (.pkragdoll, see RagdollFile.h), and used by characters' Ragdoll components. Its id is its
+// file's.
+struct RagdollAsset {
+   std::string name;
+   // The skeleton the ragdoll was made from, for tools. The ragdoll names its joints, and can be
+   // used on any skeleton with joints of those names.
+   AssetId skeleton;
+   RagdollDefinition ragdoll;
+};
+
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
 // prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
 // needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
@@ -311,6 +324,11 @@ struct AssetTraits<AnimationGraphAsset> {
 template<>
 struct AssetTraits<BoneMaskAsset> {
    static constexpr AssetType Type = AssetType::BoneMask;
+};
+
+template<>
+struct AssetTraits<RagdollAsset> {
+   static constexpr AssetType Type = AssetType::Ragdoll;
 };
 
 }

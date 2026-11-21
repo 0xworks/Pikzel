@@ -1,0 +1,125 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <numbers>
+#include <string>
+#include <vector>
+
+// A ragdoll's definition: which of a skeleton's joints get a rigid body, the shape of each body,
+// and the joint limits holding each body to its parent's. It is authored once per skeleton, in a
+// ragdoll file (see Asset/RagdollFile.h), and compiled into a RagdollAsset.
+//
+// It lives in Physics, as plain data, because everything in it is a physics concept: shapes,
+// densities, swing and twist limits, friction. But physics knows nothing of skeletons (and must
+// not: it would tie the physics world to the animation system and the asset manager), so a
+// definition refers to joints by name, as a bone mask does (see Animation/BoneMask.h), and
+// places everything in the joint's own space. Turning names into joint indices, and joint
+// space into world space from the current pose, is the RagdollSystem's job (Scene), which is
+// also where a definition is checked against its skeleton: that a bone's joint exists, and that
+// its parent bone's joint is one of its ancestors. A definition is not tied to one skeleton:
+// like a bone mask, it suits any skeleton with joints of those names.
+//
+// Only some joints get bodies, around a dozen for a humanoid. A bone's parent is the nearest
+// ancestor joint that has a body, not necessarily the joint's own parent: the joints in between
+// ride rigidly with the bone below them.
+namespace Pikzel {
+
+enum class RagdollShapeType : uint8_t {
+   Capsule,
+   Sphere,
+   Box,
+};
+
+// A bone's collision shape, in its joint's space (metres, before any scale on the character).
+// Every shape has a center; the other fields apply to some shapes only, and are kept for the
+// others, so that switching the type in the editor and back loses nothing.
+struct RagdollShape {
+   RagdollShapeType type = RagdollShapeType::Capsule;
+   std::array<float, 3> center = {0.0f, 0.0f, 0.0f};
+   // Capsule: the direction of its segment, a unit vector. The segment runs halfLength either
+   // side of center, and the capsule is radius around it, so it is 2 * (halfLength + radius)
+   // long in all.
+   std::array<float, 3> axis = {0.0f, 1.0f, 0.0f};
+   // Capsule and sphere.
+   float radius = 0.1f;
+   // Capsule.
+   float halfLength = 0.1f;
+   // Box: half its size along each of its own axes, and its rotation (a unit quaternion, x, y,
+   // z, w) from the joint's space.
+   std::array<float, 3> halfExtents = {0.1f, 0.1f, 0.1f};
+   std::array<float, 4> rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+   // kg per cubic metre: the mass is the shape's volume times this, as for a Collider. A body
+   // of water is 1000; human bodies are close to it.
+   float density = 1000.0f;
+
+   bool operator==(const RagdollShape&) const = default;
+};
+
+enum class RagdollJointType : uint8_t {
+   // Swings within a cone about axis, and twists about it within a range: hips, spine,
+   // shoulders, neck. Box3D's spherical joint.
+   Ball,
+   // Turns about axis within a range: knees and elbows. Box3D's revolute joint.
+   Hinge,
+};
+
+// How a bone is held to its parent bone. The joint sits at the bone's joint, with its axis in the
+// bone's joint space. Angles are in radians, measured from the skeleton's bind pose: the parent's
+// side of the joint is the same frame carried into the parent bone's space in the bind pose, so a
+// ragdoll in its bind pose has every joint at zero swing, twist and angle. Ranges are Box3D's own
+// (see CheckRagdollDefinition).
+struct RagdollJoint {
+   RagdollJointType type = RagdollJointType::Ball;
+   // A unit vector: the ball's twist axis and the center of its cone, or the hinge's axle.
+   std::array<float, 3> axis = {0.0f, 1.0f, 0.0f};
+   // Ball: how far the axis may swing from where it is in the bind pose, in any direction, from
+   // 0 to pi / 2, and how far the bone may twist about it either way.
+   float coneAngle = 0.5f;
+   float lowerTwistAngle = -0.3f;
+   float upperTwistAngle = 0.3f;
+   // Hinge: the range of its angle, turning right-handed about the axis.
+   float lowerAngle = 0.0f;
+   float upperAngle = 2.0f;
+
+   bool operator==(const RagdollJoint&) const = default;
+};
+
+struct RagdollBone {
+   // The skeleton joint that the bone's body moves.
+   std::string joint;
+   // The bone this one hangs from, by its joint's name: a bone declared earlier in the
+   // definition. Empty for the root bone, the first, which has no joint.
+   std::string parent;
+   RagdollShape shape;
+   // Unused for the root bone.
+   RagdollJoint constraint;
+
+   bool operator==(const RagdollBone&) const = default;
+};
+
+struct RagdollDefinition {
+   // Parents before their children, so that walking the bones in order meets every bone after
+   // its parent, and the first bone is the root.
+   std::vector<RagdollBone> bones;
+   // The torque, in newton metres, that every joint resists turning with: enough that a limp
+   // ragdoll folds rather than flopping like a sack of loose limbs.
+   float jointFriction = 5.0f;
+
+   bool operator==(const RagdollDefinition&) const = default;
+};
+
+// Box3D's limits on joint angles. A cone wider than pi / 2 is not supported by its spherical
+// joint, and twist and hinge angles are clamped to just short of a half turn either way.
+inline constexpr float MaxRagdollConeAngle = std::numbers::pi_v<float> / 2.0f;
+inline constexpr float MaxRagdollJointAngle = 0.99f * std::numbers::pi_v<float>;
+
+// Throws std::invalid_argument, naming the bone, if the definition is not one that the physics
+// world can build: two bones for one joint, a parent not declared before its child (which also
+// rules out cycles), more than one root, an axis or rotation that is
+// not of unit length, a size or density that is not positive, negative joint friction, or a
+// limit outside Box3D's ranges or with its lower end above its upper. It cannot check the joints
+// against a skeleton, which it does not know (see above).
+void CheckRagdollDefinition(const RagdollDefinition& definition);
+
+}
