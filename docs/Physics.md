@@ -354,7 +354,7 @@ The character movers still run on the calling thread, one after another, before 
 ## Not yet
 
 - **Collider cooking:** convex hulls and triangle meshes built from models by the asset pipeline, with no GPU needed.
-- **Ragdolls and powered ragdolls:** bodies and joints built from a skeleton (a `BallJoint` per bone, on the bone, connected to its parent, much like the chain above), and a powered ragdoll driven towards an animated pose. Box3D has what that needs: the spherical joint's spring has a target rotation, which an animated pose can set each frame, and its motor joint drives a body's position and rotation towards a target with limited force and torque. The motor joint is not exposed yet.
+- **Ragdolls and powered ragdolls:** being added, as runtime bodies and joints inside the physics world rather than an entity per bone (see [RagdollPlan.md](RagdollPlan.md); `PhysicsWorld`'s ragdoll API is in, the component and system that drive it are not), and a powered ragdoll driven towards an animated pose. Box3D has what that needs: the spherical joint's spring has a target rotation, which an animated pose can set each frame, and its motor joint drives a body's position and rotation towards a target with limited force and torque. The motor joint is not exposed yet.
 - **Viewport handles for joints:** dragging a joint's pivot and axis in the viewport. They are set in the properties panel for now.
 - **Moving platforms for kinematic characters** (dynamic characters ride them already), and a spring arm for the third person camera using `CastSphere`.
 - **Editing collider sizes in the viewport**, with handles on the wireframes.

@@ -24,11 +24,13 @@
 #include <cmath>
 #include <concepts>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -291,6 +293,106 @@ struct PhysicsBody {
    // every step.
    b3Vec3 force = {0.0f, 0.0f, 0.0f};
    b3Vec3 torque = {0.0f, 0.0f, 0.0f};
+   // For a ragdoll's body, which bone of its entity's ragdoll it is (see Ragdoll).
+   std::optional<uint32_t> ragdollBone;
+};
+
+
+b3Vec3
+ToB3Vector(const std::array<float, 3>& vector) {
+   return {vector[0], vector[1], vector[2]};
+}
+
+
+b3Quat
+ToB3Quat(const std::array<float, 4>& rotation) {
+   return b3NormalizeQuat({{rotation[0], rotation[1], rotation[2]}, rotation[3]});
+}
+
+
+bool
+AreEqual(const b3Quat& a, const b3Quat& b) {
+   return a.v.x == b.v.x && a.v.y == b.v.y && a.v.z == b.v.z && a.s == b.s;
+}
+
+
+bool
+AreEqual(const b3WorldTransform& a, const b3WorldTransform& b) {
+   return a.p.x == b.p.x && a.p.y == b.p.y && a.p.z == b.p.z && AreEqual(a.q, b.q);
+}
+
+
+// Adds a ragdoll bone's shape to its body, whose frame is the bone's joint frame, as the shape's
+// is (see RagdollShape), with its sizes multiplied by scale.
+void
+CreateRagdollShape(const b3BodyId body, const RagdollShape& shape, const float scale, b3ShapeDef shapeDef) {
+   shapeDef.density = shape.density;
+   const b3Vec3 center = b3MulSV(scale, ToB3Vector(shape.center));
+   switch (shape.type) {
+      case RagdollShapeType::Capsule: {
+         const b3Vec3 offset = b3MulSV(scale * shape.halfLength, ToB3Vector(shape.axis));
+         const b3Capsule capsule{.center1 = b3Sub(center, offset), .center2 = b3Add(center, offset), .radius = scale * shape.radius};
+         b3CreateCapsuleShape(body, &shapeDef, &capsule);
+         break;
+      }
+      case RagdollShapeType::Sphere: {
+         const b3Sphere sphere{.center = center, .radius = scale * shape.radius};
+         b3CreateSphereShape(body, &shapeDef, &sphere);
+         break;
+      }
+      case RagdollShapeType::Box: {
+         const b3Vec3 halfExtents = b3MulSV(scale, ToB3Vector(shape.halfExtents));
+         const b3BoxHull box = b3MakeTransformedBoxHull(halfExtents.x, halfExtents.y, halfExtents.z, {.p = center, .q = ToB3Quat(shape.rotation)});
+         b3CreateHullShape(body, &shapeDef, &box.base);
+         break;
+      }
+   }
+}
+
+
+// A ragdoll bone's joint to its parent bone (see "Ragdolls" in PhysicsWorld.h).
+struct RagdollJointRecord {
+   // The aligned members come first, so that no padding is needed between the fields.
+   // The joint's frame in the bone's frame, Z along RagdollJoint::axis, and the turn from axis to
+   // coneAxis that the parent's side of a ball joint has as well. Kept to turn spring targets from
+   // the bind pose convention (see SetRagdollJointTarget) into Box3D's.
+   b3Quat axisRotation = b3Quat_identity;
+   b3Quat coneTurn = b3Quat_identity;
+   // The spring's target as last given, in the bind pose convention, and its other settings and
+   // the friction as last set, so that setting the same again each step does nothing, and does
+   // not keep the ragdoll from sleeping.
+   b3Quat target = b3Quat_identity;
+   float hertz = 0.0f;
+   float dampingRatio = 1.0f;
+   float friction = 0.0f;
+   // Null for the root bone.
+   b3JointId id = b3_nullJointId;
+   RagdollJointType type = RagdollJointType::Ball;
+
+   // A rotation of the bone from its bind pose, in its frame, as Box3D's spring target: joint
+   // frame B relative to frame A. With frame A (on the parent) bind * turn * axis and frame B (on
+   // the bone) bind * rotation * axis, both in the parent's frame:
+   //
+   //    target = inverse(turn * axis) * rotation * axis
+   b3Quat ToB3Target(const b3Quat rotation) const {
+      return b3InvMulQuat(b3MulQuat(coneTurn, axisRotation), b3MulQuat(rotation, axisRotation));
+   }
+};
+
+
+// The bodies and joints of an entity's ragdoll, a body and a joint for each bone of its
+// definition, in the definition's order. The bones' PhysicsBodies are what their shapes' user data
+// points at, so bones is filled once, when the ragdoll is built, and never grows after.
+struct Ragdoll {
+   std::vector<PhysicsBody> bones;
+   std::vector<RagdollJointRecord> joints;
+   // Where the bodies are to be at the end of the next steps while kinematic (see
+   // PhysicsWorld::SetRagdollTargets).
+   std::vector<b3WorldTransform> targets;
+   bool isKinematic = true;
+   // Whether the targets have changed since they were last followed: while paused, the bodies
+   // are teleported to new targets.
+   bool hasNewTargets = false;
 };
 
 
@@ -569,6 +671,11 @@ struct PhysicsWorld::Impl {
    // Node based, as bodies is: each shape's user data points at its character's PhysicsBody.
    std::unordered_map<Entity, DynamicCharacter> dynamicCharacters;
    std::unordered_map<JointKey, PhysicsJoint, JointKeyHash> joints;
+   // Node based, as bodies is: each bone's shapes' user data points at its PhysicsBody.
+   std::unordered_map<Entity, Ragdoll> ragdolls;
+   // The Box3D group index of the last ragdoll built: each ragdoll's is one less (see "Ragdolls" in
+   // PhysicsWorld.h).
+   int lastRagdollGroup = 0;
    // Simulated time not yet stepped, in seconds: less than one step.
    float accumulator = 0.0f;
 
@@ -626,6 +733,8 @@ struct PhysicsWorld::Impl {
       joints.clear();
       characters.clear();
       dynamicCharacters.clear();
+      ragdolls.clear();
+      lastRagdollGroup = 0;
       accumulator = 0.0f;
       shapeEntities.clear();
       retiredShapes.clear();
@@ -942,7 +1051,8 @@ struct PhysicsWorld::Impl {
    void ReadJointEvents() {
       const b3JointEvents jointEvents = b3World_GetJointEvents(worldId);
       for (const b3JointEvent& event : std::span(jointEvents.jointEvents, static_cast<size_t>(jointEvents.count))) {
-         if (!b3Joint_IsValid(event.jointId)) {
+         // Ragdoll joints have no user data, and no break thresholds, so should not be reported.
+         if (!b3Joint_IsValid(event.jointId) || event.userData == nullptr) {
             continue;
          }
          PhysicsJoint& record = *static_cast<PhysicsJoint*>(event.userData);
@@ -1159,6 +1269,7 @@ struct PhysicsWorld::Impl {
          const b3WorldTransform target{.p = ToB3Pos(world.Translation), .q = ToB3Quat(rtm::quat_normalize(world.Rotation))};
          b3Body_SetTargetTransform(body.id, target, static_cast<float>(stepCount) * FixedDeltaTime, isMoving);
       }
+      FollowRagdollTargets(static_cast<float>(stepCount) * FixedDeltaTime);
 
       for (int i = 0; i < stepCount; ++i) {
          for (PhysicsBody& body : bodies | std::views::values) {
@@ -1172,6 +1283,11 @@ struct PhysicsWorld::Impl {
             ApplyForces(character.body);
             character.mover.Step(scene.Get<CharacterController>(character.body.entity), character.desiredVelocity, FixedDeltaTime);
          }
+         for (Ragdoll& ragdoll : ragdolls | std::views::values) {
+            for (PhysicsBody& bone : ragdoll.bones) {
+               bone.previousPose = bone.currentPose;
+            }
+         }
          b3World_Step(worldId, FixedDeltaTime, SubStepCount);
          tasks.usedCount = 0;
          // Box3D's event buffers last only until the next step, so each step's are read now.
@@ -1184,6 +1300,13 @@ struct PhysicsWorld::Impl {
          }
          for (DynamicCharacter& character : dynamicCharacters | std::views::values) {
             character.body.currentPose = b3Body_GetTransform(character.body.id);
+         }
+         // Kinematic ragdolls too: they are read back, not written to Transforms, and where Box3D
+         // has moved them is where they are.
+         for (Ragdoll& ragdoll : ragdolls | std::views::values) {
+            for (PhysicsBody& bone : ragdoll.bones) {
+               bone.currentPose = b3Body_GetTransform(bone.id);
+            }
          }
       }
    }
@@ -1257,6 +1380,211 @@ struct PhysicsWorld::Impl {
       }
    }
 
+   // Builds entity's ragdoll (see PhysicsWorld::CreateRagdoll), which has been checked.
+   void CreateRagdoll(const Entity entity, const RagdollDefinition& definition, const std::span<const RagdollBonePlacement> placements, const RagdollSettings& settings) {
+      if (const auto found = ragdolls.find(entity); found != ragdolls.end()) {
+         DestroyRagdoll(found->second);
+         ragdolls.erase(found);
+      }
+      Ragdoll& ragdoll = ragdolls[entity];
+      const size_t boneCount = definition.bones.size();
+      ragdoll.bones.resize(boneCount);
+      ragdoll.joints.resize(boneCount);
+      ragdoll.targets.resize(boneCount);
+      ragdoll.isKinematic = settings.isKinematic;
+
+      b3Filter filter = MakeShapeFilter(layers, settings.layer, false);
+      filter.groupIndex = --lastRagdollGroup;
+      const BodyType type = settings.isKinematic ? BodyType::Kinematic : BodyType::Dynamic;
+      for (size_t i = 0; i < boneCount; ++i) {
+         const RagdollBone& definitionBone = definition.bones[i];
+         const RagdollBonePlacement& placement = placements[i];
+         PhysicsBody& bone = ragdoll.bones[i];
+         bone.entity = entity;
+         bone.type = type;
+         bone.ragdollBone = static_cast<uint32_t>(i);
+
+         b3BodyDef bodyDef = b3DefaultBodyDef();
+         bodyDef.type = ToB3BodyType(type);
+         bodyDef.position = ToB3Pos(placement.pose.position);
+         bodyDef.rotation = ToB3Quat(rtm::quat_normalize(placement.pose.rotation));
+         bodyDef.linearVelocity = ToB3Vector(placement.linearVelocity);
+         bodyDef.angularVelocity = ToB3Vector(placement.angularVelocity);
+         bodyDef.userData = &bone;
+         bone.id = b3CreateBody(worldId, &bodyDef);
+         CreateRagdollShape(bone.id, definitionBone.shape, settings.scale, MakeShapeDef(&bone, filter, false, false));
+         RegisterShapes(bone.id, entity);
+         bone.currentPose = b3Body_GetTransform(bone.id);
+         bone.previousPose = bone.currentPose;
+         ragdoll.targets[i] = bone.currentPose;
+
+         if (i > 0) {
+            // A checked definition declares every parent before its children.
+            const auto parent = std::ranges::find(definition.bones, definitionBone.parent, &RagdollBone::joint);
+            const PhysicsBody& parentBone = ragdoll.bones[static_cast<size_t>(parent - definition.bones.begin())];
+            ragdoll.joints[i] = CreateRagdollJoint(definition, definitionBone, placement, parentBone.id, bone.id);
+         }
+      }
+   }
+
+   // The joint holding a bone (bodyB) to its parent bone (bodyA), as the definition starts it (see
+   // "Ragdolls" in PhysicsWorld.h). Its frame on the bone has Z along the joint's axis, at the
+   // bone's origin, its joint; its frame on the parent is that frame as it is in the parent in the
+   // bind pose, turned towards coneAxis, at the same point in the world as the bones are now:
+   //
+   //    onB = axis,   onA.q = bind * turn * axis,   onA.p = inverse(poseA) * poseB.p
+   //
+   // so that in the bind pose, frame B is frame A turned only by the swing from coneAxis to axis.
+   RagdollJointRecord CreateRagdollJoint(const RagdollDefinition& definition, const RagdollBone& bone, const RagdollBonePlacement& placement, const b3BodyId bodyA, const b3BodyId bodyB) const {
+      const RagdollJoint& joint = bone.constraint;
+      RagdollJointRecord record;
+      record.type = joint.type;
+      const b3Vec3 axis = b3Normalize(ToB3Vector(joint.axis));
+      record.axisRotation = b3NormalizeQuat(b3ComputeQuatBetweenUnitVectors(b3Vec3_axisZ, axis));
+      if (joint.type == RagdollJointType::Ball && joint.coneAxis) {
+         record.coneTurn = b3NormalizeQuat(b3ComputeQuatBetweenUnitVectors(axis, b3Normalize(ToB3Vector(*joint.coneAxis))));
+      }
+      record.target = ToB3Quat(bone.relaxedRotation);
+      record.hertz = std::max(definition.relaxedHertz, 0.0f);
+      record.dampingRatio = std::max(definition.relaxedDampingRatio, 0.0f);
+      record.friction = std::max(definition.jointFriction, 0.0f);
+
+      const b3Quat bind = ToB3Quat(rtm::quat_normalize(placement.bindRotation));
+      const b3Transform onA{.p = b3InvMulWorldTransforms(b3Body_GetTransform(bodyA), b3Body_GetTransform(bodyB)).p, .q = b3MulQuat(bind, b3MulQuat(record.coneTurn, record.axisRotation))};
+      const b3Transform onB{.p = {0.0f, 0.0f, 0.0f}, .q = record.axisRotation};
+      const b3Quat target = record.ToB3Target(record.target);
+
+      const auto setBase = [&](b3JointDef& base) {
+         base.bodyIdA = bodyA;
+         base.bodyIdB = bodyB;
+         base.localFrameA = onA;
+         base.localFrameB = onB;
+      };
+      switch (joint.type) {
+         case RagdollJointType::Ball: {
+            b3SphericalJointDef def = b3DefaultSphericalJointDef();
+            setBase(def.base);
+            def.enableConeLimit = true;
+            def.coneAngle = joint.coneAngle;
+            def.enableTwistLimit = true;
+            def.lowerTwistAngle = joint.lowerTwistAngle;
+            def.upperTwistAngle = joint.upperTwistAngle;
+            def.enableSpring = record.hertz > 0.0f;
+            def.hertz = record.hertz;
+            def.dampingRatio = record.dampingRatio;
+            def.targetRotation = target;
+            // Friction is a motor that tries to hold the joint still, with only so much torque.
+            def.enableMotor = true;
+            def.motorVelocity = {0.0f, 0.0f, 0.0f};
+            def.maxMotorTorque = record.friction;
+            record.id = b3CreateSphericalJoint(worldId, &def);
+            break;
+         }
+         case RagdollJointType::Hinge: {
+            b3RevoluteJointDef def = b3DefaultRevoluteJointDef();
+            setBase(def.base);
+            def.enableLimit = true;
+            def.lowerAngle = joint.lowerAngle;
+            def.upperAngle = joint.upperAngle;
+            def.enableSpring = record.hertz > 0.0f;
+            def.hertz = record.hertz;
+            def.dampingRatio = record.dampingRatio;
+            def.targetAngle = b3GetTwistAngle(target);
+            def.enableMotor = true;
+            def.motorSpeed = 0.0f;
+            def.maxMotorTorque = record.friction;
+            record.id = b3CreateRevoluteJoint(worldId, &def);
+            break;
+         }
+      }
+      return record;
+   }
+
+   // Destroys a ragdoll's bodies, and so its joints, which Box3D destroys with them.
+   void DestroyRagdoll(Ragdoll& ragdoll) {
+      for (PhysicsBody& bone : ragdoll.bones) {
+         DestroyBody(bone.id);
+      }
+      ragdoll.bones.clear();
+      ragdoll.joints.clear();
+   }
+
+   // Destroys the ragdolls of entities that have been destroyed, and, while paused (isAdvancing
+   // false), teleports kinematic ragdolls to their new targets.
+   void SyncRagdolls(const Scene& scene, const bool isAdvancing) {
+      std::erase_if(ragdolls, [&](auto& entry) {
+         if (scene.IsValid(entry.first)) {
+            return false;
+         }
+         DestroyRagdoll(entry.second);
+         return true;
+      });
+      if (isAdvancing) {
+         return;
+      }
+      for (Ragdoll& ragdoll : ragdolls | std::views::values) {
+         if (!ragdoll.isKinematic || !ragdoll.hasNewTargets) {
+            continue;
+         }
+         for (size_t i = 0; i < ragdoll.bones.size(); ++i) {
+            PhysicsBody& bone = ragdoll.bones[i];
+            b3Body_SetTransform(bone.id, ragdoll.targets[i].p, ragdoll.targets[i].q);
+            bone.currentPose = b3Body_GetTransform(bone.id);
+            bone.previousPose = bone.currentPose;
+         }
+         ragdoll.hasNewTargets = false;
+      }
+   }
+
+   // Gives each kinematic ragdoll's bodies the velocity that carries them to their targets by the
+   // end of this frame's steps, as for kinematic bodies (see Step).
+   void FollowRagdollTargets(const float duration) {
+      for (Ragdoll& ragdoll : ragdolls | std::views::values) {
+         if (!ragdoll.isKinematic) {
+            continue;
+         }
+         for (size_t i = 0; i < ragdoll.bones.size(); ++i) {
+            const b3BodyId body = ragdoll.bones[i].id;
+            const bool isMoving = !AreEqual(b3Body_GetTransform(body), ragdoll.targets[i]);
+            b3Body_SetTargetTransform(body, ragdoll.targets[i], duration, isMoving);
+         }
+         ragdoll.hasNewTargets = false;
+      }
+   }
+
+   Ragdoll* FindRagdoll(const Entity entity) {
+      const auto found = ragdolls.find(entity);
+      return found != ragdolls.end() ? &found->second : nullptr;
+   }
+
+   const Ragdoll* FindRagdoll(const Entity entity) const {
+      const auto found = ragdolls.find(entity);
+      return found != ragdolls.end() ? &found->second : nullptr;
+   }
+
+   const PhysicsBody* FindRagdollBone(const Entity entity, const uint32_t bone) const {
+      const Ragdoll* ragdoll = FindRagdoll(entity);
+      return ragdoll != nullptr && bone < ragdoll->bones.size() ? &ragdoll->bones[bone] : nullptr;
+   }
+
+   const PhysicsBody* FindDynamicRagdollBone(const Entity entity, const uint32_t bone) const {
+      const PhysicsBody* body = FindRagdollBone(entity, bone);
+      return body != nullptr && body->type == BodyType::Dynamic ? body : nullptr;
+   }
+
+   // A bone's joint, if it has one: every bone but the root.
+   RagdollJointRecord* FindRagdollJoint(const Entity entity, const uint32_t bone) {
+      Ragdoll* ragdoll = FindRagdoll(entity);
+      if (ragdoll == nullptr || bone >= ragdoll->joints.size() || B3_IS_NULL(ragdoll->joints[bone].id)) {
+         return nullptr;
+      }
+      return &ragdoll->joints[bone];
+   }
+
+   const RagdollJointRecord* FindRagdollJoint(const Entity entity, const uint32_t bone) const {
+      return const_cast<Impl*>(this)->FindRagdollJoint(entity, bone);
+   }
+
    const PhysicsBody* FindBody(const Entity entity) const {
       if (const auto found = bodies.find(entity); found != bodies.end()) {
          return &found->second;
@@ -1301,7 +1629,8 @@ FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const
    }
    if (fraction < closest.fraction) {
       closest.fraction = fraction;
-      closest.hit = PhysicsHit{.point = FromB3Pos(point), .normal = FromB3Vector(normal), .entity = entity};
+      const auto& body = *static_cast<const PhysicsBody*>(b3Shape_GetUserData(shape));
+      closest.hit = PhysicsHit{.point = FromB3Pos(point), .normal = FromB3Vector(normal), .entity = entity, .bone = body.ragdollBone};
    }
    // Clip the cast here: only closer hits are wanted from now on.
    return fraction;
@@ -1328,6 +1657,7 @@ PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    m_Impl->SyncBodies(scene, isAdvancing);
    m_Impl->SyncDynamicCharacters(scene, deltaTime);
    m_Impl->SyncJoints(scene);
+   m_Impl->SyncRagdolls(scene, isAdvancing);
    // Kinematic characters move first, so the impulses they give the bodies they walk into are
    // simulated in this frame's steps.
    m_Impl->MoveCharacters(scene, deltaTime);
@@ -1674,6 +2004,214 @@ PhysicsWorld::ApplyTorque(const Entity entity, const rtm::vector4f torque) {
    }
    if (PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       body->torque = b3Add(body->torque, ToB3Vector(torque));
+   }
+}
+
+
+void
+PhysicsWorld::CreateRagdoll(const Entity entity, const RagdollDefinition& definition, const std::span<const RagdollBonePlacement> bones, const RagdollSettings& settings) {
+   CheckRagdollDefinition(definition);
+   if (bones.size() != definition.bones.size()) {
+      throw std::invalid_argument(std::format("A ragdoll of {} bones was given {} bone placements", definition.bones.size(), bones.size()));
+   }
+   if (settings.scale <= 0.0f) {
+      throw std::invalid_argument(std::format("A ragdoll's scale must be positive, not {}", settings.scale));
+   }
+   // A ragdoll may be created before the first Update, as gameplay may in its first frame.
+   if (B3_IS_NULL(m_Impl->worldId)) {
+      m_Impl->Create();
+   }
+   m_Impl->CreateRagdoll(entity, definition, bones, settings);
+}
+
+
+void
+PhysicsWorld::DestroyRagdoll(const Entity entity) {
+   if (Ragdoll* ragdoll = m_Impl->FindRagdoll(entity)) {
+      m_Impl->DestroyRagdoll(*ragdoll);
+      m_Impl->ragdolls.erase(entity);
+   }
+}
+
+
+bool
+PhysicsWorld::HasRagdoll(const Entity entity) const {
+   return m_Impl->FindRagdoll(entity) != nullptr;
+}
+
+
+void
+PhysicsWorld::SetRagdollKinematic(const Entity entity, const bool isKinematic) {
+   Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
+   if (ragdoll == nullptr || ragdoll->isKinematic == isKinematic) {
+      return;
+   }
+   ragdoll->isKinematic = isKinematic;
+   const BodyType type = isKinematic ? BodyType::Kinematic : BodyType::Dynamic;
+   // Box3D keeps a body's velocity when its type changes between kinematic and dynamic. A ragdoll
+   // made kinematic holds where it is until given targets.
+   for (size_t i = 0; i < ragdoll->bones.size(); ++i) {
+      PhysicsBody& bone = ragdoll->bones[i];
+      bone.type = type;
+      b3Body_SetType(bone.id, ToB3BodyType(type));
+      if (isKinematic) {
+         ragdoll->targets[i] = b3Body_GetTransform(bone.id);
+      }
+   }
+   ragdoll->hasNewTargets = false;
+}
+
+
+bool
+PhysicsWorld::IsRagdollKinematic(const Entity entity) const {
+   const Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
+   return ragdoll != nullptr && ragdoll->isKinematic;
+}
+
+
+void
+PhysicsWorld::SetRagdollTargets(const Entity entity, const std::span<const RagdollBonePose> targets) {
+   Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
+   if (ragdoll == nullptr || targets.size() != ragdoll->targets.size()) {
+      return;
+   }
+   for (size_t i = 0; i < targets.size(); ++i) {
+      ragdoll->targets[i] = {.p = ToB3Pos(targets[i].position), .q = ToB3Quat(rtm::quat_normalize(targets[i].rotation))};
+   }
+   ragdoll->hasNewTargets = true;
+}
+
+
+std::optional<RagdollBonePose>
+PhysicsWorld::GetRagdollBonePose(const Entity entity, const uint32_t bone) const {
+   const PhysicsBody* body = m_Impl->FindRagdollBone(entity, bone);
+   if (body == nullptr) {
+      return std::nullopt;
+   }
+   // As dynamic bodies are drawn (see WriteDynamicTransforms).
+   const float alpha = m_Impl->accumulator / FixedDeltaTime;
+   return RagdollBonePose{
+      .position = rtm::vector_lerp(FromB3Pos(body->previousPose.p), FromB3Pos(body->currentPose.p), alpha),
+      .rotation = rtm::quat_lerp(FromB3Quat(body->previousPose.q), FromB3Quat(body->currentPose.q), alpha),
+   };
+}
+
+
+rtm::vector4f
+PhysicsWorld::GetRagdollLinearVelocity(const Entity entity, const uint32_t bone) const {
+   const PhysicsBody* body = m_Impl->FindRagdollBone(entity, bone);
+   return body != nullptr ? FromB3Vector(b3Body_GetLinearVelocity(body->id)) : rtm::vector_zero();
+}
+
+
+rtm::vector4f
+PhysicsWorld::GetRagdollAngularVelocity(const Entity entity, const uint32_t bone) const {
+   const PhysicsBody* body = m_Impl->FindRagdollBone(entity, bone);
+   return body != nullptr ? FromB3Vector(b3Body_GetAngularVelocity(body->id)) : rtm::vector_zero();
+}
+
+
+void
+PhysicsWorld::ApplyRagdollImpulse(const Entity entity, const uint32_t bone, const rtm::vector4f impulse) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicRagdollBone(entity, bone)) {
+      b3Body_ApplyLinearImpulseToCenter(body->id, ToB3Vector(impulse), true);
+   }
+}
+
+
+void
+PhysicsWorld::ApplyRagdollImpulse(const Entity entity, const uint32_t bone, const rtm::vector4f impulse, const rtm::vector4f point) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicRagdollBone(entity, bone)) {
+      b3Body_ApplyLinearImpulse(body->id, ToB3Vector(impulse), ToB3Pos(point), true);
+   }
+}
+
+
+void
+PhysicsWorld::ApplyRagdollAngularImpulse(const Entity entity, const uint32_t bone, const rtm::vector4f impulse) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicRagdollBone(entity, bone)) {
+      b3Body_ApplyAngularImpulse(body->id, ToB3Vector(impulse), true);
+   }
+}
+
+
+std::optional<RagdollJointAngles>
+PhysicsWorld::GetRagdollJointAngles(const Entity entity, const uint32_t bone) const {
+   const RagdollJointRecord* joint = m_Impl->FindRagdollJoint(entity, bone);
+   if (joint == nullptr) {
+      return std::nullopt;
+   }
+   switch (joint->type) {
+      case RagdollJointType::Ball:
+         return RagdollJointAngles{.coneAngle = b3SphericalJoint_GetConeAngle(joint->id), .twistAngle = b3SphericalJoint_GetTwistAngle(joint->id)};
+      case RagdollJointType::Hinge:
+         return RagdollJointAngles{.hingeAngle = b3RevoluteJoint_GetAngle(joint->id)};
+   }
+   return std::nullopt;
+}
+
+
+void
+PhysicsWorld::SetRagdollJointTarget(const Entity entity, const uint32_t bone, const rtm::quatf rotation) {
+   RagdollJointRecord* joint = m_Impl->FindRagdollJoint(entity, bone);
+   const b3Quat target = ToB3Quat(rtm::quat_normalize(rotation));
+   if (joint == nullptr || AreEqual(joint->target, target)) {
+      return;
+   }
+   joint->target = target;
+   switch (joint->type) {
+      case RagdollJointType::Ball:
+         b3SphericalJoint_SetTargetRotation(joint->id, joint->ToB3Target(target));
+         break;
+      case RagdollJointType::Hinge:
+         b3RevoluteJoint_SetTargetAngle(joint->id, b3GetTwistAngle(joint->ToB3Target(target)));
+         break;
+   }
+   b3Joint_WakeBodies(joint->id);
+}
+
+
+void
+PhysicsWorld::SetRagdollJointSpring(const Entity entity, const uint32_t bone, float hertz, float dampingRatio) {
+   RagdollJointRecord* joint = m_Impl->FindRagdollJoint(entity, bone);
+   hertz = std::max(hertz, 0.0f);
+   dampingRatio = std::max(dampingRatio, 0.0f);
+   if (joint == nullptr || (joint->hertz == hertz && joint->dampingRatio == dampingRatio)) {
+      return;
+   }
+   joint->hertz = hertz;
+   joint->dampingRatio = dampingRatio;
+   switch (joint->type) {
+      case RagdollJointType::Ball:
+         b3SphericalJoint_EnableSpring(joint->id, hertz > 0.0f);
+         b3SphericalJoint_SetSpringHertz(joint->id, hertz);
+         b3SphericalJoint_SetSpringDampingRatio(joint->id, dampingRatio);
+         break;
+      case RagdollJointType::Hinge:
+         b3RevoluteJoint_EnableSpring(joint->id, hertz > 0.0f);
+         b3RevoluteJoint_SetSpringHertz(joint->id, hertz);
+         b3RevoluteJoint_SetSpringDampingRatio(joint->id, dampingRatio);
+         break;
+   }
+   b3Joint_WakeBodies(joint->id);
+}
+
+
+void
+PhysicsWorld::SetRagdollJointFriction(const Entity entity, const uint32_t bone, float torque) {
+   RagdollJointRecord* joint = m_Impl->FindRagdollJoint(entity, bone);
+   torque = std::max(torque, 0.0f);
+   if (joint == nullptr || joint->friction == torque) {
+      return;
+   }
+   joint->friction = torque;
+   switch (joint->type) {
+      case RagdollJointType::Ball:
+         b3SphericalJoint_SetMaxMotorTorque(joint->id, torque);
+         break;
+      case RagdollJointType::Hinge:
+         b3RevoluteJoint_SetMaxMotorTorque(joint->id, torque);
+         break;
    }
 }
 

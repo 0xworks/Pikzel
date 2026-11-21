@@ -3,13 +3,17 @@
 #include "Pikzel/Physics/CollisionLayers.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsEvents.h"
+#include "Pikzel/Physics/RagdollDefinition.h"
 #include "Pikzel/Scene/Entity.h"
 
+#include <rtm/quatf.h>
 #include <rtm/types.h>
+#include <rtm/vector4f.h>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Pikzel {
@@ -25,9 +29,55 @@ struct PhysicsHit {
    rtm::vector4f point;
    // The surface's outward normal there, unit length.
    rtm::vector4f normal;
+   // For a ragdoll's body, the entity the ragdoll belongs to (see "Ragdolls" in PhysicsWorld).
    Entity entity;
    // How far the ray or sphere travelled before it hit, in metres.
    float distance = 0.0f;
+   // For a ragdoll's body, which of the ragdoll's bones it is: its index in the ragdoll's
+   // definition. None for an entity's own collider or character.
+   std::optional<uint32_t> bone;
+};
+
+// Where a ragdoll bone's body is, in world space: its joint's position and rotation, without
+// scale. A bone's shape and joint are placed in this frame (see RagdollShape).
+struct RagdollBonePose {
+   rtm::vector4f position = rtm::vector_zero();
+   rtm::quatf rotation = rtm::quat_identity();
+};
+
+// One bone of a ragdoll as it is to be built (see PhysicsWorld::CreateRagdoll).
+struct RagdollBonePlacement {
+   RagdollBonePose pose;
+   // The bone's rotation relative to its parent bone in the skeleton's bind pose, which the
+   // joint's angles and limits are measured from (see RagdollJoint). Unused for the root bone.
+   rtm::quatf bindRotation = rtm::quat_identity();
+   // The body's velocity as it is built, in world space, for a ragdoll taking over from an
+   // animation that was moving.
+   rtm::vector4f linearVelocity = rtm::vector_zero();
+   rtm::vector4f angularVelocity = rtm::vector_zero();
+};
+
+struct RagdollSettings {
+   // The collision layer of every body (see CollisionLayers.h).
+   uint32_t layer = CollisionLayer::Default;
+   // How much bigger the character is than its skeleton's units, which the definition's shapes
+   // are in (they are in metres before any scale on the character). Densities are kept, so a
+   // ragdoll twice the size is eight times the mass.
+   float scale = 1.0f;
+   // Whether the bodies start kinematic, following targets, or dynamic, simulating.
+   bool isKinematic = true;
+};
+
+// A ragdoll joint's angles, in radians, as of the last step. A ball joint has a swing and a
+// twist; a hinge only an angle.
+struct RagdollJointAngles {
+   // Ball: how far the bone's axis is from the center of the cone, from 0 to pi. Within
+   // RagdollJoint::coneAngle while the joint keeps its limit.
+   float coneAngle = 0.0f;
+   // Ball: how far the bone is twisted about its axis.
+   float twistAngle = 0.0f;
+   // Hinge: its angle, right-handed about the axle.
+   float hingeAngle = 0.0f;
 };
 
 // The ray a CharacterController's ground spring cast down in its last move (see
@@ -166,6 +216,41 @@ struct JointPose {
 // Joints to the world are joined to a static body with no shapes, at the world's origin, which
 // the world makes for the purpose: Box3D joints always join two bodies.
 //
+// Ragdolls
+// --------
+// A ragdoll is a body for each of a few of a skeleton's joints, and a joint holding each to its
+// parent bone's body (see Physics/RagdollDefinition.h). Unlike every other body, its bodies are not
+// built from components: skeleton joints are not entities, and physics knows nothing of skeletons.
+// Instead the RagdollSystem (Scene) creates a ragdoll for an entity, from its definition and each
+// bone's place in the world (CreateRagdoll), and drives it through the calls below. The bodies
+// belong to the entity: queries that hit one report the entity and the bone, and events name the
+// entity. A ragdoll is runtime state, like every body, thrown away by Clear, and destroyed with its
+// entity.
+//
+//  - Bodies are built in the definition's bone order, parents first. Box3D orders its work by when
+//    bodies were made, so ragdolls created in the same order simulate the same.
+//  - Each bone's joint sits at the bone's joint position, with its axis along RagdollJoint::axis
+//    in the bone's frame. Its frame on the parent is that frame carried into the parent by the bind
+//    pose's rotation (RagdollBonePlacement::bindRotation), turned towards coneAxis first if the
+//    cone has one: so the joint's angles, and so its limits, are measured from the bind pose,
+//    whatever pose the ragdoll is built in. Its anchor on the parent is where the bone's joint is
+//    as built.
+//  - A ragdoll's bodies never collide with each other: each ragdoll has a negative Box3D group
+//    index of its own, which Box3D reads as "never collide within the group". They collide with
+//    everything else as their layer does.
+//  - The joints start with the definition's limits, its jointFriction (as a motor held at zero
+//    speed, with that much torque) and, if relaxedHertz is above zero, a spring towards each bone's
+//    relaxedRotation. The RagdollSystem changes the friction and springs before each Update (soft
+//    limits, the relaxed pose; see docs/RagdollPlan.md); the world changes only what it is told.
+//
+// A ragdoll is kinematic or dynamic as a whole. Kinematic bodies follow targets
+// (SetRagdollTargets), as kinematic bodies follow their Transforms: they are given the velocity
+// that carries them there over the frame's steps, pushing dynamic bodies aside, and while paused
+// they are teleported there. That keeps them where an animation has the limbs, for queries, and
+// moving at the limbs' speed, so that switching to dynamic (SetRagdollKinematic) carries on with
+// the velocities they had, rather than dropping from rest. Dynamic bodies simulate, and are read
+// back (GetRagdollBonePose) interpolated between their last two steps, as dynamic bodies are drawn.
+//
 // Threading
 // ---------
 // Update, and every other function, must be called from one thread at a time. Within Update, Box3D
@@ -213,7 +298,7 @@ public:
    // paused, does everything but move and advance.
    void Update(Scene& scene, float deltaTime);
 
-   // Throws the simulation away: every body, the time accumulated towards the next step, and the
+   // Throws the simulation away: every body and ragdoll, the time accumulated towards the next step, and the
    // last frame's events. The next Update builds it again from the scene. The collision layers
    // are settings, and are kept.
    void Clear();
@@ -337,6 +422,62 @@ public:
    // Turns a dynamic body with a torque, in newton metres about the world axis it points along,
    // throughout the next Update's steps, as ApplyForce does.
    void ApplyTorque(Entity entity, rtm::vector4f torque);
+
+   // Builds a ragdoll for entity (see "Ragdolls" above): a body for each of the definition's bones,
+   // placed by bones (one per bone, in the definition's order), and a joint for each bone to its
+   // parent. The entity's existing ragdoll, if it has one, is destroyed first. Throws
+   // std::invalid_argument if the definition is not one physics can build (see
+   // CheckRagdollDefinition), or bones is not one per bone. The bodies are in the simulation at
+   // once: queries see them before the next Update.
+   void CreateRagdoll(Entity entity, const RagdollDefinition& definition, std::span<const RagdollBonePlacement> bones, const RagdollSettings& settings = {});
+
+   // Destroys the entity's ragdoll, if it has one.
+   void DestroyRagdoll(Entity entity);
+
+   bool HasRagdoll(Entity entity) const;
+
+   // Makes the entity's ragdoll kinematic, following its targets, or dynamic, simulating. Either
+   // way, its bodies keep the velocities they have. A ragdoll made kinematic stays where it is
+   // until it is given targets.
+   void SetRagdollKinematic(Entity entity, bool isKinematic);
+   bool IsRagdollKinematic(Entity entity) const;
+
+   // Where a kinematic ragdoll's bodies are to be at the end of the next Update's steps, one per
+   // bone, in world space. Kept for later Updates until changed, and kept while the ragdoll is
+   // dynamic, though it does not follow them then. Does nothing if targets is not one per bone.
+   void SetRagdollTargets(Entity entity, std::span<const RagdollBonePose> targets);
+
+   // Where a ragdoll bone's body is, interpolated between the last two steps (see "The fixed time
+   // step"). None if the entity has no ragdoll, or no such bone.
+   std::optional<RagdollBonePose> GetRagdollBonePose(Entity entity, uint32_t bone) const;
+
+   // A ragdoll bone's body's velocity, in world space, as for an entity's body (see
+   // GetLinearVelocity and GetAngularVelocity). Zero if there is no such bone.
+   rtm::vector4f GetRagdollLinearVelocity(Entity entity, uint32_t bone) const;
+   rtm::vector4f GetRagdollAngularVelocity(Entity entity, uint32_t bone) const;
+
+   // Impulses to a dynamic ragdoll's bone, as for an entity's body (see ApplyImpulse and
+   // ApplyAngularImpulse). Do nothing to a kinematic ragdoll.
+   void ApplyRagdollImpulse(Entity entity, uint32_t bone, rtm::vector4f impulse);
+   void ApplyRagdollImpulse(Entity entity, uint32_t bone, rtm::vector4f impulse, rtm::vector4f point);
+   void ApplyRagdollAngularImpulse(Entity entity, uint32_t bone, rtm::vector4f impulse);
+
+   // The angles of the joint holding a ragdoll bone to its parent, as of the last step. None for
+   // the root bone, which has no joint, or if there is no such bone.
+   std::optional<RagdollJointAngles> GetRagdollJointAngles(Entity entity, uint32_t bone) const;
+
+   // The rotation a bone's joint spring pulls it towards, in the convention of
+   // RagdollBone::relaxedRotation: a change from the bind pose, in the bone's frame. A hinge takes
+   // the part of it that turns about its axle. Wakes the ragdoll if it changes.
+   void SetRagdollJointTarget(Entity entity, uint32_t bone, rtm::quatf rotation);
+
+   // A bone's joint spring: its frequency in hertz, zero for none, and its damping ratio. Wakes the
+   // ragdoll if it changes.
+   void SetRagdollJointSpring(Entity entity, uint32_t bone, float hertz, float dampingRatio);
+
+   // The torque, in newton metres, with which a bone's joint resists turning (as a motor held at
+   // zero speed). Does not wake the ragdoll: friction alone cannot start it moving.
+   void SetRagdollJointFriction(Entity entity, uint32_t bone, float torque);
 
 private:
    struct Impl;

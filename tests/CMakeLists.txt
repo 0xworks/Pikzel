@@ -68,6 +68,7 @@ target_sources(
       Physics/PhysicsThreadingTests.cpp
       Physics/PhysicsWorldTests.cpp
       Physics/PrimitiveColliderTests.cpp
+      Physics/RagdollPhysicsTests.cpp
       Renderer/CameraTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
