@@ -16,7 +16,8 @@ namespace Pikzel {
 
 namespace {
 
-bool ContainsCaseless(const std::string_view text, const std::string_view search) {
+bool
+ContainsCaseless(const std::string_view text, const std::string_view search) {
    const auto match = std::ranges::search(text, search, [](const char a, const char b) {
       return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
    });
@@ -26,7 +27,8 @@ bool ContainsCaseless(const std::string_view text, const std::string_view search
 }
 
 
-std::vector<JointListEntry> MakeJointList(const Skeleton& skeleton) {
+std::vector<JointListEntry>
+MakeJointList(const Skeleton& skeleton) {
    std::vector<JointListEntry> joints;
    joints.reserve(skeleton.GetJointCount());
    for (uint32_t joint = 0; joint < skeleton.GetJointCount(); ++joint) {
@@ -38,7 +40,8 @@ std::vector<JointListEntry> MakeJointList(const Skeleton& skeleton) {
 }
 
 
-std::optional<std::string> DrawJointList(const std::span<const JointListEntry> joints, std::string& search, const std::string& current) {
+std::optional<std::string>
+DrawJointList(const std::span<const JointListEntry> joints, std::string& search, const std::string& current) {
    if (ImGui::IsWindowAppearing()) {
       search.clear();
       ImGui::SetKeyboardFocusHere();
@@ -84,7 +87,8 @@ std::optional<std::string> DrawJointList(const std::span<const JointListEntry> j
 }
 
 
-EditResult JointCombo(std::string& joint, const std::span<const JointListEntry> joints, std::string& search, const std::string_view unknownTooltip) {
+EditResult
+JointCombo(std::string& joint, const std::span<const JointListEntry> joints, std::string& search, const std::string_view unknownTooltip) {
    ImGui::SetNextItemWidth(-FLT_MIN);
    const bool isKnown = joint.empty() || std::ranges::contains(joints, joint, &JointListEntry::name);
    EditResult result;

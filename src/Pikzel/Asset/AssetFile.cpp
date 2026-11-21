@@ -57,7 +57,8 @@ constexpr std::size_t s_MatrixSize = 48;
 
 // --- Writing ---
 
-void WriteHeader(BinaryWriter& writer, const AssetType type, const AssetId id) {
+void
+WriteHeader(BinaryWriter& writer, const AssetType type, const AssetId id) {
    writer.Write(s_Magic);
    writer.Write(s_AssetFileVersion);
    writer.Write(type);
@@ -66,14 +67,16 @@ void WriteHeader(BinaryWriter& writer, const AssetType type, const AssetId id) {
 }
 
 
-void WriteId(BinaryWriter& writer, const AssetId id) {
+void
+WriteId(BinaryWriter& writer, const AssetId id) {
    writer.Write(id.High);
    writer.Write(id.Low);
 }
 
 
 // A flag byte, then the value if there is one.
-void WriteOptionalId(BinaryWriter& writer, const std::optional<AssetId>& id) {
+void
+WriteOptionalId(BinaryWriter& writer, const std::optional<AssetId>& id) {
    writer.Write(static_cast<uint8_t>(id.has_value()));
    if (id) {
       WriteId(writer, *id);
@@ -81,7 +84,8 @@ void WriteOptionalId(BinaryWriter& writer, const std::optional<AssetId>& id) {
 }
 
 
-void WriteOptionalIndex(BinaryWriter& writer, const std::optional<uint32_t>& index) {
+void
+WriteOptionalIndex(BinaryWriter& writer, const std::optional<uint32_t>& index) {
    writer.Write(static_cast<uint8_t>(index.has_value()));
    if (index) {
       writer.Write(*index);
@@ -89,18 +93,21 @@ void WriteOptionalIndex(BinaryWriter& writer, const std::optional<uint32_t>& ind
 }
 
 
-void WriteVector3(BinaryWriter& writer, const rtm::vector4f& vector) {
+void
+WriteVector3(BinaryWriter& writer, const rtm::vector4f& vector) {
    writer.Write(std::array<float, 3>{rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)});
 }
 
 
-void WriteBounds(BinaryWriter& writer, const BoundingBox& bounds) {
+void
+WriteBounds(BinaryWriter& writer, const BoundingBox& bounds) {
    WriteVector3(writer, bounds.min);
    WriteVector3(writer, bounds.max);
 }
 
 
-void WriteTransform(BinaryWriter& writer, const rtm::vqvf& transform) {
+void
+WriteTransform(BinaryWriter& writer, const rtm::vqvf& transform) {
    const rtm::quatf rotation = transform.rotation;
    writer.Write(std::array<float, 4>{rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)});
    WriteVector3(writer, transform.translation);
@@ -109,7 +116,8 @@ void WriteTransform(BinaryWriter& writer, const rtm::vqvf& transform) {
 
 
 // An affine matrix as its four rows of three: the x, y and z axes, then the translation.
-void WriteMatrix(BinaryWriter& writer, const rtm::matrix3x4f& matrix) {
+void
+WriteMatrix(BinaryWriter& writer, const rtm::matrix3x4f& matrix) {
    WriteVector3(writer, matrix.x_axis);
    WriteVector3(writer, matrix.y_axis);
    WriteVector3(writer, matrix.z_axis);
@@ -117,7 +125,8 @@ void WriteMatrix(BinaryWriter& writer, const rtm::matrix3x4f& matrix) {
 }
 
 
-void WriteLight(BinaryWriter& writer, const LightData& light) {
+void
+WriteLight(BinaryWriter& writer, const LightData& light) {
    writer.WriteString(light.name);
    writer.Write(light.type);
    writer.Write(light.color);
@@ -133,7 +142,8 @@ void WriteLight(BinaryWriter& writer, const LightData& light) {
 
 // Reads an enumerator stored as its underlying value, rejecting values past last.
 template<typename Enum>
-Enum ReadEnum(BinaryReader& reader, const Enum last, const std::string_view what) {
+Enum
+ReadEnum(BinaryReader& reader, const Enum last, const std::string_view what) {
    const auto value = reader.Read<std::underlying_type_t<Enum>>();
    if (value > static_cast<std::underlying_type_t<Enum>>(last)) {
       throw std::runtime_error(std::format("{} has the unknown value {}", what, value));
@@ -142,7 +152,8 @@ Enum ReadEnum(BinaryReader& reader, const Enum last, const std::string_view what
 }
 
 
-bool ReadFlag(BinaryReader& reader) {
+bool
+ReadFlag(BinaryReader& reader) {
    const auto flag = reader.Read<uint8_t>();
    if (flag > 1) {
       throw std::runtime_error(std::format("Corrupt data: a flag byte of {}", flag));
@@ -151,7 +162,8 @@ bool ReadFlag(BinaryReader& reader) {
 }
 
 
-AssetId ReadId(BinaryReader& reader) {
+AssetId
+ReadId(BinaryReader& reader) {
    AssetId id;
    id.High = reader.Read<uint64_t>();
    id.Low = reader.Read<uint64_t>();
@@ -159,7 +171,8 @@ AssetId ReadId(BinaryReader& reader) {
 }
 
 
-std::optional<AssetId> ReadOptionalId(BinaryReader& reader) {
+std::optional<AssetId>
+ReadOptionalId(BinaryReader& reader) {
    if (!ReadFlag(reader)) {
       return std::nullopt;
    }
@@ -167,7 +180,8 @@ std::optional<AssetId> ReadOptionalId(BinaryReader& reader) {
 }
 
 
-std::optional<uint32_t> ReadOptionalIndex(BinaryReader& reader) {
+std::optional<uint32_t>
+ReadOptionalIndex(BinaryReader& reader) {
    if (!ReadFlag(reader)) {
       return std::nullopt;
    }
@@ -175,13 +189,15 @@ std::optional<uint32_t> ReadOptionalIndex(BinaryReader& reader) {
 }
 
 
-rtm::vector4f ReadVector3(BinaryReader& reader) {
+rtm::vector4f
+ReadVector3(BinaryReader& reader) {
    const auto values = reader.Read<std::array<float, 3>>();
    return rtm::vector_set(values[0], values[1], values[2], 0.0f);
 }
 
 
-BoundingBox ReadBounds(BinaryReader& reader) {
+BoundingBox
+ReadBounds(BinaryReader& reader) {
    BoundingBox bounds;
    bounds.min = ReadVector3(reader);
    bounds.max = ReadVector3(reader);
@@ -189,7 +205,8 @@ BoundingBox ReadBounds(BinaryReader& reader) {
 }
 
 
-rtm::vqvf ReadTransform(BinaryReader& reader) {
+rtm::vqvf
+ReadTransform(BinaryReader& reader) {
    const auto rotation = reader.Read<std::array<float, 4>>();
    const rtm::vector4f translation = ReadVector3(reader);
    const rtm::vector4f scale = ReadVector3(reader);
@@ -197,7 +214,8 @@ rtm::vqvf ReadTransform(BinaryReader& reader) {
 }
 
 
-rtm::matrix3x4f ReadMatrix(BinaryReader& reader) {
+rtm::matrix3x4f
+ReadMatrix(BinaryReader& reader) {
    const rtm::vector4f x = ReadVector3(reader);
    const rtm::vector4f y = ReadVector3(reader);
    const rtm::vector4f z = ReadVector3(reader);
@@ -206,7 +224,8 @@ rtm::matrix3x4f ReadMatrix(BinaryReader& reader) {
 }
 
 
-LightData ReadLight(BinaryReader& reader) {
+LightData
+ReadLight(BinaryReader& reader) {
    LightData light;
    light.name = reader.ReadString();
    light.type = ReadEnum(reader, LightType::Spot, "A light's type");
@@ -224,7 +243,8 @@ LightData ReadLight(BinaryReader& reader) {
 
 
 // Checks the header, leaving the reader at the start of the asset's data.
-void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetId expectedId) {
+void
+ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetId expectedId) {
    if (reader.Read<std::array<char, 4>>() != s_Magic) {
       throw std::runtime_error("Not a compiled asset file");
    }
@@ -243,7 +263,8 @@ void ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetI
 }
 
 
-void CheckIndex(const uint32_t index, const std::size_t count, const std::string_view what) {
+void
+CheckIndex(const uint32_t index, const std::size_t count, const std::string_view what) {
    if (index >= count) {
       throw std::runtime_error(std::format("Corrupt data: {} {} is out of range (there are {})", what, index, count));
    }
@@ -252,7 +273,8 @@ void CheckIndex(const uint32_t index, const std::size_t count, const std::string
 
 // --- Each asset type's data ---
 
-void WriteData(BinaryWriter& writer, const TextureAsset& texture) {
+void
+WriteData(BinaryWriter& writer, const TextureAsset& texture) {
    writer.WriteString(texture.name);
    writer.Write(texture.width);
    writer.Write(texture.height);
@@ -264,7 +286,8 @@ void WriteData(BinaryWriter& writer, const TextureAsset& texture) {
 
 
 // Everything about a texture but its texels, which follow.
-void ReadTextureDescription(BinaryReader& reader, TextureAsset& texture) {
+void
+ReadTextureDescription(BinaryReader& reader, TextureAsset& texture) {
    texture.name = reader.ReadString();
    texture.width = reader.Read<uint32_t>();
    texture.height = reader.Read<uint32_t>();
@@ -277,7 +300,8 @@ void ReadTextureDescription(BinaryReader& reader, TextureAsset& texture) {
 }
 
 
-void ReadData(BinaryReader& reader, TextureAsset& texture) {
+void
+ReadData(BinaryReader& reader, TextureAsset& texture) {
    ReadTextureDescription(reader, texture);
    texture.texels = reader.ReadVector<std::byte>();
    if (texture.texels.size() != GetImageSize(texture.format, texture.width, texture.height, texture.mipCount)) {
@@ -286,7 +310,8 @@ void ReadData(BinaryReader& reader, TextureAsset& texture) {
 }
 
 
-void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
+void
+WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.WriteString(material.name);
    writer.Write(material.baseWeight);
    writer.Write(material.baseColor);
@@ -344,7 +369,8 @@ void WriteData(BinaryWriter& writer, const MaterialAsset& material) {
 }
 
 
-void ReadData(BinaryReader& reader, MaterialAsset& material) {
+void
+ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.name = reader.ReadString();
    material.baseWeight = reader.Read<float>();
    material.baseColor = reader.Read<std::array<float, 3>>();
@@ -402,7 +428,8 @@ void ReadData(BinaryReader& reader, MaterialAsset& material) {
 }
 
 
-void WriteSkin(BinaryWriter& writer, const MeshSkin& skin) {
+void
+WriteSkin(BinaryWriter& writer, const MeshSkin& skin) {
    WriteId(writer, skin.skeleton);
    writer.WriteVector(skin.joints);
    writer.WriteCount(skin.inverseBindMatrices.size());
@@ -418,7 +445,8 @@ void WriteSkin(BinaryWriter& writer, const MeshSkin& skin) {
 
 // Skinning reads these joints and vertices on the GPU, so they are checked here, once, like a
 // submesh's ranges.
-MeshSkin ReadSkin(BinaryReader& reader, const std::size_t vertexCount) {
+MeshSkin
+ReadSkin(BinaryReader& reader, const std::size_t vertexCount) {
    MeshSkin skin;
    skin.skeleton = ReadId(reader);
    skin.joints = reader.ReadVector<uint16_t>();
@@ -442,7 +470,8 @@ MeshSkin ReadSkin(BinaryReader& reader, const std::size_t vertexCount) {
 }
 
 
-void WriteData(BinaryWriter& writer, const MeshAsset& mesh) {
+void
+WriteData(BinaryWriter& writer, const MeshAsset& mesh) {
    writer.WriteString(mesh.name);
    // MeshVertex has no padding (it is all floats), so vertices are written as they are.
    writer.WriteVector(mesh.vertices);
@@ -464,7 +493,8 @@ void WriteData(BinaryWriter& writer, const MeshAsset& mesh) {
 }
 
 
-void ReadData(BinaryReader& reader, MeshAsset& mesh) {
+void
+ReadData(BinaryReader& reader, MeshAsset& mesh) {
    mesh.name = reader.ReadString();
    mesh.vertices = reader.ReadVector<MeshVertex>();
    mesh.indices = reader.ReadVector<uint32_t>();
@@ -493,7 +523,8 @@ void ReadData(BinaryReader& reader, MeshAsset& mesh) {
 }
 
 
-void WriteData(BinaryWriter& writer, const ModelAsset& model) {
+void
+WriteData(BinaryWriter& writer, const ModelAsset& model) {
    writer.WriteString(model.name);
    writer.WriteCount(model.nodes.size());
    for (const ModelNode& node : model.nodes) {
@@ -518,7 +549,8 @@ void WriteData(BinaryWriter& writer, const ModelAsset& model) {
 }
 
 
-void ReadData(BinaryReader& reader, ModelAsset& model) {
+void
+ReadData(BinaryReader& reader, ModelAsset& model) {
    model.name = reader.ReadString();
    model.nodes.resize(reader.ReadCount(s_MinNodeSize));
    for (ModelNode& node : model.nodes) {
@@ -564,7 +596,8 @@ void ReadData(BinaryReader& reader, ModelAsset& model) {
 // without an upper limit, which 8-bit formats cannot hold. Half floats (or BC6H, through KTX)
 // would halve the file, and are where this should go once files get large; for now the
 // importer keeps panoramas small instead (see AssetDatabase.cpp).
-void WriteData(BinaryWriter& writer, const EnvironmentAsset& environment) {
+void
+WriteData(BinaryWriter& writer, const EnvironmentAsset& environment) {
    writer.WriteString(environment.name);
    writer.Write(environment.panorama.width);
    writer.Write(environment.panorama.height);
@@ -572,7 +605,8 @@ void WriteData(BinaryWriter& writer, const EnvironmentAsset& environment) {
 }
 
 
-void ReadData(BinaryReader& reader, EnvironmentAsset& environment) {
+void
+ReadData(BinaryReader& reader, EnvironmentAsset& environment) {
    environment.name = reader.ReadString();
    HdrImageData& panorama = environment.panorama;
    panorama.width = reader.Read<uint32_t>();
@@ -587,7 +621,8 @@ void ReadData(BinaryReader& reader, EnvironmentAsset& environment) {
 // Only what the skeleton was made from is written. Its derived data (model-space rest
 // transforms, joint lengths) is computed again when it is read, which is cheap and keeps the
 // file from holding two versions of the same thing that could disagree.
-void WriteData(BinaryWriter& writer, const SkeletonAsset& asset) {
+void
+WriteData(BinaryWriter& writer, const SkeletonAsset& asset) {
    const Skeleton& skeleton = asset.skeleton;
    writer.WriteString(asset.name);
    writer.WriteCount(skeleton.GetJointCount());
@@ -599,7 +634,8 @@ void WriteData(BinaryWriter& writer, const SkeletonAsset& asset) {
 }
 
 
-void ReadData(BinaryReader& reader, SkeletonAsset& asset) {
+void
+ReadData(BinaryReader& reader, SkeletonAsset& asset) {
    asset.name = reader.ReadString();
    const std::size_t jointCount = reader.ReadCount(s_MinJointSize);
    std::vector<std::string> names(jointCount);
@@ -623,7 +659,8 @@ void ReadData(BinaryReader& reader, SkeletonAsset& asset) {
 // Then its root track, seven floats a frame (rotation, then translation: its scale is always
 // 1), its events, each a name and a time, and whether it is additive. Its tracks' ranges, and its events' times, are
 // checked by the clip itself when it is read.
-void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
+void
+WriteData(BinaryWriter& writer, const ClipAsset& asset) {
    const Clip& clip = asset.clip;
    writer.WriteString(asset.name);
    WriteId(writer, asset.skeleton);
@@ -665,7 +702,8 @@ void WriteData(BinaryWriter& writer, const ClipAsset& asset) {
 }
 
 
-void ReadData(BinaryReader& reader, ClipAsset& asset) {
+void
+ReadData(BinaryReader& reader, ClipAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
    const auto duration = reader.Read<float>();
@@ -720,7 +758,8 @@ void ReadData(BinaryReader& reader, ClipAsset& asset) {
 // Target Transforms (target and slots). A blend
 // space's triangulation is not written: the graph works it out again from the points when it is
 // read. The graph checks its own indices when it is read.
-void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
+void
+WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
    const CompiledAnimationGraph& graph = asset.graph;
    writer.WriteString(asset.name);
    WriteId(writer, asset.skeleton);
@@ -837,7 +876,8 @@ void WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
 }
 
 
-void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
+void
+ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
    // A node is a byte of kind, eleven uint32s, two flags and its source path's count.
@@ -975,7 +1015,8 @@ void ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
 
 // A bone mask's skeleton, then its weights, each a joint's name and its weight, in the order of
 // their names.
-void WriteData(BinaryWriter& writer, const BoneMaskAsset& asset) {
+void
+WriteData(BinaryWriter& writer, const BoneMaskAsset& asset) {
    writer.WriteString(asset.name);
    WriteId(writer, asset.skeleton);
    writer.WriteCount(asset.mask.weights.size());
@@ -986,7 +1027,8 @@ void WriteData(BinaryWriter& writer, const BoneMaskAsset& asset) {
 }
 
 
-void ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
+void
+ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
    // A weight is at least its name's length and its value.
@@ -1000,7 +1042,8 @@ void ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
 
 // A ragdoll's skeleton and joint friction, then its bones in order, each its joint, its parent,
 // its shape (every field, whatever the type, as the editor keeps them) and its constraint.
-void WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
+void
+WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
    writer.WriteString(asset.name);
    WriteId(writer, asset.skeleton);
    writer.Write(asset.ragdoll.jointFriction);
@@ -1029,7 +1072,8 @@ void WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
 }
 
 
-void ReadData(BinaryReader& reader, RagdollAsset& asset) {
+void
+ReadData(BinaryReader& reader, RagdollAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
    asset.ragdoll.jointFriction = reader.Read<float>();
@@ -1067,7 +1111,8 @@ void ReadData(BinaryReader& reader, RagdollAsset& asset) {
 
 
 template<typename T>
-std::vector<std::byte> Serialize(const AssetId id, const T& asset) {
+std::vector<std::byte>
+Serialize(const AssetId id, const T& asset) {
    BinaryWriter writer;
    WriteHeader(writer, AssetTraits<T>::Type, id);
    WriteData(writer, asset);
@@ -1077,69 +1122,82 @@ std::vector<std::byte> Serialize(const AssetId id, const T& asset) {
 }
 
 
-uint32_t GetAssetFileVersion() {
+uint32_t
+GetAssetFileVersion() {
    return s_AssetFileVersion;
 }
 
 
-std::filesystem::path GetCompiledAssetPath(const std::filesystem::path& directory, const AssetId id) {
+std::filesystem::path
+GetCompiledAssetPath(const std::filesystem::path& directory, const AssetId id) {
    const std::string name = std::format("{}", id);
    return directory / name.substr(0, 2) / (name + std::string(CompiledAssetExtension));
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const TextureAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const TextureAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const MaterialAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const MaterialAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const MeshAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const MeshAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const ModelAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const ModelAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const EnvironmentAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const EnvironmentAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const ClipAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const ClipAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const SkeletonAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const SkeletonAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const AnimationGraphAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const AnimationGraphAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const BoneMaskAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const BoneMaskAsset& asset) {
    return Serialize(id, asset);
 }
 
 
-std::vector<std::byte> SerializeAsset(const AssetId id, const RagdollAsset& asset) {
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const RagdollAsset& asset) {
    return Serialize(id, asset);
 }
 
 
 template<typename T>
-T DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
+T
+DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
    BinaryReader reader(data);
    ReadHeader(reader, AssetTraits<T>::Type, id);
    T asset;
@@ -1152,7 +1210,8 @@ T DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
 
 
 template<typename T>
-void WriteAssetFile(const std::filesystem::path& directory, const AssetId id, const T& asset) {
+void
+WriteAssetFile(const std::filesystem::path& directory, const AssetId id, const T& asset) {
    const std::filesystem::path path = GetCompiledAssetPath(directory, id);
    std::filesystem::create_directories(path.parent_path());
    Filesystem::WriteFile(path, SerializeAsset(id, asset));
@@ -1160,7 +1219,8 @@ void WriteAssetFile(const std::filesystem::path& directory, const AssetId id, co
 
 
 template<typename T>
-T ReadAssetFile(const std::filesystem::path& directory, const AssetId id) {
+T
+ReadAssetFile(const std::filesystem::path& directory, const AssetId id) {
    const std::filesystem::path path = GetCompiledAssetPath(directory, id);
    try {
       return DeserializeAsset<T>(Filesystem::ReadBinaryFile(path), id);
@@ -1172,7 +1232,8 @@ T ReadAssetFile(const std::filesystem::path& directory, const AssetId id) {
 
 // The description comes before the texels, so the first few kilobytes of the file hold it, unless
 // the texture has an unusually long name.
-TextureAsset ReadTextureDescription(const std::filesystem::path& directory, const AssetId id) {
+TextureAsset
+ReadTextureDescription(const std::filesystem::path& directory, const AssetId id) {
    constexpr std::size_t s_PrefixSize = 64 * 1024;
    const std::filesystem::path path = GetCompiledAssetPath(directory, id);
    try {

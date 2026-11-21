@@ -27,7 +27,8 @@ struct GroundAxes {
 
 // The vector with its height removed, and stretched to unit length, or zero if it has no length
 // along the ground (it points straight up or down).
-rtm::vector4f FlattenOntoGround(const rtm::vector4f vector) {
+rtm::vector4f
+FlattenOntoGround(const rtm::vector4f vector) {
    const rtm::vector4f flat = rtm::vector_set(rtm::vector_get_x(vector), 0.0f, rtm::vector_get_z(vector));
    const float length = rtm::vector_length3(flat);
    return length > 1e-4f ? rtm::vector_div(flat, rtm::vector_set(length)) : rtm::vector_zero();
@@ -36,7 +37,8 @@ rtm::vector4f FlattenOntoGround(const rtm::vector4f vector) {
 
 // Forward is the way the camera looks, flattened onto the ground. A camera looking straight down
 // has no such direction; the top of the screen is then the way forward, so its up axis is used.
-GroundAxes FindGroundAxes(const Scene& scene, const CameraSystem& cameras) {
+GroundAxes
+FindGroundAxes(const Scene& scene, const CameraSystem& cameras) {
    rtm::vector4f forward = rtm::vector_set(0.0f, 0.0f, -1.0f);
    if (const Entity camera = cameras.GetActiveCamera(scene); !camera.IsNull()) {
       const rtm::quatf rotation = scene.ComputeWorldTransform(camera).Rotation;
@@ -53,20 +55,23 @@ GroundAxes FindGroundAxes(const Scene& scene, const CameraSystem& cameras) {
 
 // The angle about +Y that turns +Z to point along direction (which need not be unit length):
 // turning +Z by yaw gives (sin yaw, 0, cos yaw).
-float GetYaw(const rtm::vector4f direction) {
+float
+GetYaw(const rtm::vector4f direction) {
    return std::atan2(rtm::vector_get_x(direction), rtm::vector_get_z(direction));
 }
 
 
 // The same angle, between -pi and pi, so that turning by it takes the shorter way round.
-float WrapAngle(const float angle) {
+float
+WrapAngle(const float angle) {
    constexpr float pi = std::numbers::pi_v<float>;
    return angle - 2.0f * pi * std::round(angle / (2.0f * pi));
 }
 
 
 // Moves value towards target by at most maxStep, or all the way if maxStep is not positive.
-float MoveTowards(const float value, const float target, const float maxStep) {
+float
+MoveTowards(const float value, const float target, const float maxStep) {
    if (maxStep <= 0.0f) {
       return target;
    }
@@ -76,24 +81,28 @@ float MoveTowards(const float value, const float target, const float maxStep) {
 
 // An action's value, or nothing for an unnamed action. A name the project has not defined also
 // reads as nothing, and InputMap warns about it once.
-rtm::float2f ReadAxis2D(const InputMap& actions, const std::string& action) {
+rtm::float2f
+ReadAxis2D(const InputMap& actions, const std::string& action) {
    return action.empty() ? rtm::float2f{0.0f, 0.0f} : actions.GetAxis2D(action);
 }
 
 
-bool IsDown(const InputMap& actions, const std::string& action) {
+bool
+IsDown(const InputMap& actions, const std::string& action) {
    return !action.empty() && actions.IsDown(action);
 }
 
 
-bool IsPressed(const InputMap& actions, const std::string& action) {
+bool
+IsPressed(const InputMap& actions, const std::string& action) {
    return !action.empty() && actions.IsPressed(action);
 }
 
 }
 
 
-void PlayerCharacterSystem::Update(GameplayContext& context) {
+void
+PlayerCharacterSystem::Update(GameplayContext& context) {
    Scene& scene = context.scene;
    const float deltaTime = context.deltaTime;
    const GroundAxes axes = FindGroundAxes(scene, context.cameras);

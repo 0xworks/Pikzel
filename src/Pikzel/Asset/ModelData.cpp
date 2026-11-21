@@ -14,19 +14,22 @@ namespace Pikzel {
 namespace {
 
 // A key's value. A cubic spline's keys each have an in-tangent, value and out-tangent.
-rtm::vector4f GetKeyValue(const AnimationChannelData& channel, const std::size_t key) {
+rtm::vector4f
+GetKeyValue(const AnimationChannelData& channel, const std::size_t key) {
    return channel.interpolation == AnimationInterpolation::CubicSpline ? channel.values[key * 3 + 1] : channel.values[key];
 }
 
 
-rtm::vector4f Normalize(const rtm::vector4f quaternion) {
+rtm::vector4f
+Normalize(const rtm::vector4f quaternion) {
    return rtm::quat_to_vector(rtm::quat_normalize(rtm::vector_to_quat(quaternion)));
 }
 
 }
 
 
-void SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissive) {
+void
+SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissive) {
    const float peak = std::max({emissive[0], emissive[1], emissive[2]});
    if (!(peak > 0.0f)) {
       material.emissionLuminance = 0.0f;
@@ -38,12 +41,14 @@ void SetGltfEmission(MaterialData& material, const std::array<float, 3>& emissiv
 }
 
 
-bool NeedsTangents(const MaterialData& material) {
+bool
+NeedsTangents(const MaterialData& material) {
    return material.normalImage || (material.coatWeight > 0.0f && material.coatNormalImage) || material.specularRoughnessAnisotropy > 0.0f;
 }
 
 
-std::vector<rtm::matrix3x4f> ComputeWorldTransforms(const ModelData& model) {
+std::vector<rtm::matrix3x4f>
+ComputeWorldTransforms(const ModelData& model) {
    std::vector<rtm::matrix3x4f> world(model.nodes.size(), rtm::matrix_identity());
    std::vector<bool> isVisited(model.nodes.size(), false);
 
@@ -77,7 +82,8 @@ std::vector<rtm::matrix3x4f> ComputeWorldTransforms(const ModelData& model) {
 }
 
 
-rtm::vector4f SampleAnimationChannel(const AnimationChannelData& channel, const float time) {
+rtm::vector4f
+SampleAnimationChannel(const AnimationChannelData& channel, const float time) {
    const bool isRotation = channel.path == AnimationPath::Rotation;
    const auto finish = [&](const rtm::vector4f value) {
       return isRotation ? Normalize(value) : value;

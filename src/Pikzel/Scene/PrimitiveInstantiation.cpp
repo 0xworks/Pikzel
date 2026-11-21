@@ -8,7 +8,8 @@
 
 namespace Pikzel {
 
-Collider MakePrimitiveCollider(const PrimitiveShape shape) {
+Collider
+MakePrimitiveCollider(const PrimitiveShape shape) {
    using Size = PrimitiveDimensions;
    switch (shape) {
       case PrimitiveShape::Box:
@@ -34,7 +35,8 @@ Collider MakePrimitiveCollider(const PrimitiveShape shape) {
 }
 
 
-Entity InstantiatePrimitive(Scene& scene, const PrimitiveShape shape, const Entity parent) {
+Entity
+InstantiatePrimitive(Scene& scene, const PrimitiveShape shape, const Entity parent) {
    const Entity entity = scene.CreateEntity(std::string(GetPrimitiveName(shape)), parent);
    scene.Add<MeshInstance>(entity, MeshInstance{.Mesh = GetPrimitiveMeshId(shape)});
    scene.Add<Collider>(entity, MakePrimitiveCollider(shape));

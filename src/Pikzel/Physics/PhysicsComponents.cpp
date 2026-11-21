@@ -43,7 +43,8 @@ constexpr float Pi = std::numbers::pi_v<float>;
 // reference across it (see JointFrame). The axes are given in the entity's local space and scaled
 // with it, as a direction between two points of the body is; then made unit length and square to
 // each other by Gram-Schmidt: X loses its part along Z, and Y is Z cross X.
-rtm::quatf MakeJointRotation(const rtm::vector4f axis, const rtm::vector4f reference, const rtm::vector4f scale) {
+rtm::quatf
+MakeJointRotation(const rtm::vector4f axis, const rtm::vector4f reference, const rtm::vector4f scale) {
    const rtm::vector4f z = rtm::vector_normalize3(rtm::vector_mul(axis, scale), rtm::vector_set(0.0f, 0.0f, 1.0f));
    const auto across = [&](const rtm::vector4f direction) {
       const rtm::vector4f scaled = rtm::vector_mul(direction, scale);
@@ -67,7 +68,8 @@ rtm::quatf MakeJointRotation(const rtm::vector4f axis, const rtm::vector4f refer
 // The fields every joint has, first and in the same order on each, so that they line up in the
 // editor.
 template<typename T>
-void AddCommonJointFields(ComponentBuilder<T>& builder) {
+void
+AddCommonJointFields(ComponentBuilder<T>& builder) {
    builder.template Field<&T::ConnectedBody>("connectedBody", {.hint = FieldHint::Entity})
       .template Vector3Field<&T::Anchor>("anchor", {.speed = 0.01f, .unit = "m"})
       .template Field<&T::CollideConnected>("collideConnected")
@@ -79,7 +81,8 @@ void AddCommonJointFields(ComponentBuilder<T>& builder) {
 // IsBroken is runtime state, like the readings, so it is not saved; but it can be cleared in the
 // editor while the scene plays, to mend the joint.
 template<typename T>
-void AddBrokenField(ComponentBuilder<T>& builder) {
+void
+AddBrokenField(ComponentBuilder<T>& builder) {
    builder.template Field<&T::IsBroken>("isBroken", {.label = "Broken", .isSaved = false});
 }
 
@@ -98,7 +101,8 @@ constexpr FieldSettings s_HalfTurnAngle = {.hint = FieldHint::Angle, .min = -0.9
 }
 
 
-void FitCollider(Collider& collider, const rtm::vector4f boundsMin, const rtm::vector4f boundsMax, const rtm::vector4f scale) {
+void
+FitCollider(Collider& collider, const rtm::vector4f boundsMin, const rtm::vector4f boundsMax, const rtm::vector4f scale) {
    const rtm::vector4f absScale = rtm::vector_abs(scale);
    const float sx = rtm::vector_get_x(absScale);
    const float sy = rtm::vector_get_y(absScale);
@@ -152,7 +156,8 @@ void FitCollider(Collider& collider, const rtm::vector4f boundsMin, const rtm::v
 }
 
 
-CharacterCapsule GetCharacterCapsule(const CharacterController& controller) {
+CharacterCapsule
+GetCharacterCapsule(const CharacterController& controller) {
    const float radius = std::max(controller.Radius, 0.01f);
    const float height = std::max(controller.Height, 2.0f * radius);
    const float stepHeight = std::clamp(controller.StepHeight, 0.0f, height - 2.0f * radius);
@@ -161,7 +166,8 @@ CharacterCapsule GetCharacterCapsule(const CharacterController& controller) {
 }
 
 
-void FitCharacterController(CharacterController& controller, const rtm::vector4f boundsMin, const rtm::vector4f boundsMax, const rtm::vector4f scale) {
+void
+FitCharacterController(CharacterController& controller, const rtm::vector4f boundsMin, const rtm::vector4f boundsMax, const rtm::vector4f scale) {
    const rtm::vector4f absScale = rtm::vector_abs(scale);
    const float sx = rtm::vector_get_x(absScale);
    const float sy = rtm::vector_get_y(absScale);
@@ -184,44 +190,52 @@ void FitCharacterController(CharacterController& controller, const rtm::vector4f
 }
 
 
-float GetCharacterFootOffset(const rtm::vector4f boundsMin, const rtm::vector4f scale) {
+float
+GetCharacterFootOffset(const rtm::vector4f boundsMin, const rtm::vector4f scale) {
    const float bottom = rtm::vector_get_y(boundsMin);
    const float scaleY = rtm::vector_get_y(scale);
    return bottom * std::abs(scaleY);
 }
 
 
-JointFrame GetJointFrame(const HingeJoint& joint, const rtm::vector4f scale) {
+JointFrame
+GetJointFrame(const HingeJoint& joint, const rtm::vector4f scale) {
    return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, rtm::vector_set(1.0f, 0.0f, 0.0f), scale)};
 }
 
 
-JointFrame GetJointFrame(const SliderJoint& joint, const rtm::vector4f scale) {
+JointFrame
+GetJointFrame(const SliderJoint& joint, const rtm::vector4f scale) {
    return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, rtm::vector_set(1.0f, 0.0f, 0.0f), scale)};
 }
 
 
-JointFrame GetJointFrame(const BallJoint& joint, const rtm::vector4f scale) {
+JointFrame
+GetJointFrame(const BallJoint& joint, const rtm::vector4f scale) {
    return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, rtm::vector_set(1.0f, 0.0f, 0.0f), scale)};
 }
 
 
-JointFrame GetJointFrame(const FixedJoint& joint, const rtm::vector4f scale) {
+JointFrame
+GetJointFrame(const FixedJoint& joint, const rtm::vector4f scale) {
    return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = rtm::quat_identity()};
 }
 
 
-JointFrame GetJointFrame(const DistanceJoint& joint, const rtm::vector4f scale) {
+JointFrame
+GetJointFrame(const DistanceJoint& joint, const rtm::vector4f scale) {
    return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = rtm::quat_identity()};
 }
 
 
-JointFrame GetJointFrame(const WheelJoint& joint, const rtm::vector4f scale) {
+JointFrame
+GetJointFrame(const WheelJoint& joint, const rtm::vector4f scale) {
    return {.position = rtm::vector_mul(joint.Anchor, scale), .rotation = MakeJointRotation(joint.Axis, joint.SuspensionAxis, scale)};
 }
 
 
-void RegisterPhysicsComponents(ComponentRegistry& registry) {
+void
+RegisterPhysicsComponents(ComponentRegistry& registry) {
    // The runtime state (a body's velocity, a character's vertical speed) is not registered, so it
    // is neither saved nor shown.
 

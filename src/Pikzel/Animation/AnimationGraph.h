@@ -59,7 +59,8 @@ enum class AnimationNodeKind : uint8_t {
 };
 
 // Whether a node of the kind takes the poses of other nodes, rather than making one from a clip.
-constexpr bool TakesPoses(const AnimationNodeKind kind) {
+constexpr bool
+TakesPoses(const AnimationNodeKind kind) {
    return kind != AnimationNodeKind::PlayClip && kind != AnimationNodeKind::SampleClip;
 }
 

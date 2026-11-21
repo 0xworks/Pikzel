@@ -21,7 +21,8 @@ namespace Pikzel {
 
 namespace {
 
-std::string GetSourceLabel(const InputSource& source) {
+std::string
+GetSourceLabel(const InputSource& source) {
    return std::visit(
       []<typename Code>(const Code code) {
          if constexpr (std::is_same_v<Code, Key>) {
@@ -37,7 +38,8 @@ std::string GetSourceLabel(const InputSource& source) {
 }
 
 
-std::string GetBindingLabel(const InputBinding& binding, const InputActionType type) {
+std::string
+GetBindingLabel(const InputBinding& binding, const InputActionType type) {
    std::string label = GetSourceLabel(binding.source);
    if (binding.scale != 1.0f) {
       label += std::format(" x{:g}", binding.scale);
@@ -49,7 +51,8 @@ std::string GetBindingLabel(const InputBinding& binding, const InputActionType t
 }
 
 
-std::string GetValueLabel(const InputActionType type, const rtm::float2f value) {
+std::string
+GetValueLabel(const InputActionType type, const rtm::float2f value) {
    switch (type) {
       case InputActionType::Button:
          return value.x >= 0.5f ? "Down" : "Up";
@@ -75,7 +78,8 @@ InputPanel::InputPanel(const World& world)
 }
 
 
-void InputPanel::OnImGui(EditorContext& context) {
+void
+InputPanel::OnImGui(EditorContext& context) {
    if (context.isInputCaptured) {
       ImGui::TextColored(Theme::Accent, "The game has the mouse and keyboard. Press Esc to take them back.");
    } else if (context.isPlaying) {
@@ -94,7 +98,8 @@ void InputPanel::OnImGui(EditorContext& context) {
 }
 
 
-void InputPanel::DrawActions() {
+void
+InputPanel::DrawActions() {
    const InputMap& map = m_World.GetInputMap();
    if (map.GetActions().empty()) {
       ImGui::TextWrapped("The project has no input actions. They are listed under \"inputActions\" in %s, at the top of the project. See docs/Input.md.", std::string(ProjectSettingsFileName).c_str());
@@ -145,7 +150,8 @@ void InputPanel::DrawActions() {
 }
 
 
-void InputPanel::DrawDevices() {
+void
+InputPanel::DrawDevices() {
    const PropertyTable table("Devices");
    if (!table) {
       return;

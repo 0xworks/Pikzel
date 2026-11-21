@@ -25,7 +25,8 @@ using Catch::Matchers::ContainsSubstring;
 
 namespace {
 
-pk::NodeRegistry CreateRegistry() {
+pk::NodeRegistry
+CreateRegistry() {
    pk::NodeRegistry registry;
    MathGraph::RegisterMathNodes(registry);
    GraphTest::RegisterTestNodes(registry);
@@ -33,14 +34,16 @@ pk::NodeRegistry CreateRegistry() {
 }
 
 
-pk::NodeId FindNodeOfType(const pk::Graph& graph, const std::string_view type) {
+pk::NodeId
+FindNodeOfType(const pk::Graph& graph, const std::string_view type) {
    const auto nodes = graph.GetNodes();
    const auto node = std::ranges::find(nodes, type, &pk::Node::type);
    return node != nodes.end() ? node->id : pk::NodeId::Invalid;
 }
 
 
-bool HasDiagnostic(const std::vector<pk::Diagnostic>& diagnostics, const std::string_view text) {
+bool
+HasDiagnostic(const std::vector<pk::Diagnostic>& diagnostics, const std::string_view text) {
    return std::ranges::any_of(diagnostics, [text](const pk::Diagnostic& diagnostic) {
       return diagnostic.message.find(text) != std::string::npos;
    });
@@ -263,7 +266,8 @@ struct GainNode {
 
 // Version 1 of "test.gain" called its property "gain" and its input "in"; version 2 calls them
 // "amount" and "input".
-pk::NodeRegistry CreateGainRegistry(const uint32_t version) {
+pk::NodeRegistry
+CreateGainRegistry(const uint32_t version) {
    pk::NodeRegistry registry = CreateRegistry();
    auto builder = registry.RegisterNode<GainNode>("test.gain", {.graphKinds = {GraphTest::OuterKind}, .version = version});
    builder.Field<&GainNode::Amount>(version == 1 ? "gain" : "amount")

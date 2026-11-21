@@ -95,7 +95,8 @@ static_assert(sizeof(MaterialConstants) == 192);
 }
 
 
-uint32_t GetMaterialFeatures(const MaterialAsset& material) {
+uint32_t
+GetMaterialFeatures(const MaterialAsset& material) {
    uint32_t features = 0;
    if (material.coatWeight > 0.0f) {
       features |= MaterialFeatureCoat;
@@ -123,7 +124,8 @@ uint32_t GetMaterialFeatures(const MaterialAsset& material) {
 }
 
 
-std::array<std::optional<AssetId>, s_MaterialTextureCount> GetMaterialTextureIds(const MaterialAsset& material) {
+std::array<std::optional<AssetId>, s_MaterialTextureCount>
+GetMaterialTextureIds(const MaterialAsset& material) {
    const uint32_t features = GetMaterialFeatures(material);
    const auto ifUsed = [features](const uint32_t feature, const std::optional<AssetId>& texture) -> std::optional<AssetId> {
       return (features & feature) != 0 ? texture : std::nullopt;
@@ -150,7 +152,8 @@ std::array<std::optional<AssetId>, s_MaterialTextureCount> GetMaterialTextureIds
 }
 
 
-DescriptorSetLayout GetMaterialSetLayout() {
+DescriptorSetLayout
+GetMaterialSetLayout() {
    return {
       .registerSpace = 2,
       .ranges = {
@@ -178,7 +181,8 @@ DescriptorSetLayout GetMaterialSetLayout() {
 }
 
 
-Texture UploadTexture(GraphicsDevice& device, const TextureAsset& texture) {
+Texture
+UploadTexture(GraphicsDevice& device, const TextureAsset& texture) {
    const bool isSrgb = texture.colorSpace == ColorSpace::Srgb;
    Format format = Format::Unknown;
    switch (texture.format) {
@@ -206,7 +210,8 @@ Texture UploadTexture(GraphicsDevice& device, const TextureAsset& texture) {
 }
 
 
-GpuMesh UploadMesh(GraphicsDevice& device, const MeshAsset& mesh) {
+GpuMesh
+UploadMesh(GraphicsDevice& device, const MeshAsset& mesh) {
    // A buffer cannot be empty, so a mesh without geometry gets a placeholder (which nothing
    // draws from).
    const MeshVertex placeholderVertex = {};
@@ -267,7 +272,8 @@ GpuMesh UploadMesh(GraphicsDevice& device, const MeshAsset& mesh) {
 
 namespace {
 
-MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
+MaterialConstants
+MakeMaterialConstants(const MaterialAsset& material) {
    // Only cut-out materials discard fragments. For the others a cutoff of 0 never does,
    // whatever the texture's alpha.
    //
@@ -322,7 +328,8 @@ MaterialConstants MakeMaterialConstants(const MaterialAsset& material) {
 }
 
 
-Buffer CreateMaterialConstants(GraphicsDevice& device, const MaterialAsset& material) {
+Buffer
+CreateMaterialConstants(GraphicsDevice& device, const MaterialAsset& material) {
    const MaterialConstants constants = MakeMaterialConstants(material);
    return Buffer(device, BufferUsage::Constant, std::as_bytes(std::span(&constants, 1)));
 }
@@ -330,7 +337,8 @@ Buffer CreateMaterialConstants(GraphicsDevice& device, const MaterialAsset& mate
 
 // Everything about a GPU material that follows from the material asset, other than its constant
 // buffer: the flags that choose its pipeline, the textures it uses, and its descriptor set.
-void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+void
+BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
    gpuMaterial.isBlended = material.alphaMode == AlphaMode::Blend;
    gpuMaterial.isTransmissive = (GetMaterialFeatures(material) & MaterialFeatureTransmission) != 0;
    gpuMaterial.isAlphaTested = material.alphaMode == AlphaMode::Mask;
@@ -367,7 +375,8 @@ void BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const
 }
 
 
-GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+GpuMaterial
+CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
    GpuMaterial gpuMaterial{
       .constants = CreateMaterialConstants(device, material),
       .descriptorSet = DescriptorSet(device, pipeline, setIndex),
@@ -379,7 +388,8 @@ GpuMaterial CreateMaterial(GraphicsDevice& device, const Pipeline& pipeline, con
 
 // The constants are in device-local memory, which the CPU cannot write, so a new buffer is made
 // for them. Buffers, unlike descriptor sets, are freed when destroyed.
-void UpdateMaterial(GraphicsDevice& device, GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
+void
+UpdateMaterial(GraphicsDevice& device, GpuMaterial& gpuMaterial, const MaterialAsset& material, const MaterialTextures& textures, const Sampler& sampler) {
    gpuMaterial.constants = CreateMaterialConstants(device, material);
    BindMaterial(gpuMaterial, material, textures, sampler);
 }

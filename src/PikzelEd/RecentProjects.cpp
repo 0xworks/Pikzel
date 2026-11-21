@@ -23,7 +23,8 @@ constexpr int64_t s_Version = 1;
 
 
 // "D:/Games/Robots/" and "D:/Games/Tools/../Robots" are the same project as "D:/Games/Robots".
-std::filesystem::path Normalise(const std::filesystem::path& path) {
+std::filesystem::path
+Normalise(const std::filesystem::path& path) {
    std::filesystem::path normal = std::filesystem::absolute(path).lexically_normal();
    if (!normal.has_filename() && normal.has_relative_path()) {
       normal = normal.parent_path();
@@ -40,12 +41,14 @@ RecentProjects::RecentProjects(std::filesystem::path file)
 }
 
 
-const std::vector<RecentProject>& RecentProjects::Get() const {
+const std::vector<RecentProject>&
+RecentProjects::Get() const {
    return m_Projects;
 }
 
 
-void RecentProjects::Add(const std::filesystem::path& path) {
+void
+RecentProjects::Add(const std::filesystem::path& path) {
    const std::filesystem::path normal = Normalise(path);
    std::erase_if(m_Projects, [&](const RecentProject& project) {
       return project.path == normal;
@@ -58,7 +61,8 @@ void RecentProjects::Add(const std::filesystem::path& path) {
 }
 
 
-void RecentProjects::Remove(const std::filesystem::path& path) {
+void
+RecentProjects::Remove(const std::filesystem::path& path) {
    const std::filesystem::path normal = Normalise(path);
    const auto isPath = [&](const RecentProject& project) {
       return project.path == normal;
@@ -69,7 +73,8 @@ void RecentProjects::Remove(const std::filesystem::path& path) {
 }
 
 
-void RecentProjects::Load() {
+void
+RecentProjects::Load() {
    if (!std::filesystem::exists(m_File)) {
       return;
    }
@@ -96,7 +101,8 @@ void RecentProjects::Load() {
 }
 
 
-void RecentProjects::Save() const {
+void
+RecentProjects::Save() const {
    Json projects = Json::array();
    for (const RecentProject& project : m_Projects) {
       const auto lastOpened = std::chrono::duration_cast<std::chrono::seconds>(project.lastOpened.time_since_epoch());

@@ -167,7 +167,8 @@ constexpr auto s_GamepadAxisNames = std::to_array<CodeName<GamepadAxis>>({
 
 
 template<typename Code, size_t Size>
-consteval bool IsInEnumerationOrder(const std::array<CodeName<Code>, Size>& table) {
+consteval bool
+IsInEnumerationOrder(const std::array<CodeName<Code>, Size>& table) {
    if (Size != static_cast<size_t>(Code::Count)) {
       return false;
    }
@@ -187,7 +188,8 @@ static_assert(IsInEnumerationOrder(s_GamepadAxisNames));
 
 
 template<typename Code, size_t Size>
-std::string_view GetNameFrom(const std::array<CodeName<Code>, Size>& table, const Code code) {
+std::string_view
+GetNameFrom(const std::array<CodeName<Code>, Size>& table, const Code code) {
    const auto index = static_cast<size_t>(code);
    assert(index < Size && "Count and out-of-range codes have no name");
    return table[index].name;
@@ -197,7 +199,8 @@ std::string_view GetNameFrom(const std::array<CodeName<Code>, Size>& table, cons
 // A linear search: names are parsed when bindings are loaded, not every frame, and the longest
 // table has around a hundred entries.
 template<typename Code, size_t Size>
-std::optional<Code> ParseFrom(const std::array<CodeName<Code>, Size>& table, const std::string_view name) {
+std::optional<Code>
+ParseFrom(const std::array<CodeName<Code>, Size>& table, const std::string_view name) {
    for (const auto& entry : table) {
       if (entry.name == name) {
          return entry.code;
@@ -209,52 +212,62 @@ std::optional<Code> ParseFrom(const std::array<CodeName<Code>, Size>& table, con
 }
 
 
-std::string_view GetName(const Key key) {
+std::string_view
+GetName(const Key key) {
    return GetNameFrom(s_KeyNames, key);
 }
 
 
-std::string_view GetName(const MouseButton button) {
+std::string_view
+GetName(const MouseButton button) {
    return GetNameFrom(s_MouseButtonNames, button);
 }
 
 
-std::string_view GetName(const MouseAxis axis) {
+std::string_view
+GetName(const MouseAxis axis) {
    return GetNameFrom(s_MouseAxisNames, axis);
 }
 
 
-std::string_view GetName(const GamepadButton button) {
+std::string_view
+GetName(const GamepadButton button) {
    return GetNameFrom(s_GamepadButtonNames, button);
 }
 
 
-std::string_view GetName(const GamepadAxis axis) {
+std::string_view
+GetName(const GamepadAxis axis) {
    return GetNameFrom(s_GamepadAxisNames, axis);
 }
 
 
-std::optional<Key> ParseKey(const std::string_view name) {
+std::optional<Key>
+ParseKey(const std::string_view name) {
    return ParseFrom(s_KeyNames, name);
 }
 
 
-std::optional<MouseButton> ParseMouseButton(const std::string_view name) {
+std::optional<MouseButton>
+ParseMouseButton(const std::string_view name) {
    return ParseFrom(s_MouseButtonNames, name);
 }
 
 
-std::optional<MouseAxis> ParseMouseAxis(const std::string_view name) {
+std::optional<MouseAxis>
+ParseMouseAxis(const std::string_view name) {
    return ParseFrom(s_MouseAxisNames, name);
 }
 
 
-std::optional<GamepadButton> ParseGamepadButton(const std::string_view name) {
+std::optional<GamepadButton>
+ParseGamepadButton(const std::string_view name) {
    return ParseFrom(s_GamepadButtonNames, name);
 }
 
 
-std::optional<GamepadAxis> ParseGamepadAxis(const std::string_view name) {
+std::optional<GamepadAxis>
+ParseGamepadAxis(const std::string_view name) {
    return ParseFrom(s_GamepadAxisNames, name);
 }
 

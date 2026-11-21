@@ -10,7 +10,8 @@
 
 namespace Pikzel {
 
-std::vector<float> ComputeCascadeSplits(const float nearDistance, const float farDistance, const uint32_t cascadeCount, const float logarithmicWeight) {
+std::vector<float>
+ComputeCascadeSplits(const float nearDistance, const float farDistance, const uint32_t cascadeCount, const float logarithmicWeight) {
    assert(nearDistance > 0.0f && farDistance > nearDistance && "Need 0 < nearDistance < farDistance");
    assert(cascadeCount > 0 && "Need at least one cascade");
    assert(logarithmicWeight >= 0.0f && logarithmicWeight <= 1.0f && "logarithmicWeight blends between 0 and 1");
@@ -32,7 +33,8 @@ std::vector<float> ComputeCascadeSplits(const float nearDistance, const float fa
 }
 
 
-FrustumSliceSphere ComputeFrustumSliceSphere(const float verticalFov, const float aspectRatio, const float nearDistance, const float farDistance) {
+FrustumSliceSphere
+ComputeFrustumSliceSphere(const float verticalFov, const float aspectRatio, const float nearDistance, const float farDistance) {
    assert(farDistance > nearDistance && nearDistance >= 0.0f && "Need 0 <= nearDistance < farDistance");
 
    // At distance z in front of the camera, the frustum's corners are z * k from the view
@@ -57,7 +59,8 @@ FrustumSliceSphere ComputeFrustumSliceSphere(const float verticalFov, const floa
 }
 
 
-ShadowCascade FitShadowCascade(const ShadowCascadeSettings& settings) {
+ShadowCascade
+FitShadowCascade(const ShadowCascadeSettings& settings) {
    const FrustumSliceSphere slice = ComputeFrustumSliceSphere(settings.verticalFov, settings.aspectRatio, settings.nearDistance, settings.farDistance);
 
    // The slice's radius changes whenever its distances do, which they do as the camera
@@ -100,7 +103,8 @@ ShadowCascade FitShadowCascade(const ShadowCascadeSettings& settings) {
 }
 
 
-bool IsSphereInShadowCascade(const ShadowCascade& cascade, const rtm::vector4f center, const float radius) {
+bool
+IsSphereInShadowCascade(const ShadowCascade& cascade, const rtm::vector4f center, const float radius) {
    // In the cascade's clip space the box is x and y from -1 to +1 and depth from 0 to 1, and
    // the projection is orthographic, so a sphere stays a sphere, only scaled differently
    // across the light (1 / halfSize) and along it (1 / depthRange). Testing the centre

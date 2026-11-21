@@ -30,32 +30,38 @@
 // correct if that changes.
 namespace Pikzel::Box3D {
 
-inline b3Vec3 ToB3Vector(const rtm::vector4f vector) {
+inline b3Vec3
+ToB3Vector(const rtm::vector4f vector) {
    return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)};
 }
 
 
-inline b3Pos ToB3Pos(const rtm::vector4f position) {
+inline b3Pos
+ToB3Pos(const rtm::vector4f position) {
    return {rtm::vector_get_x(position), rtm::vector_get_y(position), rtm::vector_get_z(position)};
 }
 
 
-inline b3Quat ToB3Quat(const rtm::quatf rotation) {
+inline b3Quat
+ToB3Quat(const rtm::quatf rotation) {
    return {{rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation)}, rtm::quat_get_w(rotation)};
 }
 
 
-inline rtm::vector4f FromB3Vector(const b3Vec3 vector) {
+inline rtm::vector4f
+FromB3Vector(const b3Vec3 vector) {
    return rtm::vector_set(vector.x, vector.y, vector.z);
 }
 
 
-inline rtm::vector4f FromB3Pos(const b3Pos position) {
+inline rtm::vector4f
+FromB3Pos(const b3Pos position) {
    return rtm::vector_set(static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z));
 }
 
 
-inline rtm::quatf FromB3Quat(const b3Quat rotation) {
+inline rtm::quatf
+FromB3Quat(const b3Quat rotation) {
    return rtm::quat_set(rotation.v.x, rotation.v.y, rotation.v.z, rotation.s);
 }
 

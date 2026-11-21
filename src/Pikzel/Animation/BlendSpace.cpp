@@ -22,7 +22,8 @@ struct Point {
 
 
 // Twice the signed area of the triangle abc: positive if a, b, c go round anticlockwise.
-double Orientation(const Point& a, const Point& b, const Point& c) {
+double
+Orientation(const Point& a, const Point& b, const Point& c) {
    return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
 }
 
@@ -31,7 +32,8 @@ double Orientation(const Point& a, const Point& b, const Point& c) {
 // "incircle" determinant: lifting each point onto the paraboloid z = x^2 + y^2 turns "inside the
 // circle through a, b, c" into "below the plane through their lifted points", which is the sign
 // of a 3x3 determinant, written out here with d moved to the origin.
-bool IsInCircumcircle(const Point& a, const Point& b, const Point& c, const Point& d) {
+bool
+IsInCircumcircle(const Point& a, const Point& b, const Point& c, const Point& d) {
    const double adx = a.x - d.x;
    const double ady = a.y - d.y;
    const double bdx = b.x - d.x;
@@ -46,13 +48,15 @@ bool IsInCircumcircle(const Point& a, const Point& b, const Point& c, const Poin
 
 
 // An edge with its corners in order, so that the same edge of two triangles compares equal.
-std::array<uint32_t, 2> MakeEdge(const uint32_t a, const uint32_t b) {
+std::array<uint32_t, 2>
+MakeEdge(const uint32_t a, const uint32_t b) {
    return a < b ? std::array{a, b} : std::array{b, a};
 }
 
 
 // The closest point to p on the segment from a to b, as how far along it is: 0 at a, 1 at b.
-float ClosestOnSegment(const std::array<float, 2>& a, const std::array<float, 2>& b, const std::array<float, 2>& p) {
+float
+ClosestOnSegment(const std::array<float, 2>& a, const std::array<float, 2>& b, const std::array<float, 2>& p) {
    const float dx = b[0] - a[0];
    const float dy = b[1] - a[1];
    const float lengthSquared = dx * dx + dy * dy;
@@ -65,12 +69,14 @@ float ClosestOnSegment(const std::array<float, 2>& a, const std::array<float, 2>
 }
 
 
-std::span<const BlendSpaceWeight> BlendSpaceWeights::Get() const {
+std::span<const BlendSpaceWeight>
+BlendSpaceWeights::Get() const {
    return std::span(weights).first(count);
 }
 
 
-BlendSpaceWeights ComputeBlendSpaceWeights(const std::span<const float> positions, const float x) {
+BlendSpaceWeights
+ComputeBlendSpaceWeights(const std::span<const float> positions, const float x) {
    BlendSpaceWeights result;
    if (positions.empty()) {
       return result;
@@ -96,7 +102,8 @@ BlendSpaceWeights ComputeBlendSpaceWeights(const std::span<const float> position
 }
 
 
-BlendSpaceTriangulation TriangulateBlendSpace(const std::span<const std::array<float, 2>> positions) {
+BlendSpaceTriangulation
+TriangulateBlendSpace(const std::span<const std::array<float, 2>> positions) {
    BlendSpaceTriangulation result;
    const auto count = static_cast<uint32_t>(positions.size());
    if (count < 2) {
@@ -211,7 +218,8 @@ BlendSpaceTriangulation TriangulateBlendSpace(const std::span<const std::array<f
 }
 
 
-BlendSpaceWeights ComputeBlendSpaceWeights(const std::span<const std::array<float, 2>> positions, const BlendSpaceTriangulation& triangulation, std::array<float, 2> point) {
+BlendSpaceWeights
+ComputeBlendSpaceWeights(const std::span<const std::array<float, 2>> positions, const BlendSpaceTriangulation& triangulation, std::array<float, 2> point) {
    BlendSpaceWeights result;
    if (positions.empty()) {
       return result;

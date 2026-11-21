@@ -6,7 +6,8 @@
 
 namespace Pikzel {
 
-std::string FormatDiagnostic(const Diagnostic& diagnostic) {
+std::string
+FormatDiagnostic(const Diagnostic& diagnostic) {
    std::string text = diagnostic.severity == DiagnosticSeverity::Error ? "Error" : "Warning";
    if (!diagnostic.path.empty()) {
       text += " at node ";
@@ -21,7 +22,8 @@ std::string FormatDiagnostic(const Diagnostic& diagnostic) {
 }
 
 
-bool HasErrors(const std::vector<Diagnostic>& diagnostics) {
+bool
+HasErrors(const std::vector<Diagnostic>& diagnostics) {
    return std::ranges::any_of(diagnostics, [](const Diagnostic& diagnostic) {
       return diagnostic.severity == DiagnosticSeverity::Error;
    });

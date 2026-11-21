@@ -9,7 +9,8 @@ namespace Pikzel {
 
 namespace {
 
-const Id& GetId(const EntityChange& change) {
+const Id&
+GetId(const EntityChange& change) {
    return change.before ? change.before->id : change.after->id;
 }
 
@@ -20,7 +21,8 @@ const Id& GetId(const EntityChange& change) {
 // reverse, so children go before their parents, unless destroying the parent already took
 // them. Restoring first means a destroyed entity's children that the edit keeps have already
 // been moved elsewhere by then.
-Entity Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, const bool isUndo) {
+Entity
+Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, const bool isUndo) {
    const auto getState = [isUndo](const EntityChange& change) -> const std::optional<EntitySnapshot>& {
       return isUndo ? change.before : change.after;
    };
@@ -49,7 +51,8 @@ Entity Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& e
 }
 
 
-void UndoHistory::Record(SceneEdit edit) {
+void
+UndoHistory::Record(SceneEdit edit) {
    m_Edits.erase(m_Edits.begin() + static_cast<std::ptrdiff_t>(m_Next), m_Edits.end());
    m_Edits.push_back(std::move(edit));
    if (m_Edits.size() > s_MaxEdits) {
@@ -59,33 +62,39 @@ void UndoHistory::Record(SceneEdit edit) {
 }
 
 
-void UndoHistory::Clear() {
+void
+UndoHistory::Clear() {
    m_Edits.clear();
    m_Next = 0;
 }
 
 
-bool UndoHistory::CanUndo() const {
+bool
+UndoHistory::CanUndo() const {
    return m_Next > 0;
 }
 
 
-bool UndoHistory::CanRedo() const {
+bool
+UndoHistory::CanRedo() const {
    return m_Next < m_Edits.size();
 }
 
 
-std::string_view UndoHistory::GetUndoDescription() const {
+std::string_view
+UndoHistory::GetUndoDescription() const {
    return CanUndo() ? std::string_view(m_Edits[m_Next - 1].description) : std::string_view();
 }
 
 
-std::string_view UndoHistory::GetRedoDescription() const {
+std::string_view
+UndoHistory::GetRedoDescription() const {
    return CanRedo() ? std::string_view(m_Edits[m_Next].description) : std::string_view();
 }
 
 
-Entity UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
+Entity
+UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
    if (!CanUndo()) {
       return {};
    }
@@ -94,7 +103,8 @@ Entity UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
 }
 
 
-Entity UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
+Entity
+UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
    if (!CanRedo()) {
       return {};
    }
@@ -103,14 +113,16 @@ Entity UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
 }
 
 
-void EntityEditRecorder::Begin(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
+void
+EntityEditRecorder::Begin(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
    if (!m_IsChanged) {
       m_Before = CaptureEntity(scene, registry, entity);
    }
 }
 
 
-void EntityEditRecorder::End(EditorContext& context, const bool isChanged, const bool isUnderWay, const std::string_view description) {
+void
+EntityEditRecorder::End(EditorContext& context, const bool isChanged, const bool isUnderWay, const std::string_view description) {
    if (isChanged && !m_IsChanged) {
       m_IsChanged = true;
       m_Description = description;

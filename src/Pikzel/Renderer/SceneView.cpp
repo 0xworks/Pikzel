@@ -6,7 +6,8 @@
 
 namespace Pikzel {
 
-SceneView CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world) {
+SceneView
+CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world) {
    // The rows of a row-vector matrix are the entity's axes in world space, scaled by its scale,
    // and its position. The world transform always has perpendicular axes (see WorldTransform),
    // so normalising them leaves the camera's rotation, and the view matrix is that rotation and

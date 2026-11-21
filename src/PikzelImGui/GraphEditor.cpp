@@ -45,22 +45,26 @@ constexpr int s_PinIndexBits = 16;
 constexpr const char* s_InputPayloadType = "PKZL_GRAPH_INPUT";
 
 
-ed::NodeId ToEditorId(const NodeId id) {
+ed::NodeId
+ToEditorId(const NodeId id) {
    return ed::NodeId(static_cast<uintptr_t>(id));
 }
 
 
-NodeId FromEditorId(const ed::NodeId id) {
+NodeId
+FromEditorId(const ed::NodeId id) {
    return static_cast<NodeId>(id.Get());
 }
 
 
-ed::PinId MakePinId(const NodeId node, const std::size_t index) {
+ed::PinId
+MakePinId(const NodeId node, const std::size_t index) {
    return ed::PinId((static_cast<uintptr_t>(node) << s_PinIndexBits) | (index + 1));
 }
 
 
-std::pair<NodeId, std::size_t> SplitPinId(const ed::PinId id) {
+std::pair<NodeId, std::size_t>
+SplitPinId(const ed::PinId id) {
    const uintptr_t value = id.Get();
    return {static_cast<NodeId>(value >> s_PinIndexBits), (value & ((uintptr_t(1) << s_PinIndexBits) - 1)) - 1};
 }
@@ -69,22 +73,26 @@ std::pair<NodeId, std::size_t> SplitPinId(const ed::PinId id) {
 // Node positions are saved in logical pixels, like every other size in the user interface, so
 // a graph laid out on one display looks the same on a display with another scale. The canvas
 // works in pixels at zoom 1.
-ImVec2 ToCanvas(const std::array<float, 2>& position) {
+ImVec2
+ToCanvas(const std::array<float, 2>& position) {
    return {position[0] * GetUiScale(), position[1] * GetUiScale()};
 }
 
 
-std::array<float, 2> FromCanvas(const ImVec2& position) {
+std::array<float, 2>
+FromCanvas(const ImVec2& position) {
    return {position.x / GetUiScale(), position.y / GetUiScale()};
 }
 
 
-bool IsInterfaceNode(const Node& node) {
+bool
+IsInterfaceNode(const Node& node) {
    return node.type == InterfaceInputNodeType || node.type == InterfaceOutputNodeType;
 }
 
 
-const NodeDescription* FindDescription(const NodeRegistry& registry, const Node& node) {
+const NodeDescription*
+FindDescription(const NodeRegistry& registry, const Node& node) {
    return node.unknownData ? nullptr : registry.FindNode(node.type);
 }
 
@@ -106,7 +114,8 @@ struct DrawnPin {
 // registered, or could not be read, has no description, so it is drawn with a pin for each pin
 // name its links use: its links stay visible, and are saved unchanged, even though nothing is
 // known about them.
-std::vector<DrawnPin> GetDrawnPins(const Graph& graph, const Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry) {
+std::vector<DrawnPin>
+GetDrawnPins(const Graph& graph, const Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry) {
    std::vector<DrawnPin> pins;
    if (const NodeDescription* description = FindDescription(registry, node)) {
       for (const PinDescription& pin : GetNodePins(*description, slot)) {
@@ -139,14 +148,16 @@ std::vector<DrawnPin> GetDrawnPins(const Graph& graph, const Node& node, const C
 }
 
 
-std::optional<std::size_t> FindPinIndex(const std::span<const DrawnPin> pins, const std::string_view name) {
+std::optional<std::size_t>
+FindPinIndex(const std::span<const DrawnPin> pins, const std::string_view name) {
    const auto pin = std::ranges::find(pins, name, &DrawnPin::name);
    return pin != pins.end() ? std::optional(static_cast<std::size_t>(pin - pins.begin())) : std::nullopt;
 }
 
 
 // A registered color, which is linear RGB, as ImGui takes colors: sRGB.
-ImVec4 ToImGuiColor(const std::array<float, 3>& linear) {
+ImVec4
+ToImGuiColor(const std::array<float, 3>& linear) {
    return {LinearToSrgb(linear[0]), LinearToSrgb(linear[1]), LinearToSrgb(linear[2]), 1.0f};
 }
 
@@ -154,7 +165,8 @@ ImVec4 ToImGuiColor(const std::array<float, 3>& linear) {
 // A color for each pin type, so that which pins fit together can be seen at a glance. The color
 // the type was registered with, if any, or else one worked out from the type's name, so that a
 // domain's types get colors without registering any.
-ImVec4 GetPinTypeColor(const NodeRegistry& registry, const std::string_view type) {
+ImVec4
+GetPinTypeColor(const NodeRegistry& registry, const std::string_view type) {
    if (type.empty()) {
       return Theme::TextMuted;
    }
@@ -170,7 +182,8 @@ ImVec4 GetPinTypeColor(const NodeRegistry& registry, const std::string_view type
 
 // A node's title: the value of its type's title field (a state's name) when it has one and it is
 // not empty, or else its type's label.
-std::string GetNodeTitle(const Node& node, const NodeDescription& description) {
+std::string
+GetNodeTitle(const Node& node, const NodeDescription& description) {
    if (!description.titleField.empty()) {
       const FieldDescription* field = description.FindField(description.titleField);
       const void* properties = description.GetProperties(node.properties);
@@ -191,7 +204,8 @@ std::string GetNodeTitle(const Node& node, const NodeDescription& description) {
 // color keeps its brightness relative to others, so that a white and a light grey give two
 // greys. The built-in nodes that bring values into a graph, and take them out, have colors of
 // their own, as does a node whose type is not known.
-ImVec4 GetNodeHeaderColor(const Node& node, const NodeDescription* description) {
+ImVec4
+GetNodeHeaderColor(const Node& node, const NodeDescription* description) {
    if (description == nullptr) {
       return Theme::NodeHeaderUnknown;
    }
@@ -227,7 +241,8 @@ ImVec4 GetNodeHeaderColor(const Node& node, const NodeDescription* description) 
 // (AlignTextToFramePadding), whether or not it has a value. Rows are then the same height in
 // both columns, so inputs and outputs line up across the node. The icon is as tall as the row,
 // with the circle centred, which centres it on the label.
-void DrawPinIcon(const ImVec4& color, const bool isLinked) {
+void
+DrawPinIcon(const ImVec4& color, const bool isLinked) {
    const float size = ImGui::GetTextLineHeight();
    const float height = ImGui::GetFrameHeight();
    const float width = size * 1.25f;
@@ -248,7 +263,8 @@ void DrawPinIcon(const ImVec4& color, const bool isLinked) {
 }
 
 
-bool ContainsCaseless(const std::string_view text, const std::string_view search) {
+bool
+ContainsCaseless(const std::string_view text, const std::string_view search) {
    const auto match = std::ranges::search(text, search, [](const char a, const char b) {
       return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
    });
@@ -256,12 +272,14 @@ bool ContainsCaseless(const std::string_view text, const std::string_view search
 }
 
 
-bool IsJointField(const FieldDescription& field) {
+bool
+IsJointField(const FieldDescription& field) {
    return field.type == FieldType::String && field.settings.hint == FieldHint::Joint;
 }
 
 
-std::string ToLinkKey(const PinRef& from, const PinRef& to) {
+std::string
+ToLinkKey(const PinRef& from, const PinRef& to) {
    return std::format("{}:{}>{}:{}", from.node, from.pin, to.node, to.pin);
 }
 
@@ -271,7 +289,8 @@ std::string ToLinkKey(const PinRef& from, const PinRef& to) {
 // FieldWidgets.h: a vector is three narrow numbers, and types that need more room or a popup
 // (colors, rotations, assets) are edited in the properties instead. imgui-node-editor cannot show tables or popups inside nodes, so
 // enums are shown, not chosen, here too.
-EditResult DrawInlineField(const FieldDescription& field, void* object) {
+EditResult
+DrawInlineField(const FieldDescription& field, void* object) {
    const ScopedId id(field.name.data());
    const ScopedDisabled disabled(!field.settings.isEditable);
    const float width = 70_lp;
@@ -354,7 +373,8 @@ EditResult DrawInlineField(const FieldDescription& field, void* object) {
 }
 
 
-GraphEditResult MakeValueEdit(const EditResult& edit, std::vector<NodeId> node, const FieldDescription& field) {
+GraphEditResult
+MakeValueEdit(const EditResult& edit, std::vector<NodeId> node, const FieldDescription& field) {
    GraphEditResult result;
    if (edit.isChanged) {
       result.change = GraphChange::Values;
@@ -368,13 +388,15 @@ GraphEditResult MakeValueEdit(const EditResult& edit, std::vector<NodeId> node, 
 }
 
 
-GraphEditResult MakeStructureEdit(std::string description) {
+GraphEditResult
+MakeStructureEdit(std::string description) {
    return {.change = GraphChange::Structure, .finishedEdit = std::move(description)};
 }
 
 
 // Renames the graph input that graph input nodes read, in graph and every graph nested in it.
-void RenameInputReferences(Graph& graph, const std::string_view from, const std::string& to) {
+void
+RenameInputReferences(Graph& graph, const std::string_view from, const std::string& to) {
    for (const Node& constNode : graph.GetNodes()) {
       Node& node = *graph.FindNode(constNode.id);
       if (node.type == GraphInputNodeType && !node.unknownData) {
@@ -393,7 +415,8 @@ void RenameInputReferences(Graph& graph, const std::string_view from, const std:
 // that the graph's kind can use, and any others the kind names as input types, whose values
 // only the host gives (an animation graph's IK targets, entities in the scene) and which so have
 // no default.
-std::vector<const PinTypeDescription*> GetInputTypes(const Graph& root, const NodeRegistry& registry) {
+std::vector<const PinTypeDescription*>
+GetInputTypes(const Graph& root, const NodeRegistry& registry) {
    const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
    std::vector<const PinTypeDescription*> types;
    for (const PinTypeDescription& type : registry.GetPinTypes()) {
@@ -407,7 +430,8 @@ std::vector<const PinTypeDescription*> GetInputTypes(const Graph& root, const No
 }
 
 
-std::string MakeUniqueInputName(const Graph& graph) {
+std::string
+MakeUniqueInputName(const Graph& graph) {
    for (int i = 1;; ++i) {
       std::string name = i == 1 ? std::string("input") : std::format("input{}", i);
       if (graph.FindInput(name) == nullptr) {
@@ -419,7 +443,8 @@ std::string MakeUniqueInputName(const Graph& graph) {
 }
 
 
-GraphEditResult& GraphEditResult::operator|=(const GraphEditResult& other) {
+GraphEditResult&
+GraphEditResult::operator|=(const GraphEditResult& other) {
    // The value changed is kept only while exactly one value has changed: otherwise a host must
    // treat the change as a change to anything.
    if (other.change > change) {
@@ -497,12 +522,14 @@ GraphEditor::GraphEditor() = default;
 GraphEditor::~GraphEditor() = default;
 
 
-bool GraphEditor::IsEditing() {
+bool
+GraphEditor::IsEditing() {
    return ImGui::IsAnyItemActive();
 }
 
 
-GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics, const std::span<const NodeDebugState> debug) {
+GraphEditResult
+GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics, const std::span<const NodeDebugState> debug) {
    const ScopedId scopedId(id);
    GraphEditResult result;
 
@@ -605,7 +632,8 @@ GraphEditResult GraphEditor::Draw(const char* id, Graph& root, const NodeRegistr
 }
 
 
-Graph& GraphEditor::FindCurrentGraph(Graph& root, const NodeRegistry& registry, const ChildGraphSlot*& slot) {
+Graph&
+GraphEditor::FindCurrentGraph(Graph& root, const NodeRegistry& registry, const ChildGraphSlot*& slot) {
    Graph* graph = &root;
    slot = nullptr;
    for (std::size_t i = 0; i < m_Path.size(); ++i) {
@@ -624,7 +652,8 @@ Graph& GraphEditor::FindCurrentGraph(Graph& root, const NodeRegistry& registry, 
 }
 
 
-std::string GraphEditor::GetCanvasKey() const {
+std::string
+GraphEditor::GetCanvasKey() const {
    std::string key;
    for (const PathStep& step : m_Path) {
       key += std::format("{}/{}/", step.node, step.slot);
@@ -636,7 +665,8 @@ std::string GraphEditor::GetCanvasKey() const {
 // Each graph of the hierarchy has its own imgui-node-editor context, so that each keeps its own
 // view (pan and zoom) and selection, and node ids, which are only unique within one graph, never
 // meet in one context.
-GraphEditor::Canvas& GraphEditor::GetCanvas() {
+GraphEditor::Canvas&
+GraphEditor::GetCanvas() {
    std::unique_ptr<Canvas>& canvas = m_Canvases[GetCanvasKey()];
    if (!canvas) {
       canvas = std::make_unique<Canvas>();
@@ -645,7 +675,8 @@ GraphEditor::Canvas& GraphEditor::GetCanvas() {
 }
 
 
-void GraphEditor::DrawBreadcrumbs(Graph& root, const NodeRegistry& registry) {
+void
+GraphEditor::DrawBreadcrumbs(Graph& root, const NodeRegistry& registry) {
    if (m_Path.empty()) {
       return;
    }
@@ -681,7 +712,8 @@ void GraphEditor::DrawBreadcrumbs(Graph& root, const NodeRegistry& registry) {
 
 
 // Diagnostics about the shown graph as a whole, rather than one of its nodes, above it.
-void GraphEditor::DrawGraphDiagnostics(const std::span<const Diagnostic> diagnostics) const {
+void
+GraphEditor::DrawGraphDiagnostics(const std::span<const Diagnostic> diagnostics) const {
    std::vector<NodeId> path;
    for (const PathStep& step : m_Path) {
       path.push_back(step.node);
@@ -699,7 +731,8 @@ void GraphEditor::DrawGraphDiagnostics(const std::span<const Diagnostic> diagnos
 // does not have yet: new nodes, and nodes whose position changed by other means than dragging,
 // such as undo. A node with no position in the layout is placed in a column on the left, and
 // gets one in the layout once it is moved.
-void GraphEditor::PlaceNodes(Canvas& canvas, Graph& graph) {
+void
+GraphEditor::PlaceNodes(Canvas& canvas, Graph& graph) {
    std::erase_if(canvas.placed, [&graph](const auto& entry) {
       return graph.FindNode(entry.first) == nullptr;
    });
@@ -722,7 +755,8 @@ void GraphEditor::PlaceNodes(Canvas& canvas, Graph& graph) {
 }
 
 
-std::vector<NodeId> GraphEditor::MakeNodePath(const NodeId node) const {
+std::vector<NodeId>
+GraphEditor::MakeNodePath(const NodeId node) const {
    std::vector<NodeId> path;
    for (const PathStep& step : m_Path) {
       path.push_back(step.node);
@@ -734,7 +768,8 @@ std::vector<NodeId> GraphEditor::MakeNodePath(const NodeId node) const {
 
 // The diagnostics about a node, and about anything inside its child graphs, which the node is
 // the only place to show while its child graph is not open.
-const NodeDebugState* GraphEditor::FindNodeDebug(const std::span<const NodeDebugState> debug, const NodeId node) const {
+const NodeDebugState*
+GraphEditor::FindNodeDebug(const std::span<const NodeDebugState> debug, const NodeId node) const {
    if (debug.empty()) {
       return nullptr;
    }
@@ -744,7 +779,8 @@ const NodeDebugState* GraphEditor::FindNodeDebug(const std::span<const NodeDebug
 }
 
 
-std::vector<const Diagnostic*> GraphEditor::FindNodeDiagnostics(const std::span<const Diagnostic> diagnostics, const NodeId node) const {
+std::vector<const Diagnostic*>
+GraphEditor::FindNodeDiagnostics(const std::span<const Diagnostic> diagnostics, const NodeId node) const {
    const std::vector<NodeId> path = MakeNodePath(node);
    std::vector<const Diagnostic*> found;
    for (const Diagnostic& diagnostic : diagnostics) {
@@ -760,7 +796,8 @@ std::vector<const Diagnostic*> GraphEditor::FindNodeDiagnostics(const std::span<
 // input with its value beside it while it is not linked, then its other properties. A node with
 // problems has a border in the color of the worst. A running graph's live state, if the host gives
 // it, goes below the title, and a node not in use is drawn faded.
-GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics, const NodeDebugState* debug) {
+GraphEditResult
+GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics, const NodeDebugState* debug) {
    GraphEditResult result;
    const NodeDescription* description = FindDescription(registry, node);
    const std::vector<const Diagnostic*> nodeDiagnostics = FindNodeDiagnostics(diagnostics, node.id);
@@ -1008,7 +1045,8 @@ GraphEditResult GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, con
 // Dragging from a pin to another asks whether the link may be made, with the same rules as
 // validation (CheckNewLink), and shows why not while the mouse is over a pin that will not do.
 // Dragging from a pin into empty space opens the palette to create a node linked to it.
-GraphEditResult GraphEditor::HandleCreate(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
+GraphEditResult
+GraphEditor::HandleCreate(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
    GraphEditResult result;
    const auto resolvePin = [&](const ed::PinId id) -> std::optional<std::pair<PinRef, DrawnPin>> {
       const auto [nodeId, index] = SplitPinId(id);
@@ -1093,7 +1131,8 @@ GraphEditResult GraphEditor::HandleCreate(Graph& root, Graph& graph, const Child
 // imgui-node-editor deletes the selection when Delete is pressed, and nodes and links chosen
 // for deletion from their context menus, and asks about each. The interface nodes of a child
 // graph belong to its slot, and are kept.
-GraphEditResult GraphEditor::HandleDelete(Graph& graph) {
+GraphEditResult
+GraphEditor::HandleDelete(Graph& graph) {
    GraphEditResult result;
    Canvas& canvas = GetCanvas();
    int deletedCount = 0;
@@ -1129,7 +1168,8 @@ GraphEditResult GraphEditor::HandleDelete(Graph& graph) {
 // imgui-node-editor reports a drag of nodes once it ends, with where the nodes ended up, which
 // becomes their position in the graph's layout: one undo step per drag, however many frames it
 // took.
-GraphEditResult GraphEditor::HandleEdits(Graph& graph) {
+GraphEditResult
+GraphEditor::HandleEdits(Graph& graph) {
    GraphEditResult result;
    Canvas& canvas = GetCanvas();
    if (ed::BeginEdits()) {
@@ -1156,7 +1196,8 @@ GraphEditResult GraphEditor::HandleEdits(Graph& graph) {
 
 // Context menus and the palette. imgui-node-editor draws its canvas transformed by the zoom, so
 // popups are opened and drawn with the editor suspended, in the window's own coordinates.
-GraphEditResult GraphEditor::DrawPopups(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
+GraphEditResult
+GraphEditor::DrawPopups(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
    GraphEditResult result;
    Canvas& canvas = GetCanvas();
    // In canvas coordinates, as the editor is not suspended yet: where a new node goes.
@@ -1200,7 +1241,8 @@ GraphEditResult GraphEditor::DrawPopups(Graph& root, Graph& graph, const ChildGr
 }
 
 
-GraphEditResult GraphEditor::DrawJointPicker(Graph& graph, const NodeRegistry& registry) {
+GraphEditResult
+GraphEditor::DrawJointPicker(Graph& graph, const NodeRegistry& registry) {
    GraphEditResult result;
    if (m_IsJointPickerOpening) {
       ImGui::OpenPopup("JointPicker");
@@ -1226,17 +1268,20 @@ GraphEditResult GraphEditor::DrawJointPicker(Graph& graph, const NodeRegistry& r
 }
 
 
-void GraphEditor::SetJoints(std::vector<JointListEntry> joints) {
+void
+GraphEditor::SetJoints(std::vector<JointListEntry> joints) {
    m_Joints = std::move(joints);
 }
 
 
-bool GraphEditor::IsKnownJoint(const std::string_view name) const {
+bool
+GraphEditor::IsKnownJoint(const std::string_view name) const {
    return std::ranges::contains(m_Joints, name, &JointListEntry::name);
 }
 
 
-EditResult GraphEditor::DrawJointRow(const FieldDescription& field, void* object) {
+EditResult
+GraphEditor::DrawJointRow(const FieldDescription& field, void* object) {
    std::string& joint = field.Get<std::string>(object);
    Widgets::Row(field.label.c_str());
    return JointCombo(joint, m_Joints, m_JointSearch, std::format("The graph's skeleton has no joint named '{}'", joint));
@@ -1246,7 +1291,8 @@ EditResult GraphEditor::DrawJointRow(const FieldDescription& field, void* object
 // The node palette: the node types allowed in the graph's kind, by category, filtered by what
 // is typed. Opened from a pin, it lists only types with a pin that can be linked to it, and
 // links the new node.
-GraphEditResult GraphEditor::DrawPalette(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
+GraphEditResult
+GraphEditor::DrawPalette(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry) {
    GraphEditResult result;
    if (!m_Palette || !ImGui::BeginPopup("Palette")) {
       return result;
@@ -1337,7 +1383,8 @@ GraphEditResult GraphEditor::DrawPalette(Graph& root, Graph& graph, const ChildG
 // and the canvas, drawn by imgui-node-editor, is not one, so its rectangle is made a target of
 // its own. This is called after imgui-node-editor has finished with the canvas, in screen
 // coordinates, so the drop position is turned into the canvas's with ScreenToCanvas.
-GraphEditResult GraphEditor::HandleInputDrop(Graph& root, Graph& graph, const NodeRegistry& registry, const ImVec2& canvasMin, const ImVec2& canvasMax) {
+GraphEditResult
+GraphEditor::HandleInputDrop(Graph& root, Graph& graph, const NodeRegistry& registry, const ImVec2& canvasMin, const ImVec2& canvasMax) {
    GraphEditResult result;
    // Only this editor's inputs, and only in graphs that may hold graph input nodes. Anything
    // else is not offered a target at all, so the canvas does not light up for it.
@@ -1365,7 +1412,8 @@ GraphEditResult GraphEditor::HandleInputDrop(Graph& root, Graph& graph, const No
 
 // A node's description, and its problems, while the mouse is over it; a pin's type while it is
 // over a pin.
-void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics) {
+void
+GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& registry, const std::span<const Diagnostic> diagnostics) {
    if (ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
       return;
    }
@@ -1418,7 +1466,8 @@ void GraphEditor::DrawHoveredTooltip(const Graph& graph, const NodeRegistry& reg
 }
 
 
-GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets, const NodeActions& nodeActions) {
+GraphEditResult
+GraphEditor::DrawProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets, const NodeActions& nodeActions) {
    if (GraphInput* input = m_SelectedInput.empty() ? nullptr : root.FindInput(m_SelectedInput)) {
       return DrawInputProperties(root, *input, registry, assets);
    }
@@ -1448,7 +1497,8 @@ GraphEditResult GraphEditor::DrawProperties(Graph& root, const NodeRegistry& reg
 // With nothing selected, the root graph's own properties, if its kind declares any, such as the
 // skeleton an animation graph is authored against. A graph without them yet (see
 // Graph::GetProperties) is given its kind's defaults to edit, which is no change to the graph.
-GraphEditResult GraphEditor::DrawGraphProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
+GraphEditResult
+GraphEditor::DrawGraphProperties(Graph& root, const NodeRegistry& registry, const AssetDatabase* assets) {
    GraphEditResult result;
    const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
    if (kind == nullptr || kind->createGraphProperties == nullptr) {
@@ -1475,7 +1525,8 @@ GraphEditResult GraphEditor::DrawGraphProperties(Graph& root, const NodeRegistry
 }
 
 
-GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets) {
+GraphEditResult
+GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node& node, const NodeRegistry& registry, const AssetDatabase* assets) {
    GraphEditResult result;
    const NodeDescription* description = FindDescription(registry, node);
    if (description == nullptr) {
@@ -1546,7 +1597,8 @@ GraphEditResult GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node&
 // elements: a link's list stands for no pins, so it can change length freely, unlike a node's
 // pin list. And a String field hinted as naming a graph input is chosen from the root graph's
 // inputs, as a graph input node's input is.
-GraphEditResult GraphEditor::DrawLinkProperties(const Graph& root, Graph& graph, Link& link, const NodeRegistry& registry) {
+GraphEditResult
+GraphEditor::DrawLinkProperties(const Graph& root, Graph& graph, Link& link, const NodeRegistry& registry) {
    GraphEditResult result;
    const auto describeEnd = [&](const PinRef& end) {
       const Node* node = graph.FindNode(end.node);
@@ -1623,7 +1675,8 @@ GraphEditResult GraphEditor::DrawLinkProperties(const Graph& root, Graph& graph,
 }
 
 
-void GraphEditor::SelectInput(std::string name) {
+void
+GraphEditor::SelectInput(std::string name) {
    m_SelectedInput = std::move(name);
    m_IsCanvasSelectionCleared = true;
    m_SelectedNodes.clear();
@@ -1636,7 +1689,8 @@ void GraphEditor::SelectInput(std::string name) {
 // type's color, as on the pins that carry it, with a button to remove it. Clicking one selects
 // it, for DrawProperties to show, and dragging one onto the canvas makes a node reading it (see
 // HandleInputDrop).
-GraphEditResult GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registry) {
+GraphEditResult
+GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registry) {
    const ScopedId id("Inputs");
    GraphEditResult result;
 
@@ -1729,7 +1783,8 @@ GraphEditResult GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registr
 // its values. Renaming a graph input renames it in the graph input nodes that read it. Changing
 // its type resets its default value to the new type's, and leaves the links from the nodes that
 // read it, which validation reports where they no longer fit.
-GraphEditResult GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets) {
+GraphEditResult
+GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets) {
    GraphEditResult result;
    ImGui::SeparatorText(std::format("Graph Input {}", input.name).c_str());
    const ScopedId id("Input");

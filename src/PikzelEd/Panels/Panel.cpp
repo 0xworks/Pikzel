@@ -7,7 +7,8 @@
 
 namespace Pikzel {
 
-std::string GetEntityLabel(const Scene& scene, const Entity entity) {
+std::string
+GetEntityLabel(const Scene& scene, const Entity entity) {
    const Name* name = scene.TryGet<Name>(entity);
    return name != nullptr && !name->Value.empty() ? name->Value : std::string(UnnamedEntityLabel);
 }
@@ -19,7 +20,8 @@ Panel::Panel(std::string name, const ImGuiWindowFlags windowFlags, const bool is
 , m_IsPadded(isPadded) {}
 
 
-void Panel::Draw(EditorContext& context) {
+void
+Panel::Draw(EditorContext& context) {
    if (!m_IsOpen) {
       return;
    }
@@ -44,27 +46,32 @@ void Panel::Draw(EditorContext& context) {
 }
 
 
-const std::string& Panel::GetName() const {
+const std::string&
+Panel::GetName() const {
    return m_Name;
 }
 
 
-bool Panel::IsOpen() const {
+bool
+Panel::IsOpen() const {
    return m_IsOpen;
 }
 
 
-void Panel::SetOpen(const bool isOpen) {
+void
+Panel::SetOpen(const bool isOpen) {
    m_IsOpen = isOpen;
 }
 
 
-bool Panel::IsOpenByDefault() const {
+bool
+Panel::IsOpenByDefault() const {
    return m_IsOpenByDefault;
 }
 
 
-void Panel::SetOpenByDefault(const bool isOpen) {
+void
+Panel::SetOpenByDefault(const bool isOpen) {
    m_IsOpenByDefault = isOpen;
    m_IsOpen = isOpen;
 }

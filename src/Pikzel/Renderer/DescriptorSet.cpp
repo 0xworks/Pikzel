@@ -32,49 +32,58 @@ DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, c
 }
 
 
-void DescriptorSet::SetConstantBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetConstantBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::ConstantBuffer, buffer.GetNriConstantBufferView(), arrayIndex);
 }
 
 
-void DescriptorSet::SetTexture(const uint32_t rangeIndex, const Texture& texture, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetTexture(const uint32_t rangeIndex, const Texture& texture, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::Texture, texture.GetNriShaderResourceView(), arrayIndex);
 }
 
 
-void DescriptorSet::SetSampler(const uint32_t rangeIndex, const Sampler& sampler, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetSampler(const uint32_t rangeIndex, const Sampler& sampler, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::Sampler, sampler.GetNriSampler(), arrayIndex);
 }
 
 
-void DescriptorSet::SetStructuredBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetStructuredBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::StructuredBuffer, buffer.GetNriShaderResourceView(), arrayIndex);
 }
 
 
-void DescriptorSet::SetStorageStructuredBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetStorageStructuredBuffer(const uint32_t rangeIndex, const Buffer& buffer, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::StorageStructuredBuffer, buffer.GetNriStorageView(), arrayIndex);
 }
 
 
-void DescriptorSet::SetTextureMipLevel(const uint32_t rangeIndex, const Texture& texture, const uint32_t mipLevel, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetTextureMipLevel(const uint32_t rangeIndex, const Texture& texture, const uint32_t mipLevel, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::Texture, texture.GetNriShaderResourceView(mipLevel), arrayIndex);
 }
 
 
-void DescriptorSet::SetStorageTexture(const uint32_t rangeIndex, const Texture& texture, const uint32_t mipLevel, const uint32_t arrayIndex) {
+void
+DescriptorSet::SetStorageTexture(const uint32_t rangeIndex, const Texture& texture, const uint32_t mipLevel, const uint32_t arrayIndex) {
    Update(rangeIndex, DescriptorType::StorageTexture, texture.GetNriStorageView(mipLevel), arrayIndex);
 }
 
 
-nri::DescriptorSet& DescriptorSet::GetNriDescriptorSet() const {
+nri::DescriptorSet&
+DescriptorSet::GetNriDescriptorSet() const {
    return *m_DescriptorSet;
 }
 
 
 // Copies the descriptor (a texture view, buffer view or sampler, created by the resource
 // itself) into a slot of the set.
-void DescriptorSet::Update(const uint32_t rangeIndex, const DescriptorType type, nri::Descriptor& descriptor, const uint32_t arrayIndex) {
+void
+DescriptorSet::Update(const uint32_t rangeIndex, const DescriptorType type, nri::Descriptor& descriptor, const uint32_t arrayIndex) {
    if (rangeIndex >= m_Layout.ranges.size()) {
       throw std::invalid_argument(std::format("The descriptor set has {} ranges, so there is no range {}", m_Layout.ranges.size(), rangeIndex));
    }

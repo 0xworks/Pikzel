@@ -46,13 +46,15 @@ private:
 
 
 template<typename T>
-ImportedAsset<T> MakeSubAsset(const AssetId sourceId, std::string key, T asset) {
+ImportedAsset<T>
+MakeSubAsset(const AssetId sourceId, std::string key, T asset) {
    const AssetId id = DeriveGuid(sourceId, key);
    return {.id = id, .key = std::move(key), .asset = std::move(asset)};
 }
 
 
-std::optional<AssetId> MapIndex(const std::optional<uint32_t> index, const std::vector<AssetId>& ids) {
+std::optional<AssetId>
+MapIndex(const std::optional<uint32_t> index, const std::vector<AssetId>& ids) {
    if (!index) {
       return std::nullopt;
    }
@@ -63,7 +65,8 @@ std::optional<AssetId> MapIndex(const std::optional<uint32_t> index, const std::
 // Copies a mesh's submeshes out of the model's shared vertex and index arrays into arrays
 // of its own. Indices count from their submesh's first vertex, so they are copied as they
 // are; only each submesh's offsets change.
-MeshAsset ExtractMesh(const ModelData& model, const MeshData& mesh, const std::vector<AssetId>& materialIds) {
+MeshAsset
+ExtractMesh(const ModelData& model, const MeshData& mesh, const std::vector<AssetId>& materialIds) {
    MeshAsset result{.name = mesh.name, .bounds = mesh.bounds};
    for (const SubmeshData& submesh : mesh.submeshes) {
       MeshSubmesh& extracted = result.submeshes.emplace_back(MeshSubmesh{
@@ -84,7 +87,8 @@ MeshAsset ExtractMesh(const ModelData& model, const MeshData& mesh, const std::v
 
 
 // The skinning data of a mesh's vertices, in the same order ExtractMesh puts the vertices.
-std::vector<SkinVertex> ExtractSkinVertices(const ModelData& model, const MeshData& mesh) {
+std::vector<SkinVertex>
+ExtractSkinVertices(const ModelData& model, const MeshData& mesh) {
    std::vector<SkinVertex> result;
    for (const SubmeshData& submesh : mesh.submeshes) {
       const auto first = model.skinVertices.begin() + submesh.baseVertex;
@@ -104,7 +108,8 @@ struct SkeletonPlan {
 
 // The nodes from node up to the root, starting with node itself. glTF forbids cycles; the
 // length limit stops a malformed file from looping forever.
-std::vector<uint32_t> GetAncestry(const ModelData& model, uint32_t node) {
+std::vector<uint32_t>
+GetAncestry(const ModelData& model, uint32_t node) {
    std::vector<uint32_t> path = {node};
    while (model.nodes[node].parent && path.size() <= model.nodes.size()) {
       node = *model.nodes[node].parent;
@@ -122,7 +127,8 @@ std::vector<uint32_t> GetAncestry(const ModelData& model, uint32_t node) {
 // nodes for every skin, and then joining marked nodes that are separated only by unmarked
 // ones (a head's skin rooted at the neck, under a body's skin that stops at the chest), gives
 // a set of nodes whose connected pieces are the skeletons.
-SkeletonPlan PlanSkeletons(const ModelData& model) {
+SkeletonPlan
+PlanSkeletons(const ModelData& model) {
    std::vector<bool> isJoint(model.nodes.size(), false);
    for (const SkinData& skin : model.skins) {
       if (skin.joints.empty()) {
@@ -206,7 +212,8 @@ SkeletonPlan PlanSkeletons(const ModelData& model) {
 
 // Binds each skinned mesh to its skeleton, with the skin of the first node that places it.
 // Meshes that no node places with a skin are left unbound, and drawn as they are.
-std::vector<std::optional<MeshSkin>> BindSkins(const ModelData& model, const SkeletonPlan& plan, const std::vector<AssetId>& skeletonIds) {
+std::vector<std::optional<MeshSkin>>
+BindSkins(const ModelData& model, const SkeletonPlan& plan, const std::vector<AssetId>& skeletonIds) {
    std::vector<std::optional<MeshSkin>> skins(model.meshes.size());
    std::vector<std::optional<uint32_t>> boundWith(model.meshes.size());
    for (const NodeData& node : model.nodes) {
@@ -255,7 +262,8 @@ using JointFrames = std::array<std::vector<rtm::vector4f>, 3>;
 // seconds from start. A skeleton whose root is a root node of the model is scaled with the
 // model (see SplitModel), so its root joint's translation and scale are scaled by rootScale
 // to match.
-std::vector<JointFrames> ResampleJoints(const std::span<const JointChannels> joints, const float start, const float duration, const uint32_t frameCount, const float rootScale) {
+std::vector<JointFrames>
+ResampleJoints(const std::span<const JointChannels> joints, const float start, const float duration, const uint32_t frameCount, const float rootScale) {
    std::vector<JointFrames> result(joints.size());
    for (std::size_t joint = 0; joint < joints.size(); ++joint) {
       for (const AnimationPath path : {AnimationPath::Translation, AnimationPath::Rotation, AnimationPath::Scale}) {
@@ -285,7 +293,8 @@ std::vector<JointFrames> ResampleJoints(const std::span<const JointChannels> joi
 // often put an axis change there, on an "Armature" node (ufbx's conversion from an FBX file's
 // z-up to y-up goes on the scene's root nodes, and some glTF exporters leave a skeleton lying
 // on its back), so the skeleton's own axes need not be the model's.
-rtm::quatf GetSkeletonOrientation(const ModelData& model, const uint32_t rootJointNode) {
+rtm::quatf
+GetSkeletonOrientation(const ModelData& model, const uint32_t rootJointNode) {
    const std::vector<uint32_t> ancestry = GetAncestry(model, rootJointNode);
    rtm::quatf orientation = rtm::quat_identity();
    // Up the hierarchy from the root joint's parent, each ancestor applied after the ones below it.
@@ -307,7 +316,8 @@ rtm::quatf GetSkeletonOrientation(const ModelData& model, const uint32_t rootJoi
 // from the skeleton's space to the model's, and the track turned back. With U that rotation, a
 // motion R measured in the model's orientation moves a point p of the skeleton to
 // p U R inverse(U), so the skeleton's track is U then R then inverse(U).
-std::vector<rtm::vqvf> ExtractClipRootMotion(std::vector<JointFrames>& frames, const Skeleton& skeleton, const uint16_t joint, const RootMotionMask& mask, const uint32_t frameCount, const rtm::quatf orientation) {
+std::vector<rtm::vqvf>
+ExtractClipRootMotion(std::vector<JointFrames>& frames, const Skeleton& skeleton, const uint16_t joint, const RootMotionMask& mask, const uint32_t frameCount, const rtm::quatf orientation) {
    const auto getLocal = [&](const uint16_t index, const uint32_t frame) {
       const rtm::vqvf& rest = skeleton.GetRestPose()[index];
       const auto& rotations = frames[index][static_cast<std::size_t>(AnimationPath::Rotation)];
@@ -356,7 +366,8 @@ std::vector<rtm::vqvf> ExtractClipRootMotion(std::vector<JointFrames>& frames, c
 
 // Packs resampled frames into a clip: a track that never changes is kept as a single value,
 // and one no channel drives as none.
-Clip PackClip(std::vector<JointFrames> joints, const float duration, const uint32_t frameCount, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events) {
+Clip
+PackClip(std::vector<JointFrames> joints, const float duration, const uint32_t frameCount, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events) {
    std::vector<ClipJoint> clipJoints(joints.size());
    std::vector<rtm::quatf> rotations;
    std::vector<rtm::vector4f> translations;
@@ -407,7 +418,8 @@ Clip PackClip(std::vector<JointFrames> joints, const float duration, const uint3
 
 
 // The clip's events from its settings, with any outside the clip moved to its nearest end.
-std::vector<ClipEvent> MakeClipEvents(const ClipImportSettings* settings, const std::string& clipName, const float duration) {
+std::vector<ClipEvent>
+MakeClipEvents(const ClipImportSettings* settings, const std::string& clipName, const float duration) {
    std::vector<ClipEvent> events;
    if (settings == nullptr) {
       return events;
@@ -426,7 +438,8 @@ std::vector<ClipEvent> MakeClipEvents(const ClipImportSettings* settings, const 
 
 // The reference pose an additive clip's differences are taken from (see AdditiveSettings), one
 // joint-local transform per joint of its skeleton.
-std::vector<rtm::vqvf> FindAdditiveReference(const ImportedAsset<ClipAsset>& clip, const AdditiveSettings& settings, const ImportedModel& model) {
+std::vector<rtm::vqvf>
+FindAdditiveReference(const ImportedAsset<ClipAsset>& clip, const AdditiveSettings& settings, const ImportedModel& model) {
    const auto skeleton = std::ranges::find(model.skeletons, clip.asset.skeleton, &ImportedAsset<SkeletonAsset>::id);
    assert(skeleton != model.skeletons.end());
    const Skeleton& joints = skeleton->asset.skeleton;
@@ -452,7 +465,8 @@ std::vector<rtm::vqvf> FindAdditiveReference(const ImportedAsset<ClipAsset>& cli
 // Makes the clips whose settings say so additive. Every reference pose is found before any clip
 // is changed, so that a clip used as another's reference is sampled as it was imported, even if
 // it is made additive itself.
-void MakeAdditiveClips(const ModelImportSettings& settings, ImportedModel& result) {
+void
+MakeAdditiveClips(const ModelImportSettings& settings, ImportedModel& result) {
    std::vector<std::pair<std::size_t, std::vector<rtm::vqvf>>> references;
    for (std::size_t i = 0; i < result.clips.size(); ++i) {
       const auto clipSettings = settings.clips.find(result.clips[i].asset.name);
@@ -469,7 +483,8 @@ void MakeAdditiveClips(const ModelImportSettings& settings, ImportedModel& resul
 
 // Turns the model's animations into clips (see SplitModel), adding each to its skeleton's
 // list in the model asset.
-void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId sourceId, const ModelImportSettings& settings, KeyMaker& keys, ImportedModel& result) {
+void
+MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId sourceId, const ModelImportSettings& settings, KeyMaker& keys, ImportedModel& result) {
    ModelAsset& modelAsset = result.model.asset;
    const float sampleRate = std::clamp(settings.clipSampleRate, 1.0f, 1000.0f);
    std::set<std::string, std::less<>> clipNames;
@@ -563,7 +578,8 @@ void MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId s
 }
 
 
-ImportedModel SplitModel(ModelData model, const AssetId sourceId, std::string name, const ModelImportSettings& settings) {
+ImportedModel
+SplitModel(ModelData model, const AssetId sourceId, std::string name, const ModelImportSettings& settings) {
    ImportedModel result;
    KeyMaker keys;
 

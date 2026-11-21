@@ -9,7 +9,8 @@
 
 namespace Pikzel {
 
-EntitySnapshot CaptureEntity(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
+EntitySnapshot
+CaptureEntity(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
    assert(scene.IsValid(entity) && "CaptureEntity() needs a valid entity");
 
    EntitySnapshot snapshot;
@@ -26,7 +27,8 @@ EntitySnapshot CaptureEntity(const Scene& scene, const ComponentRegistry& regist
 }
 
 
-std::vector<EntitySnapshot> CaptureSubtree(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
+std::vector<EntitySnapshot>
+CaptureSubtree(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
    // A depth-first walk with an explicit stack, as in Scene::DestroyEntity. Children are
    // pushed in reverse, so that they come off the stack, and into the result, in sibling order.
    std::vector<EntitySnapshot> snapshots;
@@ -47,7 +49,8 @@ std::vector<EntitySnapshot> CaptureSubtree(const Scene& scene, const ComponentRe
 }
 
 
-Entity RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnapshot& snapshot) {
+Entity
+RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnapshot& snapshot) {
    Entity parent;
    if (snapshot.parent.Value != 0) {
       parent = scene.FindEntity(snapshot.parent);
@@ -76,7 +79,8 @@ Entity RestoreEntity(Scene& scene, const ComponentRegistry& registry, const Enti
 }
 
 
-std::vector<EntitySnapshot> CaptureScene(const Scene& scene, const ComponentRegistry& registry) {
+std::vector<EntitySnapshot>
+CaptureScene(const Scene& scene, const ComponentRegistry& registry) {
    // Gathered first: CaptureSubtree walks the hierarchy, which must not happen inside Each.
    std::vector<Entity> roots;
    scene.Each<const Hierarchy>([&roots](const Entity entity, const Hierarchy& hierarchy) {
@@ -103,7 +107,8 @@ std::vector<EntitySnapshot> CaptureScene(const Scene& scene, const ComponentRegi
 // Restoring in order never makes the hierarchy a cycle either. When an entity is moved under
 // its captured parent, that parent and all of its ancestors have already been restored, so its
 // chain up to the root is the captured one, which cannot contain the entity being moved.
-void RestoreScene(Scene& scene, const ComponentRegistry& registry, const std::span<const EntitySnapshot> snapshots) {
+void
+RestoreScene(Scene& scene, const ComponentRegistry& registry, const std::span<const EntitySnapshot> snapshots) {
    std::unordered_set<Id> capturedIds;
    capturedIds.reserve(snapshots.size());
    for (const EntitySnapshot& snapshot : snapshots) {

@@ -48,7 +48,8 @@ namespace {
 
 // Fits collider around the meshes of the selected entity and its descendants, in their bind pose
 // (see ComputeMeshBounds and FitCollider). Returns whether there were any to fit it to.
-bool FitColliderToMeshes(const EditorContext& context, Collider& collider) {
+bool
+FitColliderToMeshes(const EditorContext& context, Collider& collider) {
    const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
    if (!bounds) {
       return false;
@@ -58,33 +59,38 @@ bool FitColliderToMeshes(const EditorContext& context, Collider& collider) {
 }
 
 
-std::array<float, 3> ToArray(const rtm::vector4f& vector) {
+std::array<float, 3>
+ToArray(const rtm::vector4f& vector) {
    std::array<float, 3> result = {};
    rtm::vector_store3(vector, result.data());
    return result;
 }
 
 
-rtm::vector4f ToVector(const std::array<float, 3>& value) {
+rtm::vector4f
+ToVector(const std::array<float, 3>& value) {
    return rtm::vector_load3(value.data());
 }
 
 
 // A Vector3 or Quaternion graph input's value as four floats (see AnimationVectorInput). Two
 // names, as rtm::vector4f and rtm::quatf can be the same type.
-std::array<float, 4> Vector3ToArray(const rtm::vector4f& vector) {
+std::array<float, 4>
+Vector3ToArray(const rtm::vector4f& vector) {
    return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector), 0.0f};
 }
 
 
-std::array<float, 4> QuaternionToArray(const rtm::quatf& rotation) {
+std::array<float, 4>
+QuaternionToArray(const rtm::quatf& rotation) {
    std::array<float, 4> result = {};
    rtm::quat_store(rotation, result.data());
    return result;
 }
 
 
-std::string ToUtf8(const std::filesystem::path& path) {
+std::string
+ToUtf8(const std::filesystem::path& path) {
    const std::u8string text = path.generic_u8string();
    return {text.begin(), text.end()};
 }
@@ -92,7 +98,8 @@ std::string ToUtf8(const std::filesystem::path& path) {
 
 // An asset as a combo box shows it: its name, none if the id is null, or as missing if the project
 // has no asset with the id.
-std::string DescribeAsset(const AssetDatabase& assets, const AssetId id, const char* none) {
+std::string
+DescribeAsset(const AssetDatabase& assets, const AssetId id, const char* none) {
    if (id.IsNull()) {
       return std::string(none);
    }
@@ -102,7 +109,8 @@ std::string DescribeAsset(const AssetDatabase& assets, const AssetId id, const c
 
 
 // The skeleton asset the Animator on entity plays, if it has one the project knows.
-const AssetInfo* FindAnimatedSkeletonAsset(const Scene& scene, const AssetDatabase& assets, const Entity entity) {
+const AssetInfo*
+FindAnimatedSkeletonAsset(const Scene& scene, const AssetDatabase& assets, const Entity entity) {
    const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
    return skeletonEntity.IsNull() ? nullptr : assets.FindAsset(scene.Get<SkeletonPose>(skeletonEntity).Skeleton);
 }
@@ -114,7 +122,8 @@ const AssetInfo* FindAnimatedSkeletonAsset(const Scene& scene, const AssetDataba
 // each comes from. Which skeleton a clip was made for is not known without loading it, so its
 // model stands in for it. A clip dropped from the asset browser is taken too. Returns whether the
 // clip changed.
-bool ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, const AssetDatabase& assets) {
+bool
+ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, const AssetDatabase& assets) {
    bool isChanged = false;
    const auto choose = [&](const AssetInfo& asset, const std::string& label) {
       const ScopedId assetId(&asset);
@@ -173,7 +182,8 @@ bool ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, cons
 // required, only those that have that component (a dropped one is taken regardless, as the
 // component may be added to it later). An Id that names no entity (deleted since) is shown as
 // missing, until another is chosen.
-bool ChooseEntity(Id& id, const Scene& scene, const ComponentDescription* required = nullptr) {
+bool
+ChooseEntity(Id& id, const Scene& scene, const ComponentDescription* required = nullptr) {
    const Entity chosen = id.Value == 0 ? Entity{} : scene.FindEntity(id);
    const std::string preview = id.Value == 0 ? std::string("None") : (chosen.IsNull() ? std::string("<missing entity>") : GetEntityLabel(scene, chosen));
    bool isChanged = false;
@@ -217,7 +227,8 @@ PropertiesPanel::PropertiesPanel(AnimationSystem& animation, EditScriptCallback 
 , m_OnEditScript(std::move(onEditScript)) {}
 
 
-void PropertiesPanel::OnImGui(EditorContext& context) {
+void
+PropertiesPanel::OnImGui(EditorContext& context) {
    Scene& scene = context.scene;
    const Entity entity = context.selection;
    if (entity.IsNull() || !scene.IsValid(entity)) {
@@ -293,7 +304,8 @@ void PropertiesPanel::OnImGui(EditorContext& context) {
 
 // Over a Camera's fields: a warning when the scene's cameras leave it unclear which one the scene
 // starts with (see FindPrimaryCamera).
-void PropertiesPanel::DrawPrimaryCameraWarning(const Scene& scene) {
+void
+PropertiesPanel::DrawPrimaryCameraWarning(const Scene& scene) {
    uint32_t cameraCount = 0;
    scene.Each<const Camera>([&](Entity, const Camera&) {
       ++cameraCount;
@@ -313,7 +325,8 @@ void PropertiesPanel::DrawPrimaryCameraWarning(const Scene& scene) {
 
 // Chooses how to draw a component: a hand-written section for components that need one, and
 // one generated from its fields for everything else.
-EditResult PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context) {
    if (description.type == typeid(Transform)) {
       return DrawTransform(*static_cast<Transform*>(component));
    }
@@ -357,7 +370,8 @@ namespace {
 
 // A collision layer, chosen by name from the project's layers. A layer the project no longer has
 // is shown as such, and acts as Default (see CollisionLayers::Resolve).
-EditResult DrawCollisionLayer(const char* label, uint32_t& layer, const CollisionLayers& layers) {
+EditResult
+DrawCollisionLayer(const char* label, uint32_t& layer, const CollisionLayers& layers) {
    std::vector<std::string> names(layers.names.begin(), layers.names.begin() + layers.GetLayerCount());
    if (layer >= layers.GetLayerCount()) {
       names.push_back(std::format("<missing layer {}>", layer));
@@ -381,7 +395,8 @@ EditResult DrawCollisionLayer(const char* label, uint32_t& layer, const Collisio
 // Scripting/ScriptSystem.h), or none. A class the scripts no longer have, as after it is renamed,
 // is shown as such, and kept until another is chosen, so that the name can be put right in the
 // scripts instead.
-EditResult DrawScriptClass(const char* label, std::string& className, const std::vector<std::string>& classes) {
+EditResult
+DrawScriptClass(const char* label, std::string& className, const std::vector<std::string>& classes) {
    std::vector<const char*> items = {"<none>"};
    for (const std::string& name : classes) {
       items.push_back(name.c_str());
@@ -412,13 +427,15 @@ EditResult DrawScriptClass(const char* label, std::string& className, const std:
 
 
 // What a widget reports, for one that is edited over several frames (a drag, typing).
-EditResult GetItemResult(const bool isChanged) {
+EditResult
+GetItemResult(const bool isChanged) {
    return {.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
 }
 
 
 // What a widget reports, for one that is edited in a single click (a checkbox, a choice).
-EditResult GetInstantResult(const bool isChanged) {
+EditResult
+GetInstantResult(const bool isChanged) {
    return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
 }
 
@@ -463,7 +480,8 @@ private:
 
 // A script field's default, for the tooltip of its Reset button. Empty for vectors and rotations,
 // which are too long to read in one.
-std::string DescribeScriptFieldDefault(const ScriptFieldValue& value) {
+std::string
+DescribeScriptFieldDefault(const ScriptFieldValue& value) {
    switch (value.type) {
       case ScriptFieldType::Bool:
          return std::get<bool>(value.value) ? "on" : "off";
@@ -494,7 +512,8 @@ std::string DescribeScriptFieldDefault(const ScriptFieldValue& value) {
 
 
 // Why a saved value no longer applies to its script (see ScriptFieldDescription::Accepts).
-std::string DescribeStaleScriptField(const ScriptFieldEntry& entry, const std::string& className, const ScriptClassDescription* description) {
+std::string
+DescribeStaleScriptField(const ScriptFieldEntry& entry, const std::string& className, const ScriptClassDescription* description) {
    if (description == nullptr) {
       return std::format("The scripts have no class {}, so this value is not used. It is kept until the class is back, or it is removed.", className);
    }
@@ -514,7 +533,8 @@ std::string DescribeStaleScriptField(const ScriptFieldEntry& entry, const std::s
 }
 
 
-EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, void* component, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawFields(const ComponentDescription& description, void* component, const EditorContext& context) {
    EditResult result;
    const PropertyTable table(description.label.c_str());
    if (!table) {
@@ -543,7 +563,8 @@ EditResult PropertiesPanel::DrawFields(const ComponentDescription& description, 
 
 
 // A script class, chosen from the built scripts' classes, and Edit Script to open its source.
-EditResult PropertiesPanel::DrawScriptClassRow(const char* label, std::string& className, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawScriptClassRow(const char* label, std::string& className, const EditorContext& context) {
    const EditResult result = DrawScriptClass(label, className, context.scriptClasses);
    const ScopedId id("EditScript");
    Widgets::Row("");
@@ -571,7 +592,8 @@ EditResult PropertiesPanel::DrawScriptClassRow(const char* label, std::string& c
 // A value the class no longer takes (its field was renamed, removed or retyped, or the class
 // itself is missing) is listed after the fields, with what changed in its tooltip, and kept until
 // it is removed here: nothing is dropped just because the scripts changed.
-EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
    EditResult result;
    {
       const PropertyTable table("Script");
@@ -684,7 +706,8 @@ EditResult PropertiesPanel::DrawScript(Script& script, const EditorContext& cont
 // takes: the same ones as component fields, for numbers, vectors, rotations (as Euler angles),
 // choices of enum values, and entities, chosen by name, and for a physics view, only from those
 // with the component it needs.
-EditResult PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context) {
    const bool hasRange = field.min < field.max;
    const ImGuiSliderFlags clamp = hasRange ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
    const float speed = hasRange ? (field.max - field.min) / 200.0f : 0.01f;
@@ -810,7 +833,8 @@ EditResult PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& f
 // Collider is (see DrawAddComponent): a box's half extents say nothing about the radius of a
 // capsule around the same model. Fit to Meshes refits it on request, after the model's pose or
 // the collider's fields have changed.
-EditResult PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context) {
    const ColliderShape shape = collider.Shape;
    EditResult result = DrawFields(description, &collider, context);
    if (collider.Shape != shape) {
@@ -828,7 +852,8 @@ EditResult PropertiesPanel::DrawCollider(const ComponentDescription& description
 // is sized (see DrawAddComponent), and a warning when, as last fitted, the model's feet were not
 // at the entity's origin. The capsule has no offset, since the origin is where the character
 // stands, so such a model would float or sink, and only moving its meshes fixes that.
-EditResult PropertiesPanel::DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context) {
    EditResult result = DrawFields(description, &controller, context);
    if (ImGui::Button("Fit to Model", {ImGui::GetContentRegionAvail().x, 0.0f}) && FitCharacter(context, controller)) {
       result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
@@ -851,7 +876,8 @@ EditResult PropertiesPanel::DrawCharacterController(const ComponentDescription& 
 // remembers where the model's feet were, for the warning. Measuring loads each mesh asset, too slow
 // to repeat every frame, so the warning is as of the last fit. Returns whether there were meshes
 // to fit it to.
-bool PropertiesPanel::FitCharacter(const EditorContext& context, CharacterController& controller) {
+bool
+PropertiesPanel::FitCharacter(const EditorContext& context, CharacterController& controller) {
    const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
    if (!bounds) {
       m_FootOffset.reset();
@@ -864,7 +890,8 @@ bool PropertiesPanel::FitCharacter(const EditorContext& context, CharacterContro
 }
 
 
-EditResult PropertiesPanel::DrawTransform(Transform& transform) {
+EditResult
+PropertiesPanel::DrawTransform(Transform& transform) {
    EditResult result;
    const PropertyTable table("Transform");
    if (!table) {
@@ -890,7 +917,8 @@ EditResult PropertiesPanel::DrawTransform(Transform& transform) {
 }
 
 
-EditResult PropertiesPanel::DrawLight(Light& light) {
+EditResult
+PropertiesPanel::DrawLight(Light& light) {
    EditResult result;
    const PropertyTable table("Light");
    if (!table) {
@@ -930,7 +958,8 @@ EditResult PropertiesPanel::DrawLight(Light& light) {
 // The panorama is chosen from a list of the project's skyLight assets, or dropped on the
 // list from the asset browser. The sky colors only matter without one, so they are only shown
 // then. A scene uses one skyLight, so a second is pointed out.
-EditResult PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) {
    EditResult result;
 
    std::size_t skyLightCount = 0;
@@ -1006,7 +1035,8 @@ EditResult PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext
 // The joint is chosen from the parent's skeleton, the one the Socket attaches to, once it has
 // loaded. Until then, or with no skeleton on the parent, the name is typed, and a warning says
 // why the entity is placed as an ordinary child.
-EditResult PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& context) {
    EditResult result;
    const PropertyTable table("Socket");
    if (!table) {
@@ -1046,7 +1076,8 @@ namespace {
 
 // The name of a mesh or material, including the built-in primitives', which the project's asset
 // database does not list.
-std::string DescribeMeshAsset(const AssetDatabase& assets, const AssetId id) {
+std::string
+DescribeMeshAsset(const AssetDatabase& assets, const AssetId id) {
    if (const AssetInfo* asset = assets.FindAsset(id)) {
       return asset->name;
    }
@@ -1059,7 +1090,8 @@ std::string DescribeMeshAsset(const AssetDatabase& assets, const AssetId id) {
 
 // Sets the instance's override for a submesh, or clears it for a null material, keeping the list
 // no longer than its last override (see MeshInstance).
-void SetMaterialOverride(MeshInstance& instance, const std::size_t submesh, const AssetId material) {
+void
+SetMaterialOverride(MeshInstance& instance, const std::size_t submesh, const AssetId material) {
    if (submesh >= instance.Materials.size()) {
       if (material.IsNull()) {
          return;
@@ -1082,7 +1114,8 @@ void SetMaterialOverride(MeshInstance& instance, const std::size_t submesh, cons
 //
 // The submeshes are only known once the mesh has loaded. Overrides for submeshes the mesh no
 // longer has (it was changed in the modelling tool since) are kept, but not shown.
-EditResult PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& context) {
    EditResult result;
    const PropertyTable table("MeshInstance");
    if (!table) {
@@ -1159,7 +1192,8 @@ EditResult PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const Edito
 // (its SkeletonPose's) first, and others retargeted to it (see ChooseClip). The skeleton is shown,
 // to say which clips are its own, but not chosen: it is found below the Animator (see
 // FindAnimatedSkeleton).
-EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) {
    EditResult result;
    const PropertyTable table("Animator");
    if (!table) {
@@ -1252,7 +1286,8 @@ EditResult PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext
 // Values the Animator has for inputs the graph does not (renamed or removed since, or the graph
 // is not loaded yet) are listed after them, to be removed, rather than dropped quietly: undoing
 // a rename in the graph brings them back into use.
-EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& context) {
+EditResult
+PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& context) {
    EditResult result;
    // Without a graph there are no inputs to give values to. Any values the Animator has are kept
    // (and saved), for when a graph is chosen again, but not shown.
@@ -1292,10 +1327,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         //std::optional<ScopedColor> muted;
-         //if (isMuted) {
-         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         //}
+         // std::optional<ScopedColor> muted;
+         // if (isMuted) {
+         //    muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         // }
          if (input != nullptr && input->type == AnimationValueType::Bool) {
             bool isOn = value != 0.0f;
             const bool isChanged = ImGui::Checkbox("##Value", &isOn);
@@ -1323,10 +1358,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         //std::optional<ScopedColor> muted;
-         //if (isMuted) {
-         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         //}
+         // std::optional<ScopedColor> muted;
+         // if (isMuted) {
+         //    muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         // }
          if (type == AnimationVectorType::Vector3) {
             std::array<float, 3> xyz = {value[0], value[1], value[2]};
             const EditResult edit = Widgets::Vec3Value(xyz, 0.0f, {.speed = 0.01f});
@@ -1353,10 +1388,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         //std::optional<ScopedColor> muted;
-         //if (isMuted) {
-         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         //}
+         // std::optional<ScopedColor> muted;
+         // if (isMuted) {
+         //    muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         // }
          const bool isChanged = ChooseClip(clip, "None (rest pose)", skeleton, context.assetDatabase);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
@@ -1368,10 +1403,10 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
       {
-         //std::optional<ScopedColor> muted;
-         //if (isMuted) {
-         //   muted.emplace(ImGuiCol_Text, Theme::TextMuted);
-         //}
+         // std::optional<ScopedColor> muted;
+         // if (isMuted) {
+         //    muted.emplace(ImGuiCol_Text, Theme::TextMuted);
+         // }
          const bool isChanged = ChooseEntity(target, context.scene);
          result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
       }
@@ -1548,7 +1583,8 @@ EditResult PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorCont
 // one chosen, with its default values (a Collider or CharacterController is then fitted to the
 // entity's meshes). Core components are never listed, since every entity
 // has them, and nor is Name, which the heading adds.
-const ComponentDescription* PropertiesPanel::DrawAddComponent(const EditorContext& context) {
+const ComponentDescription*
+PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const float width = ImGui::GetContentRegionAvail().x;
    if (ImGui::Button("Add Component", {width, 0.0f})) {
       ImGui::OpenPopup("AddComponent");

@@ -26,12 +26,14 @@ namespace Pikzel {
 
 // The scale from scene luminance (candela per square metre) to display values, before tone
 // mapping, for a camera set to ev100.
-inline float ComputeExposure(const float ev100) {
+inline float
+ComputeExposure(const float ev100) {
    return 1.0f / (1.2f * std::exp2(ev100));
 }
 
 // The EV100 an incident light meter chooses for an illuminance in lux.
-inline float ComputeMeteredEv100(const float illuminance) {
+inline float
+ComputeMeteredEv100(const float illuminance) {
    constexpr float meterCalibration = 250.0f;
    return std::log2(illuminance * 100.0f / meterCalibration);
 }

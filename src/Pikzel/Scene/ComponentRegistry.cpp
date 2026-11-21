@@ -4,7 +4,8 @@
 
 namespace Pikzel {
 
-const FieldDescription* ComponentDescription::FindField(const std::string_view fieldName) const {
+const FieldDescription*
+ComponentDescription::FindField(const std::string_view fieldName) const {
    for (const FieldDescription& field : fields) {
       if (field.name == fieldName) {
          return &field;
@@ -14,7 +15,8 @@ const FieldDescription* ComponentDescription::FindField(const std::string_view f
 }
 
 
-const ComponentDescription* ComponentRegistry::Find(const std::string_view name) const {
+const ComponentDescription*
+ComponentRegistry::Find(const std::string_view name) const {
    for (const ComponentDescription& component : m_Components) {
       if (component.name == name || std::ranges::contains(component.formerNames, name)) {
          return &component;
@@ -24,7 +26,8 @@ const ComponentDescription* ComponentRegistry::Find(const std::string_view name)
 }
 
 
-const ComponentDescription* ComponentRegistry::Find(const std::type_index type) const {
+const ComponentDescription*
+ComponentRegistry::Find(const std::type_index type) const {
    for (const ComponentDescription& component : m_Components) {
       if (component.type == type) {
          return &component;

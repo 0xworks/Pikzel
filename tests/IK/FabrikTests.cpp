@@ -25,7 +25,8 @@ const rtm::vector4f s_X = rtm::vector_set(1.0f, 0.0f, 0.0f);
 
 // A tail of count joints along X, 1 apart, each twisted about the bone by a little more than
 // the one before it, so that the bone lies along each joint's own X.
-std::vector<rtm::vqvf> MakeTail(const std::size_t count) {
+std::vector<rtm::vqvf>
+MakeTail(const std::size_t count) {
    std::vector<rtm::vqvf> tail;
    for (std::size_t i = 0; i < count; ++i) {
       tail.push_back(Joint(static_cast<float>(i), 0.0f, 0.0f, AxisAngle(1.0f, 0.0f, 0.0f, 0.3f * static_cast<float>(i))));
@@ -34,7 +35,8 @@ std::vector<rtm::vqvf> MakeTail(const std::size_t count) {
 }
 
 
-void CheckLengths(const std::vector<rtm::vqvf>& tail) {
+void
+CheckLengths(const std::vector<rtm::vqvf>& tail) {
    for (std::size_t i = 1; i < tail.size(); ++i) {
       CHECK_THAT(rtm::vector_distance3(tail[i - 1].translation, tail[i].translation), WithinAbs(1.0f, 1e-4f));
    }
@@ -43,7 +45,8 @@ void CheckLengths(const std::vector<rtm::vqvf>& tail) {
 
 // Each joint's rotation agrees with where the solve put the joints: its X, along which its bone
 // lay, points at the next joint.
-void CheckRotationsFollowBones(const std::vector<rtm::vqvf>& tail) {
+void
+CheckRotationsFollowBones(const std::vector<rtm::vqvf>& tail) {
    for (std::size_t i = 0; i + 1 < tail.size(); ++i) {
       const rtm::vector4f bone = rtm::vector_normalize3(rtm::vector_sub(tail[i + 1].translation, tail[i].translation));
       CheckNear(rtm::quat_mul_vector3(s_X, tail[i].rotation), bone, 1e-3f);

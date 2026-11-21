@@ -22,30 +22,35 @@ namespace Pikzel {
 
 namespace {
 
-int32_t ToCount(const size_t count) {
+int32_t
+ToCount(const size_t count) {
    assert(count <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "too many scripts for one batch");
    return static_cast<int32_t>(count);
 }
 
 
-ScriptVector3 ToScriptVector3(const rtm::vector4f vector) {
+ScriptVector3
+ToScriptVector3(const rtm::vector4f vector) {
    return {rtm::vector_get_x(vector), rtm::vector_get_y(vector), rtm::vector_get_z(vector)};
 }
 
 
-ScriptPhysicsEventKind ToSensorKind(const TouchPhase phase) {
+ScriptPhysicsEventKind
+ToSensorKind(const TouchPhase phase) {
    return phase == TouchPhase::Begin ? ScriptPhysicsEventKind::SensorEnter : ScriptPhysicsEventKind::SensorExit;
 }
 
 
-ScriptPhysicsEventKind ToContactKind(const TouchPhase phase) {
+ScriptPhysicsEventKind
+ToContactKind(const TouchPhase phase) {
    return phase == TouchPhase::Begin ? ScriptPhysicsEventKind::ContactBegin : ScriptPhysicsEventKind::ContactEnd;
 }
 
 }
 
 
-void RegisterScriptComponents(ComponentRegistry& registry) {
+void
+RegisterScriptComponents(ComponentRegistry& registry) {
    registry.Register<Script>("Script")
       .Field<&Script::ClassName>("className", {.label = "Class", .hint = FieldHint::ScriptClass})
       .JsonObjectField<&Script::Fields>("fields");
@@ -67,7 +72,8 @@ ScriptSystem::~ScriptSystem() {
 }
 
 
-void ScriptSystem::Update(GameplayContext& context) {
+void
+ScriptSystem::Update(GameplayContext& context) {
    PKZL_PROFILE_FUNCTION();
    m_Scene = &context.scene;
    m_Actions = &context.actions;
@@ -126,7 +132,8 @@ void ScriptSystem::Update(GameplayContext& context) {
 // The order is the physics world's within each kind of event, and the kinds in turn: sensor
 // events, then contacts, then hits, then joint breaks (see "Physics events" in
 // docs/Scripting.md). Each event is told to the first entity's script, then the second's.
-void ScriptSystem::LateUpdate(GameplayContext& context) {
+void
+ScriptSystem::LateUpdate(GameplayContext& context) {
    PKZL_PROFILE_FUNCTION();
    m_Events.clear();
    m_Statistics.eventCount = 0;
@@ -182,7 +189,8 @@ void ScriptSystem::LateUpdate(GameplayContext& context) {
 }
 
 
-void ScriptSystem::AddEvent(const uint64_t receiverHandle, const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
+void
+ScriptSystem::AddEvent(const uint64_t receiverHandle, const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
    // An event goes only to an entity with a script instance, and only while both entities live:
    // an event about an entity destroyed since the physics step (by a C++ system, or a script) is
    // stale, and a script must never be handed an Entity that is already gone. The same check also
@@ -196,7 +204,8 @@ void ScriptSystem::AddEvent(const uint64_t receiverHandle, const Entity receiver
 }
 
 
-void ScriptSystem::Reset() {
+void
+ScriptSystem::Reset() {
    if (!m_Instances.empty() && m_Scene && m_Actions && m_Physics) {
       m_Destroyed.clear();
       m_Created.clear();
@@ -216,12 +225,14 @@ void ScriptSystem::Reset() {
 }
 
 
-const ScriptStatistics& ScriptSystem::GetStatistics() const {
+const ScriptStatistics&
+ScriptSystem::GetStatistics() const {
    return m_Statistics;
 }
 
 
-std::optional<ScriptLoadResult> ScriptSystem::ReloadScripts(const std::filesystem::path& path) {
+std::optional<ScriptLoadResult>
+ScriptSystem::ReloadScripts(const std::filesystem::path& path) {
    PKZL_PROFILE_FUNCTION();
    if (m_Instances.empty() || m_Scene == nullptr) {
       return m_Host.LoadGameAssembly(path, nullptr, {});
@@ -263,7 +274,8 @@ std::optional<ScriptLoadResult> ScriptSystem::ReloadScripts(const std::filesyste
 }
 
 
-std::optional<std::string> ScriptSystem::GetScriptFields(const Entity entity) {
+std::optional<std::string>
+ScriptSystem::GetScriptFields(const Entity entity) {
    if (m_Scene == nullptr || !m_Instances.contains(entity)) {
       return std::nullopt;
    }
@@ -273,7 +285,8 @@ std::optional<std::string> ScriptSystem::GetScriptFields(const Entity entity) {
 }
 
 
-bool ScriptSystem::SetScriptField(const Entity entity, const std::string_view name, const ScriptFieldValue& value) {
+bool
+ScriptSystem::SetScriptField(const Entity entity, const std::string_view name, const ScriptFieldValue& value) {
    if (m_Scene == nullptr || !m_Instances.contains(entity)) {
       return false;
    }
@@ -283,7 +296,8 @@ bool ScriptSystem::SetScriptField(const Entity entity, const std::string_view na
 }
 
 
-void ScriptSystem::RunScripts(const float deltaTime) {
+void
+ScriptSystem::RunScripts(const float deltaTime) {
    if (m_Destroyed.empty() && m_Created.empty() && m_Updated.empty()) {
       return;
    }
@@ -312,7 +326,8 @@ void ScriptSystem::RunScripts(const float deltaTime) {
 }
 
 
-ScriptContext ScriptSystem::MakeContext() {
+ScriptContext
+ScriptSystem::MakeContext() {
    return ScriptContext{
       .scene = *m_Scene,
       .actions = *m_Actions,
@@ -328,7 +343,8 @@ ScriptContext ScriptSystem::MakeContext() {
 }
 
 
-void ScriptSystem::DestroyPending() {
+void
+ScriptSystem::DestroyPending() {
    // An entity may already be gone: destroyed with an ancestor that was destroyed before it.
    for (const Entity entity : m_PendingDestroys) {
       if (m_Scene->IsValid(entity)) {

@@ -12,7 +12,8 @@ World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actio
 , m_InputMap(std::move(actions)) {}
 
 
-void World::SetScene(Scene scene) {
+void
+World::SetScene(Scene scene) {
    PKZL_PROFILE_FUNCTION();
    // Cleared while the old scene is still there, as gameplay systems may tidy up against it
    // (scripts get OnDestroy, see Scripting/ScriptSystem.h).
@@ -27,7 +28,8 @@ void World::SetScene(Scene scene) {
 }
 
 
-void World::Update(InputFrame input, const float deltaTime) {
+void
+World::Update(InputFrame input, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
    // 1. Clock.
    const float frameTime = std::clamp(deltaTime, 0.0f, MaxDeltaTime);
@@ -92,7 +94,8 @@ void World::Update(InputFrame input, const float deltaTime) {
 }
 
 
-void World::SetSimulating(const bool isSimulating) {
+void
+World::SetSimulating(const bool isSimulating) {
    if (!isSimulating) {
       ClearRuntimeState();
    }
@@ -100,98 +103,117 @@ void World::SetSimulating(const bool isSimulating) {
 }
 
 
-bool World::IsSimulating() const {
+bool
+World::IsSimulating() const {
    return m_IsSimulating;
 }
 
 
-void World::SetPaused(const bool isPaused) {
+void
+World::SetPaused(const bool isPaused) {
    m_IsPaused = isPaused;
    m_IsStepRequested = false;
 }
 
 
-bool World::IsPaused() const {
+bool
+World::IsPaused() const {
    return m_IsPaused;
 }
 
 
-void World::Step() {
+void
+World::Step() {
    m_IsStepRequested = m_IsPaused;
 }
 
 
-void World::ResumeInput() {
+void
+World::ResumeInput() {
    m_IsInputResuming = true;
 }
 
 
-void World::AddGameplaySystem(std::unique_ptr<GameplaySystem> system) {
+void
+World::AddGameplaySystem(std::unique_ptr<GameplaySystem> system) {
    m_GameplaySystems.push_back(std::move(system));
 }
 
 
-void World::SetInputActions(std::vector<InputAction> actions) {
+void
+World::SetInputActions(std::vector<InputAction> actions) {
    m_InputMap = InputMap(std::move(actions));
 }
 
 
-float World::GetDeltaTime() const {
+float
+World::GetDeltaTime() const {
    return m_DeltaTime;
 }
 
 
-Scene& World::GetScene() {
+Scene&
+World::GetScene() {
    return m_Scene;
 }
 
 
-const Scene& World::GetScene() const {
+const Scene&
+World::GetScene() const {
    return m_Scene;
 }
 
 
-AnimationSystem& World::GetAnimation() {
+AnimationSystem&
+World::GetAnimation() {
    return m_Animation;
 }
 
 
-const AnimationSystem& World::GetAnimation() const {
+const AnimationSystem&
+World::GetAnimation() const {
    return m_Animation;
 }
 
 
-CameraSystem& World::GetCameras() {
+CameraSystem&
+World::GetCameras() {
    return m_Cameras;
 }
 
 
-const CameraSystem& World::GetCameras() const {
+const CameraSystem&
+World::GetCameras() const {
    return m_Cameras;
 }
 
 
-PhysicsWorld& World::GetPhysics() {
+PhysicsWorld&
+World::GetPhysics() {
    return m_Physics;
 }
 
 
-const PhysicsWorld& World::GetPhysics() const {
+const PhysicsWorld&
+World::GetPhysics() const {
    return m_Physics;
 }
 
 
-const InputState& World::GetInput() const {
+const InputState&
+World::GetInput() const {
    return m_Input;
 }
 
 
-const InputMap& World::GetInputMap() const {
+const InputMap&
+World::GetInputMap() const {
    return m_InputMap;
 }
 
 
-void World::ClearRuntimeState() {
+void
+World::ClearRuntimeState() {
    m_Cameras.Clear();
    m_Physics.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {

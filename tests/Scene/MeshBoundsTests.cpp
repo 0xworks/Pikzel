@@ -26,7 +26,8 @@ namespace {
 const pk::AssetId s_Mesh{.High = 7, .Low = 1};
 const pk::AssetId s_Skeleton{.High = 7, .Low = 2};
 
-void CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
+void
+CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, 1e-4f));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, 1e-4f));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, 1e-4f));

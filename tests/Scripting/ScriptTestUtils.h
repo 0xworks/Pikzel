@@ -80,7 +80,8 @@ private:
 
 // The components the scripting tests' script systems run with: the engine's, registered as the
 // editor registers them, which is what Pikzel.Managed's component wrappers were generated from.
-inline const Pikzel::ComponentRegistry& GetScriptTestComponents() {
+inline const Pikzel::ComponentRegistry&
+GetScriptTestComponents() {
    static const Pikzel::ComponentRegistry registry = [] {
       Pikzel::ComponentRegistry components;
       Pikzel::RegisterSceneComponents(components);

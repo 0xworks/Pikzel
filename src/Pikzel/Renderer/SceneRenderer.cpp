@@ -311,7 +311,8 @@ const std::vector<VertexAttribute> s_VertexAttributes = {
 };
 
 
-Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat, const Shader& vertexShader, const Shader& fragmentShader, const bool isBlended, const Culling culling) {
+Pipeline
+CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat, const Shader& vertexShader, const Shader& fragmentShader, const bool isBlended, const Culling culling) {
    return Pipeline(
       device,
       {
@@ -363,7 +364,8 @@ Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat, const 
 // Its frame set holds only the pass's ShadowPassConstants (b1), not the frame constants or
 // the shadow maps: a texture cannot be rendered into and read in the same pass. The
 // material set is the main pipelines' own, so materials need no second descriptor set.
-Pipeline CreateShadowPipeline(GraphicsDevice& device, const Shader& vertexShader, const Shader* fragmentShader, const Culling culling) {
+Pipeline
+CreateShadowPipeline(GraphicsDevice& device, const Shader& vertexShader, const Shader* fragmentShader, const Culling culling) {
    return Pipeline(
       device,
       {
@@ -398,7 +400,8 @@ Pipeline CreateShadowPipeline(GraphicsDevice& device, const Shader& vertexShader
 // and layout, so that the pass's frame set holds only its view-projection, with a fragment
 // shader that writes each draw's entity id. Every material binds its material set, for the
 // cut-out test.
-Pipeline CreateEntityIdPipeline(GraphicsDevice& device, const Format depthFormat, const Shader& vertexShader, const Shader& fragmentShader, const Culling culling) {
+Pipeline
+CreateEntityIdPipeline(GraphicsDevice& device, const Format depthFormat, const Shader& vertexShader, const Shader& fragmentShader, const Culling culling) {
    return Pipeline(
       device,
       {
@@ -421,7 +424,8 @@ Pipeline CreateEntityIdPipeline(GraphicsDevice& device, const Format depthFormat
 
 // The skybox: a full-screen triangle at the far plane, drawn after opaque geometry where
 // nothing else has been drawn (see Skybox.slang).
-Pipeline CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
+Pipeline
+CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
    const Shader vertexShader(device, "Skybox", "VertexMain");
    const Shader fragmentShader(device, "Skybox", "FragmentMain");
    return Pipeline(
@@ -448,7 +452,8 @@ Pipeline CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, 
 // The skinning pass (see Skinning.slang). Everything it reads and writes changes with each
 // mesh, so it is all bound directly to the pipeline rather than through descriptor sets, in
 // the order of SkinningBinding.
-Pipeline CreateSkinningPipeline(GraphicsDevice& device) {
+Pipeline
+CreateSkinningPipeline(GraphicsDevice& device) {
    const Shader computeShader(device, "Skinning", "ComputeMain");
    return Pipeline(
       device,
@@ -468,7 +473,8 @@ Pipeline CreateSkinningPipeline(GraphicsDevice& device) {
 
 // Coloured lines, drawn over everything (see Lines.slang), in the tone mapping pass, which has
 // no depth target.
-Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat) {
+Pipeline
+CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat) {
    const Shader vertexShader(device, "Lines", "VertexMain");
    const Shader fragmentShader(device, "Lines", "FragmentMain");
    return Pipeline(
@@ -494,7 +500,8 @@ Pipeline CreateLinesPipeline(GraphicsDevice& device, const Format colorFormat) {
 // Tone mapping: a full-screen triangle that reads each view's HDR target and bloom texture and
 // writes display values into the caller's target (see ToneMap.slang). No depth target. The
 // sampler is for the bloom texture, in the order of ToneMapBinding.
-Pipeline CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat) {
+Pipeline
+CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat) {
    const Shader vertexShader(device, "ToneMap", "VertexMain");
    const Shader fragmentShader(device, "ToneMap", "FragmentMain");
    return Pipeline(
@@ -521,7 +528,8 @@ Pipeline CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat)
 // One of the bloom passes, the compute shader entryPoint of Bloom.slang. They share a layout:
 // the mip level written u0, the image read t0 and its sampler s0, in space1, in the order of
 // BloomBinding. So a set made for one works with all of them.
-Pipeline CreateBloomPipeline(GraphicsDevice& device, const char* entryPoint) {
+Pipeline
+CreateBloomPipeline(GraphicsDevice& device, const char* entryPoint) {
    const Shader computeShader(device, "Bloom", entryPoint);
    return Pipeline(
       device,
@@ -540,19 +548,22 @@ Pipeline CreateBloomPipeline(GraphicsDevice& device, const char* entryPoint) {
 }
 
 
-uint32_t BloomGroupCount(const uint32_t size) {
+uint32_t
+BloomGroupCount(const uint32_t size) {
    return (size + s_BloomGroupSize - 1) / s_BloomGroupSize;
 }
 
 
-Texture CreateShadowMapTexture(GraphicsDevice& device, const uint32_t size, const uint32_t layerCount, const bool isCube) {
+Texture
+CreateShadowMapTexture(GraphicsDevice& device, const uint32_t size, const uint32_t layerCount, const bool isCube) {
    return Texture(device, {.width = size, .height = size, .format = Format::D32Float, .usage = TextureUsage::DepthAttachment | TextureUsage::ShaderResource, .layerCount = layerCount, .isArray = true, .isCube = isCube});
 }
 
 
 // The axis-aligned box, in world space, around a box in local space. Each corner is
 // transformed, since a rotated box is no longer axis-aligned.
-BoundingBox TransformBounds(const BoundingBox& bounds, const rtm::matrix3x4f& world) {
+BoundingBox
+TransformBounds(const BoundingBox& bounds, const rtm::matrix3x4f& world) {
    auto worldMin = rtm::vector_set(std::numeric_limits<float>::max());
    auto worldMax = rtm::vector_set(std::numeric_limits<float>::lowest());
    for (int corner = 0; corner < 8; ++corner) {
@@ -569,7 +580,8 @@ BoundingBox TransformBounds(const BoundingBox& bounds, const rtm::matrix3x4f& wo
 }
 
 
-void GrowBounds(std::optional<BoundingBox>& bounds, const BoundingBox& box) {
+void
+GrowBounds(std::optional<BoundingBox>& bounds, const BoundingBox& box) {
    if (!bounds) {
       bounds = box;
    } else {
@@ -580,7 +592,8 @@ void GrowBounds(std::optional<BoundingBox>& bounds, const BoundingBox& box) {
 
 
 // The 3x3 part of a world transform: its rotation, scale and shear.
-rtm::matrix3x3f GetLinearPart(const rtm::matrix3x4f& world) {
+rtm::matrix3x3f
+GetLinearPart(const rtm::matrix3x4f& world) {
    return rtm::matrix_set(world.x_axis, world.y_axis, world.z_axis);
 }
 
@@ -589,7 +602,8 @@ rtm::matrix3x3f GetLinearPart(const rtm::matrix3x4f& world) {
 // transform. Transforms have no shear (see Transform.h), so removing the scale from the 3x3
 // part leaves the rotation, whose inverse is its transpose. With RTM's row vectors, d_world =
 // d_environment * R, so d_environment = d_world * transpose(R).
-rtm::matrix3x3f ComputeWorldToEnvironment(const rtm::matrix3x4f& world) {
+rtm::matrix3x3f
+ComputeWorldToEnvironment(const rtm::matrix3x4f& world) {
    return rtm::matrix_transpose(rtm::matrix_remove_scale(GetLinearPart(world)));
 }
 
@@ -597,12 +611,14 @@ rtm::matrix3x3f ComputeWorldToEnvironment(const rtm::matrix3x4f& world) {
 // The determinant of the 3x3 part says how a transform changes volumes: zero means it
 // flattens the mesh (glTF uses a zero scale to hide nodes), and negative means it mirrors
 // it.
-bool IsFlattening(const float determinant) {
+bool
+IsFlattening(const float determinant) {
    return std::abs(determinant) < std::numeric_limits<float>::min();
 }
 
 
-JointMatrix ToJointMatrix(const rtm::matrix3x4f& matrix) {
+JointMatrix
+ToJointMatrix(const rtm::matrix3x4f& matrix) {
    // The matrix's rows are its axes and translation; JointMatrix's rows are its columns.
    std::array<std::array<float, 4>, 4> rows = {};
    rtm::vector_store(matrix.x_axis, rows[0].data());
@@ -620,7 +636,8 @@ JointMatrix ToJointMatrix(const rtm::matrix3x4f& matrix) {
 // The SkeletonPose that poses a skinned mesh on entity bound to skeleton: the nearest one at
 // or above the entity that holds a pose of that skeleton. Null if there is none, or it has no
 // pose yet. Its entity is the space the pose is in.
-std::pair<Entity, const SkeletonPose*> FindSkeletonPose(const Scene& scene, const Entity entity, const AssetId skeleton) {
+std::pair<Entity, const SkeletonPose*>
+FindSkeletonPose(const Scene& scene, const Entity entity, const AssetId skeleton) {
    for (Entity current = entity; !current.IsNull(); current = scene.GetParent(current)) {
       const SkeletonPose* pose = scene.TryGet<SkeletonPose>(current);
       if (pose != nullptr && pose->PoseSkeleton == skeleton && !pose->ModelPose.empty()) {
@@ -633,7 +650,8 @@ std::pair<Entity, const SkeletonPose*> FindSkeletonPose(const Scene& scene, cons
 
 // Whether pose has every joint skin refers to. A skin's skeleton is the skeleton its pose
 // was made for, so it always should; this guards against assets that disagree.
-bool CanPose(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
+bool
+CanPose(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
    return std::ranges::all_of(skin.joints, [&](const uint16_t joint) {
       return joint < pose.size();
    });
@@ -642,7 +660,8 @@ bool CanPose(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
 
 // The box around a skinned mesh posed by pose, in the pose's space: each joint's box (see
 // GpuSkin::jointBounds) moved with its joint.
-std::optional<BoundingBox> ComputeSkinnedBounds(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
+std::optional<BoundingBox>
+ComputeSkinnedBounds(const GpuSkin& skin, const std::span<const rtm::vqvf> pose) {
    std::optional<BoundingBox> bounds;
    for (std::size_t i = 0; i < skin.joints.size(); ++i) {
       if (skin.jointBounds[i]) {
@@ -660,7 +679,8 @@ std::optional<BoundingBox> ComputeSkinnedBounds(const GpuSkin& skin, const std::
 // Each frame in flight has buffers of its own, which only it uses, and the GPU has finished
 // with a frame's buffers by the time the CPU records that frame again (see SwapChain), so
 // the old buffer can go straight away.
-bool ReserveBuffer(GraphicsDevice& device, std::optional<Buffer>& buffer, const uint64_t size, BufferSettings settings) {
+bool
+ReserveBuffer(GraphicsDevice& device, std::optional<Buffer>& buffer, const uint64_t size, BufferSettings settings) {
    if (buffer && buffer->GetSize() >= size) {
       return false;
    }
@@ -696,7 +716,8 @@ struct LocalShadows {
 // Chooses the light that casts cascaded shadows, the brightest directional light, and
 // records it in the frame constants. Without a directional light, shadowLightIndex keeps
 // s_NoShadow.
-void ChooseShadowLight(FrameConstants& frameConstants) {
+void
+ChooseShadowLight(FrameConstants& frameConstants) {
    float brightest = 0.0f;
    for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
       const GpuLight& light = frameConstants.lights[i];
@@ -723,7 +744,8 @@ void ChooseShadowLight(FrameConstants& frameConstants) {
 // the depth to compare against from the direction alone, without the faces' matrices. The
 // near plane is scaled with the scene; anything nearer the light than that casts no
 // shadow.
-LocalShadows ChooseLocalShadows(FrameConstants& frameConstants, const float sceneRadius, bool& hasWarnedAboutSpotCone) {
+LocalShadows
+ChooseLocalShadows(FrameConstants& frameConstants, const float sceneRadius, bool& hasWarnedAboutSpotCone) {
    const float nearDistance = sceneRadius * 1e-3f;
    frameConstants.pointShadowNear = nearDistance;
 
@@ -796,7 +818,8 @@ LocalShadows ChooseLocalShadows(FrameConstants& frameConstants, const float scen
 //
 // Shadows can also be cast by anything in the scene, so the caster sphere is the scene's
 // bounding sphere.
-std::array<ShadowCascade, s_CascadeCount> FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const float aspectRatio, const BoundingBox& bounds, const float radius) {
+std::array<ShadowCascade, s_CascadeCount>
+FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const float aspectRatio, const BoundingBox& bounds, const float radius) {
    // How far the box extends along the view direction either side of its centre: the sum of
    // its half-extents, each weighted by how closely the view direction follows that axis.
    const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
@@ -964,7 +987,8 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 SceneRenderer::~SceneRenderer() = default;
 
 
-SceneRenderer::TextureSlot& SceneRenderer::RequestTexture(const AssetId id) {
+SceneRenderer::TextureSlot&
+SceneRenderer::RequestTexture(const AssetId id) {
    const auto [slot, isNew] = m_Textures.try_emplace(id);
    if (isNew) {
       slot->second.asset = m_Assets.Load<TextureAsset>(id);
@@ -974,7 +998,8 @@ SceneRenderer::TextureSlot& SceneRenderer::RequestTexture(const AssetId id) {
 }
 
 
-SceneRenderer::MaterialSlot& SceneRenderer::RequestMaterial(const AssetId id) {
+SceneRenderer::MaterialSlot&
+SceneRenderer::RequestMaterial(const AssetId id) {
    const auto [slot, isNew] = m_Materials.try_emplace(id);
    if (isNew) {
       slot->second.asset = m_Assets.Load<MaterialAsset>(id);
@@ -984,7 +1009,8 @@ SceneRenderer::MaterialSlot& SceneRenderer::RequestMaterial(const AssetId id) {
 }
 
 
-SceneRenderer::MeshSlot& SceneRenderer::RequestMesh(const AssetId id) {
+SceneRenderer::MeshSlot&
+SceneRenderer::RequestMesh(const AssetId id) {
    const auto [slot, isNew] = m_Meshes.try_emplace(id);
    if (isNew) {
       slot->second.asset = m_Assets.Load<MeshAsset>(id);
@@ -996,7 +1022,8 @@ SceneRenderer::MeshSlot& SceneRenderer::RequestMesh(const AssetId id) {
 
 // Environments are not streamed through UploadLoadedAssets: a scene uses one at a time, so
 // PrepareEnvironment checks the one it needs each frame instead.
-SceneRenderer::EnvironmentSlot& SceneRenderer::RequestEnvironment(const AssetId id) {
+SceneRenderer::EnvironmentSlot&
+SceneRenderer::RequestEnvironment(const AssetId id) {
    const auto [slot, isNew] = m_Environments.try_emplace(id);
    if (isNew) {
       slot->second.asset = m_Assets.Load<EnvironmentAsset>(id);
@@ -1005,7 +1032,8 @@ SceneRenderer::EnvironmentSlot& SceneRenderer::RequestEnvironment(const AssetId 
 }
 
 
-std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const MaterialAsset& material) {
+std::optional<MaterialTextures>
+SceneRenderer::FindMaterialTextures(const MaterialAsset& material) {
    bool areTexturesReady = true;
    for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
       if (texture) {
@@ -1063,7 +1091,8 @@ std::optional<MaterialTextures> SceneRenderer::FindMaterialTextures(const Materi
 // is checked between uploads, and one large texture can still exceed it. Copying through a
 // staging ring on a transfer queue, without waiting, is the full solution, for when
 // streaming large worlds needs it.
-bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration timeBudget) {
+bool
+SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration timeBudget) {
    PKZL_PROFILE_FUNCTION();
    const auto start = std::chrono::steady_clock::now();
    bool hasUploaded = false;
@@ -1127,7 +1156,8 @@ bool SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration
 }
 
 
-void SceneRenderer::LoadAssets(const Scene& scene) {
+void
+SceneRenderer::LoadAssets(const Scene& scene) {
    // Materials are requested by the meshes that use them once those are uploaded, but an
    // instance's overrides are not part of its mesh, so they are requested here.
    scene.Each<const MeshInstance>([&](Entity, const MeshInstance& instance) {
@@ -1172,7 +1202,8 @@ void SceneRenderer::LoadAssets(const Scene& scene) {
 }
 
 
-void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
+void
+SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
    m_Device.WaitIdle();
    const auto forget = [](auto& slots, std::vector<AssetId>& loading, const AssetId id) {
       if (slots.erase(id) > 0) {
@@ -1202,7 +1233,8 @@ void SceneRenderer::InvalidateAssets(const std::span<const AssetId> ids) {
 }
 
 
-void SceneRenderer::ReplaceMaterial(const AssetId id, const MaterialAsset& material) {
+void
+SceneRenderer::ReplaceMaterial(const AssetId id, const MaterialAsset& material) {
    const auto slot = m_Materials.find(id);
    if (slot == m_Materials.end()) {
       // Not drawn yet: it is loaded through the asset manager when it is.
@@ -1226,7 +1258,8 @@ void SceneRenderer::ReplaceMaterial(const AssetId id, const MaterialAsset& mater
 }
 
 
-void SceneRenderer::ReleaseAssets() {
+void
+SceneRenderer::ReleaseAssets() {
    m_Device.WaitIdle();
    m_Meshes.clear();
    m_Materials.clear();
@@ -1246,7 +1279,8 @@ namespace {
 
 // The material an instance draws a submesh with, before falling back to the default: its
 // override, or the mesh's own, or nothing if it has neither.
-std::optional<AssetId> FindSubmeshMaterial(const MeshInstance& instance, const std::size_t index, const GpuSubmesh& submesh) {
+std::optional<AssetId>
+FindSubmeshMaterial(const MeshInstance& instance, const std::size_t index, const GpuSubmesh& submesh) {
    if (const std::optional<AssetId> material = FindMaterialOverride(instance, index)) {
       return material;
    }
@@ -1256,7 +1290,8 @@ std::optional<AssetId> FindSubmeshMaterial(const MeshInstance& instance, const s
 }
 
 
-const GpuMesh* SceneRenderer::FindDrawableMesh(const MeshInstance& instance) {
+const GpuMesh*
+SceneRenderer::FindDrawableMesh(const MeshInstance& instance) {
    const MeshSlot& slot = RequestMesh(instance.Mesh);
    if (!slot.resource) {
       return nullptr;
@@ -1275,7 +1310,8 @@ const GpuMesh* SceneRenderer::FindDrawableMesh(const MeshInstance& instance) {
 }
 
 
-const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const MeshInstance& instance, const std::size_t index, const GpuSubmesh& submesh) const {
+const GpuMaterial&
+SceneRenderer::GetSubmeshMaterial(const MeshInstance& instance, const std::size_t index, const GpuSubmesh& submesh) const {
    if (const std::optional<AssetId> id = FindSubmeshMaterial(instance, index, submesh)) {
       if (const MaterialSlot& slot = m_Materials.at(*id); slot.resource) {
          return *slot.resource;
@@ -1292,7 +1328,8 @@ const GpuMaterial& SceneRenderer::GetSubmeshMaterial(const MeshInstance& instanc
 //
 // A panorama still loading, or one that failed, is replaced by the sky, so the scene is
 // always lit by something.
-const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
+const EnvironmentMaps&
+SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
    PKZL_PROFILE_FUNCTION();
    if (!skyLight.Panorama.IsNull()) {
       EnvironmentSlot& slot = RequestEnvironment(skyLight.Panorama);
@@ -1328,7 +1365,8 @@ const EnvironmentMaps& SceneRenderer::PrepareEnvironment(const SkyLight& skyLigh
 }
 
 
-void SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
+void
+SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
    if (&maps == m_BoundEnvironment) {
       return;
    }
@@ -1348,7 +1386,8 @@ void SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
 }
 
 
-std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) const {
+std::optional<BoundingBox>
+SceneRenderer::ComputeBounds(const Scene& scene) const {
    std::optional<BoundingBox> bounds;
    scene.Each<const MeshInstance, const WorldTransform>([&](const Entity entity, const MeshInstance& instance, const WorldTransform& world) {
       const auto slot = m_Meshes.find(instance.Mesh);
@@ -1384,7 +1423,8 @@ std::optional<BoundingBox> SceneRenderer::ComputeBounds(const Scene& scene) cons
 }
 
 
-void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
+void
+SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "Skinning");
    const uint32_t inFlightIndex = m_InFlightIndex;
@@ -1483,7 +1523,8 @@ void SceneRenderer::SkinMeshes(const Scene& scene, CommandList& commandList) {
 }
 
 
-std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
+std::optional<BoundingBox>
+SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
    PKZL_PROFILE_FUNCTION();
    const uint32_t inFlightIndex = m_InFlightIndex;
    m_OpaqueItems.clear();
@@ -1578,7 +1619,8 @@ std::optional<BoundingBox> SceneRenderer::GatherDraws(const Scene& scene, const 
 
 
 template<typename IsVisible>
-void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible) const {
+void
+SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible) const {
    commandList.BeginRendering({.depthTarget = &target, .clearDepth = 0.0f});
    const Pipeline* boundPipeline = nullptr;
    const GpuMesh* boundMesh = nullptr;
@@ -1616,7 +1658,8 @@ void SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarg
 }
 
 
-SceneRenderer::ViewResources& SceneRenderer::AcquireViewResources() {
+SceneRenderer::ViewResources&
+SceneRenderer::AcquireViewResources() {
    std::vector<ViewResources>& frameViews = m_ViewResources[m_InFlightIndex];
    if (m_ViewCount == frameViews.size()) {
       ViewResources view = {
@@ -1660,7 +1703,8 @@ SceneRenderer::ViewResources& SceneRenderer::AcquireViewResources() {
 }
 
 
-SceneRenderer::EntityIdResources& SceneRenderer::AcquireEntityIdResources() {
+SceneRenderer::EntityIdResources&
+SceneRenderer::AcquireEntityIdResources() {
    std::vector<EntityIdResources>& frameResources = m_EntityIdResources[m_InFlightIndex];
    if (m_EntityIdPassCount == frameResources.size()) {
       EntityIdResources resources = {
@@ -1674,7 +1718,8 @@ SceneRenderer::EntityIdResources& SceneRenderer::AcquireEntityIdResources() {
 }
 
 
-void SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
+void
+SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
    PKZL_PROFILE_FUNCTION();
    assert(inFlightIndex < m_ViewResources.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
    m_InFlightIndex = inFlightIndex;
@@ -1712,14 +1757,16 @@ void SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, con
 }
 
 
-void SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
+void
+SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
    assert(frame.depthBuffer && "SceneRenderer needs a swap chain with a depth buffer");
    assert(frame.inFlightIndex == m_InFlightIndex && "Render needs the frame BeginFrame started");
    Render(scene, view, frame.commandList, frame.backBuffer, *frame.depthBuffer);
 }
 
 
-void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget) {
+void
+SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget) {
    PKZL_PROFILE_FUNCTION();
    assert(m_HasBegunFrame && m_BoundEnvironment != nullptr && "Call BeginFrame before Render");
    ViewResources& resources = AcquireViewResources();
@@ -1978,7 +2025,8 @@ void SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandLis
 // A texture made earlier for a target of another size is replaced: this frame-in-flight slot's
 // resources are only reused once the GPU has finished the frame that last used them, so nothing
 // still reads it.
-void SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height) {
+void
+SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height) {
    if (resources.hdrTarget && resources.hdrTarget->GetWidth() == width && resources.hdrTarget->GetHeight() == height) {
       return;
    }
@@ -2040,7 +2088,8 @@ void SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t 
 // from Storage to ShaderResource, and, going back up, the level about to be added to moves the
 // other way. Each barrier also makes the next pass wait for the one before, whose result it
 // reads. No barrier ever covers a level that a pass is still using in another state.
-void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& resources) {
+void
+SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& resources) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "Bloom");
    using enum TextureState;
@@ -2087,7 +2136,8 @@ void SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& r
 // ShaderResource once written, so that the next pass can read it. The HDR target goes from
 // ColorAttachment to CopySource and back, which also makes the copy wait for the opaque
 // surfaces and the skybox to be drawn, and the transparent surfaces wait for the copy to read it.
-void SceneRenderer::CopySceneColor(CommandList& commandList, const ViewResources& resources) {
+void
+SceneRenderer::CopySceneColor(CommandList& commandList, const ViewResources& resources) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "Scene colour copy");
    using enum TextureState;
@@ -2116,7 +2166,8 @@ void SceneRenderer::CopySceneColor(CommandList& commandList, const ViewResources
 }
 
 
-void SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer) {
+void
+SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer) {
    // Every bone (a line from each joint to its parent) and each joint's axes, in world space.
    std::vector<LineVertex> vertices;
    const auto addLine = [&](const rtm::vector4f& from, const rtm::vector4f& to, const std::array<float, 4>& color) {
@@ -2175,12 +2226,14 @@ void SceneRenderer::DrawLines(const Scene& scene, const SceneView& view, const r
 }
 
 
-void SceneRenderer::RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region) {
+void
+SceneRenderer::RenderEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region) {
    DrawEntityIds(scene, view, commandList, idTarget, depthTarget, region, {});
 }
 
 
-void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, const std::span<const Entity> entities) {
+void
+SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& maskTarget, const RenderTarget& depthTarget, const std::span<const Entity> entities) {
    std::vector<uint32_t> ids;
    ids.reserve(entities.size());
    for (const Entity entity : entities) {
@@ -2192,7 +2245,8 @@ void SceneRenderer::RenderEntityMask(const Scene& scene, const SceneView& view, 
 }
 
 
-void SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids) {
+void
+SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "Entity IDs");
    assert(m_HasBegunFrame && "Call BeginFrame before rendering entity ids");

@@ -6,7 +6,8 @@
 namespace pk = Pikzel;
 
 
-int main() {
+int
+main() {
    pk::Log::Init();
 
    PKZL_LOG_INFO("Hello from Pikzel!");

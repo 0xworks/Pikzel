@@ -18,7 +18,8 @@ namespace {
 //    vscode://file/X:/Game/Scripts/Spinner.cs:12:7
 // The path goes in as UTF-8 with forward slashes, and anything a URL cannot hold as it is (a
 // space, a #, any non-ASCII byte) is percent-encoded.
-std::string MakeVisualStudioCodeUrl(const std::filesystem::path& path, const uint32_t line, const uint32_t column) {
+std::string
+MakeVisualStudioCodeUrl(const std::filesystem::path& path, const uint32_t line, const uint32_t column) {
    std::string url = "vscode://file/";
    for (char character : Filesystem::ToUtf8(path)) {
       if (character == '\\') {
@@ -45,7 +46,8 @@ std::string MakeVisualStudioCodeUrl(const std::filesystem::path& path, const uin
 // Visual Studio's installer puts vswhere at a fixed place, and it reports where each installed
 // Visual Studio is. -prerelease includes Insiders and Preview builds, which may be the only ones
 // installed.
-std::filesystem::path FindVisualStudio() {
+std::filesystem::path
+FindVisualStudio() {
 #ifdef _WIN32
    size_t size = 0;
    getenv_s(&size, nullptr, 0, "ProgramFiles(x86)");
@@ -89,7 +91,8 @@ struct Placeholders {
 };
 
 
-void ReplaceAll(std::string& text, const std::string_view placeholder, const std::string_view value) {
+void
+ReplaceAll(std::string& text, const std::string_view placeholder, const std::string_view value) {
    for (size_t position = text.find(placeholder); position != std::string::npos; position = text.find(placeholder, position + value.size())) {
       text.replace(position, placeholder.size(), value);
    }
@@ -98,7 +101,8 @@ void ReplaceAll(std::string& text, const std::string_view placeholder, const std
 
 // Splits the arguments as a shell would split simple words (at spaces, but not within double
 // quotes, which are removed), then fills in each one's placeholders.
-std::vector<std::string> ExpandArguments(const std::string_view arguments, const Placeholders& values) {
+std::vector<std::string>
+ExpandArguments(const std::string_view arguments, const Placeholders& values) {
    std::vector<std::string> words;
    std::string word;
    bool isQuoted = false;
@@ -134,7 +138,8 @@ std::vector<std::string> ExpandArguments(const std::string_view arguments, const
 }
 
 
-void StartCustomEditor(const CodeEditorSettings& settings, const std::string_view arguments, const Placeholders& values) {
+void
+StartCustomEditor(const CodeEditorSettings& settings, const std::string_view arguments, const Placeholders& values) {
    if (settings.program.empty()) {
       throw std::runtime_error("No program is set for the custom code editor: choose one in Scripts > Code Editor");
    }
@@ -144,7 +149,8 @@ void StartCustomEditor(const CodeEditorSettings& settings, const std::string_vie
 }
 
 
-const char* GetCodeEditorKindName(const CodeEditorKind kind) {
+const char*
+GetCodeEditorKindName(const CodeEditorKind kind) {
    switch (kind) {
       case CodeEditorKind::SystemDefault:
          return "System Default";
@@ -159,7 +165,8 @@ const char* GetCodeEditorKindName(const CodeEditorKind kind) {
 }
 
 
-std::optional<CodeEditorKind> FindCodeEditorKind(const std::string_view name) {
+std::optional<CodeEditorKind>
+FindCodeEditorKind(const std::string_view name) {
    for (const CodeEditorKind kind : AllCodeEditorKinds) {
       if (name == GetCodeEditorKindName(kind)) {
          return kind;
@@ -169,7 +176,8 @@ std::optional<CodeEditorKind> FindCodeEditorKind(const std::string_view name) {
 }
 
 
-void OpenInCodeEditor(const CodeEditorSettings& settings, const SourceLocation& location) {
+void
+OpenInCodeEditor(const CodeEditorSettings& settings, const SourceLocation& location) {
    switch (settings.kind) {
       case CodeEditorKind::SystemDefault:
          OpenWithDefaultApplication(Filesystem::ToUtf8(location.file));
@@ -198,7 +206,8 @@ void OpenInCodeEditor(const CodeEditorSettings& settings, const SourceLocation& 
 }
 
 
-void OpenProjectInCodeEditor(const CodeEditorSettings& settings, const CodeProject& project) {
+void
+OpenProjectInCodeEditor(const CodeEditorSettings& settings, const CodeProject& project) {
    switch (settings.kind) {
       // The solution opens in whatever is associated with it, which is Visual Studio or Rider if
       // either is installed.

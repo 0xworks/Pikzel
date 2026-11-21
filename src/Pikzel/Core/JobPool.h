@@ -153,7 +153,8 @@ private:
 
 
 template<typename Function>
-auto JobPool::Async(Function function) -> std::future<std::invoke_result_t<Function&>> {
+auto
+JobPool::Async(Function function) -> std::future<std::invoke_result_t<Function&>> {
    // A packaged_task keeps the function's result, or its exception, for the future.
    std::packaged_task<std::invoke_result_t<Function&>()> task(std::move(function));
    auto future = task.get_future();

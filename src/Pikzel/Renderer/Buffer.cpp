@@ -11,7 +11,8 @@ namespace Pikzel {
 
 namespace {
 
-nri::BufferUsageBits ToNri(const BufferUsage usage) {
+nri::BufferUsageBits
+ToNri(const BufferUsage usage) {
    auto bits = nri::BufferUsageBits::NONE;
    if (HasFlag(usage, BufferUsage::Vertex)) {
       bits |= nri::BufferUsageBits::VERTEX;
@@ -34,7 +35,8 @@ nri::BufferUsageBits ToNri(const BufferUsage usage) {
 
 // After the upload, the buffer is transitioned to the access its usage implies, so that
 // it is ready to use without a further barrier.
-nri::AccessBits GetAccessForUsage(const BufferUsage usage) {
+nri::AccessBits
+GetAccessForUsage(const BufferUsage usage) {
    auto access = nri::AccessBits::NONE;
    if (HasFlag(usage, BufferUsage::Vertex)) {
       access |= nri::AccessBits::VERTEX_BUFFER;
@@ -55,7 +57,8 @@ nri::AccessBits GetAccessForUsage(const BufferUsage usage) {
 }
 
 
-uint64_t AlignUp(const uint64_t value, const uint64_t alignment) {
+uint64_t
+AlignUp(const uint64_t value, const uint64_t alignment) {
    return (value + alignment - 1) / alignment * alignment;
 }
 
@@ -103,7 +106,8 @@ Buffer::Buffer(Buffer&& other) noexcept
 , m_IsHostReadable(std::exchange(other.m_IsHostReadable, false)) {}
 
 
-Buffer& Buffer::operator=(Buffer&& other) noexcept {
+Buffer&
+Buffer::operator=(Buffer&& other) noexcept {
    if (this != &other) {
       Release();
       m_Device = std::exchange(other.m_Device, nullptr);
@@ -121,7 +125,8 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
 }
 
 
-void Buffer::Write(const std::span<const std::byte> data, const uint64_t offset) {
+void
+Buffer::Write(const std::span<const std::byte> data, const uint64_t offset) {
    assert(m_IsHostWritable && "Write() needs a buffer created with isHostWritable");
    assert(offset + data.size() <= m_Size && "Write() past the end of the buffer");
 
@@ -137,7 +142,8 @@ void Buffer::Write(const std::span<const std::byte> data, const uint64_t offset)
 }
 
 
-void Buffer::Read(const std::span<std::byte> data, const uint64_t offset) const {
+void
+Buffer::Read(const std::span<std::byte> data, const uint64_t offset) const {
    assert(m_IsHostReadable && "Read() needs a buffer created with isHostReadable");
    assert(offset + data.size() <= m_Size && "Read() past the end of the buffer");
 
@@ -153,50 +159,59 @@ void Buffer::Read(const std::span<std::byte> data, const uint64_t offset) const 
 }
 
 
-uint64_t Buffer::GetSize() const {
+uint64_t
+Buffer::GetSize() const {
    return m_Size;
 }
 
 
-BufferUsage Buffer::GetUsage() const {
+BufferUsage
+Buffer::GetUsage() const {
    return m_Usage;
 }
 
 
-bool Buffer::IsHostWritable() const {
+bool
+Buffer::IsHostWritable() const {
    return m_IsHostWritable;
 }
 
 
-bool Buffer::IsHostReadable() const {
+bool
+Buffer::IsHostReadable() const {
    return m_IsHostReadable;
 }
 
 
-nri::Buffer& Buffer::GetNriBuffer() const {
+nri::Buffer&
+Buffer::GetNriBuffer() const {
    return *m_Buffer;
 }
 
 
-nri::Descriptor& Buffer::GetNriConstantBufferView() const {
+nri::Descriptor&
+Buffer::GetNriConstantBufferView() const {
    assert(m_ConstantBufferView && "Only buffers created with BufferUsage::Constant have a constant buffer view");
    return *m_ConstantBufferView;
 }
 
 
-nri::Descriptor& Buffer::GetNriShaderResourceView() const {
+nri::Descriptor&
+Buffer::GetNriShaderResourceView() const {
    assert(m_ShaderResourceView && "Only buffers created with BufferUsage::ShaderResource have a shader resource view");
    return *m_ShaderResourceView;
 }
 
 
-nri::Descriptor& Buffer::GetNriStorageView() const {
+nri::Descriptor&
+Buffer::GetNriStorageView() const {
    assert(m_StorageView && "Only buffers created with BufferUsage::Storage have a storage view");
    return *m_StorageView;
 }
 
 
-void Buffer::Create(const BufferSettings& settings) {
+void
+Buffer::Create(const BufferSettings& settings) {
    assert(settings.size > 0 && "A buffer cannot be empty");
    assert(!(settings.isHostWritable && settings.isHostReadable) && "A buffer is host-writable or host-readable, not both");
    assert((settings.structureStride > 0 || !(HasFlag(settings.usage, BufferUsage::ShaderResource) || HasFlag(settings.usage, BufferUsage::Storage))) && "A ShaderResource or Storage buffer needs a structureStride");
@@ -264,7 +279,8 @@ void Buffer::Create(const BufferSettings& settings) {
 
 
 // The caller is responsible for making sure the GPU is no longer using the buffer.
-void Buffer::Release() {
+void
+Buffer::Release() {
    if (!m_Device) {
       return;
    }

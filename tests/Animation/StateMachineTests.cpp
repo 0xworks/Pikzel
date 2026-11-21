@@ -36,20 +36,23 @@ const pk::AssetId s_WalkId{.High = 3, .Low = 1};
 const pk::AssetId s_StrafeId{.High = 3, .Low = 2};
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
 
 // One joint, at rest at (0, 1, 0).
-pk::Skeleton MakeSkeleton() {
+pk::Skeleton
+MakeSkeleton() {
    return pk::Skeleton({"Root"}, {pk::NoParent}, {Translation(0.0f, 1.0f, 0.0f)});
 }
 
 
 // Two seconds, in three frames: the joint moves from x = 0 to x = 4, and the root track from
 // z = 0 to z = 2.
-pk::Clip MakeWalkClip() {
+pk::Clip
+MakeWalkClip() {
    std::vector<pk::ClipJoint> joints(1);
    joints[0].translation = {.first = 0, .count = 3};
    return pk::Clip(2.0f, 3, std::move(joints), {}, {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(2.0f, 1.0f, 0.0f), rtm::vector_set(4.0f, 1.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 0.0f, 1.0f), Translation(0.0f, 0.0f, 2.0f)});
@@ -57,7 +60,8 @@ pk::Clip MakeWalkClip() {
 
 
 // One second, in two frames, holding the joint at x = 10.
-pk::Clip MakeStrafeClip() {
+pk::Clip
+MakeStrafeClip() {
    std::vector<pk::ClipJoint> joints(1);
    joints[0].translation = {.first = 0, .count = 1};
    return pk::Clip(1.0f, 2, std::move(joints), {}, {rtm::vector_set(10.0f, 1.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)});
@@ -130,12 +134,14 @@ struct StateMachineFixture {
 
 
 // A transition that fires while the Bool input is on.
-pk::AnimationTransition WhenOn(const std::string& input, const float duration = 0.2f) {
+pk::AnimationTransition
+WhenOn(const std::string& input, const float duration = 0.2f) {
    return {.Duration = duration, .Conditions = {{.Input = input, .Test = pk::TransitionTest::IsTrue}}};
 }
 
 
-bool HasError(const std::vector<pk::Diagnostic>& diagnostics, const std::vector<pk::NodeId>& path) {
+bool
+HasError(const std::vector<pk::Diagnostic>& diagnostics, const std::vector<pk::NodeId>& path) {
    return std::ranges::any_of(diagnostics, [&](const pk::Diagnostic& diagnostic) {
       return diagnostic.severity == pk::DiagnosticSeverity::Error && diagnostic.path == path;
    });
@@ -159,7 +165,8 @@ struct Clips {
 
 
 // The State Machine node's state, as tools see it.
-pk::AnimationNodeState InspectMachine(const pk::AnimationGraphInstance& instance) {
+pk::AnimationNodeState
+InspectMachine(const pk::AnimationGraphInstance& instance) {
    const pk::CompiledAnimationGraph& graph = instance.GetGraph();
    return instance.InspectNodes()[graph.GetRoot()];
 }

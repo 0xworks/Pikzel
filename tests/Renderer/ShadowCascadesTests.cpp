@@ -23,7 +23,8 @@ constexpr float s_AspectRatio = 16.0f / 9.0f;
 
 // The eight corners of a slice of the view frustum, for a camera at the origin looking
 // down -Z.
-std::array<rtm::vector4f, 8> GetSliceCorners(const float nearDistance, const float farDistance) {
+std::array<rtm::vector4f, 8>
+GetSliceCorners(const float nearDistance, const float farDistance) {
    const float tanHalfFov = std::tan(s_VerticalFov * 0.5f);
    std::array<rtm::vector4f, 8> corners;
    std::size_t i = 0;
@@ -40,7 +41,8 @@ std::array<rtm::vector4f, 8> GetSliceCorners(const float nearDistance, const flo
 }
 
 
-pk::ShadowCascadeSettings MakeSettings(const float nearDistance, const float farDistance) {
+pk::ShadowCascadeSettings
+MakeSettings(const float nearDistance, const float farDistance) {
    return {
       .cameraPosition = rtm::vector_zero(),
       .cameraForward = rtm::vector_set(0.0f, 0.0f, -1.0f),

@@ -52,7 +52,8 @@ constexpr float s_SunIlluminance = 100'000.0f;
 // A sun from above, behind the camera's left shoulder, so that the side of the shape facing the
 // camera is lit, with its highlight and its shading towards the far edge in view, and a sky for
 // the material to reflect.
-void AddLighting(Scene& scene) {
+void
+AddLighting(Scene& scene) {
    const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
    const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(0.45f, -0.6f, -0.65f));
    const rtm::vector4f axis = rtm::vector_cross3(from, to);
@@ -96,7 +97,8 @@ constexpr std::array<MaterialTextureSlot, 17> s_MaterialTextureSlots = {{
 }};
 
 
-const char* DescribeColorSpace(const ColorSpace colorSpace) {
+const char*
+DescribeColorSpace(const ColorSpace colorSpace) {
    return colorSpace == ColorSpace::Srgb ? "color (sRGB)" : "data (linear)";
 }
 
@@ -109,7 +111,8 @@ struct TextureUse {
 };
 
 
-void AddTextureUse(std::vector<TextureUse>& uses, const std::string_view slot, const std::string& material) {
+void
+AddTextureUse(std::vector<TextureUse>& uses, const std::string_view slot, const std::string& material) {
    auto use = std::ranges::find(uses, slot, &TextureUse::slot);
    if (use == uses.end()) {
       use = uses.insert(uses.end(), {.slot = slot});
@@ -123,7 +126,8 @@ void AddTextureUse(std::vector<TextureUse>& uses, const std::string_view slot, c
 // A texture's label, from its uses: "Bodymat Base Color" for one material, "Base Color: Bodymat,
 // Topmat" for several, the first few named. A texture in more than one slot (rare: a slot decides
 // how a texture is decoded) names the others after.
-std::string DescribeTextureUses(const std::vector<TextureUse>& uses) {
+std::string
+DescribeTextureUses(const std::vector<TextureUse>& uses) {
    constexpr std::size_t s_MaxNames = 3;
    const TextureUse& first = uses.front();
    std::string label;
@@ -149,7 +153,8 @@ std::string DescribeTextureUses(const std::vector<TextureUse>& uses) {
 
 
 // Whether text contains search, ignoring case. Everything contains an empty search.
-bool ContainsIgnoringCase(const std::string_view text, const std::string_view search) {
+bool
+ContainsIgnoringCase(const std::string_view text, const std::string_view search) {
    if (search.empty()) {
       return true;
    }
@@ -191,7 +196,8 @@ MaterialEditorPanel::~MaterialEditorPanel() {
 }
 
 
-void MaterialEditorPanel::Open(const AssetId source) {
+void
+MaterialEditorPanel::Open(const AssetId source) {
    if (source != m_Source) {
       Close();
       m_Source = source;
@@ -206,7 +212,8 @@ void MaterialEditorPanel::Open(const AssetId source) {
 }
 
 
-void MaterialEditorPanel::Load() {
+void
+MaterialEditorPanel::Load() {
    m_Error.clear();
    m_SavedMaterial = {};
    m_Name.clear();
@@ -225,7 +232,8 @@ void MaterialEditorPanel::Load() {
 }
 
 
-void MaterialEditorPanel::Close() {
+void
+MaterialEditorPanel::Close() {
    if (!m_Source.IsNull() && m_Error.empty() && m_EditedMaterial != m_SavedMaterial) {
       Preview(m_SavedMaterial);
    }
@@ -237,7 +245,8 @@ void MaterialEditorPanel::Close() {
 
 // A material compiled from a file is named after it (see AssetDatabase), so the material shown
 // is too, to be the same as the one compiling it will make.
-void MaterialEditorPanel::Preview(const MaterialAsset& material) {
+void
+MaterialEditorPanel::Preview(const MaterialAsset& material) {
    MaterialAsset named = material;
    named.name = m_Name;
    // The scene's first: it gives the material to the asset manager, which the preview's renderer
@@ -249,7 +258,8 @@ void MaterialEditorPanel::Preview(const MaterialAsset& material) {
 }
 
 
-void MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
+void
+MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    if (m_Renderer) {
       m_Renderer->InvalidateAssets(ids);
    }
@@ -263,14 +273,16 @@ void MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 
 // Closing the panel stops editing, as opening another material does. This is not done in
 // OnImGui, which is not called while the panel is closed.
-void MaterialEditorPanel::StopEditingIfClosed() {
+void
+MaterialEditorPanel::StopEditingIfClosed() {
    if (!IsOpen() && !m_Source.IsNull()) {
       Close();
    }
 }
 
 
-void MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+void
+MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
    PKZL_PROFILE_FUNCTION();
    if (!m_IsImagePlaced || !m_Renderer) {
       return;
@@ -290,7 +302,8 @@ void MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlig
 }
 
 
-SceneView MaterialEditorPanel::GetSceneView() const {
+SceneView
+MaterialEditorPanel::GetSceneView() const {
    return {
       .viewMatrix = m_Camera.GetViewMatrix(),
       .position = m_Camera.GetPosition(),
@@ -302,7 +315,8 @@ SceneView MaterialEditorPanel::GetSceneView() const {
 }
 
 
-void MaterialEditorPanel::OnImGui(EditorContext&) {
+void
+MaterialEditorPanel::OnImGui(EditorContext&) {
    const auto showMessage = [](const char* message, const ImVec4& color) {
       const ScopedColor textColor(ImGuiCol_Text, color);
       ImGui::TextWrapped("%s", message);
@@ -373,7 +387,8 @@ void MaterialEditorPanel::OnImGui(EditorContext&) {
 }
 
 
-void MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
+void
+MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
    if (!ImGui::BeginChild("Preview", previewSize, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
       ImGui::EndChild();
@@ -457,7 +472,8 @@ void MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
 }
 
 
-void MaterialEditorPanel::Resize(const uint32_t width, const uint32_t height) {
+void
+MaterialEditorPanel::Resize(const uint32_t width, const uint32_t height) {
    // As the viewport: the old textures may be in use by frames in flight.
    m_Device.WaitIdle();
    m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
@@ -472,7 +488,8 @@ void MaterialEditorPanel::Resize(const uint32_t width, const uint32_t height) {
 // or stands alone without one. Where OpenPBR allows a value beyond the usual range (a specular
 // weight above 1, an index of refraction outside 1 to 3), the slider keeps to the usual range,
 // which typing a value with Ctrl+click can go beyond.
-void MaterialEditorPanel::DrawProperties() {
+void
+MaterialEditorPanel::DrawProperties() {
    const MaterialAsset before = m_EditedMaterial;
    MaterialAsset& material = m_EditedMaterial;
    const Widgets::FloatSettings unitRange = {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.3f"};
@@ -649,7 +666,8 @@ void MaterialEditorPanel::DrawProperties() {
 }
 
 
-void MaterialEditorPanel::Apply() {
+void
+MaterialEditorPanel::Apply() {
    const AssetSource* source = m_Database.FindSource(m_Source);
    if (source == nullptr || m_Database.IsCompiling(m_Source)) {
       return;
@@ -665,7 +683,8 @@ void MaterialEditorPanel::Apply() {
 }
 
 
-void MaterialEditorPanel::LoadTextureChoices() {
+void
+MaterialEditorPanel::LoadTextureChoices() {
    m_TextureChoices.clear();
    const std::filesystem::path& compiled = m_Database.GetCompiledDirectory();
    for (const AssetSource& source : m_Database.GetSources()) {
@@ -723,7 +742,8 @@ void MaterialEditorPanel::LoadTextureChoices() {
 }
 
 
-std::pair<const MaterialEditorPanel::TextureChoice*, const MaterialEditorPanel::TextureGroup*> MaterialEditorPanel::FindTextureChoice(const AssetId id) const {
+std::pair<const MaterialEditorPanel::TextureChoice*, const MaterialEditorPanel::TextureGroup*>
+MaterialEditorPanel::FindTextureChoice(const AssetId id) const {
    for (const TextureGroup& group : m_TextureChoices) {
       const auto found = std::ranges::find(group.textures, id, &TextureChoice::id);
       if (found != group.textures.end()) {
@@ -739,7 +759,8 @@ std::pair<const MaterialEditorPanel::TextureChoice*, const MaterialEditorPanel::
 // the slot's color space are offered: one decoded in the other space would give wrong colors or
 // wrong data (a normal map read as sRGB bends every normal). The search box opens every model
 // with a match. A texture dropped from the asset browser is taken too, if it is in the right space.
-bool MaterialEditorPanel::DrawTextureRow(const char* label, std::optional<AssetId>& texture, const ColorSpace colorSpace) {
+bool
+MaterialEditorPanel::DrawTextureRow(const char* label, std::optional<AssetId>& texture, const ColorSpace colorSpace) {
    if (std::exchange(m_AreTextureChoicesStale, false)) {
       LoadTextureChoices();
    }

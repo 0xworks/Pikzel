@@ -20,7 +20,8 @@ namespace {
 constexpr float FrameTime = 1.0f / 60.0f;
 
 
-pk::Entity AddGround(pk::Scene& scene) {
+pk::Entity
+AddGround(pk::Scene& scene) {
    const pk::Entity entity = scene.CreateEntity("Ground");
    scene.Get<pk::Transform>(entity).Translation = rtm::vector_set(0.0f, -0.5f, 0.0f);
    scene.Add<pk::Collider>(entity, pk::Collider{.HalfExtents = rtm::vector_set(20.0f, 0.5f, 20.0f)});
@@ -28,7 +29,8 @@ pk::Entity AddGround(pk::Scene& scene) {
 }
 
 
-pk::Entity AddTrigger(pk::Scene& scene, const char* name, const rtm::vector4f position, const rtm::vector4f halfExtents) {
+pk::Entity
+AddTrigger(pk::Scene& scene, const char* name, const rtm::vector4f position, const rtm::vector4f halfExtents) {
    const pk::Entity entity = scene.CreateEntity(name);
    scene.Get<pk::Transform>(entity).Translation = position;
    scene.Add<pk::Collider>(entity, pk::Collider{.HalfExtents = halfExtents, .Layer = pk::CollisionLayer::Trigger, .IsSensor = true});
@@ -37,7 +39,8 @@ pk::Entity AddTrigger(pk::Scene& scene, const char* name, const rtm::vector4f po
 
 
 // A player character that moves itself, walking forward (-Z, with no camera) while W is held.
-pk::Entity AddPlayer(pk::Scene& scene) {
+pk::Entity
+AddPlayer(pk::Scene& scene) {
    const pk::Entity entity = scene.CreateEntity("Player");
    scene.Add<pk::PlayerCharacter>(entity, pk::PlayerCharacter{.WalkSpeed = 2.0f, .Acceleration = 0.0f, .TurnRate = 0.0f});
    scene.Add<pk::CharacterController>(entity, pk::CharacterController{.Layer = pk::CollisionLayer::Player});
@@ -45,7 +48,8 @@ pk::Entity AddPlayer(pk::Scene& scene) {
 }
 
 
-void Run(GameplayFixture& fixture, const float seconds, const bool isWalking) {
+void
+Run(GameplayFixture& fixture, const float seconds, const bool isWalking) {
    for (float time = 0.0f; time < seconds; time += FrameTime) {
       fixture.world.Update(isWalking ? WithKeysDown({pk::Key::W}) : pk::InputFrame{}, FrameTime);
    }

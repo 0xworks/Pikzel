@@ -24,13 +24,15 @@ namespace {
 
 // An arm bent at the elbow, in the XY plane: shoulder at the origin, elbow up and out, hand
 // out along X. Both bones are 1 long.
-std::array<rtm::vqvf, 3> MakeBentArm() {
+std::array<rtm::vqvf, 3>
+MakeBentArm() {
    return {Joint(0.0f, 0.0f, 0.0f), Joint(0.6f, 0.8f, 0.0f), Joint(1.2f, 0.0f, 0.0f)};
 }
 
 
 // The bone lengths must never change, whatever the solve does.
-void CheckLengths(const std::array<rtm::vqvf, 3>& arm) {
+void
+CheckLengths(const std::array<rtm::vqvf, 3>& arm) {
    CHECK_THAT(rtm::vector_distance3(arm[0].translation, arm[1].translation), WithinAbs(1.0f, 1e-4f));
    CHECK_THAT(rtm::vector_distance3(arm[1].translation, arm[2].translation), WithinAbs(1.0f, 1e-4f));
 }

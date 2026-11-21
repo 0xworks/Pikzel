@@ -4,7 +4,8 @@
 
 namespace Pikzel {
 
-std::string MakeDisplayLabel(const std::string_view name) {
+std::string
+MakeDisplayLabel(const std::string_view name) {
    std::string label;
    label.reserve(name.size() + 4);
    for (std::size_t i = 0; i < name.size(); ++i) {
@@ -19,7 +20,8 @@ std::string MakeDisplayLabel(const std::string_view name) {
 }
 
 
-std::string_view GetFieldTypeName(const FieldType type) {
+std::string_view
+GetFieldTypeName(const FieldType type) {
    switch (type) {
       case FieldType::Bool:
          return "Bool";
@@ -64,50 +66,58 @@ std::string_view GetFieldTypeName(const FieldType type) {
 }
 
 
-std::size_t FieldDescription::GetListSize(const void* object) const {
+std::size_t
+FieldDescription::GetListSize(const void* object) const {
    assert(type == FieldType::List && "GetListSize() on a field that is not a List");
    return getListSize(access(const_cast<void*>(object)));
 }
 
 
-void* FieldDescription::GetListElement(void* object, const std::size_t index) const {
+void*
+FieldDescription::GetListElement(void* object, const std::size_t index) const {
    assert(type == FieldType::List && "GetListElement() on a field that is not a List");
    assert(index < GetListSize(object) && "GetListElement() past the end of the list");
    return getListElement(access(object), index);
 }
 
 
-const void* FieldDescription::GetListElement(const void* object, const std::size_t index) const {
+const void*
+FieldDescription::GetListElement(const void* object, const std::size_t index) const {
    return GetListElement(const_cast<void*>(object), index);
 }
 
 
-void FieldDescription::ResizeList(void* object, const std::size_t size) const {
+void
+FieldDescription::ResizeList(void* object, const std::size_t size) const {
    assert(type == FieldType::List && "ResizeList() on a field that is not a List");
    resizeList(access(object), size);
 }
 
 
-void FieldDescription::EraseListElement(void* object, const std::size_t index) const {
+void
+FieldDescription::EraseListElement(void* object, const std::size_t index) const {
    assert(type == FieldType::List && "EraseListElement() on a field that is not a List");
    assert(index < GetListSize(object) && "EraseListElement() past the end of the list");
    eraseListElement(access(object), index);
 }
 
 
-int64_t FieldDescription::GetEnum(const void* object) const {
+int64_t
+FieldDescription::GetEnum(const void* object) const {
    assert(type == FieldType::Enum && "GetEnum() on a field that is not an Enum");
    return loadEnum(access(const_cast<void*>(object)));
 }
 
 
-void FieldDescription::SetEnum(void* object, const int64_t value) const {
+void
+FieldDescription::SetEnum(void* object, const int64_t value) const {
    assert(type == FieldType::Enum && "SetEnum() on a field that is not an Enum");
    storeEnum(access(object), value);
 }
 
 
-std::string_view FieldDescription::GetEnumName(const int64_t value) const {
+std::string_view
+FieldDescription::GetEnumName(const int64_t value) const {
    for (const EnumValue& enumValue : settings.enumValues) {
       if (enumValue.value == value) {
          return enumValue.name;
@@ -117,7 +127,8 @@ std::string_view FieldDescription::GetEnumName(const int64_t value) const {
 }
 
 
-std::optional<int64_t> FieldDescription::FindEnumValue(const std::string_view enumName) const {
+std::optional<int64_t>
+FieldDescription::FindEnumValue(const std::string_view enumName) const {
    for (const EnumValue& enumValue : settings.enumValues) {
       if (enumValue.name == enumName) {
          return enumValue.value;

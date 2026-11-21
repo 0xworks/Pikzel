@@ -40,7 +40,8 @@ constexpr std::array s_TransitionTestValues = {
 
 
 // The pin types and graph kind, which must be registered before the nodes that use them.
-void RegisterStateMachineTypes(NodeRegistry& registry) {
+void
+RegisterStateMachineTypes(NodeRegistry& registry) {
    registry.RegisterPinType(TransitionPinType, {.label = "Transition", .color = s_TransitionColor});
    registry.RegisterPinType(TriggerPinType, {.label = "Trigger", .fieldType = FieldType::Bool, .color = s_TriggerColor});
 
@@ -57,7 +58,8 @@ void RegisterStateMachineTypes(NodeRegistry& registry) {
 }
 
 
-void RegisterIKNodes(NodeRegistry& registry) {
+void
+RegisterIKNodes(NodeRegistry& registry) {
    const NodeSettings ik = {.category = "IK", .graphKinds = {AnimationGraphKind}, .color = s_IKColor};
    const FieldSettings weight = {.min = 0.0f, .max = 1.0f, .speed = 0.005f};
    const FieldSettings axis = {.min = -1.0f, .max = 1.0f, .speed = 0.01f};
@@ -107,7 +109,8 @@ void RegisterIKNodes(NodeRegistry& registry) {
 }
 
 
-void RegisterStateMachineNodes(NodeRegistry& registry) {
+void
+RegisterStateMachineNodes(NodeRegistry& registry) {
    const std::vector<std::string_view> states = {StateMachineGraphKind};
 
    registry.RegisterNode<StateMachineNode>(StateMachineNodeType, {.label = "State Machine", .category = "States", .description = "Plays one of its states at a time, moving between them by transitions that cross-fade from one to the next. Double-click to open its states.", .graphKinds = {AnimationGraphKind}, .color = s_StateColor})
@@ -138,7 +141,8 @@ void RegisterStateMachineNodes(NodeRegistry& registry) {
 }
 
 
-void RegisterAnimationNodes(NodeRegistry& registry) {
+void
+RegisterAnimationNodes(NodeRegistry& registry) {
    registry.RegisterPinType(PosePinType, {.label = "Pose", .color = s_PoseColor});
    registry.RegisterPinType(ClipPinType, {.label = "Clip", .fieldType = FieldType::Guid, .hint = FieldHint::Asset, .assetType = "clip", .color = s_ClipColor});
    registry.RegisterPinType(TargetPinType, {.label = "Target", .color = s_TargetColor});

@@ -17,7 +17,8 @@ constexpr std::size_t s_InlineJoints = 32;
 
 // The joint at its bone's length from anchor, on the line from anchor towards towards. If the two
 // coincide, the line is taken from fallback instead (a direction).
-rtm::vector4f PlaceOnLine(const rtm::vector4f& anchor, const rtm::vector4f& towards, const float length, const rtm::vector4f& fallback) {
+rtm::vector4f
+PlaceOnLine(const rtm::vector4f& anchor, const rtm::vector4f& towards, const float length, const rtm::vector4f& fallback) {
    const rtm::vector4f direction = rtm::vector_normalize3(rtm::vector_sub(towards, anchor), fallback);
    return rtm::vector_add(anchor, rtm::vector_mul(direction, length));
 }
@@ -25,7 +26,8 @@ rtm::vector4f PlaceOnLine(const rtm::vector4f& anchor, const rtm::vector4f& towa
 }
 
 
-IKResult SolveFabrik(const std::span<rtm::vqvf> chain, const FabrikSettings& settings) {
+IKResult
+SolveFabrik(const std::span<rtm::vqvf> chain, const FabrikSettings& settings) {
    assert(chain.size() >= 2 && "FABRIK needs a chain of at least two joints");
    const std::size_t count = chain.size();
 

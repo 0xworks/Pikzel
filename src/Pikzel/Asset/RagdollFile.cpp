@@ -32,7 +32,8 @@ constexpr std::array<std::string_view, 2> s_JointNames = {"ball", "hinge"};
 
 // A float as the double with the shortest decimal form that reads back as the same float, so that
 // 0.12f is written as 0.12 rather than as the double it widens to, 0.11999999731779099.
-double ToJsonNumber(const float value) {
+double
+ToJsonNumber(const float value) {
    const std::string text = std::format("{}", value);
    double number = value;
    std::from_chars(text.data(), text.data() + text.size(), number);
@@ -41,7 +42,8 @@ double ToJsonNumber(const float value) {
 
 
 template<std::size_t N>
-Json ToJsonNumbers(const std::array<float, N>& values) {
+Json
+ToJsonNumbers(const std::array<float, N>& values) {
    Json array = Json::array();
    for (const float value : values) {
       array.push_back(ToJsonNumber(value));
@@ -50,7 +52,8 @@ Json ToJsonNumbers(const std::array<float, N>& values) {
 }
 
 
-Json WriteShape(const RagdollShape& shape) {
+Json
+WriteShape(const RagdollShape& shape) {
    Json json = {
       {"shape", s_ShapeNames[static_cast<std::size_t>(shape.type)]},
       {"center", ToJsonNumbers(shape.center)},
@@ -74,7 +77,8 @@ Json WriteShape(const RagdollShape& shape) {
 }
 
 
-Json WriteJoint(const RagdollJoint& joint) {
+Json
+WriteJoint(const RagdollJoint& joint) {
    Json json = {
       {"kind", s_JointNames[static_cast<std::size_t>(joint.type)]},
       {"axis", ToJsonNumbers(joint.axis)},
@@ -180,7 +184,8 @@ private:
 };
 
 
-RagdollBone ReadBone(const Json& json, const std::size_t index) {
+RagdollBone
+ReadBone(const Json& json, const std::size_t index) {
    RagdollBone bone;
    const std::string where = std::format("bone {}", index);
    const FieldReader reader(json, where);
@@ -226,7 +231,8 @@ RagdollBone ReadBone(const Json& json, const std::size_t index) {
 }
 
 
-std::string WriteRagdollSource(const RagdollSource& source) {
+std::string
+WriteRagdollSource(const RagdollSource& source) {
    Json bones = Json::array();
    for (const RagdollBone& bone : source.ragdoll.bones) {
       Json json = {{"name", bone.joint}};
@@ -250,7 +256,8 @@ std::string WriteRagdollSource(const RagdollSource& source) {
 }
 
 
-RagdollSource ParseRagdollSource(const std::string_view text) {
+RagdollSource
+ParseRagdollSource(const std::string_view text) {
    Json json;
    try {
       json = Json::parse(text);
@@ -298,7 +305,8 @@ RagdollSource ParseRagdollSource(const std::string_view text) {
 }
 
 
-RagdollSource LoadRagdollSource(const std::filesystem::path& path) {
+RagdollSource
+LoadRagdollSource(const std::filesystem::path& path) {
    try {
       const std::vector<std::byte> bytes = Filesystem::ReadBinaryFile(path);
       return ParseRagdollSource(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
@@ -308,7 +316,8 @@ RagdollSource LoadRagdollSource(const std::filesystem::path& path) {
 }
 
 
-void SaveRagdollSource(const std::filesystem::path& path, const RagdollSource& source) {
+void
+SaveRagdollSource(const std::filesystem::path& path, const RagdollSource& source) {
    try {
       const std::string text = WriteRagdollSource(source);
       Filesystem::WriteFile(path, std::as_bytes(std::span(text)));

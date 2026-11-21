@@ -28,7 +28,8 @@ struct Rig {
 
 // A target at the origin, and a camera orbiting it from where it is placed, Distance 4 from a
 // pivot 1.5 above the target.
-Rig AddRig(pk::Scene& scene, const rtm::vector4f cameraPosition) {
+Rig
+AddRig(pk::Scene& scene, const rtm::vector4f cameraPosition) {
    const pk::Entity target = scene.CreateEntity("Target");
    const pk::Entity camera = scene.CreateEntity("Camera");
    scene.Add<pk::Camera>(camera);
@@ -38,20 +39,23 @@ Rig AddRig(pk::Scene& scene, const rtm::vector4f cameraPosition) {
 }
 
 
-void CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
+void
+CheckVector(const rtm::vector4f actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, 1e-4f));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, 1e-4f));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, 1e-4f));
 }
 
 
-rtm::vector4f GetPosition(const pk::Scene& scene, const pk::Entity entity) {
+rtm::vector4f
+GetPosition(const pk::Scene& scene, const pk::Entity entity) {
    return scene.Get<pk::Transform>(entity).Translation;
 }
 
 
 // The way the camera looks: its -Z.
-rtm::vector4f GetView(const pk::Scene& scene, const pk::Entity entity) {
+rtm::vector4f
+GetView(const pk::Scene& scene, const pk::Entity entity) {
    return rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, -1.0f), scene.Get<pk::Transform>(entity).Rotation);
 }
 

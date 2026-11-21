@@ -19,7 +19,8 @@ using Catch::Matchers::ContainsSubstring;
 
 namespace {
 
-pk::NodeRegistry CreateRegistry() {
+pk::NodeRegistry
+CreateRegistry() {
    pk::NodeRegistry registry;
    MathGraph::RegisterMathNodes(registry);
    GraphTest::RegisterTestNodes(registry);
@@ -28,7 +29,8 @@ pk::NodeRegistry CreateRegistry() {
 
 
 // The diagnostics about the node at path (and pin, if given), formatted, for checking messages.
-std::vector<std::string> FindDiagnostics(const std::vector<pk::Diagnostic>& diagnostics, const std::vector<pk::NodeId>& path, const std::string_view pin = {}) {
+std::vector<std::string>
+FindDiagnostics(const std::vector<pk::Diagnostic>& diagnostics, const std::vector<pk::NodeId>& path, const std::string_view pin = {}) {
    std::vector<std::string> found;
    for (const pk::Diagnostic& diagnostic : diagnostics) {
       if (diagnostic.path == path && (pin.empty() || diagnostic.pin == pin)) {

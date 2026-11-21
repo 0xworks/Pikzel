@@ -33,7 +33,8 @@ constexpr float s_ActionsWidth = 170.0f;
 
 
 // "3 days ago" for recent times, and the date for older ones.
-std::string FormatLastOpened(const std::chrono::system_clock::time_point time) {
+std::string
+FormatLastOpened(const std::chrono::system_clock::time_point time) {
    using namespace std::chrono;
    const auto age = system_clock::now() - time;
    const auto ago = [](const int64_t count, const std::string_view unit) {
@@ -58,7 +59,8 @@ std::string FormatLastOpened(const std::chrono::system_clock::time_point time) {
 // Why name cannot be a project folder's name, or empty if it can. The characters refused are
 // those Windows does not allow in file names, refused everywhere so that projects can move
 // between platforms.
-std::string_view CheckProjectName(const std::string_view name) {
+std::string_view
+CheckProjectName(const std::string_view name) {
    if (name.empty()) {
       return "Give the project a name.";
    }
@@ -74,7 +76,8 @@ std::string_view CheckProjectName(const std::string_view name) {
 
 // Where a new project goes unless the user says otherwise: beside the most recent one, which
 // is where people tend to keep their projects.
-std::filesystem::path GetDefaultProjectLocation(const RecentProjects& recentProjects) {
+std::filesystem::path
+GetDefaultProjectLocation(const RecentProjects& recentProjects) {
    if (!recentProjects.Get().empty()) {
       return recentProjects.Get().front().path.parent_path();
    }
@@ -82,7 +85,8 @@ std::filesystem::path GetDefaultProjectLocation(const RecentProjects& recentProj
 }
 
 
-void ClearImGuiInput() {
+void
+ClearImGuiInput() {
    // See Editor::RunFileAction: ImGui misses what is released over a native dialog.
    ImGuiIO& io = ImGui::GetIO();
    io.ClearInputKeys();
@@ -90,7 +94,8 @@ void ClearImGuiInput() {
 }
 
 
-void CenterNextPopup() {
+void
+CenterNextPopup() {
    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 }
 
@@ -115,7 +120,8 @@ ProjectLauncher::~ProjectLauncher() {
 }
 
 
-std::optional<std::filesystem::path> ProjectLauncher::Run() {
+std::optional<std::filesystem::path>
+ProjectLauncher::Run() {
    while (!m_Window.ShouldClose() && !m_ChosenProject) {
       PKZL_PROFILE_FRAME();
       Window::PollEvents();
@@ -142,7 +148,8 @@ std::optional<std::filesystem::path> ProjectLauncher::Run() {
 
 // One window filling the main viewport: a heading, the recent projects on the left, the
 // actions down the right, and the last error along the bottom.
-void ProjectLauncher::DrawUi() {
+void
+ProjectLauncher::DrawUi() {
    const ImGuiViewport* viewport = ImGui::GetMainViewport();
    ImGui::SetNextWindowPos(viewport->WorkPos);
    ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -185,7 +192,8 @@ void ProjectLauncher::DrawUi() {
 // Each project is a row of two lines: its folder's name and when it was last opened, and its
 // full path beneath, muted. A project that is no longer there is shown greyed out, and can
 // only be taken off the list.
-void ProjectLauncher::DrawRecentProjects(const float width, const float height) {
+void
+ProjectLauncher::DrawRecentProjects(const float width, const float height) {
    const ScopedColor background(ImGuiCol_ChildBg, Theme::Background0);
    if (!ImGui::BeginChild("RecentProjects", ImVec2(width, height), ImGuiChildFlags_Borders)) {
       ImGui::EndChild();
@@ -263,7 +271,8 @@ void ProjectLauncher::DrawRecentProjects(const float width, const float height) 
 }
 
 
-void ProjectLauncher::DrawActions() {
+void
+ProjectLauncher::DrawActions() {
    const ImVec2 buttonSize(s_ActionsWidth * GetUiScale(), 0.0f);
    const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 6_lp));
    ImGui::BeginGroup();
@@ -306,7 +315,8 @@ void ProjectLauncher::DrawActions() {
 }
 
 
-void ProjectLauncher::DrawNewProjectPopup() {
+void
+ProjectLauncher::DrawNewProjectPopup() {
    CenterNextPopup();
    ImGui::SetNextWindowSize(ImVec2(520_lp, 0.0f));
    if (!ImGui::BeginPopupModal("New Project", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
@@ -379,7 +389,8 @@ void ProjectLauncher::DrawNewProjectPopup() {
 // recycle bin, which has no portable API. The popup says so, and the default button is
 // Cancel. Only folders that are projects can be deleted, so a stale list entry that now names
 // some other folder cannot be used to delete it.
-void ProjectLauncher::DrawDeletePopup() {
+void
+ProjectLauncher::DrawDeletePopup() {
    CenterNextPopup();
    ImGui::SetNextWindowSize(ImVec2(460_lp, 0.0f));
    if (!ImGui::BeginPopupModal("Delete Project", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
@@ -418,7 +429,8 @@ void ProjectLauncher::DrawDeletePopup() {
 
 // Native dialogs block until closed, so they are shown here, after the UI has been built, as
 // the editor does (see Editor::RunFileAction).
-void ProjectLauncher::RunDialogAction() {
+void
+ProjectLauncher::RunDialogAction() {
    const DialogAction action = std::exchange(m_DialogAction, DialogAction::None);
    if (action == DialogAction::None) {
       return;
@@ -448,7 +460,8 @@ void ProjectLauncher::RunDialogAction() {
 }
 
 
-void ProjectLauncher::Choose(const std::filesystem::path& path) {
+void
+ProjectLauncher::Choose(const std::filesystem::path& path) {
    if (!AssetDatabase::IsProjectDirectory(path)) {
       m_Error = std::format("'{}' is not a project: it has no Assets folder", Filesystem::ToUtf8(path));
       return;
@@ -457,7 +470,8 @@ void ProjectLauncher::Choose(const std::filesystem::path& path) {
 }
 
 
-void ProjectLauncher::BeginNewProject() {
+void
+ProjectLauncher::BeginNewProject() {
    m_Error.clear();
    m_NewProjectName.clear();
    if (m_NewProjectLocation.empty()) {
@@ -467,7 +481,8 @@ void ProjectLauncher::BeginNewProject() {
 }
 
 
-void ProjectLauncher::DeleteProject(const std::filesystem::path& path) {
+void
+ProjectLauncher::DeleteProject(const std::filesystem::path& path) {
    m_Error.clear();
    if (!AssetDatabase::IsProjectDirectory(path)) {
       m_Error = std::format("'{}' is not a project, so it was not deleted", Filesystem::ToUtf8(path));

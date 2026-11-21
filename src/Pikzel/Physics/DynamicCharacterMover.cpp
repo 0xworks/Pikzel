@@ -33,7 +33,8 @@ constexpr float s_PogoCompressionScale = 100.0f;
 constexpr float s_PogoTensionScale = 100.0f;
 
 
-float GetCapsuleVolume(const b3Capsule& capsule) {
+float
+GetCapsuleVolume(const b3Capsule& capsule) {
    constexpr float pi = std::numbers::pi_v<float>;
    const float length = b3Length(b3Sub(capsule.center2, capsule.center1));
    const float r = capsule.radius;
@@ -43,7 +44,8 @@ float GetCapsuleVolume(const b3Capsule& capsule) {
 }
 
 
-void DynamicCharacterMover::Create(const b3WorldId world, const CharacterController& controller, const b3Pos position, b3ShapeDef shapeDef, const b3QueryFilter queryFilter) {
+void
+DynamicCharacterMover::Create(const b3WorldId world, const CharacterController& controller, const b3Pos position, b3ShapeDef shapeDef, const b3QueryFilter queryFilter) {
    *this = DynamicCharacterMover{};
    m_World = world;
    m_QueryFilter = queryFilter;
@@ -92,7 +94,8 @@ void DynamicCharacterMover::Create(const b3WorldId world, const CharacterControl
 }
 
 
-void DynamicCharacterMover::Destroy() {
+void
+DynamicCharacterMover::Destroy() {
    // Destroying a body destroys the joints attached to it.
    if (b3Body_IsValid(m_Body)) {
       b3DestroyBody(m_Body);
@@ -104,7 +107,8 @@ void DynamicCharacterMover::Destroy() {
 }
 
 
-void DynamicCharacterMover::Teleport(const b3Pos position) {
+void
+DynamicCharacterMover::Teleport(const b3Pos position) {
    b3Body_SetTransform(m_Body, position, b3Quat_identity);
    b3Body_SetLinearVelocity(m_Body, {0.0f, 0.0f, 0.0f});
    DestroyPogo();
@@ -118,7 +122,8 @@ void DynamicCharacterMover::Teleport(const b3Pos position) {
 }
 
 
-void DynamicCharacterMover::SetVerticalSpeed(const float speed) {
+void
+DynamicCharacterMover::SetVerticalSpeed(const float speed) {
    b3Vec3 velocity = b3Body_GetLinearVelocity(m_Body);
    velocity.y = speed;
    if (speed > 0.0f) {
@@ -132,7 +137,8 @@ void DynamicCharacterMover::SetVerticalSpeed(const float speed) {
 }
 
 
-b3Vec3 DynamicCharacterMover::GetGroundVelocity() const {
+b3Vec3
+DynamicCharacterMover::GetGroundVelocity() const {
    const b3Vec3 velocity = b3Body_GetLinearVelocity(m_Body);
    if (!m_IsOnGround || !b3Body_IsValid(m_Ground.body)) {
       return velocity;
@@ -141,7 +147,8 @@ b3Vec3 DynamicCharacterMover::GetGroundVelocity() const {
 }
 
 
-void DynamicCharacterMover::Launch() {
+void
+DynamicCharacterMover::Launch() {
    m_IsOnGround = false;
    m_IsWalkable = false;
    m_IsJumping = true;
@@ -157,7 +164,8 @@ void DynamicCharacterMover::Launch() {
 //
 // The result is the target velocity for the mover joint, which then reaches it only as far as its
 // force allows: that is where the physics comes in.
-void DynamicCharacterMover::Step(const CharacterController& controller, const b3Vec3 desiredVelocity, const float timeStep) {
+void
+DynamicCharacterMover::Step(const CharacterController& controller, const b3Vec3 desiredVelocity, const float timeStep) {
    // 1. The pogo ray, and the skirt if it finds no walkable ground.
    const float restLength = m_Capsule.center1.y;
    const float stepDown = std::max(m_Capsule.center1.y - m_Capsule.radius, s_MinGroundReach);
@@ -252,7 +260,8 @@ void DynamicCharacterMover::Step(const CharacterController& controller, const b3
 }
 
 
-void DynamicCharacterMover::CreateMoverJoint(const b3BodyId anchor, const float maxForce) {
+void
+DynamicCharacterMover::CreateMoverJoint(const b3BodyId anchor, const float maxForce) {
    b3MoverJointDef def = b3DefaultMoverJointDef();
    def.base.bodyIdA = anchor;
    def.base.bodyIdB = m_Body;
@@ -264,7 +273,8 @@ void DynamicCharacterMover::CreateMoverJoint(const b3BodyId anchor, const float 
 }
 
 
-void DynamicCharacterMover::DestroyPogo() {
+void
+DynamicCharacterMover::DestroyPogo() {
    if (b3Joint_IsValid(m_PogoJoint)) {
       b3DestroyJoint(m_PogoJoint, false);
    }
@@ -275,7 +285,8 @@ void DynamicCharacterMover::DestroyPogo() {
 }
 
 
-void DynamicCharacterMover::UpdatePogo(const CharacterController& controller, const float restLength) {
+void
+DynamicCharacterMover::UpdatePogo(const CharacterController& controller, const float restLength) {
    const float gravity = b3Length(b3World_GetGravity(m_World));
    const float weight = controller.GravityScale * gravity * b3Body_GetMass(m_Body);
    // While jumping, the pogo may still cushion a landing, but not pull the character down.

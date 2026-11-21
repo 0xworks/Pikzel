@@ -62,7 +62,8 @@ struct Frame {
 
 // Adds an arc of radius about centre, in the plane of the unit axes u and v, from angle start
 // through sweep (radians, from u towards v).
-void AddArc(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f u, const rtm::vector4f v, const float radius, const float start, const float sweep, const std::array<float, 4>& color) {
+void
+AddArc(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f u, const rtm::vector4f v, const float radius, const float start, const float sweep, const std::array<float, 4>& color) {
    const int segments = std::max(static_cast<int>(std::ceil(s_CircleSegments * std::abs(sweep) / (2.0f * Pi))), 1);
    const auto pointAt = [&](const int i) {
       const float angle = start + sweep * static_cast<float>(i) / static_cast<float>(segments);
@@ -83,7 +84,8 @@ const rtm::vector4f s_Y = rtm::vector_set(0.0f, 1.0f, 0.0f);
 const rtm::vector4f s_Z = rtm::vector_set(0.0f, 0.0f, 1.0f);
 
 
-void AddBox(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f halfExtents, const std::array<float, 4>& color) {
+void
+AddBox(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f halfExtents, const std::array<float, 4>& color) {
    // Corner i has the positive extent on axis k where bit k of i is set.
    std::array<rtm::vector4f, 8> corners;
    for (int i = 0; i < 8; ++i) {
@@ -103,7 +105,8 @@ void AddBox(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector
 
 // A ramp in the box's bounds: its bottom, its upright back, and the slope's edges down each side
 // to the front.
-void AddRamp(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f halfExtents, const std::array<float, 4>& color) {
+void
+AddRamp(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const rtm::vector4f halfExtents, const std::array<float, 4>& color) {
    const auto corner = [&](const float x, const float y, const float z) {
       return frame.ToWorld(rtm::vector_add(centre, rtm::vector_mul(halfExtents, rtm::vector_set(x, y, z))));
    };
@@ -124,7 +127,8 @@ void AddRamp(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vecto
 }
 
 
-void AddSphere(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float radius, const std::array<float, 4>& color) {
+void
+AddSphere(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float radius, const std::array<float, 4>& color) {
    AddArc(lines, frame, centre, s_X, s_Y, radius, 0.0f, 2.0f * Pi, color);
    AddArc(lines, frame, centre, s_Y, s_Z, radius, 0.0f, 2.0f * Pi, color);
    AddArc(lines, frame, centre, s_Z, s_X, radius, 0.0f, 2.0f * Pi, color);
@@ -132,7 +136,8 @@ void AddSphere(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vec
 
 
 // A capsule along the frame's Y axis, between the centres of its hemispheres.
-void AddCapsule(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f lower, const rtm::vector4f upper, const float radius, const std::array<float, 4>& color) {
+void
+AddCapsule(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f lower, const rtm::vector4f upper, const float radius, const std::array<float, 4>& color) {
    AddArc(lines, frame, lower, s_X, s_Z, radius, 0.0f, 2.0f * Pi, color);
    AddArc(lines, frame, upper, s_X, s_Z, radius, 0.0f, 2.0f * Pi, color);
    for (const rtm::vector4f side : {s_X, s_Z}) {
@@ -149,7 +154,8 @@ void AddCapsule(std::vector<DebugLine>& lines, const Frame& frame, const rtm::ve
 // A cylinder or cone along the frame's Y axis, centred on centre, as its hull is built: rings
 // around the bottom and top (a point at the top for a cone), scaled along each axis, joined by four
 // lines down the sides.
-void AddRoundHull(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float bottomRadius, const float topRadius, const float height, const rtm::vector4f scale, const std::array<float, 4>& color) {
+void
+AddRoundHull(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float bottomRadius, const float topRadius, const float height, const rtm::vector4f scale, const std::array<float, 4>& color) {
    const rtm::vector4f u = rtm::vector_mul(s_X, scale);
    const rtm::vector4f v = rtm::vector_mul(s_Z, scale);
    const rtm::vector4f along = rtm::vector_mul(s_Y, 0.5f * height * rtm::vector_get_y(scale));
@@ -168,7 +174,8 @@ void AddRoundHull(std::vector<DebugLine>& lines, const Frame& frame, const rtm::
 // A torus in the frame's XZ plane: the circle through the middle of its tube, scaled along each
 // axis, traced by four lines around the tube's outside, top, inside and bottom, with the tube's
 // cross-section drawn at four places around the ring.
-void AddTorus(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float radius, const float tubeRadius, const rtm::vector4f scale, const std::array<float, 4>& color) {
+void
+AddTorus(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vector4f centre, const float radius, const float tubeRadius, const rtm::vector4f scale, const std::array<float, 4>& color) {
    const auto ringPoint = [&](const float angle) {
       return rtm::vector_mul(rtm::vector_add(centre, rtm::vector_set(radius * std::cos(angle), 0.0f, radius * std::sin(angle))), scale);
    };
@@ -198,13 +205,15 @@ void AddTorus(std::vector<DebugLine>& lines, const Frame& frame, const rtm::vect
 }
 
 
-float GetLargestAxis(const rtm::vector4f scale) {
+float
+GetLargestAxis(const rtm::vector4f scale) {
    return std::max({std::abs(rtm::vector_get_x(scale)), std::abs(rtm::vector_get_y(scale)), std::abs(rtm::vector_get_z(scale))});
 }
 
 
 // A cross of two lines along the ground (the world's X and Z), centred on the point.
-void AddGroundCross(std::vector<DebugLine>& lines, const rtm::vector4f centre, const float size, const std::array<float, 4>& color) {
+void
+AddGroundCross(std::vector<DebugLine>& lines, const rtm::vector4f centre, const float size, const std::array<float, 4>& color) {
    for (const rtm::vector4f axis : {rtm::vector_set(size, 0.0f, 0.0f), rtm::vector_set(0.0f, 0.0f, size)}) {
       lines.push_back({.from = rtm::vector_sub(centre, axis), .to = rtm::vector_add(centre, axis), .color = color});
    }
@@ -217,7 +226,8 @@ void AddGroundCross(std::vector<DebugLine>& lines, const rtm::vector4f centre, c
 // reach in grey; and a yellow cross where the ground would be with the spring at rest. The gap
 // between the yellow cross and where the ray hit is how far the spring is squashed (hit above the
 // cross) or stretched (below), and so which way it is pushing.
-void AddGroundProbe(std::vector<DebugLine>& lines, const CharacterGroundProbe& probe, const bool isGrounded, const float radius) {
+void
+AddGroundProbe(std::vector<DebugLine>& lines, const CharacterGroundProbe& probe, const bool isGrounded, const float radius) {
    const float crossSize = 0.5f * radius;
    if (probe.hit) {
       const std::array<float, 4>& color = isGrounded ? s_ProbeGroundedColor : (probe.isWalkable ? s_ProbeIdleColor : s_ProbeSteepColor);
@@ -231,7 +241,8 @@ void AddGroundProbe(std::vector<DebugLine>& lines, const CharacterGroundProbe& p
 }
 
 
-Frame ToFrame(const JointFrame& frame) {
+Frame
+ToFrame(const JointFrame& frame) {
    return {.translation = frame.position, .rotation = frame.rotation};
 }
 
@@ -241,7 +252,8 @@ Frame ToFrame(const JointFrame& frame) {
 // entity, as they are when the joint is built, except a distance joint's second end, which is its
 // ConnectedAnchor on the connected entity, or in the world.
 template<typename T>
-JointPose ComputeJointPose(const Scene& scene, const Entity entity, const T& joint, const Entity connected) {
+JointPose
+ComputeJointPose(const Scene& scene, const Entity entity, const T& joint, const Entity connected) {
    const Transform world = scene.ComputeWorldTransform(entity);
    const JointFrame local = GetJointFrame(joint, world.Scale);
    const JointFrame frame{.position = rtm::vector_add(world.Translation, rtm::quat_mul_vector3(local.position, world.Rotation)), .rotation = rtm::quat_mul(local.rotation, world.Rotation)};
@@ -258,7 +270,8 @@ JointPose ComputeJointPose(const Scene& scene, const Entity entity, const T& joi
 
 
 // A small cross of the frame's three axes at its origin: the pivot.
-void AddPivot(std::vector<DebugLine>& lines, const Frame& frame, const float size, const std::array<float, 4>& color) {
+void
+AddPivot(std::vector<DebugLine>& lines, const Frame& frame, const float size, const std::array<float, 4>& color) {
    for (const rtm::vector4f axis : {s_X, s_Y, s_Z}) {
       lines.push_back({.from = frame.ToWorld(rtm::vector_mul(axis, -size)), .to = frame.ToWorld(rtm::vector_mul(axis, size)), .color = color});
    }
@@ -269,7 +282,8 @@ void AddPivot(std::vector<DebugLine>& lines, const Frame& frame, const float siz
 // or translations is drawn on the connected frame, which the limits are measured from, and the
 // entity's frame shows where in it the joint is now.
 
-void AddJointLimits(std::vector<DebugLine>& lines, const HingeJoint& joint, const Frame& connected, const Frame& entity) {
+void
+AddJointLimits(std::vector<DebugLine>& lines, const HingeJoint& joint, const Frame& connected, const Frame& entity) {
    // Angles turn about Z, from X towards Y. The line along the entity's X is the hinge's angle.
    lines.push_back({.from = entity.ToWorld(rtm::vector_zero()), .to = entity.ToWorld(rtm::vector_mul(s_X, s_JointSize)), .color = s_JointColor});
    if (joint.IsLimitEnabled) {
@@ -279,7 +293,8 @@ void AddJointLimits(std::vector<DebugLine>& lines, const HingeJoint& joint, cons
 }
 
 
-void AddJointLimits(std::vector<DebugLine>& lines, const SliderJoint& joint, const Frame& connected, const Frame&) {
+void
+AddJointLimits(std::vector<DebugLine>& lines, const SliderJoint& joint, const Frame& connected, const Frame&) {
    if (joint.IsLimitEnabled) {
       const rtm::vector4f lower = connected.ToWorld(rtm::vector_mul(s_Z, joint.LowerTranslation));
       const rtm::vector4f upper = connected.ToWorld(rtm::vector_mul(s_Z, joint.UpperTranslation));
@@ -291,7 +306,8 @@ void AddJointLimits(std::vector<DebugLine>& lines, const SliderJoint& joint, con
 }
 
 
-void AddJointLimits(std::vector<DebugLine>& lines, const BallJoint& joint, const Frame& connected, const Frame& entity) {
+void
+AddJointLimits(std::vector<DebugLine>& lines, const BallJoint& joint, const Frame& connected, const Frame& entity) {
    // The cone: lines from the pivot at the cone's angle from Z, and the circle they end on.
    if (joint.IsConeLimitEnabled) {
       const float angle = std::clamp(joint.ConeAngle, 0.0f, Pi);
@@ -311,12 +327,14 @@ void AddJointLimits(std::vector<DebugLine>& lines, const BallJoint& joint, const
 }
 
 
-void AddJointLimits(std::vector<DebugLine>&, const FixedJoint&, const Frame&, const Frame&) {
+void
+AddJointLimits(std::vector<DebugLine>&, const FixedJoint&, const Frame&, const Frame&) {
    // Nothing moves: the pivot is all there is to show.
 }
 
 
-void AddJointLimits(std::vector<DebugLine>& lines, const DistanceJoint& joint, const Frame& connected, const Frame& entity) {
+void
+AddJointLimits(std::vector<DebugLine>& lines, const DistanceJoint& joint, const Frame& connected, const Frame& entity) {
    // The joint's two ends, joined; with the limit on, a ring around the far end at each length.
    const rtm::vector4f from = entity.ToWorld(rtm::vector_zero());
    const rtm::vector4f to = connected.ToWorld(rtm::vector_zero());
@@ -334,7 +352,8 @@ void AddJointLimits(std::vector<DebugLine>& lines, const DistanceJoint& joint, c
 }
 
 
-void AddJointLimits(std::vector<DebugLine>& lines, const WheelJoint& joint, const Frame& connected, const Frame&) {
+void
+AddJointLimits(std::vector<DebugLine>& lines, const WheelJoint& joint, const Frame& connected, const Frame&) {
    // The suspension slides along the connected frame's X.
    if (joint.IsSuspensionLimitEnabled) {
       lines.push_back({.from = connected.ToWorld(rtm::vector_mul(s_X, joint.LowerSuspension)), .to = connected.ToWorld(rtm::vector_mul(s_X, joint.UpperSuspension)), .color = s_JointLimitColor});
@@ -349,7 +368,8 @@ void AddJointLimits(std::vector<DebugLine>& lines, const WheelJoint& joint, cons
 // built. A broken joint, or one that cannot be built yet, is drawn from its components, in red if
 // it is broken.
 template<typename T>
-void AddJoint(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const Entity entity, const T& joint, const JointType type) {
+void
+AddJoint(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const Entity entity, const T& joint, const JointType type) {
    const Entity connected = joint.ConnectedBody.Value != 0 ? scene.FindEntity(joint.ConnectedBody) : Entity{};
    const std::optional<JointPose> simulated = physics.InspectJoint(entity, type);
    const JointPose pose = simulated ? *simulated : ComputeJointPose(scene, entity, joint, connected);
@@ -371,14 +391,16 @@ void AddJoint(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWo
 
 
 template<typename T>
-void AddJointsOf(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const JointType type) {
+void
+AddJointsOf(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const JointType type) {
    scene.Each<const T>([&](const Entity entity, const T& joint) {
       AddJoint(lines, scene, physics, entity, joint, type);
    });
 }
 
 
-const std::array<float, 4>& GetColor(const RigidBody* body) {
+const std::array<float, 4>&
+GetColor(const RigidBody* body) {
    if (body == nullptr) {
       return s_StaticColor;
    }
@@ -396,7 +418,8 @@ const std::array<float, 4>& GetColor(const RigidBody* body) {
 }
 
 
-void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vector<DebugLine>& lines) {
+void
+AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vector<DebugLine>& lines) {
    // Sized as PhysicsWorld sizes the shapes it builds (see Collider): the box scales along each
    // axis, and spheres and capsules stay round.
    scene.Each<const Collider>([&](const Entity entity, const Collider& collider) {

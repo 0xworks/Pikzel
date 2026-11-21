@@ -79,20 +79,23 @@ constexpr uint32_t s_MaxPanoramaWidth = 2048;
 
 // --- Small helpers ---
 
-std::filesystem::path GetMetaPath(const std::filesystem::path& sourcePath) {
+std::filesystem::path
+GetMetaPath(const std::filesystem::path& sourcePath) {
    std::filesystem::path metaPath = sourcePath;
    metaPath += s_MetaExtension;
    return metaPath;
 }
 
 
-std::string ReadTextFile(const std::filesystem::path& path) {
+std::string
+ReadTextFile(const std::filesystem::path& path) {
    const std::vector<std::byte> bytes = Filesystem::ReadBinaryFile(path);
    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
 
-void WriteTextFile(const std::filesystem::path& path, const std::string_view text) {
+void
+WriteTextFile(const std::filesystem::path& path, const std::string_view text) {
    std::filesystem::create_directories(path.parent_path());
    Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
 }
@@ -100,7 +103,8 @@ void WriteTextFile(const std::filesystem::path& path, const std::string_view tex
 
 // 64-bit FNV-1a, as hexadecimal text. Only used to notice that a .meta file has changed,
 // so it need not be cryptographic.
-std::string HashText(const std::string_view text) {
+std::string
+HashText(const std::string_view text) {
    uint64_t hash = 0xcbf29ce484222325ull;
    for (const char c : text) {
       hash ^= static_cast<uint8_t>(c);
@@ -110,7 +114,8 @@ std::string HashText(const std::string_view text) {
 }
 
 
-std::string ToLower(std::string text) {
+std::string
+ToLower(std::string text) {
    std::ranges::transform(text, text.begin(), [](const unsigned char c) {
       return static_cast<char>(std::tolower(c));
    });
@@ -119,7 +124,8 @@ std::string ToLower(std::string text) {
 
 
 // The importer for a file, by its extension, or nothing if no importer reads it.
-std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
+std::optional<AssetImporter>
+FindImporter(const std::filesystem::path& path) {
    const std::string extension = ToLower(Filesystem::ToUtf8(path.extension()));
    if (extension == ".gltf" || extension == ".glb") {
       return AssetImporter::Gltf;
@@ -146,7 +152,8 @@ std::optional<AssetImporter> FindImporter(const std::filesystem::path& path) {
 }
 
 
-std::string_view GetImporterName(const AssetImporter importer) {
+std::string_view
+GetImporterName(const AssetImporter importer) {
    switch (importer) {
       case AssetImporter::Gltf:
          return s_GltfImporter;
@@ -167,7 +174,8 @@ std::string_view GetImporterName(const AssetImporter importer) {
 }
 
 
-uint32_t GetImporterVersion(const AssetImporter importer) {
+uint32_t
+GetImporterVersion(const AssetImporter importer) {
    switch (importer) {
       case AssetImporter::Gltf:
          return s_GltfImporterVersion;
@@ -189,7 +197,8 @@ uint32_t GetImporterVersion(const AssetImporter importer) {
 
 
 template<typename T>
-T GetOr(const Json& object, const std::string_view key, const T fallback) {
+T
+GetOr(const Json& object, const std::string_view key, const T fallback) {
    const auto found = object.find(key);
    return found != object.end() ? found->get<T>() : fallback;
 }
@@ -202,7 +211,8 @@ T GetOr(const Json& object, const std::string_view key, const T fallback) {
 constexpr std::array<std::string_view, 3> s_RootMotionRotationNames = {"none", "yaw", "full"};
 
 
-std::string WriteAxes(const std::array<bool, 3>& axes) {
+std::string
+WriteAxes(const std::array<bool, 3>& axes) {
    std::string text;
    for (std::size_t i = 0; i < axes.size(); ++i) {
       if (axes[i]) {
@@ -213,7 +223,8 @@ std::string WriteAxes(const std::array<bool, 3>& axes) {
 }
 
 
-std::array<bool, 3> ReadAxes(const std::string_view text) {
+std::array<bool, 3>
+ReadAxes(const std::string_view text) {
    std::array<bool, 3> axes = {};
    for (const char axis : text) {
       const std::size_t index = std::string_view("xyz").find(axis);
@@ -226,7 +237,8 @@ std::array<bool, 3> ReadAxes(const std::string_view text) {
 }
 
 
-Json WriteRootMotion(const RootMotionSettings& settings) {
+Json
+WriteRootMotion(const RootMotionSettings& settings) {
    return {
       {"joint", settings.joint},
       {"translation", WriteAxes(settings.mask.translationAxes)},
@@ -237,7 +249,8 @@ Json WriteRootMotion(const RootMotionSettings& settings) {
 
 
 // Missing fields take their defaults, as with the rest of the settings.
-RootMotionSettings ReadRootMotion(const Json& json) {
+RootMotionSettings
+ReadRootMotion(const Json& json) {
    if (!json.is_object()) {
       throw std::runtime_error("'rootMotion' must be an object");
    }
@@ -263,7 +276,8 @@ constexpr std::array<std::string_view, 2> s_AdditiveReferenceNames = {"rest", "f
 
 
 // The clip and time are written only for a reference that uses them.
-Json WriteAdditive(const AdditiveSettings& settings) {
+Json
+WriteAdditive(const AdditiveSettings& settings) {
    Json json = {{"reference", s_AdditiveReferenceNames[static_cast<std::size_t>(settings.reference)]}};
    if (settings.reference == AdditiveReference::ClipFrame) {
       json["clip"] = settings.clip;
@@ -273,7 +287,8 @@ Json WriteAdditive(const AdditiveSettings& settings) {
 }
 
 
-AdditiveSettings ReadAdditive(const std::string_view clip, const Json& json) {
+AdditiveSettings
+ReadAdditive(const std::string_view clip, const Json& json) {
    if (!json.is_object()) {
       throw std::runtime_error(std::format("the additive settings of clip '{}' must be an object", clip));
    }
@@ -294,7 +309,8 @@ AdditiveSettings ReadAdditive(const std::string_view clip, const Json& json) {
 
 
 // Only what is set is written: a clip with only events has no "rootMotion".
-Json WriteClipSettings(const ClipImportSettings& settings) {
+Json
+WriteClipSettings(const ClipImportSettings& settings) {
    Json json = Json::object();
    if (settings.rootMotion) {
       json["rootMotion"] = WriteRootMotion(*settings.rootMotion);
@@ -313,7 +329,8 @@ Json WriteClipSettings(const ClipImportSettings& settings) {
 }
 
 
-ClipImportSettings ReadClipSettings(const std::string_view clip, const Json& json) {
+ClipImportSettings
+ReadClipSettings(const std::string_view clip, const Json& json) {
    if (!json.is_object()) {
       throw std::runtime_error(std::format("the settings of clip '{}' must be an object", clip));
    }
@@ -352,7 +369,8 @@ struct MetaFile {
 };
 
 
-std::string WriteMeta(const MetaFile& meta) {
+std::string
+WriteMeta(const MetaFile& meta) {
    Json json = {
       {"format", s_MetaFormat},
       {"version", s_MetaVersion},
@@ -385,7 +403,8 @@ std::string WriteMeta(const MetaFile& meta) {
 
 // Throws std::runtime_error if text is not a valid .meta file for the importer expected
 // (the one the source's extension calls for).
-MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
+MetaFile
+ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
    const Json json = Json::parse(text, nullptr, false);
    if (json.is_discarded() || !json.is_object()) {
       throw std::runtime_error("not valid JSON");
@@ -436,7 +455,8 @@ MetaFile ReadMeta(const std::string_view text, const AssetImporter expectedImpor
 // Loads and compiles an animation graph file, with the skeleton it is authored against. Throws
 // std::runtime_error, listing every error, if it cannot be read or has errors; warnings (nodes
 // that do nothing, say) are logged.
-AnimationGraphAsset CompileGraphFile(const std::filesystem::path& path, const NodeRegistry& registry, const std::string_view name) {
+AnimationGraphAsset
+CompileGraphFile(const std::filesystem::path& path, const NodeRegistry& registry, const std::string_view name) {
    std::vector<Diagnostic> diagnostics;
    const Graph graph = LoadGraph(path, registry, diagnostics);
    std::optional<CompiledAnimationGraph> compiled = CompileAnimationGraph(graph, registry, diagnostics);
@@ -473,7 +493,8 @@ struct FileStamp {
 
 
 // The stamp of the file at path, or nothing if it does not exist.
-std::optional<FileStamp> StampFile(const std::filesystem::path& assetsDirectory, const std::filesystem::path& path) {
+std::optional<FileStamp>
+StampFile(const std::filesystem::path& assetsDirectory, const std::filesystem::path& path) {
    std::error_code error;
    const uint64_t size = std::filesystem::file_size(path, error);
    if (error) {
@@ -498,7 +519,8 @@ struct ImportRecord {
 };
 
 
-std::string WriteRecord(const ImportRecord& record) {
+std::string
+WriteRecord(const ImportRecord& record) {
    Json files = Json::array();
    for (const FileStamp& file : record.files) {
       files.push_back({{"path", Filesystem::ToUtf8(file.path.generic_u8string())}, {"size", file.size}, {"time", file.time}});
@@ -523,7 +545,8 @@ std::string WriteRecord(const ImportRecord& record) {
 }
 
 
-std::optional<AssetType> ParseAssetType(const std::string_view name) {
+std::optional<AssetType>
+ParseAssetType(const std::string_view name) {
    for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll}) {
       if (GetAssetTypeName(type) == name) {
          return type;
@@ -535,7 +558,8 @@ std::optional<AssetType> ParseAssetType(const std::string_view name) {
 
 // Records are written only by the database, so anything unexpected means the record is
 // damaged or from another version: it is treated as missing, and the source recompiled.
-std::optional<ImportRecord> ReadRecord(const std::filesystem::path& path, const AssetId sourceId) {
+std::optional<ImportRecord>
+ReadRecord(const std::filesystem::path& path, const AssetId sourceId) {
    std::error_code error;
    if (!std::filesystem::exists(path, error)) {
       return std::nullopt;
@@ -569,7 +593,8 @@ std::optional<ImportRecord> ReadRecord(const std::filesystem::path& path, const 
 }
 
 
-void RemoveCompiledAssets(const std::filesystem::path& compiledDirectory, const std::vector<AssetInfo>& assets) {
+void
+RemoveCompiledAssets(const std::filesystem::path& compiledDirectory, const std::vector<AssetInfo>& assets) {
    for (const AssetInfo& asset : assets) {
       std::error_code ignored;
       std::filesystem::remove(GetCompiledAssetPath(compiledDirectory, asset.id), ignored);
@@ -578,7 +603,8 @@ void RemoveCompiledAssets(const std::filesystem::path& compiledDirectory, const 
 
 
 template<typename T>
-AssetInfo Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
+AssetInfo
+Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
    return {.id = imported.id, .type = AssetTraits<T>::Type, .name = imported.asset.name.empty() ? imported.key : imported.asset.name, .sourceId = sourceId};
 }
 
@@ -647,33 +673,39 @@ AssetDatabase::~AssetDatabase() {
 }
 
 
-const std::filesystem::path& AssetDatabase::GetProjectDirectory() const {
+const std::filesystem::path&
+AssetDatabase::GetProjectDirectory() const {
    return m_ProjectDirectory;
 }
 
 
-const std::filesystem::path& AssetDatabase::GetAssetsDirectory() const {
+const std::filesystem::path&
+AssetDatabase::GetAssetsDirectory() const {
    return m_AssetsDirectory;
 }
 
 
-const std::filesystem::path& AssetDatabase::GetCompiledDirectory() const {
+const std::filesystem::path&
+AssetDatabase::GetCompiledDirectory() const {
    return m_CompiledDirectory;
 }
 
 
-bool AssetDatabase::IsSourceFile(const std::filesystem::path& path) {
+bool
+AssetDatabase::IsSourceFile(const std::filesystem::path& path) {
    return FindImporter(path).has_value();
 }
 
 
-bool AssetDatabase::IsProjectDirectory(const std::filesystem::path& directory) {
+bool
+AssetDatabase::IsProjectDirectory(const std::filesystem::path& directory) {
    std::error_code error;
    return std::filesystem::is_directory(directory / "Assets", error);
 }
 
 
-void AssetDatabase::CreateProject(const std::filesystem::path& directory) {
+void
+AssetDatabase::CreateProject(const std::filesystem::path& directory) {
    std::error_code error;
    if (std::filesystem::exists(directory, error) && !(std::filesystem::is_directory(directory, error) && std::filesystem::is_empty(directory, error))) {
       throw std::runtime_error(std::format("Cannot create a project at '{}': something is already there", Filesystem::ToUtf8(directory)));
@@ -686,7 +718,8 @@ void AssetDatabase::CreateProject(const std::filesystem::path& directory) {
 }
 
 
-std::optional<std::filesystem::path> AssetDatabase::GetAssetsRelativePath(const std::filesystem::path& path) const {
+std::optional<std::filesystem::path>
+AssetDatabase::GetAssetsRelativePath(const std::filesystem::path& path) const {
    // weakly_canonical resolves what exists of each path through the file system, which gives
    // the names their real case, and leaves the rest (a file not yet saved) as written.
    std::error_code assetsError;
@@ -704,7 +737,8 @@ std::optional<std::filesystem::path> AssetDatabase::GetAssetsRelativePath(const 
 }
 
 
-void AssetDatabase::Refresh() {
+void
+AssetDatabase::Refresh() {
    PKZL_PROFILE_FUNCTION();
    assert(!m_Compile && "Refresh rebuilds the sources a compile running in the background commits into");
    m_Sources.clear();
@@ -787,7 +821,8 @@ void AssetDatabase::Refresh() {
 }
 
 
-void AssetDatabase::UpdateState(AssetSource& source) {
+void
+AssetDatabase::UpdateState(AssetSource& source) {
    const std::filesystem::path sourcePath = m_AssetsDirectory / source.path;
    const std::optional<ImportRecord> record = ReadRecord(m_ImportsDirectory / std::format("{}.json", source.id), source.id);
    if (!record) {
@@ -831,7 +866,8 @@ void AssetDatabase::UpdateState(AssetSource& source) {
 }
 
 
-AssetDatabase::ImportOutcome AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::path assetsDirectory, const std::filesystem::path compiledDirectory, const NodeRegistry& graphNodes) {
+AssetDatabase::ImportOutcome
+AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::path assetsDirectory, const std::filesystem::path compiledDirectory, const NodeRegistry& graphNodes) {
    PKZL_PROFILE_SCOPE("Import source");
    const std::filesystem::path sourcePath = assetsDirectory / source.path;
    const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
@@ -925,7 +961,8 @@ AssetDatabase::ImportOutcome AssetDatabase::ImportSource(const AssetSource sourc
 }
 
 
-void AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, CompileResult& result) {
+void
+AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, CompileResult& result) {
    const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
    Log::Replay(outcome.messages);
    if (outcome.settings) {
@@ -972,7 +1009,8 @@ void AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, Com
 }
 
 
-void AssetDatabase::StartCompileSources(std::vector<std::size_t> sourceIndices, JobPool& jobs) {
+void
+AssetDatabase::StartCompileSources(std::vector<std::size_t> sourceIndices, JobPool& jobs) {
    assert(!m_Compile && "A compile is already running: wait for it to finish before starting another");
    m_Compile = std::make_unique<PendingCompile>(jobs);
    PendingCompile& compile = *m_Compile;
@@ -1004,7 +1042,8 @@ void AssetDatabase::StartCompileSources(std::vector<std::size_t> sourceIndices, 
 }
 
 
-CompileResult AssetDatabase::CommitCompile() {
+CompileResult
+AssetDatabase::CommitCompile() {
    PKZL_PROFILE_FUNCTION();
    // Taken out first, so that the database is no longer compiling even if an import threw.
    const std::unique_ptr<PendingCompile> compile = std::move(m_Compile);
@@ -1021,7 +1060,8 @@ CompileResult AssetDatabase::CommitCompile() {
 }
 
 
-void AssetDatabase::StartCompileStale(JobPool& jobs) {
+void
+AssetDatabase::StartCompileStale(JobPool& jobs) {
    std::vector<std::size_t> sourceIndices;
    for (std::size_t i = 0; i < m_Sources.size(); ++i) {
       if (m_Sources[i].state == AssetSourceState::Stale) {
@@ -1032,14 +1072,16 @@ void AssetDatabase::StartCompileStale(JobPool& jobs) {
 }
 
 
-void AssetDatabase::StartCompileAll(JobPool& jobs) {
+void
+AssetDatabase::StartCompileAll(JobPool& jobs) {
    std::vector<std::size_t> sourceIndices(m_Sources.size());
    std::ranges::iota(sourceIndices, std::size_t{0});
    StartCompileSources(std::move(sourceIndices), jobs);
 }
 
 
-void AssetDatabase::StartCompile(const std::span<const AssetId> sourceIds, JobPool& jobs) {
+void
+AssetDatabase::StartCompile(const std::span<const AssetId> sourceIds, JobPool& jobs) {
    const std::unordered_set<AssetId> wanted(sourceIds.begin(), sourceIds.end());
    std::vector<std::size_t> sourceIndices;
    for (std::size_t i = 0; i < m_Sources.size(); ++i) {
@@ -1051,19 +1093,22 @@ void AssetDatabase::StartCompile(const std::span<const AssetId> sourceIds, JobPo
 }
 
 
-bool AssetDatabase::IsCompiling() const {
+bool
+AssetDatabase::IsCompiling() const {
    return m_Compile != nullptr;
 }
 
 
-bool AssetDatabase::IsCompiling(const AssetId sourceId) const {
+bool
+AssetDatabase::IsCompiling(const AssetId sourceId) const {
    return m_Compile && std::ranges::any_of(m_Compile->sourceIndices, [&](const std::size_t index) {
              return m_Sources[index].id == sourceId;
           });
 }
 
 
-CompileProgress AssetDatabase::GetCompileProgress() const {
+CompileProgress
+AssetDatabase::GetCompileProgress() const {
    if (!m_Compile) {
       return {};
    }
@@ -1071,7 +1116,8 @@ CompileProgress AssetDatabase::GetCompileProgress() const {
 }
 
 
-std::optional<CompileResult> AssetDatabase::FinishCompile() {
+std::optional<CompileResult>
+AssetDatabase::FinishCompile() {
    if (!m_Compile || !m_Compile->group.IsDone()) {
       return std::nullopt;
    }
@@ -1079,7 +1125,8 @@ std::optional<CompileResult> AssetDatabase::FinishCompile() {
 }
 
 
-CompileResult AssetDatabase::WaitForCompile() {
+CompileResult
+AssetDatabase::WaitForCompile() {
    if (!m_Compile) {
       return {};
    }
@@ -1089,21 +1136,24 @@ CompileResult AssetDatabase::WaitForCompile() {
 
 // The blocking compiles are background ones waited for at once, so that there is only one way
 // of compiling to get right.
-CompileResult AssetDatabase::CompileStale(JobPool& jobs) {
+CompileResult
+AssetDatabase::CompileStale(JobPool& jobs) {
    PKZL_PROFILE_FUNCTION();
    StartCompileStale(jobs);
    return WaitForCompile();
 }
 
 
-CompileResult AssetDatabase::CompileAll(JobPool& jobs) {
+CompileResult
+AssetDatabase::CompileAll(JobPool& jobs) {
    PKZL_PROFILE_FUNCTION();
    StartCompileAll(jobs);
    return WaitForCompile();
 }
 
 
-CompileResult AssetDatabase::Compile(const AssetId sourceId) {
+CompileResult
+AssetDatabase::Compile(const AssetId sourceId) {
    PKZL_PROFILE_FUNCTION();
    assert(!m_Compile && "Compile is not allowed while a compile runs in the background");
    CompileResult result;
@@ -1115,24 +1165,28 @@ CompileResult AssetDatabase::Compile(const AssetId sourceId) {
 }
 
 
-const std::vector<AssetSource>& AssetDatabase::GetSources() const {
+const std::vector<AssetSource>&
+AssetDatabase::GetSources() const {
    return m_Sources;
 }
 
 
-const AssetSource* AssetDatabase::FindSource(const AssetId sourceId) const {
+const AssetSource*
+AssetDatabase::FindSource(const AssetId sourceId) const {
    const auto found = std::ranges::find(m_Sources, sourceId, &AssetSource::id);
    return found != m_Sources.end() ? &*found : nullptr;
 }
 
 
-AssetSource* AssetDatabase::FindSourceForEdit(const AssetId sourceId) {
+AssetSource*
+AssetDatabase::FindSourceForEdit(const AssetId sourceId) {
    const auto found = std::ranges::find(m_Sources, sourceId, &AssetSource::id);
    return found != m_Sources.end() ? &*found : nullptr;
 }
 
 
-const AssetInfo* AssetDatabase::FindAsset(const AssetId id) const {
+const AssetInfo*
+AssetDatabase::FindAsset(const AssetId id) const {
    const auto found = m_AssetIndex.find(id);
    if (found == m_AssetIndex.end()) {
       return nullptr;
@@ -1141,12 +1195,14 @@ const AssetInfo* AssetDatabase::FindAsset(const AssetId id) const {
 }
 
 
-const std::vector<std::filesystem::path>& AssetDatabase::GetOrphanedMetaFiles() const {
+const std::vector<std::filesystem::path>&
+AssetDatabase::GetOrphanedMetaFiles() const {
    return m_OrphanedMetaFiles;
 }
 
 
-void AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportSettings& settings) {
+void
+AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportSettings& settings) {
    AssetSource* source = FindSourceForEdit(sourceId);
    if (source == nullptr) {
       throw std::runtime_error(std::format("There is no source with id {}", sourceId));
@@ -1168,7 +1224,8 @@ void AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportS
 }
 
 
-void AssetDatabase::RebuildAssetIndex() {
+void
+AssetDatabase::RebuildAssetIndex() {
    m_AssetIndex.clear();
    for (std::size_t sourceIndex = 0; sourceIndex < m_Sources.size(); ++sourceIndex) {
       const std::vector<AssetInfo>& assets = m_Sources[sourceIndex].assets;

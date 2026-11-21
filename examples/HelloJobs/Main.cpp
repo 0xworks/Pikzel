@@ -43,7 +43,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 
-double MillisecondsSince(const Clock::time_point start) {
+double
+MillisecondsSince(const Clock::time_point start) {
    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
@@ -59,7 +60,8 @@ struct Image {
 };
 
 
-uint16_t Escape(const std::complex<double> c, const uint16_t maxIterations) {
+uint16_t
+Escape(const std::complex<double> c, const uint16_t maxIterations) {
    std::complex<double> z = 0.0;
    for (uint16_t i = 0; i < maxIterations; ++i) {
       z = z * z + c;
@@ -71,7 +73,8 @@ uint16_t Escape(const std::complex<double> c, const uint16_t maxIterations) {
 }
 
 
-void RenderRows(Image& image, const uint16_t maxIterations, const std::size_t beginRow, const std::size_t endRow) {
+void
+RenderRows(Image& image, const uint16_t maxIterations, const std::size_t beginRow, const std::size_t endRow) {
    for (std::size_t y = beginRow; y < endRow; ++y) {
       const double imaginary = 1.2 - 2.4 * static_cast<double>(y) / image.height;
       for (uint32_t x = 0; x < image.width; ++x) {
@@ -84,7 +87,8 @@ void RenderRows(Image& image, const uint16_t maxIterations, const std::size_t be
 
 // Each range writes only its own rows, so the image is the same whichever thread renders which
 // row, and however many there are.
-void RenderMandelbrot(pk::JobPool& pool, Image& image, const uint16_t maxIterations) {
+void
+RenderMandelbrot(pk::JobPool& pool, Image& image, const uint16_t maxIterations) {
    PKZL_PROFILE_FUNCTION();
    image.iterations.resize(std::size_t{image.width} * image.height);
    pk::ParallelFor(pool, image.height, 4, [&](const std::size_t begin, const std::size_t end) {
@@ -94,14 +98,16 @@ void RenderMandelbrot(pk::JobPool& pool, Image& image, const uint16_t maxIterati
 }
 
 
-uint64_t Checksum(const Image& image) {
+uint64_t
+Checksum(const Image& image) {
    return std::accumulate(image.iterations.begin(), image.iterations.end(), uint64_t{0}, [](const uint64_t sum, const uint16_t value) {
       return sum * 31 + value;
    });
 }
 
 
-void PrintImage(const Image& image, const uint16_t maxIterations) {
+void
+PrintImage(const Image& image, const uint16_t maxIterations) {
    static constexpr std::string_view shades = " .:-=+*#%@";
    for (uint32_t y = 0; y < image.height; ++y) {
       std::string line;
@@ -114,7 +120,8 @@ void PrintImage(const Image& image, const uint16_t maxIterations) {
 }
 
 
-void DemoParallelFor() {
+void
+DemoParallelFor() {
    PKZL_LOG_INFO("1. ParallelFor: a 1600x1000 Mandelbrot set, a row per item");
 
    const uint16_t maxIterations = 500;
@@ -159,7 +166,8 @@ void DemoParallelFor() {
 // does the same, so the jobs form a tree, and every level waits for the jobs it started. A
 // thread waiting in Wait runs queued jobs, often its own child, so no thread sits idle and
 // nothing deadlocks however few workers there are.
-void ParallelMergeSort(pk::JobPool& pool, const std::span<int> values) {
+void
+ParallelMergeSort(pk::JobPool& pool, const std::span<int> values) {
    // Below this, a job costs more than it saves.
    constexpr std::size_t serialSize = 16 * 1024;
    if (values.size() <= serialSize) {
@@ -181,7 +189,8 @@ void ParallelMergeSort(pk::JobPool& pool, const std::span<int> values) {
 }
 
 
-void DemoJobGroup() {
+void
+DemoJobGroup() {
    PKZL_LOG_INFO("");
    PKZL_LOG_INFO("2. JobGroup: merge sorting 8 million integers, as a tree of jobs that wait for their children");
 
@@ -210,7 +219,8 @@ void DemoJobGroup() {
 
 
 // Counts the primes below limit, slowly: a stand-in for background work such as compiling.
-uint32_t CountPrimes(const uint32_t limit) {
+uint32_t
+CountPrimes(const uint32_t limit) {
    PKZL_PROFILE_FUNCTION();
    uint32_t count = 0;
    for (uint32_t n = 2; n < limit; ++n) {
@@ -227,7 +237,8 @@ uint32_t CountPrimes(const uint32_t limit) {
 }
 
 
-void DemoTwoPools() {
+void
+DemoTwoPools() {
    PKZL_LOG_INFO("");
    PKZL_LOG_INFO("3. Two pools: counting primes on the background pool while frames run on the frame pool");
 
@@ -258,7 +269,8 @@ void DemoTwoPools() {
 }
 
 
-void DemoExceptions() {
+void
+DemoExceptions() {
    PKZL_LOG_INFO("");
    PKZL_LOG_INFO("4. Exceptions: a job that throws");
 
@@ -297,7 +309,8 @@ void DemoExceptions() {
 }
 
 
-int main() {
+int
+main() {
    pk::Log::Init();
    PKZL_LOG_INFO("This machine has {} hardware threads, so a frame pool has {} workers", std::thread::hardware_concurrency(), pk::JobPool::GetFrameThreadCount());
    PKZL_LOG_INFO("");

@@ -26,7 +26,8 @@ namespace {
 
 // The skeleton of the entity's SkeletonPose, waiting for it to load. Null if the entity has none,
 // or it fails to load; the handle keeps it loaded while it is used.
-AssetHandle<SkeletonAsset> LoadEntitySkeleton(EditorContext& context, const Entity entity) {
+AssetHandle<SkeletonAsset>
+LoadEntitySkeleton(EditorContext& context, const Entity entity) {
    const SkeletonPose* pose = entity.IsNull() ? nullptr : context.scene.TryGet<SkeletonPose>(entity);
    if (pose == nullptr || pose->Skeleton.IsNull()) {
       return {};
@@ -45,7 +46,8 @@ AssetHandle<SkeletonAsset> LoadEntitySkeleton(EditorContext& context, const Enti
 // Carries the socket of an entity being moved from oldParent's skeleton to newParent's: the joint
 // through the joint map, and its offset so that it keeps its place on the character (see
 // RetargetAttachment). Left as it is unless both parents have skeletons, and they differ.
-void RetargetSocket(EditorContext& context, const Entity entity, const Entity oldParent, const Entity newParent) {
+void
+RetargetSocket(EditorContext& context, const Entity entity, const Entity oldParent, const Entity newParent) {
    const AssetHandle<SkeletonAsset> oldHandle = LoadEntitySkeleton(context, oldParent);
    const AssetHandle<SkeletonAsset> newHandle = LoadEntitySkeleton(context, newParent);
    if (oldHandle.IsNull() || newHandle.IsNull() || oldHandle.GetId() == newHandle.GetId()) {
@@ -83,7 +85,8 @@ void RetargetSocket(EditorContext& context, const Entity entity, const Entity ol
 }
 
 
-Entity CreateEntity(EditorContext& context, const Entity parent) {
+Entity
+CreateEntity(EditorContext& context, const Entity parent) {
    const Entity entity = context.scene.CreateEntity("Entity", parent);
    context.selection = entity;
 
@@ -94,7 +97,8 @@ Entity CreateEntity(EditorContext& context, const Entity parent) {
 }
 
 
-Entity CreatePrimitive(EditorContext& context, const PrimitiveShape shape, const Entity parent) {
+Entity
+CreatePrimitive(EditorContext& context, const PrimitiveShape shape, const Entity parent) {
    const Entity entity = InstantiatePrimitive(context.scene, shape, parent);
    context.scene.UpdateWorldTransforms();
    context.selection = entity;
@@ -109,7 +113,8 @@ Entity CreatePrimitive(EditorContext& context, const PrimitiveShape shape, const
 // The step creates every entity in the model: undoing it destroys them, and redoing it
 // recreates them, with the same Ids, from the snapshots taken here, so redoing needs neither
 // the model nor its file.
-Entity InstantiateModelAsset(EditorContext& context, const AssetId model, const Entity parent) {
+Entity
+InstantiateModelAsset(EditorContext& context, const AssetId model, const Entity parent) {
    Scene& scene = context.scene;
    Entity root;
    try {
@@ -134,7 +139,8 @@ Entity InstantiateModelAsset(EditorContext& context, const AssetId model, const 
 
 // Undoing recreates the whole subtree from its snapshots, parents first, with the same Ids, so
 // later steps that refer to any of its entities still find them.
-void DeleteEntity(EditorContext& context, const Entity entity) {
+void
+DeleteEntity(EditorContext& context, const Entity entity) {
    Scene& scene = context.scene;
    SceneEdit edit{.description = std::format("Delete {}", GetEntityLabel(scene, entity))};
    for (EntitySnapshot& snapshot : CaptureSubtree(scene, context.components, entity)) {
@@ -149,7 +155,8 @@ void DeleteEntity(EditorContext& context, const Entity entity) {
 }
 
 
-bool CanReparent(const Scene& scene, const Entity entity, const Entity newParent) {
+bool
+CanReparent(const Scene& scene, const Entity entity, const Entity newParent) {
    if (newParent == entity || scene.GetParent(entity) == newParent) {
       return false;
    }
@@ -159,7 +166,8 @@ bool CanReparent(const Scene& scene, const Entity entity, const Entity newParent
 
 // Only the moved entity changes: its descendants' Transforms are relative to it, so they come
 // along without being touched, and the step needs a snapshot of the one entity.
-void ReparentEntity(EditorContext& context, const Entity entity, const Entity newParent) {
+void
+ReparentEntity(EditorContext& context, const Entity entity, const Entity newParent) {
    Scene& scene = context.scene;
    assert(CanReparent(scene, entity, newParent) && "ReparentEntity() needs a move CanReparent allows");
 

@@ -17,14 +17,16 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::ComponentRegistry CreateRegistry() {
+pk::ComponentRegistry
+CreateRegistry() {
    pk::ComponentRegistry registry;
    pk::RegisterSceneComponents(registry);
    return registry;
 }
 
 
-std::vector<std::string> GetChildNames(const pk::Scene& scene, const pk::Entity parent) {
+std::vector<std::string>
+GetChildNames(const pk::Scene& scene, const pk::Entity parent) {
    std::vector<std::string> names;
    scene.ForEachChild(parent, [&](const pk::Entity child) {
       names.push_back(scene.Get<pk::Name>(child).Value);

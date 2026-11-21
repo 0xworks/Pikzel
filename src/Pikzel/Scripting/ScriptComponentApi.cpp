@@ -49,7 +49,8 @@ enum class Access {
 
 // The component's binding at index, or null, having reported a bad index. The managed side only
 // passes indices from the generated table, so a bad one is a mistake in Pikzel.Managed.
-const ScriptComponentBinding* FindBinding(const ScriptContext& context, const int32_t component) {
+const ScriptComponentBinding*
+FindBinding(const ScriptContext& context, const int32_t component) {
    if (component < 0 || static_cast<size_t>(component) >= context.components.size()) {
       PKZL_CORE_LOG_ERROR("Script API was given component index {}, of {}", component, context.components.size());
       return nullptr;
@@ -60,7 +61,8 @@ const ScriptComponentBinding* FindBinding(const ScriptContext& context, const in
 
 // The live entity's component, or null, having reported why not: a stale handle, a component this
 // program does not register, or an entity without it.
-void* ResolveComponent(ScriptContext& context, const uint64_t handle, const int32_t component, const ScriptComponentBinding& binding) {
+void*
+ResolveComponent(ScriptContext& context, const uint64_t handle, const int32_t component, const ScriptComponentBinding& binding) {
    const Entity entity = ResolveScriptEntity(context, handle);
    if (entity.IsNull()) {
       return nullptr;
@@ -81,7 +83,8 @@ void* ResolveComponent(ScriptContext& context, const uint64_t handle, const int3
 // for a write, that it may be changed, and calls use(field, component) with it. Returns 0, having
 // reported why, if any of that fails, and otherwise what use returns.
 template<typename Use>
-int32_t UseField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const Access access, const std::initializer_list<FieldType> types, Use&& use) {
+int32_t
+UseField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const Access access, const std::initializer_list<FieldType> types, Use&& use) {
    if (!IsScriptContextValid(context)) {
       return 0;
    }
@@ -110,14 +113,16 @@ int32_t UseField(ScriptContext* context, const uint64_t entity, const int32_t co
 }
 
 
-bool IsFinite(const std::initializer_list<float> values) {
+bool
+IsFinite(const std::initializer_list<float> values) {
    return std::ranges::all_of(values, [](const float value) {
       return std::isfinite(value);
    });
 }
 
 
-int32_t RefuseNotFinite(const FieldDescription& field) {
+int32_t
+RefuseNotFinite(const FieldDescription& field) {
    PKZL_LOG_ERROR("A script set {} to a value that is not finite (NaN or infinity). It was ignored.", field.name);
    return 0;
 }
@@ -125,7 +130,8 @@ int32_t RefuseNotFinite(const FieldDescription& field) {
 
 // Components
 
-int32_t HasComponent(ScriptContext* context, const uint64_t entity, const int32_t component) {
+int32_t
+HasComponent(ScriptContext* context, const uint64_t entity, const int32_t component) {
    return CallSafely("HasComponent", 0, [&] {
       if (!IsScriptContextValid(context)) {
          return 0;
@@ -139,7 +145,8 @@ int32_t HasComponent(ScriptContext* context, const uint64_t entity, const int32_
 }
 
 
-int32_t AddComponent(ScriptContext* context, const uint64_t entity, const int32_t component) {
+int32_t
+AddComponent(ScriptContext* context, const uint64_t entity, const int32_t component) {
    return CallSafely("AddComponent", 0, [&] {
       if (!IsScriptContextValid(context)) {
          return 0;
@@ -164,7 +171,8 @@ int32_t AddComponent(ScriptContext* context, const uint64_t entity, const int32_
 }
 
 
-int32_t RemoveComponent(ScriptContext* context, const uint64_t entity, const int32_t component) {
+int32_t
+RemoveComponent(ScriptContext* context, const uint64_t entity, const int32_t component) {
    return CallSafely("RemoveComponent", 0, [&] {
       if (!IsScriptContextValid(context)) {
          return 0;
@@ -187,7 +195,8 @@ int32_t RemoveComponent(ScriptContext* context, const uint64_t entity, const int
 
 // Fields
 
-int32_t GetBoolField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, int32_t* value) {
+int32_t
+GetBoolField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, int32_t* value) {
    return CallSafely("GetBoolField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Bool}, [&](const FieldDescription& description, void* object) {
          *value = description.Get<bool>(object) ? 1 : 0;
@@ -197,7 +206,8 @@ int32_t GetBoolField(ScriptContext* context, const uint64_t entity, const int32_
 }
 
 
-int32_t SetBoolField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const int32_t value) {
+int32_t
+SetBoolField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const int32_t value) {
    return CallSafely("SetBoolField", 0, [&] {
       return UseField(context, entity, component, field, Access::Write, {FieldType::Bool}, [&](const FieldDescription& description, void* object) {
          description.Get<bool>(object) = value != 0;
@@ -207,7 +217,8 @@ int32_t SetBoolField(ScriptContext* context, const uint64_t entity, const int32_
 }
 
 
-int32_t GetFloatField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, float* value) {
+int32_t
+GetFloatField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, float* value) {
    return CallSafely("GetFloatField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Float}, [&](const FieldDescription& description, void* object) {
          *value = description.Get<float>(object);
@@ -217,7 +228,8 @@ int32_t GetFloatField(ScriptContext* context, const uint64_t entity, const int32
 }
 
 
-int32_t SetFloatField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const float value) {
+int32_t
+SetFloatField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const float value) {
    return CallSafely("SetFloatField", 0, [&] {
       return UseField(context, entity, component, field, Access::Write, {FieldType::Float}, [&](const FieldDescription& description, void* object) {
          if (!std::isfinite(value)) {
@@ -230,7 +242,8 @@ int32_t SetFloatField(ScriptContext* context, const uint64_t entity, const int32
 }
 
 
-int32_t GetUint32Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, uint32_t* value) {
+int32_t
+GetUint32Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, uint32_t* value) {
    return CallSafely("GetUint32Field", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Uint32}, [&](const FieldDescription& description, void* object) {
          *value = description.Get<uint32_t>(object);
@@ -240,7 +253,8 @@ int32_t GetUint32Field(ScriptContext* context, const uint64_t entity, const int3
 }
 
 
-int32_t SetUint32Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const uint32_t value) {
+int32_t
+SetUint32Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const uint32_t value) {
    return CallSafely("SetUint32Field", 0, [&] {
       return UseField(context, entity, component, field, Access::Write, {FieldType::Uint32}, [&](const FieldDescription& description, void* object) {
          description.Get<uint32_t>(object) = value;
@@ -253,7 +267,8 @@ int32_t SetUint32Field(ScriptContext* context, const uint64_t entity, const int3
 // A Vector3 field holds an rtm::vector4f, with w unused; a Float3 three floats. Both are a
 // Vector3 to scripts, converted component by component (see "Math across the boundary" in
 // docs/Scripting.md).
-int32_t GetVector3Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, ScriptVector3* value) {
+int32_t
+GetVector3Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, ScriptVector3* value) {
    return CallSafely("GetVector3Field", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Vector3, FieldType::Float3}, [&](const FieldDescription& description, void* object) {
          if (description.type == FieldType::Float3) {
@@ -269,7 +284,8 @@ int32_t GetVector3Field(ScriptContext* context, const uint64_t entity, const int
 }
 
 
-int32_t SetVector3Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const ScriptVector3* value) {
+int32_t
+SetVector3Field(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const ScriptVector3* value) {
    return CallSafely("SetVector3Field", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Write, {FieldType::Vector3, FieldType::Float3}, [&](const FieldDescription& description, void* object) {
          if (!IsFinite({value->x, value->y, value->z})) {
@@ -286,7 +302,8 @@ int32_t SetVector3Field(ScriptContext* context, const uint64_t entity, const int
 }
 
 
-int32_t GetQuaternionField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, ScriptQuaternion* value) {
+int32_t
+GetQuaternionField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, ScriptQuaternion* value) {
    return CallSafely("GetQuaternionField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Quaternion}, [&](const FieldDescription& description, void* object) {
          const rtm::quatf rotation = description.Get<rtm::quatf>(object);
@@ -298,7 +315,8 @@ int32_t GetQuaternionField(ScriptContext* context, const uint64_t entity, const 
 
 
 // As given, not normalised, as transforms are: scripts pass unit quaternions (see ScriptApi.cpp).
-int32_t SetQuaternionField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const ScriptQuaternion* value) {
+int32_t
+SetQuaternionField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const ScriptQuaternion* value) {
    return CallSafely("SetQuaternionField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Write, {FieldType::Quaternion}, [&](const FieldDescription& description, void* object) {
          if (!IsFinite({value->x, value->y, value->z, value->w})) {
@@ -311,7 +329,8 @@ int32_t SetQuaternionField(ScriptContext* context, const uint64_t entity, const 
 }
 
 
-int32_t GetEnumField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, int64_t* value) {
+int32_t
+GetEnumField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, int64_t* value) {
    return CallSafely("GetEnumField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Enum}, [&](const FieldDescription& description, void* object) {
          *value = description.GetEnum(object);
@@ -323,7 +342,8 @@ int32_t GetEnumField(ScriptContext* context, const uint64_t entity, const int32_
 
 // Only one of the enum's named values: a C# enum can be cast from any number, and a C++ switch
 // over the enum would not expect one it does not name.
-int32_t SetEnumField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const int64_t value) {
+int32_t
+SetEnumField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const int64_t value) {
    return CallSafely("SetEnumField", 0, [&] {
       return UseField(context, entity, component, field, Access::Write, {FieldType::Enum}, [&](const FieldDescription& description, void* object) {
          if (description.GetEnumName(value).empty()) {
@@ -337,7 +357,8 @@ int32_t SetEnumField(ScriptContext* context, const uint64_t entity, const int32_
 }
 
 
-int32_t GetAssetField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, ScriptGuid* value) {
+int32_t
+GetAssetField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, ScriptGuid* value) {
    return CallSafely("GetAssetField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Guid}, [&](const FieldDescription& description, void* object) {
          const Guid guid = description.Get<Guid>(object);
@@ -350,7 +371,8 @@ int32_t GetAssetField(ScriptContext* context, const uint64_t entity, const int32
 
 // Any Guid is taken: whether it names an asset of the right type is for whatever uses the field to
 // find out, as when one is typed into a scene file.
-int32_t SetAssetField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const ScriptGuid* value) {
+int32_t
+SetAssetField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const ScriptGuid* value) {
    return CallSafely("SetAssetField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Write, {FieldType::Guid}, [&](const FieldDescription& description, void* object) {
          description.Get<Guid>(object) = Guid{.High = value->high, .Low = value->low};
@@ -363,7 +385,8 @@ int32_t SetAssetField(ScriptContext* context, const uint64_t entity, const int32
 // An entity field holds the entity's Id, which is saved with the scene, rather than its handle,
 // which is not (see Scene/Components/Identity.h). Scripts see an Entity, so the two are converted
 // here: an Id that no entity has, its entity since destroyed, reads as no entity.
-int32_t GetEntityField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, uint64_t* value) {
+int32_t
+GetEntityField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, uint64_t* value) {
    return CallSafely("GetEntityField", 0, [&] {
       return value == nullptr ? 0 : UseField(context, entity, component, field, Access::Read, {FieldType::Id}, [&](const FieldDescription& description, void* object) {
          const Id id = description.Get<Id>(object);
@@ -374,7 +397,8 @@ int32_t GetEntityField(ScriptContext* context, const uint64_t entity, const int3
 }
 
 
-int32_t SetEntityField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const uint64_t value) {
+int32_t
+SetEntityField(ScriptContext* context, const uint64_t entity, const int32_t component, const int32_t field, const uint64_t value) {
    return CallSafely("SetEntityField", 0, [&] {
       return UseField(context, entity, component, field, Access::Write, {FieldType::Id}, [&](const FieldDescription& description, void* object) {
          Id id;
@@ -395,7 +419,8 @@ int32_t SetEntityField(ScriptContext* context, const uint64_t entity, const int3
 // The Animator
 
 // The entity's Animator and the name given, or null, having reported why.
-Animator* ResolveAnimator(ScriptContext* context, const uint64_t handle, const char* name, const int32_t length, std::string_view& view) {
+Animator*
+ResolveAnimator(ScriptContext* context, const uint64_t handle, const char* name, const int32_t length, std::string_view& view) {
    if (!IsScriptContextValid(context) || !ToScriptStringView(name, length, view)) {
       return nullptr;
    }
@@ -415,13 +440,15 @@ Animator* ResolveAnimator(ScriptContext* context, const uint64_t handle, const c
 // std::string, so the name is copied into one to look it up; an input's name is short enough to
 // fit in the string itself (the small string optimisation), so that does not allocate.
 template<typename Map>
-typename Map::mapped_type* FindInput(Map& map, const std::string& name) {
+typename Map::mapped_type*
+FindInput(Map& map, const std::string& name) {
    const auto found = map.find(name);
    return found == map.end() ? nullptr : &found->second;
 }
 
 
-int32_t GetAnimatorFloat(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, float* value) {
+int32_t
+GetAnimatorFloat(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, float* value) {
    return CallSafely("GetAnimatorFloat", 0, [&] {
       std::string_view input;
       Animator* animator = value ? ResolveAnimator(context, entity, name, length, input) : nullptr;
@@ -435,7 +462,8 @@ int32_t GetAnimatorFloat(ScriptContext* context, const uint64_t entity, const ch
 }
 
 
-int32_t SetAnimatorFloat(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const float value) {
+int32_t
+SetAnimatorFloat(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const float value) {
    return CallSafely("SetAnimatorFloat", 0, [&] {
       std::string_view input;
       Animator* animator = ResolveAnimator(context, entity, name, length, input);
@@ -448,7 +476,8 @@ int32_t SetAnimatorFloat(ScriptContext* context, const uint64_t entity, const ch
 }
 
 
-int32_t GetAnimatorVector3(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, ScriptVector3* value) {
+int32_t
+GetAnimatorVector3(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, ScriptVector3* value) {
    return CallSafely("GetAnimatorVector3", 0, [&] {
       std::string_view input;
       Animator* animator = value ? ResolveAnimator(context, entity, name, length, input) : nullptr;
@@ -462,7 +491,8 @@ int32_t GetAnimatorVector3(ScriptContext* context, const uint64_t entity, const 
 }
 
 
-int32_t SetAnimatorVector3(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const ScriptVector3* value) {
+int32_t
+SetAnimatorVector3(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const ScriptVector3* value) {
    return CallSafely("SetAnimatorVector3", 0, [&] {
       std::string_view input;
       Animator* animator = value ? ResolveAnimator(context, entity, name, length, input) : nullptr;
@@ -476,7 +506,8 @@ int32_t SetAnimatorVector3(ScriptContext* context, const uint64_t entity, const 
 }
 
 
-int32_t GetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, ScriptQuaternion* value) {
+int32_t
+GetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, ScriptQuaternion* value) {
    return CallSafely("GetAnimatorQuaternion", 0, [&] {
       std::string_view input;
       Animator* animator = value ? ResolveAnimator(context, entity, name, length, input) : nullptr;
@@ -490,7 +521,8 @@ int32_t GetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, con
 }
 
 
-int32_t SetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const ScriptQuaternion* value) {
+int32_t
+SetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const ScriptQuaternion* value) {
    return CallSafely("SetAnimatorQuaternion", 0, [&] {
       std::string_view input;
       Animator* animator = value ? ResolveAnimator(context, entity, name, length, input) : nullptr;
@@ -505,7 +537,8 @@ int32_t SetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, con
 }
 
 
-int32_t FireAnimatorTrigger(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length) {
+int32_t
+FireAnimatorTrigger(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length) {
    return CallSafely("FireAnimatorTrigger", 0, [&] {
       std::string_view trigger;
       Animator* animator = ResolveAnimator(context, entity, name, length, trigger);
@@ -519,7 +552,8 @@ int32_t FireAnimatorTrigger(ScriptContext* context, const uint64_t entity, const
 }
 
 
-int32_t SetAnimatorTarget(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const uint64_t target) {
+int32_t
+SetAnimatorTarget(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const uint64_t target) {
    return CallSafely("SetAnimatorTarget", 0, [&] {
       std::string_view input;
       Animator* animator = ResolveAnimator(context, entity, name, length, input);
@@ -542,7 +576,8 @@ int32_t SetAnimatorTarget(ScriptContext* context, const uint64_t entity, const c
 }
 
 
-void SetScriptComponentApiFunctions(NativeApi& api) {
+void
+SetScriptComponentApiFunctions(NativeApi& api) {
    api.hasComponent = &HasComponent;
    api.addComponent = &AddComponent;
    api.removeComponent = &RemoveComponent;

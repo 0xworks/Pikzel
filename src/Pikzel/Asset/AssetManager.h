@@ -243,7 +243,8 @@ private:
 
 
 template<typename T>
-AssetHandle<T> AssetManager::Load(const AssetId id) {
+AssetHandle<T>
+AssetManager::Load(const AssetId id) {
    if (const std::shared_ptr<AssetDetail::SlotBase> existing = FindSlot(id)) {
       if (existing->type == AssetTraits<T>::Type) {
          return AssetHandle<T>(std::static_pointer_cast<AssetDetail::Slot<T>>(existing));
@@ -270,7 +271,8 @@ AssetHandle<T> AssetManager::Load(const AssetId id) {
 
 
 template<typename T>
-void AssetManager::Add(const AssetId id, T asset) {
+void
+AssetManager::Add(const AssetId id, T asset) {
    auto slot = std::make_shared<AssetDetail::Slot<T>>(id);
    slot->asset = std::make_unique<const T>(std::move(asset));
    slot->Finish(AssetStatus::Loaded);

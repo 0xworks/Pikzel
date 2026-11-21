@@ -22,7 +22,8 @@ constexpr float s_DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 // Starts a property row: the label in the first column, then moves to the second column and
 // makes the next widget fill it. The row's widgets get IDs scoped by the label, so two
 // properties with different labels never clash, and the widgets themselves can be unlabelled.
-void BeginRow(const char* label) {
+void
+BeginRow(const char* label) {
    ImGui::TableNextRow();
    ImGui::TableSetColumnIndex(0);
    ImGui::AlignTextToFramePadding();
@@ -36,7 +37,8 @@ void BeginRow(const char* label) {
 
 
 // The EditResult of the widget just drawn.
-EditResult GetItemResult(const bool isChanged) {
+EditResult
+GetItemResult(const bool isChanged) {
    return {
       .isChanged = isChanged,
       .isStarted = ImGui::IsItemActivated(),
@@ -47,7 +49,8 @@ EditResult GetItemResult(const bool isChanged) {
 
 // For widgets that change their value in a single click, such as a checkbox: one change is a
 // whole edit.
-EditResult GetInstantResult(const bool isChanged) {
+EditResult
+GetInstantResult(const bool isChanged) {
    return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
 }
 
@@ -56,12 +59,14 @@ EditResult GetInstantResult(const bool isChanged) {
 // divides the speed by the range itself before applying it in the logarithmic (0 to 1) space,
 // so it expects the speed in the value's units. Without this scaling, a range of 0 to 10^7 moves
 // almost nothing per pixel.
-float GetDragSpeed(const Widgets::FloatSettings& settings) {
+float
+GetDragSpeed(const Widgets::FloatSettings& settings) {
    return settings.isLogarithmic ? settings.speed * (settings.max - settings.min) : settings.speed;
 }
 
 
-ImGuiSliderFlags GetSliderFlags(const Widgets::FloatSettings& settings) {
+ImGuiSliderFlags
+GetSliderFlags(const Widgets::FloatSettings& settings) {
    // Without AlwaysClamp, typing a value in ignores the limits.
    ImGuiSliderFlags flags = settings.min < settings.max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
    if (settings.isLogarithmic) {
@@ -75,7 +80,8 @@ ImGuiSliderFlags GetSliderFlags(const Widgets::FloatSettings& settings) {
 // Drawn with lines rather than taken from an icon font: one icon does not justify another font
 // dependency. The points are worked out in a unit square (y down) along the pencil's axis,
 // from the tip at the bottom left to the end at the top right, then scaled to the square.
-void DrawPencilIcon(ImDrawList* drawList, const ImVec2 min, const float size, const ImU32 color) {
+void
+DrawPencilIcon(ImDrawList* drawList, const ImVec2 min, const float size, const ImU32 color) {
    const ImVec2 axis = {0.7071f, -0.7071f};  // along the pencil, tip to end
    const ImVec2 across = {0.7071f, 0.7071f}; // perpendicular to it
    const ImVec2 tip = {0.2f, 0.8f};
@@ -127,7 +133,8 @@ PropertyTable::~PropertyTable() {
 
 namespace Widgets {
 
-EditResult EditableHeading(const char* id, std::string& text, const char* placeholder) {
+EditResult
+EditableHeading(const char* id, std::string& text, const char* placeholder) {
    const ScopedId scopedId(id);
    const ScopedFont font(nullptr, Theme::HeadingFontSize);
 
@@ -161,7 +168,8 @@ EditResult EditableHeading(const char* id, std::string& text, const char* placeh
 }
 
 
-bool Section(const char* label, const bool isOpenByDefault) {
+bool
+Section(const char* label, const bool isOpenByDefault) {
    // ImGui draws collapsing headers in its Header colors, which the theme gives to selection.
    // A section is not selected, so it gets a plain background.
    const ScopedColor header(ImGuiCol_Header, Theme::Background3);
@@ -171,7 +179,8 @@ bool Section(const char* label, const bool isOpenByDefault) {
 }
 
 
-void Text(const char* label, const std::string_view value) {
+void
+Text(const char* label, const std::string_view value) {
    const ScopedId id(label);
    BeginRow(label);
    ImGui::AlignTextToFramePadding();
@@ -179,12 +188,14 @@ void Text(const char* label, const std::string_view value) {
 }
 
 
-void Row(const char* label) {
+void
+Row(const char* label) {
    BeginRow(label);
 }
 
 
-EditResult Float(const char* label, float& value, const FloatSettings& settings) {
+EditResult
+Float(const char* label, float& value, const FloatSettings& settings) {
    const ScopedId id(label);
    BeginRow(label);
    const bool isChanged = ImGui::DragFloat("##Value", &value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
@@ -192,7 +203,8 @@ EditResult Float(const char* label, float& value, const FloatSettings& settings)
 }
 
 
-EditResult OptionalFloat(const char* label, std::optional<float>& value, const float valueWhenSet, const FloatSettings& settings) {
+EditResult
+OptionalFloat(const char* label, std::optional<float>& value, const float valueWhenSet, const FloatSettings& settings) {
    const ScopedId id(label);
    BeginRow(label);
    bool isSet = value.has_value();
@@ -210,7 +222,8 @@ EditResult OptionalFloat(const char* label, std::optional<float>& value, const f
 }
 
 
-EditResult Uint32(const char* label, uint32_t& value) {
+EditResult
+Uint32(const char* label, uint32_t& value) {
    const ScopedId id(label);
    BeginRow(label);
    const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U32, &value, 0.1f);
@@ -218,7 +231,8 @@ EditResult Uint32(const char* label, uint32_t& value) {
 }
 
 
-EditResult Angle(const char* label, float& radians, const float minDegrees, const float maxDegrees) {
+EditResult
+Angle(const char* label, float& radians, const float minDegrees, const float maxDegrees) {
    const ScopedId id(label);
    BeginRow(label);
    float degrees = radians * s_DegreesPerRadian;
@@ -231,14 +245,16 @@ EditResult Angle(const char* label, float& radians, const float minDegrees, cons
 }
 
 
-EditResult Vec3(const char* label, std::array<float, 3>& value, const float resetValue, const FloatSettings& settings) {
+EditResult
+Vec3(const char* label, std::array<float, 3>& value, const float resetValue, const FloatSettings& settings) {
    const ScopedId id(label);
    BeginRow(label);
    return Vec3Value(value, resetValue, settings);
 }
 
 
-EditResult Vec3Value(std::array<float, 3>& value, const float resetValue, const FloatSettings& settings) {
+EditResult
+Vec3Value(std::array<float, 3>& value, const float resetValue, const FloatSettings& settings) {
    static constexpr const char* axisNames[] = {"X", "Y", "Z"};
    static constexpr ImVec4 axisColors[] = {Theme::AxisX, Theme::AxisY, Theme::AxisZ};
    static constexpr ImVec4 axisHoveredColors[] = {Theme::AxisXHovered, Theme::AxisYHovered, Theme::AxisZHovered};
@@ -277,14 +293,16 @@ EditResult Vec3Value(std::array<float, 3>& value, const float resetValue, const 
 }
 
 
-EditResult Checkbox(const char* label, bool& value) {
+EditResult
+Checkbox(const char* label, bool& value) {
    const ScopedId id(label);
    BeginRow(label);
    return GetInstantResult(ImGui::Checkbox("##Value", &value));
 }
 
 
-EditResult InputText(const char* label, std::string& value) {
+EditResult
+InputText(const char* label, std::string& value) {
    const ScopedId id(label);
    BeginRow(label);
    const bool isChanged = ImGui::InputText("##Value", &value);
@@ -292,7 +310,8 @@ EditResult InputText(const char* label, std::string& value) {
 }
 
 
-EditResult Combo(const char* label, int& index, const std::span<const char* const> items) {
+EditResult
+Combo(const char* label, int& index, const std::span<const char* const> items) {
    const ScopedId id(label);
    BeginRow(label);
    const bool isChanged = ImGui::Combo("##Value", &index, items.data(), static_cast<int>(items.size()));
@@ -300,7 +319,8 @@ EditResult Combo(const char* label, int& index, const std::span<const char* cons
 }
 
 
-EditResult LinearColor(const char* label, std::array<float, 3>& value, const bool isHdr) {
+EditResult
+LinearColor(const char* label, std::array<float, 3>& value, const bool isHdr) {
    const ScopedId id(label);
    BeginRow(label);
    std::array<float, 3> srgb = {LinearToSrgb(value[0]), LinearToSrgb(value[1]), LinearToSrgb(value[2])};

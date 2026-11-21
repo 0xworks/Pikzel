@@ -36,7 +36,8 @@ static_assert(sizeof(ImDrawIdx) == 2 || sizeof(ImDrawIdx) == 4, "ImDrawIdx must 
 constexpr IndexType s_IndexType = sizeof(ImDrawIdx) == 2 ? IndexType::UInt16 : IndexType::UInt32;
 
 
-Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat) {
+Pipeline
+CreatePipeline(GraphicsDevice& device, const Format colorFormat) {
    const Shader vertexShader(device, "ImGui", "VertexMain");
    const Shader fragmentShader(device, "ImGui", "FragmentMain");
    return Pipeline(
@@ -65,32 +66,37 @@ Pipeline CreatePipeline(GraphicsDevice& device, const Format colorFormat) {
 }
 
 
-Buffer CreateFrameBuffer(GraphicsDevice& device, const BufferUsage usage, const uint64_t size) {
+Buffer
+CreateFrameBuffer(GraphicsDevice& device, const BufferUsage usage, const uint64_t size) {
    return Buffer(device, {.size = size, .usage = usage, .isHostWritable = true});
 }
 
 
 // Replaces buffer with a larger one if it is smaller than requiredSize. Doubling (at least)
 // means a growing UI reallocates a handful of times, not every frame.
-void EnsureSize(GraphicsDevice& device, Buffer& buffer, const BufferUsage usage, const uint64_t requiredSize) {
+void
+EnsureSize(GraphicsDevice& device, Buffer& buffer, const BufferUsage usage, const uint64_t requiredSize) {
    if (buffer.GetSize() < requiredSize) {
       buffer = CreateFrameBuffer(device, usage, std::max(requiredSize, buffer.GetSize() * 2));
    }
 }
 
 
-ImTextureID ToTextureId(const DescriptorSet& set) {
+ImTextureID
+ToTextureId(const DescriptorSet& set) {
    return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(&set));
 }
 
 
-const DescriptorSet& FromTextureId(const ImTextureID id) {
+const DescriptorSet&
+FromTextureId(const ImTextureID id) {
    assert(id != ImTextureID_Invalid && "Draw command has no texture");
    return *reinterpret_cast<const DescriptorSet*>(static_cast<std::uintptr_t>(id));
 }
 
 
-std::span<const std::byte> GetPixels(ImTextureData& textureData) {
+std::span<const std::byte>
+GetPixels(ImTextureData& textureData) {
    return std::as_bytes(std::span(static_cast<const unsigned char*>(textureData.GetPixels()), static_cast<std::size_t>(textureData.GetSizeInBytes())));
 }
 
@@ -138,7 +144,8 @@ ImGuiRenderer::~ImGuiRenderer() {
 }
 
 
-void ImGuiRenderer::Render(ImDrawData& drawData, CommandList& commandList, const RenderTarget& target, const uint32_t inFlightIndex, const std::optional<Color> clearColor) {
+void
+ImGuiRenderer::Render(ImDrawData& drawData, CommandList& commandList, const RenderTarget& target, const uint32_t inFlightIndex, const std::optional<Color> clearColor) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "ImGui");
    assert(inFlightIndex < m_FrameBuffers.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
@@ -249,7 +256,8 @@ void ImGuiRenderer::Render(ImDrawData& drawData, CommandList& commandList, const
 }
 
 
-DescriptorSet ImGuiRenderer::CreateTextureSet(const Texture& texture) const {
+DescriptorSet
+ImGuiRenderer::CreateTextureSet(const Texture& texture) const {
    DescriptorSet set(m_Device, m_Pipeline, s_TextureSetIndex);
    set.SetTexture(s_TextureRange, texture);
    set.SetSampler(s_SamplerRange, m_Sampler);
@@ -257,7 +265,8 @@ DescriptorSet ImGuiRenderer::CreateTextureSet(const Texture& texture) const {
 }
 
 
-void ImGuiRenderer::UpdateTexture(ImTextureData& textureData) {
+void
+ImGuiRenderer::UpdateTexture(ImTextureData& textureData) {
    if (textureData.Status == ImTextureStatus_WantCreate) {
       // ImGui keeps the pixels in RGBA32 unless a backend asks for Alpha8, so only that is
       // handled. The atlas holds coverage, not color, so it is a Unorm texture: its values
@@ -303,7 +312,8 @@ void ImGuiRenderer::UpdateTexture(ImTextureData& textureData) {
 }
 
 
-void ImGuiRenderer::DestroyTexture(ImTextureData& textureData) {
+void
+ImGuiRenderer::DestroyTexture(ImTextureData& textureData) {
    std::unique_ptr<ManagedTexture> managed(static_cast<ManagedTexture*>(textureData.BackendUserData));
    m_FreeSets.push_back(std::move(managed->set));
    textureData.BackendUserData = nullptr;
@@ -316,12 +326,14 @@ ImGuiImage::ImGuiImage(const ImGuiRenderer& renderer, const Texture& texture)
 : m_Set(renderer.CreateTextureSet(texture)) {}
 
 
-void ImGuiImage::SetTexture(const Texture& texture) {
+void
+ImGuiImage::SetTexture(const Texture& texture) {
    m_Set.SetTexture(s_TextureRange, texture);
 }
 
 
-ImTextureID ImGuiImage::GetId() const {
+ImTextureID
+ImGuiImage::GetId() const {
    return ToTextureId(m_Set);
 }
 

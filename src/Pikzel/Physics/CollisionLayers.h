@@ -44,7 +44,8 @@ inline constexpr uint32_t Debris = 5;
 }
 
 // The mask of a single layer, for a query.
-constexpr uint32_t LayerMask(const uint32_t layer) {
+constexpr uint32_t
+LayerMask(const uint32_t layer) {
    return layer < MaxCollisionLayers ? 1u << layer : 0u;
 }
 

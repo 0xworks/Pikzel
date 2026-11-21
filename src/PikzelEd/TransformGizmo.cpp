@@ -26,7 +26,8 @@ constexpr float s_MinScale = 1e-6f;
 using FloatMatrix = std::array<float, 16>;
 
 
-FloatMatrix ToFloats(const rtm::matrix4x4f& matrix) {
+FloatMatrix
+ToFloats(const rtm::matrix4x4f& matrix) {
    FloatMatrix floats{};
    rtm::vector_store(matrix.x_axis, &floats[0]);
    rtm::vector_store(matrix.y_axis, &floats[4]);
@@ -37,7 +38,8 @@ FloatMatrix ToFloats(const rtm::matrix4x4f& matrix) {
 
 
 // A 3x4 matrix leaves the fourth column implicit: 0 for the axes, 1 for the translation.
-FloatMatrix ToFloats(const rtm::matrix3x4f& matrix) {
+FloatMatrix
+ToFloats(const rtm::matrix3x4f& matrix) {
    FloatMatrix floats = ToFloats(rtm::matrix4x4f{matrix.x_axis, matrix.y_axis, matrix.z_axis, matrix.w_axis});
    floats[3] = 0.0f;
    floats[7] = 0.0f;
@@ -47,12 +49,14 @@ FloatMatrix ToFloats(const rtm::matrix3x4f& matrix) {
 }
 
 
-rtm::matrix3x4f ToAffineMatrix(const FloatMatrix& floats) {
+rtm::matrix3x4f
+ToAffineMatrix(const FloatMatrix& floats) {
    return rtm::matrix_set(rtm::vector_load(&floats[0]), rtm::vector_load(&floats[4]), rtm::vector_load(&floats[8]), rtm::vector_load(&floats[12]));
 }
 
 
-ImGuizmo::OPERATION ToImGuizmo(const TransformGizmo::Operation operation) {
+ImGuizmo::OPERATION
+ToImGuizmo(const TransformGizmo::Operation operation) {
    switch (operation) {
       case TransformGizmo::Operation::Translate:
          return ImGuizmo::TRANSLATE;
@@ -67,7 +71,8 @@ ImGuizmo::OPERATION ToImGuizmo(const TransformGizmo::Operation operation) {
 
 // Writes the part of transform that operation changes, taken from matrix, which is transform's
 // matrix as ImGuizmo changed it. Both are in the same space (the world, here).
-void ApplyToTransform(const TransformGizmo::Operation operation, const rtm::matrix3x4f& matrix, Transform& transform) {
+void
+ApplyToTransform(const TransformGizmo::Operation operation, const rtm::matrix3x4f& matrix, Transform& transform) {
    const std::array<rtm::vector4f, 3> axes = {matrix.x_axis, matrix.y_axis, matrix.z_axis};
    const std::array<float, 3> oldScale = {rtm::vector_get_x(transform.Scale), rtm::vector_get_y(transform.Scale), rtm::vector_get_z(transform.Scale)};
 
@@ -118,7 +123,8 @@ TransformGizmo::TransformGizmo() {
 }
 
 
-void TransformGizmo::BeginFrame() {
+void
+TransformGizmo::BeginFrame() {
    ImGuizmo::BeginFrame();
 
    // Starting from ImGuizmo's defaults each frame keeps the sizes in step with the display
@@ -147,7 +153,8 @@ void TransformGizmo::BeginFrame() {
 }
 
 
-bool TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
+bool
+TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
    const Transform parentWorld = scene.ComputeParentWorldTransform(entity);
    Transform world = scene.ComputeWorldTransform(entity);
 
@@ -202,37 +209,44 @@ bool TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x
 }
 
 
-bool TransformGizmo::IsOver() {
+bool
+TransformGizmo::IsOver() {
    return ImGuizmo::IsOver();
 }
 
 
-bool TransformGizmo::IsUsing() {
+bool
+TransformGizmo::IsUsing() {
    return ImGuizmo::IsUsing();
 }
 
 
-TransformGizmo::Operation TransformGizmo::GetOperation() const {
+TransformGizmo::Operation
+TransformGizmo::GetOperation() const {
    return m_Operation;
 }
 
 
-void TransformGizmo::SetOperation(const Operation operation) {
+void
+TransformGizmo::SetOperation(const Operation operation) {
    m_Operation = operation;
 }
 
 
-TransformGizmo::Space TransformGizmo::GetSpace() const {
+TransformGizmo::Space
+TransformGizmo::GetSpace() const {
    return m_Space;
 }
 
 
-void TransformGizmo::SetSpace(const Space space) {
+void
+TransformGizmo::SetSpace(const Space space) {
    m_Space = space;
 }
 
 
-void TransformGizmo::SetSnapping(const bool isSnapping) {
+void
+TransformGizmo::SetSnapping(const bool isSnapping) {
    m_IsSnapping = isSnapping;
 }
 

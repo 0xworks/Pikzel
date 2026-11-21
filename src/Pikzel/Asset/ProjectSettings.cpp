@@ -24,7 +24,8 @@ constexpr int64_t s_Version = 1;
 // Reads "collisionLayers" (see ProjectSettings.h). Names must be unique and non-empty, and each
 // name a layer collides with must be one of the layers, since a misspelt name would otherwise
 // silently drop a collision.
-CollisionLayers ReadCollisionLayers(const Json& json) {
+CollisionLayers
+ReadCollisionLayers(const Json& json) {
    if (json.empty() || json.size() > MaxCollisionLayers) {
       throw std::runtime_error(std::format("there must be between 1 and {} collision layers", MaxCollisionLayers));
    }
@@ -55,7 +56,8 @@ CollisionLayers ReadCollisionLayers(const Json& json) {
 }
 
 
-Json WriteCollisionLayers(const CollisionLayers& layers) {
+Json
+WriteCollisionLayers(const CollisionLayers& layers) {
    Json json = Json::array();
    for (uint32_t index = 0; index < layers.GetLayerCount(); ++index) {
       Json collidesWith = Json::array();
@@ -72,7 +74,8 @@ Json WriteCollisionLayers(const CollisionLayers& layers) {
 }
 
 
-ProjectSettings LoadProjectSettings(const std::filesystem::path& projectDirectory) {
+ProjectSettings
+LoadProjectSettings(const std::filesystem::path& projectDirectory) {
    const std::filesystem::path path = projectDirectory / ProjectSettingsFileName;
    if (!std::filesystem::exists(path)) {
       return {};
@@ -102,7 +105,8 @@ ProjectSettings LoadProjectSettings(const std::filesystem::path& projectDirector
 }
 
 
-void SaveProjectSettings(const std::filesystem::path& projectDirectory, const ProjectSettings& settings) {
+void
+SaveProjectSettings(const std::filesystem::path& projectDirectory, const ProjectSettings& settings) {
    Json json = {
       {"format", s_Format},
       {"version", s_Version},

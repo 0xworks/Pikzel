@@ -8,7 +8,8 @@ namespace Pikzel {
 
 namespace {
 
-std::string_view GetBytecodeExtension(const GraphicsApi api) {
+std::string_view
+GetBytecodeExtension(const GraphicsApi api) {
    switch (api) {
       case GraphicsApi::D3D12:
          return "dxil";
@@ -28,17 +29,20 @@ Shader::Shader(const GraphicsDevice& device, const std::string_view name, const 
 }
 
 
-std::span<const std::byte> Shader::GetBytecode() const {
+std::span<const std::byte>
+Shader::GetBytecode() const {
    return m_Bytecode;
 }
 
 
-const std::string& Shader::GetEntryPoint() const {
+const std::string&
+Shader::GetEntryPoint() const {
    return m_EntryPoint;
 }
 
 
-const std::filesystem::path& Shader::GetPath() const {
+const std::filesystem::path&
+Shader::GetPath() const {
    return m_Path;
 }
 

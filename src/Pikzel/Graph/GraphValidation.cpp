@@ -256,7 +256,8 @@ namespace {
 
 // Whether following links forward from start reaches target. Breadth-first, with an explicit
 // queue, as FindCycle avoids recursion.
-bool IsReachable(const Graph& graph, const NodeId start, const NodeId target) {
+bool
+IsReachable(const Graph& graph, const NodeId start, const NodeId target) {
    std::vector<NodeId> visited = {start};
    for (std::size_t next = 0; next < visited.size(); ++next) {
       for (const Link& link : graph.GetLinks()) {
@@ -275,7 +276,8 @@ bool IsReachable(const Graph& graph, const NodeId start, const NodeId target) {
 }
 
 
-std::optional<std::string> CheckNewLink(const Graph& root, const Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry, const PinRef& from, const PinRef& to) {
+std::optional<std::string>
+CheckNewLink(const Graph& root, const Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry, const PinRef& from, const PinRef& to) {
    if (from.node == to.node) {
       return "A node cannot be linked to itself";
    }
@@ -320,7 +322,8 @@ std::optional<std::string> CheckNewLink(const Graph& root, const Graph& graph, c
 }
 
 
-std::vector<Diagnostic> ValidateGraph(const Graph& graph, const NodeRegistry& registry) {
+std::vector<Diagnostic>
+ValidateGraph(const Graph& graph, const NodeRegistry& registry) {
    std::vector<Diagnostic> diagnostics;
    Validator validator(graph, registry, diagnostics);
    ForEachGraph(graph, registry, [&validator](const GraphVisit& visit) {

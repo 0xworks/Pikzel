@@ -17,7 +17,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::NodeRegistry CreateRegistry() {
+pk::NodeRegistry
+CreateRegistry() {
    pk::NodeRegistry registry;
    MathGraph::RegisterMathNodes(registry);
    GraphTest::RegisterTestNodes(registry);
@@ -25,7 +26,8 @@ pk::NodeRegistry CreateRegistry() {
 }
 
 
-const pk::Graph& GetChild(const pk::Graph& graph, const pk::NodeId node, const std::string_view slot) {
+const pk::Graph&
+GetChild(const pk::Graph& graph, const pk::NodeId node, const std::string_view slot) {
    const pk::Node* owner = graph.FindNode(node);
    REQUIRE(owner != nullptr);
    const pk::Graph* child = owner->FindChild(slot);
@@ -34,13 +36,15 @@ const pk::Graph& GetChild(const pk::Graph& graph, const pk::NodeId node, const s
 }
 
 
-pk::Graph& GetChild(pk::Graph& graph, const pk::NodeId node, const std::string_view slot) {
+pk::Graph&
+GetChild(pk::Graph& graph, const pk::NodeId node, const std::string_view slot) {
    return const_cast<pk::Graph&>(GetChild(std::as_const(graph), node, slot));
 }
 
 
 // The id of the only node of the given type in graph.
-pk::NodeId FindOnly(const pk::Graph& graph, const std::string_view type) {
+pk::NodeId
+FindOnly(const pk::Graph& graph, const std::string_view type) {
    pk::NodeId found = pk::NodeId::Invalid;
    for (const pk::Node& node : graph.GetNodes()) {
       if (node.type == type) {

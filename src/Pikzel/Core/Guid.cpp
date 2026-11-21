@@ -9,7 +9,8 @@ namespace {
 
 // The finaliser of the SplitMix64 generator: a cheap, well-studied mix in which every bit
 // of the input affects every bit of the output.
-uint64_t Mix(uint64_t value) {
+uint64_t
+Mix(uint64_t value) {
    value ^= value >> 30;
    value *= 0xbf58476d1ce4e5b9ull;
    value ^= value >> 27;
@@ -20,7 +21,8 @@ uint64_t Mix(uint64_t value) {
 
 
 // 64-bit FNV-1a over bytes, continuing from hash.
-uint64_t Fnv1a(uint64_t hash, const std::string_view bytes) {
+uint64_t
+Fnv1a(uint64_t hash, const std::string_view bytes) {
    for (const char c : bytes) {
       hash ^= static_cast<uint8_t>(c);
       hash *= 0x100000001b3ull;
@@ -29,7 +31,8 @@ uint64_t Fnv1a(uint64_t hash, const std::string_view bytes) {
 }
 
 
-uint64_t Fnv1a(uint64_t hash, uint64_t value) {
+uint64_t
+Fnv1a(uint64_t hash, uint64_t value) {
    for (int i = 0; i < 8; ++i) {
       hash ^= value & 0xff;
       hash *= 0x100000001b3ull;
@@ -41,7 +44,8 @@ uint64_t Fnv1a(uint64_t hash, uint64_t value) {
 }
 
 
-Guid GenerateGuid() {
+Guid
+GenerateGuid() {
    // One generator per thread, so no locking is needed. Each is seeded from the operating
    // system's entropy source (std::random_device), with enough seed material for the
    // generator's whole state, so different threads, processes and machines produce
@@ -60,7 +64,8 @@ Guid GenerateGuid() {
 }
 
 
-Guid DeriveGuid(const Guid parent, const std::string_view key) {
+Guid
+DeriveGuid(const Guid parent, const std::string_view key) {
    // Two independent 64-bit FNV-1a hashes of the parent and key, started from different
    // offset bases, each then mixed so that similar keys ("Mesh/#1", "Mesh/#2") give
    // unrelated Guids. FNV-1a is simple and has no dependencies; it is not a cryptographic
@@ -79,7 +84,8 @@ Guid DeriveGuid(const Guid parent, const std::string_view key) {
 }
 
 
-std::optional<Guid> ParseGuid(const std::string_view text) {
+std::optional<Guid>
+ParseGuid(const std::string_view text) {
    if (text.size() != 32) {
       return std::nullopt;
    }

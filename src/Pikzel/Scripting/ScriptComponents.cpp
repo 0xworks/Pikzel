@@ -16,7 +16,8 @@ using Json = nlohmann::json;
 }
 
 
-std::string GetScriptFieldTypeName(const FieldDescription& field) {
+std::string
+GetScriptFieldTypeName(const FieldDescription& field) {
    if (!field.settings.isScriptVisible) {
       return {};
    }
@@ -59,7 +60,8 @@ std::string GetScriptFieldTypeName(const FieldDescription& field) {
 }
 
 
-std::vector<ScriptComponentName> MakeScriptComponentTable(const ComponentRegistry& registry) {
+std::vector<ScriptComponentName>
+MakeScriptComponentTable(const ComponentRegistry& registry) {
    std::vector<ScriptComponentName> table;
    for (const ComponentDescription& component : registry.GetComponents()) {
       ScriptComponentName entry{.name = std::string(component.name)};
@@ -79,7 +81,8 @@ std::vector<ScriptComponentName> MakeScriptComponentTable(const ComponentRegistr
 }
 
 
-std::optional<std::vector<ScriptComponentName>> ParseScriptComponentTable(const std::string_view json) {
+std::optional<std::vector<ScriptComponentName>>
+ParseScriptComponentTable(const std::string_view json) {
    const Json root = Json::parse(json, nullptr, false);
    if (!root.is_array()) {
       return std::nullopt;
@@ -101,7 +104,8 @@ std::optional<std::vector<ScriptComponentName>> ParseScriptComponentTable(const 
 }
 
 
-std::string WriteScriptComponentTable(const std::span<const ScriptComponentName> table) {
+std::string
+WriteScriptComponentTable(const std::span<const ScriptComponentName> table) {
    // One field to a line, so that a change to the registry is a readable diff of the generated
    // file. nlohmann's ordered_json keeps the keys in the order written rather than sorting them.
    std::string text = "[\n";
@@ -118,7 +122,8 @@ std::string WriteScriptComponentTable(const std::span<const ScriptComponentName>
 }
 
 
-std::expected<std::vector<ScriptComponentBinding>, std::string> ResolveScriptComponents(const ComponentRegistry& registry, const std::span<const ScriptComponentName> table) {
+std::expected<std::vector<ScriptComponentBinding>, std::string>
+ResolveScriptComponents(const ComponentRegistry& registry, const std::span<const ScriptComponentName> table) {
    std::vector<ScriptComponentBinding> bindings;
    bindings.reserve(table.size());
    std::string mismatches;

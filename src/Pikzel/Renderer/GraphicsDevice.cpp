@@ -12,7 +12,8 @@ namespace Pikzel {
 
 namespace {
 
-nri::GraphicsAPI ToNri(const GraphicsApi api) {
+nri::GraphicsAPI
+ToNri(const GraphicsApi api) {
    switch (api) {
       case GraphicsApi::D3D12:
          return nri::GraphicsAPI::D3D12;
@@ -24,7 +25,8 @@ nri::GraphicsAPI ToNri(const GraphicsApi api) {
 
 
 // Forwards NRI's diagnostics (including validation messages) to the engine log.
-void NriMessageCallback(const nri::Message messageType, const char* file, const uint32_t line, const char* message, void*) {
+void
+NriMessageCallback(const nri::Message messageType, const char* file, const uint32_t line, const char* message, void*) {
    switch (messageType) {
       case nri::Message::INFO:
          PKZL_CORE_LOG_DEBUG("NRI: {}", message);
@@ -41,7 +43,8 @@ void NriMessageCallback(const nri::Message messageType, const char* file, const 
 
 
 // Sets an environment variable for this process, unless it is already set.
-void SetEnvironmentVariableDefault(const char* name, const char* value) {
+void
+SetEnvironmentVariableDefault(const char* name, const char* value) {
 #ifdef _WIN32
    // MSVC deprecates std::getenv. getenv_s with no buffer reports the value's size, which
    // is non-zero if the variable is set.
@@ -63,7 +66,8 @@ void SetEnvironmentVariableDefault(const char* name, const char* value) {
 // VK_KHRONOS_VALIDATION_<SETTING>, so setting them in this process beforehand turns the
 // feature on. Values already in the environment win, so a developer can still turn either
 // setting on or off from outside.
-void RequestVulkanSyncValidation() {
+void
+RequestVulkanSyncValidation() {
    SetEnvironmentVariableDefault("VK_KHRONOS_VALIDATION_VALIDATE_SYNC", "true");
 
    // By default, synchronisation validation only sees accesses made by commands that name
@@ -79,7 +83,8 @@ void RequestVulkanSyncValidation() {
 }
 
 
-std::string_view ToString(const GraphicsApi api) {
+std::string_view
+ToString(const GraphicsApi api) {
    switch (api) {
       case GraphicsApi::Vulkan:
          return "Vulkan";
@@ -90,7 +95,8 @@ std::string_view ToString(const GraphicsApi api) {
 }
 
 
-bool IsGraphicsApiAvailable(const GraphicsApi api) {
+bool
+IsGraphicsApiAvailable(const GraphicsApi api) {
    switch (api) {
       case GraphicsApi::Vulkan:
          return true;
@@ -191,27 +197,32 @@ GraphicsDevice::~GraphicsDevice() {
 }
 
 
-const NriInterface& GraphicsDevice::GetNri() const {
+const NriInterface&
+GraphicsDevice::GetNri() const {
    return *m_Nri;
 }
 
 
-nri::Device& GraphicsDevice::GetDevice() const {
+nri::Device&
+GraphicsDevice::GetDevice() const {
    return *m_Device;
 }
 
 
-nri::Queue& GraphicsDevice::GetGraphicsQueue() const {
+nri::Queue&
+GraphicsDevice::GetGraphicsQueue() const {
    return *m_GraphicsQueue;
 }
 
 
-nri::DescriptorPool& GraphicsDevice::GetDescriptorPool() const {
+nri::DescriptorPool&
+GraphicsDevice::GetDescriptorPool() const {
    return *m_DescriptorPool;
 }
 
 
-void GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record, const DescriptorPool* descriptorPool) {
+void
+GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record, const DescriptorPool* descriptorPool) {
    const auto& nri = *m_Nri;
    nri::CommandAllocator* allocator = nullptr;
    nri::CommandBuffer* commandBuffer = nullptr;
@@ -251,17 +262,20 @@ void GraphicsDevice::RunCommands(const std::function<void(CommandList&)>& record
 }
 
 
-void GraphicsDevice::WaitIdle() const {
+void
+GraphicsDevice::WaitIdle() const {
    CheckNri(m_Nri->DeviceWaitIdle(m_Device), "DeviceWaitIdle");
 }
 
 
-GraphicsApi GraphicsDevice::GetApi() const {
+GraphicsApi
+GraphicsDevice::GetApi() const {
    return m_Api;
 }
 
 
-uint32_t GraphicsDevice::GetTextureCopyRowAlignment() const {
+uint32_t
+GraphicsDevice::GetTextureCopyRowAlignment() const {
    return m_Nri->GetDeviceDesc(*m_Device).memoryAlignment.uploadBufferTextureRow;
 }
 

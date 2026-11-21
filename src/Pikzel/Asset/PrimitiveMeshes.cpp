@@ -34,17 +34,20 @@ constexpr Guid s_PrimitiveRootId = {.High = 0x8b1f3c0d5e2a4f61, .Low = 0x9d7e2b4
 using Vector3 = std::array<float, 3>;
 
 
-Vector3 Subtract(const Vector3& a, const Vector3& b) {
+Vector3
+Subtract(const Vector3& a, const Vector3& b) {
    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
 
-Vector3 Cross(const Vector3& a, const Vector3& b) {
+Vector3
+Cross(const Vector3& a, const Vector3& b) {
    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
 
-float Dot(const Vector3& a, const Vector3& b) {
+float
+Dot(const Vector3& a, const Vector3& b) {
    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
@@ -112,7 +115,8 @@ struct ProfilePoint {
 // Texture v runs along the profile, by distance along it, so that a texture is not stretched where
 // points are far apart (along the straight middle of a capsule). The profile should run from top
 // to bottom, so that v increases down the surface, as it does down an image.
-void AddRevolution(MeshBuilder& mesh, const std::span<const ProfilePoint> profile) {
+void
+AddRevolution(MeshBuilder& mesh, const std::span<const ProfilePoint> profile) {
    std::vector<float> distances(profile.size(), 0.0f);
    for (size_t j = 1; j < profile.size(); ++j) {
       distances[j] = distances[j - 1] + std::hypot(profile[j].radius - profile[j - 1].radius, profile[j].y - profile[j - 1].y);
@@ -160,7 +164,8 @@ void AddRevolution(MeshBuilder& mesh, const std::span<const ProfilePoint> profil
 // twins: the same position and normal, with texture coordinates one whole wrap apart in u or in v.
 // That leaves out the vertices that meet at a pole or a cone's tip, which share a position but
 // belong to different columns and rightly have different tangents.
-void WeldSeamTangents(std::vector<MeshVertex>& vertices) {
+void
+WeldSeamTangents(std::vector<MeshVertex>& vertices) {
    std::map<std::array<float, 6>, std::vector<uint32_t>> verticesByPoint;
    for (uint32_t i = 0; i < vertices.size(); ++i) {
       const MeshVertex& vertex = vertices[i];
@@ -196,7 +201,8 @@ void WeldSeamTangents(std::vector<MeshVertex>& vertices) {
 // A flat disc at height y, facing up (normalY = 1) or down (-1): the end of a cylinder or cone.
 // It has vertices of its own rather than sharing the side's, because the surface turns sharply at
 // the rim and each side needs its own normal there. The texture is laid flat across it.
-void AddDisc(MeshBuilder& mesh, const float y, const float radius, const float normalY) {
+void
+AddDisc(MeshBuilder& mesh, const float y, const float radius, const float normalY) {
    const Vector3 normal = {0.0f, normalY, 0.0f};
    const uint32_t centre = mesh.AddVertex({0.0f, y, 0.0f}, normal, {0.5f, 0.5f});
    const auto first = static_cast<uint32_t>(mesh.vertices.size());
@@ -214,7 +220,8 @@ void AddDisc(MeshBuilder& mesh, const float y, const float radius, const float n
 }
 
 
-void AddBox(MeshBuilder& mesh) {
+void
+AddBox(MeshBuilder& mesh) {
    // Each face as its normal and two axes across it, right and up as seen from outside
    // (right x up = normal), which place its corners and lay the texture on it upright.
    struct Face {
@@ -252,14 +259,16 @@ void AddBox(MeshBuilder& mesh) {
 // equator, up being positive: the profile of a sphere or a capsule's ends. At the poles the sine
 // is made exactly zero, so the pole's vertices coincide and the triangles that meet there with no
 // area are left out.
-ProfilePoint RoundPoint(const float radius, const float centreY, const float latitude, const bool isPole) {
+ProfilePoint
+RoundPoint(const float radius, const float centreY, const float latitude, const bool isPole) {
    const float cosine = isPole ? 0.0f : std::cos(latitude);
    const float sine = std::sin(latitude);
    return {.radius = radius * cosine, .y = centreY + radius * sine, .normalRadius = cosine, .normalY = sine};
 }
 
 
-void AddSphere(MeshBuilder& mesh) {
+void
+AddSphere(MeshBuilder& mesh) {
    std::vector<ProfilePoint> profile;
    for (uint32_t j = 0; j <= s_SphereRings; ++j) {
       const float latitude = Pi / 2.0f - Pi * static_cast<float>(j) / static_cast<float>(s_SphereRings);
@@ -272,7 +281,8 @@ void AddSphere(MeshBuilder& mesh) {
 // A sphere cut at its equator, with the halves moved apart and a cylinder between them. The two
 // rows at the equator are the cylinder's ends; with the same normals as the hemispheres', the
 // surface is smooth across the joins.
-void AddCapsule(MeshBuilder& mesh) {
+void
+AddCapsule(MeshBuilder& mesh) {
    const float radius = PrimitiveDimensions::Radius;
    const float halfLength = 0.5f * PrimitiveDimensions::CapsuleHeight - radius;
    const uint32_t endRings = s_SphereRings / 2;
@@ -289,7 +299,8 @@ void AddCapsule(MeshBuilder& mesh) {
 }
 
 
-void AddCylinder(MeshBuilder& mesh) {
+void
+AddCylinder(MeshBuilder& mesh) {
    const float radius = PrimitiveDimensions::Radius;
    const float half = 0.5f * PrimitiveDimensions::CylinderHeight;
    const std::array<ProfilePoint, 2> side = {{{radius, half, 1.0f, 0.0f}, {radius, -half, 1.0f, 0.0f}}};
@@ -303,7 +314,8 @@ void AddCylinder(MeshBuilder& mesh) {
 // along: at right angles to the slope (radius, -height), which is (height, radius). The tip's
 // vertices coincide, one per column, each with its own column's normal, so the side is smooth
 // shaded all the way to the tip.
-void AddCone(MeshBuilder& mesh) {
+void
+AddCone(MeshBuilder& mesh) {
    const float radius = PrimitiveDimensions::Radius;
    const float height = PrimitiveDimensions::ConeHeight;
    const float slope = std::hypot(height, radius);
@@ -317,7 +329,8 @@ void AddCone(MeshBuilder& mesh) {
 
 // A circle (the tube's cross-section) swept around the Y axis. The profile starts at the top of
 // the tube and goes around it outwards and down, so that v increases down the outside.
-void AddTorus(MeshBuilder& mesh) {
+void
+AddTorus(MeshBuilder& mesh) {
    std::vector<ProfilePoint> profile;
    for (uint32_t k = 0; k <= s_TorusTubeSegments; ++k) {
       // The last point closes the tube on the first exactly (see AddRevolution).
@@ -332,7 +345,8 @@ void AddTorus(MeshBuilder& mesh) {
 
 // One square facing up. It is seen from above with -Z at the top, which is where the texture's top
 // goes.
-void AddPlane(MeshBuilder& mesh) {
+void
+AddPlane(MeshBuilder& mesh) {
    const float half = 0.5f * PrimitiveDimensions::PlaneSize;
    const Vector3 up = {0.0f, 1.0f, 0.0f};
    const uint32_t a = mesh.AddVertex({-half, 0.0f, half}, up, {0.0f, 1.0f});
@@ -347,7 +361,8 @@ void AddPlane(MeshBuilder& mesh) {
 // faces, each with vertices of its own so that each has its own normal: the bottom, the upright
 // back, the slope, and a triangle at each side. Each face's texture is laid on it upright as seen
 // from outside, as on the box.
-void AddRamp(MeshBuilder& mesh) {
+void
+AddRamp(MeshBuilder& mesh) {
    const float h = 0.5f * PrimitiveDimensions::BoxSize;
    const float slopeNormal = std::numbers::sqrt2_v<float> / 2.0f;
    const auto addFace = [&](const Vector3& normal, const std::initializer_list<std::pair<Vector3, std::array<float, 2>>> corners) {
@@ -375,7 +390,8 @@ void AddRamp(MeshBuilder& mesh) {
 }
 
 
-BoundingBox ComputeBounds(const std::vector<MeshVertex>& vertices) {
+BoundingBox
+ComputeBounds(const std::vector<MeshVertex>& vertices) {
    rtm::vector4f min = rtm::vector_set(INFINITY);
    rtm::vector4f max = rtm::vector_set(-INFINITY);
    for (const MeshVertex& vertex : vertices) {
@@ -389,7 +405,8 @@ BoundingBox ComputeBounds(const std::vector<MeshVertex>& vertices) {
 }
 
 
-std::string_view GetPrimitiveName(const PrimitiveShape shape) {
+std::string_view
+GetPrimitiveName(const PrimitiveShape shape) {
    switch (shape) {
       case PrimitiveShape::Box:
          return "Box";
@@ -412,17 +429,20 @@ std::string_view GetPrimitiveName(const PrimitiveShape shape) {
 }
 
 
-AssetId GetPrimitiveMeshId(const PrimitiveShape shape) {
+AssetId
+GetPrimitiveMeshId(const PrimitiveShape shape) {
    return DeriveGuid(s_PrimitiveRootId, std::format("Mesh/{}", GetPrimitiveName(shape)));
 }
 
 
-AssetId GetPrimitiveMaterialId() {
+AssetId
+GetPrimitiveMaterialId() {
    return DeriveGuid(s_PrimitiveRootId, "Material/Default");
 }
 
 
-std::optional<std::string_view> FindPrimitiveAssetName(const AssetId id) {
+std::optional<std::string_view>
+FindPrimitiveAssetName(const AssetId id) {
    for (const PrimitiveShape shape : AllPrimitiveShapes) {
       if (GetPrimitiveMeshId(shape) == id) {
          return GetPrimitiveName(shape);
@@ -435,7 +455,8 @@ std::optional<std::string_view> FindPrimitiveAssetName(const AssetId id) {
 }
 
 
-MeshAsset CreatePrimitiveMesh(const PrimitiveShape shape) {
+MeshAsset
+CreatePrimitiveMesh(const PrimitiveShape shape) {
    MeshBuilder builder;
    switch (shape) {
       case PrimitiveShape::Box:
@@ -486,12 +507,14 @@ MeshAsset CreatePrimitiveMesh(const PrimitiveShape shape) {
 }
 
 
-MaterialAsset CreatePrimitiveMaterial() {
+MaterialAsset
+CreatePrimitiveMaterial() {
    return {.name = "Primitive Material", .specularRoughness = 0.6f};
 }
 
 
-void AddPrimitiveAssets(AssetManager& assets) {
+void
+AddPrimitiveAssets(AssetManager& assets) {
    assets.Add(GetPrimitiveMaterialId(), CreatePrimitiveMaterial());
    for (const PrimitiveShape shape : AllPrimitiveShapes) {
       assets.Add(GetPrimitiveMeshId(shape), CreatePrimitiveMesh(shape));

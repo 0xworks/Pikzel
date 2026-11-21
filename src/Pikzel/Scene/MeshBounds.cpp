@@ -18,7 +18,8 @@ namespace Pikzel {
 namespace {
 
 // Whether a transform squashes space flat (a zero scale), so that it has no inverse.
-bool IsFlattening(const rtm::matrix3x4f& matrix) {
+bool
+IsFlattening(const rtm::matrix3x4f& matrix) {
    const float determinant = rtm::scalar_cast(rtm::matrix_determinant(rtm::matrix_set(matrix.x_axis, matrix.y_axis, matrix.z_axis)));
    return std::abs(determinant) < 1e-12f;
 }
@@ -26,7 +27,8 @@ bool IsFlattening(const rtm::matrix3x4f& matrix) {
 
 // Grows bounds by box, carried by transform: by each of its corners, since a turned box is no
 // longer lined up with the axes.
-void GrowByBox(std::optional<BoundingBox>& bounds, const BoundingBox& box, const rtm::matrix3x4f& transform) {
+void
+GrowByBox(std::optional<BoundingBox>& bounds, const BoundingBox& box, const rtm::matrix3x4f& transform) {
    for (int corner = 0; corner < 8; ++corner) {
       const rtm::vector4f local = rtm::vector_set(
          corner & 1 ? rtm::vector_get_x(box.max) : rtm::vector_get_x(box.min),
@@ -46,7 +48,8 @@ void GrowByBox(std::optional<BoundingBox>& bounds, const BoundingBox& box, const
 
 // The entity whose space a skinned mesh on entity is posed in: the nearest one at or above it
 // with a SkeletonPose of the mesh's skeleton, as the renderer finds it. Null if there is none.
-Entity FindSkeletonEntity(const Scene& scene, const Entity entity, const AssetId skeleton) {
+Entity
+FindSkeletonEntity(const Scene& scene, const Entity entity, const AssetId skeleton) {
    for (Entity current = entity; !current.IsNull(); current = scene.GetParent(current)) {
       const SkeletonPose* pose = scene.TryGet<SkeletonPose>(current);
       if (pose != nullptr && pose->Skeleton == skeleton) {
@@ -59,7 +62,8 @@ Entity FindSkeletonEntity(const Scene& scene, const Entity entity, const AssetId
 
 // The mesh, once loaded, or null if it failed to load. A mesh that will not load is not drawn
 // either, so there is nothing of it to measure.
-const MeshAsset* Wait(const AssetHandle<MeshAsset>& handle) {
+const MeshAsset*
+Wait(const AssetHandle<MeshAsset>& handle) {
    try {
       return &handle.Wait();
    } catch (const std::exception&) {
@@ -70,7 +74,8 @@ const MeshAsset* Wait(const AssetHandle<MeshAsset>& handle) {
 }
 
 
-std::optional<BoundingBox> ComputeMeshBounds(const Scene& scene, const Entity root, AssetManager& assets) {
+std::optional<BoundingBox>
+ComputeMeshBounds(const Scene& scene, const Entity root, AssetManager& assets) {
    const rtm::matrix3x4f& rootWorld = scene.Get<WorldTransform>(root).Matrix;
    if (IsFlattening(rootWorld)) {
       return std::nullopt;

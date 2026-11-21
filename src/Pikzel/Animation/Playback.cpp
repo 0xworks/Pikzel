@@ -6,13 +6,15 @@
 
 namespace Pikzel {
 
-float ClampNormalizedTime(const float normalizedTime) {
+float
+ClampNormalizedTime(const float normalizedTime) {
    // A NaN time (from a clip of zero length divided into, say) becomes the start.
    return normalizedTime > 0.0f ? std::min(normalizedTime, 1.0f) : 0.0f;
 }
 
 
-PlaybackStep AdvancePlayback(float& normalizedTime, const float duration, const float deltaTime, const float speed, const bool isLooping) {
+PlaybackStep
+AdvancePlayback(float& normalizedTime, const float duration, const float deltaTime, const float speed, const bool isLooping) {
    normalizedTime = ClampNormalizedTime(normalizedTime);
    const double step = static_cast<double>(deltaTime) * speed / duration;
    if (!(duration > 0.0f) || !std::isfinite(step) || step == 0.0) {
@@ -51,7 +53,8 @@ PlaybackStep AdvancePlayback(float& normalizedTime, const float duration, const 
 }
 
 
-void FindCrossedEvents(const Clip& clip, const PlaybackSpan& span, std::vector<uint32_t>& events) {
+void
+FindCrossedEvents(const Clip& clip, const PlaybackSpan& span, std::vector<uint32_t>& events) {
    const std::span<const ClipEvent> clipEvents = clip.GetEvents();
    const double duration = clip.GetDuration();
    if (clipEvents.empty() || !(duration > 0.0)) {

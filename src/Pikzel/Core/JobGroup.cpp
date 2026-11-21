@@ -27,7 +27,8 @@ JobGroup::~JobGroup() {
 }
 
 
-void JobGroup::Run(Job job) {
+void
+JobGroup::Run(Job job) {
    m_PendingCount.fetch_add(1, std::memory_order_relaxed);
    m_Pool.Submit([this, job = std::move(job)]() mutable {
       try {
@@ -49,7 +50,8 @@ void JobGroup::Run(Job job) {
 }
 
 
-void JobGroup::Wait() {
+void
+JobGroup::Wait() {
    WaitForJobs();
    // Taken out of the group, so that it is rethrown once, and the group can be used again.
    std::exception_ptr exception;
@@ -63,12 +65,14 @@ void JobGroup::Wait() {
 }
 
 
-bool JobGroup::IsDone() const {
+bool
+JobGroup::IsDone() const {
    return m_PendingCount.load(std::memory_order_acquire) == 0;
 }
 
 
-void JobGroup::WaitForJobs() {
+void
+JobGroup::WaitForJobs() {
    if (IsDone()) {
       return;
    }

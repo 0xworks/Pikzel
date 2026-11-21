@@ -77,7 +77,8 @@ struct Arguments {
 };
 
 
-int ParseInteger(const std::string_view text, const std::string_view what) {
+int
+ParseInteger(const std::string_view text, const std::string_view what) {
    int value = 0;
    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
    if (error != std::errc() || end != text.data() + text.size() || value < 0) {
@@ -88,7 +89,8 @@ int ParseInteger(const std::string_view text, const std::string_view what) {
 
 
 // "W:0-120".
-KeyHold ParseHold(const std::string_view text) {
+KeyHold
+ParseHold(const std::string_view text) {
    const std::size_t colon = text.find(':');
    const std::size_t dash = text.find('-', colon);
    if (colon == std::string_view::npos || dash == std::string_view::npos) {
@@ -103,7 +105,8 @@ KeyHold ParseHold(const std::string_view text) {
 }
 
 
-Arguments ParseArguments(const std::span<char*> arguments) {
+Arguments
+ParseArguments(const std::span<char*> arguments) {
    Arguments result;
    for (std::size_t i = 1; i < arguments.size(); ++i) {
       const std::string_view argument = arguments[i];
@@ -133,7 +136,8 @@ Arguments ParseArguments(const std::span<char*> arguments) {
 
 
 // The keyboard as the holds have it on frame.
-pk::InputFrame MakeInput(const std::vector<KeyHold>& holds, const int frame) {
+pk::InputFrame
+MakeInput(const std::vector<KeyHold>& holds, const int frame) {
    pk::InputFrame input;
    for (const KeyHold& hold : holds) {
       const auto key = static_cast<std::size_t>(hold.key);
@@ -149,7 +153,8 @@ pk::InputFrame MakeInput(const std::vector<KeyHold>& holds, const int frame) {
 
 
 // Plays the scene, and returns whether everything it needed loaded.
-bool Run(const Arguments& arguments) {
+bool
+Run(const Arguments& arguments) {
    const pk::AssetDatabase database(arguments.projectPath);
    const pk::ProjectSettings settings = pk::LoadProjectSettings(database.GetProjectDirectory());
    // Before the world and the asset manager, which run jobs on them.
@@ -217,7 +222,8 @@ bool Run(const Arguments& arguments) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

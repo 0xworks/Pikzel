@@ -12,7 +12,8 @@ namespace {
 
 // Every code's name parses back to the code, and no two codes share a name.
 template<typename Code>
-void CheckNamesRoundTrip(std::optional<Code> (*parse)(std::string_view)) {
+void
+CheckNamesRoundTrip(std::optional<Code> (*parse)(std::string_view)) {
    std::set<std::string_view> names;
    for (size_t i = 0; i < static_cast<size_t>(Code::Count); ++i) {
       const auto code = static_cast<Code>(i);

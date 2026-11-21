@@ -51,11 +51,13 @@ enum class Format : uint8_t {
    BC7Srgb,
 };
 
-constexpr bool IsDepthFormat(const Format format) {
+constexpr bool
+IsDepthFormat(const Format format) {
    return format == Format::D32Float;
 }
 
-constexpr bool IsBlockCompressedFormat(const Format format) {
+constexpr bool
+IsBlockCompressedFormat(const Format format) {
    return format >= Format::BC1Unorm && format <= Format::BC7Srgb;
 }
 

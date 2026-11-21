@@ -76,7 +76,8 @@ enum PassBinding : uint32_t {
 };
 
 
-Pipeline CreatePassPipeline(GraphicsDevice& device, const char* entryPoint, const Input input, const Output output) {
+Pipeline
+CreatePassPipeline(GraphicsDevice& device, const char* entryPoint, const Input input, const Output output) {
    const Shader shader(device, "Ibl", entryPoint);
    DescriptorSetLayout set = {.registerSpace = 1};
    set.ranges.push_back({.type = DescriptorType::StorageTexture, .baseRegister = output == Output::Cube ? 0u : 1u});
@@ -88,12 +89,14 @@ Pipeline CreatePassPipeline(GraphicsDevice& device, const char* entryPoint, cons
 }
 
 
-uint32_t GroupCount(const uint32_t size) {
+uint32_t
+GroupCount(const uint32_t size) {
    return (size + s_GroupSize - 1) / s_GroupSize;
 }
 
 
-Texture CreateCube(GraphicsDevice& device, const uint32_t size, const uint32_t mipCount) {
+Texture
+CreateCube(GraphicsDevice& device, const uint32_t size, const uint32_t mipCount) {
    return Texture(device, {.width = size, .height = size, .format = s_Format, .usage = TextureUsage::ShaderResource | TextureUsage::Storage, .mipCount = mipCount, .isCube = true});
 }
 
@@ -226,22 +229,26 @@ EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const HdrImageData* ima
 }
 
 
-const Texture& EnvironmentMaps::GetEnvironmentCube() const {
+const Texture&
+EnvironmentMaps::GetEnvironmentCube() const {
    return m_EnvironmentCube;
 }
 
 
-const Texture& EnvironmentMaps::GetSpecularCube() const {
+const Texture&
+EnvironmentMaps::GetSpecularCube() const {
    return m_SpecularCube;
 }
 
 
-const Texture& EnvironmentMaps::GetIrradianceCube() const {
+const Texture&
+EnvironmentMaps::GetIrradianceCube() const {
    return m_IrradianceCube;
 }
 
 
-const Texture& EnvironmentMaps::GetBrdfLookupTable() const {
+const Texture&
+EnvironmentMaps::GetBrdfLookupTable() const {
    return m_BrdfLookupTable;
 }
 

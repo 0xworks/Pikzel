@@ -35,20 +35,23 @@ const rtm::vector4f s_RestHand = rtm::vector_set(1.2f, 1.0f, 0.0f);
 const rtm::vector4f s_Target = rtm::vector_set(0.3f, 2.2f, 0.5f);
 
 
-rtm::vqvf Translation(const float x, const float y, const float z) {
+rtm::vqvf
+Translation(const float x, const float y, const float z) {
    return rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(x, y, z), rtm::vector_set(1.0f));
 }
 
 
 // A root, and an arm hanging from it with its shoulder at (0, 1, 0), bent at the elbow, both
 // bones 1 long. handName names the last joint, to make skeletons the IK node's chain is not on.
-pk::Skeleton MakeArmSkeleton(const std::string& handName = "Hand") {
+pk::Skeleton
+MakeArmSkeleton(const std::string& handName = "Hand") {
    return pk::Skeleton({"Root", "Shoulder", "Elbow", handName}, {pk::NoParent, 0, 1, 2}, {Translation(0.0f, 1.0f, 0.0f), Translation(0.0f, 0.0f, 0.0f), Translation(0.6f, 0.8f, 0.0f), Translation(0.6f, -0.8f, 0.0f)});
 }
 
 
 // The targets an evaluation is given: one target input at s_Target, with the rotation given.
-std::vector<std::optional<rtm::vqvf>> MakeTargets(const rtm::quatf& rotation = rtm::quat_identity()) {
+std::vector<std::optional<rtm::vqvf>>
+MakeTargets(const rtm::quatf& rotation = rtm::quat_identity()) {
    return {rtm::vqv_set(rotation, s_Target, rtm::vector_set(1.0f))};
 }
 
@@ -111,7 +114,8 @@ struct IKGraphFixture {
 
 
 // Evaluates the graph once, its one clip missing, and returns the hand's model space transform.
-rtm::vqvf EvaluateHandTransform(pk::AnimationGraphInstance& instance, const pk::Skeleton& skeleton, const pk::AnimationIKInputs& ik) {
+rtm::vqvf
+EvaluateHandTransform(pk::AnimationGraphInstance& instance, const pk::Skeleton& skeleton, const pk::AnimationIKInputs& ik) {
    const std::array<const pk::Clip*, 1> clips = {nullptr};
    std::array<rtm::vqvf, 4> pose{};
    std::array<rtm::vqvf, 4> model{};
@@ -122,7 +126,8 @@ rtm::vqvf EvaluateHandTransform(pk::AnimationGraphInstance& instance, const pk::
 }
 
 
-rtm::vector4f EvaluateHand(pk::AnimationGraphInstance& instance, const pk::Skeleton& skeleton, const pk::AnimationIKInputs& ik) {
+rtm::vector4f
+EvaluateHand(pk::AnimationGraphInstance& instance, const pk::Skeleton& skeleton, const pk::AnimationIKInputs& ik) {
    return EvaluateHandTransform(instance, skeleton, ik).translation;
 }
 

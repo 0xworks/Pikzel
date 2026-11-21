@@ -22,7 +22,8 @@ namespace Pikzel {
 namespace {
 
 // "isLooping" becomes "IsLooping": C# properties are PascalCase, registry fields camelCase.
-std::string ToPascalCase(const std::string_view name) {
+std::string
+ToPascalCase(const std::string_view name) {
    std::string result(name);
    if (!result.empty() && result[0] >= 'a' && result[0] <= 'z') {
       result[0] = static_cast<char>(result[0] - 'a' + 'A');
@@ -34,7 +35,8 @@ std::string ToPascalCase(const std::string_view name) {
 // The enum generated for an enum field: the component's name and the field's, "LightType" for
 // Light's type. The registry knows an enum's values but not its C++ name, and two fields could
 // share values with different meanings, so each field gets its own.
-std::string GetEnumName(const ComponentDescription& component, const FieldDescription& field) {
+std::string
+GetEnumName(const ComponentDescription& component, const FieldDescription& field) {
    return std::string(component.name) + ToPascalCase(field.name);
 }
 
@@ -46,7 +48,8 @@ struct ScriptType {
 };
 
 
-ScriptType GetScriptType(const ComponentDescription& component, const FieldDescription& field) {
+ScriptType
+GetScriptType(const ComponentDescription& component, const FieldDescription& field) {
    switch (field.type) {
       case FieldType::Bool:
          return {"bool", "Bool"};
@@ -74,7 +77,8 @@ ScriptType GetScriptType(const ComponentDescription& component, const FieldDescr
 
 // What a reader of the C# needs that the type does not say: units, limits, and what a hint
 // means. Empty if there is nothing to add.
-std::string DescribeField(const FieldDescription& field) {
+std::string
+DescribeField(const FieldDescription& field) {
    const FieldSettings& settings = field.settings;
    std::string text;
    const auto add = [&](const std::string& part) {
@@ -109,7 +113,8 @@ std::string DescribeField(const FieldDescription& field) {
 }
 
 
-void WriteEnum(std::string& out, const ComponentDescription& component, const FieldDescription& field) {
+void
+WriteEnum(std::string& out, const ComponentDescription& component, const FieldDescription& field) {
    out += std::format("// The values of {}.{}.\npublic enum {} {{\n", component.name, field.name, GetEnumName(component, field));
    for (const EnumValue& value : field.settings.enumValues) {
       assert(value.value >= std::numeric_limits<int32_t>::min() && value.value <= std::numeric_limits<int32_t>::max() && "C# enums are generated with int values");
@@ -119,7 +124,8 @@ void WriteEnum(std::string& out, const ComponentDescription& component, const Fi
 }
 
 
-void WriteComponent(std::string& out, const ComponentDescription& component, const ScriptComponentName& entry, const size_t index) {
+void
+WriteComponent(std::string& out, const ComponentDescription& component, const ScriptComponentName& entry, const size_t index) {
    const std::string_view name = component.name;
    out += std::format(
       "// The {0} component.\n"
@@ -162,7 +168,8 @@ void WriteComponent(std::string& out, const ComponentDescription& component, con
 }
 
 
-std::string GenerateScriptComponents(const ComponentRegistry& registry) {
+std::string
+GenerateScriptComponents(const ComponentRegistry& registry) {
    const std::vector<ScriptComponentName> table = MakeScriptComponentTable(registry);
 
    std::string out =

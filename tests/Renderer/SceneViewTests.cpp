@@ -21,7 +21,8 @@ namespace {
 constexpr float s_Tolerance = 1e-5f;
 
 
-void CheckVector(const rtm::vector4f& actual, const float x, const float y, const float z) {
+void
+CheckVector(const rtm::vector4f& actual, const float x, const float y, const float z) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
@@ -29,7 +30,8 @@ void CheckVector(const rtm::vector4f& actual, const float x, const float y, cons
 
 
 // Takes a world-space point to view space with the view's matrix (row vectors, p * M).
-rtm::vector4f ToViewSpace(const pk::SceneView& view, const float x, const float y, const float z) {
+rtm::vector4f
+ToViewSpace(const pk::SceneView& view, const float x, const float y, const float z) {
    return rtm::matrix_mul_vector(rtm::vector_set(x, y, z, 1.0f), view.viewMatrix);
 }
 

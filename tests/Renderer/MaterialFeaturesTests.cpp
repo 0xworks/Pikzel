@@ -9,7 +9,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::AssetId MakeTextureId(const uint64_t value) {
+pk::AssetId
+MakeTextureId(const uint64_t value) {
    return pk::AssetId{.High = value, .Low = value};
 }
 

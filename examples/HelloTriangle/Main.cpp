@@ -38,7 +38,8 @@ struct Vertex {
 };
 
 
-pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
+pk::GraphicsApi
+ParseGraphicsApi(const std::span<char*> arguments) {
    for (const std::string_view argument : arguments) {
       if (argument == "--d3d12") {
          return pk::GraphicsApi::D3D12;
@@ -48,7 +49,8 @@ pk::GraphicsApi ParseGraphicsApi(const std::span<char*> arguments) {
 }
 
 
-void Run(const pk::GraphicsApi api) {
+void
+Run(const pk::GraphicsApi api) {
    pk::Window window({.title = "Hello Triangle"});
    pk::GraphicsDevice device({.api = api});
    pk::SwapChain swapChain(device, window);
@@ -119,7 +121,8 @@ void Run(const pk::GraphicsApi api) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

@@ -8,7 +8,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::InputFrame WithKeyDown(const pk::Key key) {
+pk::InputFrame
+WithKeyDown(const pk::Key key) {
    pk::InputFrame frame;
    frame.keysDown[static_cast<size_t>(key)] = true;
    return frame;

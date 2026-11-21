@@ -64,7 +64,8 @@ struct MultiplyOperation {
 // erased, as ComponentRegistry erases component types: evaluation calls the pointer without
 // knowing which operation it runs, and the operation never sees a slot.
 template<typename Operation>
-void ExecuteNode(const CompiledNode& node, const std::span<float> values) {
+void
+ExecuteNode(const CompiledNode& node, const std::span<float> values) {
    static_assert(Operation::InputMembers.size() <= std::tuple_size_v<decltype(CompiledNode::inputs)>);
    static_assert(Operation::OutputMembers.size() <= std::tuple_size_v<decltype(CompiledNode::outputs)>);
 
@@ -100,7 +101,8 @@ struct PendingNode {
 }
 
 
-bool CompiledMathGraph::SetConstant(const Pikzel::NodeId node, const std::string_view field, const float value) {
+bool
+CompiledMathGraph::SetConstant(const Pikzel::NodeId node, const std::string_view field, const float value) {
    for (std::size_t i = 0; i < m_ConstantKeys.size(); ++i) {
       if (m_ConstantKeys[i].node == node && m_ConstantKeys[i].field == field) {
          m_Constants[i] = value;
@@ -111,7 +113,8 @@ bool CompiledMathGraph::SetConstant(const Pikzel::NodeId node, const std::string
 }
 
 
-std::optional<Slot> CompiledMathGraph::FindInput(const std::string_view name) const {
+std::optional<Slot>
+CompiledMathGraph::FindInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_InputNames, name);
    if (input == m_InputNames.end()) {
       return std::nullopt;
@@ -120,7 +123,8 @@ std::optional<Slot> CompiledMathGraph::FindInput(const std::string_view name) co
 }
 
 
-std::optional<CompiledMathGraph> CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registry, std::vector<Pikzel::Diagnostic>& diagnostics) {
+std::optional<CompiledMathGraph>
+CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registry, std::vector<Pikzel::Diagnostic>& diagnostics) {
    const std::vector<Pikzel::Diagnostic> validation = Pikzel::ValidateGraph(graph, registry);
    diagnostics.insert(diagnostics.end(), validation.begin(), validation.end());
    if (Pikzel::HasErrors(validation)) {
@@ -256,7 +260,8 @@ MathGraphInstance::MathGraphInstance(const CompiledMathGraph& graph)
 }
 
 
-bool MathGraphInstance::SetInput(const std::string_view name, const float value) {
+bool
+MathGraphInstance::SetInput(const std::string_view name, const float value) {
    const std::optional<Slot> slot = m_Graph->FindInput(name);
    if (!slot) {
       return false;
@@ -266,7 +271,8 @@ bool MathGraphInstance::SetInput(const std::string_view name, const float value)
 }
 
 
-float MathGraphInstance::Evaluate() {
+float
+MathGraphInstance::Evaluate() {
    std::ranges::copy(m_Graph->m_Constants, m_Values.begin());
    for (const CompiledNode& node : m_Graph->m_Nodes) {
       node.execute(node, m_Values);

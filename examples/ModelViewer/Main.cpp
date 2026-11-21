@@ -141,7 +141,8 @@ struct Options {
 };
 
 
-float ParseFloat(const std::string_view value) {
+float
+ParseFloat(const std::string_view value) {
    float result = 0.0f;
    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
    if (error != std::errc() || end != value.data() + value.size()) {
@@ -151,7 +152,8 @@ float ParseFloat(const std::string_view value) {
 }
 
 
-Options ParseOptions(const std::span<char*> arguments) {
+Options
+ParseOptions(const std::span<char*> arguments) {
    Options options;
    for (std::size_t i = 1; i < arguments.size(); ++i) {
       const std::string_view argument = arguments[i];
@@ -282,7 +284,8 @@ private:
 // that: |a x b| = sin(angle) = 2 sin(angle / 2) cos(angle / 2), and
 // 1 + a . b = 1 + cos(angle) = 2 cos^2(angle / 2), so both are 2 cos(angle / 2) times what
 // they should be.
-void AddSun(pk::Scene& scene) {
+void
+AddSun(pk::Scene& scene) {
    const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
    const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f));
    const rtm::vector4f axis = rtm::vector_cross3(from, to);
@@ -297,7 +300,8 @@ void AddSun(pk::Scene& scene) {
 // Roughly how much light one light delivers to the scene, in lux: what an incident light
 // meter held in the scene would read. Point and spot lights are measured at the scene's
 // radius, a crude but serviceable stand-in for "where the subject is".
-float EstimateIlluminance(const pk::Light& light, const float sceneRadius) {
+float
+EstimateIlluminance(const pk::Light& light, const float sceneRadius) {
    const float intensity = std::ranges::max(light.Color) * light.Intensity;
    if (light.Type == pk::LightType::Directional) {
       return intensity;
@@ -314,7 +318,8 @@ float EstimateIlluminance(const pk::Light& light, const float sceneRadius) {
 // In an equirectangular image every row spans the same angle of latitude, but rows near the
 // poles cover less of the sphere: a texel's solid angle is (2 pi / width) (pi / height)
 // sin(theta), where theta is the angle from straight up.
-float EstimateEnvironmentIlluminance(const pk::HdrImageData& image) {
+float
+EstimateEnvironmentIlluminance(const pk::HdrImageData& image) {
    constexpr float pi = std::numbers::pi_v<float>;
    const float texelAngle = (2.0f * pi / static_cast<float>(image.width)) * (pi / static_cast<float>(image.height));
    double illuminance = 0.0;
@@ -336,7 +341,8 @@ float EstimateEnvironmentIlluminance(const pk::HdrImageData& image) {
 //
 // This is a one-off choice when the model loads, not automatic exposure: automatic exposure
 // measures the rendered image every frame, and needs an HDR render target to measure.
-float ChooseReferenceIlluminance(const pk::Scene& scene, const float sceneRadius, const std::optional<float> environmentIlluminance) {
+float
+ChooseReferenceIlluminance(const pk::Scene& scene, const float sceneRadius, const std::optional<float> environmentIlluminance) {
    float referenceIlluminance = environmentIlluminance.value_or(0.0f);
    scene.Each<const pk::Light>([&](pk::Entity, const pk::Light& light) {
       referenceIlluminance = std::max(referenceIlluminance, EstimateIlluminance(light, sceneRadius));
@@ -346,7 +352,8 @@ float ChooseReferenceIlluminance(const pk::Scene& scene, const float sceneRadius
 }
 
 
-std::size_t CountLights(const pk::Scene& scene) {
+std::size_t
+CountLights(const pk::Scene& scene) {
    std::size_t count = 0;
    scene.Each<const pk::Light>([&](pk::Entity, const pk::Light&) {
       ++count;
@@ -358,7 +365,8 @@ std::size_t CountLights(const pk::Scene& scene) {
 // Gives each Animator the clip and speed asked for, and lists the clips in the log, so that
 // their names are there to choose from. InstantiateModel has given each Animator its
 // skeleton's first clip.
-void ChooseClips(pk::Scene& scene, const pk::ModelAsset& model, const std::vector<std::pair<pk::AssetId, std::string>>& clips, const Options& options) {
+void
+ChooseClips(pk::Scene& scene, const pk::ModelAsset& model, const std::vector<std::pair<pk::AssetId, std::string>>& clips, const Options& options) {
    const auto getName = [&](const pk::AssetId id) {
       const auto it = std::ranges::find(clips, id, &std::pair<pk::AssetId, std::string>::first);
       return it != clips.end() ? it->second : std::string();
@@ -390,7 +398,8 @@ void ChooseClips(pk::Scene& scene, const pk::ModelAsset& model, const std::vecto
 }
 
 
-void Run(const Options& options) {
+void
+Run(const Options& options) {
    std::string extension = options.modelPath.extension().string();
    std::ranges::transform(extension, extension.begin(), [](const unsigned char c) {
       return static_cast<char>(std::tolower(c));
@@ -569,7 +578,8 @@ void Run(const Options& options) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    int exitCode = 0;

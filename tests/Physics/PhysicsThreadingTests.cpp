@@ -25,7 +25,8 @@ namespace {
 // Stacks of boxes on a floor, offset a little from each other so that they topple and pile into
 // each other: plenty of contacts, islands that merge and split, and bodies falling asleep, which
 // is where a step spends its time and where threads would disagree if anything depended on them.
-std::vector<pk::Entity> AddStacks(PhysicsFixture& fixture, const int stacksPerSide, const int height) {
+std::vector<pk::Entity>
+AddStacks(PhysicsFixture& fixture, const int stacksPerSide, const int height) {
    fixture.AddGround();
    std::vector<pk::Entity> boxes;
    for (int x = 0; x < stacksPerSide; ++x) {
@@ -42,7 +43,8 @@ std::vector<pk::Entity> AddStacks(PhysicsFixture& fixture, const int stacksPerSi
 
 
 // Every box's position and rotation, as the bits of their floats.
-std::vector<std::array<float, 7>> GetPlacements(const PhysicsFixture& fixture, const std::vector<pk::Entity>& boxes) {
+std::vector<std::array<float, 7>>
+GetPlacements(const PhysicsFixture& fixture, const std::vector<pk::Entity>& boxes) {
    std::vector<std::array<float, 7>> placements;
    placements.reserve(boxes.size());
    for (const pk::Entity box : boxes) {

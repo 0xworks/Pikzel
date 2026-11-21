@@ -33,7 +33,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-std::string ReadWithoutCarriageReturns(const std::filesystem::path& path) {
+std::string
+ReadWithoutCarriageReturns(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary);
    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
    std::erase(text, '\r');
@@ -41,7 +42,8 @@ std::string ReadWithoutCarriageReturns(const std::filesystem::path& path) {
 }
 
 
-void Write(const std::filesystem::path& path, const std::string& text) {
+void
+Write(const std::filesystem::path& path, const std::string& text) {
    std::ofstream file(path, std::ios::binary | std::ios::trunc);
    file << text;
    if (!file) {
@@ -52,7 +54,8 @@ void Write(const std::filesystem::path& path, const std::string& text) {
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    if (argc < 2 || argc > 3) {
       std::cerr << "Usage: PikzelScriptComponents <output .cs file> [<stamp file>]\n";
       return 2;

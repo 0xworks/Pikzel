@@ -64,7 +64,8 @@ using pk::operator""_lp;
 namespace {
 
 // (speed x 2) + 3, with speed a graph input: what the program starts with when given no file.
-pk::Graph CreateMathGraph(const pk::NodeRegistry& registry) {
+pk::Graph
+CreateMathGraph(const pk::NodeRegistry& registry) {
    pk::Graph graph{std::string(MathGraph::Kind)};
    pk::GraphInput speed = pk::CreateGraphInput(registry, "speed", "Float");
    speed.defaultValue = 1.5f;
@@ -94,7 +95,8 @@ pk::Graph CreateMathGraph(const pk::NodeRegistry& registry) {
 
 // A state machine of two states that move to each other, each with a blend graph that passes a
 // value back, and a loop: to explore nested graphs. Double-click a node to open its graph.
-pk::Graph CreateNestedGraph(const pk::NodeRegistry& registry) {
+pk::Graph
+CreateNestedGraph(const pk::NodeRegistry& registry) {
    pk::Graph graph{std::string(GraphTest::OuterKind)};
    const pk::NodeId machine = pk::CreateNode(graph, registry, "test.machine");
    const pk::NodeId loop = pk::CreateNode(graph, registry, "test.loop");
@@ -412,7 +414,8 @@ private:
 }
 
 
-int main(const int argc, char* argv[]) {
+int
+main(const int argc, char* argv[]) {
    pk::Log::Init();
 
    pk::GraphicsApi api = pk::GraphicsApi::Vulkan;

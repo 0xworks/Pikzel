@@ -20,12 +20,14 @@ namespace {
 constexpr float s_Tolerance = 1e-5f;
 
 // Transforms a point with RTM's row-vector convention, p * M, as shaders do.
-rtm::vector4f TransformPoint(const float x, const float y, const float z, const rtm::matrix4x4f& matrix) {
+rtm::vector4f
+TransformPoint(const float x, const float y, const float z, const rtm::matrix4x4f& matrix) {
    return rtm::matrix_mul_vector(rtm::vector_set(x, y, z, 1.0f), matrix);
 }
 
 
-void CheckVector(const rtm::vector4f& actual, const float x, const float y, const float z, const float w) {
+void
+CheckVector(const rtm::vector4f& actual, const float x, const float y, const float z, const float w) {
    CHECK_THAT(rtm::vector_get_x(actual), WithinAbs(x, s_Tolerance));
    CHECK_THAT(rtm::vector_get_y(actual), WithinAbs(y, s_Tolerance));
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));

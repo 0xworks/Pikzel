@@ -55,14 +55,16 @@ constexpr std::array s_TypeTags = {
 };
 
 
-const TypeTag& FindTypeTag(const ScriptFieldType type) {
+const TypeTag&
+FindTypeTag(const ScriptFieldType type) {
    const auto found = std::ranges::find(s_TypeTags, type, &TypeTag::type);
    return found != s_TypeTags.end() ? *found : s_TypeTags.front();
 }
 
 
 // How many floats a vector type has, or 0 for any other type.
-size_t GetComponentCount(const ScriptFieldType type) {
+size_t
+GetComponentCount(const ScriptFieldType type) {
    switch (type) {
       case ScriptFieldType::Vector2:
          return 2;
@@ -78,7 +80,8 @@ size_t GetComponentCount(const ScriptFieldType type) {
 
 
 // A number, or one JSON cannot hold, written as C# writes it: "NaN", "Infinity" or "-Infinity".
-std::optional<double> ReadNumber(const Json& value) {
+std::optional<double>
+ReadNumber(const Json& value) {
    if (value.is_number()) {
       return value.get<double>();
    }
@@ -100,7 +103,8 @@ std::optional<double> ReadNumber(const Json& value) {
 
 // An integer within [min, max], whether nlohmann holds it as signed or unsigned.
 template<typename T>
-std::optional<T> ReadInteger(const Json& value) {
+std::optional<T>
+ReadInteger(const Json& value) {
    if (value.is_number_unsigned()) {
       const uint64_t number = value.get<uint64_t>();
       if (number <= static_cast<uint64_t>(std::numeric_limits<T>::max())) {
@@ -117,7 +121,8 @@ std::optional<T> ReadInteger(const Json& value) {
 
 
 // An Id as scene files write them: 16 hexadecimal digits, or "" for none.
-std::optional<Id> ReadId(const Json& value) {
+std::optional<Id>
+ReadId(const Json& value) {
    if (!value.is_string()) {
       return std::nullopt;
    }
@@ -134,7 +139,8 @@ std::optional<Id> ReadId(const Json& value) {
 }
 
 
-std::optional<ScriptValue> ReadValue(const ScriptFieldType type, const Json& value) {
+std::optional<ScriptValue>
+ReadValue(const ScriptFieldType type, const Json& value) {
    switch (type) {
       case ScriptFieldType::Bool:
          return value.is_boolean() ? std::optional<ScriptValue>(value.get<bool>()) : std::nullopt;
@@ -208,7 +214,8 @@ std::optional<ScriptValue> ReadValue(const ScriptFieldType type, const Json& val
 }
 
 
-std::optional<ScriptFieldValue> ReadEntry(const Json& entry) {
+std::optional<ScriptFieldValue>
+ReadEntry(const Json& entry) {
    if (!entry.is_object() || !entry.contains("type") || !entry["type"].is_string()) {
       return std::nullopt;
    }
@@ -223,14 +230,16 @@ std::optional<ScriptFieldValue> ReadEntry(const Json& entry) {
 }
 
 
-Json WriteNonFinite(const double value) {
+Json
+WriteNonFinite(const double value) {
    return std::isnan(value) ? "NaN" : (value > 0.0 ? "Infinity" : "-Infinity");
 }
 
 
 // A float as the shortest decimal that reads back as the same float, as C# writes it: 0.1f is
 // "0.1", where widening it to a double first would write "0.10000000149011612".
-Json WriteFloat(const float value) {
+Json
+WriteFloat(const float value) {
    if (!std::isfinite(value)) {
       return WriteNonFinite(value);
    }
@@ -241,7 +250,8 @@ Json WriteFloat(const float value) {
 }
 
 
-Json WriteValue(const ScriptFieldValue& field) {
+Json
+WriteValue(const ScriptFieldValue& field) {
    const ScriptValue& value = field.value;
    switch (field.type) {
       case ScriptFieldType::Bool:
@@ -289,13 +299,15 @@ Json WriteValue(const ScriptFieldValue& field) {
 }
 
 
-Json WriteEntry(const ScriptFieldValue& value) {
+Json
+WriteEntry(const ScriptFieldValue& value) {
    return Json{{"type", GetScriptFieldTag(value.type)}, {"value", WriteValue(value)}};
 }
 
 
 // Fields as an object, or nothing if it is not one.
-std::optional<Json> ParseFields(const std::string_view fields) {
+std::optional<Json>
+ParseFields(const std::string_view fields) {
    if (fields.empty()) {
       return Json::object();
    }
@@ -307,14 +319,16 @@ std::optional<Json> ParseFields(const std::string_view fields) {
 }
 
 
-std::string WriteFields(const Json& fields) {
+std::string
+WriteFields(const Json& fields) {
    return fields.empty() ? std::string() : fields.dump();
 }
 
 
 // A label for a C# field's name: the property's name for an auto-property's hidden field
 // ("<Speed>k__BackingField"), without a leading underscore or m_, in words ("Walk Speed").
-std::string MakeFieldLabel(std::string_view name) {
+std::string
+MakeFieldLabel(std::string_view name) {
    if (name.starts_with('<')) {
       if (const size_t end = name.find('>'); end != std::string_view::npos) {
          name = name.substr(1, end - 1);
@@ -332,12 +346,14 @@ std::string MakeFieldLabel(std::string_view name) {
 }
 
 
-std::string_view GetScriptFieldTag(const ScriptFieldType type) {
+std::string_view
+GetScriptFieldTag(const ScriptFieldType type) {
    return FindTypeTag(type).tag;
 }
 
 
-std::optional<ScriptFieldType> FindScriptFieldType(const std::string_view tag) {
+std::optional<ScriptFieldType>
+FindScriptFieldType(const std::string_view tag) {
    const auto found = std::ranges::find(s_TypeTags, tag, &TypeTag::tag);
    if (found == s_TypeTags.end()) {
       return std::nullopt;
@@ -346,17 +362,20 @@ std::optional<ScriptFieldType> FindScriptFieldType(const std::string_view tag) {
 }
 
 
-bool IsScriptEntityType(const ScriptFieldType type) {
+bool
+IsScriptEntityType(const ScriptFieldType type) {
    return type == ScriptFieldType::Entity || !GetScriptViewComponent(type).empty();
 }
 
 
-std::string_view GetScriptViewComponent(const ScriptFieldType type) {
+std::string_view
+GetScriptViewComponent(const ScriptFieldType type) {
    return FindTypeTag(type).component;
 }
 
 
-ScriptFieldValue MakeDefaultScriptFieldValue(const ScriptFieldType type) {
+ScriptFieldValue
+MakeDefaultScriptFieldValue(const ScriptFieldType type) {
    ScriptFieldValue field{.type = type};
    switch (type) {
       case ScriptFieldType::Bool:
@@ -394,7 +413,8 @@ ScriptFieldValue MakeDefaultScriptFieldValue(const ScriptFieldType type) {
 }
 
 
-std::optional<std::vector<ScriptFieldEntry>> ReadScriptFields(const std::string_view fields) {
+std::optional<std::vector<ScriptFieldEntry>>
+ReadScriptFields(const std::string_view fields) {
    const std::optional<Json> json = ParseFields(fields);
    if (!json) {
       return std::nullopt;
@@ -413,12 +433,14 @@ std::optional<std::vector<ScriptFieldEntry>> ReadScriptFields(const std::string_
 }
 
 
-std::string WriteScriptFieldValue(const ScriptFieldValue& value) {
+std::string
+WriteScriptFieldValue(const ScriptFieldValue& value) {
    return WriteEntry(value).dump();
 }
 
 
-std::string SetScriptField(const std::string_view fields, const std::string_view name, const ScriptFieldValue& value) {
+std::string
+SetScriptField(const std::string_view fields, const std::string_view name, const ScriptFieldValue& value) {
    std::optional<Json> json = ParseFields(fields);
    if (!json) {
       return std::string(fields);
@@ -428,7 +450,8 @@ std::string SetScriptField(const std::string_view fields, const std::string_view
 }
 
 
-std::string RemoveScriptField(const std::string_view fields, const std::string_view name) {
+std::string
+RemoveScriptField(const std::string_view fields, const std::string_view name) {
    std::optional<Json> json = ParseFields(fields);
    if (!json) {
       return std::string(fields);
@@ -438,7 +461,8 @@ std::string RemoveScriptField(const std::string_view fields, const std::string_v
 }
 
 
-bool ScriptFieldDescription::Accepts(const ScriptFieldEntry& entry) const {
+bool
+ScriptFieldDescription::Accepts(const ScriptFieldEntry& entry) const {
    if (!entry.value || entry.value->type != type) {
       return false;
    }
@@ -449,13 +473,15 @@ bool ScriptFieldDescription::Accepts(const ScriptFieldEntry& entry) const {
 }
 
 
-const ScriptFieldDescription* ScriptClassDescription::FindField(const std::string_view fieldName) const {
+const ScriptFieldDescription*
+ScriptClassDescription::FindField(const std::string_view fieldName) const {
    const auto found = std::ranges::find(fields, fieldName, &ScriptFieldDescription::name);
    return found != fields.end() ? &*found : nullptr;
 }
 
 
-ScriptClassDescription ParseScriptClassDescription(std::string className, const std::string_view fields) {
+ScriptClassDescription
+ParseScriptClassDescription(std::string className, const std::string_view fields) {
    ScriptClassDescription description{.name = std::move(className)};
    const Json json = Json::parse(fields, nullptr, false);
    if (!json.is_array()) {

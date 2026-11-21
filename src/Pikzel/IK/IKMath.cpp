@@ -17,7 +17,8 @@ constexpr float s_MinLength = 1e-7f;
 }
 
 
-rtm::quatf ShortestArc(const rtm::vector4f& from, const rtm::vector4f& to) {
+rtm::quatf
+ShortestArc(const rtm::vector4f& from, const rtm::vector4f& to) {
    const float fromLength = rtm::vector_length3(from);
    const float toLength = rtm::vector_length3(to);
    if (fromLength < s_MinLength || toLength < s_MinLength) {
@@ -37,7 +38,8 @@ rtm::quatf ShortestArc(const rtm::vector4f& from, const rtm::vector4f& to) {
 }
 
 
-std::optional<float> AngleAbout(const rtm::vector4f& axis, const rtm::vector4f& from, const rtm::vector4f& to) {
+std::optional<float>
+AngleAbout(const rtm::vector4f& axis, const rtm::vector4f& from, const rtm::vector4f& to) {
    const rtm::vector4f fromFlat = rtm::vector_sub(from, rtm::vector_mul(axis, static_cast<float>(rtm::vector_dot3(from, axis))));
    const rtm::vector4f toFlat = rtm::vector_sub(to, rtm::vector_mul(axis, static_cast<float>(rtm::vector_dot3(to, axis))));
    if (rtm::vector_length3(fromFlat) < s_MinLength || rtm::vector_length3(toFlat) < s_MinLength) {

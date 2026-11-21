@@ -4,7 +4,8 @@
 
 namespace MathGraph {
 
-void RegisterMathNodes(Pikzel::NodeRegistry& registry) {
+void
+RegisterMathNodes(Pikzel::NodeRegistry& registry) {
    registry.RegisterGraphKind(Kind);
 
    const Pikzel::NodeSettings settings = {.category = "Math", .graphKinds = {Kind}};

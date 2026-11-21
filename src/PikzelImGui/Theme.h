@@ -20,7 +20,8 @@
 // follow the display's scale setting.
 namespace Pikzel::Theme {
 
-constexpr ImVec4 FromRgb(const uint32_t rgb, const float alpha = 1.0f) {
+constexpr ImVec4
+FromRgb(const uint32_t rgb, const float alpha = 1.0f) {
    return {
       static_cast<float>((rgb >> 16) & 0xFF) / 255.0f,
       static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
@@ -29,7 +30,8 @@ constexpr ImVec4 FromRgb(const uint32_t rgb, const float alpha = 1.0f) {
    };
 }
 
-constexpr ImVec4 WithAlpha(ImVec4 color, const float alpha) {
+constexpr ImVec4
+WithAlpha(ImVec4 color, const float alpha) {
    color.w = alpha;
    return color;
 }

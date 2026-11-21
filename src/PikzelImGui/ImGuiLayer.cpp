@@ -31,7 +31,8 @@ namespace {
 // Window positions are saved relative to the viewport they are in, so they scale like sizes.
 // ViewportPos, the viewport's own position on the desktop, is left alone: it does not start
 // with any of these keys, so it never matches.
-std::string ScaleToken(const std::string_view token, const float factor) {
+std::string
+ScaleToken(const std::string_view token, const float factor) {
    using namespace std::string_view_literals;
    static constexpr std::array keys = {"Pos="sv, "Size="sv, "SizeRef="sv};
 
@@ -67,7 +68,8 @@ std::string ScaleToken(const std::string_view token, const float factor) {
 //
 // The file stores whole numbers, so a size can be a pixel out after a round trip; it does not
 // drift further on later ones.
-std::string ScaleLayout(const std::string_view settings, const float factor) {
+std::string
+ScaleLayout(const std::string_view settings, const float factor) {
    std::string result;
    result.reserve(settings.size());
 
@@ -152,7 +154,8 @@ ImGuiLayer::~ImGuiLayer() {
 }
 
 
-void ImGuiLayer::BeginFrame() {
+void
+ImGuiLayer::BeginFrame() {
    PKZL_PROFILE_FUNCTION();
    // Loaded here rather than in the constructor, so that a client can add settings handlers
    // of its own (ImGui::AddSettingsHandler) between constructing the layer and its first frame,
@@ -181,7 +184,8 @@ void ImGuiLayer::BeginFrame() {
 }
 
 
-void ImGuiLayer::Render(Frame& frame) {
+void
+ImGuiLayer::Render(Frame& frame) {
    PKZL_PROFILE_FUNCTION();
    ImGui::Render();
    // Anywhere no panel covers shows the theme's darkest background.
@@ -190,19 +194,22 @@ void ImGuiLayer::Render(Frame& frame) {
 }
 
 
-void ImGuiLayer::EndFrame() {
+void
+ImGuiLayer::EndFrame() {
    ImGui::EndFrame();
 }
 
 
-const ImGuiRenderer& ImGuiLayer::GetRenderer() const {
+const ImGuiRenderer&
+ImGuiLayer::GetRenderer() const {
    return m_Renderer;
 }
 
 
 // Must run before the first ImGui::NewFrame: ImGui applies saved settings to windows and dock nodes as
 // they are created.
-void ImGuiLayer::LoadSettings() {
+void
+ImGuiLayer::LoadSettings() {
    if (m_SettingsPath.empty() || !std::filesystem::exists(m_SettingsPath)) {
       return;
    }
@@ -212,7 +219,8 @@ void ImGuiLayer::LoadSettings() {
 }
 
 
-void ImGuiLayer::SaveSettings() {
+void
+ImGuiLayer::SaveSettings() {
    // Never loaded, so nothing was shown: saving now would replace the user's layout with
    // ImGui's empty one.
    if (m_SettingsPath.empty() || !m_IsSettingsLoaded) {

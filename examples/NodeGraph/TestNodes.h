@@ -45,7 +45,8 @@ struct ValueNode {
 };
 
 
-inline void RegisterTestNodes(Pikzel::NodeRegistry& registry) {
+inline void
+RegisterTestNodes(Pikzel::NodeRegistry& registry) {
    registry.RegisterPinType("test.Flow");
 
    registry.RegisterGraphKind(OuterKind);

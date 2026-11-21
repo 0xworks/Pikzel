@@ -20,7 +20,8 @@ constexpr float s_PressThreshold = 0.5f;
 // Removes the dead zone from a magnitude in [0, 1], and stretches what is left to fill [0, 1]
 // again: deadZone maps to 0 and 1 stays 1, so the output rises smoothly from the dead zone's
 // edge.
-float RemoveDeadZone(const float magnitude, const float deadZone) {
+float
+RemoveDeadZone(const float magnitude, const float deadZone) {
    if (magnitude <= deadZone) {
       return 0.0f;
    }
@@ -33,14 +34,16 @@ float RemoveDeadZone(const float magnitude, const float deadZone) {
 
 // Mouse movement and scrolling are amounts per frame; every other control reads a level, which
 // Delta actions treat as a rate.
-bool IsAmount(const InputSource& source) {
+bool
+IsAmount(const InputSource& source) {
    return std::holds_alternative<MouseAxis>(source);
 }
 
 
 // The radial dead zone of an Axis2D: limits (x, y) to length 1, then shortens it by the dead
 // zone without turning it.
-rtm::float2f ApplyRadialDeadZone(const float x, const float y, const float deadZone) {
+rtm::float2f
+ApplyRadialDeadZone(const float x, const float y, const float deadZone) {
    const float length = std::sqrt(x * x + y * y);
    if (length == 0.0f) {
       return {0.0f, 0.0f};
@@ -51,13 +54,15 @@ rtm::float2f ApplyRadialDeadZone(const float x, const float y, const float deadZ
 }
 
 
-float ApplyDeadZone(const float value, const float deadZone) {
+float
+ApplyDeadZone(const float value, const float deadZone) {
    const float clamped = std::clamp(value, -1.0f, 1.0f);
    return std::copysign(RemoveDeadZone(std::abs(clamped), deadZone), clamped);
 }
 
 
-rtm::float2f EvaluateButton(const InputState& state, const InputAction& action, const uint32_t gamepad) {
+rtm::float2f
+EvaluateButton(const InputState& state, const InputAction& action, const uint32_t gamepad) {
    float value = 0.0f;
    for (const InputBinding& binding : action.bindings) {
       value = std::max(value, ReadInputSource(state, binding.source, gamepad) * binding.scale);
@@ -66,7 +71,8 @@ rtm::float2f EvaluateButton(const InputState& state, const InputAction& action, 
 }
 
 
-rtm::float2f EvaluateAxis(const InputState& state, const InputAction& action, const uint32_t gamepad) {
+rtm::float2f
+EvaluateAxis(const InputState& state, const InputAction& action, const uint32_t gamepad) {
    float value = 0.0f;
    for (const InputBinding& binding : action.bindings) {
       value += ReadInputSource(state, binding.source, gamepad) * binding.scale;
@@ -78,7 +84,8 @@ rtm::float2f EvaluateAxis(const InputState& state, const InputAction& action, co
 // The sum of the bindings is limited to length 1, so that W and D together move diagonally at
 // the same speed as W alone, rather than about 1.41 times as fast. The dead zone then shortens
 // the vector without turning it.
-rtm::float2f EvaluateAxis2D(const InputState& state, const InputAction& action, const uint32_t gamepad) {
+rtm::float2f
+EvaluateAxis2D(const InputState& state, const InputAction& action, const uint32_t gamepad) {
    float x = 0.0f;
    float y = 0.0f;
    for (const InputBinding& binding : action.bindings) {
@@ -97,7 +104,8 @@ rtm::float2f EvaluateAxis2D(const InputState& state, const InputAction& action, 
 // the controls' own values instead (the "level", added with each scale's sign but not its size),
 // and the scaled rate is shortened by the same factor. Limiting the level to length 1 also keeps
 // two keys held together from turning faster than one.
-rtm::float2f EvaluateDelta(const InputState& state, const InputAction& action, const uint32_t gamepad, const float deltaTime) {
+rtm::float2f
+EvaluateDelta(const InputState& state, const InputAction& action, const uint32_t gamepad, const float deltaTime) {
    const bool isTwoDimensional = action.type == InputActionType::Delta2D;
    rtm::float2f amount = {0.0f, 0.0f};
    rtm::float2f rate = {0.0f, 0.0f};
@@ -118,14 +126,16 @@ rtm::float2f EvaluateDelta(const InputState& state, const InputAction& action, c
 }
 
 
-float GetMagnitude(const rtm::float2f value) {
+float
+GetMagnitude(const rtm::float2f value) {
    return std::sqrt(value.x * value.x + value.y * value.y);
 }
 
 }
 
 
-size_t InputMap::NameHash::operator()(const std::string_view name) const {
+size_t
+InputMap::NameHash::operator()(const std::string_view name) const {
    return std::hash<std::string_view>{}(name);
 }
 
@@ -145,7 +155,8 @@ InputMap::InputMap(std::vector<InputAction> actions)
 }
 
 
-void InputMap::Update(const InputState& state, const float deltaTime, const uint32_t gamepad) {
+void
+InputMap::Update(const InputState& state, const float deltaTime, const uint32_t gamepad) {
    for (size_t i = 0; i < m_Actions.size(); ++i) {
       const InputAction& action = m_Actions[i];
       ActionState& actionState = m_States[i];
@@ -170,7 +181,8 @@ void InputMap::Update(const InputState& state, const float deltaTime, const uint
 }
 
 
-void InputMap::Resume(const InputState& state, const float deltaTime, const uint32_t gamepad) {
+void
+InputMap::Resume(const InputState& state, const float deltaTime, const uint32_t gamepad) {
    Update(state, deltaTime, gamepad);
    for (ActionState& actionState : m_States) {
       actionState.wasDown = actionState.isDown;
@@ -178,47 +190,55 @@ void InputMap::Resume(const InputState& state, const float deltaTime, const uint
 }
 
 
-bool InputMap::IsDown(const std::string_view action) const {
+bool
+InputMap::IsDown(const std::string_view action) const {
    const ActionState* state = Find(action);
    return state && state->isDown;
 }
 
 
-bool InputMap::IsPressed(const std::string_view action) const {
+bool
+InputMap::IsPressed(const std::string_view action) const {
    const ActionState* state = Find(action);
    return state && state->isDown && !state->wasDown;
 }
 
 
-bool InputMap::IsReleased(const std::string_view action) const {
+bool
+InputMap::IsReleased(const std::string_view action) const {
    const ActionState* state = Find(action);
    return state && !state->isDown && state->wasDown;
 }
 
 
-float InputMap::GetAxis(const std::string_view action) const {
+float
+InputMap::GetAxis(const std::string_view action) const {
    const ActionState* state = Find(action);
    return state ? state->value.x : 0.0f;
 }
 
 
-rtm::float2f InputMap::GetAxis2D(const std::string_view action) const {
+rtm::float2f
+InputMap::GetAxis2D(const std::string_view action) const {
    const ActionState* state = Find(action);
    return state ? state->value : rtm::float2f{0.0f, 0.0f};
 }
 
 
-std::span<const InputAction> InputMap::GetActions() const {
+std::span<const InputAction>
+InputMap::GetActions() const {
    return m_Actions;
 }
 
 
-rtm::float2f InputMap::GetValue(const size_t index) const {
+rtm::float2f
+InputMap::GetValue(const size_t index) const {
    return m_States.at(index).value;
 }
 
 
-const InputMap::ActionState* InputMap::Find(const std::string_view action) const {
+const InputMap::ActionState*
+InputMap::Find(const std::string_view action) const {
    if (const auto it = m_Indices.find(action); it != m_Indices.end()) {
       return &m_States[it->second];
    }
@@ -229,7 +249,8 @@ const InputMap::ActionState* InputMap::Find(const std::string_view action) const
 }
 
 
-float ReadInputSource(const InputState& state, const InputSource& source, const uint32_t gamepad) {
+float
+ReadInputSource(const InputState& state, const InputSource& source, const uint32_t gamepad) {
    struct Reader {
       const InputState& state;
       uint32_t gamepad;
@@ -267,7 +288,8 @@ float ReadInputSource(const InputState& state, const InputSource& source, const 
 }
 
 
-std::string_view GetName(const InputActionType type) {
+std::string_view
+GetName(const InputActionType type) {
    switch (type) {
       case InputActionType::Button:
          return "Button";
@@ -284,17 +306,20 @@ std::string_view GetName(const InputActionType type) {
 }
 
 
-bool IsTwoDimensional(const InputActionType type) {
+bool
+IsTwoDimensional(const InputActionType type) {
    return type == InputActionType::Axis2D || type == InputActionType::Delta2D;
 }
 
 
-std::string_view GetName(const InputAxisComponent component) {
+std::string_view
+GetName(const InputAxisComponent component) {
    return component == InputAxisComponent::X ? "X" : "Y";
 }
 
 
-std::optional<InputActionType> ParseInputActionType(const std::string_view name) {
+std::optional<InputActionType>
+ParseInputActionType(const std::string_view name) {
    for (const InputActionType type : {InputActionType::Button, InputActionType::Axis, InputActionType::Axis2D, InputActionType::Delta, InputActionType::Delta2D}) {
       if (GetName(type) == name) {
          return type;
@@ -304,7 +329,8 @@ std::optional<InputActionType> ParseInputActionType(const std::string_view name)
 }
 
 
-std::optional<InputAxisComponent> ParseInputAxisComponent(const std::string_view name) {
+std::optional<InputAxisComponent>
+ParseInputAxisComponent(const std::string_view name) {
    if (name == "X") {
       return InputAxisComponent::X;
    }

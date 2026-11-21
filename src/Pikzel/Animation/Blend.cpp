@@ -12,7 +12,8 @@ namespace Pikzel {
 
 namespace {
 
-void CheckPoses(const std::size_t a, const std::size_t b, const std::size_t mask, const std::size_t result, const std::string_view what) {
+void
+CheckPoses(const std::size_t a, const std::size_t b, const std::size_t mask, const std::size_t result, const std::string_view what) {
    if (a != b || result != a) {
       throw std::invalid_argument(std::format("{} poses of {} and {} joints into one of {}; they must all be the same", what, a, b, result));
    }
@@ -24,12 +25,14 @@ void CheckPoses(const std::size_t a, const std::size_t b, const std::size_t mask
 }
 
 
-void BlendPoses(const std::span<const rtm::vqvf> a, const std::span<const rtm::vqvf> b, const float weight, const std::span<rtm::vqvf> result) {
+void
+BlendPoses(const std::span<const rtm::vqvf> a, const std::span<const rtm::vqvf> b, const float weight, const std::span<rtm::vqvf> result) {
    BlendPoses(a, b, weight, {}, result);
 }
 
 
-void BlendPoses(const std::span<const rtm::vqvf> a, const std::span<const rtm::vqvf> b, const float weight, const std::span<const float> mask, const std::span<rtm::vqvf> result) {
+void
+BlendPoses(const std::span<const rtm::vqvf> a, const std::span<const rtm::vqvf> b, const float weight, const std::span<const float> mask, const std::span<rtm::vqvf> result) {
    CheckPoses(a.size(), b.size(), mask.size(), result.size(), "Blending");
    // Each joint is read in full before its result is written, so result may be a or b.
    for (std::size_t i = 0; i < result.size(); ++i) {
@@ -50,7 +53,8 @@ void BlendPoses(const std::span<const rtm::vqvf> a, const std::span<const rtm::v
 }
 
 
-void ApplyAdditive(const std::span<const rtm::vqvf> base, const std::span<const rtm::vqvf> additive, const float weight, const std::span<const float> mask, const std::span<rtm::vqvf> result) {
+void
+ApplyAdditive(const std::span<const rtm::vqvf> base, const std::span<const rtm::vqvf> additive, const float weight, const std::span<const float> mask, const std::span<rtm::vqvf> result) {
    CheckPoses(base.size(), additive.size(), mask.size(), result.size(), "Adding");
    const rtm::vector4f one = rtm::vector_set(1.0f);
    for (std::size_t i = 0; i < result.size(); ++i) {
@@ -71,7 +75,8 @@ void ApplyAdditive(const std::span<const rtm::vqvf> base, const std::span<const 
 }
 
 
-rtm::vqvf BlendRootMotion(const rtm::vqvf& a, const rtm::vqvf& b, const float weight) {
+rtm::vqvf
+BlendRootMotion(const rtm::vqvf& a, const rtm::vqvf& b, const float weight) {
    const rtm::quatf rotation = rtm::quat_lerp(a.rotation, b.rotation, weight);
 
    // The direction from the interpolated movement, the distance from the interpolated

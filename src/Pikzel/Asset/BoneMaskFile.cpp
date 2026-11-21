@@ -24,7 +24,8 @@ constexpr int64_t s_Version = 1;
 }
 
 
-std::string WriteBoneMaskSource(const BoneMaskSource& source) {
+std::string
+WriteBoneMaskSource(const BoneMaskSource& source) {
    // The weights are a map, so they are written sorted by name.
    Json weights = Json::object();
    for (const auto& [joint, weight] : source.mask.weights) {
@@ -40,7 +41,8 @@ std::string WriteBoneMaskSource(const BoneMaskSource& source) {
 }
 
 
-BoneMaskSource ParseBoneMaskSource(const std::string_view text) {
+BoneMaskSource
+ParseBoneMaskSource(const std::string_view text) {
    Json json;
    try {
       json = Json::parse(text);
@@ -84,7 +86,8 @@ BoneMaskSource ParseBoneMaskSource(const std::string_view text) {
 }
 
 
-BoneMaskSource LoadBoneMaskSource(const std::filesystem::path& path) {
+BoneMaskSource
+LoadBoneMaskSource(const std::filesystem::path& path) {
    try {
       const std::vector<std::byte> bytes = Filesystem::ReadBinaryFile(path);
       return ParseBoneMaskSource(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
@@ -94,7 +97,8 @@ BoneMaskSource LoadBoneMaskSource(const std::filesystem::path& path) {
 }
 
 
-void SaveBoneMaskSource(const std::filesystem::path& path, const BoneMaskSource& source) {
+void
+SaveBoneMaskSource(const std::filesystem::path& path, const BoneMaskSource& source) {
    try {
       const std::string text = WriteBoneMaskSource(source);
       Filesystem::WriteFile(path, std::as_bytes(std::span(text)));

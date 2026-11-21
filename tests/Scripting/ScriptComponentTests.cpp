@@ -52,12 +52,14 @@ using Catch::Matchers::Equals;
 
 namespace {
 
-std::filesystem::path GetTestScriptsPath() {
+std::filesystem::path
+GetTestScriptsPath() {
    return Filesystem::GetExecutableDirectory() / "TestScripts" / "TestScripts.dll";
 }
 
 
-std::string ReadText(const std::filesystem::path& path) {
+std::string
+ReadText(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary);
    std::stringstream text;
    text << file.rdbuf();
@@ -65,7 +67,8 @@ std::string ReadText(const std::filesystem::path& path) {
 }
 
 
-std::string WithoutCarriageReturns(std::string text) {
+std::string
+WithoutCarriageReturns(std::string text) {
    std::erase(text, '\r');
    return text;
 }

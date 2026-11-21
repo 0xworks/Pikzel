@@ -34,26 +34,30 @@ constexpr float Pi = std::numbers::pi_v<float>;
 constexpr float Degree = Pi / 180.0f;
 
 
-pk::Entity AddDynamicBox(PhysicsFixture& fixture, const rtm::vector4f position, const rtm::vector4f halfExtents) {
+pk::Entity
+AddDynamicBox(PhysicsFixture& fixture, const rtm::vector4f position, const rtm::vector4f halfExtents) {
    const pk::Entity entity = fixture.AddBox(position, halfExtents);
    fixture.scene.Add<pk::RigidBody>(entity);
    return entity;
 }
 
 
-pk::Id GetId(const PhysicsFixture& fixture, const pk::Entity entity) {
+pk::Id
+GetId(const PhysicsFixture& fixture, const pk::Entity entity) {
    return fixture.scene.Get<pk::Id>(entity);
 }
 
 
-float Distance(const rtm::vector4f a, const rtm::vector4f b) {
+float
+Distance(const rtm::vector4f a, const rtm::vector4f b) {
    return rtm::vector_length3(rtm::vector_sub(a, b));
 }
 
 
 // A bar 1 m long along X, at a height of 5 m, hinged to the world at its left end about Z. Gravity
 // swings its right end down, turning it clockwise about Z: a negative angle.
-pk::Entity AddHingedBar(PhysicsFixture& fixture) {
+pk::Entity
+AddHingedBar(PhysicsFixture& fixture) {
    const pk::Entity bar = AddDynamicBox(fixture, rtm::vector_set(0.0f, 5.0f, 0.0f), rtm::vector_set(0.5f, 0.05f, 0.05f));
    fixture.scene.Add<pk::HingeJoint>(bar, pk::HingeJoint{.Anchor = rtm::vector_set(-0.5f, 0.0f, 0.0f), .Axis = rtm::vector_set(0.0f, 0.0f, 1.0f)});
    return bar;
@@ -61,7 +65,8 @@ pk::Entity AddHingedBar(PhysicsFixture& fixture) {
 
 
 // Where the bar's left end, its pivot, is in the world.
-rtm::vector4f GetBarPivot(const PhysicsFixture& fixture, const pk::Entity bar) {
+rtm::vector4f
+GetBarPivot(const PhysicsFixture& fixture, const pk::Entity bar) {
    const pk::Transform& transform = fixture.scene.Get<pk::Transform>(bar);
    return rtm::vector_add(transform.Translation, rtm::quat_mul_vector3(rtm::vector_set(-0.5f, 0.0f, 0.0f), transform.Rotation));
 }

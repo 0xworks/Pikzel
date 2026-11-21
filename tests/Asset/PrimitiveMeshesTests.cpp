@@ -20,23 +20,27 @@ namespace {
 
 using Vector3 = std::array<float, 3>;
 
-Vector3 Subtract(const Vector3& a, const Vector3& b) {
+Vector3
+Subtract(const Vector3& a, const Vector3& b) {
    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
 
-Vector3 Cross(const Vector3& a, const Vector3& b) {
+Vector3
+Cross(const Vector3& a, const Vector3& b) {
    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
 
-float Dot(const Vector3& a, const Vector3& b) {
+float
+Dot(const Vector3& a, const Vector3& b) {
    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 
 // The bounds each primitive should have, as half sizes along X, Y and Z.
-Vector3 ExpectedHalfSize(const pk::PrimitiveShape shape) {
+Vector3
+ExpectedHalfSize(const pk::PrimitiveShape shape) {
    using Size = pk::PrimitiveDimensions;
    switch (shape) {
       case pk::PrimitiveShape::Box:

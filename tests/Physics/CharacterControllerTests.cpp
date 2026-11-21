@@ -23,7 +23,8 @@ namespace {
 constexpr float FrameTime = 1.0f / 60.0f;
 
 // A character with the default controller, its feet at position.
-pk::Entity AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position) {
+pk::Entity
+AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position) {
    const pk::Entity entity = fixture.scene.CreateEntity("Character");
    fixture.scene.Get<pk::Transform>(entity).Translation = position;
    fixture.scene.Add<pk::CharacterController>(entity);
@@ -33,7 +34,8 @@ pk::Entity AddCharacter(PhysicsFixture& fixture, const rtm::vector4f position) {
 
 // Moves the character's Transform by velocity each frame, as root motion or a gameplay system
 // would, and lets physics resolve it, for seconds.
-void Walk(PhysicsFixture& fixture, const pk::Entity character, const rtm::vector4f velocity, const float seconds) {
+void
+Walk(PhysicsFixture& fixture, const pk::Entity character, const rtm::vector4f velocity, const float seconds) {
    for (float time = 0.0f; time < seconds; time += FrameTime) {
       pk::Transform& transform = fixture.scene.Get<pk::Transform>(character);
       transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_mul(velocity, FrameTime));
@@ -42,12 +44,14 @@ void Walk(PhysicsFixture& fixture, const pk::Entity character, const rtm::vector
 }
 
 
-float GetX(const PhysicsFixture& fixture, const pk::Entity entity) {
+float
+GetX(const PhysicsFixture& fixture, const pk::Entity entity) {
    return rtm::vector_get_x(fixture.GetPosition(entity));
 }
 
 
-float GetY(const PhysicsFixture& fixture, const pk::Entity entity) {
+float
+GetY(const PhysicsFixture& fixture, const pk::Entity entity) {
    return rtm::vector_get_y(fixture.GetPosition(entity));
 }
 

@@ -48,7 +48,8 @@ struct GameplayFixture {
 };
 
 
-inline Pikzel::InputFrame WithKeysDown(std::initializer_list<Pikzel::Key> keys) {
+inline Pikzel::InputFrame
+WithKeysDown(std::initializer_list<Pikzel::Key> keys) {
    Pikzel::InputFrame frame;
    for (const Pikzel::Key key : keys) {
       frame.keysDown[static_cast<size_t>(key)] = true;
@@ -57,7 +58,8 @@ inline Pikzel::InputFrame WithKeysDown(std::initializer_list<Pikzel::Key> keys) 
 }
 
 
-inline Pikzel::InputFrame WithCursorAt(const double x, const double y) {
+inline Pikzel::InputFrame
+WithCursorAt(const double x, const double y) {
    Pikzel::InputFrame frame;
    frame.cursorPosition = {.x = x, .y = y};
    return frame;

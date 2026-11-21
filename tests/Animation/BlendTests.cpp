@@ -21,17 +21,20 @@ namespace {
 constexpr float s_Tolerance = 1e-5f;
 
 
-rtm::quatf RotationY(const float angle) {
+rtm::quatf
+RotationY(const float angle) {
    return rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), angle);
 }
 
 
-rtm::vqvf Transform(const rtm::quatf rotation, const float x, const float y, const float z, const float scale = 1.0f) {
+rtm::vqvf
+Transform(const rtm::quatf rotation, const float x, const float y, const float z, const float scale = 1.0f) {
    return rtm::vqv_set(rotation, rtm::vector_set(x, y, z), rtm::vector_set(scale));
 }
 
 
-bool IsNear(const rtm::vqvf& a, const rtm::vqvf& b) {
+bool
+IsNear(const rtm::vqvf& a, const rtm::vqvf& b) {
    // q and -q are the same rotation.
    const bool isRotationNear = rtm::quat_near_equal(a.rotation, b.rotation, s_Tolerance) || rtm::quat_near_equal(a.rotation, rtm::quat_neg(b.rotation), s_Tolerance);
    return isRotationNear && rtm::vector_all_near_equal3(a.translation, b.translation, s_Tolerance) && rtm::vector_all_near_equal3(a.scale, b.scale, s_Tolerance);

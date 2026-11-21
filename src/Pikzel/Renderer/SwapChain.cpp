@@ -16,7 +16,8 @@ namespace Pikzel {
 
 namespace {
 
-nri::Window ToNriWindow(const NativeWindowHandle& handle) {
+nri::Window
+ToNriWindow(const NativeWindowHandle& handle) {
    nri::Window window = {};
    std::visit(
       [&window](const auto& native) {
@@ -38,7 +39,8 @@ nri::Window ToNriWindow(const NativeWindowHandle& handle) {
 
 
 // The sRGB view format for a swap chain's UNORM format. See CreateSwapChain().
-nri::Format GetSrgbViewFormat(const nri::Format format) {
+nri::Format
+GetSrgbViewFormat(const nri::Format format) {
    switch (format) {
       case nri::Format::RGBA8_UNORM:
       case nri::Format::RGBA8_SRGB:
@@ -103,7 +105,8 @@ SwapChain::~SwapChain() {
 }
 
 
-std::optional<Frame> SwapChain::BeginFrame() {
+std::optional<Frame>
+SwapChain::BeginFrame() {
    PKZL_PROFILE_FUNCTION();
    assert(!m_IsFrameInProgress && "BeginFrame() called twice without EndFrame()");
 
@@ -227,7 +230,8 @@ std::optional<Frame> SwapChain::BeginFrame() {
 }
 
 
-void SwapChain::EndFrame() {
+void
+SwapChain::EndFrame() {
    PKZL_PROFILE_FUNCTION();
    assert(m_IsFrameInProgress && "EndFrame() called without a successful BeginFrame()");
 
@@ -288,22 +292,26 @@ void SwapChain::EndFrame() {
 }
 
 
-Format SwapChain::GetFormat() const {
+Format
+SwapChain::GetFormat() const {
    return m_Format;
 }
 
 
-Format SwapChain::GetDepthFormat() const {
+Format
+SwapChain::GetDepthFormat() const {
    return m_Settings.depthFormat;
 }
 
 
-uint32_t SwapChain::GetFramesInFlight() const {
+uint32_t
+SwapChain::GetFramesInFlight() const {
    return static_cast<uint32_t>(m_Frames.size());
 }
 
 
-void SwapChain::CreateSwapChain(const uint32_t width, const uint32_t height) {
+void
+SwapChain::CreateSwapChain(const uint32_t width, const uint32_t height) {
    const auto& nri = m_Device.GetNri();
 
    nri::SwapChainDesc desc = {};
@@ -371,7 +379,8 @@ void SwapChain::CreateSwapChain(const uint32_t width, const uint32_t height) {
 
 // Destroys the swap chain, the per-back-buffer objects and the depth buffer. The GPU must
 // be idle.
-void SwapChain::DestroySwapChain() {
+void
+SwapChain::DestroySwapChain() {
    m_DepthBuffer.reset();
 
    const auto& nri = m_Device.GetNri();
@@ -388,7 +397,8 @@ void SwapChain::DestroySwapChain() {
 }
 
 
-void SwapChain::RecreateSwapChain(const uint32_t width, const uint32_t height) {
+void
+SwapChain::RecreateSwapChain(const uint32_t width, const uint32_t height) {
    // Recreating is rare (it happens on resize), so simply waiting for the GPU to go idle
    // is acceptable, and it guarantees nothing still uses the old back buffers.
    CheckNri(m_Device.GetNri().QueueWaitIdle(&m_Device.GetGraphicsQueue()), "QueueWaitIdle");
@@ -397,7 +407,8 @@ void SwapChain::RecreateSwapChain(const uint32_t width, const uint32_t height) {
 }
 
 
-void SwapChain::DestroyAll() {
+void
+SwapChain::DestroyAll() {
 #if defined(PKZL_ENABLE_PROFILING)
    m_GpuProfiler.reset();
 #endif

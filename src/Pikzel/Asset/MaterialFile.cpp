@@ -33,7 +33,8 @@ constexpr float s_Unlimited = std::numeric_limits<float>::infinity();
 
 // A float as the double with the shortest decimal form that reads back as the same float, so that
 // 0.8f is written as 0.8 rather than as the double it widens to, 0.800000011920929.
-double ToJsonNumber(const float value) {
+double
+ToJsonNumber(const float value) {
    const std::string text = std::format("{}", value);
    double number = value;
    std::from_chars(text.data(), text.data() + text.size(), number);
@@ -42,7 +43,8 @@ double ToJsonNumber(const float value) {
 
 
 template<std::size_t N>
-Json ToJsonNumbers(const std::array<float, N>& values) {
+Json
+ToJsonNumbers(const std::array<float, N>& values) {
    Json array = Json::array();
    for (const float value : values) {
       array.push_back(ToJsonNumber(value));
@@ -51,7 +53,8 @@ Json ToJsonNumbers(const std::array<float, N>& values) {
 }
 
 
-std::string WriteTexture(const std::optional<AssetId>& texture) {
+std::string
+WriteTexture(const std::optional<AssetId>& texture) {
    return texture ? std::format("{}", *texture) : std::string();
 }
 
@@ -159,7 +162,8 @@ private:
 }
 
 
-std::string WriteMaterialSource(const MaterialAsset& material) {
+std::string
+WriteMaterialSource(const MaterialAsset& material) {
    const Json json = {
       {"format", s_Format},
       {"version", s_Version},
@@ -232,7 +236,8 @@ std::string WriteMaterialSource(const MaterialAsset& material) {
 // version 2 rather than starting version 3: each is optional, and its default leaves its layer
 // out, so every version 2 file written before them still means exactly what it did. A new
 // version is for a change that would make old files read differently.
-MaterialAsset ParseMaterialSource(const std::string_view text) {
+MaterialAsset
+ParseMaterialSource(const std::string_view text) {
    Json json;
    try {
       json = Json::parse(text);
@@ -314,7 +319,8 @@ MaterialAsset ParseMaterialSource(const std::string_view text) {
 }
 
 
-MaterialAsset LoadMaterialSource(const std::filesystem::path& path) {
+MaterialAsset
+LoadMaterialSource(const std::filesystem::path& path) {
    try {
       const std::vector<std::byte> bytes = Filesystem::ReadBinaryFile(path);
       return ParseMaterialSource(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
@@ -324,7 +330,8 @@ MaterialAsset LoadMaterialSource(const std::filesystem::path& path) {
 }
 
 
-void SaveMaterialSource(const std::filesystem::path& path, const MaterialAsset& material) {
+void
+SaveMaterialSource(const std::filesystem::path& path, const MaterialAsset& material) {
    try {
       const std::string text = WriteMaterialSource(material);
       Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
@@ -334,7 +341,8 @@ void SaveMaterialSource(const std::filesystem::path& path, const MaterialAsset& 
 }
 
 
-MaterialAsset CreateNewMaterial() {
+MaterialAsset
+CreateNewMaterial() {
    return {.specularRoughness = 0.5f};
 }
 

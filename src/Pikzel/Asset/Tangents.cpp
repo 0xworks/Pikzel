@@ -9,7 +9,8 @@
 
 namespace Pikzel {
 
-void GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
+void
+GenerateTangents(std::vector<MeshVertex>& vertices, std::vector<SkinVertex>& skinVertices, std::vector<uint32_t>& indices) {
    // A corner is a vertex and its skinning data (all zero for an unskinned mesh), kept
    // together so that merging compares both.
    struct Corner {

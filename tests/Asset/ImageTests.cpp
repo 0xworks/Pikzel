@@ -14,7 +14,8 @@ namespace pk = Pikzel;
 
 namespace {
 
-pk::ImageData MakeImage(const uint32_t width, const uint32_t height, const pk::ColorSpace colorSpace, const std::initializer_list<uint8_t> texels) {
+pk::ImageData
+MakeImage(const uint32_t width, const uint32_t height, const pk::ColorSpace colorSpace, const std::initializer_list<uint8_t> texels) {
    pk::ImageData image;
    image.width = width;
    image.height = height;
@@ -27,7 +28,8 @@ pk::ImageData MakeImage(const uint32_t width, const uint32_t height, const pk::C
 }
 
 
-void WriteUint32(std::vector<std::byte>& file, const std::size_t offset, const uint32_t value) {
+void
+WriteUint32(std::vector<std::byte>& file, const std::size_t offset, const uint32_t value) {
    for (std::size_t i = 0; i < 4; ++i) {
       file[offset + i] = static_cast<std::byte>(value >> (8 * i));
    }
@@ -37,7 +39,8 @@ void WriteUint32(std::vector<std::byte>& file, const std::size_t offset, const u
 // A DDS file with the classic 128-byte header (magic, then the 124-byte DDS_HEADER, whose
 // pixel format starts at byte 76), followed by data. pixelFormatFlags is DDPF_FOURCC (4)
 // with a FourCC code, or DDPF_RGB (0x40) plus DDPF_ALPHAPIXELS (1) with channel masks.
-std::vector<std::byte> MakeDds(const uint32_t width, const uint32_t height, const uint32_t mipCount, const uint32_t pixelFormatFlags, const std::string_view fourCC, const std::vector<std::byte>& data) {
+std::vector<std::byte>
+MakeDds(const uint32_t width, const uint32_t height, const uint32_t mipCount, const uint32_t pixelFormatFlags, const std::string_view fourCC, const std::vector<std::byte>& data) {
    std::vector<std::byte> file(128);
    file[0] = std::byte{'D'};
    file[1] = std::byte{'D'};
@@ -68,7 +71,8 @@ std::vector<std::byte> MakeDds(const uint32_t width, const uint32_t height, cons
 }
 
 
-std::vector<std::byte> Sequence(const std::size_t size) {
+std::vector<std::byte>
+Sequence(const std::size_t size) {
    std::vector<std::byte> bytes(size);
    for (std::size_t i = 0; i < size; ++i) {
       bytes[i] = static_cast<std::byte>(i);
@@ -78,7 +82,8 @@ std::vector<std::byte> Sequence(const std::size_t size) {
 
 
 // The RGBA values of one texel of the last (1x1) mip level.
-std::vector<int> LastTexel(const pk::ImageData& image) {
+std::vector<int>
+LastTexel(const pk::ImageData& image) {
    std::vector<int> texel;
    for (std::size_t i = image.texels.size() - 4; i < image.texels.size(); ++i) {
       texel.push_back(static_cast<int>(image.texels[i]));

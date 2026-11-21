@@ -13,7 +13,8 @@
 
 namespace Pikzel {
 
-void ThirdPersonCameraSystem::LateUpdate(GameplayContext& context) {
+void
+ThirdPersonCameraSystem::LateUpdate(GameplayContext& context) {
    Scene& scene = context.scene;
    const rtm::vector4f up = rtm::vector_set(0.0f, 1.0f, 0.0f);
    const rtm::vector4f right = rtm::vector_set(1.0f, 0.0f, 0.0f);

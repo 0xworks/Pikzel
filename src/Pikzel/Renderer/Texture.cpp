@@ -15,7 +15,8 @@ namespace Pikzel {
 
 namespace {
 
-nri::TextureUsageBits ToNri(const TextureUsage usage) {
+nri::TextureUsageBits
+ToNri(const TextureUsage usage) {
    auto bits = nri::TextureUsageBits::NONE;
    if (HasFlag(usage, TextureUsage::ShaderResource)) {
       bits |= nri::TextureUsageBits::SHADER_RESOURCE;
@@ -35,7 +36,8 @@ nri::TextureUsageBits ToNri(const TextureUsage usage) {
 }
 
 
-uint32_t GetFullMipCount(const uint32_t width, const uint32_t height) {
+uint32_t
+GetFullMipCount(const uint32_t width, const uint32_t height) {
    // The number of times the larger dimension can be halved before reaching 1, plus one for
    // the full-size level: floor(log2(max)) + 1, which is the bit width of max.
    return static_cast<uint32_t>(std::bit_width(std::max({width, height, 1u})));
@@ -162,7 +164,8 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings, const 
 }
 
 
-void Texture::Upload(const std::span<const std::byte> data) {
+void
+Texture::Upload(const std::span<const std::byte> data) {
    if (!HasFlag(m_Settings.usage, TextureUsage::ShaderResource)) {
       throw std::invalid_argument("Uploading to a texture requires TextureUsage::ShaderResource");
    }
@@ -223,7 +226,8 @@ Texture::Texture(Texture&& other) noexcept
 , m_Settings(std::exchange(other.m_Settings, {})) {}
 
 
-Texture& Texture::operator=(Texture&& other) noexcept {
+Texture&
+Texture::operator=(Texture&& other) noexcept {
    if (this != &other) {
       Release();
       m_Device = std::exchange(other.m_Device, nullptr);
@@ -239,73 +243,86 @@ Texture& Texture::operator=(Texture&& other) noexcept {
 }
 
 
-uint32_t Texture::GetWidth() const {
+uint32_t
+Texture::GetWidth() const {
    return m_Settings.width;
 }
 
 
-uint32_t Texture::GetHeight() const {
+uint32_t
+Texture::GetHeight() const {
    return m_Settings.height;
 }
 
 
-Format Texture::GetFormat() const {
+Format
+Texture::GetFormat() const {
    return m_Settings.format;
 }
 
 
-TextureUsage Texture::GetUsage() const {
+TextureUsage
+Texture::GetUsage() const {
    return m_Settings.usage;
 }
 
 
-uint32_t Texture::GetMipCount() const {
+uint32_t
+Texture::GetMipCount() const {
    return m_Settings.mipCount;
 }
 
 
-uint32_t Texture::GetLayerCount() const {
+uint32_t
+Texture::GetLayerCount() const {
    return m_Settings.layerCount;
 }
 
 
-bool Texture::IsCube() const {
+bool
+Texture::IsCube() const {
    return m_Settings.isCube;
 }
 
 
-RenderTarget Texture::GetRenderTarget(const uint32_t layer) const {
+RenderTarget
+Texture::GetRenderTarget(const uint32_t layer) const {
    assert(!m_AttachmentViews.empty() && "Only textures with ColorAttachment or DepthAttachment usage can be rendered into");
    assert(layer < m_AttachmentViews.size() && "The texture has no such layer");
    return RenderTarget(*m_AttachmentViews[layer], m_Settings.width, m_Settings.height);
 }
 
 
-nri::Texture& Texture::GetNriTexture() const {
+nri::Texture&
+Texture::GetNriTexture() const {
    return *m_Texture;
 }
 
 
-nri::Descriptor& Texture::GetNriShaderResourceView() const {
+nri::Descriptor&
+Texture::GetNriShaderResourceView() const {
    assert(m_ShaderResourceView && "Only textures with ShaderResource usage can be read by shaders");
    return *m_ShaderResourceView;
 }
 
 
-nri::Descriptor& Texture::GetNriShaderResourceView(const uint32_t mipLevel) const {
+nri::Descriptor&
+Texture::GetNriShaderResourceView(const uint32_t mipLevel) const {
    assert(mipLevel < m_MipShaderResourceViews.size() && "Single-level shader resource views need ShaderResource and Storage usage, and an existing mip level");
    return *m_MipShaderResourceViews[mipLevel];
 }
 
 
-nri::Descriptor& Texture::GetNriStorageView(const uint32_t mipLevel) const {
+nri::Descriptor&
+Texture::GetNriStorageView(const uint32_t mipLevel) const {
    assert(mipLevel < m_StorageViews.size() && "Storage views need Storage usage, and an existing mip level");
    return *m_StorageViews[mipLevel];
 }
 
 
 // The caller is responsible for making sure the GPU is no longer using the texture.
-void Texture::Release() {
+void
+Texture::Release() {
    if (!m_Device) {
       return;
    }

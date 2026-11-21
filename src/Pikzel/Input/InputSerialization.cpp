@@ -23,7 +23,8 @@ constexpr std::string_view s_GamepadAxisField = "gamepadAxis";
 
 // The value of a field that must be present, or an error naming it. nlohmann's own at() would
 // throw too, but without saying which action the field was missing from.
-const Json& RequireField(const Json& object, const std::string_view field, const std::string_view what) {
+const Json&
+RequireField(const Json& object, const std::string_view field, const std::string_view what) {
    const auto it = object.find(field);
    if (it == object.end()) {
       throw std::runtime_error(std::format("{} has no \"{}\"", what, field));
@@ -32,7 +33,8 @@ const Json& RequireField(const Json& object, const std::string_view field, const
 }
 
 
-Json WriteBinding(const InputBinding& binding, const InputActionType type) {
+Json
+WriteBinding(const InputBinding& binding, const InputActionType type) {
    Json json = Json::object();
    std::visit(
       [&json]<typename Code>(const Code code) {
@@ -62,7 +64,8 @@ Json WriteBinding(const InputBinding& binding, const InputActionType type) {
 
 // Parses the name in json's field with parse, or throws naming the field and the name.
 template<typename Code>
-Code ParseCode(const Json& value, const std::string_view field, std::optional<Code> (*parse)(std::string_view), const std::string_view what) {
+Code
+ParseCode(const Json& value, const std::string_view field, std::optional<Code> (*parse)(std::string_view), const std::string_view what) {
    const std::string& name = ReadString(value, std::format("{}.{}", what, field));
    const std::optional<Code> code = parse(name);
    if (!code) {
@@ -72,7 +75,8 @@ Code ParseCode(const Json& value, const std::string_view field, std::optional<Co
 }
 
 
-InputBinding ReadBinding(const Json& json, const InputActionType type, const std::string_view what) {
+InputBinding
+ReadBinding(const Json& json, const InputActionType type, const std::string_view what) {
    RequireObject(json, what);
    InputBinding binding;
 
@@ -113,7 +117,8 @@ InputBinding ReadBinding(const Json& json, const InputActionType type, const std
 }
 
 
-Json WriteInputActions(const std::span<const InputAction> actions) {
+Json
+WriteInputActions(const std::span<const InputAction> actions) {
    Json json = Json::array();
    for (const InputAction& action : actions) {
       Json actionJson = {
@@ -134,7 +139,8 @@ Json WriteInputActions(const std::span<const InputAction> actions) {
 }
 
 
-std::vector<InputAction> ReadInputActions(const Json& json) {
+std::vector<InputAction>
+ReadInputActions(const Json& json) {
    if (!json.is_array()) {
       throw std::runtime_error("the input actions must be a list");
    }

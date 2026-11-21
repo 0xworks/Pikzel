@@ -111,12 +111,14 @@ struct PhysicsScriptFixture {
 
 
 // The index of the first message equal to text, or the number of messages if there is none.
-std::size_t IndexOf(const std::vector<std::string>& messages, const std::string_view text) {
+std::size_t
+IndexOf(const std::vector<std::string>& messages, const std::string_view text) {
    return static_cast<std::size_t>(std::ranges::find(messages, text) - messages.begin());
 }
 
 
-bool StartsWith(const std::vector<std::string>& messages, const std::string_view prefix) {
+bool
+StartsWith(const std::vector<std::string>& messages, const std::string_view prefix) {
    return std::ranges::any_of(messages, [&](const std::string& message) {
       return message.starts_with(prefix);
    });

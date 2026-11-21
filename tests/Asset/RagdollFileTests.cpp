@@ -21,7 +21,8 @@ namespace {
 
 // A small humanoid's worth of bones: a capsule pelvis, a box chest on a ball joint, a sphere head,
 // and a leg of a ball-jointed thigh and a hinged shin.
-pk::RagdollSource MakeRagdoll() {
+pk::RagdollSource
+MakeRagdoll() {
    pk::RagdollSource source{.skeleton = {.High = 1, .Low = 2}};
    pk::RagdollDefinition& ragdoll = source.ragdoll;
    ragdoll.jointFriction = 4.5f;
@@ -57,7 +58,8 @@ pk::RagdollSource MakeRagdoll() {
 // Writes source with one change made by edit, and parses it back, so that each test of a bad
 // ragdoll differs from a good one in only the way it tests.
 template<typename Edit>
-void CheckRejected(Edit edit) {
+void
+CheckRejected(Edit edit) {
    pk::RagdollSource source = MakeRagdoll();
    edit(source.ragdoll);
    CHECK_THROWS_AS(pk::CheckRagdollDefinition(source.ragdoll), std::invalid_argument);

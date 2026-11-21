@@ -39,7 +39,8 @@ using Catch::Matchers::Equals;
 
 namespace {
 
-std::filesystem::path GetScriptsPath(const std::string_view name) {
+std::filesystem::path
+GetScriptsPath(const std::string_view name) {
    return Filesystem::GetExecutableDirectory() / "TestScripts" / name;
 }
 
@@ -84,7 +85,8 @@ struct FieldFixture {
 
 
 // The components scene files are written with, scripts' and the physics views' included.
-const ComponentRegistry& GetComponents() {
+const ComponentRegistry&
+GetComponents() {
    static const ComponentRegistry registry = [] {
       ComponentRegistry components;
       RegisterSceneComponents(components);
@@ -96,7 +98,8 @@ const ComponentRegistry& GetComponents() {
 }
 
 
-std::vector<std::string> GetFieldNames(const ScriptClassDescription& description) {
+std::vector<std::string>
+GetFieldNames(const ScriptClassDescription& description) {
    std::vector<std::string> names;
    for (const ScriptFieldDescription& field : description.fields) {
       names.push_back(field.name);
@@ -105,28 +108,33 @@ std::vector<std::string> GetFieldNames(const ScriptClassDescription& description
 }
 
 
-ScriptFieldValue Float(const double value) {
+ScriptFieldValue
+Float(const double value) {
    return {.type = ScriptFieldType::Float, .value = value};
 }
 
 
-ScriptFieldValue Int(const int64_t value) {
+ScriptFieldValue
+Int(const int64_t value) {
    return {.type = ScriptFieldType::Int, .value = value};
 }
 
 
-ScriptFieldValue Text(std::string value) {
+ScriptFieldValue
+Text(std::string value) {
    return {.type = ScriptFieldType::String, .value = std::move(value)};
 }
 
 
-ScriptFieldValue Enum(std::string value) {
+ScriptFieldValue
+Enum(std::string value) {
    return {.type = ScriptFieldType::Enum, .value = std::move(value)};
 }
 
 
 // The value an entry of fields has, if it can be read.
-std::optional<ScriptFieldValue> FindEntry(const std::string_view fields, const std::string_view name) {
+std::optional<ScriptFieldValue>
+FindEntry(const std::string_view fields, const std::string_view name) {
    const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(fields);
    REQUIRE(entries);
    for (const ScriptFieldEntry& entry : *entries) {

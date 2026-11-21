@@ -38,7 +38,8 @@ struct PlaneGatherer {
 };
 
 
-bool GatherPlanes(const b3ShapeId shapeId, const b3PlaneResult* results, const int resultCount, void* context) {
+bool
+GatherPlanes(const b3ShapeId shapeId, const b3PlaneResult* results, const int resultCount, void* context) {
    PlaneGatherer& gatherer = *static_cast<PlaneGatherer*>(context);
    for (int i = 0; i < resultCount && gatherer.count < s_MaxPlanes; ++i) {
       // A pushLimit of FLT_MAX makes the plane rigid: the solver may push the capsule as far as
@@ -85,7 +86,8 @@ bool GatherPlanes(const b3ShapeId shapeId, const b3PlaneResult* results, const i
 // The limit is a force, rather than a ratio of masses, because a kinematic character has no mass,
 // and what resists it is often not mass but a door's motor or a crate's friction with the floor.
 // A dynamic character's strength is a force too (MaxGroundForce).
-void PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity, const float maxPushForce, const float deltaTime) {
+void
+PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity, const float maxPushForce, const float deltaTime) {
    struct Push {
       b3BodyId body;
       b3Pos point;
@@ -137,19 +139,22 @@ void PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity, c
 }
 
 
-b3Capsule MakeCharacterCapsule(const CharacterController& controller) {
+b3Capsule
+MakeCharacterCapsule(const CharacterController& controller) {
    const CharacterCapsule capsule = GetCharacterCapsule(controller);
    return {.center1 = {0.0f, capsule.lowerCenter, 0.0f}, .center2 = {0.0f, capsule.upperCenter, 0.0f}, .radius = capsule.radius};
 }
 
 
-b3Capsule MakeCharacterSensorCapsule(const CharacterController& controller) {
+b3Capsule
+MakeCharacterSensorCapsule(const CharacterController& controller) {
    const CharacterCapsule capsule = GetCharacterCapsule(controller);
    return {.center1 = {0.0f, capsule.radius, 0.0f}, .center2 = {0.0f, capsule.upperCenter, 0.0f}, .radius = capsule.radius};
 }
 
 
-void MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, const b3Vec3 move, const b3QueryFilter filter, const float gravity, const float deltaTime) {
+void
+MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, KinematicCharacterMoverState& state, const b3Vec3 move, const b3QueryFilter filter, const float gravity, const float deltaTime) {
    const b3Capsule capsule = MakeCharacterCapsule(controller);
    const b3Pos start = state.position;
 

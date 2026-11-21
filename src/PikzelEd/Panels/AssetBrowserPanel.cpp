@@ -45,7 +45,8 @@ struct AssetBrowserPanel::Folder {
 namespace {
 
 // The folder of the tree for a path relative to the Assets folder, created if need be.
-AssetBrowserPanel::Folder& FindFolder(AssetBrowserPanel::Folder& root, const std::filesystem::path& path) {
+AssetBrowserPanel::Folder&
+FindFolder(AssetBrowserPanel::Folder& root, const std::filesystem::path& path) {
    AssetBrowserPanel::Folder* folder = &root;
    for (const std::filesystem::path& part : path.parent_path()) {
       const std::string name = Filesystem::ToUtf8(part);
@@ -61,7 +62,8 @@ AssetBrowserPanel::Folder& FindFolder(AssetBrowserPanel::Folder& root, const std
 
 // Sources go into the folders of their paths. The list is ordered by path, so folders are added
 // in order.
-AssetBrowserPanel::Folder BuildFolderTree(const std::vector<AssetSource>& sources) {
+AssetBrowserPanel::Folder
+BuildFolderTree(const std::vector<AssetSource>& sources) {
    AssetBrowserPanel::Folder root;
    for (const AssetSource& source : sources) {
       FindFolder(root, source.path).sources.push_back(&source);
@@ -94,7 +96,8 @@ private:
 
 
 // Makes the last item a drag source for asset id, showing label while it is dragged.
-void DragAsset(const AssetId id, const std::string& label) {
+void
+DragAsset(const AssetId id, const std::string& label) {
    if (ImGui::BeginDragDropSource()) {
       ImGui::SetDragDropPayload(AssetPayloadType, &id, sizeof(id));
       ImGui::TextUnformatted(label.c_str());
@@ -107,21 +110,24 @@ void DragAsset(const AssetId id, const std::string& label) {
 // environment, clip or animation graph onto the component that uses it, a clip or bone mask
 // onto an animation graph's node, a skeleton onto a bone mask, a material onto a mesh's material
 // slot, and a texture onto a material's.
-bool IsDraggable(const AssetType type) {
+bool
+IsDraggable(const AssetType type) {
    return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture;
 }
 
 
 // Whether a source compiles into a single asset that is edited in the editor (a graph, a bone
 // mask or a material), and so is drawn as a leaf, with nothing to open.
-bool IsEditedSource(const AssetSource& source) {
+bool
+IsEditedSource(const AssetSource& source) {
    return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask || source.importer == AssetImporter::Material;
 }
 
 
 // A file name made from a name that may hold characters file names cannot (a skeleton named
 // after its root joint, "mixamorig:Hips").
-std::string MakeFileName(const std::string_view name) {
+std::string
+MakeFileName(const std::string_view name) {
    std::string fileName(name);
    for (char& c : fileName) {
       if (std::string_view(R"(<>:"/\|?*)").contains(c) || static_cast<unsigned char>(c) < 32) {
@@ -134,7 +140,8 @@ std::string MakeFileName(const std::string_view name) {
 
 // The asset that dragging a source drags: its main asset (its model, or its environment), if
 // that can be dragged.
-const AssetInfo* FindDraggableAsset(const AssetSource& source) {
+const AssetInfo*
+FindDraggableAsset(const AssetSource& source) {
    if (!source.assets.empty() && IsDraggable(source.assets.front().type)) {
       return &source.assets.front();
    }
@@ -145,7 +152,8 @@ const AssetInfo* FindDraggableAsset(const AssetSource& source) {
 // The joint whose movement becomes root motion, chosen from the model's joints, indented to
 // show the hierarchy. A joint named in the settings but not in the list (the model has not
 // compiled, or no longer has it) is still shown, so that it is not lost by opening the combo.
-void DrawRootJointRow(std::string& joint, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+void
+DrawRootJointRow(std::string& joint, const std::span<const AssetBrowserPanel::JointChoice> joints) {
    Widgets::Row("Joint");
    const bool isKnown = joint.empty() || std::ranges::contains(joints, joint, &AssetBrowserPanel::JointChoice::name);
    std::string preview = joint.empty() ? "(none)" : joint;
@@ -175,7 +183,8 @@ void DrawRootJointRow(std::string& joint, const std::span<const AssetBrowserPane
 
 
 // Rows for root motion settings, in a PropertyTable.
-void DrawRootMotionRows(RootMotionSettings& settings, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+void
+DrawRootMotionRows(RootMotionSettings& settings, const std::span<const AssetBrowserPanel::JointChoice> joints) {
    DrawRootJointRow(settings.joint, joints);
 
    Widgets::Row("Translation");
@@ -204,7 +213,8 @@ void DrawRootMotionRows(RootMotionSettings& settings, const std::span<const Asse
 
 // Rows for making a clip additive, in a PropertyTable. clips names the model's clips, to choose
 // a reference clip from.
-void DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::string> clips) {
+void
+DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::string> clips) {
    static constexpr std::array<const char*, 2> references = {"Rest Pose", "Clip Frame"};
    int reference = static_cast<int>(settings.reference);
    if (Widgets::Combo("Reference", reference, references)) {
@@ -237,7 +247,8 @@ void DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::str
 // One clip's settings: its own root motion, if it overrides the model's, and whether it is
 // additive. Its events are edited in the clip viewer, where they can be placed while watching
 // the clip.
-void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints, const std::span<const std::string> clips) {
+void
+DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints, const std::span<const std::string> clips) {
    if (const PropertyTable table("Clip"); table) {
       bool hasOwnRootMotion = settings.rootMotion.has_value();
       if (Widgets::Checkbox("Own Root Motion", hasOwnRootMotion)) {
@@ -267,7 +278,8 @@ void DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings
 // Gives the settings being edited the clips' events as saved. The clip viewer edits and saves
 // events itself, so the copy here follows the saved ones: applying it then neither applies nor
 // undoes changes made there.
-void SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
+void
+SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
    for (auto clip = edited.clips.begin(); clip != edited.clips.end();) {
       const auto savedClip = saved.clips.find(clip->first);
       clip->second.events = savedClip != saved.clips.end() ? savedClip->second.events : std::vector<ClipEvent>{};
@@ -293,7 +305,8 @@ AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, RefreshCallback on
 , m_OnOpenMaterial(std::move(onOpenMaterial)) {}
 
 
-void AssetBrowserPanel::InvalidateAssets(std::span<const AssetId>) {
+void
+AssetBrowserPanel::InvalidateAssets(std::span<const AssetId>) {
    // The skeletons may have changed. Read again when next drawn.
    m_JointsSource = {};
    m_MaskJointsSkeleton = {};
@@ -303,7 +316,8 @@ void AssetBrowserPanel::InvalidateAssets(std::span<const AssetId>) {
 // Saving changes a source's file, which the tree is drawn from, so buttons and menus only note
 // what was asked for, and it is done once the panel has been drawn. Compiles are only asked
 // for: the editor starts them between frames.
-void AssetBrowserPanel::OnImGui(EditorContext&) {
+void
+AssetBrowserPanel::OnImGui(EditorContext&) {
    if (ImGui::Button("Refresh")) {
       m_IsRefreshRequested = true;
    }
@@ -421,12 +435,14 @@ void AssetBrowserPanel::OnImGui(EditorContext&) {
 
 // Its files are being read, and its compiled files written, on other threads, so it is not
 // changed until the compile is done (see "Compiling in the background" in AssetDatabase.h).
-bool AssetBrowserPanel::IsBeingCompiled(const AssetSource& source) const {
+bool
+AssetBrowserPanel::IsBeingCompiled(const AssetSource& source) const {
    return m_Database.IsCompiling(source.id);
 }
 
 
-void AssetBrowserPanel::DrawFolder(const Folder& folder, const std::filesystem::path& folderPath) {
+void
+AssetBrowserPanel::DrawFolder(const Folder& folder, const std::filesystem::path& folderPath) {
    const ImGuiTreeNodeFlags folderFlags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_DefaultOpen;
    for (const Folder& subfolder : folder.folders) {
       const std::filesystem::path subfolderPath = folderPath / Filesystem::FromUtf8(subfolder.name);
@@ -455,7 +471,8 @@ void AssetBrowserPanel::DrawFolder(const Folder& folder, const std::filesystem::
 
 // A graph source is drawn as a leaf: its one asset is the graph itself, so there is nothing to
 // open, and a double-click opens the graph in the graph panel instead.
-void AssetBrowserPanel::DrawSource(const AssetSource& source) {
+void
+AssetBrowserPanel::DrawSource(const AssetSource& source) {
    const ScopedId id(&source);
    const bool isGraph = source.importer == AssetImporter::Graph;
    ImGuiTreeNodeFlags flags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
@@ -567,7 +584,8 @@ void AssetBrowserPanel::DrawSource(const AssetSource& source) {
 }
 
 
-void AssetBrowserPanel::LoadJoints(const AssetSource& source) {
+void
+AssetBrowserPanel::LoadJoints(const AssetSource& source) {
    if (m_JointsSource == source.id) {
       return;
    }
@@ -600,7 +618,8 @@ void AssetBrowserPanel::LoadJoints(const AssetSource& source) {
 
 // Root motion for the whole model, and settings for each of its clips. Clips are listed from
 // the last compile, so a model must have compiled once before its clips can be set up.
-void AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
+void
+AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
    const auto isClip = [](const AssetInfo& asset) {
       return asset.type == AssetType::Clip;
    };
@@ -644,7 +663,8 @@ void AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
 }
 
 
-void AssetBrowserPanel::DrawDetails() {
+void
+AssetBrowserPanel::DrawDetails() {
    const AssetSource* source = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
    if (source == nullptr) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
@@ -740,7 +760,8 @@ void AssetBrowserPanel::DrawDetails() {
 }
 
 
-void AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& skeleton) {
+void
+AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& skeleton) {
    const std::filesystem::path folder = source.path.parent_path();
    const std::string name = MakeFileName(std::format("{} Mask", skeleton.name));
    std::filesystem::path path = folder / Filesystem::FromUtf8(name + std::string(BoneMaskFileExtension));
@@ -757,7 +778,8 @@ void AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& s
 }
 
 
-void AssetBrowserPanel::LoadMaskJoints(const AssetId skeleton) {
+void
+AssetBrowserPanel::LoadMaskJoints(const AssetId skeleton) {
    if (m_MaskJointsSkeleton == skeleton) {
       return;
    }
@@ -784,7 +806,8 @@ void AssetBrowserPanel::LoadMaskJoints(const AssetId skeleton) {
 // The mask being edited is a copy, saved to its file only when applied, as a model's import
 // settings are. Selecting a different mask starts the copy afresh from its file. Changes made
 // to the file elsewhere while it is selected are not picked up until it is selected again.
-void AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
+void
+AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
    if (m_EditedMaskSource != source.id) {
       m_EditedMaskSource = source.id;
       m_MaskError.clear();
@@ -842,7 +865,8 @@ void AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
 // The skeleton's joints as a tree, each with its weight. A joint with no weight is left out of
 // the mask altogether, so the file lists only the joints the mask covers. Most masks cover whole
 // branches (an arm, the upper body), so each joint's menu sets its whole branch at once.
-void AssetBrowserPanel::DrawMaskWeights() {
+void
+AssetBrowserPanel::DrawMaskWeights() {
    LoadMaskJoints(m_EditedMask.skeleton);
    std::map<std::string, float, std::less<>>& weights = m_EditedMask.mask.weights;
    if (m_MaskJoints.empty()) {
@@ -938,7 +962,8 @@ void AssetBrowserPanel::DrawMaskWeights() {
 }
 
 
-void AssetBrowserPanel::CreateMaterial(const std::filesystem::path& folder, const std::string_view name, const MaterialAsset& material) {
+void
+AssetBrowserPanel::CreateMaterial(const std::filesystem::path& folder, const std::string_view name, const MaterialAsset& material) {
    const std::string fileName = MakeFileName(name);
    std::filesystem::path path = folder / Filesystem::FromUtf8(fileName + std::string(MaterialFileExtension));
    for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
