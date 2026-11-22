@@ -150,6 +150,9 @@ enum MaterialFeature : uint32_t {
    // The material has an anisotropy texture. Only set with MaterialFeatureAnisotropy.
    MaterialFeatureAnisotropyTexture = 16,
    MaterialFeatureTransmission = 32,
+   // The procedural grid pattern (MaterialGrid), drawn over the base color. Not part of OpenPBR:
+   // only Model.slang reads it.
+   MaterialFeatureGrid = 64,
 };
 
 // Which features a material uses: each layer whose weight (for anisotropy, its strength) is

@@ -45,7 +45,8 @@ namespace {
 // 22: materials' OpenPBR transmission and thickness.
 // 23: ragdolls' cone axes, relaxed rotations, relaxed springs and soft limits.
 // 25: animation graph CCD and damped least squares IK nodes.
-constexpr uint32_t s_AssetFileVersion = 25;
+// 26: materials' grid pattern.
+constexpr uint32_t s_AssetFileVersion = 26;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -368,6 +369,19 @@ WriteData(BinaryWriter& writer, const MaterialAsset& material) {
    writer.Write(material.alphaMode);
    writer.Write(material.alphaCutoff);
    writer.Write(static_cast<uint8_t>(material.isDoubleSided));
+   const MaterialGrid& grid = material.grid;
+   writer.Write(static_cast<uint8_t>(grid.isEnabled));
+   writer.Write(grid.space);
+   writer.Write(grid.cellSize);
+   writer.Write(grid.lineWidth);
+   writer.Write(grid.lineColor);
+   writer.Write(grid.subdivisions);
+   writer.Write(grid.secondaryLineWidth);
+   writer.Write(grid.secondaryStrength);
+   writer.Write(grid.checkerStrength);
+   writer.Write(grid.floorColor);
+   writer.Write(grid.wallColor);
+   writer.Write(grid.blendSharpness);
 }
 
 
@@ -427,6 +441,19 @@ ReadData(BinaryReader& reader, MaterialAsset& material) {
    material.alphaMode = ReadEnum(reader, AlphaMode::Blend, "A material's alpha mode");
    material.alphaCutoff = reader.Read<float>();
    material.isDoubleSided = ReadFlag(reader);
+   MaterialGrid& grid = material.grid;
+   grid.isEnabled = ReadFlag(reader);
+   grid.space = ReadEnum(reader, GridSpace::Object, "A material's grid space");
+   grid.cellSize = reader.Read<float>();
+   grid.lineWidth = reader.Read<float>();
+   grid.lineColor = reader.Read<std::array<float, 3>>();
+   grid.subdivisions = reader.Read<uint32_t>();
+   grid.secondaryLineWidth = reader.Read<float>();
+   grid.secondaryStrength = reader.Read<float>();
+   grid.checkerStrength = reader.Read<float>();
+   grid.floorColor = reader.Read<std::array<float, 3>>();
+   grid.wallColor = reader.Read<std::array<float, 3>>();
+   grid.blendSharpness = reader.Read<float>();
 }
 
 

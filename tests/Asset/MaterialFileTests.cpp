@@ -68,6 +68,20 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    material.alphaMode = pk::AlphaMode::Mask;
    material.alphaCutoff = 0.25f;
    material.isDoubleSided = true;
+   material.grid = {
+      .isEnabled = true,
+      .space = pk::GridSpace::Object,
+      .cellSize = 0.5f,
+      .lineWidth = 0.03f,
+      .lineColor = {0.1f, 0.2f, 0.3f},
+      .subdivisions = 10,
+      .secondaryLineWidth = 0.005f,
+      .secondaryStrength = 0.75f,
+      .checkerStrength = 0.2f,
+      .floorColor = {0.9f, 0.8f, 0.7f},
+      .wallColor = {0.6f, 0.5f, 0.4f},
+      .blendSharpness = 16.0f,
+   };
 
    const std::string text = pk::WriteMaterialSource(material);
    CHECK(text.find(R"("format": "Pikzel Material")") != std::string::npos);
@@ -83,6 +97,8 @@ TEST_CASE("Material files round-trip every field, but not the name", "[asset][ma
    CHECK(text.find(R"("transmission_depth": 0.02)") != std::string::npos);
    CHECK(text.find(R"("thickness": 0.05)") != std::string::npos);
    CHECK(text.find(R"("alpha_mode": "Mask")") != std::string::npos);
+   CHECK(text.find(R"("grid_space": "Object")") != std::string::npos);
+   CHECK(text.find(R"("grid_subdivisions": 10)") != std::string::npos);
    // Floats are written in their shortest form, not as the doubles they widen to.
    CHECK(text.find("0.8,") != std::string::npos);
    CHECK(text.find("Brick") == std::string::npos);
@@ -101,6 +117,13 @@ TEST_CASE("Material file fields left out take OpenPBR's defaults", "[asset][mate
    CHECK(material == expected);
    CHECK(expected.baseColor == std::array{0.8f, 0.8f, 0.8f});
    CHECK(expected.specularIor == 1.5f);
+}
+
+
+TEST_CASE("Material files written before the grid pattern have none", "[asset][material]") {
+   const pk::MaterialAsset material = pk::ParseMaterialSource(R"({"format": "Pikzel Material", "version": 2, "base_color": [0.5, 0.5, 0.5]})");
+   CHECK(material.grid == pk::MaterialGrid{});
+   CHECK_FALSE(material.grid.isEnabled);
 }
 
 
@@ -174,6 +197,18 @@ TEST_CASE("Material files that are not, or hold bad values, are rejected", "[ass
    CHECK_THROWS_AS(parse(R"(, "transmission_weight_texture": "nonsense")"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"(, "thickness": -1)"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"(, "thickness_texture": 5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_enabled": 1)"), std::runtime_error);
+   CHECK_THROWS_WITH(parse(R"(, "grid_space": "Screen")"), ContainsSubstring("World or Object"));
+   CHECK_THROWS_AS(parse(R"(, "grid_cell_size": 0)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_line_width": -0.01)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_line_color": [0, 0, 1.5])"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_subdivisions": 0)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_subdivisions": 2.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_subdivisions": -4)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_secondary_strength": 1.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_checker_strength": -0.5)"), std::runtime_error);
+   CHECK_THROWS_AS(parse(R"(, "grid_blend_sharpness": 0.5)"), std::runtime_error);
+   CHECK_THROWS_WITH(parse(R"(, "alpha_mode": "Additive")"), ContainsSubstring("Opaque, Mask or Blend"));
    // OpenPBR allows these beyond the usual 0 to 1 (and 1 to 3 for the index of refraction).
    CHECK(parse(R"(, "emission_color": [10, 5, 0])").emissionColor[0] == 10.0f);
    CHECK(parse(R"(, "specular_weight": 2)").specularWeight == 2.0f);

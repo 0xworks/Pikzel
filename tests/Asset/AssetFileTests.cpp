@@ -153,6 +153,20 @@ TEST_CASE("Compiled materials round-trip", "[asset][file]") {
       .alphaMode = pk::AlphaMode::Mask,
       .alphaCutoff = 0.25f,
       .isDoubleSided = true,
+      .grid = {
+         .isEnabled = true,
+         .space = pk::GridSpace::Object,
+         .cellSize = 2.0f,
+         .lineWidth = 0.04f,
+         .lineColor = {0.3f, 0.2f, 0.1f},
+         .subdivisions = 8,
+         .secondaryLineWidth = 0.02f,
+         .secondaryStrength = 0.25f,
+         .checkerStrength = 0.3f,
+         .floorColor = {0.5f, 0.6f, 0.7f},
+         .wallColor = {0.7f, 0.6f, 0.5f},
+         .blendSharpness = 4.0f,
+      },
    };
 
    const pk::MaterialAsset loaded = pk::DeserializeAsset<pk::MaterialAsset>(pk::SerializeAsset(s_Id, material), s_Id);

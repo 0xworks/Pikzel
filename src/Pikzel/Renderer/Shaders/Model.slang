@@ -18,6 +18,7 @@
 // entity at each pixel, for picking in the editor. It has the shadow pass's layout, with the
 // camera's view-projection in place of a light's.
 
+import GridPattern;
 import Pbr;
 
 // Must match s_MaxLights in GpuLight.h.
@@ -156,13 +157,34 @@ struct MaterialConstants {
    // In metres in the mesh's own space, multiplied with the green channel of its texture. 0 for a
    // thin-walled surface.
    float transmissionThickness;
-   float2 padding;
+   // The grid pattern (MATERIAL_FEATURE_GRID; see GridPattern in GridPattern.slang). The cell
+   // size is in metres, and the line widths are fractions of their cells.
+   float gridCellSize;
+   float gridSubdivisions;
+   float3 gridLineColor;
+   float gridLineWidth;
+   float3 gridFloorColor;
+   float gridSecondaryLineWidth;
+   float3 gridWallColor;
+   float gridSecondaryStrength;
+   float gridCheckerStrength;
+   float gridBlendSharpness;
+   // GRID_SPACE_WORLD or GRID_SPACE_OBJECT.
+   uint gridSpace;
+   float padding;
 };
 
 // The material has an anisotropy texture, whose direction replaces the tangent's. A white
 // placeholder would read as a direction of (1, 1), so without one the shader must not read
 // it. Must match MaterialFeature in GpuAssets.h.
 static const uint MATERIAL_FEATURE_ANISOTROPY_TEXTURE = 16;
+// The material draws a procedural grid over its base color. Must match MaterialFeature in
+// GpuAssets.h.
+static const uint MATERIAL_FEATURE_GRID = 64;
+
+// Must match GridSpace in AssetTypes.h.
+static const uint GRID_SPACE_WORLD = 0;
+static const uint GRID_SPACE_OBJECT = 1;
 
 [[vk::push_constant]] ConstantBuffer<DrawConstants> g_Draw : register(b0, space0);
 ConstantBuffer<FrameConstants> g_Frame : register(b0, space1);
@@ -230,6 +252,9 @@ struct VertexOutput {
    float3 normal : NORMAL;
    float4 tangent : TANGENT;
    float2 uv : TEXCOORD0;
+   // The position in the mesh's own space, scaled by the model matrix's scale but not turned or
+   // moved, for a grid pattern fixed to the object whose cells stay a set size in metres.
+   float3 objectPosition : TEXCOORD1;
 };
 
 // Normalises a vector, leaving a zero vector zero instead of making it NaN.
@@ -520,6 +545,14 @@ float3 SampleTransmission(Surface surface, float3 worldPosition, float3 v) {
    return g_SceneColor.SampleLevel(g_SceneColorSampler, uv, level).rgb;
 }
 
+// The scale along each of the mesh's axes: the lengths of the model matrix's first three rows,
+// which are where the mesh's x, y and z axes end up in the world (see GetScaleAlongNormal for
+// the same idea along any direction). Assumes the matrix has no shear, as transforms built from
+// a translation, rotation and scale do not.
+float3 GetModelScale() {
+   return float3(length(g_Draw.model[0].xyz), length(g_Draw.model[1].xyz), length(g_Draw.model[2].xyz));
+}
+
 [shader("vertex")]
 VertexOutput VertexMain(VertexInput input) {
    const float4 worldPosition = mul(float4(input.position, 1.0), g_Draw.model);
@@ -541,7 +574,37 @@ VertexOutput VertexMain(VertexInput input) {
    // cross product, which does not mirror, so its sign must flip instead.
    output.tangent.w = g_Draw.isMirrored != 0 ? -input.tangent.w : input.tangent.w;
    output.uv = input.uv;
+   output.objectPosition = input.position * GetModelScale();
    return output;
+}
+
+// The grid pattern drawn over a surface's base color (see ApplyGridPattern). In object space,
+// the world-space normal is turned into the mesh's space: with the scale divided out, the model
+// matrix's rows are an orthonormal rotation R taking mesh directions to world ones, and its
+// inverse is its transpose, so each mesh-space component is the dot product with a row.
+//
+// The interpolated vertex normal chooses between the projections, not the normal-mapped one,
+// so that a bumpy normal map does not break up the lines. On a smooth-shaded mesh with sharp
+// corners, such as a box whose normals are averaged at its corners, the projections blend
+// across each face; give such meshes hard edges, or raise the blend sharpness.
+float3 ApplyMaterialGrid(const float3 color, const VertexOutput input, const float3 worldNormal) {
+   GridPattern pattern;
+   pattern.lineColor = g_Material.gridLineColor;
+   pattern.floorColor = g_Material.gridFloorColor;
+   pattern.wallColor = g_Material.gridWallColor;
+   pattern.cellSize = g_Material.gridCellSize;
+   pattern.subdivisions = g_Material.gridSubdivisions;
+   pattern.lineWidth = g_Material.gridLineWidth;
+   pattern.secondaryLineWidth = g_Material.gridSecondaryLineWidth;
+   pattern.secondaryStrength = g_Material.gridSecondaryStrength;
+   pattern.checkerStrength = g_Material.gridCheckerStrength;
+   pattern.blendSharpness = g_Material.gridBlendSharpness;
+   if (g_Material.gridSpace == GRID_SPACE_OBJECT) {
+      const float3 scale = max(GetModelScale(), 1e-20);
+      const float3 objectNormal = float3(dot(worldNormal, g_Draw.model[0].xyz / scale.x), dot(worldNormal, g_Draw.model[1].xyz / scale.y), dot(worldNormal, g_Draw.model[2].xyz / scale.z));
+      return ApplyGridPattern(pattern, color, input.objectPosition, objectNormal);
+   }
+   return ApplyGridPattern(pattern, color, input.worldPosition, worldNormal);
 }
 
 [shader("fragment")]
@@ -585,6 +648,11 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    surface.features = g_Material.features;
    surface.baseWeight = g_Material.baseWeight;
    surface.baseColor = g_Material.baseColor * baseColorTexel.rgb;
+   // The branch goes the same way for every pixel of a draw, so the pattern's derivatives are
+   // well defined inside it (see GridPattern.slang).
+   if ((g_Material.features & MATERIAL_FEATURE_GRID) != 0) {
+      surface.baseColor = ApplyMaterialGrid(surface.baseColor, input, normalize(input.normal));
+   }
    surface.baseMetalness = saturate(g_Material.baseMetalness * metalnessRoughness.b);
    surface.baseDiffuseRoughness = g_Material.baseDiffuseRoughness;
    surface.specularWeight = g_Material.specularWeight * g_SpecularWeight.Sample(g_Sampler, input.uv).a;

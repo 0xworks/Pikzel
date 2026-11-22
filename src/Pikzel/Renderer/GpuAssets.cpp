@@ -5,6 +5,7 @@
 #include <rtm/matrix3x4f.h>
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -52,7 +53,18 @@ struct MaterialConstants {
    float transmissionWeight;
    float transmissionDepth;
    float transmissionThickness;
-   std::array<float, 2> padding;
+   float gridCellSize;
+   float gridSubdivisions;
+   std::array<float, 3> gridLineColor;
+   float gridLineWidth;
+   std::array<float, 3> gridFloorColor;
+   float gridSecondaryLineWidth;
+   std::array<float, 3> gridWallColor;
+   float gridSecondaryStrength;
+   float gridCheckerStrength;
+   float gridBlendSharpness;
+   uint32_t gridSpace;
+   float padding;
 };
 
 static_assert(offsetof(MaterialConstants, baseColor) == 0);
@@ -89,8 +101,19 @@ static_assert(offsetof(MaterialConstants, transmissionColor) == 160);
 static_assert(offsetof(MaterialConstants, transmissionWeight) == 172);
 static_assert(offsetof(MaterialConstants, transmissionDepth) == 176);
 static_assert(offsetof(MaterialConstants, transmissionThickness) == 180);
+static_assert(offsetof(MaterialConstants, gridCellSize) == 184);
+static_assert(offsetof(MaterialConstants, gridSubdivisions) == 188);
+static_assert(offsetof(MaterialConstants, gridLineColor) == 192);
+static_assert(offsetof(MaterialConstants, gridLineWidth) == 204);
+static_assert(offsetof(MaterialConstants, gridFloorColor) == 208);
+static_assert(offsetof(MaterialConstants, gridSecondaryLineWidth) == 220);
+static_assert(offsetof(MaterialConstants, gridWallColor) == 224);
+static_assert(offsetof(MaterialConstants, gridSecondaryStrength) == 236);
+static_assert(offsetof(MaterialConstants, gridCheckerStrength) == 240);
+static_assert(offsetof(MaterialConstants, gridBlendSharpness) == 244);
+static_assert(offsetof(MaterialConstants, gridSpace) == 248);
 // Padded to whole 16-byte rows, as constant buffers are.
-static_assert(sizeof(MaterialConstants) == 192);
+static_assert(sizeof(MaterialConstants) == 256);
 
 }
 
@@ -117,6 +140,9 @@ GetMaterialFeatures(const MaterialAsset& material) {
    // below its factor (glTF's factor defaults to 1 and is usually left there when the texture
    // holds the metalness), so only a factor of 1 with no texture rules transmission out.
    const bool isWhollyMetallic = material.baseMetalness >= 1.0f && !material.metalnessRoughnessTexture;
+   if (material.grid.isEnabled) {
+      features |= MaterialFeatureGrid;
+   }
    if (material.transmissionWeight > 0.0f && !isWhollyMetallic) {
       features |= MaterialFeatureTransmission;
    }
@@ -282,6 +308,11 @@ MakeMaterialConstants(const MaterialAsset& material) {
    const auto& color = material.emissionColor;
    const float luminance = material.emissionLuminance;
    const bool hasThickness = !material.isThinWalled && material.transmissionThickness > 0.0f;
+   // The shader measures line widths as fractions of their cells, which is what the pristine
+   // grid works in (see GridPattern.slang). One subdivision would draw the finer lines over the
+   // main ones, so it turns them off instead.
+   const MaterialGrid& grid = material.grid;
+   const float secondaryCellSize = grid.cellSize / static_cast<float>(std::max(grid.subdivisions, 1u));
    return {
       .baseColor = material.baseColor,
       .baseWeight = material.baseWeight,
@@ -323,7 +354,18 @@ MakeMaterialConstants(const MaterialAsset& material) {
       // makes it (see EvaluateTransmissionAbsorption). So is a solid's without a thickness yet.
       .transmissionDepth = hasThickness ? material.transmissionDepth : 0.0f,
       .transmissionThickness = hasThickness ? material.transmissionThickness : 0.0f,
-      .padding = {},
+      .gridCellSize = grid.cellSize,
+      .gridSubdivisions = static_cast<float>(grid.subdivisions),
+      .gridLineColor = grid.lineColor,
+      .gridLineWidth = grid.lineWidth / grid.cellSize,
+      .gridFloorColor = grid.floorColor,
+      .gridSecondaryLineWidth = grid.secondaryLineWidth / secondaryCellSize,
+      .gridWallColor = grid.wallColor,
+      .gridSecondaryStrength = grid.subdivisions > 1 ? grid.secondaryStrength : 0.0f,
+      .gridCheckerStrength = grid.checkerStrength,
+      .gridBlendSharpness = grid.blendSharpness,
+      .gridSpace = static_cast<uint32_t>(grid.space),
+      .padding = 0.0f,
    };
 }
 

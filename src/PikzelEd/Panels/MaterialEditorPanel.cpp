@@ -642,6 +642,41 @@ MaterialEditorPanel::DrawProperties() {
       ImGui::EndDisabled();
    }
 
+   ImGui::SeparatorText("Grid Pattern");
+   if (const PropertyTable table("Grid Pattern"); table) {
+      MaterialGrid& grid = material.grid;
+      Widgets::Checkbox("Enabled", grid.isEnabled);
+      ImGui::SetItemTooltip("Draws a procedural grid over the base color, for blocking out levels and prototypes. It needs no texture coordinates: it is projected along the three axes.");
+      ImGui::BeginDisabled(!grid.isEnabled);
+      constexpr std::array<const char*, 2> spaces = {"World", "Object"};
+      int space = static_cast<int>(grid.space);
+      if (Widgets::Combo("Space", space, spaces)) {
+         grid.space = static_cast<GridSpace>(space);
+      }
+      ImGui::SetItemTooltip("World: fixed in the world, so lines continue from one object to the next. Object: moves and turns with the object; cells keep their size whatever its scale.");
+      const Widgets::FloatSettings length = {.speed = 0.001f, .min = 0.001f, .max = 100.0f, .format = "%.3f m", .isLogarithmic = true};
+      Widgets::Float("Cell Size", grid.cellSize, length);
+      Widgets::Float("Line Width", grid.lineWidth, {.speed = 0.0005f, .min = 0.0f, .max = 1.0f, .format = "%.3f m"});
+      Widgets::LinearColor("Line Color", grid.lineColor);
+      if (Widgets::Uint32("Subdivisions", grid.subdivisions)) {
+         grid.subdivisions = std::clamp(grid.subdivisions, 1u, 1000u);
+      }
+      ImGui::SetItemTooltip("How many finer cells each cell is divided into along each side. 1 for no finer lines.");
+      ImGui::BeginDisabled(grid.subdivisions <= 1);
+      Widgets::Float("Fine Line Width", grid.secondaryLineWidth, {.speed = 0.0005f, .min = 0.0f, .max = 1.0f, .format = "%.3f m"});
+      Widgets::Float("Fine Line Strength", grid.secondaryStrength, unitRange);
+      ImGui::EndDisabled();
+      Widgets::Float("Checker Strength", grid.checkerStrength, unitRange);
+      ImGui::SetItemTooltip("How much darker alternate cells are.");
+      Widgets::LinearColor("Floor Color", grid.floorColor);
+      ImGui::SetItemTooltip("Multiplies the base color on surfaces facing up or down.");
+      Widgets::LinearColor("Wall Color", grid.wallColor);
+      ImGui::SetItemTooltip("Multiplies the base color on the other surfaces.");
+      Widgets::Float("Blend Sharpness", grid.blendSharpness, {.speed = 0.1f, .min = 1.0f, .max = 64.0f, .format = "%.1f"});
+      ImGui::SetItemTooltip("How sharply the pattern changes between surfaces facing different ways. Low values blend the projections across curved and sloping surfaces.");
+      ImGui::EndDisabled();
+   }
+
    ImGui::SeparatorText("Rendering");
    if (const PropertyTable table("Rendering"); table) {
       DrawTextureRow("Occlusion Map", material.occlusionTexture, ColorSpace::Linear);
