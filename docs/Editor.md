@@ -18,6 +18,7 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | `ImGuiLayer` | `PikzelImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
 | `ImGuiRenderer`, `ImGuiImage` | `PikzelImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
 | `Theme` | `PikzelImGui/Theme.h` | Colors, sizes and fonts, in one place. |
+| `Branding` | `PikzelImGui/Branding.h` | Draws the Pikzel mark and wordmark from their geometry. |
 | `_lp` | `PikzelImGui/LogicalPixels.h` | Sizes in logical pixels, scaled for the display. |
 | `Widgets`, `PropertyTable`, `EditResult` | `PikzelImGui/Widgets.h` | The standard property editors every panel is built from. |
 | `DrawField`, `RotationEditor` | `PikzelImGui/FieldWidgets.h` | A property row for a described field of any struct, chosen by its `FieldType`; rotations edited as Euler angles. |
@@ -77,6 +78,10 @@ Consistency comes from conventions captured in code, not from abstraction:
 **Theme.** `Theme::ApplyStyle()` fills ImGui's global style, so ImGui's own widgets match. What the style has no slot for (axis colors, muted text, warnings) is named in `Theme`, and editor code uses those names, never literal colors. Colors are written in sRGB, as in any color picker.
 
 Sizes are written in logical pixels with the `_lp` literal, in the theme and in panels alike. See "Display scaling" below.
+
+**Branding.** The accent, which marks selection, focus and active controls, is the indigo of the Pikzel mark (see `docs/branding/README.md`), and the mark's colours are named in `Theme` alongside it. Coral, the mark's other colour, is kept out of the interface's states: it is too close to the X axis red. The launcher shows the wordmark across its top, and the editor's menu bar starts with the mark. Both are drawn with ImGui's draw list straight from the SVGs' polygons (`Branding::DrawMark`, `Branding::DrawWordmark`), so they are sharp at any display scale with no SVG rasteriser and no texture. Where faces of the cube meet, ImGui's anti-aliasing would let the background show through as a faint seam, so the cube's outline is filled first and its faces drawn over it.
+
+On Windows the executable and its windows get the mark as their icon from `src/PikzelEd/Resources/PikzelEd.ico`, embedded by `PikzelEd.rc` under the name `GLFW_ICON`, which GLFW looks for when it registers its window class, so no code sets it. The `.ico` is generated from the SVGs by `docs/branding/make_icon.py`, with each size drawn from the geometry rather than scaled down from the largest; at 16 pixels it uses the flat, pixel-snapped mark.
 
 **Fonts.** Interface text is Noto Sans, a proportional font designed for screen text. Its digits are all the same width, so a number being dragged in the properties panel does not shift sideways as its digits change. Console messages are Cascadia Mono, a monospaced font (`Theme::GetMonoFont()`, drawn with a `ScopedFont`). Both are under the SIL Open Font License and are kept in the repository, in `src/PikzelImGui/Resources/Fonts` with their licences and where they came from. They are not downloaded at build time because neither project publishes a font on its own: Cascadia's release is a 150 MB archive of every weight and format. The build copies them to a `Fonts` folder in the shared runtime output directory, next to every executable, as it does with shaders.
 

@@ -50,6 +50,7 @@ private:
    };
 
    void DrawUi();
+   void DrawHeader();
    void DrawRecentProjects(float width, float height);
    void DrawActions();
    void DrawNewProjectPopup();

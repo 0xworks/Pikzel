@@ -1,0 +1,7 @@
+// The editor's icon, built from docs/branding by docs/branding/make_icon.py.
+//
+// Windows shows the first icon resource in an executable as its icon in Explorer. GLFW also
+// looks for one named GLFW_ICON when it registers its window class, and uses it for every
+// window it creates, so the launcher and editor windows, and their taskbar buttons, get it
+// with no code.
+GLFW_ICON ICON "PikzelEd.ico"
