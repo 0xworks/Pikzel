@@ -1,0 +1,105 @@
+using System;
+using System.Numerics;
+
+using Pikzel.Interop;
+
+namespace Pikzel {
+
+// Which way a ragdoll lies, by its pelvis: for choosing a get-up (Ragdoll.TryGetFacing).
+public enum RagdollFacing {
+   // On its back.
+   Up,
+   // On its front.
+   Down,
+}
+
+// A character's ragdoll: an entity with a Ragdoll component (see "Ragdolls" in docs/Physics.md).
+//
+// Switching it on is setting IsSimulated, from the generated half; this half pushes its bones
+// about. A hit from a ray or sphere cast says which bone it struck (PhysicsHit.Bone), so a shot
+// can switch a character to its ragdoll and push the bone it hit, in the same frame:
+//
+//    if (Physics.CastRay(origin, direction, 100.0f, out PhysicsHit hit) && hit.Bone >= 0) {
+//       Ragdoll ragdoll = hit.Entity.Get<Ragdoll>();
+//       ragdoll.IsSimulated = true;
+//       ragdoll.ApplyImpulse(hit.Bone, direction * 50.0f, hit.Point);
+//    }
+//
+// Bones are numbered as the ragdoll asset lists them; FindBone finds one by its joint's name.
+// They come from the asset, which is loaded the first time the ragdoll is updated, so a ragdoll
+// has no bones in the frame it is added. Impulses are kept until the frame's physics step and
+// given to the bones then, once they are simulating: one to a ragdoll that is not simulating by
+// then is dropped. For many characters at once, Physics.Blast.
+//
+// This is the hand-written half of the Ragdoll component. Its settings (Asset, IsSimulated,
+// BlendInTime and the rest) are in the generated half (Generated/Components.g.cs).
+public readonly partial struct Ragdoll {
+   // Whether the entity has a Ragdoll component. Unlike using a missing one, asking does not log.
+   public bool Exists => Entity.Has<Ragdoll>();
+
+   // How many bones the ragdoll has: 0 until its asset is loaded.
+   public unsafe int BoneCount {
+      get {
+         int count = 0;
+         Bootstrap.Native.GetRagdollBoneCount(ScriptRuntime.RequireContext(), Entity.Handle, &count);
+         return count;
+      }
+   }
+
+   // The bone for the skeleton joint named name, or -1 if the ragdoll has none (or no asset yet).
+   // Look bones up once and keep the numbers, as for collision layers.
+   public unsafe int FindBone(string name) {
+      Span<byte> buffer = stackalloc byte[NativeText.StackBufferSize];
+      ReadOnlySpan<byte> utf8 = NativeText.Encode(name, buffer);
+      fixed (byte* text = utf8) {
+         return Bootstrap.Native.FindRagdollBone(ScriptRuntime.RequireContext(), Entity.Handle, text, utf8.Length);
+      }
+   }
+
+   // The name of a bone's joint, or null if there is no such bone.
+   public unsafe string? GetBoneName(int bone) {
+      byte* name = null;
+      int length = 0;
+      if (Bootstrap.Native.GetRagdollBoneName(ScriptRuntime.RequireContext(), Entity.Handle, bone, &name, &length) == 0) {
+         return null;
+      }
+      return Bootstrap.StringFromNative(name, length);
+   }
+
+   // Where a bone's body is, in world space (its joint's position and rotation), while the
+   // ragdoll has bodies: from when it is first simulated until it is switched off and blended out.
+   public unsafe bool TryGetBonePose(int bone, out Vector3 position, out Quaternion rotation) {
+      Vector3 p = default;
+      Quaternion r = Quaternion.Identity;
+      bool isFound = Bootstrap.Native.GetRagdollBonePose(ScriptRuntime.RequireContext(), Entity.Handle, bone, &p, &r) != 0;
+      position = p;
+      rotation = r;
+      return isFound;
+   }
+
+   // Pushes a bone through its centre of mass, with an impulse in newton seconds, at the next
+   // physics step (see above).
+   public unsafe void ApplyImpulse(int bone, Vector3 impulse) {
+      Bootstrap.Native.ApplyRagdollImpulse(ScriptRuntime.RequireContext(), Entity.Handle, bone, &impulse, null);
+   }
+
+   // As above, through point, in world space: off the centre of mass, it spins the bone too.
+   public unsafe void ApplyImpulse(int bone, Vector3 impulse, Vector3 point) {
+      Bootstrap.Native.ApplyRagdollImpulse(ScriptRuntime.RequireContext(), Entity.Handle, bone, &impulse, &point);
+   }
+
+   // Spins a bone, with an angular impulse in newton metre seconds about an axis in world space.
+   public unsafe void ApplyAngularImpulse(int bone, Vector3 impulse) {
+      Bootstrap.Native.ApplyRagdollAngularImpulse(ScriptRuntime.RequireContext(), Entity.Handle, bone, &impulse);
+   }
+
+   // Which way the ragdoll lies, while it has bodies.
+   public unsafe bool TryGetFacing(out RagdollFacing facing) {
+      int value = 0;
+      bool isFound = Bootstrap.Native.GetRagdollFacing(ScriptRuntime.RequireContext(), Entity.Handle, &value) != 0;
+      facing = value == 0 ? RagdollFacing.Up : RagdollFacing.Down;
+      return isFound;
+   }
+}
+
+}

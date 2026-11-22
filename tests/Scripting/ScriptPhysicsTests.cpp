@@ -1,9 +1,14 @@
+#include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Physics/RagdollDefinition.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Components/Ragdoll.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptHost.h"
@@ -15,7 +20,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -416,4 +423,54 @@ TEST_CASE("An exception in an event handler disables only that script", "[Script
    fixture.Simulate(0.5f);
    CHECK(capture.GetMessages("ThrowingEvent Ball update").size() == updates);
    CHECK(capture.GetMessages("Event Floor ContactEnd Ball").empty());
+}
+
+
+TEST_CASE("Scripts find a ragdoll's bones, push the bone a ray hit, and set off blasts", "[Scripting][Physics][Ragdoll]") {
+   PhysicsScriptFixture fixture;
+   const LogCapture capture;
+   // A character of three joints, two with bodies (Hips and Spine), high in the air.
+   const AssetId skeletonId{.High = 9, .Low = 1};
+   const AssetId ragdollId{.High = 9, .Low = 2};
+   std::vector<rtm::vqvf> restPose = {
+      rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)),
+      rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(1.0f)),
+      rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 0.2f, 0.0f), rtm::vector_set(1.0f)),
+   };
+   fixture.assets.Add(skeletonId, SkeletonAsset{.name = "Character", .skeleton = Skeleton({"Root", "Hips", "Spine"}, {NoParent, 0, 1}, std::move(restPose))});
+   RagdollDefinition definition;
+   const RagdollShape capsule{.type = RagdollShapeType::Capsule, .center = {0.0f, 0.1f, 0.0f}, .axis = {1.0f, 0.0f, 0.0f}, .radius = 0.12f, .halfLength = 0.1f};
+   definition.bones = {
+      RagdollBone{.joint = "Hips", .shape = capsule},
+      RagdollBone{.joint = "Spine", .parent = "Hips", .shape = capsule, .constraint = {.type = RagdollJointType::Ball, .axis = {0.0f, 1.0f, 0.0f}, .coneAngle = 0.5f}},
+   };
+   fixture.assets.Add(ragdollId, RagdollAsset{.name = "Character Ragdoll", .skeleton = skeletonId, .ragdoll = definition});
+
+   Scene& scene = fixture.GetScene();
+   const Entity character = scene.CreateEntity("Character");
+   scene.Get<Transform>(character).Translation = rtm::vector_set(0.0f, 5.0f, 0.0f);
+   scene.Add<Animator>(character);
+   scene.Add<SkeletonPose>(character, SkeletonPose{.Skeleton = skeletonId});
+   scene.Add<Ragdoll>(character, Ragdoll{.Asset = ragdollId});
+   scene.Add<Script>(character, Script{.ClassName = "Tests.RagdollScript"});
+
+   for (int frame = 0; frame < 5; ++frame) {
+      fixture.Frame();
+   }
+   CHECK_THAT(capture.GetMessages("Ragdoll "), Equals(std::vector<std::string>{
+                                                  "Ragdoll count=2 spine=1 missing=-1 name=Spine none=null",
+                                                  // The ray from above meets the spine first, and names the character.
+                                                  "Ragdoll hit=Character bone=1 name=Spine",
+                                                  "Ragdoll posed=True high=True facing=True",
+                                               }));
+   // Pushed in the frame it was switched on, before its bodies were dynamic.
+   CHECK(fixture.GetScene().Get<Ragdoll>(character).IsSimulated);
+   CHECK(rtm::vector_get_z(fixture.GetPhysics().GetRagdollLinearVelocity(character, 1)) > 0.1f);
+
+   // A blast from a box's -X side throws it along +X, out of reach of the character.
+   const Entity box = fixture.AddDynamicBox("Box", rtm::vector_set(20.0f, 5.0f, 0.0f), 0.25f, "Tests.BlastScript");
+   fixture.GetScene().Get<RigidBody>(box).GravityScale = 0.0f;
+   fixture.Frame();
+   fixture.Frame();
+   CHECK(rtm::vector_get_x(fixture.GetPhysics().GetLinearVelocity(box)) > 1.0f);
 }

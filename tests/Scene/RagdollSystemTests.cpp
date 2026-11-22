@@ -456,3 +456,104 @@ TEST_CASE("Ragdolls give exactly the same results on any number of threads", "[s
       CHECK(AreIdentical(play(threadCount), reference));
    }
 }
+
+
+TEST_CASE("A ragdoll's bones are found by their joints' names, from its asset", "[scene][ragdoll]") {
+   RagdollFixture fixture;
+   pk::RagdollSystem& ragdolls = fixture.world.GetRagdolls();
+   const pk::Scene& scene = fixture.GetScene();
+   CHECK(ragdolls.GetBoneCount(scene, fixture.character) == MakeDefinition().bones.size());
+   CHECK(ragdolls.FindBone(scene, fixture.character, "LeftForeArm") == s_ForeArmBone);
+   // A joint without a body is not a bone.
+   CHECK_FALSE(ragdolls.FindBone(scene, fixture.character, "Chest").has_value());
+   const std::string* name = ragdolls.GetBoneName(scene, fixture.character, s_ForeArmBone);
+   REQUIRE(name != nullptr);
+   CHECK(*name == "LeftForeArm");
+   CHECK(ragdolls.GetBoneName(scene, fixture.character, 99) == nullptr);
+
+   // An entity without a Ragdoll has no bones.
+   const pk::Entity other = fixture.GetScene().CreateEntity("Other");
+   CHECK(ragdolls.GetBoneCount(scene, other) == 0);
+   CHECK_FALSE(ragdolls.FindBone(scene, other, "Hips").has_value());
+}
+
+
+TEST_CASE("Impulses reach a ragdoll switched on in the same frame, and are dropped if it is not simulating", "[scene][ragdoll]") {
+   const bool isKinematicWhenAnimated = GENERATE(true, false);
+   CAPTURE(isKinematicWhenAnimated);
+   // High in the air, so that only the impulse moves it sideways. Without kinematic bodies while
+   // animated, its bodies are not even built when it is pushed.
+   RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
+   fixture.GetRagdoll().IsKinematicWhenAnimated = isKinematicWhenAnimated;
+   fixture.Run(5);
+   pk::RagdollSystem& ragdolls = fixture.world.GetRagdolls();
+   const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   const rtm::vector4f push = rtm::vector_set(0.0f, 0.0f, 20.0f);
+
+   SECTION("Switched on and pushed in the same frame") {
+      fixture.GetRagdoll().IsSimulated = true;
+      ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_HipsBone, push);
+      // A bone it does not have is passed over.
+      ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, 99, push);
+      fixture.Run(1);
+      CHECK(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_HipsBone)) > 0.2f);
+   }
+   SECTION("Pushed while animated, then switched on") {
+      ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_HipsBone, push);
+      ragdolls.ApplyAngularImpulse(fixture.GetScene(), fixture.character, s_HipsBone, push);
+      fixture.Run(1);
+      fixture.GetRagdoll().IsSimulated = true;
+      fixture.Run(1);
+      CHECK_THAT(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_HipsBone)), WithinAbs(0.0f, 0.01f));
+      CHECK(rtm::vector_length3(physics.GetRagdollAngularVelocity(fixture.character, s_HipsBone)) < 0.01f);
+   }
+}
+
+
+TEST_CASE("A blast throws bodies at once, and switches on and throws the ragdolls it reaches", "[scene][ragdoll]") {
+   RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
+   // A box beside the character, and one out of reach, both held in the air.
+   const auto makeBox = [&](const rtm::vector4f position) {
+      const pk::Entity box = fixture.GetScene().CreateEntity("Box");
+      fixture.GetScene().Get<pk::Transform>(box).Translation = position;
+      fixture.GetScene().Add<pk::RigidBody>(box, pk::RigidBody{.GravityScale = 0.0f});
+      fixture.GetScene().Add<pk::Collider>(box, pk::Collider{.HalfExtents = rtm::vector_set(0.2f)});
+      return box;
+   };
+   const pk::Entity nearBox = makeBox(rtm::vector_set(2.0f, 20.5f, -2.0f));
+   const pk::Entity farBox = makeBox(rtm::vector_set(20.0f, 20.5f, -2.0f));
+   fixture.Run(5);
+   pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   const pk::RagdollBlast blast{.center = rtm::vector_set(0.0f, 20.5f, -2.0f), .radius = 5.0f, .speed = 10.0f};
+
+   SECTION("Bodies and ragdolls in reach are thrown outwards") {
+      fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, blast);
+      // The box moves at once, outwards (+X) and up, by its distance: 10 m/s times 1 - 2/5.
+      const rtm::vector4f boxVelocity = physics.GetLinearVelocity(nearBox);
+      CHECK(rtm::vector_get_x(boxVelocity) > 2.0f);
+      CHECK(rtm::vector_get_y(boxVelocity) > 0.5f);
+      CHECK(rtm::vector_length3(physics.GetLinearVelocity(farBox)) < 1e-4f);
+      CHECK(fixture.GetRagdoll().IsSimulated);
+
+      fixture.Run(1);
+      // The ragdoll is thrown away from the centre (+Z), and its limbs tumble.
+      CHECK(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_HipsBone)) > 1.0f);
+      CHECK(rtm::vector_length3(physics.GetRagdollAngularVelocity(fixture.character, s_HipsBone)) > 0.5f);
+   }
+   SECTION("A blast that does not switch ragdolls on leaves animated ones be") {
+      pk::RagdollBlast gentle = blast;
+      gentle.isSwitchingOn = false;
+      fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, gentle);
+      fixture.Run(1);
+      CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   }
+   SECTION("A blast out of reach, or on other layers, does nothing to the ragdoll") {
+      pk::RagdollBlast far = blast;
+      far.center = rtm::vector_set(0.0f, 0.0f, -2.0f);
+      fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, far);
+      pk::RagdollBlast otherLayers = blast;
+      otherLayers.layerMask = ~(1u << fixture.GetRagdoll().Layer);
+      fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, otherLayers);
+      CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   }
+}

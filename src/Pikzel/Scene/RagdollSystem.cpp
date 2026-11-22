@@ -20,6 +20,7 @@
 #include <cmath>
 #include <exception>
 #include <format>
+#include <numbers>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -84,6 +85,56 @@ FromBonePose(const RagdollBonePose& bone, const rtm::vqvf& model, const Transfor
    Transform relative = RelativeTransform(world, skeletonWorld, ToTransform(model));
    relative.Scale = model.scale;
    return ToVqv(relative);
+}
+
+
+// A bone's mass, as Box3D works it out: its shape's volume, at scale, times its density.
+float
+GetBoneMass(const RagdollShape& shape, const float scale) {
+   constexpr float pi = std::numbers::pi_v<float>;
+   const float sphere = 4.0f / 3.0f * pi * shape.radius * shape.radius * shape.radius;
+   float volume = 0.0f;
+   switch (shape.type) {
+      case RagdollShapeType::Capsule:
+         volume = sphere + pi * shape.radius * shape.radius * 2.0f * shape.halfLength;
+         break;
+      case RagdollShapeType::Sphere:
+         volume = sphere;
+         break;
+      case RagdollShapeType::Box:
+         volume = 8.0f * shape.halfExtents[0] * shape.halfExtents[1] * shape.halfExtents[2];
+         break;
+   }
+   return volume * scale * scale * scale * shape.density;
+}
+
+
+// The square of a bone's radius of gyration, roughly: a third of the square of its half-size along
+// its longest axis, as for a rod spinning about its middle. Its moment of inertia is about its
+// mass times this, near enough to turn a wanted spin into an angular impulse; Box3D's own inertia
+// tensor is not exposed, and a blast's spin needs only to look right, not be exact.
+float
+GetGyrationSquared(const RagdollShape& shape, const float scale) {
+   float extent = shape.radius;
+   if (shape.type == RagdollShapeType::Capsule) {
+      extent = shape.halfLength + shape.radius;
+   } else if (shape.type == RagdollShapeType::Box) {
+      extent = std::max({shape.halfExtents[0], shape.halfExtents[1], shape.halfExtents[2]});
+   }
+   return extent * extent * scale * scale / 3.0f;
+}
+
+
+// A number from 0 to 1 that is always the same for the same character and bone, so that a blast
+// varies its spin from bone to bone, but the same blast gives the same result every run: no
+// random number generator, whose state would depend on what else used it.
+float
+HashToUnit(const uint64_t character, const uint32_t bone) {
+   uint64_t value = character ^ (static_cast<uint64_t>(bone) * 0x9E3779B97F4A7C15ull);
+   value ^= value >> 33;
+   value *= 0xFF51AFD7ED558CCDull;
+   value ^= value >> 33;
+   return static_cast<float>(value >> 40) / static_cast<float>(1ull << 24);
 }
 
 
@@ -357,6 +408,10 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          character = Character{.entity = entity};
       }
       character.lastUpdate = m_UpdateCount;
+      // Taken now, so that whatever stops this update early (the ragdoll released, not simulated)
+      // drops them, as ApplyImpulse promises.
+      const std::vector<PendingImpulse> impulses = std::exchange(character.impulses, {});
+      const std::vector<RagdollBlast> blasts = std::exchange(character.blasts, {});
       // Anything missing leaves the character without a ragdoll, and the pose to animation.
       const auto release = [&] {
          Release(physics, character);
@@ -468,6 +523,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
             physics.SetRagdollJointFriction(entity, bone, FindJointFriction(definition, definitionBone.constraint, *angles));
          }
       }
+      ApplyPending(physics, character, id, impulses, blasts);
    });
 
    // Characters whose Ragdoll, or entity, is gone.
@@ -577,6 +633,164 @@ RagdollSystem::FindRagdoll(const AssetId id) {
 const SkeletonAsset*
 RagdollSystem::FindSkeleton(const AssetId id) {
    return id.IsNull() ? nullptr : RequestSkeleton(id).Get();
+}
+
+
+const RagdollDefinition*
+RagdollSystem::FindDefinition(const Scene& scene, const Entity entity) {
+   const Ragdoll* ragdoll = scene.IsValid(entity) ? scene.TryGet<Ragdoll>(entity) : nullptr;
+   const RagdollAsset* asset = ragdoll == nullptr ? nullptr : FindRagdoll(ragdoll->Asset);
+   return asset == nullptr ? nullptr : &asset->ragdoll;
+}
+
+
+uint32_t
+RagdollSystem::GetBoneCount(const Scene& scene, const Entity entity) {
+   const RagdollDefinition* definition = FindDefinition(scene, entity);
+   return definition == nullptr ? 0 : static_cast<uint32_t>(definition->bones.size());
+}
+
+
+std::optional<uint32_t>
+RagdollSystem::FindBone(const Scene& scene, const Entity entity, const std::string_view joint) {
+   const RagdollDefinition* definition = FindDefinition(scene, entity);
+   if (definition == nullptr) {
+      return std::nullopt;
+   }
+   const auto found = std::ranges::find(definition->bones, joint, &RagdollBone::joint);
+   return found == definition->bones.end() ? std::nullopt : std::optional(static_cast<uint32_t>(found - definition->bones.begin()));
+}
+
+
+const std::string*
+RagdollSystem::GetBoneName(const Scene& scene, const Entity entity, const uint32_t bone) {
+   const RagdollDefinition* definition = FindDefinition(scene, entity);
+   return definition == nullptr || bone >= definition->bones.size() ? nullptr : &definition->bones[bone].joint;
+}
+
+
+RagdollSystem::Character&
+RagdollSystem::GetCharacter(const Scene& scene, const Entity entity) {
+   Character& character = m_Characters[scene.Get<const Id>(entity)];
+   if (character.entity != entity) {
+      character = Character{.entity = entity};
+   }
+   return character;
+}
+
+
+void
+RagdollSystem::ApplyImpulse(const Scene& scene, const Entity entity, const uint32_t bone, const rtm::vector4f impulse, const std::optional<rtm::vector4f> point) {
+   if (scene.IsValid(entity) && scene.Has<Ragdoll>(entity)) {
+      GetCharacter(scene, entity).impulses.push_back({.impulse = impulse, .point = point, .bone = bone});
+   }
+}
+
+
+void
+RagdollSystem::ApplyAngularImpulse(const Scene& scene, const Entity entity, const uint32_t bone, const rtm::vector4f impulse) {
+   if (scene.IsValid(entity) && scene.Has<Ragdoll>(entity)) {
+      GetCharacter(scene, entity).impulses.push_back({.impulse = impulse, .bone = bone, .isAngular = true});
+   }
+}
+
+
+void
+RagdollSystem::ApplyBlast(Scene& scene, PhysicsWorld& physics, const RagdollBlast& blast) {
+   PKZL_PROFILE_FUNCTION();
+   if (!(blast.radius > 0.0f)) {
+      return;
+   }
+   const rtm::vector4f up = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   // Outwards from the centre, lifted, unit length; straight up from the centre itself.
+   const auto findDirection = [&](const rtm::vector4f offset, const float distance) {
+      const rtm::vector4f outwards = distance > 1e-4f ? rtm::vector_div(offset, rtm::vector_set(distance)) : up;
+      return rtm::vector_normalize3(rtm::vector_add(outwards, rtm::vector_mul(up, blast.lift)), up);
+   };
+
+   // Bodies, at once: they are dynamic already, or never will be.
+   std::vector<Entity>& entities = m_BlastEntities;
+   physics.OverlapSphere(blast.center, blast.radius, entities, blast.layerMask);
+   for (const Entity entity : entities) {
+      if (!scene.IsValid(entity) || scene.Has<Ragdoll>(entity) || physics.GetBodyType(entity) != BodyType::Dynamic) {
+         continue;
+      }
+      const rtm::vector4f offset = rtm::vector_sub(scene.ComputeWorldTransform(entity).Translation, blast.center);
+      const float distance = rtm::vector_length3(offset);
+      const float falloff = std::max(1.0f - distance / blast.radius, 0.0f);
+      physics.ApplyImpulse(entity, rtm::vector_mul(findDirection(offset, distance), physics.GetMass(entity) * blast.speed * falloff));
+   }
+
+   // Ragdolls, once their bodies are dynamic (see ApplyPending).
+   scene.Each<Ragdoll>([&](const Entity entity, Ragdoll& ragdoll) {
+      if (ragdoll.Layer >= 32 || (blast.layerMask & (1u << ragdoll.Layer)) == 0) {
+         return;
+      }
+      const auto isNear = [&](const rtm::vector4f position) {
+         return rtm::vector_length3(rtm::vector_sub(position, blast.center)) < blast.radius;
+      };
+      Character& character = GetCharacter(scene, entity);
+      const bool isReached = character.bones.empty() ? isNear(scene.ComputeWorldTransform(entity).Translation) : std::ranges::any_of(character.bones, isNear, &RagdollBonePose::position);
+      if (!isReached) {
+         return;
+      }
+      if (blast.isSwitchingOn) {
+         ragdoll.IsSimulated = true;
+      }
+      character.blasts.push_back(blast);
+   });
+}
+
+
+void
+RagdollSystem::ApplyPending(PhysicsWorld& physics, const Character& character, const Id& id, const std::span<const PendingImpulse> impulses, const std::span<const RagdollBlast> blasts) {
+   const RagdollDefinition& definition = *character.definition;
+   const auto boneCount = static_cast<uint32_t>(definition.bones.size());
+   for (const PendingImpulse& pending : impulses) {
+      if (pending.bone >= boneCount) {
+         continue;
+      }
+      if (pending.isAngular) {
+         physics.ApplyRagdollAngularImpulse(character.entity, pending.bone, pending.impulse);
+      } else if (pending.point) {
+         physics.ApplyRagdollImpulse(character.entity, pending.bone, pending.impulse, *pending.point);
+      } else {
+         physics.ApplyRagdollImpulse(character.entity, pending.bone, pending.impulse);
+      }
+   }
+
+   const rtm::vector4f up = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   for (const RagdollBlast& blast : blasts) {
+      for (uint32_t bone = 0; bone < boneCount; ++bone) {
+         const std::optional<RagdollBonePose> pose = physics.GetRagdollBonePose(character.entity, bone);
+         if (!pose) {
+            continue;
+         }
+         const RagdollShape& shape = definition.bones[bone].shape;
+         const rtm::vector4f centerOfMass = rtm::vector_add(pose->position, rtm::quat_mul_vector3(rtm::vector_mul(rtm::vector_load3(shape.center.data()), character.builtScale), pose->rotation));
+         const rtm::vector4f offset = rtm::vector_sub(centerOfMass, blast.center);
+         const float distance = rtm::vector_length3(offset);
+         const float falloff = 1.0f - distance / blast.radius;
+         if (falloff <= 0.0f) {
+            continue;
+         }
+         const rtm::vector4f outwards = distance > 1e-4f ? rtm::vector_div(offset, rtm::vector_set(distance)) : up;
+         const rtm::vector4f direction = rtm::vector_normalize3(rtm::vector_add(outwards, rtm::vector_mul(up, blast.lift)), up);
+         const float mass = GetBoneMass(shape, character.builtScale);
+         physics.ApplyRagdollImpulse(character.entity, bone, rtm::vector_mul(direction, mass * blast.speed * falloff));
+
+         // Tipping away from the blast: about the horizontal axis at right angles to the push, the
+         // turn that carries up towards the push's horizontal direction. Each bone's turn is
+         // between 0.5 and 1.5 times the blast's spin.
+         const rtm::vector4f horizontal = rtm::vector_set(rtm::vector_get_x(outwards), 0.0f, rtm::vector_get_z(outwards));
+         if (rtm::vector_length_squared3(horizontal) < 1e-8f) {
+            continue;
+         }
+         const rtm::vector4f axis = rtm::vector_normalize3(rtm::vector_cross3(up, horizontal));
+         const float spin = blast.spin * falloff * (0.5f + HashToUnit(id.Value, bone));
+         physics.ApplyRagdollAngularImpulse(character.entity, bone, rtm::vector_mul(axis, mass * GetGyrationSquared(shape, character.builtScale) * spin));
+      }
+   }
 }
 
 

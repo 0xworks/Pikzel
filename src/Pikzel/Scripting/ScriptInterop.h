@@ -99,16 +99,30 @@ enum class ScriptBodyType : int32_t {
 };
 
 // What a ray or sphere cast hit (Pikzel.PhysicsHit): the entity whose collider it hit, the point
-// on its surface and the surface's normal there, in world space, and how far the cast travelled.
+// on its surface and the surface's normal there, in world space, how far the cast travelled, and,
+// for a ragdoll's body, which of the ragdoll's bones it was (-1 for none).
 struct ScriptHit {
    uint64_t entity = 0;
    ScriptVector3 point;
    ScriptVector3 normal;
    float distance = 0.0f;
-   int32_t reserved = 0; // makes the padding the compilers would add explicit
+   int32_t bone = -1;
 };
 
 static_assert(offsetof(ScriptHit, point) == 8 && offsetof(ScriptHit, distance) == 32 && sizeof(ScriptHit) == 40, "ScriptHit must have no hidden padding");
+
+// A blast from a point (Pikzel::RagdollBlast, Pikzel.Physics.Blast).
+struct ScriptBlast {
+   ScriptVector3 center;
+   float radius = 0.0f;
+   float speed = 0.0f;
+   float spin = 0.0f;
+   float lift = 0.0f;
+   uint32_t layerMask = 0;
+   int32_t isSwitchingOn = 0;
+};
+
+static_assert(offsetof(ScriptBlast, radius) == 12 && sizeof(ScriptBlast) == 36, "ScriptBlast must have no hidden padding");
 
 // A kind of joint component (Pikzel::JointType, in the same order).
 enum class ScriptJointType : int32_t {
@@ -256,6 +270,23 @@ struct NativeApi {
    int32_t (*getCharacterState)(ScriptContext* context, uint64_t entity, ScriptCharacterState* state);
    int32_t (*setCharacterVerticalSpeed)(ScriptContext* context, uint64_t entity, float speed);
    int32_t (*jumpCharacter)(ScriptContext* context, uint64_t entity, float speed);
+
+   // Ragdolls (see Scene/RagdollSystem.h), by bone index, as a hit names them. An entity without
+   // a Ragdoll is reported (once) and refused. Its bones come from its ragdoll asset: none while it
+   // loads. findRagdollBone returns a bone's index by its joint's name, or -1; getRagdollBoneName
+   // gives the name as a pointer to the asset's own copy, which the caller copies at once.
+   // getRagdollBonePose returns 0 while the ragdoll has no bodies. Impulses (point may be null) are
+   // kept until the ragdoll simulates, at the next physics step (see RagdollSystem::ApplyImpulse).
+   // getRagdollFacing writes 0 for face up and 1 for face down, and returns 0 while the ragdoll
+   // has no bodies. applyBlast throws bodies and ragdolls (see RagdollSystem::ApplyBlast).
+   int32_t (*getRagdollBoneCount)(ScriptContext* context, uint64_t entity, int32_t* count);
+   int32_t (*findRagdollBone)(ScriptContext* context, uint64_t entity, const char* name, int32_t length);
+   int32_t (*getRagdollBoneName)(ScriptContext* context, uint64_t entity, int32_t bone, const char** name, int32_t* length);
+   int32_t (*getRagdollBonePose)(ScriptContext* context, uint64_t entity, int32_t bone, ScriptVector3* position, ScriptQuaternion* rotation);
+   int32_t (*applyRagdollImpulse)(ScriptContext* context, uint64_t entity, int32_t bone, const ScriptVector3* impulse, const ScriptVector3* point);
+   int32_t (*applyRagdollAngularImpulse)(ScriptContext* context, uint64_t entity, int32_t bone, const ScriptVector3* impulse);
+   int32_t (*getRagdollFacing)(ScriptContext* context, uint64_t entity, int32_t* facing);
+   int32_t (*applyBlast)(ScriptContext* context, const ScriptBlast* blast);
 
    // Components (see "Component access" in docs/Scripting.md), by their index in the table of
    // components scripts know: the order of the generated C# wrappers, whose names the script
@@ -454,6 +485,7 @@ struct InteropLayout {
    int32_t updateDeltaTimeOffset = offsetof(ScriptUpdate, deltaTime);
    int32_t hitSize = sizeof(ScriptHit);
    int32_t hitDistanceOffset = offsetof(ScriptHit, distance);
+   int32_t blastSize = sizeof(ScriptBlast);
    int32_t characterStateSize = sizeof(ScriptCharacterState);
    int32_t physicsEventSize = sizeof(ScriptPhysicsEvent);
    int32_t physicsEventKindOffset = offsetof(ScriptPhysicsEvent, kind);

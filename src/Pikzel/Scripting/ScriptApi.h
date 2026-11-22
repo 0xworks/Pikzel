@@ -23,6 +23,7 @@ namespace Pikzel {
 class CameraSystem;
 class InputMap;
 class PhysicsWorld;
+class RagdollSystem;
 class Scene;
 
 // What the native API functions work on (ScriptContext in ScriptInterop.h is this). The script
@@ -49,6 +50,9 @@ struct ScriptContext {
    // The components scripts know, at the indices the generated C# wrappers use (see
    // ScriptComponents.h), resolved against the script system's registry.
    std::span<const ScriptComponentBinding> components;
+   // The characters' ragdolls, for the ragdoll functions. Null where there are none (a context
+   // made outside a World), which they report.
+   RagdollSystem* ragdolls = nullptr;
 };
 
 // A script handle for entity in the given session, and back. FromScriptHandle returns null for a

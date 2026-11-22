@@ -61,7 +61,7 @@ World::Update(InputFrame input, const float deltaTime) {
    // 3. Gameplay, only while simulating and advancing: previewing changes nothing, and paused,
    // nothing moves.
    const bool isRunningGame = m_IsSimulating && isAdvancing;
-   GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .physics = m_Physics, .deltaTime = m_DeltaTime};
+   GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .physics = m_Physics, .ragdolls = m_Ragdolls, .deltaTime = m_DeltaTime};
    if (isRunningGame) {
       PKZL_PROFILE_SCOPE("Gameplay");
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
