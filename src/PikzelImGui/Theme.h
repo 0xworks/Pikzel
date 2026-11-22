@@ -58,15 +58,34 @@ inline constexpr ImVec4 BrandIndigoDark = FromRgb(0x4F46E5);
 
 // The accent marks what is selected, active or focused: the brand indigo, a step lighter when
 // hovered and a step darker when pressed. The hovered shade sits between the cube's left face
-// and its top. Coral, the brand's other colour, is not used for state: it is too close to the
-// X axis red, and in a 3D editor red already means X.
+// and its top.
 inline constexpr ImVec4 Accent = BrandIndigo;
 inline constexpr ImVec4 AccentHovered = FromRgb(0x818CF8);
 inline constexpr ImVec4 AccentActive = BrandIndigoDark;
 
-// The outline around the selection in the viewport. Orange, as in most 3D tools, stands out
-// against most scenes and differs from the accent used for selection in lists.
-inline constexpr ImVec4 SelectionOutline = FromRgb(0xFF9A1F);
+// Coral, the brand's other colour, is kept to a few places, so that it keeps a meaning: what
+// is being worked on right now (the selection in the viewport, the field being edited), and
+// that the scene is playing. It is never used for warnings or errors, which have their own
+// colours below. It is close to the X axis red, but lighter and pinker, and the places it is
+// used are lines and fills that are never next to an axis handle for long.
+
+// The outline around the selection in the viewport. 3D tools differ here: Blender, for one,
+// outlines in orange, with the active object lighter. Coral stands out against most scenes as
+// well, carries the brand, and differs from the accent used for selection in lists.
+inline constexpr ImVec4 SelectionOutline = BrandCoral;
+
+// The border around a property field while it is being dragged or typed into. ImGui has no
+// colour for an active frame's border, so Widgets draws it (see there). Only the one field in
+// use has it, so it says which value is changing without adding borders everywhere else.
+inline constexpr ImVec4 EditingOutline = BrandCoral;
+
+// The fill of the Stop button while the scene plays, a step lighter when hovered and darker
+// when pressed. Coral rather than the accent, which the button had before, because it is the
+// one state where editing would go to a scene that is about to be put back, so it should not
+// look like any other selected toggle.
+inline constexpr ImVec4 Playing = BrandCoral;
+inline constexpr ImVec4 PlayingHovered = FromRgb(0xFB8F87);
+inline constexpr ImVec4 PlayingActive = FromRgb(0xE5574D);
 
 // The lines of the viewport's ground grid, drawn with some transparency (see ViewportGrid).
 inline constexpr ImVec4 GridLine = FromRgb(0x9A9CA3);

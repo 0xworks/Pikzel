@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PikzelImGui/Theme.h"
+
 #include <imgui.h>
 
 #include <array>
@@ -149,8 +151,15 @@ void Icon(const DuotoneIcon& icon);
 // A square button showing a duotone icon, as tall as a frame, for toolbars. It has no
 // background until it is hovered. The tooltip says what it does, since an icon alone may not.
 // A selected button is filled with the accent, for a toggle that is on, or the chosen one of a
-// set, such as the gizmo's operation.
-bool IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, bool isSelected = false);
+// set, such as the gizmo's operation. A button whose selected state means something more than
+// that can be given a fill of its own.
+struct IconButtonFill {
+   ImVec4 color = Theme::Accent;
+   ImVec4 hoveredColor = Theme::AccentHovered;
+   ImVec4 activeColor = Theme::AccentActive;
+};
+
+bool IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, bool isSelected = false, const IconButtonFill& selectedFill = {});
 
 }
 
