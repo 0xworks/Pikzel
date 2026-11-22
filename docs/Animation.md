@@ -166,7 +166,7 @@ Joints as entities would make attaching an object to a hand trivial (parent it t
 - `SkeletonPose` is the skeleton in the scene: the skeleton asset, and the current pose, each joint in the skeleton's model space. It goes on the entity the skeleton hangs from, often an "Armature" node that carries the exporter's axis change and unit scale (lying on its back, in centimetres), so its entity's space *is* the pose's space, with nothing to name or keep in step. The renderer reads the pose from here.
 - `Animator` plays a clip on a skeleton. It goes on the character, the entity that root motion moves and that tools, scripts and, later, a collider look for. It does not name its skeleton: it plays the `SkeletonPose` on its own entity or, if there is none, the first one below it, depth-first, that no other Animator is nearer to (`FindAnimatedSkeleton`).
 
-Each update every skeleton is put in its rest pose, and Animators play their clips over that. So a skeleton with no Animator, because it was removed or never added, stands in its rest pose, and its meshes are still drawn. Ragdolls write the same pose once physics has moved the limbs (see `Scene/RagdollSystem.h`), and procedural animation will too, which is why it should not belong to clip playback. (IK so far runs inside animation graphs, on the pose the graph makes.) Unity divides the work the same way: its skinned mesh renderer and root bone draw a skeleton whatever animates it, and its Animator, on the character, is optional.
+Each update every skeleton is put in its rest pose, and Animators play their clips over that. So a skeleton with no Animator, because it was removed or never added, stands in its rest pose, and its meshes are still drawn. Ragdolls write the same pose once physics has moved the limbs (see [Ragdolls](#ragdolls)), and procedural animation will too, which is why it should not belong to clip playback. (IK so far runs inside animation graphs, on the pose the graph makes.) Unity divides the work the same way: its skinned mesh renderer and root bone draw a skeleton whatever animates it, and its Animator, on the character, is optional.
 
 The earlier design kept the pose in the Animator, with a reference to the entity the skeleton hangs from. It needed two fields that meant little to anyone placing a character, could go stale when entities moved, and removing the Animator removed the pose, so the character vanished. Finding the skeleton rather than naming it costs a short walk below the Animator each update; a character has only a few entities, and that walk is cheaper than keeping a reference right.
 
@@ -469,6 +469,76 @@ Dragging a socketed entity (a sword in `mixamorig:RightHand`) onto a character o
 
 Moving between characters of one skeleton, or of skeletons too unlike to map (an unusable `Retarget`), keeps the joint name and offset as they were. This is an editor step, not a runtime one: a socket whose parent's skeleton changes by other means still resolves its joint by name only.
 
+## Ragdolls
+
+A ragdoll lets physics take a character's pose over from animation, and gives it back. What a ragdoll is made of (its asset, fitting, the bodies and joints, soft limits, the relaxed pose and blasts) is physics, and is in [Physics.md](Physics.md#ragdolls). This section is the bridge between the two: the `Ragdoll` component and the `RagdollSystem` (`Scene/RagdollSystem.h`), which reads skeletons and poses on one side and drives the physics world's ragdoll API on the other.
+
+**A system in Scene, between Animation and Physics.** Physics must not need skeletons or the asset manager, and animation must not need physics. The `RagdollSystem` sits in `Scene`, next to `AnimationSystem`, and does everything that needs both: it loads ragdoll and skeleton assets, binds the ragdoll's bones to the skeleton's joints, places bones from the current pose, gives physics kinematic targets, and writes the simulated bodies back into the pose, blending as it goes. `World` runs it on both sides of the physics step (`World::GetRagdolls` reaches it):
+
+```
+4.  Animation
+5.  Root motion
+6a. Ragdolls: build or update ragdolls, switch them on and off, set kinematic targets
+    from the animated pose, set springs and soft limit friction (UpdateBeforePhysics)
+6.  Physics
+6b. Ragdolls: write simulated bodies into the pose, blend, update sockets (UpdateAfterPhysics)
+7.  Late gameplay
+8.  Transforms
+```
+
+6a and 6b run only while the world simulates, so previewing a scene in the editor builds no ragdolls. 6b updates sockets again (`AnimationSystem::UpdateSockets`) only when a ragdoll changed a pose, so a sword in a limp hand stays in the hand. A weapon with a skeleton of its own is left out of its holder's ragdoll and stays attached by its socket.
+
+### The Ragdoll component
+
+The component (`Scene/Components/Ragdoll.h`) goes on the character, the entity with the `Animator`, and finds its skeleton the same way (`FindAnimatedSkeleton`). It is declared in Scene, since it names an asset, which Physics knows nothing of, and registered with the physics components (`RegisterPhysicsComponents`), since a program without physics has no use for it.
+
+| Field | Meaning |
+|---|---|
+| `Asset` | The ragdoll asset. |
+| `IsSimulated` | Off: animation drives the pose. On: physics does. Gameplay and scripts flip it. |
+| `IsKinematicWhenAnimated` | While not simulated, keep the bodies following the pose, for queries (casts report the bone they hit) and so that switching on hands over the velocities they already have. Off saves the bodies until they are needed. |
+| `BlendInTime`, `BlendOutTime` | How long the switch takes to show each way. Blending in is short, as physics has the body from the first step and only the drawn pose eases; blending out is as long as the get-up needs. |
+| `Layer` | The collision layer of its bodies: Debris by default, which keeps them from the character's own capsule (see [Physics.md](Physics.md#the-physics-api)). |
+| `Weight` | Runtime: how much of the pose is the ragdoll's now. Shown, but neither saved nor editable. |
+
+**Binding** is `BindRagdoll`, a free function that resolves bone names to joints and works out each bone's bind rotation relative to its parent bone, from the skeleton's rest pose (which stands for the bind pose here, as in fitting). It throws `std::invalid_argument` naming the bone for a joint the skeleton lacks or a parent bone that is not an ancestor, so the check is testable on its own. The system binds each pair of ragdoll and skeleton once, reports a pair that fails once, and builds no ragdoll for any character with it. A ragdoll names joints rather than belonging to a skeleton, so one ragdoll suits every skeleton with those joint names.
+
+**Placing bones.** Each bone goes where its joint is in the current pose: the joint's model space transform through the skeleton entity's world transform, without its scale. The skeleton entity's scale (its largest axis) sizes the shapes, which are in the skeleton's units.
+
+### Switching on
+
+If the bodies were following the pose kinematically, they turn dynamic with the velocities following gave them. Otherwise they are built dynamic at the current pose, each given the velocity its bone had between the last two poses: the joint's movement plus the turn about it carried to the body's centre of mass (Box3D's linear velocity is the centre of mass's), from the two latest frames that advanced, so the frame of the switch counts and a paused frame does not zero them. Either way a running character falls forwards rather than dropping on the spot. Impulses given in the same frame are applied once the bodies are dynamic (see [Blasts](Physics.md#blasts)).
+
+The character's `CharacterController`, if any, is suspended (`PhysicsWorld::SetCharacterSuspended`): its capsule leaves the world, so it does not hold the body up. Joints without bodies (the root above the hips, fingers, toes, a spine joint between two bones) keep the transform relative to their parent that they had when the ragdoll took over. The pose is written in model space from the bodies, joint by joint, and turned joint-local for blending.
+
+### While simulated: following the pelvis
+
+The character entity's `Transform` follows the pelvis (the root bone) across the ground, so that the camera follows the body, and so that when animation takes over again it plays where the body lies. It goes under the pelvis, on whatever a ray straight down finds within the height the pelvis had above the character's origin when the ragdoll took over, or that far below the pelvis if nothing is found, so a body falling from a height takes the character with it rather than leaving it on the ground far below. The pose is written relative to the moved character.
+
+Following moves the character, not its rotation. Turning the character to lie along the body would suit some get-up clips, but which way depends on the clip, so it is left to gameplay. `GetFacing` says whether the body lies face up or face down: the character's forward when the ragdoll took over, carried by the pelvis's body. Because the pose is written relative to the character each frame, gameplay can turn the character while the ragdoll still simulates and nothing moves on screen.
+
+### Switching off: blending back
+
+The pose the ragdoll was last written in is kept, and animation's pose is blended over it, joint by joint in joint-local space (`BlendPoses`), by a weight falling from 1 to 0 over `BlendOutTime`, while the bodies go back to kinematic following (or are destroyed) and the controller is put back where the character now is, with no vertical speed. At a weight of 0 the system leaves animation's pose untouched, which is how blending out ends exactly on it. Switching on blends the same way, from animation's pose to the ragdoll's, over `BlendInTime`, and a ragdoll switched back on while blending out blends in from the weight it had.
+
+Which clip plays while blending out, a get-up from the back or the front, say, is gameplay's choice. The Sandbox's `Ragdoll` scene shows one way (`Scripts/RagdollPlayer.cs`):
+
+- Its animation graph (`Ragdoll/RagdollPlayer.pkgraph`) is a state machine with the locomotion blend space and two clip states, a face-up get-up (UAL2's `LayToIdle`, retargeted onto UAL1's skeleton) and a face-down one (UAL1's `Crawl_Exit`), entered by the triggers `GetUpFaceUp` and `GetUpFaceDown` and returning to locomotion when they end (an At End transition). The graph keeps playing underneath while the ragdoll simulates, so it is ready when the ragdoll lets go.
+- After a few seconds limp, the script asks the ragdoll which way it lies, and turns the character about the vertical so that the clip's body lies along the ragdoll's: each clip starts with its head a known way from its pelvis (measured from the clips' first frames: behind the character's origin for `LayToIdle`, in front for `Crawl_Exit`), and the ragdoll's head is wherever it fell.
+- The next frame, it fires the trigger and switches the ragdoll off, and the system blends from where the body lies into the get-up. The turn has to come a frame early: the system keeps the last pose it wrote, relative to the character, to blend from, so a turn in the same frame would turn that pose with the character, and the body would jump.
+
+### Settings that change, and assets that change
+
+Settings that change how the bodies are built (`Layer`, the character's scale, `IsKinematicWhenAnimated`) rebuild the ragdoll while animated, and are ignored while it simulates. A recompiled ragdoll or skeleton releases the character's ragdoll and builds it again from the animated pose, simulated or not, so the editor's Apply reaches a playing ragdoll. The system's state is cleared with the world's runtime state, and its assets with the scene's.
+
+### Gameplay and scripts
+
+`GameplayContext` carries the `RagdollSystem`, as it carries the physics world, so a C++ gameplay system switches ragdolls through their components and pushes bones, sets off blasts and asks `GetFacing` through the system. `GetBoneCount`, `FindBone` and `GetBoneName` read a character's ragdoll asset, so a hit's bone index (`PhysicsHit::bone`) can be turned into a joint name. Scripts reach the same through the `Ragdoll` wrapper and `Physics.Blast` (see [Scripting.md](Scripting.md#bodies-characters-and-joints)).
+
+### Tests
+
+`tests/Scene/RagdollSystemTests.cpp` runs characters through `World`, as a game runs them: binding on its own, and a ragdoll whose bone names a missing joint, or whose parent bone is not an ancestor, reported and not built; a kinematic ragdoll writing back the pose it was given; switching on mid-run keeping momentum; the character following the pelvis to the ground, its controller suspended and put back; blending out ending exactly on the animated pose; soft limits lowering a joint's speed as it nears its limit, against the same fall without them; queued and dropped impulses, bone lookup and blasts; and identical poses on 0, 1, 3 and 8 workers.
+
 ## On the GPU
 
 The renderer skins each mesh instance in a compute pass into a vertex buffer of its own range, which every pass that draws the mesh then reads like any other vertices. See [SceneRenderer.md](SceneRenderer.md#skinned-meshes) for how.
@@ -523,6 +593,8 @@ The rest of the brief's build order: compression (IK has its own list, in [IK.md
 - **A view of a 2D blend space** in the editor: its samples, triangles and the watched character's point drawn on a plane, with samples dragged to place them, as Unreal's blend space editor does. Positions are typed on the node for now.
 - **Naming a blend space's axes**, and giving them ranges, so that the node says "Speed" and "Direction" rather than X and Y.
 
+- **Powered and partial ragdolls.** A powered ragdoll's joint springs are driven towards the animated pose each frame, so a character reacts to a hit with its whole body and recovers, rather than going limp (see [Physics.md](Physics.md#not-yet)). A bone mask would choose which joints physics has and which animation keeps: an upper body that sways under fire while the legs walk, or body parts handed to physics one at a time, upper body first and legs last, so a character stumbles before it falls. The `RagdollSystem` blends whole poses by one weight today; per-joint weights from a mask are the change.
+- **Lining up a get-up clip.** Getting up blends from where the body lies into the clip, with the character under the pelvis and turned by gameplay (see [Switching off](#switching-off-blending-back)). A clip whose pelvis starts away from the character's origin (about a quarter of a metre for the Sandbox's two) slides there over `BlendOutTime`. Moving the character by that offset as the ragdoll lets go, and a helper that turns it to match a clip's body, would make getting up exact.
 - **Dispatching events** to scripts and audio, which do not exist yet. Events are listed on the Animator for whatever reads them.
 - **A preview of the extracted root motion path** in the clip import settings.
 

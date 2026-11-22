@@ -241,7 +241,7 @@ struct JointPose {
 //  - The joints start with the definition's limits, its jointFriction (as a motor held at zero
 //    speed, with that much torque) and, if relaxedHertz is above zero, a spring towards each bone's
 //    relaxedRotation. The RagdollSystem changes the friction and springs before each Update (soft
-//    limits, the relaxed pose; see docs/RagdollPlan.md); the world changes only what it is told.
+//    limits, the relaxed pose; see "Ragdolls" in docs/Physics.md); the world changes only what it is told.
 //
 // A ragdoll is kinematic or dynamic as a whole. Kinematic bodies follow targets
 // (SetRagdollTargets), as kinematic bodies follow their Transforms: they are given the velocity
