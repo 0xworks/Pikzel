@@ -154,7 +154,9 @@ Animation graphs are built on the engine's node graph framework (see [docs/NodeG
 
 Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get primitive colliders, fitted to their models, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Collision layers say what touches what, sensors report what enters and leaves them, and gameplay is told of contacts and hits. Bodies can be connected by joints, which can break. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's character movers: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates. A kinematic character goes exactly where it is told; a dynamic one is a body with mass, knocked aside by heavy things and carried by moving platforms.
 
-Steps are spread across the engine's job system. Still to come: mesh and convex hull colliders from models, and ragdolls and powered ragdolls.
+Characters have ragdolls, fitted automatically to their skeletons and adjusted in the editor. While animated, a ragdoll's bodies follow the pose, so casts report which bone they hit; switched on, it goes limp keeping its limbs' momentum, slowed by soft limits and drawn towards a relaxed pose, and blends back to animation when switched off. Gameplay and scripts push individual bones and set off blasts.
+
+Steps are spread across the engine's job system. Still to come: mesh and convex hull colliders from models, and powered ragdolls.
 
 ## Scripting
 
@@ -273,7 +275,7 @@ ctest --preset windows-x64-debug
 
 <em>Early development / Initial architecture</em>
 
-The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics and scripting are well under way, and AI and audio are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
+The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics (now with ragdolls) and scripting are well under way, and AI, audio, particles and networking are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
 
 ### Core and Platform
 
@@ -351,6 +353,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Clip viewer: scrubbing, frame stepping and event editing
 - [x] Bone mask editor
 - [x] Material editor and per-instance material overrides
+- [x] Ragdoll editor: fitting, bone, shape and limit editing, relaxed pose from a clip
 - [ ] Unsaved-change tracking
 - [ ] Viewport icons for lights and other mesh-less entities
 - [ ] Asset thumbnails, moving and renaming assets
@@ -410,7 +413,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Collision layers, sensors, contact and hit events
 - [x] Joints, with breaking
 - [ ] Mesh and convex hull colliders from models
-- [ ] Ragdolls and physics-driven animation
+- [x] Ragdolls, fitted to skeletons, with soft limits, a relaxed pose and blending to and from animation
+- [ ] Powered ragdolls (physics-driven animation)
 - [x] Multithreaded stepping
 
 ### Scripting
@@ -422,6 +426,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Entity, transform, input and time API
 - [x] Physics API
 - [x] Physics events
+- [x] Ragdoll API (switching, pushing bones, blasts, bone hits)
 - [x] Exceptions contained at the boundary, and per script
 - [x] Hot reload
 - [x] Script fields in the editor
@@ -443,6 +448,23 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Audio playback (miniaudio)
 - [ ] Audio assets
 - [ ] Spatial audio
+
+### Particles
+
+- [ ] Particle emitters (spawning, lifetime, forces, colour and size over life)
+- [ ] GPU simulation and rendering (compute)
+- [ ] Sorting, soft particles and lit particles
+- [ ] Collision with the scene
+- [ ] Particle effect assets and editor
+
+### Networking and Multiplayer
+
+- [ ] Transport (reliable and unreliable messages over UDP)
+- [ ] Dedicated and listen servers (on the headless runtime)
+- [ ] Entity and component replication
+- [ ] Client-side prediction and server reconciliation
+- [ ] Interpolation of remote entities and lag compensation
+- [ ] Remote procedure calls from gameplay and scripts
 
 
 ## License
