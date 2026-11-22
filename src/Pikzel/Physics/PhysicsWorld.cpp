@@ -1955,6 +1955,12 @@ PhysicsWorld::Teleport(Scene& scene, const Entity entity, const rtm::vector4f po
       b3Body_SetTransform(body.id, ToB3Pos(position), ToB3Quat(rtm::quat_normalize(world.Rotation)));
       b3Body_SetLinearVelocity(body.id, {0.0f, 0.0f, 0.0f});
       b3Body_SetAngularVelocity(body.id, {0.0f, 0.0f, 0.0f});
+      // Box3D moves a sleeping body without waking it, which would leave a body that had come to
+      // rest hanging wherever it was put, a ball teleported into the air, say, until something
+      // touched it.
+      if (b3Body_GetType(body.id) == b3_dynamicBody) {
+         b3Body_SetAwake(body.id, true);
+      }
       body.lastTransform = transform;
       body.lastWorld = world;
       body.currentPose = b3Body_GetTransform(body.id);

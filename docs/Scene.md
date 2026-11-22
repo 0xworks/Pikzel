@@ -184,7 +184,7 @@ A `Scene` is data. Something has to update it every frame: read the input, run g
 3. **Gameplay.** Each gameplay system's `Update`, before animation, so that what it sets shows in the same frame (see [Gameplay.md](Gameplay.md)).
 4. **Animation.** Every skeleton is posed (`AnimationSystem::Update`).
 5. **Root motion.** Characters are moved by their animation.
-6. **Physics**, between two ragdoll steps. Before it, ragdolls are switched on and off and given the animated pose to follow (`RagdollSystem::UpdateBeforePhysics`). Then the physics world catches up with the scene, characters are moved as far as the world allows towards where steps 3 and 5 put them, and the simulation advances at its fixed step (see [Physics.md](Physics.md#the-physics-world)). After it, simulated ragdolls are written into their skeletons' poses and sockets follow them again (`RagdollSystem::UpdateAfterPhysics`; see [RagdollPlan.md](RagdollPlan.md)).
+6. **Physics**, between two ragdoll steps. Before it, ragdolls are switched on and off and given the animated pose to follow (`RagdollSystem::UpdateBeforePhysics`). Then the physics world catches up with the scene, characters are moved as far as the world allows towards where steps 3 and 5 put them, and the simulation advances at its fixed step (see [Physics.md](Physics.md#the-physics-world)). After it, simulated ragdolls are written into their skeletons' poses and sockets follow them again (`RagdollSystem::UpdateAfterPhysics`; see [Animation.md](Animation.md#ragdolls)).
 7. **Late gameplay.** Each gameplay system's `LateUpdate`, for code that follows where characters ended up this frame, such as a camera following one.
 8. **Transforms.** `Scene::UpdateWorldTransforms`, for the renderer and the next frame's gameplay.
 

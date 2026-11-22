@@ -112,7 +112,7 @@ Planned subsystems include:
 
 ### Editor
 
-The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser, a material editor, a clip viewer, a bone mask editor and an animation graph editor, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
+The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser, a material editor, a clip viewer, a bone mask editor, a ragdoll editor and an animation graph editor, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
 
 Planned functionality includes:
 

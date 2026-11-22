@@ -203,6 +203,19 @@ TEST_CASE("Setting a dynamic body's Transform teleports it", "[physics]") {
 }
 
 
+TEST_CASE("A dynamic body teleported after coming to rest falls from where it is put", "[physics]") {
+   PhysicsFixture fixture;
+   fixture.AddGround();
+   const pk::Entity box = fixture.AddDynamicBox(rtm::vector_set(0.0f, 0.5f, 0.0f));
+   // Long enough for Box3D to put it to sleep.
+   fixture.Simulate(3.0f);
+
+   fixture.physics.Teleport(fixture.scene, box, rtm::vector_set(0.0f, 5.0f, 0.0f));
+   fixture.Simulate(0.5f);
+   CHECK(rtm::vector_get_y(fixture.GetPosition(box)) < 4.5f);
+}
+
+
 TEST_CASE("Gameplay can launch dynamic bodies", "[physics]") {
    PhysicsFixture fixture;
    fixture.AddGround();

@@ -147,7 +147,7 @@ struct RagdollBlast {
 // towards the bone's relaxedRotation (passed to physics as it is), and a friction from its angles:
 // jointFriction, rising to limitFriction as the joint comes within softLimitAngle of any of its
 // limits, so a limb slows as it nears a limit, as ligaments stretch, rather than hitting it at
-// full speed (see docs/RagdollPlan.md). The angles are those of the last step, a frame behind the
+// full speed (see "Weight and tension" in docs/Physics.md). The angles are those of the last step, a frame behind the
 // steps they are used in, which at 60 steps a second is too little to see.
 //
 // Collision with the character's own capsule
