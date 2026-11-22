@@ -89,6 +89,14 @@ void ChainToModel(std::span<const uint16_t> parents, std::span<const rtm::vqvf> 
 // everything between them with it.
 void WriteChainToPose(std::span<const uint16_t> chain, std::span<const rtm::vqvf> before, std::span<const rtm::vqvf> solved, float weight, std::span<rtm::vqvf> localPose);
 
+// Writes a solve into a model space pose, for code that keeps only a pose's model space
+// transforms (a post-process after animation, such as foot placement). before and solved are as
+// for WriteChainToPose. Each chain joint takes its solved transform, and every other joint below
+// the chain's first joint is carried rigidly with the nearest chain joint above it, as solvers
+// turn joints (see RotateChain): toes with the ankle, a twist joint with the elbow above it. There
+// is no weight: blend the goal instead, or the pose afterwards.
+void ApplyChainToModelPose(std::span<const uint16_t> parents, std::span<const uint16_t> chain, std::span<const rtm::vqvf> before, std::span<const rtm::vqvf> solved, std::span<rtm::vqvf> modelPose);
+
 // Turns chain[first] and every chain joint after it by rotation, in model space, about
 // chain[first]'s position: rigidly, as turning a joint carries everything below it. This is the
 // one way solvers move joints.

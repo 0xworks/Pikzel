@@ -219,6 +219,12 @@ public readonly partial struct Animator : IComponent<Animator> {
       get => ComponentAccess.GetBool(Entity, ComponentIndex, 4);
       set => ComponentAccess.SetBool(Entity, ComponentIndex, 4, value);
    }
+
+   // A ragdoll asset.
+   public AssetId JointLimits {
+      get => ComponentAccess.GetAsset(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetAsset(Entity, ComponentIndex, 5, value);
+   }
 }
 
 // The SkyLight component.
@@ -625,9 +631,114 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
    }
 }
 
+// The FootPlacement component.
+public readonly partial struct FootPlacement : IComponent<FootPlacement> {
+   private const int ComponentIndex = 11;
+
+   internal FootPlacement(Entity entity) {
+      Entity = entity;
+   }
+
+   // The entity whose component this is.
+   public Entity Entity { get; }
+
+   static int IComponent<FootPlacement>.ComponentIndex => ComponentIndex;
+
+   static FootPlacement IComponent<FootPlacement>.Create(Entity entity) => new(entity);
+
+   // A collision layer, by its index (see Physics.GetLayer).
+   public uint Layer {
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 0);
+      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 0, value);
+   }
+
+   // In m. Edited from 0 to 5.
+   public float RayHeight {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 1, value);
+   }
+
+   // In m. Edited from 0 to 5.
+   public float RayDepth {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 2);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 2, value);
+   }
+
+   // In m. Edited from 0 to 2.
+   public float MaxPelvisDrop {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 3);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 3, value);
+   }
+
+   // In m. Edited from 0 to 2.
+   public float MaxPelvisRaise {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
+   }
+
+   // An angle, in radians. Edited from 0 to 1.5.
+   public float MaxFootAngle {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 5, value);
+   }
+
+   // In 1/s. Edited from 0 to 100.
+   public float PelvisSpeed {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
+   }
+
+   // In 1/s. Edited from 0 to 100.
+   public float FootSpeed {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
+   }
+
+   // Edited from 0 to 1.
+   public float Weight {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
+   }
+
+   // In m. Read only: the engine writes it.
+   public float PelvisOffset {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
+   }
+
+   // In m. Read only: the engine writes it.
+   public float LeftOffset {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 10);
+   }
+
+   // In m. Read only: the engine writes it.
+   public float RightOffset {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 11);
+   }
+
+   // Read only: the engine writes it.
+   public Vector3 LeftNormal {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 12);
+   }
+
+   // Read only: the engine writes it.
+   public Vector3 RightNormal {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 13);
+   }
+
+   // Read only: the engine writes it.
+   public bool IsLeftGrounded {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 14);
+   }
+
+   // Read only: the engine writes it.
+   public bool IsRightGrounded {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 15);
+   }
+}
+
 // The HingeJoint component.
 public readonly partial struct HingeJoint : IComponent<HingeJoint> {
-   private const int ComponentIndex = 11;
+   private const int ComponentIndex = 12;
 
    internal HingeJoint(Entity entity) {
       Entity = entity;
@@ -743,7 +854,7 @@ public readonly partial struct HingeJoint : IComponent<HingeJoint> {
 
 // The SliderJoint component.
 public readonly partial struct SliderJoint : IComponent<SliderJoint> {
-   private const int ComponentIndex = 12;
+   private const int ComponentIndex = 13;
 
    internal SliderJoint(Entity entity) {
       Entity = entity;
@@ -859,7 +970,7 @@ public readonly partial struct SliderJoint : IComponent<SliderJoint> {
 
 // The BallJoint component.
 public readonly partial struct BallJoint : IComponent<BallJoint> {
-   private const int ComponentIndex = 13;
+   private const int ComponentIndex = 14;
 
    internal BallJoint(Entity entity) {
       Entity = entity;
@@ -990,7 +1101,7 @@ public readonly partial struct BallJoint : IComponent<BallJoint> {
 
 // The FixedJoint component.
 public readonly partial struct FixedJoint : IComponent<FixedJoint> {
-   private const int ComponentIndex = 14;
+   private const int ComponentIndex = 15;
 
    internal FixedJoint(Entity entity) {
       Entity = entity;
@@ -1063,7 +1174,7 @@ public readonly partial struct FixedJoint : IComponent<FixedJoint> {
 
 // The DistanceJoint component.
 public readonly partial struct DistanceJoint : IComponent<DistanceJoint> {
-   private const int ComponentIndex = 15;
+   private const int ComponentIndex = 16;
 
    internal DistanceJoint(Entity entity) {
       Entity = entity;
@@ -1180,7 +1291,7 @@ public readonly partial struct DistanceJoint : IComponent<DistanceJoint> {
 
 // The WheelJoint component.
 public readonly partial struct WheelJoint : IComponent<WheelJoint> {
-   private const int ComponentIndex = 16;
+   private const int ComponentIndex = 17;
 
    internal WheelJoint(Entity entity) {
       Entity = entity;
@@ -1352,7 +1463,7 @@ public enum PlayerCharacterSpeedInputSource {
 
 // The PlayerCharacter component.
 public readonly partial struct PlayerCharacter : IComponent<PlayerCharacter> {
-   private const int ComponentIndex = 17;
+   private const int ComponentIndex = 18;
 
    internal PlayerCharacter(Entity entity) {
       Entity = entity;
@@ -1403,7 +1514,7 @@ public readonly partial struct PlayerCharacter : IComponent<PlayerCharacter> {
 
 // The ThirdPersonCamera component.
 public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera> {
-   private const int ComponentIndex = 18;
+   private const int ComponentIndex = 19;
 
    internal ThirdPersonCamera(Entity entity) {
       Entity = entity;
@@ -1453,7 +1564,7 @@ public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera>
 
 // The Pickup component.
 public readonly partial struct Pickup : IComponent<Pickup> {
-   private const int ComponentIndex = 19;
+   private const int ComponentIndex = 20;
 
    internal Pickup(Entity entity) {
       Entity = entity;
@@ -1474,7 +1585,7 @@ public readonly partial struct Pickup : IComponent<Pickup> {
 
 // The KillZone component.
 public readonly partial struct KillZone : IComponent<KillZone> {
-   private const int ComponentIndex = 20;
+   private const int ComponentIndex = 21;
 
    internal KillZone(Entity entity) {
       Entity = entity;
@@ -1527,7 +1638,8 @@ internal static class ComponentTable {
             {"name":"clip","type":"Guid(Asset)","isEditable":true},
             {"name":"speed","type":"Float","isEditable":true},
             {"name":"isLooping","type":"Bool","isEditable":true},
-            {"name":"isRootMotionApplied","type":"Bool","isEditable":true}
+            {"name":"isRootMotionApplied","type":"Bool","isEditable":true},
+            {"name":"jointLimits","type":"Guid(Asset)","isEditable":true}
          ]},
          {"name": "SkyLight", "fields": [
             {"name":"panorama","type":"Guid(Asset)","isEditable":true},
@@ -1590,6 +1702,24 @@ internal static class ComponentTable {
             {"name":"weight","type":"Float","isEditable":false},
             {"name":"recovery","type":"Float","isEditable":false},
             {"name":"deviation","type":"Float","isEditable":false}
+         ]},
+         {"name": "FootPlacement", "fields": [
+            {"name":"layer","type":"Uint32","isEditable":true},
+            {"name":"rayHeight","type":"Float","isEditable":true},
+            {"name":"rayDepth","type":"Float","isEditable":true},
+            {"name":"maxPelvisDrop","type":"Float","isEditable":true},
+            {"name":"maxPelvisRaise","type":"Float","isEditable":true},
+            {"name":"maxFootAngle","type":"Float","isEditable":true},
+            {"name":"pelvisSpeed","type":"Float","isEditable":true},
+            {"name":"footSpeed","type":"Float","isEditable":true},
+            {"name":"weight","type":"Float","isEditable":true},
+            {"name":"pelvisOffset","type":"Float","isEditable":false},
+            {"name":"leftOffset","type":"Float","isEditable":false},
+            {"name":"rightOffset","type":"Float","isEditable":false},
+            {"name":"leftNormal","type":"Float3","isEditable":false},
+            {"name":"rightNormal","type":"Float3","isEditable":false},
+            {"name":"isLeftGrounded","type":"Bool","isEditable":false},
+            {"name":"isRightGrounded","type":"Bool","isEditable":false}
          ]},
          {"name": "HingeJoint", "fields": [
             {"name":"connectedBody","type":"Id(Entity)","isEditable":true},

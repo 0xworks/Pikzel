@@ -8,6 +8,7 @@
 #include "Pikzel/Graph/NodeRegistry.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <rtm/quatf.h>
@@ -389,4 +390,48 @@ TEST_CASE("IK nodes chain one after another, each on the pose the last left", "[
    for (const pk::AnimationIKState& state : instance.GetIKStates()) {
       CHECK(state.status == pk::IKNodeStatus::Solved);
    }
+}
+
+
+TEST_CASE("CCD and DLS IK nodes compile with their settings, and reach within the joint limits given", "[animation][graph][ik]") {
+   const bool isDls = GENERATE(false, true);
+   IKGraphFixture fixture;
+   const pk::NodeId node = pk::CreateNode(fixture.graph, fixture.registry, isDls ? pk::DlsIKNodeType : pk::CcdIKNodeType);
+   if (isDls) {
+      std::any_cast<pk::DlsIKNode&>(fixture.graph.FindNode(node)->properties) = {.Target = s_Target, .FirstJoint = "Shoulder", .LastJoint = "Hand", .Iterations = 200, .Damping = 0.02f, .RotationWeight = 0.5f};
+   } else {
+      std::any_cast<pk::CcdIKNode&>(fixture.graph.FindNode(node)->properties) = {.Target = s_Target, .FirstJoint = "Shoulder", .LastJoint = "Hand", .Iterations = 100, .MaxStepAngle = 0.5f};
+   }
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {fixture.AddRestPose(), "pose"}, {node, "input"}));
+   fixture.LinkToOutput(node);
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile();
+   REQUIRE(compiled.has_value());
+   REQUIRE(compiled->GetIKs().size() == 1);
+   const pk::AnimationIK& ik = compiled->GetIKs()[0];
+   CHECK(ik.solver == (isDls ? pk::IKSolverKind::Dls : pk::IKSolverKind::Ccd));
+   CHECK(ik.joints == std::vector<std::string>{"Shoulder", "Hand"});
+   CHECK(ik.isLimited);
+   if (isDls) {
+      CHECK(ik.damping == 0.02f);
+      CHECK(ik.rotationWeight == 0.5f);
+      CHECK(ik.iterations == 200);
+   } else {
+      CHECK(ik.maxStepAngle == 0.5f);
+      CHECK(ik.iterations == 100);
+   }
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const std::vector<pk::ResolvedIKChain> chains = pk::ResolveIKChains(compiled->GetIKs(), skeleton);
+   REQUIRE(chains[0].joints.size() == 3);
+   pk::AnimationGraphInstance instance(*compiled);
+   CHECK(rtm::vector_distance3(EvaluateHand(instance, skeleton, {.chains = chains}), s_Target) < 2e-3f);
+
+   // An elbow that cannot bend from its rest angle holds the hand 1.2 from the shoulder, short of a
+   // target 1.33 away. Without limits the node reaches it as before.
+   std::vector<pk::IKJointLimit> limits(skeleton.GetJointCount());
+   limits[2] = {.axis = rtm::vector_set(0.0f, 0.0f, 1.0f), .lowerAngle = -0.01f, .upperAngle = 0.01f, .type = pk::IKJointLimitType::Hinge};
+   const rtm::vector4f shoulder = rtm::vector_set(0.0f, 1.0f, 0.0f);
+   const rtm::vector4f limited = EvaluateHand(instance, skeleton, {.chains = chains, .jointLimits = limits});
+   CHECK_THAT(rtm::vector_distance3(limited, shoulder), WithinAbs(1.2f, 0.02f));
+   CHECK_FALSE(instance.GetIKStates()[0].isReached);
 }

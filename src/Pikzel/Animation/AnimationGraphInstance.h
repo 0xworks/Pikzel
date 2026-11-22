@@ -368,7 +368,7 @@ private:
    // Each IK node's last solve, at its node's ik index, and the chain being solved, kept between
    // evaluations so that they allocate only once.
    std::vector<AnimationIKState> m_IKStates;
-   std::vector<rtm::vqvf> m_IKScratch;
+   AnimationIKScratch m_IKScratch;
 
    rtm::vqvf m_RootMotion;
    std::vector<AnimationGraphEvent> m_Events;

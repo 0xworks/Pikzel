@@ -44,7 +44,8 @@ namespace {
 // 21: materials' OpenPBR coat, fuzz, thin film and specular anisotropy.
 // 22: materials' OpenPBR transmission and thickness.
 // 23: ragdolls' cone axes, relaxed rotations, relaxed springs and soft limits.
-constexpr uint32_t s_AssetFileVersion = 24;
+// 25: animation graph CCD and damped least squares IK nodes.
+constexpr uint32_t s_AssetFileVersion = 25;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -856,6 +857,10 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(ik.chainWeight);
       writer.Write(ik.iterations);
       writer.Write(ik.tolerance);
+      writer.Write(ik.maxStepAngle);
+      writer.Write(ik.damping);
+      writer.Write(ik.rotationWeight);
+      writer.Write(static_cast<uint8_t>(ik.isLimited));
    }
    writer.WriteCount(graph.GetTargetInputs().size());
    for (const std::string& name : graph.GetTargetInputs()) {
@@ -965,10 +970,10 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       machine.entry = reader.Read<uint32_t>();
    }
    // An IK is at least a byte of solver, its joints' count, six uint32s of values, nine floats of
-   // axes and offset, two floats, a uint32 and a float.
-   std::vector<AnimationIK> iks(reader.ReadCount(1 + 8 * sizeof(uint32_t) + 12 * sizeof(float)));
+   // axes and offset, two floats, a uint32, four floats and a flag.
+   std::vector<AnimationIK> iks(reader.ReadCount(2 + 8 * sizeof(uint32_t) + 15 * sizeof(float)));
    for (AnimationIK& ik : iks) {
-      ik.solver = ReadEnum(reader, IKSolverKind::Fabrik, "An IK node's solver");
+      ik.solver = ReadEnum(reader, IKSolverKind::Dls, "An IK node's solver");
       // A joint is at least its name's length.
       ik.joints.resize(reader.ReadCount(sizeof(uint32_t)));
       for (std::string& joint : ik.joints) {
@@ -985,6 +990,10 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       ik.chainWeight = reader.Read<float>();
       ik.iterations = reader.Read<uint32_t>();
       ik.tolerance = reader.Read<float>();
+      ik.maxStepAngle = reader.Read<float>();
+      ik.damping = reader.Read<float>();
+      ik.rotationWeight = reader.Read<float>();
+      ik.isLimited = ReadFlag(reader);
    }
    std::vector<std::string> targetInputs(reader.ReadCount(sizeof(uint32_t)));
    for (std::string& name : targetInputs) {

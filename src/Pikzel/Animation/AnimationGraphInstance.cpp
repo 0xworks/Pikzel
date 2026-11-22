@@ -188,6 +188,9 @@ AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, c
    if (!ik.targets.empty() && ik.targets.size() != m_Graph->GetTargetInputs().size()) {
       throw std::invalid_argument(std::format("An animation graph of {} target inputs was given {} targets", m_Graph->GetTargetInputs().size(), ik.targets.size()));
    }
+   if (!ik.jointLimits.empty() && ik.jointLimits.size() != skeleton.GetJointCount()) {
+      throw std::invalid_argument(std::format("A skeleton of {} joints was given {} joint limits", skeleton.GetJointCount(), ik.jointLimits.size()));
+   }
    // Each Target Transform's outputs take its target's position and rotation, while it has one.
    const std::span<const AnimationTargetTransform> targetTransforms = m_Graph->GetTargetTransforms();
    for (std::size_t i = 0; i < targetTransforms.size(); ++i) {
@@ -707,7 +710,7 @@ AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const Animat
    if (hasValue(settings.pole)) {
       goal.pole = rtm::vector_load3(&m_Values[settings.pole.slot]);
    }
-   const IKResult result = ApplyIK(settings, ik.chains[node.ik], skeleton, goal, weight, pose, m_IKScratch);
+   const IKResult result = ApplyIK(settings, ik.chains[node.ik], skeleton, goal, weight, pose, m_IKScratch, ik.jointLimits);
 
    const auto toArray = [](const rtm::vector4f& vector) {
       std::array<float, 3> values = {};

@@ -1,5 +1,6 @@
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/Ragdoll.h"
 
 #include <rtm/matrix3x3f.h>
@@ -297,6 +298,29 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&Ragdoll::Weight>("weight", {.isSaved = false, .isEditable = false})
       .Field<&Ragdoll::Recovery>("recovery", {.isSaved = false, .isEditable = false})
       .Field<&Ragdoll::Deviation>("deviation", {.unit = "m", .isSaved = false, .isEditable = false});
+
+   // Like the Ragdoll, FootPlacement is declared in Scene, beside the Animator, and registered
+   // here, as it casts its rays through physics.
+   registry.Register<FootPlacement>("FootPlacement")
+      .Field<&FootPlacement::LeftFoot>("leftFoot", {.hint = FieldHint::Joint})
+      .Field<&FootPlacement::RightFoot>("rightFoot", {.hint = FieldHint::Joint})
+      .Field<&FootPlacement::Pelvis>("pelvis", {.hint = FieldHint::Joint})
+      .Field<&FootPlacement::Layer>("layer", {.hint = FieldHint::CollisionLayer})
+      .Field<&FootPlacement::RayHeight>("rayHeight", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::RayDepth>("rayDepth", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxPelvisDrop>("maxPelvisDrop", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxPelvisRaise>("maxPelvisRaise", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxFootAngle>("maxFootAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
+      .Field<&FootPlacement::PelvisSpeed>("pelvisSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&FootPlacement::FootSpeed>("footSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&FootPlacement::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&FootPlacement::PelvisOffset>("pelvisOffset", {.unit = "m", .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::LeftOffset>("leftOffset", {.unit = "m", .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::RightOffset>("rightOffset", {.unit = "m", .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::LeftNormal>("leftNormal", {.isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::RightNormal>("rightNormal", {.isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::IsLeftGrounded>("isLeftGrounded", {.label = "Left Grounded", .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::IsRightGrounded>("isRightGrounded", {.label = "Right Grounded", .isSaved = false, .isEditable = false});
 
    // Joints. Angles are stored in radians and shown in degrees (FieldHint::Angle), as everywhere
    // in the engine; so are angular speeds, per second.

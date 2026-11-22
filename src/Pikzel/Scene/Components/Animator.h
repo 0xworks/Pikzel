@@ -87,6 +87,10 @@ struct Animator {
    // input not named here, or whose entity is gone, has no target, and the IK nodes reaching for
    // it do nothing.
    std::map<std::string, Id> Targets;
+   // A ragdoll asset (see Physics/RagdollDefinition.h) whose joint limits the graph's CCD and
+   // damped least squares IK nodes keep the character's joints within: usually the character's
+   // own ragdoll, so that limits are authored once for physics and IK. Null for no limits.
+   AssetId JointLimits;
 
    // Runtime state, written by AnimationSystem::Update and not saved.
 

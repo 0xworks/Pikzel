@@ -166,7 +166,7 @@ Joints as entities would make attaching an object to a hand trivial (parent it t
 - `SkeletonPose` is the skeleton in the scene: the skeleton asset, and the current pose, each joint in the skeleton's model space. It goes on the entity the skeleton hangs from, often an "Armature" node that carries the exporter's axis change and unit scale (lying on its back, in centimetres), so its entity's space *is* the pose's space, with nothing to name or keep in step. The renderer reads the pose from here.
 - `Animator` plays a clip on a skeleton. It goes on the character, the entity that root motion moves and that tools, scripts and, later, a collider look for. It does not name its skeleton: it plays the `SkeletonPose` on its own entity or, if there is none, the first one below it, depth-first, that no other Animator is nearer to (`FindAnimatedSkeleton`).
 
-Each update every skeleton is put in its rest pose, and Animators play their clips over that. So a skeleton with no Animator, because it was removed or never added, stands in its rest pose, and its meshes are still drawn. Ragdolls write the same pose once physics has moved the limbs (see [Ragdolls](#ragdolls)), and procedural animation will too, which is why it should not belong to clip playback. (IK so far runs inside animation graphs, on the pose the graph makes.) Unity divides the work the same way: its skinned mesh renderer and root bone draw a skeleton whatever animates it, and its Animator, on the character, is optional.
+Each update every skeleton is put in its rest pose, and Animators play their clips over that. So a skeleton with no Animator, because it was removed or never added, stands in its rest pose, and its meshes are still drawn. Ragdolls write the same pose once physics has moved the limbs (see [Ragdolls](#ragdolls)), and so does foot placement, planting the feet on the ground physics finds (see [IK.md](IK.md#foot-placement)), which is why the pose should not belong to clip playback. (Other IK runs inside animation graphs, on the pose the graph makes.) Unity divides the work the same way: its skinned mesh renderer and root bone draw a skeleton whatever animates it, and its Animator, on the character, is optional.
 
 The earlier design kept the pose in the Animator, with a reference to the entity the skeleton hangs from. It needed two fields that meant little to anyone placing a character, could go stale when entities moved, and removing the Animator removed the pose, so the character vanished. Finding the skeleton rather than naming it costs a short walk below the Animator each update; a character has only a few entities, and that walk is cheaper than keeping a reference right.
 
@@ -484,6 +484,8 @@ A ragdoll lets physics take a character's pose over from animation, and gives it
 6.  Physics
 6b. Ragdolls: write simulated bodies into the pose, measure powered bones' deviation,
     blend, update sockets (UpdateAfterPhysics)
+6c. Foot placement: plant FootPlacement characters' feet on the ground, update sockets
+    (FootPlacementSystem::Update; see IK.md)
 7.  Late gameplay
 8.  Transforms
 ```

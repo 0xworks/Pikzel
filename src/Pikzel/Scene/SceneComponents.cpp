@@ -83,7 +83,8 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Vector3MapField<&Animator::Vector3Inputs>("vector3Inputs")
       .QuaternionMapField<&Animator::QuaternionInputs>("quaternionInputs")
       .Field<&Animator::ClipInputs>("clipInputs", {.hint = FieldHint::Asset})
-      .Field<&Animator::Targets>("targets", {.hint = FieldHint::Entity});
+      .Field<&Animator::Targets>("targets", {.hint = FieldHint::Entity})
+      .Field<&Animator::JointLimits>("jointLimits", {.hint = FieldHint::Asset, .assetType = "ragdoll"});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back. The component was called Environment until 2026-11, and scenes saved

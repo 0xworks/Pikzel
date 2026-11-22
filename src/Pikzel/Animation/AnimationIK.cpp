@@ -1,6 +1,8 @@
 #include "Pikzel/Animation/AnimationIK.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/IK/AimIK.h"
+#include "Pikzel/IK/Ccd.h"
+#include "Pikzel/IK/Dls.h"
 #include "Pikzel/IK/Fabrik.h"
 #include "Pikzel/IK/TwoBoneIK.h"
 
@@ -129,6 +131,8 @@ ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton
             chains.push_back(ResolveFirstToLast(ik, skeleton, reference, 1));
             break;
          case IKSolverKind::Fabrik:
+         case IKSolverKind::Ccd:
+         case IKSolverKind::Dls:
             chains.push_back(ResolveFirstToLast(ik, skeleton, reference, 2));
             break;
       }
@@ -138,14 +142,28 @@ ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton
 
 
 IKResult
-ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, const float weight, const std::span<rtm::vqvf> pose, std::vector<rtm::vqvf>& scratch) {
+ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, const float weight, const std::span<rtm::vqvf> pose, AnimationIKScratch& scratch, const std::span<const IKJointLimit> jointLimits) {
    assert(!chain.joints.empty() && "ApplyIK on a chain that was not resolved");
+   assert((jointLimits.empty() || jointLimits.size() == skeleton.GetJointCount()) && "ApplyIK needs a joint limit per joint of the skeleton, or none");
    const std::size_t count = chain.joints.size();
-   scratch.resize(2 * count);
-   const std::span<rtm::vqvf> before(scratch.data(), count);
-   const std::span<rtm::vqvf> solved(scratch.data() + count, count);
+   scratch.transforms.resize(2 * count);
+   const std::span<rtm::vqvf> before(scratch.transforms.data(), count);
+   const std::span<rtm::vqvf> solved(scratch.transforms.data() + count, count);
    ChainToModel(skeleton.GetParents(), pose, chain.joints, before);
    std::ranges::copy(before, solved.begin());
+
+   // The chain's limits, picked out of the skeleton's, with each joint's parent's rotation as the
+   // pose has it, for the solvers that respect them.
+   IKChainLimits limits;
+   if (ik.isLimited && !jointLimits.empty() && (ik.solver == IKSolverKind::Ccd || ik.solver == IKSolverKind::Dls)) {
+      scratch.limits.resize(count);
+      scratch.parentRotations.resize(count);
+      for (std::size_t i = 0; i < count; ++i) {
+         scratch.limits[i] = jointLimits[chain.joints[i]];
+      }
+      ChainParentRotations(pose, chain.joints, before, scratch.parentRotations);
+      limits = {.joints = scratch.limits, .parentRotations = scratch.parentRotations};
+   }
 
    const rtm::vector4f aimAxis = ToAxis(ik.aimAxis, rtm::vector_set(0.0f, 0.0f, 1.0f));
    const rtm::vector4f upAxis = ToAxis(ik.upAxis, rtm::vector_set(0.0f, 1.0f, 0.0f));
@@ -177,6 +195,14 @@ ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& ske
       case IKSolverKind::Fabrik:
          result = SolveFabrik(solved, {.target = goal.position, .maxIterations = ik.iterations, .tolerance = ik.tolerance});
          break;
+      case IKSolverKind::Ccd:
+         result = SolveCcd(solved, {.target = goal.position, .maxIterations = ik.iterations, .tolerance = ik.tolerance, .maxStepAngle = ik.maxStepAngle}, limits);
+         break;
+      case IKSolverKind::Dls: {
+         const IKConstraint constraint{.joint = count - 1, .position = goal.position, .rotation = goal.rotation, .rotationWeight = ik.rotationWeight};
+         result = SolveDls(solved, std::span(&constraint, 1), {.maxIterations = ik.iterations, .tolerance = ik.tolerance, .damping = ik.damping, .maxStepAngle = ik.maxStepAngle}, limits);
+         break;
+      }
    }
    WriteChainToPose(chain.joints, before, solved, weight, pose);
    return result;
