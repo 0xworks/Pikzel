@@ -66,14 +66,21 @@ std::string GetEntityLabel(const Scene& scene, Entity entity);
 
 // A dockable editor window.
 //
-// Each panel is an ImGui window that it draws every frame, with a name (its title, and the
-// key ImGui saves its docked position under) and an open/closed state that the View menu
-// toggles. Draw() does the parts every panel shares, and calls OnImGui for the contents.
+// Each panel is an ImGui window that it draws every frame, with a name, an icon (see Icons.h)
+// and an open/closed state that the View menu toggles. Draw() does the parts every panel shares,
+// and calls OnImGui for the contents.
+//
+// The window's title, shown on its tab and in the View menu, is the icon and the name. ImGui
+// identifies a window by its title, unless the title holds "###", when only what follows is
+// used, so the title ends in "###" and the name: the window keeps the same ID, and the same
+// saved position, whatever the icon. Code that finds a panel's window by its title, such as
+// ImGui::SetWindowFocus or ImGui::DockBuilderDockWindow, may use either the full title or
+// "###" and the name.
 class Panel {
 public:
    // isPadded false removes the space between the window's edges and its contents, for
    // panels that fill themselves edge to edge, such as a viewport.
-   explicit Panel(std::string name, ImGuiWindowFlags windowFlags = ImGuiWindowFlags_None, bool isPadded = true);
+   Panel(std::string name, const char* icon, ImGuiWindowFlags windowFlags = ImGuiWindowFlags_None, bool isPadded = true);
    virtual ~Panel() = default;
 
    Panel(const Panel&) = delete;
@@ -83,6 +90,8 @@ public:
    void Draw(EditorContext& context);
 
    const std::string& GetName() const;
+   // The icon, the name and the window's ID (see above).
+   const std::string& GetTitle() const;
    bool IsOpen() const;
    void SetOpen(bool isOpen);
    // Whether the panel is open in the default layout: when the editor first runs, and after
@@ -100,6 +109,7 @@ protected:
 
 private:
    std::string m_Name;
+   std::string m_Title;
    ImGuiWindowFlags m_WindowFlags = ImGuiWindowFlags_None;
    bool m_IsPadded = true;
    bool m_IsOpen = true;

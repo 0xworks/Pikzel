@@ -12,6 +12,7 @@
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelImGui/AssetDragDrop.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -134,7 +135,7 @@ MakeDefaultShape(const Skeleton& skeleton, const uint16_t joint) {
 
 
 RagdollEditorPanel::RagdollEditorPanel(AssetDatabase& database, AnimationSystem& animation, CompileCallback onCompile)
-: Panel("Ragdoll Editor")
+: Panel("Ragdoll Editor", PKZL_ICON_PERSON_SIMPLE)
 , m_Database(database)
 , m_Animation(animation)
 , m_OnCompile(std::move(onCompile))
@@ -156,7 +157,7 @@ RagdollEditorPanel::Open(const AssetId source) {
       m_Message.clear();
    }
    SetOpen(true);
-   ImGui::SetWindowFocus(GetName().c_str());
+   ImGui::SetWindowFocus(GetTitle().c_str());
 }
 
 
@@ -258,7 +259,7 @@ RagdollEditorPanel::DrawHeader() {
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
          const ScopedDisabled disabled(isBeingCompiled || !m_Problem.empty());
-         if (ImGui::Button("Apply")) {
+         if (ImGui::Button(PKZL_ICON_CHECK " Apply")) {
             m_IsApplyRequested = true;
          }
       }
@@ -270,7 +271,7 @@ RagdollEditorPanel::DrawHeader() {
       }
       ImGui::SetItemTooltip("%s", applyTooltip);
       ImGui::SameLine();
-      if (ImGui::Button("Revert")) {
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_Edited = m_Saved;
          m_SelectedBone.reset();
       }

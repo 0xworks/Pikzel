@@ -15,6 +15,7 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelImGui/AssetDragDrop.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -168,7 +169,7 @@ ContainsIgnoringCase(const std::string_view text, const std::string_view search)
 
 
 MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile, PreviewMaterialCallback onPreviewMaterial)
-: Panel("Material Editor", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+: Panel("Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
 , m_Device(device)
 , m_Assets(assets)
 , m_Database(database)
@@ -208,7 +209,7 @@ MaterialEditorPanel::Open(const AssetId source) {
       }
    }
    SetOpen(true);
-   ImGui::SetWindowFocus(GetName().c_str());
+   ImGui::SetWindowFocus(GetTitle().c_str());
 }
 
 
@@ -338,13 +339,13 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
          const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button("Apply")) {
+         if (ImGui::Button(PKZL_ICON_CHECK " Apply")) {
             m_IsApplyRequested = true;
          }
       }
       ImGui::SetItemTooltip(isBeingCompiled ? "The material is being compiled. It can be applied once that is done." : "Save the material to its file, and compile it.");
       ImGui::SameLine();
-      if (ImGui::Button("Revert")) {
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_EditedMaterial = m_SavedMaterial;
          Preview(m_EditedMaterial);
       }
@@ -454,7 +455,7 @@ MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
          }
          ImGui::SetItemTooltip("The shape the material is shown on.");
          ImGui::SameLine();
-         if (ImGui::Button("Frame")) {
+         if (ImGui::Button(PKZL_ICON_FRAME_CORNERS " Frame")) {
             m_IsFramingRequested = true;
          }
          ImGui::SetItemTooltip("Point the camera at the shape.");

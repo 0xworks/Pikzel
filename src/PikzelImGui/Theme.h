@@ -95,6 +95,11 @@ inline constexpr ImVec4 NodeHeaderInput = FromRgb(0x3F5A2E);
 inline constexpr ImVec4 NodeHeaderOutput = FromRgb(0x6A3A3C);
 inline constexpr ImVec4 NodeHeaderUnknown = FromRgb(0x7A2A25);
 
+// The two layers of a duotone icon (see Widgets::Icon). Phosphor draws the background layer
+// at 20% of the outline's color; here it is the accent, so the icons carry the brand's indigo.
+inline constexpr ImVec4 IconForeground = Text;
+inline constexpr ImVec4 IconBackground = WithAlpha(Accent, 0.6f);
+
 inline constexpr ImVec4 Warning = FromRgb(0xE6B43C);
 inline constexpr ImVec4 Error = FromRgb(0xE65046);
 
@@ -105,14 +110,19 @@ inline constexpr float FontSize = 15.0f;
 // Headings, such as the selected entity's name at the top of the properties panel.
 inline constexpr float HeadingFontSize = 18.0f;
 
-// Adds the editor's fonts to ImGui's font atlas: Noto Sans, the default for all text, and
-// Cascadia Mono, a monospaced font for the console. Call once, before the first frame.
+// Adds the editor's fonts to ImGui's font atlas: Noto Sans, the default for all text, with
+// Phosphor's regular icons merged into it; Cascadia Mono, a monospaced font for the console;
+// and Phosphor's duotone icons. Call once, before the first frame.
 void LoadFonts();
 
 // The monospaced font, for text that reads better with every character the same width, such
 // as log messages. Draw with it inside a ScopedFont. Valid after LoadFonts(), for as long as
 // the ImGui context exists.
 ImFont* GetMonoFont();
+
+// The font holding Phosphor's duotone icons (see DuotoneIcons.h), which are drawn with
+// Widgets::Icon and Widgets::IconButton rather than as text.
+ImFont* GetDuotoneIconFont();
 
 // Sets ImGui's style (colors, sizes, font size) for a display whose content scale is
 // contentScale (see Window::GetContentScale). Call before the first frame, and again

@@ -6,9 +6,12 @@
 #include "Pikzel/Core/Profiler.h"
 #include "PikzelEd/RecentProjects.h"
 #include "PikzelImGui/Branding.h"
+#include "PikzelImGui/DuotoneIcons.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
 
 #include <imgui.h>
 // RenderTextEllipsis, for shortening long paths to fit, is part of ImGui's internal API.
@@ -210,9 +213,9 @@ ProjectLauncher::DrawHeader() {
 }
 
 
-// Each project is a row of two lines: its folder's name and when it was last opened, and its
-// full path beneath, muted. A project that is no longer there is shown greyed out, and can
-// only be taken off the list.
+// Each project is a row of two lines beside a folder icon: its folder's name and when it was last
+// opened, and its full path beneath, muted. A project that is no longer there is shown greyed
+// out, and can only be taken off the list.
 void
 ProjectLauncher::DrawRecentProjects(const float width, const float height) {
    const ScopedColor background(ImGuiCol_ChildBg, Theme::Background0);
@@ -246,15 +249,15 @@ ProjectLauncher::DrawRecentProjects(const float width, const float height) {
       }
       if (ImGui::BeginPopupContextItem()) {
          m_SelectedProject = project.path;
-         if (ImGui::MenuItem("Open", nullptr, false, exists)) {
+         if (ImGui::MenuItem(PKZL_ICON_SIGN_IN " Open", nullptr, false, exists)) {
             Choose(project.path);
          }
-         if (ImGui::MenuItem("Remove from List")) {
+         if (ImGui::MenuItem(PKZL_ICON_X_CIRCLE " Remove from List")) {
             m_RecentProjects.Remove(project.path);
             m_SelectedProject.clear();
          }
          ImGui::Separator();
-         if (ImGui::MenuItem("Delete Project...", nullptr, false, exists)) {
+         if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete Project...", nullptr, false, exists)) {
             m_ProjectToDelete = project.path;
             m_IsDeletePopupRequested = true;
          }
@@ -265,15 +268,26 @@ ProjectLauncher::DrawRecentProjects(const float width, const float height) {
       // row is one thing to click.
       const ImVec2 min = ImGui::GetItemRectMin();
       const ImVec2 max = ImGui::GetItemRectMax();
-      const float left = min.x + 2.0f * rowPadding;
+      const float iconSize = rowHeight - 2.0f * rowPadding;
+      const float left = min.x + 2.0f * rowPadding + iconSize + 2.0f * rowPadding;
       const float right = max.x - 2.0f * rowPadding;
       const float nameY = min.y + rowPadding;
       const float pathY = nameY + lineHeight + rowPadding;
       ImDrawList* drawList = ImGui::GetWindowDrawList();
 
+      // On the selected row the icon's accent background would vanish into the row's own accent,
+      // so it is drawn faintly in the text color there instead.
+      const bool isSelected = m_SelectedProject == project.path;
+      const ImVec4 iconForeground = exists ? Theme::IconForeground : Theme::TextDisabled;
+      const ImVec4 iconBackground = !exists ? Theme::WithAlpha(Theme::TextDisabled, 0.3f) : (isSelected ? Theme::WithAlpha(Theme::IconForeground, 0.3f) : Theme::IconBackground);
+      Widgets::DrawIcon(*drawList, ImVec2(min.x + 2.0f * rowPadding, min.y + rowPadding), iconSize, DuotoneIcons::FolderSimple, ImGui::GetColorU32(iconForeground), ImGui::GetColorU32(iconBackground));
+
+      // Muted text is too dark to read on the accent of the selected row, so there it is the
+      // text color, faded.
+      const ImVec4 mutedColor = isSelected ? Theme::WithAlpha(Theme::Text, 0.7f) : Theme::TextMuted;
       const std::string lastOpened = exists ? FormatLastOpened(project.lastOpened) : std::string("Not found");
       const float lastOpenedWidth = ImGui::CalcTextSize(lastOpened.c_str()).x;
-      drawList->AddText(ImVec2(right - lastOpenedWidth, nameY), ImGui::GetColorU32(exists ? Theme::TextMuted : Theme::Warning), lastOpened.c_str());
+      drawList->AddText(ImVec2(right - lastOpenedWidth, nameY), ImGui::GetColorU32(exists ? mutedColor : Theme::Warning), lastOpened.c_str());
 
       const std::string name = Filesystem::ToUtf8(project.path.filename());
       const std::string path = Filesystem::ToUtf8(project.path);
@@ -283,7 +297,7 @@ ProjectLauncher::DrawRecentProjects(const float width, const float height) {
          ImGui::RenderTextEllipsis(drawList, ImVec2(left, nameY), ImVec2(nameRight, nameY + lineHeight), nameRight, name.c_str(), nullptr, nullptr);
       }
       {
-         const ScopedColor color(ImGuiCol_Text, exists ? Theme::TextMuted : Theme::TextDisabled);
+         const ScopedColor color(ImGuiCol_Text, exists ? mutedColor : Theme::TextDisabled);
          ImGui::RenderTextEllipsis(drawList, ImVec2(left, pathY), ImVec2(right, pathY + lineHeight), right, path.c_str(), nullptr, nullptr);
       }
    }
@@ -296,11 +310,21 @@ void
 ProjectLauncher::DrawActions() {
    const ImVec2 buttonSize(s_ActionsWidth * GetUiScale(), 0.0f);
    const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 6_lp));
+   // Labels start at the left, so that their icons line up down the column.
+   const ScopedStyle align(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+   const ScopedStyle padding(ImGuiStyleVar_FramePadding, ImVec2(10_lp, 6_lp));
    ImGui::BeginGroup();
-   if (ImGui::Button("New Project...", buttonSize)) {
-      BeginNewProject();
+   {
+      // Creating a project is the main thing to do here when there is nothing to open, so it
+      // has the accent.
+      const ScopedColor button(ImGuiCol_Button, Theme::Accent);
+      const ScopedColor hovered(ImGuiCol_ButtonHovered, Theme::AccentHovered);
+      const ScopedColor active(ImGuiCol_ButtonActive, Theme::AccentActive);
+      if (ImGui::Button(PKZL_ICON_FOLDER_SIMPLE_PLUS "  New Project...", buttonSize)) {
+         BeginNewProject();
+      }
    }
-   if (ImGui::Button("Open Other...", buttonSize)) {
+   if (ImGui::Button(PKZL_ICON_FOLDER_OPEN "  Open Other...", buttonSize)) {
       m_Error.clear();
       m_DialogAction = DialogAction::OpenProject;
    }
@@ -313,13 +337,13 @@ ProjectLauncher::DrawActions() {
    const bool exists = isSelected && AssetDatabase::IsProjectDirectory(m_SelectedProject);
    {
       const ScopedDisabled disabled(!exists);
-      if (ImGui::Button("Open", buttonSize)) {
+      if (ImGui::Button(PKZL_ICON_SIGN_IN "  Open", buttonSize)) {
          Choose(m_SelectedProject);
       }
    }
    {
       const ScopedDisabled disabled(!isSelected);
-      if (ImGui::Button("Remove from List", buttonSize)) {
+      if (ImGui::Button(PKZL_ICON_X_CIRCLE "  Remove from List", buttonSize)) {
          m_RecentProjects.Remove(m_SelectedProject);
          m_SelectedProject.clear();
          m_Error.clear();
@@ -327,7 +351,7 @@ ProjectLauncher::DrawActions() {
    }
    {
       const ScopedDisabled disabled(!exists);
-      if (ImGui::Button("Delete Project...", buttonSize)) {
+      if (ImGui::Button(PKZL_ICON_TRASH "  Delete Project...", buttonSize)) {
          m_ProjectToDelete = m_SelectedProject;
          m_IsDeletePopupRequested = true;
       }

@@ -8,9 +8,12 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelImGui/DuotoneIcons.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
 
 #include <rtm/vector4f.h>
 
@@ -100,7 +103,7 @@ CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, const uint32
 
 
 ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, const uint32_t framesInFlight)
-: Panel("Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false)
+: Panel("Viewport", PKZL_ICON_CUBE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false)
 , m_Device(device)
 , m_SceneRenderer(sceneRenderer)
 , m_Cameras(cameras)
@@ -635,79 +638,72 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
    const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
    if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-      // The gizmo's operation, as three buttons with the current one highlighted, and the
-      // space its handles follow.
-      const auto operationButton = [this](const char* label, const TransformGizmo::Operation operation, const char* tooltip) {
-         const bool isCurrent = m_Gizmo.GetOperation() == operation;
-         const ScopedColor color(ImGuiCol_Button, isCurrent ? Theme::Accent : Theme::Background3);
-         if (ImGui::Button(label)) {
+      // Icon buttons in groups: the gizmo's operation, with the current one filled, and the space
+      // its handles follow; the camera; then what is drawn over the scene, each filled while it
+      // is shown. Wider gaps separate the groups.
+      const float buttonSpacing = 2_lp;
+      const float groupSpacing = 12_lp;
+      const auto operationButton = [&](const char* id, const DuotoneIcon& icon, const TransformGizmo::Operation operation, const char* tooltip) {
+         if (Widgets::IconButton(id, icon, tooltip, m_Gizmo.GetOperation() == operation)) {
             m_Gizmo.SetOperation(operation);
          }
-         ImGui::SetItemTooltip("%s", tooltip);
-         ImGui::SameLine(0.0f, 2_lp);
+         ImGui::SameLine(0.0f, buttonSpacing);
       };
-      operationButton("Move", TransformGizmo::Operation::Translate, "Move the selection (W). Hold Ctrl to snap.");
-      operationButton("Rotate", TransformGizmo::Operation::Rotate, "Rotate the selection (E). Hold Ctrl to snap.");
-      operationButton("Scale", TransformGizmo::Operation::Scale, "Scale the selection (R). Hold Ctrl to snap.");
+      operationButton("##Move", DuotoneIcons::ArrowsOutCardinal, TransformGizmo::Operation::Translate, "Move the selection (W). Hold Ctrl to snap.");
+      operationButton("##Rotate", DuotoneIcons::ArrowClockwise, TransformGizmo::Operation::Rotate, "Rotate the selection (E). Hold Ctrl to snap.");
+      operationButton("##Scale", DuotoneIcons::ArrowsOut, TransformGizmo::Operation::Scale, "Scale the selection (R). Hold Ctrl to snap.");
 
-      ImGui::SameLine();
       {
          const bool isLocal = m_Gizmo.GetSpace() == TransformGizmo::Space::Local;
          const ScopedDisabled disabled(m_Gizmo.GetOperation() == TransformGizmo::Operation::Scale);
-         if (ImGui::Button(isLocal ? "Local" : "World")) {
+         const char* tooltip = isLocal ? "Handles follow the selection's own axes. Click to follow the world's. Scaling always uses the selection's own." : "Handles follow the world's axes. Click to follow the selection's own. Scaling always uses the selection's own.";
+         if (Widgets::IconButton("##Space", isLocal ? DuotoneIcons::Cube : DuotoneIcons::Globe, tooltip)) {
             m_Gizmo.SetSpace(isLocal ? TransformGizmo::Space::World : TransformGizmo::Space::Local);
          }
-         ImGui::SetItemTooltip("Whether the handles follow the world's axes or the selection's own. Scaling always uses the selection's own.");
       }
 
       // Which camera a playing scene is seen through.
       if (m_IsPlaying) {
-         ImGui::SameLine();
+         ImGui::SameLine(0.0f, groupSpacing);
          const bool hasCamera = !m_Cameras.GetActiveCamera(scene).IsNull();
-         {
-            const ScopedDisabled disabled(!hasCamera);
-            ImGui::Checkbox("Game Camera", &m_IsGameCameraEnabled);
+         const ScopedDisabled disabled(!hasCamera);
+         const char* tooltip = hasCamera ? "See the scene through its active camera, as the game shows it. Turn off to look around with the editor camera (F8)." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.";
+         if (Widgets::IconButton("##GameCamera", DuotoneIcons::VideoCamera, tooltip, m_IsGameCameraEnabled && hasCamera)) {
+            m_IsGameCameraEnabled = !m_IsGameCameraEnabled;
          }
-         ImGui::SetItemTooltip("%s", hasCamera ? "See the scene through its active camera, as the game shows it. Clear to look around with the editor camera (F8)." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.");
       }
 
       // Through the game camera, the exposure is the camera's own.
-      ImGui::SameLine();
+      ImGui::SameLine(0.0f, groupSpacing);
       {
          const ScopedDisabled disabled(IsViewingGameCamera(scene));
          ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted("Exposure (EV100)");
-         ImGui::SameLine();
-         ImGui::SetNextItemWidth(60_lp);
-         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
+         ImGui::TextUnformatted(PKZL_ICON_APERTURE);
+         ImGui::SameLine(0.0f, buttonSpacing);
+         ImGui::SetNextItemWidth(70_lp);
+         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "EV %.1f");
       }
-      ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
+      ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
 
-      ImGui::SameLine();
-      ImGui::Checkbox("Bloom", &m_IsBloomEnabled);
-      ImGui::SetItemTooltip("Spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
+      const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
+         if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {
+            isEnabled = !isEnabled;
+         }
+      };
+      ImGui::SameLine(0.0f, groupSpacing);
+      toggleButton("##Bloom", DuotoneIcons::Sparkle, m_IsBloomEnabled, "Bloom: spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##Cascades", DuotoneIcons::Stack, m_IsCascadeViewEnabled, "Shadow cascades: tint each shadow cascade a different color.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##Skeletons", DuotoneIcons::Bone, m_IsSkeletonViewEnabled, "Skeletons: draw every skeleton's bones, and each joint's axes (x red, y green, z blue).");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##IK", DuotoneIcons::LineSegments, m_IsIKViewEnabled, "IK: draw each IK chain as solved (green if it reached its target, red if not), its target (cyan) and its pole (magenta).");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##Physics", DuotoneIcons::CubeTransparent, m_IsPhysicsViewEnabled, "Physics: draw every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green. While playing, each character's ground spring: its ray (green if grounded, red if too steep, grey if not grounded) and a yellow cross where the ground would be at the spring's rest length.");
 
-      ImGui::SameLine();
-      ImGui::Checkbox("Grid", &m_IsGridVisible);
-      ImGui::SetItemTooltip("Show a grid on the ground plane, with the X and Z axes.");
-
-      ImGui::SameLine();
-      ImGui::Checkbox("Cascades", &m_IsCascadeViewEnabled);
-      ImGui::SetItemTooltip("Tint each shadow cascade a different color.");
-
-      ImGui::SameLine();
-      ImGui::Checkbox("Skeletons", &m_IsSkeletonViewEnabled);
-      ImGui::SetItemTooltip("Draw every skeleton's bones, and each joint's axes (x red, y green, z blue).");
-
-      ImGui::SameLine();
-      ImGui::Checkbox("IK", &m_IsIKViewEnabled);
-      ImGui::SetItemTooltip("Draw each IK chain as solved (green if it reached its target, red if not), its target (cyan) and its pole (magenta).");
-
-      ImGui::SameLine();
-      ImGui::Checkbox("Physics", &m_IsPhysicsViewEnabled);
-      ImGui::SetItemTooltip("Draw every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green. While playing, each character's ground spring: its ray (green if grounded, red if too steep, grey if not grounded) and a yellow cross where the ground would be at the spring's rest length.");
-
-      ImGui::SameLine();
+      ImGui::SameLine(0.0f, groupSpacing);
       const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);
       ImGui::AlignTextToFramePadding();
       ImGui::Text("%.1f ms", static_cast<double>(1000.0f / ImGui::GetIO().Framerate));

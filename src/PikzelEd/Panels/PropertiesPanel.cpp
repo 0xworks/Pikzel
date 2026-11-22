@@ -21,6 +21,7 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelImGui/FieldWidgets.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -222,7 +223,7 @@ ChooseEntity(Id& id, const Scene& scene, const ComponentDescription* required = 
 
 
 PropertiesPanel::PropertiesPanel(AnimationSystem& animation, EditScriptCallback onEditScript)
-: Panel("Properties")
+: Panel("Properties", PKZL_ICON_SLIDERS_HORIZONTAL)
 , m_Animation(animation)
 , m_OnEditScript(std::move(onEditScript)) {}
 
@@ -276,7 +277,7 @@ PropertiesPanel::OnImGui(EditorContext& context) {
       // Right-clicking the section's header opens its menu. Core components, which every
       // entity has, cannot be removed.
       if (!description.isCore && ImGui::BeginPopupContextItem("ComponentMenu")) {
-         if (ImGui::MenuItem("Remove Component")) {
+         if (ImGui::MenuItem(PKZL_ICON_TRASH " Remove Component")) {
             toRemove = &description;
          }
          ImGui::EndPopup();
@@ -569,7 +570,7 @@ PropertiesPanel::DrawScriptClassRow(const char* label, std::string& className, c
    const ScopedId id("EditScript");
    Widgets::Row("");
    const ScopedDisabled disabled(className.empty());
-   if (ImGui::Button("Edit Script")) {
+   if (ImGui::Button(PKZL_ICON_CODE " Edit Script")) {
       m_OnEditScript(className);
    }
    ImGui::SetItemTooltip("Open the class's source in the code editor (Scripts > Code Editor)");
@@ -1419,7 +1420,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
       if (input.type == AnimationValueType::Trigger) {
          const ScopedId id(input.name.c_str());
          Widgets::Row(input.name.c_str());
-         if (ImGui::Button("Fire")) {
+         if (ImGui::Button(PKZL_ICON_LIGHTNING " Fire")) {
             animator.Triggers.push_back(input.name);
          }
          ImGui::SetItemTooltip("Fire the trigger in the next update.");
@@ -1586,7 +1587,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
 const ComponentDescription*
 PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const float width = ImGui::GetContentRegionAvail().x;
-   if (ImGui::Button("Add Component", {width, 0.0f})) {
+   if (ImGui::Button(PKZL_ICON_PLUS " Add Component", {width, 0.0f})) {
       ImGui::OpenPopup("AddComponent");
    }
    if (!ImGui::BeginPopup("AddComponent")) {

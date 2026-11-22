@@ -7,6 +7,7 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "PikzelEd/RagdollMeshes.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -45,6 +46,57 @@ struct AssetBrowserPanel::Folder {
 };
 
 namespace {
+
+// The icons (see Icons.h) beside a source file in the tree, by the importer that reads it, and
+// beside each asset compiled from it, by its type.
+const char*
+GetImporterIcon(const AssetImporter importer) {
+   switch (importer) {
+      case AssetImporter::Gltf:
+      case AssetImporter::Fbx:
+         return PKZL_ICON_CUBE;
+      case AssetImporter::Hdr:
+         return PKZL_ICON_SUN_HORIZON;
+      case AssetImporter::Graph:
+         return PKZL_ICON_GRAPH;
+      case AssetImporter::Mask:
+         return PKZL_ICON_CIRCLE_HALF;
+      case AssetImporter::Material:
+         return PKZL_ICON_PALETTE;
+      case AssetImporter::Ragdoll:
+         return PKZL_ICON_PERSON_SIMPLE;
+   }
+   return PKZL_ICON_FILE;
+}
+
+
+const char*
+GetAssetTypeIcon(const AssetType type) {
+   switch (type) {
+      case AssetType::Texture:
+         return PKZL_ICON_IMAGE;
+      case AssetType::Material:
+         return PKZL_ICON_PALETTE;
+      case AssetType::Mesh:
+         return PKZL_ICON_POLYGON;
+      case AssetType::Model:
+         return PKZL_ICON_CUBE;
+      case AssetType::Environment:
+         return PKZL_ICON_SUN_HORIZON;
+      case AssetType::Skeleton:
+         return PKZL_ICON_BONE;
+      case AssetType::Clip:
+         return PKZL_ICON_FILM_STRIP;
+      case AssetType::AnimationGraph:
+         return PKZL_ICON_GRAPH;
+      case AssetType::BoneMask:
+         return PKZL_ICON_CIRCLE_HALF;
+      case AssetType::Ragdoll:
+         return PKZL_ICON_PERSON_SIMPLE;
+   }
+   return PKZL_ICON_FILE;
+}
+
 
 // The folder of the tree for a path relative to the Assets folder, created if need be.
 AssetBrowserPanel::Folder&
@@ -298,7 +350,7 @@ SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
 
 
 AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial, OpenRagdollCallback onOpenRagdoll)
-: Panel("Assets")
+: Panel("Assets", PKZL_ICON_FOLDERS)
 , m_Database(database)
 , m_OnRefresh(std::move(onRefresh))
 , m_OnCompile(std::move(onCompile))
@@ -321,12 +373,12 @@ AssetBrowserPanel::InvalidateAssets(std::span<const AssetId>) {
 // for: the editor starts them between frames.
 void
 AssetBrowserPanel::OnImGui(EditorContext&) {
-   if (ImGui::Button("Refresh")) {
+   if (ImGui::Button(PKZL_ICON_ARROWS_CLOCKWISE " Refresh")) {
       m_IsRefreshRequested = true;
    }
    ImGui::SetItemTooltip("Look for new, changed and removed files in the Assets folder, and compile what changed. The editor also does this whenever its window regains focus.");
    ImGui::SameLine();
-   if (ImGui::Button("Reimport All")) {
+   if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport All")) {
       std::vector<AssetId> sources;
       for (const AssetSource& source : m_Database.GetSources()) {
          sources.push_back(source.id);
@@ -335,7 +387,7 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
    }
    ImGui::SetItemTooltip("Compile every source again, whether it changed or not.");
    ImGui::SameLine();
-   if (ImGui::Button("New Material")) {
+   if (ImGui::Button(PKZL_ICON_PLUS " New Material")) {
       const AssetSource* selected = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
       CreateMaterial(selected != nullptr ? selected->path.parent_path() : std::filesystem::path(), "New Material", CreateNewMaterial());
    }
@@ -378,7 +430,7 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
          }
          DrawFolder(BuildFolderTree(m_Database.GetSources()), {});
          if (ImGui::BeginPopupContextWindow("TreeMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
-            if (ImGui::MenuItem("New Material")) {
+            if (ImGui::MenuItem(PKZL_ICON_PLUS " New Material")) {
                CreateMaterial({}, "New Material", CreateNewMaterial());
             }
             ImGui::SetItemTooltip("Start a material in the Assets folder.");
@@ -454,10 +506,10 @@ AssetBrowserPanel::DrawFolder(const Folder& folder, const std::filesystem::path&
       bool isOpen = false;
       {
          const ScopedTreeRowStyle rowStyle;
-         isOpen = ImGui::TreeNodeEx(subfolder.name.c_str(), folderFlags);
+         isOpen = ImGui::TreeNodeEx(subfolder.name.c_str(), folderFlags, "%s %s", PKZL_ICON_FOLDER_SIMPLE, subfolder.name.c_str());
       }
       if (ImGui::BeginPopupContextItem("FolderMenu")) {
-         if (ImGui::MenuItem("New Material")) {
+         if (ImGui::MenuItem(PKZL_ICON_PLUS " New Material")) {
             CreateMaterial(subfolderPath, "New Material", CreateNewMaterial());
          }
          ImGui::SetItemTooltip("Start a material in this folder.");
@@ -491,7 +543,7 @@ AssetBrowserPanel::DrawSource(const AssetSource& source) {
    bool isOpen = false;
    {
       const ScopedTreeRowStyle rowStyle;
-      isOpen = ImGui::TreeNodeEx("##Source", flags, "%s", label.c_str());
+      isOpen = ImGui::TreeNodeEx("##Source", flags, "%s %s", GetImporterIcon(source.importer), label.c_str());
    }
    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
       m_SelectedSource = source.id;
@@ -518,7 +570,7 @@ AssetBrowserPanel::DrawSource(const AssetSource& source) {
       DragAsset(asset->id, label);
    }
    if (ImGui::BeginPopupContextItem("SourceMenu")) {
-      if (ImGui::MenuItem("Reimport")) {
+      if (ImGui::MenuItem(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
          m_ReimportRequest = source.id;
       }
       ImGui::EndPopup();
@@ -552,7 +604,7 @@ AssetBrowserPanel::DrawSource(const AssetSource& source) {
       const ScopedId assetId(&asset);
       {
          const ScopedTreeRowStyle rowStyle;
-         ImGui::TreeNodeEx("##Asset", s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", asset.name.c_str());
+         ImGui::TreeNodeEx("##Asset", s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s %s", GetAssetTypeIcon(asset.type), asset.name.c_str());
       }
       if (IsDraggable(asset.type)) {
          DragAsset(asset.id, asset.name);
@@ -566,18 +618,18 @@ AssetBrowserPanel::DrawSource(const AssetSource& source) {
          ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
       }
       if (asset.type == AssetType::Skeleton && ImGui::BeginPopupContextItem("SkeletonMenu")) {
-         if (ImGui::MenuItem("New Bone Mask")) {
+         if (ImGui::MenuItem(PKZL_ICON_CIRCLE_HALF " New Bone Mask")) {
             CreateMask(source, asset);
          }
          ImGui::SetItemTooltip("Start a bone mask for this skeleton, in a new file beside the model.");
-         if (ImGui::MenuItem("New Ragdoll")) {
+         if (ImGui::MenuItem(PKZL_ICON_PERSON_SIMPLE " New Ragdoll")) {
             CreateRagdoll(source, asset);
          }
          ImGui::SetItemTooltip("Start a ragdoll for this skeleton, fitted to the meshes skinned to it, in a new file beside the model, and open it in the ragdoll editor.");
          ImGui::EndPopup();
       }
       if (asset.type == AssetType::Material && ImGui::BeginPopupContextItem("MaterialMenu")) {
-         if (ImGui::MenuItem("New Material From This")) {
+         if (ImGui::MenuItem(PKZL_ICON_PALETTE " New Material From This")) {
             try {
                MaterialAsset material = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), asset.id);
                material.name.clear();
@@ -722,14 +774,14 @@ AssetBrowserPanel::DrawDetails() {
       return;
    }
    if (source->importer == AssetImporter::Material) {
-      if (ImGui::Button("Edit Material")) {
+      if (ImGui::Button(PKZL_ICON_PALETTE " Edit Material")) {
          m_OnOpenMaterial(source->id);
       }
       ImGui::SetItemTooltip("Open the material in the material editor. Double-clicking it does too.");
       return;
    }
    if (source->importer == AssetImporter::Ragdoll) {
-      if (ImGui::Button("Edit Ragdoll")) {
+      if (ImGui::Button(PKZL_ICON_PERSON_SIMPLE " Edit Ragdoll")) {
          m_OnOpenRagdoll(source->id);
       }
       ImGui::SetItemTooltip("Open the ragdoll in the ragdoll editor. Double-clicking it does too.");
@@ -737,7 +789,7 @@ AssetBrowserPanel::DrawDetails() {
    }
    if (!IsModelImporter(source->importer)) {
       ImGui::TextDisabled("No import settings");
-      if (ImGui::Button("Reimport")) {
+      if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
          m_ReimportRequest = source->id;
       }
       ImGui::SetItemTooltip("Import the source again.%s", isBeingCompiled ? " It is being compiled now, so it is compiled again once that is done." : "");
@@ -759,13 +811,13 @@ AssetBrowserPanel::DrawDetails() {
    if (m_EditedSettings != source->settings) {
       {
          const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button("Apply & Reimport")) {
+         if (ImGui::Button(PKZL_ICON_CHECK " Apply & Reimport")) {
             m_IsApplyRequested = true;
          }
       }
       ImGui::SetItemTooltip(isBeingCompiled ? "The source is being compiled. Its settings can be applied once that is done." : "Save these settings to the source's .meta file, and reimport it with them.");
       ImGui::SameLine();
-      if (ImGui::Button("Revert")) {
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_EditedSettings = source->settings;
       }
       ImGui::SetItemTooltip("Go back to the saved settings.");
@@ -773,7 +825,7 @@ AssetBrowserPanel::DrawDetails() {
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextUnformatted("Not applied");
    } else {
-      if (ImGui::Button("Reimport")) {
+      if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
          m_ReimportRequest = source->id;
       }
       ImGui::SetItemTooltip("Import the source again with its saved settings.");
@@ -896,13 +948,13 @@ AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
       const bool isBeingCompiled = IsBeingCompiled(source);
       {
          const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button("Apply")) {
+         if (ImGui::Button(PKZL_ICON_CHECK " Apply")) {
             m_IsMaskSaveRequested = true;
          }
       }
       ImGui::SetItemTooltip(isBeingCompiled ? "The mask is being compiled. It can be saved once that is done." : "Save the mask to its file, and compile it.");
       ImGui::SameLine();
-      if (ImGui::Button("Revert")) {
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_EditedMask = m_SavedMask;
       }
       ImGui::SetItemTooltip("Go back to the saved mask.");

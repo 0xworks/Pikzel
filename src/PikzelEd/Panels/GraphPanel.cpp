@@ -21,6 +21,7 @@
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelImGui/GraphEditor.h"
 #include "PikzelImGui/GraphHistory.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -99,7 +100,7 @@ constexpr std::array s_GraphFilters = {FileFilter{.name = "Pikzel graph", .exten
 
 
 GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, std::function<void()> onSaved)
-: Panel("Graph")
+: Panel("Graph", PKZL_ICON_GRAPH)
 , m_Registry(registry)
 , m_NewKinds(newKinds)
 , m_Database(database)
@@ -199,7 +200,7 @@ GraphPanel::OnImGui(EditorContext& context) {
 
 void
 GraphPanel::DrawToolbar() {
-   if (ImGui::Button("New")) {
+   if (ImGui::Button(PKZL_ICON_FILE_PLUS " New")) {
       ImGui::OpenPopup("NewGraph");
    }
    if (ImGui::BeginPopup("NewGraph")) {
@@ -216,18 +217,18 @@ GraphPanel::DrawToolbar() {
 
    const ScopedDisabled disabled(m_Active == nullptr);
    ImGui::SameLine();
-   if (ImGui::Button("Save") && m_Active != nullptr) {
+   if (ImGui::Button(PKZL_ICON_FLOPPY_DISK " Save") && m_Active != nullptr) {
       Save(*m_Active);
    }
    ImGui::SetItemTooltip("Ctrl+S");
    ImGui::SameLine();
-   if (ImGui::Button("Save As...") && m_Active != nullptr) {
+   if (ImGui::Button(PKZL_ICON_FLOPPY_DISK_BACK " Save As...") && m_Active != nullptr) {
       SaveAs(*m_Active);
    }
    ImGui::SameLine();
    {
       const ScopedDisabled noUndo(m_Active == nullptr || !m_Active->history.CanUndo());
-      if (ImGui::Button("Undo") && m_Active != nullptr) {
+      if (ImGui::Button(PKZL_ICON_ARROW_U_UP_LEFT " Undo") && m_Active != nullptr) {
          Undo(*m_Active);
       }
       if (m_Active != nullptr && m_Active->history.CanUndo()) {
@@ -237,7 +238,7 @@ GraphPanel::DrawToolbar() {
    ImGui::SameLine();
    {
       const ScopedDisabled noRedo(m_Active == nullptr || !m_Active->history.CanRedo());
-      if (ImGui::Button("Redo") && m_Active != nullptr) {
+      if (ImGui::Button(PKZL_ICON_ARROW_U_UP_RIGHT " Redo") && m_Active != nullptr) {
          Redo(*m_Active);
       }
       if (m_Active != nullptr && m_Active->history.CanRedo()) {

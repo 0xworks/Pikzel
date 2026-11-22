@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/ScriptsPanel.h"
 
 #include "Pikzel/Core/Filesystem.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -21,7 +22,7 @@ constexpr const char* NewScriptPopup = "New Script";
 
 
 ScriptsPanel::ScriptsPanel(const ScriptProject& project, Callbacks callbacks)
-: Panel("Scripts")
+: Panel("Scripts", PKZL_ICON_FILE_C_SHARP)
 , m_Project(project)
 , m_Callbacks(std::move(callbacks)) {
    Refresh();
@@ -54,11 +55,11 @@ ScriptsPanel::RequestNewScript() {
 
 void
 ScriptsPanel::OnImGui(EditorContext& context) {
-   if (ImGui::Button("New Script...")) {
+   if (ImGui::Button(PKZL_ICON_FILE_C_SHARP " New Script...")) {
       m_IsNewScriptRequested = true;
    }
    ImGui::SameLine();
-   if (ImGui::Button("Open Project")) {
+   if (ImGui::Button(PKZL_ICON_BRACKETS_CURLY " Open Project")) {
       m_Callbacks.onOpenProject();
    }
    ImGui::SetItemTooltip("Open the scripts' C# project in the code editor (Scripts > Code Editor)");
@@ -66,13 +67,13 @@ ScriptsPanel::OnImGui(EditorContext& context) {
    const bool isBuilding = m_Project.GetBuilder().IsBuilding();
    {
       const ScopedDisabled disabled(isBuilding);
-      if (ImGui::Button("Build")) {
+      if (ImGui::Button(PKZL_ICON_HAMMER " Build")) {
          m_Callbacks.onBuild();
       }
    }
    ImGui::SetItemTooltip("Build the scripts now. The editor builds them by itself whenever a file in the Scripts folder is saved, and reloads them, while playing too.");
    ImGui::SameLine();
-   if (ImGui::Button("Refresh")) {
+   if (ImGui::Button(PKZL_ICON_ARROWS_CLOCKWISE " Refresh")) {
       Refresh();
    }
    if (isBuilding) {

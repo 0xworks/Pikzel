@@ -14,9 +14,12 @@
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelImGui/DuotoneIcons.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -93,17 +96,6 @@ GetSavedEvents(const AssetSource& source, const std::string& clipName) {
 }
 
 
-// A button drawn highlighted while what it starts is going on, such as playing forwards.
-bool
-StateButton(const char* label, const bool isActive) {
-   std::optional<ScopedColor> color;
-   if (isActive) {
-      color.emplace(ImGuiCol_Button, Theme::Accent);
-   }
-   return ImGui::Button(label);
-}
-
-
 // The clip's last frame index: frames are numbered from 0, at its start, to this, at its end.
 int64_t
 GetLastFrame(const Clip& clip) {
@@ -162,7 +154,7 @@ SnapToFrame(const Clip& clip, const float seconds) {
 
 
 ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile)
-: Panel("Clip Viewer", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+: Panel("Clip Viewer", PKZL_ICON_FILM_STRIP, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
 , m_Device(device)
 , m_Assets(assets)
 , m_Database(database)
@@ -206,7 +198,7 @@ ClipViewerPanel::Open(const AssetId clip) {
       }
    }
    SetOpen(true);
-   ImGui::SetWindowFocus(GetName().c_str());
+   ImGui::SetWindowFocus(GetTitle().c_str());
 }
 
 
@@ -617,40 +609,35 @@ ClipViewerPanel::DrawToolbar(const Clip& clip) {
    const int64_t lastFrame = GetLastFrame(clip);
    const auto currentFrame = static_cast<int64_t>(std::lround(animator.Time * static_cast<float>(lastFrame)));
 
-   if (ImGui::Button("|<")) {
+   // The way it is playing, if it is, is shown by which of reverse, pause and play is filled.
+   const float buttonSpacing = 2_lp;
+   if (Widgets::IconButton("##First", DuotoneIcons::SkipBack, "First frame (Home)")) {
       PauseAtFrame(clip, 0);
    }
-   ImGui::SetItemTooltip("First frame (Home)");
-   ImGui::SameLine();
-   if (ImGui::Button("<")) {
+   ImGui::SameLine(0.0f, buttonSpacing);
+   if (Widgets::IconButton("##Previous", DuotoneIcons::CaretLeft, "Previous frame (Left)")) {
       PauseAtFrame(clip, currentFrame - 1);
    }
-   ImGui::SetItemTooltip("Previous frame (Left)");
-   ImGui::SameLine();
-   if (StateButton("Reverse", animator.PlaybackRate < 0.0f)) {
+   ImGui::SameLine(0.0f, buttonSpacing);
+   if (Widgets::IconButton("##Reverse", DuotoneIcons::Rewind, "Play backwards", animator.PlaybackRate < 0.0f)) {
       Play(-1.0f);
    }
-   ImGui::SetItemTooltip("Play backwards");
-   ImGui::SameLine();
-   if (StateButton("Pause", animator.PlaybackRate == 0.0f)) {
+   ImGui::SameLine(0.0f, buttonSpacing);
+   if (Widgets::IconButton("##Pause", DuotoneIcons::Pause, "Pause (Space)", animator.PlaybackRate == 0.0f)) {
       animator.PlaybackRate = 0.0f;
    }
-   ImGui::SetItemTooltip("Pause (Space)");
-   ImGui::SameLine();
-   if (StateButton("Play", animator.PlaybackRate > 0.0f)) {
+   ImGui::SameLine(0.0f, buttonSpacing);
+   if (Widgets::IconButton("##Play", DuotoneIcons::Play, "Play (Space)", animator.PlaybackRate > 0.0f)) {
       Play(1.0f);
    }
-   ImGui::SetItemTooltip("Play (Space)");
-   ImGui::SameLine();
-   if (ImGui::Button(">")) {
+   ImGui::SameLine(0.0f, buttonSpacing);
+   if (Widgets::IconButton("##Next", DuotoneIcons::CaretRight, "Next frame (Right)")) {
       PauseAtFrame(clip, currentFrame + 1);
    }
-   ImGui::SetItemTooltip("Next frame (Right)");
-   ImGui::SameLine();
-   if (ImGui::Button(">|")) {
+   ImGui::SameLine(0.0f, buttonSpacing);
+   if (Widgets::IconButton("##Last", DuotoneIcons::SkipForward, "Last frame (End)")) {
       PauseAtFrame(clip, lastFrame);
    }
-   ImGui::SetItemTooltip("Last frame (End)");
 
    ImGui::SameLine();
    ImGui::Checkbox("Loop", &animator.IsLooping);
@@ -722,7 +709,7 @@ ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
       const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
       const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
       if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         if (ImGui::Button("Frame")) {
+         if (ImGui::Button(PKZL_ICON_FRAME_CORNERS " Frame")) {
             m_IsFramingRequested = true;
          }
          ImGui::SetItemTooltip("Point the camera at the character.");
@@ -833,7 +820,7 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
       ImGui::OpenPopup("EventMenu");
    }
    if (ImGui::BeginPopup("EventMenu")) {
-      if (ImGui::MenuItem("Delete Event") && m_SelectedEvent && *m_SelectedEvent < m_EditedEvents.size()) {
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete Event") && m_SelectedEvent && *m_SelectedEvent < m_EditedEvents.size()) {
          m_EditedEvents.erase(m_EditedEvents.begin() + static_cast<std::ptrdiff_t>(*m_SelectedEvent));
          m_SelectedEvent.reset();
       }
@@ -894,7 +881,7 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
    Animator& animator = *FindAnimator();
    const float duration = clip.GetDuration();
 
-   if (ImGui::Button("Add Event")) {
+   if (ImGui::Button(PKZL_ICON_PLUS " Add Event")) {
       m_EditedEvents.push_back({.name = std::format("Event {}", m_EditedEvents.size() + 1), .time = SnapToFrame(clip, animator.Time * duration)});
       m_SelectedEvent = m_EditedEvents.size() - 1;
    }
@@ -904,13 +891,13 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
          const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button("Apply & Reimport")) {
+         if (ImGui::Button(PKZL_ICON_CHECK " Apply & Reimport")) {
             m_IsApplyRequested = true;
          }
       }
       ImGui::SetItemTooltip(isBeingCompiled ? "The model is being compiled. The events can be applied once that is done." : "Save the events to the model's .meta file, and reimport it with them.");
       ImGui::SameLine();
-      if (ImGui::Button("Revert")) {
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_EditedEvents = m_SavedEvents;
          m_SelectedEvent.reset();
       }
@@ -964,14 +951,14 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
          m_SelectedEvent = i;
       }
       ImGui::TableNextColumn();
-      if (ImGui::SmallButton("Go to")) {
+      if (ImGui::SmallButton(PKZL_ICON_ARROW_RIGHT " Go to")) {
          m_SelectedEvent = i;
          animator.PlaybackRate = 0.0f;
          animator.Time = duration > 0.0f ? event.time / duration : 0.0f;
       }
       ImGui::SetItemTooltip("Pause the clip at the event.");
       ImGui::SameLine();
-      if (ImGui::SmallButton("X")) {
+      if (ImGui::SmallButton(PKZL_ICON_X)) {
          removed = i;
       }
       ImGui::SetItemTooltip("Remove the event");

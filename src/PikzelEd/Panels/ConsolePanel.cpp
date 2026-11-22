@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -140,7 +141,7 @@ GetLevelColor(const spdlog::level::level_enum level) {
 // Changing a logger's sinks is not thread safe, so the panel is created and destroyed on the
 // main thread while nothing else is logging, as the editor's panels are.
 ConsolePanel::ConsolePanel(OpenCallback onOpen)
-: Panel("Console")
+: Panel("Console", PKZL_ICON_TERMINAL_WINDOW)
 , m_Sink(std::make_shared<Sink>())
 , m_OnOpen(std::move(onOpen)) {
    // The level is shown by color, and every message here is from the app logger, so neither
@@ -157,7 +158,7 @@ ConsolePanel::~ConsolePanel() {
 
 void
 ConsolePanel::OnImGui(EditorContext& /*context*/) {
-   if (ImGui::Button("Clear")) {
+   if (ImGui::Button(PKZL_ICON_BROOM " Clear")) {
       m_Sink->Clear();
    }
    ImGui::Separator();
