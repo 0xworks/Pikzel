@@ -1046,7 +1046,7 @@ AssetBrowserPanel::DrawMaskWeights() {
 
          ImGui::TableNextColumn();
          ImGui::SetNextItemWidth(-FLT_MIN);
-         if (ImGui::SliderFloat("##Weight", &weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+         if (Widgets::FloatValue("##Weight", weight, {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.2f"})) {
             setWeight(maskJoint.name, weight);
          }
       }

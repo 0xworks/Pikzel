@@ -681,7 +681,7 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
          ImGui::TextUnformatted(PKZL_ICON_APERTURE);
          ImGui::SameLine(0.0f, buttonSpacing);
          ImGui::SetNextItemWidth(70_lp);
-         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "EV %.1f");
+         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
       }
       ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
 

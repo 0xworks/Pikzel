@@ -427,20 +427,6 @@ DrawScriptClass(const char* label, std::string& className, const std::vector<std
 }
 
 
-// What a widget reports, for one that is edited over several frames (a drag, typing).
-EditResult
-GetItemResult(const bool isChanged) {
-   return {.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
-}
-
-
-// What a widget reports, for one that is edited in a single click (a checkbox, a choice).
-EditResult
-GetInstantResult(const bool isChanged) {
-   return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
-}
-
-
 // Rows of values that each override a default, as a graph's inputs on an Animator and a script's
 // fields on a Script do, drawn the same way for both: the value, muted while it is the default,
 // and a button at the right of the cell, Reset for a value that is set, or Remove for one that
@@ -666,7 +652,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
             if (isLive) {
                context.scriptSystem->SetScriptField(context.selection, field.name, field.defaultValue);
             }
-            result |= GetInstantResult(true);
+            result |= Widgets::GetInstantResult(true);
          } else if (edit) {
             script.Fields = SetScriptField(script.Fields, field.name, value);
             if (isLive) {
@@ -696,7 +682,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
       ImGui::SetItemTooltip("%s", reason.c_str());
       if (isRemoved) {
          script.Fields = RemoveScriptField(script.Fields, entry.name);
-         result |= GetInstantResult(true);
+         result |= Widgets::GetInstantResult(true);
       }
    }
    return result;
@@ -721,7 +707,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          bool flag = std::get<bool>(value.value);
          const bool isChanged = ImGui::Checkbox("##Value", &flag);
          value.value = flag;
-         return GetInstantResult(isChanged);
+         return Widgets::GetInstantResult(isChanged);
       }
       case ScriptFieldType::Int: {
          int32_t number = static_cast<int32_t>(std::get<int64_t>(value.value));
@@ -729,7 +715,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          const int32_t max = static_cast<int32_t>(std::floor(field.max));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_S32, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%d").c_str(), clamp);
          value.value = int64_t{number};
-         return GetItemResult(isChanged);
+         return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Long: {
          int64_t number = std::get<int64_t>(value.value);
@@ -737,7 +723,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          const int64_t max = static_cast<int64_t>(std::floor(field.max));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_S64, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%lld").c_str(), clamp);
          value.value = number;
-         return GetItemResult(isChanged);
+         return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Uint: {
          uint32_t number = static_cast<uint32_t>(std::get<uint64_t>(value.value));
@@ -745,7 +731,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          const uint32_t max = static_cast<uint32_t>(std::max(0.0f, std::floor(field.max)));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U32, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%u").c_str(), clamp);
          value.value = uint64_t{number};
-         return GetItemResult(isChanged);
+         return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Ulong: {
          uint64_t number = std::get<uint64_t>(value.value);
@@ -753,13 +739,14 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          const uint64_t max = static_cast<uint64_t>(std::max(0.0f, std::floor(field.max)));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U64, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%llu").c_str(), clamp);
          value.value = number;
-         return GetItemResult(isChanged);
+         return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Float: {
          float number = static_cast<float>(std::get<double>(value.value));
-         const bool isChanged = ImGui::DragFloat("##Value", &number, speed, field.min, field.max, format("%.3f").c_str(), clamp);
+         const std::string numberFormat = format("%.3f");
+         const EditResult edit = Widgets::FloatValue("##Value", number, {.speed = speed, .min = field.min, .max = field.max, .format = numberFormat.c_str()});
          value.value = static_cast<double>(number);
-         return GetItemResult(isChanged);
+         return edit;
       }
       case ScriptFieldType::Double: {
          double number = std::get<double>(value.value);
@@ -767,13 +754,13 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          const double max = field.max;
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_Double, &number, speed, hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%.6g").c_str(), clamp);
          value.value = number;
-         return GetItemResult(isChanged);
+         return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::String: {
          std::string text = std::get<std::string>(value.value);
-         const bool isChanged = ImGui::InputText("##Value", &text);
+         const EditResult edit = Widgets::TextValue("##Value", text);
          value.value = std::move(text);
-         return GetItemResult(isChanged);
+         return edit;
       }
       case ScriptFieldType::Enum: {
          std::string& name = std::get<std::string>(value.value);
@@ -787,14 +774,27 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
             }
             ImGui::EndCombo();
          }
-         return GetInstantResult(isChanged);
+         return Widgets::GetInstantResult(isChanged);
       }
       case ScriptFieldType::Vector2:
       case ScriptFieldType::Vector4: {
+         // One field per component, sharing the width, as Vec3Value draws a Vector3, so that
+         // only the component being dragged is outlined rather than the whole group.
          std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
          const std::string vectorFormat = format("%.3f");
-         const bool isChanged = field.type == ScriptFieldType::Vector2 ? ImGui::DragFloat2("##Value", components.data(), speed, 0.0f, 0.0f, vectorFormat.c_str()) : ImGui::DragFloat4("##Value", components.data(), speed, 0.0f, 0.0f, vectorFormat.c_str());
-         return GetItemResult(isChanged);
+         const int count = field.type == ScriptFieldType::Vector2 ? 2 : 4;
+         const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+         const float componentWidth = (ImGui::CalcItemWidth() - static_cast<float>(count - 1) * spacing) / static_cast<float>(count);
+         EditResult edit;
+         for (int i = 0; i < count; ++i) {
+            const ScopedId componentId(i);
+            if (i > 0) {
+               ImGui::SameLine(0.0f, spacing);
+            }
+            ImGui::SetNextItemWidth(componentWidth);
+            edit |= Widgets::FloatValue("##Value", components[i], {.speed = speed, .format = vectorFormat.c_str()});
+         }
+         return edit;
       }
       case ScriptFieldType::Vector3: {
          std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
@@ -824,7 +824,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          if (required != nullptr) {
             ImGui::SetItemTooltip("Entities with a %s", required->label.c_str());
          }
-         return GetInstantResult(isChanged);
+         return Widgets::GetInstantResult(isChanged);
       }
    }
 }
@@ -1317,7 +1317,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    OverrideRows rows;
    const auto drawButton = [&](const char* label, const bool isEnabled) {
       const bool isClicked = rows.DrawButton(label, isEnabled);
-      result |= GetInstantResult(isClicked);
+      result |= Widgets::GetInstantResult(isClicked);
       return isClicked;
    };
 
@@ -1338,16 +1338,14 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
             if (isChanged) {
                value = isOn ? 1.0f : 0.0f;
             }
-            result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+            result |= Widgets::GetInstantResult(isChanged);
          } else {
             const float min = input != nullptr ? input->min : 0.0f;
             const float max = input != nullptr ? input->max : 0.0f;
             const std::string format = MakeFloatFormat(input != nullptr ? std::string_view(input->unit) : std::string_view());
             // Clamp only with limits: AlwaysClamp includes ClampZeroRange, so with none (min ==
             // max == 0) it would clamp every value to zero.
-            const ImGuiSliderFlags flags = min < max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
-            const bool isChanged = ImGui::DragFloat("##Value", &value, 0.01f, min, max, format.c_str(), flags);
-            result |= EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
+            result |= Widgets::FloatValue("##Value", value, {.speed = 0.01f, .min = min, .max = max, .format = format.c_str()});
          }
       }
       return drawButton(buttonLabel, isButtonEnabled);

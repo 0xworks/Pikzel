@@ -107,13 +107,29 @@ void Text(const char* label, std::string_view value);
 // row's widgets, as the other rows do with their labels.
 void Row(const char* label);
 
+// The EditResult of an ImGui field the caller drew, for one too specific to be one of these.
+// Call it straight after the field. A field edited over several frames (a drag, typing) also
+// gets a border in Theme::EditingOutline while it is in use, as every field here does, so the
+// one value that is changing is easy to find.
+EditResult GetItemResult(bool isChanged);
+// The same, for a field changed in a single click, such as a checkbox: one change is a whole
+// edit, and there is nothing in progress to outline.
+EditResult GetInstantResult(bool isChanged);
+
+// Each *Value function draws a field alone, without a row's label, for a row the caller started
+// (see Row) or a field outside a PropertyTable, such as in a toolbar or a dialog. It is as wide
+// as the next item's width. id is its ImGui label: "##Name" keeps it hidden, and anything
+// before the ## is drawn beside the field, as ImGui does.
+
 EditResult Float(const char* label, float& value, const FloatSettings& settings = {});
+EditResult FloatValue(const char* id, float& value, const FloatSettings& settings = {});
 
 // An optional value: a checkbox for whether it is set, and the value beside it when it is.
 // Setting it starts it at valueWhenSet.
 EditResult OptionalFloat(const char* label, std::optional<float>& value, float valueWhenSet, const FloatSettings& settings = {});
 
 EditResult Uint32(const char* label, uint32_t& value);
+EditResult Uint32Value(const char* id, uint32_t& value);
 
 // An angle stored in radians and shown in degrees, which people find easier to read.
 EditResult Angle(const char* label, float& radians, float minDegrees = 0.0f, float maxDegrees = 0.0f);
@@ -127,6 +143,9 @@ EditResult Vec3Value(std::array<float, 3>& value, float resetValue = 0.0f, const
 EditResult Checkbox(const char* label, bool& value);
 
 EditResult InputText(const char* label, std::string& value);
+// hint is shown greyed out while the text is empty. With ImGuiInputTextFlags_EnterReturnsTrue,
+// the result's isChanged is set when Enter is pressed rather than on every change.
+EditResult TextValue(const char* id, std::string& value, const char* hint = nullptr, ImGuiInputTextFlags flags = ImGuiInputTextFlags_None);
 
 // A choice from a list, such as an enum's values. index is the chosen item.
 EditResult Combo(const char* label, int& index, std::span<const char* const> items);

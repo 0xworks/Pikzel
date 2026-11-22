@@ -38,38 +38,6 @@ BeginRow(const char* label) {
 }
 
 
-// Draws a border around the widget just drawn while it is being dragged or typed into, so it
-// is clear which value is changing. ImGui has no color for an active frame's border, and
-// turning on FrameBorderSize would put a border on every frame all the time.
-void
-OutlineIfActive() {
-   if (ImGui::IsItemActive()) {
-      ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(Theme::EditingOutline), ImGui::GetStyle().FrameRounding, 1_lp);
-   }
-}
-
-
-// The EditResult of the field just drawn. Every editable field goes through here straight
-// after it is drawn, so this is also where it gets its outline while in use.
-EditResult
-GetItemResult(const bool isChanged) {
-   OutlineIfActive();
-   return {
-      .isChanged = isChanged,
-      .isStarted = ImGui::IsItemActivated(),
-      .isFinished = ImGui::IsItemDeactivatedAfterEdit(),
-   };
-}
-
-
-// For widgets that change their value in a single click, such as a checkbox: one change is a
-// whole edit.
-EditResult
-GetInstantResult(const bool isChanged) {
-   return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
-}
-
-
 // FloatSettings gives a logarithmic drag's speed as a fraction of the range per pixel, but ImGui
 // divides the speed by the range itself before applying it in the logarithmic (0 to 1) space,
 // so it expects the speed in the value's units. Without this scaling, a range of 0 to 10^7 moves
@@ -130,6 +98,27 @@ PropertyTable::~PropertyTable() {
 
 
 namespace Widgets {
+
+// The border is drawn here, after the field, because ImGui has no color for an active frame's
+// border, and turning on FrameBorderSize would put a border on every frame all the time.
+EditResult
+GetItemResult(const bool isChanged) {
+   if (ImGui::IsItemActive()) {
+      ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(Theme::EditingOutline), ImGui::GetStyle().FrameRounding, 1_lp);
+   }
+   return {
+      .isChanged = isChanged,
+      .isStarted = ImGui::IsItemActivated(),
+      .isFinished = ImGui::IsItemDeactivatedAfterEdit(),
+   };
+}
+
+
+EditResult
+GetInstantResult(const bool isChanged) {
+   return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+}
+
 
 EditResult
 EditableHeading(const char* id, std::string& text, const char* placeholder) {
@@ -199,7 +188,13 @@ EditResult
 Float(const char* label, float& value, const FloatSettings& settings) {
    const ScopedId id(label);
    BeginRow(label);
-   const bool isChanged = ImGui::DragFloat("##Value", &value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
+   return FloatValue("##Value", value, settings);
+}
+
+
+EditResult
+FloatValue(const char* id, float& value, const FloatSettings& settings) {
+   const bool isChanged = ImGui::DragFloat(id, &value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
    return GetItemResult(isChanged);
 }
 
@@ -216,8 +211,7 @@ OptionalFloat(const char* label, std::optional<float>& value, const float valueW
    if (value) {
       ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
       ImGui::SetNextItemWidth(-FLT_MIN);
-      const bool isChanged = ImGui::DragFloat("##Value", &*value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
-      result |= GetItemResult(isChanged);
+      result |= FloatValue("##Value", *value, settings);
    }
    return result;
 }
@@ -227,7 +221,13 @@ EditResult
 Uint32(const char* label, uint32_t& value) {
    const ScopedId id(label);
    BeginRow(label);
-   const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U32, &value, 0.1f);
+   return Uint32Value("##Value", value);
+}
+
+
+EditResult
+Uint32Value(const char* id, uint32_t& value) {
+   const bool isChanged = ImGui::DragScalar(id, ImGuiDataType_U32, &value, 0.1f);
    return GetItemResult(isChanged);
 }
 
@@ -287,8 +287,7 @@ Vec3Value(std::array<float, 3>& value, const float resetValue, const FloatSettin
 
       ImGui::SameLine(0.0f, 0.0f);
       ImGui::SetNextItemWidth(fieldWidth);
-      const bool isChanged = ImGui::DragFloat("##Value", &value[axis], GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
-      result |= GetItemResult(isChanged);
+      result |= FloatValue("##Value", value[axis], settings);
    }
    return result;
 }
@@ -306,7 +305,13 @@ EditResult
 InputText(const char* label, std::string& value) {
    const ScopedId id(label);
    BeginRow(label);
-   const bool isChanged = ImGui::InputText("##Value", &value);
+   return TextValue("##Value", value);
+}
+
+
+EditResult
+TextValue(const char* id, std::string& value, const char* hint, const ImGuiInputTextFlags flags) {
+   const bool isChanged = hint != nullptr ? ImGui::InputTextWithHint(id, hint, &value, flags) : ImGui::InputText(id, &value, flags);
    return GetItemResult(isChanged);
 }
 

@@ -294,45 +294,38 @@ DrawInlineField(const FieldDescription& field, void* object) {
    const ScopedId id(field.name.data());
    const ScopedDisabled disabled(!field.settings.isEditable);
    const float width = 70_lp;
-   const auto itemResult = [](const bool isChanged) {
-      return EditResult{.isChanged = isChanged, .isStarted = ImGui::IsItemActivated(), .isFinished = ImGui::IsItemDeactivatedAfterEdit()};
-   };
-   const auto instantResult = [](const bool isChanged) {
-      return EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
-   };
    const FieldSettings& settings = field.settings;
    const float speed = settings.speed > 0.0f ? settings.speed : 0.01f;
    const std::string format = settings.unit.empty() ? std::string("%.3f") : std::format("%.3f {}", settings.unit);
-   // Clamp typed values only when the field has limits. AlwaysClamp includes ClampZeroRange, so
-   // with no limits (min == max == 0) it would clamp every value to zero.
-   const ImGuiSliderFlags sliderFlags = settings.min < settings.max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+   // Widgets::FloatValue clamps typed values only when the field has limits.
+   const Widgets::FloatSettings floatSettings = {.speed = speed, .min = settings.min, .max = settings.max, .format = format.c_str()};
 
    switch (field.type) {
       case FieldType::Float: {
          ImGui::SetNextItemWidth(width);
-         return itemResult(ImGui::DragFloat("##Value", &field.Get<float>(object), speed, settings.min, settings.max, format.c_str(), sliderFlags));
+         return Widgets::FloatValue("##Value", field.Get<float>(object), floatSettings);
       }
       case FieldType::Uint32: {
          ImGui::SetNextItemWidth(width);
-         return itemResult(ImGui::DragScalar("##Value", ImGuiDataType_U32, &field.Get<uint32_t>(object), 0.1f));
+         return Widgets::Uint32Value("##Value", field.Get<uint32_t>(object));
       }
       case FieldType::Bool:
-         return instantResult(ImGui::Checkbox("##Value", &field.Get<bool>(object)));
+         return Widgets::GetInstantResult(ImGui::Checkbox("##Value", &field.Get<bool>(object)));
       case FieldType::String: {
          ImGui::SetNextItemWidth(width * 1.5f);
-         return itemResult(ImGui::InputText("##Value", &field.Get<std::string>(object)));
+         return Widgets::TextValue("##Value", field.Get<std::string>(object));
       }
       case FieldType::OptionalFloat: {
          std::optional<float>& value = field.Get<std::optional<float>>(object);
          bool isSet = value.has_value();
-         EditResult result = instantResult(ImGui::Checkbox("##IsSet", &isSet));
+         EditResult result = Widgets::GetInstantResult(ImGui::Checkbox("##IsSet", &isSet));
          if (result) {
             value = isSet ? std::optional(settings.min) : std::nullopt;
          }
          if (value) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(width);
-            result |= itemResult(ImGui::DragFloat("##Value", &*value, speed, settings.min, settings.max, format.c_str()));
+            result |= Widgets::FloatValue("##Value", *value, floatSettings);
          }
          return result;
       }

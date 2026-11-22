@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/CollisionLayersPanel.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Widgets.h"
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -51,7 +52,7 @@ CollisionLayersPanel::DrawNames(CollisionLayers& layers) {
       ImGui::SetNextItemWidth(-FLT_MIN);
       std::string& name = layers.names[layer];
       const std::string before = name;
-      ImGui::InputText("##Name", &name);
+      Widgets::TextValue("##Name", name);
       isTyping |= ImGui::IsItemActive();
       if (ImGui::IsItemDeactivatedAfterEdit()) {
          // Names must be unique and not empty, or the settings file could not be read back.
