@@ -502,7 +502,7 @@ TEST_CASE("Compiled animation graphs round-trip with their blend spaces, triangu
 }
 
 
-TEST_CASE("Compiled animation graphs round-trip with their IK nodes, Vector3 and Quaternion inputs and Target Transforms", "[asset][file][animation][ik]") {
+TEST_CASE("Compiled animation graphs round-trip with their IK nodes (damped least squares settings too), Vector3 and Quaternion inputs and Target Transforms", "[asset][file][animation][ik]") {
    // Values: a Vector3 input (0 to 2) and a Quaternion input (3 to 6), then constants: a weight
    // (7) and a Target Transform's position (8 to 10) and rotation (11 to 14).
    const std::vector<pk::AnimationVectorInput> vectorInputs = {
@@ -510,7 +510,7 @@ TEST_CASE("Compiled animation graphs round-trip with their IK nodes, Vector3 and
       {.name = "grip", .type = pk::AnimationVectorType::Quaternion, .defaultValue = {0.0f, 0.0f, 0.0f, 1.0f}, .slot = 3},
    };
    const pk::AnimationIK aim{.solver = pk::IKSolverKind::Aim, .joints = {"Spine", "Head"}, .position = {.slot = 8, .target = 0}, .pole = {.slot = 0}, .aimAxis = {1.0f, 0.0f, 0.0f}, .upAxis = {0.0f, 0.0f, 1.0f}, .offset = {0.1f, 0.2f, 0.3f}, .chainWeight = 0.25f};
-   const pk::AnimationIK fabrik{.solver = pk::IKSolverKind::Fabrik, .joints = {"Tail1", "Tail9"}, .position = {.slot = 0}, .iterations = 4, .tolerance = 0.01f};
+   const pk::AnimationIK fabrik{.solver = pk::IKSolverKind::Dls, .joints = {"Tail1", "Tail9"}, .position = {.slot = 0}, .iterations = 4, .tolerance = 0.01f, .maxStepAngle = 0.3f, .damping = 0.1f, .rotationWeight = 2.0f, .isLimited = false};
    const pk::AnimationIK twoBone{.solver = pk::IKSolverKind::TwoBone, .joints = {"Hand", "Elbow"}, .position = {.slot = 8, .target = 0}, .rotation = {.slot = 3}};
    const pk::AnimationGraphAsset graph{
       .name = "Reach",

@@ -2,6 +2,7 @@
 
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/IK/IKChain.h"
+#include "Pikzel/IK/JointLimits.h"
 
 #include <rtm/types.h>
 
@@ -67,6 +68,8 @@ enum class IKSolverKind : uint8_t {
    TwoBone,
    Aim,
    Fabrik,
+   Ccd,
+   Dls,
 };
 
 // One IK node of a compiled graph, kept apart from the node as its joints vary in number.
@@ -77,10 +80,10 @@ struct AnimationIK {
    //    rig with twist joints between them). The chain is the middle joint's parent, the middle
    //    joint and the end joint.
    //  - Aim: the chain's first and last joints, the same joint for one turning alone.
-   //  - FABRIK: the chain's first and last joints.
+   //  - FABRIK, CCD and damped least squares: the chain's first and last joints.
    std::vector<std::string> joints;
-   // The target position, always in slots, and the target rotation (Two-bone only) and pole, which
-   // have NoValueSlot when they are not linked.
+   // The target position, always in slots, and the target rotation (Two-bone and damped least
+   // squares only) and pole, which have NoValueSlot when they are not linked.
    AnimationIKValue position;
    AnimationIKValue rotation;
    AnimationIKValue pole;
@@ -94,9 +97,18 @@ struct AnimationIK {
    // Aim: each joint but the last turns by this share of what is left to turn; the last does the
    // rest.
    float chainWeight = 0.5f;
-   // FABRIK.
+   // FABRIK, CCD and damped least squares.
    uint32_t iterations = 10;
    float tolerance = 0.001f;
+   // CCD and damped least squares: the most a joint turns in one step, in radians.
+   float maxStepAngle = std::numbers::pi_v<float>;
+   // Damped least squares: lambda as a fraction of the chain's length, and how much the target
+   // rotation counts against the target position (see IK/Dls.h).
+   float damping = 0.05f;
+   float rotationWeight = 1.0f;
+   // CCD and damped least squares: whether the chain keeps within the joint limits whoever plays
+   // the graph gives (see AnimationIKInputs::jointLimits).
+   bool isLimited = true;
 
    bool operator==(const AnimationIK&) const = default;
 };
@@ -128,20 +140,34 @@ struct AnimationIKInputs {
    // skeleton's model space, or nothing for one with no entity. Empty gives every target input
    // none. Target Transform nodes give their position and rotation.
    std::span<const std::optional<rtm::vqvf>> targets;
+   // One per joint of the skeleton being posed, or empty for none: how far each may turn, which
+   // CCD and damped least squares nodes keep within (unless their isLimited is off). Each limit
+   // is relative to the joint's parent in the skeleton (see IK/JointLimits.h). A character's
+   // limits come from a ragdoll asset (see MakeIKJointLimits in Scene/IKJointLimits.h).
+   std::span<const IKJointLimit> jointLimits;
 };
 
 // What one IK node reaches for, in the skeleton's model space.
 struct AnimationIKGoal {
    rtm::vector4f position;
-   // Two-bone: the rotation the end joint takes, if any.
+   // Two-bone and damped least squares: the rotation the end joint takes, if any.
    std::optional<rtm::quatf> rotation;
    std::optional<rtm::vector4f> pole;
 };
 
+// What ApplyIK works in while it solves, kept by the caller so that it allocates only once.
+struct AnimationIKScratch {
+   // The chain's model space transforms, before and as solved.
+   std::vector<rtm::vqvf> transforms;
+   // The chain's joints' limits and their parents' rotations (see IKChainLimits).
+   std::vector<IKJointLimit> limits;
+   std::vector<rtm::quatf> parentRotations;
+};
+
 // Solves the IK node's chain against the joint-local pose, in place, blending the result in by
-// weight (see WriteChainToPose). scratch holds the chain's model space transforms while it is
-// solved, and is kept by the caller so that it allocates only once. chain must have been resolved
-// for skeleton, and not be empty.
-IKResult ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, float weight, std::span<rtm::vqvf> pose, std::vector<rtm::vqvf>& scratch);
+// weight (see WriteChainToPose). jointLimits holds a limit per joint of the skeleton, or is empty
+// for none; only CCD and damped least squares use them. chain must have been resolved for
+// skeleton, and not be empty.
+IKResult ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, float weight, std::span<rtm::vqvf> pose, AnimationIKScratch& scratch, std::span<const IKJointLimit> jointLimits = {});
 
 }

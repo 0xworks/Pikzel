@@ -229,6 +229,7 @@ private:
    AssetHandle<ClipAsset>& RequestClip(AssetId id);
    AssetHandle<AnimationGraphAsset>& RequestGraph(AssetId id);
    AssetHandle<BoneMaskAsset>& RequestMask(AssetId id);
+   AssetHandle<RagdollAsset>& RequestJointLimits(AssetId id);
 
    // The clip, if it has loaded, for the skeleton: the clip itself if it was made for the
    // skeleton, or else retargeted to it (see "Retargeting" above). Null while the clip, or the
@@ -254,6 +255,10 @@ private:
    // that cannot be. Empty while the graph's skeleton is loading.
    std::span<const ResolvedIKChain> FindIKChains(AssetId graphId, const AnimationGraphAsset& graph, AssetId skeletonId, const SkeletonAsset& skeleton);
 
+   // The ragdoll's joint limits for each joint of the skeleton (see MakeIKJointLimits), made the
+   // first time they are asked for; empty while the ragdoll loads, or if it failed to.
+   std::span<const IKJointLimit> FindJointLimits(AssetId ragdollId, AssetId skeletonId, const SkeletonAsset& skeleton);
+
    // One character to pose in an update's evaluate step (see "Threading" above): everything
    // that evaluating it needs, resolved in the gather step. The pointers are valid until the end
    // of the update.
@@ -267,6 +272,7 @@ private:
       const Clip* clip = nullptr;
       GraphPlayer* player = nullptr;
       std::span<const ResolvedIKChain> chains;
+      std::span<const IKJointLimit> jointLimits;
    };
 
    // Buffers that evaluating a character fills in (see Evaluate), made once for each range of
@@ -292,6 +298,10 @@ private:
    std::unordered_map<AssetId, AssetHandle<ClipAsset>> m_Clips;
    std::unordered_map<AssetId, AssetHandle<AnimationGraphAsset>> m_Graphs;
    std::unordered_map<AssetId, AssetHandle<BoneMaskAsset>> m_Masks;
+   // Ragdolls whose joint limits Animators' IK keeps within (Animator::JointLimits).
+   std::unordered_map<AssetId, AssetHandle<RagdollAsset>> m_JointLimitRagdolls;
+   // Each ragdoll's joint limits for each skeleton they are used on, by (ragdoll, skeleton).
+   std::map<std::pair<AssetId, AssetId>, std::vector<IKJointLimit>> m_JointLimits;
    // Each mask's weights for each skeleton it is used on, by (mask, skeleton).
    std::map<std::pair<AssetId, AssetId>, std::vector<float>> m_MaskWeights;
    // Each Retarget, by (source skeleton, target skeleton).

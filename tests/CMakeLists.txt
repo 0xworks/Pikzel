@@ -51,8 +51,11 @@ target_sources(
       Graph/NodeRegistryTests.cpp
       Graph/PinListTests.cpp
       IK/AimIKTests.cpp
+      IK/CcdTests.cpp
+      IK/DlsTests.cpp
       IK/FabrikTests.cpp
       IK/IKChainTests.cpp
+      IK/JointLimitTests.cpp
       IK/TwoBoneIKTests.cpp
       Input/InputCodesTests.cpp
       Input/InputMapTests.cpp
@@ -82,6 +85,7 @@ target_sources(
       Scene/ComponentRegistryTests.cpp
       Scene/EntitySnapshotTests.cpp
       Scene/MeshBoundsTests.cpp
+      Scene/FootPlacementTests.cpp
       Scene/RagdollSystemTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp

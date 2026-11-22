@@ -9,6 +9,7 @@ namespace Pikzel {
 World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actions)
 : m_Animation(assets, jobs)
 , m_Ragdolls(assets)
+, m_FootPlacement(jobs)
 , m_Physics(jobs)
 , m_InputMap(std::move(actions)) {}
 
@@ -85,7 +86,10 @@ World::Update(InputFrame input, const float deltaTime) {
       m_Ragdolls.UpdateBeforePhysics(m_Scene, m_Physics, m_DeltaTime);
       m_Physics.Update(m_Scene, m_DeltaTime);
       // Sockets follow joints, and the ragdolls may have moved some since animation placed them.
-      if (m_Ragdolls.UpdateAfterPhysics(m_Scene, m_Physics, m_DeltaTime)) {
+      const bool isRagdollPosed = m_Ragdolls.UpdateAfterPhysics(m_Scene, m_Physics, m_DeltaTime);
+      // 6c. Foot placement, which needs the physics world for its rays, so not while previewing.
+      const bool isFootPlaced = m_FootPlacement.Update(m_Scene, m_Animation, m_Physics, m_DeltaTime);
+      if (isRagdollPosed || isFootPlaced) {
          m_Animation.UpdateSockets(m_Scene);
       }
    }
@@ -197,6 +201,18 @@ World::GetCameras() const {
 }
 
 
+FootPlacementSystem&
+World::GetFootPlacement() {
+   return m_FootPlacement;
+}
+
+
+const FootPlacementSystem&
+World::GetFootPlacement() const {
+   return m_FootPlacement;
+}
+
+
 RagdollSystem&
 World::GetRagdolls() {
    return m_Ragdolls;
@@ -237,6 +253,7 @@ void
 World::ClearRuntimeState() {
    m_Cameras.Clear();
    m_Ragdolls.Clear();
+   m_FootPlacement.Clear();
    m_Physics.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();

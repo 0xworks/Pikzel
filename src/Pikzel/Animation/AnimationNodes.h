@@ -78,6 +78,8 @@ inline constexpr std::string_view OutputPoseNodeType = "anim.output";
 inline constexpr std::string_view TwoBoneIKNodeType = "anim.twoBoneIK";
 inline constexpr std::string_view AimIKNodeType = "anim.aimIK";
 inline constexpr std::string_view FabrikNodeType = "anim.fabrik";
+inline constexpr std::string_view CcdIKNodeType = "anim.ccdIK";
+inline constexpr std::string_view DlsIKNodeType = "anim.dlsIK";
 inline constexpr std::string_view TargetTransformNodeType = "anim.targetTransform";
 
 struct PlayClipNode {
@@ -300,6 +302,39 @@ struct FabrikNode {
    std::string LastJoint;
    uint32_t Iterations = 10;
    float Tolerance = 0.001f;
+   float Weight = 1.0f;
+};
+
+// Turns a chain of any length towards the target one joint at a time, from the end towards the
+// root (see IK/Ccd.h), keeping each joint within the character's joint limits (see
+// AnimationIKInputs::jointLimits) unless Limited is off. Max Step Angle spreads the turn along the
+// chain, at the cost of iterations: CCD otherwise curls the end of the chain first.
+struct CcdIKNode {
+   rtm::vector4f Target = rtm::vector_zero();
+   std::string FirstJoint;
+   std::string LastJoint;
+   uint32_t Iterations = 20;
+   float Tolerance = 0.001f;
+   float MaxStepAngle = std::numbers::pi_v<float>;
+   bool IsLimited = true;
+   float Weight = 1.0f;
+};
+
+// Turns a chain of any length towards the target position and, if one is linked, the target
+// rotation for its last joint, by damped least squares (see IK/Dls.h), keeping each joint within
+// the character's joint limits unless Limited is off. Spreads the turn smoothly along the chain.
+// Damping trades accuracy near the target for stability near straight poses; Rotation Weight says
+// how much the rotation counts against the position when both cannot be met.
+struct DlsIKNode {
+   rtm::vector4f Target = rtm::vector_zero();
+   std::string FirstJoint;
+   std::string LastJoint;
+   uint32_t Iterations = 30;
+   float Tolerance = 0.001f;
+   float Damping = 0.05f;
+   float MaxStepAngle = 0.5f;
+   float RotationWeight = 1.0f;
+   bool IsLimited = true;
    float Weight = 1.0f;
 };
 

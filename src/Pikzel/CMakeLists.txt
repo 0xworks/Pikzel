@@ -118,12 +118,18 @@ target_sources(
 
       IK/AimIK.h
       IK/AimIK.cpp
+      IK/Ccd.h
+      IK/Ccd.cpp
+      IK/Dls.h
+      IK/Dls.cpp
       IK/Fabrik.h
       IK/Fabrik.cpp
       IK/IKChain.h
       IK/IKChain.cpp
       IK/IKMath.h
       IK/IKMath.cpp
+      IK/JointLimits.h
+      IK/JointLimits.cpp
       IK/TwoBoneIK.h
       IK/TwoBoneIK.cpp
 
@@ -218,6 +224,7 @@ target_sources(
       Scene/Components/Animator.h
       Scene/Components/Animator.cpp
       Scene/Components/Camera.h
+      Scene/Components/FootPlacement.h
       Scene/Components/Camera.cpp
       Scene/Components/SkyLight.h
       Scene/Components/Identity.h
@@ -239,6 +246,10 @@ target_sources(
       Scene/ModelInstantiation.cpp
       Scene/PrimitiveInstantiation.h
       Scene/PrimitiveInstantiation.cpp
+      Scene/FootPlacementSystem.h
+      Scene/FootPlacementSystem.cpp
+      Scene/IKJointLimits.h
+      Scene/IKJointLimits.cpp
       Scene/RagdollSystem.h
       Scene/RagdollSystem.cpp
       Scene/Scene.h

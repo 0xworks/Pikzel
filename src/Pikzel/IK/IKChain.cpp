@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <optional>
 
 namespace Pikzel {
 
@@ -119,6 +120,39 @@ WriteChainToPose(const std::span<const uint16_t> chain, const std::span<const rt
       // quat_lerp takes the shorter way round and normalizes, as BlendPoses does.
       local.rotation = weight >= 1.0f ? solvedLocal : rtm::quat_lerp(local.rotation, solvedLocal, weight);
       aboveTurn = rtm::quat_mul(rtm::quat_conjugate(before[i].rotation), solved[i].rotation);
+   }
+}
+
+
+void
+ApplyChainToModelPose(const std::span<const uint16_t> parents, const std::span<const uint16_t> chain, const std::span<const rtm::vqvf> before, const std::span<const rtm::vqvf> solved, const std::span<rtm::vqvf> modelPose) {
+   assert(before.size() == chain.size() && solved.size() == chain.size() && IsChain(parents, chain) && modelPose.size() == parents.size() && "ApplyChainToModelPose needs a chain, one transform before and after per joint of it, and a transform per joint");
+   // Joints below the first come after it, as parents come before their children.
+   for (std::size_t joint = chain[0] + 1; joint < modelPose.size(); ++joint) {
+      if (std::ranges::contains(chain, static_cast<uint16_t>(joint))) {
+         continue;
+      }
+      // The nearest chain joint above, if the joint is below the chain at all.
+      std::optional<std::size_t> carrier;
+      for (uint16_t current = static_cast<uint16_t>(joint); !IsRoot(parents, current) && parents[current] >= chain[0];) {
+         current = parents[current];
+         if (const auto found = std::ranges::find(chain, current); found != chain.end()) {
+            carrier = static_cast<std::size_t>(found - chain.begin());
+            break;
+         }
+      }
+      if (!carrier) {
+         continue;
+      }
+      // Rigidly with the carrier: turned by its turn D about where it was, then moved to where it
+      // is now (see WriteChainToPose for D).
+      const rtm::quatf turn = rtm::quat_mul(rtm::quat_conjugate(before[*carrier].rotation), solved[*carrier].rotation);
+      rtm::vqvf& transform = modelPose[joint];
+      transform.rotation = rtm::quat_normalize(rtm::quat_mul(transform.rotation, turn));
+      transform.translation = rtm::vector_add(solved[*carrier].translation, rtm::quat_mul_vector3(rtm::vector_sub(transform.translation, before[*carrier].translation), turn));
+   }
+   for (std::size_t i = 0; i < chain.size(); ++i) {
+      modelPose[chain[i]] = solved[i];
    }
 }
 

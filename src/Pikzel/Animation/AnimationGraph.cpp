@@ -155,6 +155,8 @@ CheckIKJoints(const uint32_t index, const AnimationIK& ik) {
          break;
       case IKSolverKind::Aim:
       case IKSolverKind::Fabrik:
+      case IKSolverKind::Ccd:
+      case IKSolverKind::Dls:
          if (jointCount != 2) {
             fail("names a chain, by its first and last joints");
          }
@@ -689,7 +691,7 @@ private:
       if (node.type == StateMachineNodeType) {
          return CompileStateMachine(scope, node, std::move(compiled));
       }
-      if (node.type == TwoBoneIKNodeType || node.type == AimIKNodeType || node.type == FabrikNodeType) {
+      if (node.type == TwoBoneIKNodeType || node.type == AimIKNodeType || node.type == FabrikNodeType || node.type == CcdIKNodeType || node.type == DlsIKNodeType) {
          return CompileIK(scope, node, description, std::move(compiled));
       }
       if (node.type == LayeredBlendNodeType || node.type == AdditiveNodeType) {
@@ -756,12 +758,30 @@ private:
          ik.offset = properties.Offset;
          ik.maxAngle = properties.MaxAngle;
          ik.chainWeight = properties.ChainWeight;
-      } else {
+      } else if (node.type == FabrikNodeType) {
          const auto& properties = std::any_cast<const FabrikNode&>(node.properties);
          ik.solver = IKSolverKind::Fabrik;
          ik.joints = {requireJoint(properties.FirstJoint, "firstJoint", "chain's first joint"), requireJoint(properties.LastJoint, "lastJoint", "chain's last joint")};
          ik.iterations = properties.Iterations;
          ik.tolerance = properties.Tolerance;
+      } else if (node.type == CcdIKNodeType) {
+         const auto& properties = std::any_cast<const CcdIKNode&>(node.properties);
+         ik.solver = IKSolverKind::Ccd;
+         ik.joints = {requireJoint(properties.FirstJoint, "firstJoint", "chain's first joint"), requireJoint(properties.LastJoint, "lastJoint", "chain's last joint")};
+         ik.iterations = properties.Iterations;
+         ik.tolerance = properties.Tolerance;
+         ik.maxStepAngle = properties.MaxStepAngle;
+         ik.isLimited = properties.IsLimited;
+      } else {
+         const auto& properties = std::any_cast<const DlsIKNode&>(node.properties);
+         ik.solver = IKSolverKind::Dls;
+         ik.joints = {requireJoint(properties.FirstJoint, "firstJoint", "chain's first joint"), requireJoint(properties.LastJoint, "lastJoint", "chain's last joint")};
+         ik.iterations = properties.Iterations;
+         ik.tolerance = properties.Tolerance;
+         ik.maxStepAngle = properties.MaxStepAngle;
+         ik.damping = properties.Damping;
+         ik.rotationWeight = properties.RotationWeight;
+         ik.isLimited = properties.IsLimited;
       }
       ik.position = CompileIKValue(scope, node, description, "target");
       ik.rotation = CompileIKValue(scope, node, description, "targetRotation");

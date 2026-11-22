@@ -138,7 +138,7 @@ Still to come: subsurface scattering, automatic exposure, reflection probes, clu
 
 ## Animation and IK
 
-Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)). Characters are posed in parallel on the engine's job system, with the same results on any number of threads. A character can hand its pose to a ragdoll and blend back to animation afterwards, choosing a get-up clip by which way it lies, or keep animating with a powered ragdoll that reels under hits and recovers (see [Physics](#physics)).
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim, FABRIK, CCD and damped least squares solvers, the last two within swing and twist joint limits shared with ragdolls and DLS with several weighted constraints, usable on their own or as animation graph nodes, and foot placement plants characters' feet on slopes and steps (see [docs/IK.md](docs/IK.md)). Characters are posed in parallel on the engine's job system, with the same results on any number of threads. A character can hand its pose to a ragdoll and blend back to animation afterwards, choosing a get-up clip by which way it lies, or keep animating with a powered ragdoll that reels under hits and recovers (see [Physics](#physics)).
 
 Still to come:
 
@@ -397,11 +397,12 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Look-at and aim constraints
 - [x] FABRIK
 - [x] IK in the animation graph
-- [ ] CCD
-- [ ] Jacobian / damped least squares solver
-- [ ] Joint limits
-- [ ] Multiple weighted constraints
-- [ ] Foot placement and other procedural animation
+- [x] CCD
+- [x] Jacobian / damped least squares solver
+- [x] Joint limits
+- [x] Multiple weighted constraints
+- [x] Foot placement
+- [ ] Other procedural animation
 
 ### Physics
 

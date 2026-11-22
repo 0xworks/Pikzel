@@ -15,6 +15,7 @@
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/IKJointLimits.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/matrix3x4f.h>
@@ -141,6 +142,16 @@ AnimationSystem::RequestMask(const AssetId id) {
 }
 
 
+AssetHandle<RagdollAsset>&
+AnimationSystem::RequestJointLimits(const AssetId id) {
+   const auto [slot, isNew] = m_JointLimitRagdolls.try_emplace(id);
+   if (isNew) {
+      slot->second = m_Assets.Load<RagdollAsset>(id);
+   }
+   return slot->second;
+}
+
+
 void
 AnimationSystem::LoadAssets(const Scene& scene) {
    PKZL_PROFILE_FUNCTION();
@@ -152,6 +163,9 @@ AnimationSystem::LoadAssets(const Scene& scene) {
    scene.Each<const Animator>([&](Entity, const Animator& animator) {
       if (!animator.Clip.IsNull()) {
          Wait(RequestClip(animator.Clip));
+      }
+      if (!animator.JointLimits.IsNull()) {
+         Wait(RequestJointLimits(animator.JointLimits));
       }
       if (!animator.Graph.IsNull()) {
          AssetHandle<AnimationGraphAsset>& graph = RequestGraph(animator.Graph);
@@ -215,6 +229,10 @@ AnimationSystem::InvalidateAssets(const std::span<const AssetId> ids) {
       m_Clips.erase(id);
       m_Graphs.erase(id);
       m_Masks.erase(id);
+      m_JointLimitRagdolls.erase(id);
+      std::erase_if(m_JointLimits, [&](const auto& limits) {
+         return limits.first.first == id || limits.first.second == id;
+      });
       // A mask's weights depend on the mask and on the skeleton's joints, so a change to either
       // resolves them again, and likewise a graph's IK chains.
       std::erase_if(m_MaskWeights, [&](const auto& weights) {
@@ -255,6 +273,8 @@ AnimationSystem::ReleaseAssets() {
    m_Masks.clear();
    m_MaskWeights.clear();
    m_IKChains.clear();
+   m_JointLimitRagdolls.clear();
+   m_JointLimits.clear();
    m_Retargets.clear();
    m_RetargetedClips.clear();
    m_GraphPlayers.clear();
@@ -438,6 +458,26 @@ AnimationSystem::FindIKChains(const AssetId graphId, const AnimationGraphAsset& 
 }
 
 
+std::span<const IKJointLimit>
+AnimationSystem::FindJointLimits(const AssetId ragdollId, const AssetId skeletonId, const SkeletonAsset& skeleton) {
+   const auto key = std::pair(ragdollId, skeletonId);
+   if (const auto found = m_JointLimits.find(key); found != m_JointLimits.end()) {
+      return found->second;
+   }
+   const RagdollAsset* ragdoll = RequestJointLimits(ragdollId).Get();
+   if (ragdoll == nullptr) {
+      return {};
+   }
+   std::vector<std::string> missing;
+   std::vector<IKJointLimit>& limits = m_JointLimits[key];
+   limits = MakeIKJointLimits(ragdoll->ragdoll, skeleton.skeleton, &missing);
+   if (!missing.empty()) {
+      PKZL_CORE_LOG_WARN("Ragdoll '{}' limits {} joint(s) that skeleton '{}' does not have, such as '{}'. IK leaves them out.", ragdoll->name, missing.size(), skeleton.name, missing.front());
+   }
+   return limits;
+}
+
+
 struct AnimationSystem::EvaluationScratch {
    // A character's joint-local pose, before it is taken to model space.
    std::vector<rtm::vqvf> localPose;
@@ -511,6 +551,9 @@ AnimationSystem::GatherGraph(const Scene& scene, const Entity entity, const Anim
    }
    character.player = &player;
    character.chains = graph.GetIKs().empty() ? std::span<const ResolvedIKChain>() : FindIKChains(player.graph.GetId(), *player.graph.Get(), skeletonId, skeleton);
+   if (!graph.GetIKs().empty() && !animator.JointLimits.IsNull()) {
+      character.jointLimits = FindJointLimits(animator.JointLimits, skeletonId, skeleton);
+   }
    return true;
 }
 
@@ -615,7 +658,7 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
          }
       }
 
-      instance.EvaluatePose(player.clips, skeleton, localPose, player.masks, {.chains = character.chains, .targets = scratch.targets});
+      instance.EvaluatePose(player.clips, skeleton, localPose, player.masks, {.chains = character.chains, .targets = scratch.targets, .jointLimits = character.jointLimits});
    }
 
    LocalToModel(skeleton, localPose, character.pose->ModelPose);

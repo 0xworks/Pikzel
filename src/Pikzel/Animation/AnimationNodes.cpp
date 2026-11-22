@@ -106,6 +106,33 @@ RegisterIKNodes(NodeRegistry& registry) {
       .Field<&FabrikNode::Iterations>("iterations", {.min = 1.0f, .max = 100.0f})
       .Field<&FabrikNode::Tolerance>("tolerance", {.min = 0.0f, .max = 1.0f, .speed = 0.0001f, .unit = "m"})
       .Output("pose", PosePinType);
+
+   registry.RegisterNode<CcdIKNode>(CcdIKNodeType, {.label = "CCD IK", .category = ik.category, .description = "Turns a chain of any length towards the target one joint at a time, from the end towards the root, iterating until it is within the tolerance or the iterations run out. Keeps each joint within the character's joint limits (its Animator's Joint Limits) unless Limited is off. A smaller Max Step Angle spreads the turn along the chain.", .graphKinds = ik.graphKinds, .color = ik.color})
+      .Input("input", PosePinType, {.label = "Pose", .isRequired = true})
+      .Vector3Input<&CcdIKNode::Target>("target", target)
+      .Input<&CcdIKNode::Weight>("weight", weight)
+      .Field<&CcdIKNode::FirstJoint>("firstJoint", joint)
+      .Field<&CcdIKNode::LastJoint>("lastJoint", joint)
+      .Field<&CcdIKNode::Iterations>("iterations", {.min = 1.0f, .max = 200.0f})
+      .Field<&CcdIKNode::Tolerance>("tolerance", {.min = 0.0f, .max = 1.0f, .speed = 0.0001f, .unit = "m"})
+      .Field<&CcdIKNode::MaxStepAngle>("maxStepAngle", {.hint = FieldHint::Angle, .min = 0.001f, .max = std::numbers::pi_v<float>})
+      .Field<&CcdIKNode::IsLimited>("isLimited", {.label = "Limited"})
+      .Output("pose", PosePinType);
+
+   registry.RegisterNode<DlsIKNode>(DlsIKNodeType, {.label = "DLS IK", .category = ik.category, .description = "Turns a chain of any length towards the target, and its last joint to the target rotation if one is linked, by damped least squares, spreading the turn smoothly along the chain. Keeps each joint within the character's joint limits (its Animator's Joint Limits) unless Limited is off. Damping trades accuracy near the target for stability near straight poses.", .graphKinds = ik.graphKinds, .color = ik.color})
+      .Input("input", PosePinType, {.label = "Pose", .isRequired = true})
+      .Vector3Input<&DlsIKNode::Target>("target", target)
+      .Input("targetRotation", quaternion)
+      .Input<&DlsIKNode::Weight>("weight", weight)
+      .Field<&DlsIKNode::FirstJoint>("firstJoint", joint)
+      .Field<&DlsIKNode::LastJoint>("lastJoint", joint)
+      .Field<&DlsIKNode::Iterations>("iterations", {.min = 1.0f, .max = 200.0f})
+      .Field<&DlsIKNode::Tolerance>("tolerance", {.min = 0.0f, .max = 1.0f, .speed = 0.0001f, .unit = "m"})
+      .Field<&DlsIKNode::Damping>("damping", {.min = 0.0f, .max = 1.0f, .speed = 0.001f})
+      .Field<&DlsIKNode::MaxStepAngle>("maxStepAngle", {.hint = FieldHint::Angle, .min = 0.001f, .max = std::numbers::pi_v<float>})
+      .Field<&DlsIKNode::RotationWeight>("rotationWeight", {.min = 0.0f, .max = 100.0f, .speed = 0.01f})
+      .Field<&DlsIKNode::IsLimited>("isLimited", {.label = "Limited"})
+      .Output("pose", PosePinType);
 }
 
 

@@ -8,6 +8,7 @@
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
@@ -74,6 +75,9 @@ constexpr std::array<float, 4> s_IKReachedColor = {0.2f, 0.9f, 0.3f, 1.0f};
 constexpr std::array<float, 4> s_IKMissedColor = {1.0f, 0.25f, 0.2f, 1.0f};
 constexpr std::array<float, 4> s_IKTargetColor = {0.1f, 0.85f, 1.0f, 1.0f};
 constexpr std::array<float, 4> s_IKPoleColor = {1.0f, 0.3f, 0.9f, 1.0f};
+// Foot placement rays: grey where they found nothing, and the ground's normal where they hit.
+constexpr std::array<float, 4> s_FootRayColor = {0.6f, 0.6f, 0.6f, 1.0f};
+constexpr std::array<float, 4> s_FootNormalColor = {1.0f, 0.85f, 0.2f, 1.0f};
 
 
 // Adds a cross of three lines, along the world axes, centred on the point.
@@ -108,6 +112,23 @@ AddIKLines(const Scene& scene, const AnimationSystem& animation, std::vector<Deb
          if (chain.pole && !chain.joints.empty()) {
             AddCross(lines, *chain.pole, crossSize, s_IKPoleColor);
             lines.push_back({.from = chain.joints[chain.joints.size() / 2], .to = *chain.pole, .color = s_IKPoleColor});
+         }
+      }
+   });
+}
+
+
+// Adds lines showing what each FootPlacement's rays found: each ray, from above the ankle down to
+// where it hit the ground (or as far as it looked), a cross where it hit, and the ground's normal
+// there. In metres, as rays are cast in world space.
+void
+AddFootPlacementLines(const Scene& scene, const FootPlacementSystem& footPlacement, std::vector<DebugLine>& lines) {
+   scene.Each<const FootPlacement>([&](const Entity entity, const FootPlacement&) {
+      for (const FootPlacementRay& ray : footPlacement.Inspect(scene, entity)) {
+         lines.push_back({.from = ray.origin, .to = ray.hit.value_or(ray.end), .color = s_FootRayColor});
+         if (ray.hit) {
+            AddCross(lines, *ray.hit, 0.03f, s_IKTargetColor);
+            lines.push_back({.from = *ray.hit, .to = rtm::vector_add(*ray.hit, rtm::vector_mul(ray.normal, 0.25f)), .color = s_FootNormalColor});
          }
       }
    });
@@ -414,6 +435,7 @@ Editor::Run() {
       std::vector<DebugLine> debugLines;
       if (m_Viewport->IsIKViewEnabled()) {
          AddIKLines(m_World.GetScene(), m_World.GetAnimation(), debugLines);
+         AddFootPlacementLines(m_World.GetScene(), m_World.GetFootPlacement(), debugLines);
       }
       if (m_Viewport->IsPhysicsViewEnabled()) {
          AddPhysicsLines(m_World.GetScene(), m_World.GetPhysics(), debugLines);

@@ -5,6 +5,7 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/FootPlacementSystem.h"
 #include "Pikzel/Scene/GameplaySystem.h"
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
@@ -49,6 +50,10 @@ class JobPool;
 // 6b. Ragdolls, after physics. Simulated ragdolls are written into their skeletons' poses, their
 //     characters moved after their pelvises, and the poses blended between ragdoll and
 //     animation; then sockets follow the joints again (see RagdollSystem::UpdateAfterPhysics).
+// 6c. Foot placement. Characters' feet are planted on the ground physics finds under them, the
+//     pelvis lowered and the legs solved by IK, and sockets follow the joints again (see
+//     FootPlacementSystem.h). Last of the steps that change poses, so that it sees where the
+//     character controller really put each character, and the world as simulated this frame.
 //  7. Late gameplay. Each gameplay system's LateUpdate: for code that follows where characters
 //     ended up this frame, such as a camera following one.
 //  8. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
@@ -161,6 +166,8 @@ public:
    const CameraSystem& GetCameras() const;
    RagdollSystem& GetRagdolls();
    const RagdollSystem& GetRagdolls() const;
+   FootPlacementSystem& GetFootPlacement();
+   const FootPlacementSystem& GetFootPlacement() const;
    PhysicsWorld& GetPhysics();
    const PhysicsWorld& GetPhysics() const;
    const InputState& GetInput() const;
@@ -173,6 +180,7 @@ private:
    Scene m_Scene;
    AnimationSystem m_Animation;
    RagdollSystem m_Ragdolls;
+   FootPlacementSystem m_FootPlacement;
    CameraSystem m_Cameras;
    PhysicsWorld m_Physics;
    InputState m_Input;
