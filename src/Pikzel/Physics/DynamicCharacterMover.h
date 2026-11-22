@@ -110,6 +110,9 @@ private:
    void CreateMoverJoint(b3BodyId anchor, float maxForce);
    void DestroyPogo();
    void UpdatePogo(const CharacterController& controller, float restLength);
+   // Lifts the body by up to lift if that lets it make move, this step's horizontal move, where
+   // its capsule would otherwise be stopped (a stair's riser).
+   void StepUp(float lift, b3Vec3 move);
 
    b3WorldId m_World = b3_nullWorldId;
    b3QueryFilter m_QueryFilter = {};

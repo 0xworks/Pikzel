@@ -136,6 +136,59 @@ PushBodies(const PlaneGatherer& gatherer, const b3Vec3 characterVelocity, const 
    }
 }
 
+
+// Step 3: collides, solves and casts the capsule from position towards target until it barely
+// moves or runs out of tries, and returns where it got to. gatherer is left with the planes of
+// the last collide.
+b3Pos
+CollideAndSlide(const b3WorldId world, const b3Capsule& capsule, const b3QueryFilter filter, b3Pos position, const b3Pos target, PlaneGatherer& gatherer) {
+   for (int iteration = 0; iteration < s_MaxIterations; ++iteration) {
+      gatherer.origin = position;
+      gatherer.count = 0;
+      b3World_CollideMover(world, position, &capsule, filter, GatherPlanes, &gatherer);
+
+      const b3PlaneSolverResult solved = b3SolvePlanes(b3SubPos(target, position), gatherer.planes.data(), gatherer.count);
+      const float fraction = b3World_CastMover(world, position, &capsule, solved.delta, filter, nullptr, nullptr);
+      const b3Vec3 delta = b3MulSV(fraction, solved.delta);
+      position = b3OffsetPos(position, delta);
+      if (b3LengthSquared(delta) < s_MoveTolerance * s_MoveTolerance) {
+         break;
+      }
+   }
+   return position;
+}
+
+
+// How far apart a and b are across the ground, ignoring height.
+float
+HorizontalDistance(const b3Pos a, const b3Pos b) {
+   const b3Vec3 d = b3SubPos(a, b);
+   return std::sqrt(d.x * d.x + d.z * d.z);
+}
+
+
+// Step 3b: the move from start to target made from up to lift higher: sweep the capsule up, slide
+// it towards the raised target, and sweep it back down by as much as it went up, stopping on
+// whatever it lands on (the edge of the step it has climbed). Returns where it ends up; gatherer
+// is left with the planes it touches there.
+b3Pos
+StepUp(const b3WorldId world, const b3Capsule& capsule, const b3QueryFilter filter, const b3Pos start, const b3Pos target, const float lift, PlaneGatherer& gatherer) {
+   const b3Vec3 up = {0.0f, lift, 0.0f};
+   const float raisedFraction = b3World_CastMover(world, start, &capsule, up, filter, nullptr, nullptr);
+   const b3Vec3 raise = b3MulSV(raisedFraction, up);
+   b3Pos position = CollideAndSlide(world, capsule, filter, b3OffsetPos(start, raise), b3OffsetPos(target, raise), gatherer);
+
+   const b3Vec3 down = b3Neg(raise);
+   const float loweredFraction = b3World_CastMover(world, position, &capsule, down, filter, nullptr, nullptr);
+   position = b3OffsetPos(position, b3MulSV(loweredFraction, down));
+
+   // The planes for pushing, clipping and contacts are those where the capsule ends up.
+   gatherer.origin = position;
+   gatherer.count = 0;
+   b3World_CollideMover(world, position, &capsule, filter, GatherPlanes, &gatherer);
+   return position;
+}
+
 }
 
 
@@ -198,17 +251,30 @@ MoveKinematicCharacter(const b3WorldId world, CharacterController& controller, K
    const float verticalMove = (controller.VerticalSpeed + state.springSpeed) * deltaTime;
    const b3Pos target = b3OffsetPos(start, b3Add(groundMove, {0.0f, verticalMove, 0.0f}));
    PlaneGatherer gatherer;
-   for (int iteration = 0; iteration < s_MaxIterations; ++iteration) {
-      gatherer.origin = state.position;
-      gatherer.count = 0;
-      b3World_CollideMover(world, state.position, &capsule, filter, GatherPlanes, &gatherer);
+   state.position = CollideAndSlide(world, capsule, filter, start, target, gatherer);
 
-      const b3PlaneSolverResult solved = b3SolvePlanes(b3SubPos(target, state.position), gatherer.planes.data(), gatherer.count);
-      const float fraction = b3World_CastMover(world, state.position, &capsule, solved.delta, filter, nullptr, nullptr);
-      const b3Vec3 delta = b3MulSV(fraction, solved.delta);
-      state.position = b3OffsetPos(state.position, delta);
-      if (b3LengthSquared(delta) < s_MoveTolerance * s_MoveTolerance) {
-         break;
+   // 3b. Step up. On ground, if the slide lost some of the move across the ground, try it again
+   // from higher up: lift the capsule to its rest height, slide, and put it back down. Keep that
+   // if it got further.
+   //
+   // The spring alone climbs steps only if it lifts the capsule before the capsule reaches the
+   // next riser. On a flight of stairs it often cannot: with treads not much deeper than the
+   // capsule is wide, the front of the capsule is at the next riser almost as soon as its centre,
+   // and the ray, are over the tread it is climbing onto, and the capsule is still as much as a
+   // step low. The riser's face then stops it, for a frame or so, until the spring catches up:
+   // the character stalls at every step. Lifting the capsule out of the spring's lag, only to its
+   // rest height above the ground it stands on, clears anything no taller than StepHeight, as the
+   // capsule at rest always does, and no more: the tall step that should block still does.
+   if (controller.IsGrounded) {
+      const float lift = restLength - ground.fraction * reach;
+      const float horizontalMissed = HorizontalDistance(target, state.position);
+      if (lift > s_MoveTolerance && horizontalMissed > s_MoveTolerance) {
+         PlaneGatherer stepGatherer;
+         const b3Pos stepped = StepUp(world, capsule, filter, start, target, lift, stepGatherer);
+         if (HorizontalDistance(target, stepped) < horizontalMissed - s_MoveTolerance) {
+            state.position = stepped;
+            gatherer = stepGatherer;
+         }
       }
    }
 

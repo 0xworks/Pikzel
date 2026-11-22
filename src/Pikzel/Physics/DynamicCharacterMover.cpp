@@ -31,6 +31,19 @@ constexpr int s_JumpGraceSteps = 2;
 // it may pull it down onto the ground (to stay on it going over a crest).
 constexpr float s_PogoCompressionScale = 100.0f;
 constexpr float s_PogoTensionScale = 100.0f;
+// Lifts and moves shorter than this, in metres, are not worth stepping up for (see StepUp).
+constexpr float s_StepTolerance = 0.001f;
+// How far above a step's edge a step up leaves the capsule, in metres. Left just touching, the
+// edge's contact would still take some of the body's speed.
+constexpr float s_StepClearance = 0.01f;
+
+
+// Accepts every shape except those of the body in context: the character's capsule casts ignore
+// the character itself.
+bool
+IsNotCharacter(const b3ShapeId shapeId, void* context) {
+   return !B3_ID_EQUALS(b3Shape_GetBody(shapeId), *static_cast<const b3BodyId*>(context));
+}
 
 
 float
@@ -251,12 +264,61 @@ DynamicCharacterMover::Step(const CharacterController& controller, const b3Vec3 
    b3MoverJoint_SetMaxVelocityForce(m_MoverJoint, maxForce);
    b3MoverJoint_SetLinearVelocity(m_MoverJoint, m_Velocity);
 
+   // 4b. Step up, if the next riser is in the way.
+   if (IsGrounded()) {
+      const b3Vec3 anchorVelocity = b3Body_GetLinearVelocity(anchor);
+      StepUp(restLength - m_Ground.fraction * reach, b3MulSV(timeStep, b3Vec3{m_Velocity.x + anchorVelocity.x, 0.0f, m_Velocity.z + anchorVelocity.z}));
+   }
+
    // 5. The pogo.
    if (m_Ground.isHit && b3IsNormalized(m_Ground.normal)) {
       UpdatePogo(controller, restLength);
    } else {
       DestroyPogo();
    }
+}
+
+
+// The pogo climbs a step only if it lifts the capsule before the capsule reaches the next riser.
+// On a flight of stairs it often cannot: with treads not much deeper than the capsule is wide,
+// the capsule's front is at the next riser almost as soon as the pogo ray is over the tread it is
+// climbing onto, while the capsule is still as much as a step low. The riser's face then stops the
+// body dead, and the character takes several steps to get back up to speed: it stalls at every
+// step. (The kinematic mover steps up for the same reason; see KinematicCharacterMover.cpp.)
+//
+// So, before the simulation moves the body, sweep its capsule along the move it is about to make.
+// If something is in the way, sweep it again from lift higher, which is as far as the capsule is
+// below its rest height above the ground the pogo stands on. If that gets further, lift the body
+// there. At its rest height the capsule passes over anything no taller than StepHeight, which is
+// what the pogo would have done given time, and no more: a step that should block still does.
+// The body keeps its velocity, and the pogo, finding it at rest, neither pushes nor pulls it.
+void
+DynamicCharacterMover::StepUp(const float lift, const b3Vec3 move) {
+   if (lift < s_StepTolerance || b3LengthSquared(move) < s_StepTolerance * s_StepTolerance) {
+      return;
+   }
+   const b3Pos position = b3Body_GetPosition(m_Body);
+   const float fraction = b3World_CastMover(m_World, position, &m_Capsule, move, m_QueryFilter, IsNotCharacter, &m_Body);
+   if (fraction >= 1.0f) {
+      return;
+   }
+   const b3Vec3 up = {0.0f, lift, 0.0f};
+   const b3Vec3 raise = b3MulSV(b3World_CastMover(m_World, position, &m_Capsule, up, m_QueryFilter, IsNotCharacter, &m_Body), up);
+   const b3Pos raised = b3OffsetPos(position, raise);
+   const float raisedFraction = b3World_CastMover(m_World, raised, &m_Capsule, move, m_QueryFilter, IsNotCharacter, &m_Body);
+   if ((raisedFraction - fraction) * b3Length(move) <= s_StepTolerance) {
+      return;
+   }
+
+   // Lift only as far as this step needs, so that the pogo still eases the character up the rest
+   // of the way and its height climbs smoothly rather than in jumps. Lowering the capsule from the
+   // end of the raised move onto what it climbs gives the height the move needs at its end. That
+   // is also the most it needs anywhere along the move: the closer the capsule's centre comes to a
+   // step's edge, the higher the curve of its lower hemisphere must be to clear it.
+   const b3Pos raisedEnd = b3OffsetPos(raised, b3MulSV(raisedFraction, move));
+   const float lowered = b3World_CastMover(m_World, raisedEnd, &m_Capsule, b3Neg(raise), m_QueryFilter, IsNotCharacter, &m_Body);
+   const float needed = std::min((1.0f - lowered) * raise.y + s_StepClearance, raise.y);
+   b3Body_SetTransform(m_Body, b3OffsetPos(position, {0.0f, needed, 0.0f}), b3Quat_identity);
 }
 
 

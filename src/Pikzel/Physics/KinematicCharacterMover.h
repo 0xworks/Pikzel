@@ -59,6 +59,11 @@
 //     That is repeated, from where the capsule got to, until it barely moves or after a few
 //     tries: each pass finds the planes of what the last one ran into.
 //
+//     On the ground, if that fell short across the ground, the move is tried again from higher
+//     up (step up): the capsule is swept up to its rest height, slid, and swept back down onto
+//     what it climbed, which is kept if it got further. On stairs the spring cannot always lift
+//     the capsule before it reaches the next riser, which would otherwise stop it.
+//
 //  4. Push. Every dynamic body among the planes is given the impulse that would make it move
 //     out of the character's way, as if the character had infinite mass, except that shoving a
 //     body the character walks into is limited by MaxPushForce. A crate walked into slides away

@@ -9,6 +9,8 @@
 
 #include <rtm/vector4f.h>
 
+#include <algorithm>
+
 // The same situations with kinematic and dynamic movement, showing where the two differ (see
 // CharacterMovement). Each case runs both, so that the difference is checked, not just each
 // behaviour on its own.
@@ -147,5 +149,52 @@ TEST_CASE("Both kinds of character measure how fast they walk over open ground",
          fixture.physics.Update(fixture.scene, FrameTime);
       }
       CHECK_THAT(GetGroundSpeed(fixture, character), WithinAbs(2.0f, 0.1f));
+   }
+}
+
+
+TEST_CASE("Both kinds of character run up stairs without slowing at each step", "[physics][character]") {
+   // Ten steps, 0.2 m high and 0.35 m deep, the first rising at x = 2: treads barely deeper than
+   // the default capsule is wide, so its front reaches each riser almost as soon as its centre is
+   // over the step below, long before the ground spring has lifted it. Without stepping up, the
+   // riser stopped the capsule for a frame or so at every step.
+   constexpr int stepCount = 10;
+   constexpr float rise = 0.2f;
+   constexpr float tread = 0.35f;
+   constexpr float firstRiser = 2.0f;
+   constexpr float speed = 5.3f;
+   constexpr float top = firstRiser + stepCount * tread;
+   for (const pk::CharacterMovement movement : {pk::CharacterMovement::Kinematic, pk::CharacterMovement::Dynamic}) {
+      INFO((movement == pk::CharacterMovement::Kinematic ? "Kinematic" : "Dynamic"));
+      PhysicsFixture fixture;
+      fixture.AddGround();
+      for (int i = 0; i < stepCount; ++i) {
+         // Each step is solid from its riser to the top of the flight, and from the ground up.
+         const float start = firstRiser + i * tread;
+         const float height = (i + 1) * rise;
+         fixture.AddBox(rtm::vector_set((start + top + 1.0f) * 0.5f, height * 0.5f, 0.0f), rtm::vector_set((top + 1.0f - start) * 0.5f, height * 0.5f, 2.0f));
+      }
+      const pk::Entity character = AddCharacter(fixture, movement);
+      fixture.scene.Get<pk::Transform>(character).Translation = rtm::vector_set(-4.0f, 0.0f, 0.0f);
+      fixture.Simulate(0.5f);
+
+      // Run at speed, and measure the slowest frame on the stairs, by how far the character got
+      // and by how fast it measured itself going.
+      float slowestAdvance = speed;
+      float slowestGroundSpeed = speed;
+      for (float time = 0.0f; time < 3.0f && GetX(fixture, character) < top - 0.5f; time += FrameTime) {
+         const float x = GetX(fixture, character);
+         pk::Transform& transform = fixture.scene.Get<pk::Transform>(character);
+         transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(speed * FrameTime, 0.0f, 0.0f));
+         fixture.physics.Update(fixture.scene, FrameTime);
+         if (x > firstRiser - 0.5f) {
+            slowestAdvance = std::min(slowestAdvance, (GetX(fixture, character) - x) / FrameTime);
+            slowestGroundSpeed = std::min(slowestGroundSpeed, GetGroundSpeed(fixture, character));
+         }
+      }
+      CHECK(GetX(fixture, character) >= top - 0.5f);
+      CHECK(GetY(fixture, character) > (stepCount - 3) * rise);
+      CHECK(slowestAdvance > 0.9f * speed);
+      CHECK(slowestGroundSpeed > 0.9f * speed);
    }
 }
