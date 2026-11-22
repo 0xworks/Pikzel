@@ -1,5 +1,6 @@
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Animation/Blend.h"
+#include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
@@ -226,12 +227,15 @@ BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton) {
       binding.joints.push_back(*joint);
       binding.jointBones[*joint] = static_cast<uint32_t>(i);
       if (i == 0) {
+         binding.parents.push_back(RagdollBinding::NoBone);
          binding.bindRotations.push_back(rtm::quat_identity());
          continue;
       }
       // A checked definition declares each parent before its children.
       const auto parent = std::ranges::find(definition.bones, bone.parent, &RagdollBone::joint);
-      const uint16_t parentJoint = binding.joints[static_cast<size_t>(parent - definition.bones.begin())];
+      const auto parentBone = static_cast<uint32_t>(parent - definition.bones.begin());
+      binding.parents.push_back(parentBone);
+      const uint16_t parentJoint = binding.joints[parentBone];
       uint16_t ancestor = parents[*joint];
       while (ancestor != NoParent && ancestor != parentJoint) {
          ancestor = parents[ancestor];
@@ -244,6 +248,67 @@ BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton) {
       binding.bindRotations.push_back(rtm::quat_normalize(rtm::quat_mul(restPose[*joint].rotation, rtm::quat_conjugate(restPose[parentJoint].rotation))));
    }
    return binding;
+}
+
+
+std::vector<bool>
+FindPoweredBones(const RagdollBinding& binding, const std::span<const float> jointWeights) {
+   std::vector<bool> powered(binding.joints.size(), false);
+   // Parents come before their children, so a parent's choice is made before its children look.
+   for (size_t bone = 1; bone < powered.size(); ++bone) {
+      const bool isMasked = jointWeights.empty() || jointWeights[binding.joints[bone]] > 0.0f;
+      const uint32_t parent = binding.parents[bone];
+      powered[bone] = isMasked || (parent != RagdollBinding::NoBone && powered[parent]);
+   }
+   return powered;
+}
+
+
+float
+GetPoweredHertz(const RagdollDefinition& definition, const uint32_t bone, const float strength) {
+   return definition.poweredHertz * std::max(definition.bones[bone].poweredStrength * strength, 0.0f);
+}
+
+
+std::vector<float>
+FindPoweredLoadFactors(const RagdollDefinition& definition, const RagdollBinding& binding, const std::span<const RagdollBonePose> bones, const float scale) {
+   const size_t count = definition.bones.size();
+   std::vector<float> factors(count, 1.0f);
+   if (bones.size() != count || binding.parents.size() != count) {
+      return factors;
+   }
+   // Each bone as a point mass at its centre of mass, plus its own inertia about that centre: the
+   // parallel axis theorem, with the rough scalar inertia a blast uses (GetGyrationSquared).
+   std::vector<float> masses(count);
+   std::vector<float> ownInertias(count);
+   std::vector<rtm::vector4f> centers(count);
+   for (size_t bone = 0; bone < count; ++bone) {
+      const RagdollShape& shape = definition.bones[bone].shape;
+      masses[bone] = GetBoneMass(shape, scale);
+      ownInertias[bone] = masses[bone] * GetGyrationSquared(shape, scale);
+      const rtm::vector4f center = rtm::vector_mul(rtm::vector_load3(shape.center.data()), scale);
+      centers[bone] = rtm::vector_add(bones[bone].position, rtm::quat_mul_vector3(center, bones[bone].rotation));
+   }
+   constexpr float minInertia = 1e-9f;
+   for (size_t joint = 1; joint < count; ++joint) {
+      if (ownInertias[joint] < minInertia) {
+         continue;
+      }
+      float load = 0.0f;
+      for (size_t bone = 0; bone < count; ++bone) {
+         // Whether bone hangs from joint: joint is bone or one of its ancestors.
+         uint32_t ancestor = static_cast<uint32_t>(bone);
+         while (ancestor != RagdollBinding::NoBone && ancestor != joint) {
+            ancestor = binding.parents[ancestor];
+         }
+         if (ancestor == joint) {
+            const float distanceSquared = rtm::vector_length_squared3(rtm::vector_sub(centers[bone], bones[joint].position));
+            load += ownInertias[bone] + masses[bone] * distanceSquared;
+         }
+      }
+      factors[joint] = std::sqrt(load / ownInertias[joint]);
+   }
+   return factors;
 }
 
 
@@ -279,6 +344,13 @@ RagdollSystem::LoadAssets(const Scene& scene) {
          return;
       }
       Wait(RequestRagdoll(ragdoll.Asset));
+      if (!ragdoll.PoweredMask.IsNull()) {
+         auto [slot, isNew] = m_Masks.try_emplace(ragdoll.PoweredMask);
+         if (isNew) {
+            slot->second = m_Assets.Load<BoneMaskAsset>(ragdoll.PoweredMask);
+         }
+         Wait(slot->second);
+      }
       const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
       if (!skeletonEntity.IsNull()) {
          if (const AssetId skeleton = scene.Get<const SkeletonPose>(skeletonEntity).Skeleton; !skeleton.IsNull()) {
@@ -294,7 +366,11 @@ RagdollSystem::InvalidateAssets(const std::span<const AssetId> ids) {
    for (const AssetId id : ids) {
       m_Ragdolls.erase(id);
       m_Skeletons.erase(id);
+      m_Masks.erase(id);
       std::erase_if(m_Bindings, [&](const auto& entry) {
+         return entry.first.first == id || entry.first.second == id;
+      });
+      std::erase_if(m_ResolvedMasks, [&](const auto& entry) {
          return entry.first.first == id || entry.first.second == id;
       });
       // Forgetting which assets a character's ragdoll was built from has the next update release
@@ -316,8 +392,10 @@ void
 RagdollSystem::ReleaseAssets() {
    m_Characters.clear();
    m_Bindings.clear();
+   m_ResolvedMasks.clear();
    m_Ragdolls.clear();
    m_Skeletons.clear();
+   m_Masks.clear();
    m_RagdollsWithoutSkeleton.clear();
    m_RagdollsCollidingWithController.clear();
 }
@@ -340,6 +418,32 @@ RagdollSystem::FindBinding(const AssetId ragdollId, const RagdollAsset& ragdoll,
       }
    }
    return slot->second.binding ? &*slot->second.binding : nullptr;
+}
+
+
+const std::vector<float>*
+RagdollSystem::FindMaskWeights(const AssetId maskId, const AssetId skeletonId, const Skeleton& skeleton) {
+   static const std::vector<float> everyBone;
+   if (maskId.IsNull()) {
+      return &everyBone;
+   }
+   auto [handle, isNewHandle] = m_Masks.try_emplace(maskId);
+   if (isNewHandle) {
+      handle->second = m_Assets.Load<BoneMaskAsset>(maskId);
+   }
+   const BoneMaskAsset* mask = handle->second.Get();
+   if (mask == nullptr) {
+      return nullptr;
+   }
+   const auto [slot, isNew] = m_ResolvedMasks.try_emplace(std::pair(maskId, skeletonId));
+   if (isNew) {
+      slot->second.weights.resize(skeleton.GetJointCount());
+      const std::vector<std::string> missing = ResolveBoneMask(mask->mask, skeleton, slot->second.weights);
+      if (!missing.empty()) {
+         PKZL_CORE_LOG_WARN("Bone mask '{}' names {} joints the skeleton does not have, such as '{}', which its powered ragdolls leave out", mask->name, missing.size(), missing.front());
+      }
+   }
+   return &slot->second.weights;
 }
 
 
@@ -385,7 +489,9 @@ RagdollSystem::SwitchOn(Scene& scene, PhysicsWorld& physics, Character& characte
    ModelToLocal(*character.skeleton, modelPose, character.takeoverPose);
    const Transform characterWorld = scene.ComputeWorldTransform(character.entity);
    character.pelvisHeight = std::max<float>(rtm::vector_get_y(character.bones[0].position) - rtm::vector_get_y(characterWorld.Translation), 0.0f);
-   if (physics.HasRagdoll(character.entity) && physics.IsRagdollKinematic(character.entity)) {
+   // Kinematic bones following the pose, or a powered ragdoll's mix of kinematic and dynamic
+   // bones, carry on with the velocities they have.
+   if (physics.HasRagdoll(character.entity)) {
       physics.SetRagdollKinematic(character.entity, false);
       const rtm::vector4f forward = rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f), characterWorld.Rotation);
       rtm::vector_store3(rtm::quat_mul_vector3(forward, rtm::quat_conjugate(character.bones[0].rotation)), &character.pelvisForward);
@@ -394,6 +500,7 @@ RagdollSystem::SwitchOn(Scene& scene, PhysicsWorld& physics, Character& characte
    }
    physics.SetCharacterSuspended(character.entity, true);
    character.isSimulated = true;
+   character.isPowered = false;
 }
 
 
@@ -416,6 +523,8 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
       const auto release = [&] {
          Release(physics, character);
          ragdoll.Weight = 0.0f;
+         ragdoll.Recovery = 1.0f;
+         ragdoll.Deviation = 0.0f;
       };
 
       const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
@@ -479,6 +588,11 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          Build(scene, physics, character, ragdoll, false, scale);
       }
 
+      // Losing balance: a powered ragdoll knocked too far from the animation falls (see "Powered").
+      if (character.isPowered && !ragdoll.IsSimulated && ragdoll.FallDeviation > 0.0f && character.deviation > ragdoll.FallDeviation) {
+         ragdoll.IsSimulated = true;
+      }
+
       if (ragdoll.IsSimulated && !character.isSimulated) {
          SwitchOn(scene, physics, character, ragdoll, pose.ModelPose, scale);
       } else if (!ragdoll.IsSimulated && character.isSimulated) {
@@ -492,6 +606,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
             physics.DestroyRagdoll(entity);
          }
          character.isSimulated = false;
+         character.blendOutTime = ragdoll.BlendOutTime;
          // Never written, as when switched on and off before a step: there is nothing to blend from.
          if (character.ragdollPose.size() != pose.ModelPose.size()) {
             character.weight = 0.0f;
@@ -499,18 +614,46 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
       }
 
       if (!character.isSimulated) {
+         // Powered only once fully animated, not while blending out of being simulated (see
+         // "Powered"), and powered until switched off.
+         const bool isPowered = ragdoll.IsPowered && (character.isPowered || character.weight <= 0.0f);
+         if (character.isPowered && !isPowered) {
+            physics.SetRagdollKinematic(entity, true);
+            character.isPowered = false;
+            character.blendOutTime = ragdoll.BlendInTime;
+            if (character.ragdollPose.size() != pose.ModelPose.size()) {
+               character.weight = 0.0f;
+            }
+         }
          // Settings that change how the bodies are built take a rebuild, while animated. While
          // simulated, the bodies are kept as they are.
-         if (physics.HasRagdoll(entity) && (!ragdoll.IsKinematicWhenAnimated || character.builtLayer != ragdoll.Layer || character.builtScale != scale)) {
+         const bool needsBodies = ragdoll.IsKinematicWhenAnimated || isPowered;
+         if (physics.HasRagdoll(entity) && (!needsBodies || character.builtLayer != ragdoll.Layer || character.builtScale != scale)) {
             physics.DestroyRagdoll(entity);
          }
-         if (ragdoll.IsKinematicWhenAnimated) {
+         if (needsBodies) {
             if (physics.HasRagdoll(entity)) {
                physics.SetRagdollTargets(entity, character.bones);
             } else {
                Build(scene, physics, character, ragdoll, true, scale);
             }
          }
+         if (isPowered) {
+            if (!character.isPowered) {
+               character.recovery = 1.0f;
+               character.deviation = 0.0f;
+               character.animatedVelocities.clear();
+            }
+            character.isPowered = true;
+            if (UpdatePowered(physics, character, ragdoll, !impulses.empty() || !blasts.empty(), deltaTime)) {
+               ApplyPending(physics, character, id, impulses, blasts);
+            }
+         } else {
+            character.recovery = 1.0f;
+            character.deviation = 0.0f;
+         }
+         ragdoll.Recovery = character.recovery;
+         ragdoll.Deviation = character.deviation;
          return;
       }
 
@@ -534,6 +677,140 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
       Release(physics, entry.second);
       return true;
    });
+}
+
+
+bool
+RagdollSystem::UpdatePowered(PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, const bool isHit, const float deltaTime) {
+   const RagdollDefinition& definition = *character.definition;
+   const RagdollBinding& binding = *character.binding;
+   const std::vector<float>* weights = FindMaskWeights(ragdoll.PoweredMask, character.skeletonId, *character.skeleton);
+   if (weights == nullptr) {
+      return false;
+   }
+   character.poweredBones = FindPoweredBones(binding, *weights);
+
+   // The hit reaction: strength climbs back towards full, unless a hit knocks it down again now.
+   character.recovery = AdvanceWeight(character.recovery, deltaTime, ragdoll.RecoveryTime, true);
+   if (isHit) {
+      character.recovery = std::min(character.recovery, std::clamp(ragdoll.HitStrength, 0.0f, 1.0f));
+   }
+   const float strength = std::clamp(ragdoll.Strength, 0.0f, 1.0f) * character.recovery;
+   const std::vector<float> loadFactors = FindPoweredLoadFactors(definition, binding, character.bones, character.builtScale);
+
+   physics.SetRagdollBoneKinematic(character.entity, 0, true);
+   for (uint32_t bone = 1; bone < definition.bones.size(); ++bone) {
+      const bool isSimulated = character.poweredBones[bone];
+      physics.SetRagdollBoneKinematic(character.entity, bone, !isSimulated);
+      if (!isSimulated) {
+         continue;
+      }
+      // The animated pose as a change from the bind pose, in the bone's frame, as a
+      // relaxedRotation is: the bone's rotation relative to its parent is bind * target, so
+      // target = inverse(bind) * relative. rtm::quat_mul applies its first argument first.
+      const rtm::quatf relative = rtm::quat_mul(character.bones[bone].rotation, rtm::quat_conjugate(character.bones[binding.parents[bone]].rotation));
+      const rtm::quatf target = rtm::quat_normalize(rtm::quat_mul(relative, rtm::quat_conjugate(binding.bindRotations[bone])));
+      // Scaled for the load the joint carries, so that the spring holds the bones below it, not
+      // only its own (see "Powered"). The damping ratio is scaled by the same factor: Box3D damps
+      // by the bone's own inertia too, so a frequency raised by the factor alone would leave the
+      // load damped by only 1 / factor of the ratio asked for, and it would bob.
+      const float loadFactor = loadFactors[bone];
+      physics.SetRagdollJointSpring(character.entity, bone, GetPoweredHertz(definition, bone, strength) * loadFactor, definition.poweredDampingRatio * loadFactor);
+      physics.SetRagdollJointTarget(character.entity, bone, target);
+      // No friction, and so no soft limits: friction resists all motion, the animation's too, and
+      // a joint the animation holds near its limit would be all but locked. The spring's damping
+      // does friction's work here.
+      physics.SetRagdollJointFriction(character.entity, bone, 0.0f);
+   }
+   CarryWithAnimation(physics, character, deltaTime);
+   return true;
+}
+
+
+void
+RagdollSystem::CarryWithAnimation(PhysicsWorld& physics, Character& character, const float deltaTime) {
+   // Paused, or no earlier pose to tell the animation's velocity from: nothing to carry yet.
+   if (deltaTime <= 0.0f || character.bonesDeltaTime <= 0.0f || character.previousBones.size() != character.bones.size()) {
+      return;
+   }
+   const RagdollDefinition& definition = *character.definition;
+   std::vector<BoneVelocity> velocities(character.bones.size());
+   for (size_t bone = 0; bone < velocities.size(); ++bone) {
+      const rtm::vector4f centerOfMass = rtm::vector_mul(rtm::vector_load3(definition.bones[bone].shape.center.data()), character.builtScale);
+      RagdollBonePlacement placement;
+      FindVelocities(character.previousBones[bone], character.bones[bone], character.bonesDeltaTime, centerOfMass, placement);
+      velocities[bone] = {.linear = placement.linearVelocity, .angular = placement.angularVelocity};
+   }
+   // The first frame powered only records them: a body made dynamic this frame already moves as
+   // the animation did, from following it kinematically.
+   if (character.animatedVelocities.size() == velocities.size()) {
+      for (uint32_t bone = 1; bone < velocities.size(); ++bone) {
+         if (!character.poweredBones[bone]) {
+            continue;
+         }
+         const rtm::vector4f linearChange = rtm::vector_sub(velocities[bone].linear, character.animatedVelocities[bone].linear);
+         const rtm::vector4f angularChange = rtm::vector_sub(velocities[bone].angular, character.animatedVelocities[bone].angular);
+         const rtm::vector4f linear = rtm::vector_add(physics.GetRagdollLinearVelocity(character.entity, bone), linearChange);
+         const rtm::vector4f angular = rtm::vector_add(physics.GetRagdollAngularVelocity(character.entity, bone), angularChange);
+         physics.SetRagdollVelocity(character.entity, bone, linear, angular);
+      }
+   }
+   character.animatedVelocities = std::move(velocities);
+}
+
+
+
+void
+RagdollSystem::WritePoweredPose(const Scene& scene, const PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, SkeletonPose& pose, const float deltaTime) {
+   const Skeleton& skeleton = *character.skeleton;
+   const RagdollDefinition& definition = *character.definition;
+   const RagdollBinding& binding = *character.binding;
+   const std::span<const uint16_t> parents = skeleton.GetParents();
+   const Transform skeletonWorld = scene.ComputeWorldTransform(character.skeletonEntity);
+   const auto isSimulatedJoint = [&](const size_t joint) {
+      const uint32_t bone = binding.jointBones[joint];
+      return bone != RagdollBinding::NoBone && bone < character.poweredBones.size() && character.poweredBones[bone];
+   };
+
+   // The ragdoll's pose in model space: simulated bones where their bodies are, the rest as the
+   // animation has them relative to their parents.
+   ModelToLocal(skeleton, pose.ModelPose, m_AnimatedPose);
+   m_Model.resize(pose.ModelPose.size());
+   float deviation = 0.0f;
+   for (size_t joint = 0; joint < m_Model.size(); ++joint) {
+      if (isSimulatedJoint(joint)) {
+         const uint32_t bone = binding.jointBones[joint];
+         const RagdollBonePose body = *physics.GetRagdollBonePose(character.entity, bone);
+         m_Model[joint] = FromBonePose(body, pose.ModelPose[joint], skeletonWorld);
+         // Measured at the centre of mass: a bone's joint may be held to an animated parent, and
+         // not move however far the bone turns about it.
+         const rtm::vector4f center = rtm::vector_mul(rtm::vector_load3(definition.bones[bone].shape.center.data()), character.builtScale);
+         const rtm::vector4f simulated = rtm::vector_add(body.position, rtm::quat_mul_vector3(center, body.rotation));
+         const rtm::vector4f animated = rtm::vector_add(character.bones[bone].position, rtm::quat_mul_vector3(center, character.bones[bone].rotation));
+         deviation = std::max<float>(deviation, rtm::vector_length3(rtm::vector_sub(simulated, animated)));
+      } else if (parents[joint] == NoParent) {
+         m_Model[joint] = pose.ModelPose[joint];
+      } else {
+         m_Model[joint] = rtm::vqv_mul(m_AnimatedPose[joint], m_Model[parents[joint]]);
+      }
+   }
+   character.deviation = deviation;
+
+   // Joint-local, with each simulated joint's translation and scale relative to its parent kept
+   // from the animation, so that it stays joined to its parent as drawn (see "Powered").
+   ModelToLocal(skeleton, m_Model, character.ragdollPose);
+   for (size_t joint = 0; joint < m_Model.size(); ++joint) {
+      if (isSimulatedJoint(joint)) {
+         character.ragdollPose[joint] = rtm::vqv_set(character.ragdollPose[joint].rotation, m_AnimatedPose[joint].translation, m_AnimatedPose[joint].scale);
+      }
+   }
+
+   character.weight = AdvanceWeight(character.weight, deltaTime, ragdoll.BlendInTime, true);
+   if (character.weight >= 1.0f) {
+      LocalToModel(skeleton, character.ragdollPose, pose.ModelPose);
+   } else {
+      BlendIntoPose(skeleton, pose, character.ragdollPose, character.weight);
+   }
 }
 
 
@@ -583,8 +860,12 @@ RagdollSystem::UpdateAfterPhysics(Scene& scene, const PhysicsWorld& physics, con
             BlendIntoPose(skeleton, *pose, character.ragdollPose, character.weight);
          }
          isPoseChanged = true;
+      } else if (character.isPowered && physics.HasRagdoll(character.entity)) {
+         WritePoweredPose(scene, physics, character, *ragdoll, *pose, deltaTime);
+         ragdoll->Deviation = character.deviation;
+         isPoseChanged = true;
       } else if (!character.isSimulated && character.weight > 0.0f) {
-         character.weight = AdvanceWeight(character.weight, deltaTime, ragdoll->BlendOutTime, false);
+         character.weight = AdvanceWeight(character.weight, deltaTime, character.blendOutTime, false);
          // At zero the pose is animation's, untouched.
          if (character.weight > 0.0f) {
             BlendIntoPose(skeleton, *pose, character.ragdollPose, character.weight);

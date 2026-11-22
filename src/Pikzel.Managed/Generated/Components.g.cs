@@ -574,9 +574,54 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
       set => ComponentAccess.SetUint32(Entity, ComponentIndex, 5, value);
    }
 
+   public bool IsPowered {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 6, value);
+   }
+
+   // A bone mask asset.
+   public AssetId PoweredMask {
+      get => ComponentAccess.GetAsset(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetAsset(Entity, ComponentIndex, 7, value);
+   }
+
+   // Edited from 0 to 1.
+   public float Strength {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
+   }
+
+   // Edited from 0 to 1.
+   public float HitStrength {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
+   }
+
+   // In s. Edited from 0 to 10.
+   public float RecoveryTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 10);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 10, value);
+   }
+
+   // In m. Edited from 0 to 10.
+   public float FallDeviation {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 11);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 11, value);
+   }
+
    // Read only: the engine writes it.
    public float Weight {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
+   }
+
+   // Read only: the engine writes it.
+   public float Recovery {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 13);
+   }
+
+   // In m. Read only: the engine writes it.
+   public float Deviation {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 14);
    }
 }
 
@@ -1536,7 +1581,15 @@ internal static class ComponentTable {
             {"name":"blendInTime","type":"Float","isEditable":true},
             {"name":"blendOutTime","type":"Float","isEditable":true},
             {"name":"layer","type":"Uint32","isEditable":true},
-            {"name":"weight","type":"Float","isEditable":false}
+            {"name":"isPowered","type":"Bool","isEditable":true},
+            {"name":"poweredMask","type":"Guid(Asset)","isEditable":true},
+            {"name":"strength","type":"Float","isEditable":true},
+            {"name":"hitStrength","type":"Float","isEditable":true},
+            {"name":"recoveryTime","type":"Float","isEditable":true},
+            {"name":"fallDeviation","type":"Float","isEditable":true},
+            {"name":"weight","type":"Float","isEditable":false},
+            {"name":"recovery","type":"Float","isEditable":false},
+            {"name":"deviation","type":"Float","isEditable":false}
          ]},
          {"name": "HingeJoint", "fields": [
             {"name":"connectedBody","type":"Id(Entity)","isEditable":true},

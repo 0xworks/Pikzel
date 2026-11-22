@@ -233,8 +233,11 @@ ReadBone(const Json& json, const std::size_t index) {
       joint.ReadFloat("lowerAngle", limits.lowerAngle);
       joint.ReadFloat("upperAngle", limits.upperAngle);
       fields.ReadUnit("relaxedRotation", bone.relaxedRotation);
+      fields.ReadFloat("poweredStrength", bone.poweredStrength);
    } else if (fields.Find("relaxedRotation") != nullptr) {
       throw std::runtime_error(std::format("{} has a relaxed rotation, but no parent to relax towards", boneWhere));
+   } else if (fields.Find("poweredStrength") != nullptr) {
+      throw std::runtime_error(std::format("{} has a powered strength, but no joint to drive", boneWhere));
    }
    return bone;
 }
@@ -257,6 +260,9 @@ WriteRagdollSource(const RagdollSource& source) {
          if (bone.relaxedRotation != RagdollBone{}.relaxedRotation) {
             json["relaxedRotation"] = ToJsonNumbers(bone.relaxedRotation);
          }
+         if (bone.poweredStrength != RagdollBone{}.poweredStrength) {
+            json["poweredStrength"] = ToJsonNumber(bone.poweredStrength);
+         }
       }
       bones.push_back(std::move(json));
    }
@@ -269,6 +275,8 @@ WriteRagdollSource(const RagdollSource& source) {
       {"relaxedDampingRatio", ToJsonNumber(source.ragdoll.relaxedDampingRatio)},
       {"limitFriction", ToJsonNumber(source.ragdoll.limitFriction)},
       {"softLimitAngle", ToJsonNumber(source.ragdoll.softLimitAngle)},
+      {"poweredHertz", ToJsonNumber(source.ragdoll.poweredHertz)},
+      {"poweredDampingRatio", ToJsonNumber(source.ragdoll.poweredDampingRatio)},
       {"bones", std::move(bones)},
    };
    return json.dump(3) + "\n";
@@ -311,6 +319,8 @@ ParseRagdollSource(const std::string_view text) {
    root.ReadFloat("relaxedDampingRatio", source.ragdoll.relaxedDampingRatio);
    root.ReadFloat("limitFriction", source.ragdoll.limitFriction);
    root.ReadFloat("softLimitAngle", source.ragdoll.softLimitAngle);
+   root.ReadFloat("poweredHertz", source.ragdoll.poweredHertz);
+   root.ReadFloat("poweredDampingRatio", source.ragdoll.poweredDampingRatio);
    if (const Json* bones = root.Find("bones")) {
       if (!bones->is_array()) {
          throw std::runtime_error("'bones' must be an array of bones");

@@ -388,9 +388,9 @@ struct Ragdoll {
    std::vector<PhysicsBody> bones;
    std::vector<RagdollJointRecord> joints;
    // Where the bodies are to be at the end of the next steps while kinematic (see
-   // PhysicsWorld::SetRagdollTargets).
+   // PhysicsWorld::SetRagdollTargets). Each bone is kinematic or dynamic on its own (its
+   // PhysicsBody's type), so that a powered ragdoll can simulate some bones and animate others.
    std::vector<b3WorldTransform> targets;
-   bool isKinematic = true;
    // Whether the targets have changed since they were last followed: while paused, the bodies
    // are teleported to new targets.
    bool hasNewTargets = false;
@@ -1395,7 +1395,6 @@ struct PhysicsWorld::Impl {
       ragdoll.bones.resize(boneCount);
       ragdoll.joints.resize(boneCount);
       ragdoll.targets.resize(boneCount);
-      ragdoll.isKinematic = settings.isKinematic;
 
       b3Filter filter = MakeShapeFilter(layers, settings.layer, false);
       filter.groupIndex = --lastRagdollGroup;
@@ -1505,6 +1504,21 @@ struct PhysicsWorld::Impl {
    }
 
    // Destroys a ragdoll's bodies, and so its joints, which Box3D destroys with them.
+   // Makes one of a ragdoll's bones kinematic or dynamic, keeping its velocity, as Box3D does when
+   // a body's type changes. A bone made kinematic holds where it is until given a target.
+   static void SetBoneKinematic(Ragdoll& ragdoll, const size_t bone, const bool isKinematic) {
+      PhysicsBody& body = ragdoll.bones[bone];
+      const BodyType type = isKinematic ? BodyType::Kinematic : BodyType::Dynamic;
+      if (body.type == type) {
+         return;
+      }
+      body.type = type;
+      b3Body_SetType(body.id, ToB3BodyType(type));
+      if (isKinematic) {
+         ragdoll.targets[bone] = b3Body_GetTransform(body.id);
+      }
+   }
+
    void DestroyRagdoll(Ragdoll& ragdoll) {
       for (PhysicsBody& bone : ragdoll.bones) {
          DestroyBody(bone.id);
@@ -1527,11 +1541,14 @@ struct PhysicsWorld::Impl {
          return;
       }
       for (Ragdoll& ragdoll : ragdolls | std::views::values) {
-         if (!ragdoll.isKinematic || !ragdoll.hasNewTargets) {
+         if (!ragdoll.hasNewTargets) {
             continue;
          }
          for (size_t i = 0; i < ragdoll.bones.size(); ++i) {
             PhysicsBody& bone = ragdoll.bones[i];
+            if (bone.type != BodyType::Kinematic) {
+               continue;
+            }
             b3Body_SetTransform(bone.id, ragdoll.targets[i].p, ragdoll.targets[i].q);
             bone.currentPose = b3Body_GetTransform(bone.id);
             bone.previousPose = bone.currentPose;
@@ -1540,14 +1557,14 @@ struct PhysicsWorld::Impl {
       }
    }
 
-   // Gives each kinematic ragdoll's bodies the velocity that carries them to their targets by the
+   // Gives each kinematic ragdoll bone's body the velocity that carries it to its target by the
    // end of this frame's steps, as for kinematic bodies (see Step).
    void FollowRagdollTargets(const float duration) {
       for (Ragdoll& ragdoll : ragdolls | std::views::values) {
-         if (!ragdoll.isKinematic) {
-            continue;
-         }
          for (size_t i = 0; i < ragdoll.bones.size(); ++i) {
+            if (ragdoll.bones[i].type != BodyType::Kinematic) {
+               continue;
+            }
             const b3BodyId body = ragdoll.bones[i].id;
             const bool isMoving = !AreEqual(b3Body_GetTransform(body), ragdoll.targets[i]);
             b3Body_SetTargetTransform(body, ragdoll.targets[i], duration, isMoving);
@@ -2074,29 +2091,35 @@ PhysicsWorld::HasRagdoll(const Entity entity) const {
 void
 PhysicsWorld::SetRagdollKinematic(const Entity entity, const bool isKinematic) {
    Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
-   if (ragdoll == nullptr || ragdoll->isKinematic == isKinematic) {
+   if (ragdoll == nullptr) {
       return;
    }
-   ragdoll->isKinematic = isKinematic;
-   const BodyType type = isKinematic ? BodyType::Kinematic : BodyType::Dynamic;
-   // Box3D keeps a body's velocity when its type changes between kinematic and dynamic. A ragdoll
-   // made kinematic holds where it is until given targets.
    for (size_t i = 0; i < ragdoll->bones.size(); ++i) {
-      PhysicsBody& bone = ragdoll->bones[i];
-      bone.type = type;
-      b3Body_SetType(bone.id, ToB3BodyType(type));
-      if (isKinematic) {
-         ragdoll->targets[i] = b3Body_GetTransform(bone.id);
-      }
+      Impl::SetBoneKinematic(*ragdoll, i, isKinematic);
    }
-   ragdoll->hasNewTargets = false;
 }
 
 
 bool
 PhysicsWorld::IsRagdollKinematic(const Entity entity) const {
    const Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
-   return ragdoll != nullptr && ragdoll->isKinematic;
+   return ragdoll != nullptr && std::ranges::all_of(ragdoll->bones, [](const PhysicsBody& bone) { return bone.type == BodyType::Kinematic; });
+}
+
+
+void
+PhysicsWorld::SetRagdollBoneKinematic(const Entity entity, const uint32_t bone, const bool isKinematic) {
+   Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
+   if (ragdoll != nullptr && bone < ragdoll->bones.size()) {
+      Impl::SetBoneKinematic(*ragdoll, bone, isKinematic);
+   }
+}
+
+
+bool
+PhysicsWorld::IsRagdollBoneKinematic(const Entity entity, const uint32_t bone) const {
+   const PhysicsBody* body = m_Impl->FindRagdollBone(entity, bone);
+   return body != nullptr && body->type == BodyType::Kinematic;
 }
 
 
@@ -2139,6 +2162,15 @@ rtm::vector4f
 PhysicsWorld::GetRagdollAngularVelocity(const Entity entity, const uint32_t bone) const {
    const PhysicsBody* body = m_Impl->FindRagdollBone(entity, bone);
    return body != nullptr ? FromB3Vector(b3Body_GetAngularVelocity(body->id)) : rtm::vector_zero();
+}
+
+
+void
+PhysicsWorld::SetRagdollVelocity(const Entity entity, const uint32_t bone, const rtm::vector4f linear, const rtm::vector4f angular) {
+   if (const PhysicsBody* body = m_Impl->FindDynamicRagdollBone(entity, bone)) {
+      b3Body_SetLinearVelocity(body->id, ToB3Vector(linear));
+      b3Body_SetAngularVelocity(body->id, ToB3Vector(angular));
+   }
 }
 
 

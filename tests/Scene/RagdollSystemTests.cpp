@@ -1,3 +1,4 @@
+#include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/JobPool.h"
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -49,6 +51,8 @@ constexpr float FrameTime = 1.0f / 60.0f;
 
 const pk::AssetId s_SkeletonId{.High = 9, .Low = 1};
 const pk::AssetId s_RagdollId{.High = 9, .Low = 2};
+const pk::AssetId s_PoseClipId{.High = 9, .Low = 3};
+const pk::AssetId s_UpperBodyMaskId{.High = 9, .Low = 4};
 
 
 // A small character's skeleton, in a T pose facing +Z with every joint unturned, its feet at its
@@ -106,7 +110,12 @@ MakeHinge(const std::array<float, 3> axis, const float lower, const float upper)
 
 // Bone indices of MakeDefinition's ragdoll.
 constexpr uint32_t s_HipsBone = 0;
+constexpr uint32_t s_SpineBone = 1;
+constexpr uint32_t s_HeadBone = 2;
+constexpr uint32_t s_ArmBone = 3;
 constexpr uint32_t s_ForeArmBone = 4;
+constexpr uint32_t s_UpLegBone = 5;
+constexpr uint32_t s_LegBone = 6;
 
 
 // The skeleton's ragdoll: seven bones, the head and arm hanging from Spine past Chest.
@@ -126,6 +135,23 @@ MakeDefinition() {
    };
    definition.jointFriction = 1.0f;
    return definition;
+}
+
+
+// A clip of one frame holding a pose other than the rest pose: the left arm lowered 0.9 rad from
+// the T pose, and its elbow bent 1 rad forwards, within the ragdoll's limits.
+pk::ClipAsset
+MakePoseClip() {
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::vector<pk::ClipJoint> joints(skeleton.GetJointCount());
+   std::vector<rtm::quatf> rotations;
+   const auto turn = [&](const std::string_view joint, const rtm::vector4f axis, const float angle) {
+      joints[*skeleton.FindJoint(joint)].rotation = {.first = static_cast<uint32_t>(rotations.size()), .count = 1};
+      rotations.push_back(rtm::quat_from_axis_angle(axis, angle));
+   };
+   turn("LeftArm", rtm::vector_set(0.0f, 0.0f, 1.0f), -0.9f);
+   turn("LeftForeArm", rtm::vector_set(0.0f, -1.0f, 0.0f), 1.0f);
+   return pk::ClipAsset{.name = "Pose", .skeleton = s_SkeletonId, .clip = pk::Clip(0.0f, 1, std::move(joints), std::move(rotations), {}, {})};
 }
 
 
@@ -162,6 +188,9 @@ struct RagdollFixture {
    : jobs({.threadCount = threadCount}) {
       assets.Add(s_SkeletonId, pk::SkeletonAsset{.name = "Character", .skeleton = MakeSkeleton()});
       assets.Add(s_RagdollId, pk::RagdollAsset{.name = "Character Ragdoll", .skeleton = s_SkeletonId, .ragdoll = definition});
+      assets.Add(s_PoseClipId, MakePoseClip());
+      // The spine chosen, and so the head and arm hanging from it; the legs not.
+      assets.Add(s_UpperBodyMaskId, pk::BoneMaskAsset{.name = "Upper Body", .skeleton = s_SkeletonId, .mask = {.weights = {{"Spine", 1.0f}}}});
 
       pk::Scene scene{uint64_t{1}};
       if (hasGround) {
@@ -193,6 +222,12 @@ struct RagdollFixture {
 
    const std::vector<rtm::vqvf>& GetPose() {
       return GetScene().Get<pk::SkeletonPose>(character).ModelPose;
+   }
+
+   // Where a joint of the drawn pose is in the world.
+   rtm::vector4f GetJointPosition(const std::string_view joint) {
+      const uint16_t index = *MakeSkeleton().FindJoint(joint);
+      return rtm::vector_add(GetPose()[index].translation, GetScene().ComputeWorldTransform(character).Translation);
    }
 
    void Run(const int frameCount) {
@@ -555,5 +590,262 @@ TEST_CASE("A blast throws bodies at once, and switches on and throws the ragdoll
       otherLayers.layerMask = ~(1u << fixture.GetRagdoll().Layer);
       fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, otherLayers);
       CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   }
+}
+
+
+TEST_CASE("A powered ragdoll simulates the bones its mask chooses, and those below them, never the root", "[scene][ragdoll][powered]") {
+   const pk::Skeleton skeleton = MakeSkeleton();
+   const pk::RagdollBinding binding = pk::BindRagdoll(MakeDefinition(), skeleton);
+   REQUIRE(binding.parents == std::vector<uint32_t>{pk::RagdollBinding::NoBone, 0, 1, 1, 3, 0, 5, 0, 7});
+   std::vector<float> weights(skeleton.GetJointCount(), 0.0f);
+   const auto weigh = [&](const std::string_view joint, const float weight) {
+      weights[*skeleton.FindJoint(joint)] = weight;
+   };
+
+   SECTION("No mask simulates every bone but the root") {
+      CHECK(pk::FindPoweredBones(binding, {}) == std::vector<bool>{false, true, true, true, true, true, true, true, true});
+   }
+   SECTION("A bone below a chosen one is simulated too, as are the joints between") {
+      weigh("Spine", 0.5f);
+      CHECK(pk::FindPoweredBones(binding, weights) == std::vector<bool>{false, true, true, true, true, false, false, false, false});
+   }
+   SECTION("A chosen bone's parent stays animated, and the root is never simulated") {
+      weigh("LeftForeArm", 1.0f);
+      weigh("Hips", 1.0f);
+      // Chest and LeftHand have no bodies, so their weights choose nothing.
+      weigh("Chest", 1.0f);
+      CHECK(pk::FindPoweredBones(binding, weights) == std::vector<bool>{false, false, false, false, true, false, false, false, false});
+   }
+}
+
+
+TEST_CASE("A powered bone's spring frequency is the ragdoll's, scaled by the bone's strength and the character's", "[scene][ragdoll][powered]") {
+   pk::RagdollDefinition definition = MakeDefinition();
+   definition.poweredHertz = 10.0f;
+   definition.bones[s_ForeArmBone].poweredStrength = 0.5f;
+   CHECK_THAT(pk::GetPoweredHertz(definition, s_SpineBone, 1.0f), WithinAbs(10.0f, 1e-5f));
+   CHECK_THAT(pk::GetPoweredHertz(definition, s_SpineBone, 0.25f), WithinAbs(2.5f, 1e-5f));
+   CHECK_THAT(pk::GetPoweredHertz(definition, s_ForeArmBone, 1.0f), WithinAbs(5.0f, 1e-5f));
+   CHECK_THAT(pk::GetPoweredHertz(definition, s_ForeArmBone, 0.5f), WithinAbs(2.5f, 1e-5f));
+   CHECK(pk::GetPoweredHertz(definition, s_SpineBone, 0.0f) == 0.0f);
+   CHECK(pk::GetPoweredHertz(definition, s_SpineBone, -1.0f) == 0.0f);
+}
+
+
+TEST_CASE("A powered bone's spring is raised for the load it carries", "[scene][ragdoll][powered]") {
+   const pk::RagdollDefinition definition = MakeDefinition();
+   const pk::RagdollBinding binding = pk::BindRagdoll(definition, MakeSkeleton());
+   RagdollFixture fixture;
+   fixture.Run(1);
+   std::vector<pk::RagdollBonePose> bones;
+   for (uint32_t bone = 0; bone < definition.bones.size(); ++bone) {
+      bones.push_back(*fixture.world.GetPhysics().GetRagdollBonePose(fixture.character, bone));
+   }
+   const std::vector<float> factors = pk::FindPoweredLoadFactors(definition, binding, bones, 1.0f);
+   REQUIRE(factors.size() == definition.bones.size());
+   CHECK(factors[s_HipsBone] == 1.0f);
+
+   // A forearm carries nothing below it, but turns about its elbow, not its centre: the parallel
+   // axis theorem gives sqrt(1 + d^2 / k^2), with d its centre's distance from the joint (0.13) and
+   // k^2 its rough radius of gyration squared ((0.09 + 0.045)^2 / 3).
+   const float gyrationSquared = 0.135f * 0.135f / 3.0f;
+   CHECK_THAT(factors[s_ForeArmBone], WithinAbs(std::sqrt(1.0f + 0.13f * 0.13f / gyrationSquared), 1e-3f));
+   // Further up a limb, each joint carries more.
+   CHECK(factors[s_ArmBone] > factors[s_ForeArmBone]);
+   CHECK(factors[s_UpLegBone] > factors[s_LegBone]);
+   // The spine, carrying the head and arm, by more than it would carrying nothing: its centre 0.2
+   // from its joint, with k^2 = (0.1 + 0.12)^2 / 3.
+   CHECK(factors[s_SpineBone] > std::sqrt(1.0f + 0.2f * 0.2f / (0.22f * 0.22f / 3.0f)) + 1.0f);
+
+   // Poses that do not match the bones scale nothing.
+   bones.pop_back();
+   CHECK(pk::FindPoweredLoadFactors(definition, binding, bones, 1.0f) == std::vector<float>(definition.bones.size(), 1.0f));
+}
+
+
+TEST_CASE("A powered ragdoll stays with a character that walks and turns", "[scene][ragdoll][powered]") {
+   // Turning at a full turn a second while walking at 3 m/s: the kinematic hips swing the upper
+   // body round, which its springs must carry, not lag behind, or it would fall over every time
+   // the character turned. Springs scaled only by each bone's own inertia (no load factors) lag
+   // about 0.17 m here, and fall; with them, about 0.11 m.
+   RagdollFixture fixture;
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.IsPowered = true;
+   ragdoll.FallDeviation = 0.15f;
+   fixture.Run(30);
+   constexpr float speed = 3.0f;
+   constexpr float turnRate = 2.0f * std::numbers::pi_v<float>;
+   float furthest = 0.0f;
+   for (int frame = 0; frame < 60; ++frame) {
+      pk::Transform& transform = fixture.GetScene().Get<pk::Transform>(fixture.character);
+      transform.Rotation = rtm::quat_normalize(rtm::quat_mul(transform.Rotation, rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), turnRate * FrameTime)));
+      const rtm::vector4f forward = rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f), transform.Rotation);
+      transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_mul(forward, speed * FrameTime));
+      fixture.Run(1);
+      furthest = std::max(furthest, fixture.GetRagdoll().Deviation);
+   }
+   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(furthest < 0.13f);
+
+   // Stopping dead, the upper body swings on past the animation and back, and must settle at once,
+   // not bob: within a few frames it is back with the animation and stays there.
+   const auto deviationOver = [&](const int frameCount) {
+      float most = 0.0f;
+      for (int frame = 0; frame < frameCount; ++frame) {
+         fixture.Run(1);
+         most = std::max(most, fixture.GetRagdoll().Deviation);
+      }
+      return most;
+   };
+   deviationOver(15);
+   const float settled = deviationOver(30);
+   WARN(settled);
+   CHECK(settled < 0.02f);
+}
+
+
+TEST_CASE("A powered ragdoll follows the animated pose with its simulated bones, and sags without strength", "[scene][ragdoll][powered]") {
+   // The animation lowers the arm and bends the elbow; the arm is held against gravity by its
+   // joints alone, as the spine and arm are simulated and only the hips are not.
+   RagdollFixture fixture;
+   fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
+   fixture.Run(5);
+   const rtm::vector4f animatedHand = fixture.GetJointPosition("LeftHand");
+   const rtm::vector4f animatedHead = fixture.GetJointPosition("Head");
+
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.IsPowered = true;
+   ragdoll.PoweredMask = s_UpperBodyMaskId;
+   fixture.Run(90);
+   const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_HipsBone));
+   CHECK_FALSE(physics.IsRagdollBoneKinematic(fixture.character, s_SpineBone));
+   CHECK_FALSE(physics.IsRagdollBoneKinematic(fixture.character, s_ForeArmBone));
+   CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_UpLegBone));
+   CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_LegBone));
+   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Weight == 1.0f);
+   CHECK(fixture.GetRagdoll().Recovery == 1.0f);
+   // Close to the animation: within a couple of centimetres, which a stiff spring sags under the
+   // arm's weight.
+   CHECK(fixture.GetRagdoll().Deviation < 0.02f);
+   CHECK(rtm::vector_length3(rtm::vector_sub(fixture.GetJointPosition("LeftHand"), animatedHand)) < 0.03f);
+   CHECK(rtm::vector_length3(rtm::vector_sub(fixture.GetJointPosition("Head"), animatedHead)) < 0.02f);
+
+   // With no strength, the joints hold nothing up: the arm falls to the side, hanging from the
+   // shoulder.
+   ragdoll.Strength = 0.0f;
+   fixture.Run(90);
+   CHECK(rtm::vector_get_y(fixture.GetJointPosition("LeftHand")) < rtm::vector_get_y(animatedHand) - 0.1f);
+   CHECK(fixture.GetRagdoll().Deviation > 0.1f);
+   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+
+   // Switched off, the bones follow the animation again, and the pose blends back to it exactly.
+   ragdoll.IsPowered = false;
+   ragdoll.BlendInTime = 0.1f;
+   fixture.Run(1);
+   CHECK(physics.IsRagdollKinematic(fixture.character));
+   CHECK(fixture.GetRagdoll().Weight > 0.0f);
+   fixture.Run(10);
+   CHECK(fixture.GetRagdoll().Weight == 0.0f);
+   CHECK(rtm::vector_length3(rtm::vector_sub(fixture.GetJointPosition("LeftHand"), animatedHand)) < 1e-5f);
+}
+
+
+TEST_CASE("A hit gives way, then the powered ragdoll recovers its strength and returns to the animation", "[scene][ragdoll][powered]") {
+   RagdollFixture fixture;
+   fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.IsPowered = true;
+   ragdoll.HitStrength = 0.1f;
+   ragdoll.RecoveryTime = 0.5f;
+   fixture.Run(60);
+   REQUIRE(fixture.GetRagdoll().Deviation < 0.02f);
+
+   pk::RagdollSystem& ragdolls = fixture.world.GetRagdolls();
+   ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_ForeArmBone, rtm::vector_set(0.0f, 0.0f, -3.0f));
+   fixture.Run(1);
+   CHECK_THAT(fixture.GetRagdoll().Recovery, WithinAbs(0.1f, 1e-6f));
+   CHECK(rtm::vector_get_z(fixture.world.GetPhysics().GetRagdollLinearVelocity(fixture.character, s_ForeArmBone)) < -0.5f);
+   // It gives under the hit, by a few centimetres, while its strength comes back.
+   float furthest = 0.0f;
+   for (int frame = 0; frame < 10; ++frame) {
+      fixture.Run(1);
+      furthest = std::max(furthest, fixture.GetRagdoll().Deviation);
+   }
+   CHECK(furthest > 0.03f);
+   CHECK(fixture.GetRagdoll().Recovery > 0.1f);
+   CHECK(fixture.GetRagdoll().Recovery < 1.0f);
+   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+
+   // Half a second to recover, and a little more to settle.
+   fixture.Run(60);
+   CHECK(fixture.GetRagdoll().Recovery == 1.0f);
+   CHECK(fixture.GetRagdoll().Deviation < 0.02f);
+
+   // An impulse to a bone that follows the animation moves nothing, but is still a hit.
+   ragdoll.PoweredMask = s_UpperBodyMaskId;
+   fixture.Run(1);
+   ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_LegBone, rtm::vector_set(0.0f, 0.0f, -3.0f));
+   fixture.Run(1);
+   CHECK(fixture.GetRagdoll().Recovery < 0.2f);
+}
+
+
+TEST_CASE("A powered ragdoll knocked too far from the animation loses its balance and falls", "[scene][ragdoll][powered]") {
+   RagdollFixture fixture;
+   fixture.GetScene().Add<pk::CharacterController>(fixture.character);
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.IsPowered = true;
+   ragdoll.FallDeviation = 0.3f;
+   fixture.Run(30);
+   const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   REQUIRE_FALSE(physics.IsRagdollKinematic(fixture.character));
+   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+
+   // A hard shove to the head, enough to throw it past FallDeviation: the ragdoll goes limp, every
+   // bone dynamic, the controller suspended, with its head thrown well back.
+   fixture.world.GetRagdolls().ApplyImpulse(fixture.GetScene(), fixture.character, s_HeadBone, rtm::vector_set(0.0f, 0.0f, -100.0f));
+   int frames = 0;
+   while (!fixture.GetRagdoll().IsSimulated && frames < 30) {
+      fixture.Run(1);
+      ++frames;
+   }
+   CHECK(fixture.GetRagdoll().IsSimulated);
+   fixture.Run(1);
+   CHECK(physics.IsCharacterSuspended(fixture.character));
+   for (uint32_t bone = 0; bone < MakeDefinition().bones.size(); ++bone) {
+      CAPTURE(bone);
+      CHECK_FALSE(physics.IsRagdollBoneKinematic(fixture.character, bone));
+   }
+   CHECK(rtm::vector_get_z(physics.GetRagdollBonePose(fixture.character, s_HeadBone)->position) < -0.15f);
+
+   // Got up again, it is powered again only once animation has the whole pose back.
+   ragdoll.IsSimulated = false;
+   ragdoll.BlendOutTime = 0.25f;
+   fixture.Run(1);
+   CHECK(physics.IsRagdollKinematic(fixture.character));
+   fixture.Run(15);
+   CHECK(fixture.GetRagdoll().Weight == 0.0f);
+   fixture.Run(1);
+   CHECK_FALSE(physics.IsRagdollBoneKinematic(fixture.character, s_SpineBone));
+}
+
+
+TEST_CASE("Powered ragdolls give exactly the same results on any number of threads", "[scene][ragdoll][powered][jobs]") {
+   const auto play = [](const uint32_t threadCount) {
+      RagdollFixture fixture(MakeDefinition(), threadCount);
+      fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
+      fixture.GetRagdoll().IsPowered = true;
+      fixture.Run(10);
+      fixture.world.GetRagdolls().ApplyImpulse(fixture.GetScene(), fixture.character, s_ArmBone, rtm::vector_set(0.0f, 2.0f, -2.0f));
+      fixture.Run(40);
+      return fixture.GetPose();
+   };
+   const std::vector<rtm::vqvf> reference = play(0);
+   for (const uint32_t threadCount : {1u, 3u, 8u}) {
+      CAPTURE(threadCount);
+      CHECK(AreIdentical(play(threadCount), reference));
    }
 }

@@ -17,7 +17,8 @@ namespace Pikzel {
 // keep the velocities the limbs had, so a running character falls forwards; while simulated, the
 // character's CharacterController, if it has one, is suspended, and its Transform follows the
 // pelvis across the ground. Switching off, animation's pose is blended back over the pose the
-// ragdoll was left in, over BlendOutTime.
+// ragdoll was left in, over BlendOutTime. Between the two, IsPowered simulates part of the body
+// while animation still drives it.
 struct Ragdoll {
    // The ragdoll asset: which joints have bodies, their shapes and their limits.
    AssetId Asset;
@@ -39,11 +40,40 @@ struct Ragdoll {
    // other bodies, but not with Player or Character.
    uint32_t Layer = CollisionLayer::Debris;
 
+   // Powered: while not simulated, some bones are simulated, their joints driven towards the
+   // animated pose by springs, so that the character keeps animating but reacts to hits and
+   // pushes, and comes back to the animation afterwards (see "Powered ragdolls" in docs/Physics.md).
+   // The root bone (the pelvis) always follows the animation, as there is nothing to balance the
+   // body on its feet; IsSimulated takes over, limp, when a hit is too much (FallDeviation).
+   bool IsPowered = false;
+   // A bone mask (.pkmask, see Animation/BoneMask.h) choosing the bones that are simulated while
+   // powered: those whose joint has a weight above 0, and every bone below one (a bone following
+   // the animation would drag a simulated parent about). None for every bone but the root.
+   AssetId PoweredMask;
+   // How strongly the joints drive the bones towards the animation, from 0 (limp, hanging from
+   // the animated pelvis) to 1 (the ragdoll's full poweredHertz). Gameplay blends it, to tire a
+   // character, or to let it go limp slowly. It scales the springs' frequency, so 0.5 is a quarter
+   // as stiff.
+   float Strength = 1.0f;
+   // A hit reaction: an impulse to a powered ragdoll (RagdollSystem::ApplyImpulse, a blast) drops
+   // its strength to HitStrength times Strength at once, and it comes back to full over
+   // RecoveryTime, so the character gives under the hit, then pulls back into the animation.
+   float HitStrength = 0.05f;
+   float RecoveryTime = 0.8f;
+   // How far, in metres, a simulated bone's centre may be from where the animation has it before the
+   // character loses its balance and falls: IsSimulated is switched on, and the ragdoll goes limp
+   // with the velocities its bones have. 0 never falls.
+   float FallDeviation = 0.0f;
+
    // Runtime state, written by the RagdollSystem and not saved.
 
-   // How much of the pose is the ragdoll's: 0 while animated, 1 while simulated, and in between
-   // while blending.
+   // How much of the pose is the ragdoll's: 0 while animated, 1 while simulated or powered, and in
+   // between while blending.
    float Weight = 0.0f;
+   // While powered: the hit reaction's share of Strength, from HitStrength just after a hit back to
+   // 1, and how far the centre of the simulated bone furthest from the animation is, in metres.
+   float Recovery = 1.0f;
+   float Deviation = 0.0f;
 };
 
 }

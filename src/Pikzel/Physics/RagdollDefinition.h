@@ -111,6 +111,11 @@ struct RagdollBone {
    // joint pulls the bone towards it while the ragdoll is limp, standing in for muscles at rest
    // (see relaxedHertz). Unused for the root bone.
    std::array<float, 4> relaxedRotation = {0.0f, 0.0f, 0.0f, 1.0f};
+   // How strongly the bone's joint drives it towards the animated pose while the ragdoll is
+   // powered, as a fraction of the definition's poweredHertz: 0.5 is half the frequency, a quarter
+   // as stiff. Lower for a loose neck or arms, higher for a stiff spine. Unused
+   // for the root bone.
+   float poweredStrength = 1.0f;
 
    bool operator==(const RagdollBone&) const = default;
 };
@@ -134,6 +139,14 @@ struct RagdollDefinition {
    // only Box3D's hard limits.
    float limitFriction = 0.0f;
    float softLimitAngle = 0.0f;
+   // The spring driving each bone towards the animated pose while the ragdoll is powered (see
+   // "Powered ragdolls" in docs/Physics.md): its frequency at full strength, in hertz, and its
+   // damping ratio. The frequency is that of the bone and everything hanging from it, swinging
+   // about its joint: the RagdollSystem raises each joint's spring for the load it carries (see
+   // FindPoweredLoadFactors), so a spine holding up the arms and head and a hand holding nothing
+   // follow alike. Higher follows the animation more closely, and shrugs off hits more.
+   float poweredHertz = 30.0f;
+   float poweredDampingRatio = 1.0f;
 
    bool operator==(const RagdollDefinition&) const = default;
 };
@@ -146,7 +159,8 @@ inline constexpr float MaxRagdollJointAngle = 0.99f * std::numbers::pi_v<float>;
 // Throws std::invalid_argument, naming the bone, if the definition is not one that the physics
 // world can build: two bones for one joint, a parent not declared before its child (which also
 // rules out cycles), more than one root, an axis or rotation that is not of unit length, a size or
-// density that is not positive, a negative friction, spring setting or soft limit angle, a limit
+// density that is not positive, a negative friction, spring setting, powered strength or soft
+// limit angle, a limit
 // outside Box3D's ranges or with its lower end above its upper, or a cone that leaves the bind
 // pose outside it. It cannot check the joints
 // against a skeleton, which it does not know (see above).

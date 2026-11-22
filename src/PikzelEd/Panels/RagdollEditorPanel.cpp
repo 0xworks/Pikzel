@@ -323,6 +323,10 @@ RagdollEditorPanel::DrawSettings(const Skeleton* skeleton) {
       ImGui::SetItemTooltip("The friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead.");
       Widgets::Angle("Soft Limit Angle", ragdoll.softLimitAngle, 0.0f, 90.0f);
       ImGui::SetItemTooltip("How far from a limit the friction starts to rise. 0 leaves only the hard limits.");
+      Widgets::Float("Powered Stiffness", ragdoll.poweredHertz, {.speed = 0.1f, .min = 0.0f, .max = 120.0f, .format = "%.1f Hz"});
+      ImGui::SetItemTooltip("How strongly each simulated bone is driven towards the animated pose while the ragdoll is powered, as the frequency at full strength of each bone and the bones hanging from it, swinging about its joint. Around 30 Hz follows the animation within a couple of degrees, and the character's Strength and hit reactions lower it from there.");
+      Widgets::Float("Powered Damping", ragdoll.poweredDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
+      ImGui::SetItemTooltip("The powered spring's damping ratio: 1 returns to the animation without overshooting, lower lets limbs wobble after a hit.");
    }
 }
 
@@ -669,6 +673,8 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
          }
       }
       ImGui::SetItemTooltip("The rotation the bone relaxes towards while the ragdoll is limp, as a change from the bind pose, in the joint's frame. A hinge takes only the turn about its axle.");
+      Widgets::Float("Powered Strength", bone.poweredStrength, {.speed = 0.01f, .min = 0.0f, .max = 4.0f, .format = "%.2f"});
+      ImGui::SetItemTooltip("How strongly the joint drives the bone towards the animated pose while the ragdoll is powered, as a fraction of the ragdoll's Powered Stiffness: lower for a loose neck or arms that swing more under a hit, higher for a stiff spine.");
    }
 }
 

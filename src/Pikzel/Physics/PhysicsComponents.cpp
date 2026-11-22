@@ -288,7 +288,15 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&Ragdoll::BlendInTime>("blendInTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
       .Field<&Ragdoll::BlendOutTime>("blendOutTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
       .Field<&Ragdoll::Layer>("layer", {.hint = FieldHint::CollisionLayer})
-      .Field<&Ragdoll::Weight>("weight", {.isSaved = false, .isEditable = false});
+      .Field<&Ragdoll::IsPowered>("isPowered", {.label = "Powered"})
+      .Field<&Ragdoll::PoweredMask>("poweredMask", {.hint = FieldHint::Asset, .assetType = "bone mask"})
+      .Field<&Ragdoll::Strength>("strength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Ragdoll::HitStrength>("hitStrength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Ragdoll::RecoveryTime>("recoveryTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&Ragdoll::FallDeviation>("fallDeviation", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&Ragdoll::Weight>("weight", {.isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::Recovery>("recovery", {.isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::Deviation>("deviation", {.unit = "m", .isSaved = false, .isEditable = false});
 
    // Joints. Angles are stored in radians and shown in degrees (FieldHint::Angle), as everywhere
    // in the engine; so are angular speeds, per second.

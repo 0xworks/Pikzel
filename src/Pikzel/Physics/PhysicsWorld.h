@@ -243,7 +243,8 @@ struct JointPose {
 //    relaxedRotation. The RagdollSystem changes the friction and springs before each Update (soft
 //    limits, the relaxed pose; see "Ragdolls" in docs/Physics.md); the world changes only what it is told.
 //
-// A ragdoll is kinematic or dynamic as a whole. Kinematic bodies follow targets
+// Each of a ragdoll's bones is kinematic or dynamic: usually all alike, but a powered ragdoll
+// simulates only some (SetRagdollBoneKinematic). Kinematic bodies follow targets
 // (SetRagdollTargets), as kinematic bodies follow their Transforms: they are given the velocity
 // that carries them there over the frame's steps, pushing dynamic bodies aside, and while paused
 // they are teleported there. That keeps them where an animation has the limbs, for queries, and
@@ -446,11 +447,18 @@ public:
 
    bool HasRagdoll(Entity entity) const;
 
-   // Makes the entity's ragdoll kinematic, following its targets, or dynamic, simulating. Either
-   // way, its bodies keep the velocities they have. A ragdoll made kinematic stays where it is
-   // until it is given targets.
+   // Makes all of the entity's ragdoll's bones kinematic, following their targets, or dynamic,
+   // simulating. Either way, its bodies keep the velocities they have. A bone made kinematic stays
+   // where it is until it is given a target. IsRagdollKinematic is whether every bone is.
    void SetRagdollKinematic(Entity entity, bool isKinematic);
    bool IsRagdollKinematic(Entity entity) const;
+
+   // As above, for one bone, so that some bones simulate while the others follow their targets,
+   // as a powered ragdoll's do when only part of the body is simulated (see "Powered ragdolls" in
+   // docs/Physics.md). A joint between a kinematic bone and a dynamic one drives the dynamic one
+   // as usual; a joint between two kinematic bones does nothing.
+   void SetRagdollBoneKinematic(Entity entity, uint32_t bone, bool isKinematic);
+   bool IsRagdollBoneKinematic(Entity entity, uint32_t bone) const;
 
    // Where a kinematic ragdoll's bodies are to be at the end of the next Update's steps, one per
    // bone, in world space. Kept for later Updates until changed, and kept while the ragdoll is
@@ -465,6 +473,9 @@ public:
    // GetLinearVelocity and GetAngularVelocity). Zero if there is no such bone.
    rtm::vector4f GetRagdollLinearVelocity(Entity entity, uint32_t bone) const;
    rtm::vector4f GetRagdollAngularVelocity(Entity entity, uint32_t bone) const;
+   // Sets a dynamic ragdoll bone's body's velocities, in world space: linear at its centre of
+   // mass, as Box3D's is. Does nothing to a kinematic bone.
+   void SetRagdollVelocity(Entity entity, uint32_t bone, rtm::vector4f linear, rtm::vector4f angular);
 
    // Impulses to a dynamic ragdoll's bone, as for an entity's body (see ApplyImpulse and
    // ApplyAngularImpulse). Do nothing to a kinematic ragdoll.
