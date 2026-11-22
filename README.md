@@ -138,14 +138,14 @@ Still to come: subsurface scattering, automatic exposure, reflection probes, clu
 
 ## Animation and IK
 
-Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)). Characters are posed in parallel on the engine's job system, with the same results on any number of threads. A character can hand its pose to a ragdoll and blend back to animation afterwards, choosing a get-up clip by which way it lies (see [Physics](#physics)).
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim and FABRIK solvers, usable on their own or as animation graph nodes (see [docs/IK.md](docs/IK.md)). Characters are posed in parallel on the engine's job system, with the same results on any number of threads. A character can hand its pose to a ragdoll and blend back to animation afterwards, choosing a get-up clip by which way it lies, or keep animating with a powered ragdoll that reels under hits and recovers (see [Physics](#physics)).
 
 Still to come:
 
 - Retarget profiles (hand-edited joint maps and rest pose correction)
 - Animation compression
 - Procedural animation
-- Powered ragdolls (physics-driven animation)
+- Balance for powered ragdolls, so a character staggers a step before it falls
 - Motion matching
 
 Animation graphs are built on the engine's node graph framework (see [docs/NodeGraph.md](docs/NodeGraph.md)), whose editor uses thedmd's imgui-node-editor.
@@ -154,9 +154,9 @@ Animation graphs are built on the engine's node graph framework (see [docs/NodeG
 
 Physics uses Box3D, behind the engine's own components and interface (see [docs/Physics.md](docs/Physics.md)). Entities get primitive colliders, fitted to their models, as static scenery or as dynamic and kinematic rigid bodies, simulated at a fixed time step and drawn interpolated between steps. Collision layers say what touches what, sensors report what enters and leaves them, and gameplay is told of contacts and hits. Bodies can be connected by joints, which can break. Gameplay can cast rays and spheres and find overlaps. Characters walk on Box3D's character movers: root motion and gameplay say where a character wants to go, and the mover resolves it against the world, sliding along walls, climbing steps and slopes, falling off ledges and pushing crates. A kinematic character goes exactly where it is told; a dynamic one is a body with mass, knocked aside by heavy things and carried by moving platforms.
 
-Characters have ragdolls, fitted automatically to their skeletons and adjusted in the editor. While animated, a ragdoll's bodies follow the pose, so casts report which bone they hit; switched on, it goes limp keeping its limbs' momentum, slowed by soft limits and drawn towards a relaxed pose, and blends back to animation when switched off. Gameplay and scripts push individual bones and set off blasts.
+Characters have ragdolls, fitted automatically to their skeletons and adjusted in the editor. While animated, a ragdoll's bodies follow the pose, so casts report which bone they hit; switched on, it goes limp keeping its limbs' momentum, slowed by soft limits and drawn towards a relaxed pose, and blends back to animation when switched off. Gameplay and scripts push individual bones and set off blasts. A powered ragdoll keeps animating, with the bones a bone mask chooses (an upper body, say) driven towards the animated pose by joint springs: hit, it gives and pulls back into the animation, and hit too hard, it falls and goes limp.
 
-Steps are spread across the engine's job system. Still to come: mesh and convex hull colliders from models, and powered ragdolls.
+Steps are spread across the engine's job system. Still to come: mesh and convex hull colliders from models, and balance for powered ragdolls.
 
 ## Scripting
 
@@ -414,7 +414,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Joints, with breaking
 - [ ] Mesh and convex hull colliders from models
 - [x] Ragdolls, fitted to skeletons, with soft limits, a relaxed pose and blending to and from animation
-- [ ] Powered ragdolls (physics-driven animation)
+- [x] Powered ragdolls (physics-driven animation), with bone masks, hit reactions and falling
 - [x] Multithreaded stepping
 
 ### Scripting
@@ -426,7 +426,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Entity, transform, input and time API
 - [x] Physics API
 - [x] Physics events
-- [x] Ragdoll API (switching, pushing bones, blasts, bone hits)
+- [x] Ragdoll API (switching, powering, pushing bones, blasts, bone hits)
 - [x] Exceptions contained at the boundary, and per script
 - [x] Hot reload
 - [x] Script fields in the editor

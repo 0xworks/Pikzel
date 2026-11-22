@@ -37,6 +37,8 @@ struct RagdollBinding {
 
    // Each bone's joint in the skeleton, by bone.
    std::vector<uint16_t> joints;
+   // Each bone's parent bone, by bone: its index in the definition. NoBone for the root bone.
+   std::vector<uint32_t> parents;
    // Each bone's rotation relative to its parent bone in the skeleton's rest pose, by bone, which
    // the physics world measures the joint's angles from (RagdollBonePlacement::bindRotation).
    // Identity for the root bone.
@@ -51,6 +53,27 @@ struct RagdollBinding {
 // bone's parent's joint is not one of the bone's joint's ancestors: the check a definition cannot
 // make alone, as it knows no skeleton (see Physics/RagdollDefinition.h).
 RagdollBinding BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton);
+
+// Which of a ragdoll's bones are simulated while it is powered (see "Powered" in RagdollSystem),
+// by bone: those whose joint has a weight above 0 in jointWeights, a bone mask resolved to the
+// skeleton's joints (see ResolveBoneMask), or every bone if jointWeights is empty; and every bone
+// below a simulated one, since a bone following the animation would drag its simulated parent
+// with it. Never the root bone, which always follows the animation.
+std::vector<bool> FindPoweredBones(const RagdollBinding& binding, std::span<const float> jointWeights);
+
+// The frequency of a powered bone's spring (see "Powered" in RagdollSystem): the definition's
+// poweredHertz times the bone's poweredStrength times strength. A spring's stiffness goes with the
+// square of its frequency, so half the strength is a quarter as stiff: a scale that spends most of
+// its range where the body visibly gives, rather than crowding it near 0.
+float GetPoweredHertz(const RagdollDefinition& definition, uint32_t bone, float strength);
+
+// How much faster each powered bone's spring must run than GetPoweredHertz says, by bone, for the
+// load it carries (see "Powered" in RagdollSystem): the square root of the moment of inertia of
+// the bone and every bone below it, about its joint, over the bone's own about its centre of mass,
+// with the bones placed as in bones (world space, one per bone) and their shapes at scale. 1 for
+// the root. Box3D scales a spring's stiffness by the bone's own inertia alone, so without it a
+// spine holding up the arms and head is as stiff as if it held nothing.
+std::vector<float> FindPoweredLoadFactors(const RagdollDefinition& definition, const RagdollBinding& binding, std::span<const RagdollBonePose> bones, float scale);
 
 // Which way a ragdoll's pelvis faces, for gameplay to choose a get-up clip by.
 enum class RagdollFacing : uint8_t {
@@ -95,9 +118,11 @@ struct RagdollBlast {
 //
 //  6a. UpdateBeforePhysics, after animation and root motion: switches ragdolls on and off, builds
 //      ragdolls at the animated pose, gives kinematic bodies the animated pose as their targets,
-//      and sets each simulated joint's relaxed spring and friction for the steps to come.
+//      and sets each simulated joint's spring (relaxed, or powered towards the animated pose) and
+//      friction for the steps to come.
 //  6b. UpdateAfterPhysics: writes the simulated bodies into the pose, moves the character after
-//      its pelvis, and blends between the ragdoll's pose and animation's.
+//      its pelvis, measures how far powered bones are from the animation, and blends between the
+//      ragdoll's pose and animation's.
 //
 // Ragdolls are runtime state, like the bodies they are made of: Clear forgets them (World clears
 // the physics world, and the bodies with it, at the same time). Previewing builds none, as World
@@ -150,6 +175,49 @@ struct RagdollBlast {
 // full speed (see "Weight and tension" in docs/Physics.md). The angles are those of the last step, a frame behind the
 // steps they are used in, which at 60 steps a second is too little to see.
 //
+// Powered
+// -------
+// A powered ragdoll (Ragdoll::IsPowered) is animated, not simulated, but some of its bones are
+// dynamic: those its PoweredMask chooses, and those below them (FindPoweredBones), never the
+// root, which stays kinematic, following the animation. Before each physics step, each simulated
+// joint's spring is given the animated pose as its target, the same change from the bind pose as
+// a relaxedRotation, worked out from the animated rotations of the bone and its parent bone, and
+// a frequency from the strength (GetPoweredHertz, with Strength times Recovery). So the bones
+// follow the animation through their joints, a little behind it, and give under hits and pushes,
+// as muscles do.
+//
+// Three things differ from a limp ragdoll's joints. The frequency and damping ratio are scaled
+// up by the load each joint carries (FindPoweredLoadFactors): Box3D scales a spring's stiffness
+// and damping by its own bone's inertia, so a lower spine holding up the chest, arms and head
+// would be as stiff as if it held nothing, and the upper body, an inverted pendulum on the
+// pelvis, would lag tens of centimetres behind every turn and step, topple under its own weight
+// once a hit weakened it, and bob when the character stopped. Joints have no friction, so no
+// soft limits: friction resists the animation's motion as much as a hit's, and all but locks a
+// joint the animation holds near its limit; the springs' damping does friction's work. And the
+// animation's own motion is fed forward (CarryWithAnimation): before each step, each simulated
+// body's velocity changes by as much as its bone's animated velocity changed since the last
+// frame, so that when the character starts, stops or turns, the bodies start, stop and turn with
+// it, rather than the pelvis jerking them along by the joints and the springs pulling them back.
+// The springs then only take out what hits, gravity and the solver add.
+//
+// The pose is written from the simulated bodies' rotations, with each joint's position relative to its parent kept from the
+// animation, so that bones stay joined to the animated pelvis exactly, without the lag of reading
+// bodies back between steps; other joints are animation's.
+//
+// Powering starts only when the ragdoll is fully animated (Weight 0), not while it blends out of
+// being simulated: the root, a kinematic body, goes from where the body lies to where the
+// animation stands in one frame, and would drag simulated bones with it. It stops when IsPowered
+// is switched off, the bones going back to kinematic following, and animation's pose is blended
+// back over BlendInTime, a short blend, as the two are close.
+//
+// A hit reaction is a dip in strength: any impulse or blast given to a powered ragdoll sets
+// Recovery to HitStrength, from which it climbs back to 1 over RecoveryTime. After physics, the
+// system measures Deviation, how far the furthest simulated joint is from where the animation has
+// it (at each body's centre of mass, so that a bone turning about a joint fixed to the animated
+// pelvis counts), and if it is beyond FallDeviation, the next UpdateBeforePhysics switches the ragdoll on
+// (IsSimulated): the dynamic bones keep their velocities, the kinematic ones the animation's, and
+// the character falls the way it was hit.
+//
 // Collision with the character's own capsule
 // ------------------------------------------
 // A ragdoll's bodies never collide with each other (each ragdoll has a Box3D group of its own),
@@ -168,7 +236,8 @@ public:
    // Ragdoll and skeleton assets are loaded through assets, which must outlive the system.
    explicit RagdollSystem(AssetManager& assets);
 
-   // Loads every ragdoll asset the scene's Ragdolls use, and their skeletons, waiting until they
+   // Loads every ragdoll asset the scene's Ragdolls use, their skeletons and their powered masks,
+   // waiting until they
    // have loaded (or failed), for when a scene is opened.
    void LoadAssets(const Scene& scene);
 
@@ -213,7 +282,9 @@ public:
    // until the next UpdateBeforePhysics, which gives them to physics once the ragdoll is
    // simulating, so that gameplay can switch a ragdoll on (Ragdoll::IsSimulated) and push it in
    // the same frame, before its bodies are dynamic, or even built. An impulse to a ragdoll that is
-   // not simulating by then, or to a bone it does not have, is dropped.
+   // not simulating by then, or to a bone it does not have, is dropped. An impulse to a powered
+   // ragdoll is given to it if the bone is simulated, and starts a hit reaction either way (see
+   // "Powered").
    void ApplyImpulse(const Scene& scene, Entity entity, uint32_t bone, rtm::vector4f impulse, std::optional<rtm::vector4f> point = std::nullopt);
    void ApplyAngularImpulse(const Scene& scene, Entity entity, uint32_t bone, rtm::vector4f impulse);
 
@@ -234,12 +305,22 @@ private:
       std::optional<RagdollBinding> binding;
    };
 
+   // A bone mask resolved to a skeleton's joints, a weight per joint.
+   struct ResolvedMask {
+      std::vector<float> weights;
+   };
+
    // What the system keeps for each character with a Ragdoll.
    struct PendingImpulse {
       rtm::vector4f impulse;
       std::optional<rtm::vector4f> point;
       uint32_t bone = 0;
       bool isAngular = false;
+   };
+
+   struct BoneVelocity {
+      rtm::vector4f linear = rtm::vector_zero();
+      rtm::vector4f angular = rtm::vector_zero();
    };
 
    struct Character {
@@ -257,8 +338,21 @@ private:
       float builtScale = 0.0f;
       // Whether physics has the pose (IsSimulated, as last acted on).
       bool isSimulated = false;
-      // Ragdoll::Weight.
+      // Whether some bones are simulated while animation drives the pose (see "Powered"), and
+      // which, by bone, as last chosen.
+      bool isPowered = false;
+      std::vector<bool> poweredBones;
+      // Ragdoll::Weight, and how long it takes to fall back to 0 once neither simulated nor
+      // powered: BlendOutTime after being simulated, BlendInTime after being powered.
       float weight = 0.0f;
+      float blendOutTime = 0.0f;
+      // Ragdoll::Recovery and Ragdoll::Deviation (see "Powered").
+      float recovery = 1.0f;
+      float deviation = 0.0f;
+      // While powered: each bone's animated velocity, at its centre of mass, as of the last
+      // UpdateBeforePhysics, for the next to feed its change to the bodies (see "Powered").
+      // Empty until there is one.
+      std::vector<BoneVelocity> animatedVelocities;
       // The bones' places in the world in the last two animated poses, and the time between
       // them, for velocities when the ragdoll is built dynamic.
       std::vector<RagdollBonePose> bones;
@@ -296,6 +390,25 @@ private:
    // pose, modelPose.
    void SwitchOn(Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, std::span<const rtm::vqvf> modelPose, float scale);
 
+   // Powers the character's ragdoll for the coming steps (see "Powered"): chooses its simulated
+   // bones, starts a hit reaction if it is hit, and sets their springs towards the animated pose.
+   // Returns false, leaving the bones as they were, while its mask is still loading.
+   bool UpdatePowered(PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, bool isHit, float deltaTime);
+
+   // Changes each of a powered ragdoll's simulated bodies' velocities by as much as its bone's
+   // animated velocity changed since the last call, so that the character's own starts, stops and
+   // turns carry the bodies with them (see "Powered").
+   static void CarryWithAnimation(PhysicsWorld& physics, Character& character, float deltaTime);
+
+
+   // Writes a powered ragdoll's pose into the skeleton's (see "Powered"), and measures its
+   // deviation from the animation.
+   void WritePoweredPose(const Scene& scene, const PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, SkeletonPose& pose, float deltaTime);
+
+   // The weights of the mask for the skeleton, resolved the first time they are asked for. Empty
+   // (every bone) for a null id; null while the mask loads, or if it failed to.
+   const std::vector<float>* FindMaskWeights(AssetId maskId, AssetId skeletonId, const Skeleton& skeleton);
+
    // Builds the character's ragdoll with its bones where they are in the animated pose.
    static void Build(const Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, bool isKinematic, float scale);
 
@@ -315,6 +428,9 @@ private:
    AssetManager& m_Assets;
    std::unordered_map<AssetId, AssetHandle<RagdollAsset>> m_Ragdolls;
    std::unordered_map<AssetId, AssetHandle<SkeletonAsset>> m_Skeletons;
+   std::unordered_map<AssetId, AssetHandle<BoneMaskAsset>> m_Masks;
+   // Each powered mask resolved for each skeleton it is used on, by (mask, skeleton).
+   std::map<std::pair<AssetId, AssetId>, ResolvedMask> m_ResolvedMasks;
    // Each ragdoll bound to each skeleton it is used on, by (ragdoll, skeleton).
    std::map<std::pair<AssetId, AssetId>, BoundRagdoll> m_Bindings;
    // Each character's state, by its entity's Id.

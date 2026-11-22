@@ -479,9 +479,11 @@ A ragdoll lets physics take a character's pose over from animation, and gives it
 4.  Animation
 5.  Root motion
 6a. Ragdolls: build or update ragdolls, switch them on and off, set kinematic targets
-    from the animated pose, set springs and soft limit friction (UpdateBeforePhysics)
+    from the animated pose, set springs (relaxed or powered) and soft limit friction
+    (UpdateBeforePhysics)
 6.  Physics
-6b. Ragdolls: write simulated bodies into the pose, blend, update sockets (UpdateAfterPhysics)
+6b. Ragdolls: write simulated bodies into the pose, measure powered bones' deviation,
+    blend, update sockets (UpdateAfterPhysics)
 7.  Late gameplay
 8.  Transforms
 ```
@@ -499,7 +501,13 @@ The component (`Scene/Components/Ragdoll.h`) goes on the character, the entity w
 | `IsKinematicWhenAnimated` | While not simulated, keep the bodies following the pose, for queries (casts report the bone they hit) and so that switching on hands over the velocities they already have. Off saves the bodies until they are needed. |
 | `BlendInTime`, `BlendOutTime` | How long the switch takes to show each way. Blending in is short, as physics has the body from the first step and only the drawn pose eases; blending out is as long as the get-up needs. |
 | `Layer` | The collision layer of its bodies: Debris by default, which keeps them from the character's own capsule (see [Physics.md](Physics.md#the-physics-api)). |
+| `IsPowered` | While not simulated, simulate some bones with their joints driven towards the animated pose (see [Powered](#powered)). |
+| `PoweredMask` | The bone mask choosing which bones are simulated while powered; none for every bone but the root. |
+| `Strength` | How strongly powered joints follow the animation, from 0 (limp from the pelvis) to 1. |
+| `HitStrength`, `RecoveryTime` | A hit reaction: an impulse drops the strength to `HitStrength` of itself, recovering over `RecoveryTime`. |
+| `FallDeviation` | How far, in metres, a powered bone's centre may stray from the animation before `IsSimulated` is switched on; 0 never falls. |
 | `Weight` | Runtime: how much of the pose is the ragdoll's now. Shown, but neither saved nor editable. |
+| `Recovery`, `Deviation` | Runtime, while powered: the hit reaction's share of `Strength`, and how far the furthest simulated bone's centre is from the animation. |
 
 **Binding** is `BindRagdoll`, a free function that resolves bone names to joints and works out each bone's bind rotation relative to its parent bone, from the skeleton's rest pose (which stands for the bind pose here, as in fitting). It throws `std::invalid_argument` naming the bone for a joint the skeleton lacks or a parent bone that is not an ancestor, so the check is testable on its own. The system binds each pair of ragdoll and skeleton once, reports a pair that fails once, and builds no ragdoll for any character with it. A ragdoll names joints rather than belonging to a skeleton, so one ragdoll suits every skeleton with those joint names.
 
@@ -527,6 +535,17 @@ Which clip plays while blending out, a get-up from the back or the front, say, i
 - After a few seconds limp, the script asks the ragdoll which way it lies, and turns the character about the vertical so that the clip's body lies along the ragdoll's: each clip starts with its head a known way from its pelvis (measured from the clips' first frames: behind the character's origin for `LayToIdle`, in front for `Crawl_Exit`), and the ragdoll's head is wherever it fell.
 - The next frame, it fires the trigger and switches the ragdoll off, and the system blends from where the body lies into the get-up. The turn has to come a frame early: the system keeps the last pose it wrote, relative to the character, to blend from, so a turn in the same frame would turn that pose with the character, and the body would jump.
 
+### Powered
+
+A powered ragdoll (`IsPowered`) simulates some of its bones while the character keeps animating, its joints driven towards the animated pose; what it is and how it is driven is physics, and is in [Physics.md](Physics.md#powered-ragdolls). Here is how it fits between animation and the limp ragdoll:
+
+- **6a.** While not simulated and powered, the system builds the bodies if need be, finds the simulated bones from `PoweredMask` (resolved to the skeleton's joints, as an animation layer resolves it, and waited for while it loads), makes the root and the unmasked bones kinematic, following the animated pose as `IsKinematicWhenAnimated` bodies do, and the rest dynamic, each given the animated pose's change from bind as its joint's target and its spring from `Strength`, the bone's `poweredStrength`, the hit reaction (`Recovery`) and the load the joint carries in the animated pose (`FindPoweredLoadFactors`), with no friction, and the change in each bone's animated velocity since the last frame is added to its body's (`CarryWithAnimation`; see [Physics.md](Physics.md#powered-ragdolls)). Before that it checks the last frame's deviation against `FallDeviation`, and switches `IsSimulated` on if it is past it.
+- **6b.** The pose is the animated pose with each simulated bone's rotation taken from its body: the model pose from the bodies for simulated joints and from animation for the rest, turned joint-local, with each simulated joint keeping its animated translation and scale, so limbs do not stretch at the joints. The deviation of each body's centre from the animated pose is measured on the way. The weight rises over `BlendInTime` as switching on does, and stays at 1 while powered.
+- **Only from animation.** Powering starts only from a `Weight` of 0: a character falling from powered to limp, or switched off while limp, is powered again once it has blended fully back to animation, not while the get-up blends in. Switching `IsPowered` off makes every bone kinematic again and blends back to the animated pose over `BlendInTime`, since it is a small change; limp blends out over `BlendOutTime`.
+- **Getting up.** A get-up clip moves the pelvis faster and further than the springs can follow, so powered bones can pass `FallDeviation` and fall again as soon as they are powered. Gameplay keeps `IsPowered` off until the get-up is over: the Sandbox's `RagdollPlayer.cs` turns it off as the character goes limp and back on as its get-up clip ends.
+
+The Sandbox's `PoweredRagdoll` scene shows it, with shots, a shove and a blast (see [Physics.md](Physics.md#what-the-sandbox-shows)).
+
 ### Settings that change, and assets that change
 
 Settings that change how the bodies are built (`Layer`, the character's scale, `IsKinematicWhenAnimated`) rebuild the ragdoll while animated, and are ignored while it simulates. A recompiled ragdoll or skeleton releases the character's ragdoll and builds it again from the animated pose, simulated or not, so the editor's Apply reaches a playing ragdoll. The system's state is cleared with the world's runtime state, and its assets with the scene's.
@@ -537,7 +556,7 @@ Settings that change how the bodies are built (`Layer`, the character's scale, `
 
 ### Tests
 
-`tests/Scene/RagdollSystemTests.cpp` runs characters through `World`, as a game runs them: binding on its own, and a ragdoll whose bone names a missing joint, or whose parent bone is not an ancestor, reported and not built; a kinematic ragdoll writing back the pose it was given; switching on mid-run keeping momentum; the character following the pelvis to the ground, its controller suspended and put back; blending out ending exactly on the animated pose; soft limits lowering a joint's speed as it nears its limit, against the same fall without them; queued and dropped impulses, bone lookup and blasts; and identical poses on 0, 1, 3 and 8 workers.
+`tests/Scene/RagdollSystemTests.cpp` runs characters through `World`, as a game runs them: binding on its own, and a ragdoll whose bone names a missing joint, or whose parent bone is not an ancestor, reported and not built; a kinematic ragdoll writing back the pose it was given; switching on mid-run keeping momentum; the character following the pelvis to the ground, its controller suspended and put back; blending out ending exactly on the animated pose; soft limits lowering a joint's speed as it nears its limit, against the same fall without them; queued and dropped impulses, bone lookup and blasts; powered ragdolls (the masked bones and their closure, strength as frequency, springs raised for the load each joint carries, a character walking and turning without leaving its upper body behind, an arm tracking the animation within its expected sag and blending back when powering stops, a hit's dip and recovery, falling past `FallDeviation` and being powered again only after blending out); and identical poses on 0, 1, 3 and 8 workers, limp and powered.
 
 ## On the GPU
 
@@ -593,7 +612,7 @@ The rest of the brief's build order: compression (IK has its own list, in [IK.md
 - **A view of a 2D blend space** in the editor: its samples, triangles and the watched character's point drawn on a plane, with samples dragged to place them, as Unreal's blend space editor does. Positions are typed on the node for now.
 - **Naming a blend space's axes**, and giving them ranges, so that the node says "Speed" and "Direction" rather than X and Y.
 
-- **Powered and partial ragdolls.** A powered ragdoll's joint springs are driven towards the animated pose each frame, so a character reacts to a hit with its whole body and recovers, rather than going limp (see [Physics.md](Physics.md#not-yet)). A bone mask would choose which joints physics has and which animation keeps: an upper body that sways under fire while the legs walk, or body parts handed to physics one at a time, upper body first and legs last, so a character stumbles before it falls. The `RagdollSystem` blends whole poses by one weight today; per-joint weights from a mask are the change.
+- **Blending powered bones by weight.** A powered ragdoll simulates a bone or not, by whether its mask weight is above 0 (see [Powered](#powered)). Fractional weights could blend each joint between its body and the animation, and weights raised over time could hand body parts to physics one at a time, upper body first and legs last, so a character stumbles before it falls (see [Physics.md](Physics.md#not-yet)).
 - **Lining up a get-up clip.** Getting up blends from where the body lies into the clip, with the character under the pelvis and turned by gameplay (see [Switching off](#switching-off-blending-back)). A clip whose pelvis starts away from the character's origin (about a quarter of a metre for the Sandbox's two) slides there over `BlendOutTime`. Moving the character by that offset as the ragdoll lets go, and a helper that turns it to match a clip's body, would make getting up exact.
 - **Dispatching events** to scripts and audio, which do not exist yet. Events are listed on the Animator for whatever reads them.
 - **A preview of the extracted root motion path** in the clip import settings.

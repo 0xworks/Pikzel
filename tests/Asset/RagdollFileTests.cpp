@@ -30,6 +30,8 @@ MakeRagdoll() {
    ragdoll.relaxedDampingRatio = 0.9f;
    ragdoll.limitFriction = 20.0f;
    ragdoll.softLimitAngle = 0.25f;
+   ragdoll.poweredHertz = 12.0f;
+   ragdoll.poweredDampingRatio = 0.8f;
    ragdoll.bones.push_back({.joint = "Hips", .shape = {.center = {0.0f, 0.05f, 0.0f}, .axis = {1.0f, 0.0f, 0.0f}, .radius = 0.12f, .halfLength = 0.08f, .density = 1050.0f}});
    ragdoll.bones.push_back({
       .joint = "Spine2",
@@ -42,6 +44,8 @@ MakeRagdoll() {
       .parent = "Spine2",
       .shape = {.type = pk::RagdollShapeType::Sphere, .center = {0.0f, 0.1f, 0.02f}, .radius = 0.11f},
       .constraint = {.type = pk::RagdollJointType::Ball, .coneAngle = pk::MaxRagdollConeAngle, .lowerTwistAngle = -pk::MaxRagdollJointAngle, .upperTwistAngle = pk::MaxRagdollJointAngle},
+      // A loose neck.
+      .poweredStrength = 0.25f,
    });
    ragdoll.bones.push_back({
       .joint = "LeftUpLeg",
@@ -94,6 +98,10 @@ TEST_CASE("Ragdoll files round-trip, keeping their bones' order and only each sh
    CHECK(text.find(R"("lowerTwist")") != std::string::npos);
    CHECK(text.find(R"("relaxedHertz": 0.5)") != std::string::npos);
    CHECK(text.find(R"("softLimitAngle": 0.25)") != std::string::npos);
+   CHECK(text.find(R"("poweredHertz": 12.0)") != std::string::npos);
+   // Only the head is driven at other than full strength.
+   CHECK(text.find(R"("poweredStrength": 0.25)") != std::string::npos);
+   CHECK(text.find(R"("poweredStrength")") == text.rfind(R"("poweredStrength")"));
    // Only the thigh's cone is moved, and only the shin relaxes away from its bind pose.
    CHECK(text.find(R"("coneAxis")") == text.rfind(R"("coneAxis")"));
    CHECK(text.find(R"("relaxedRotation")") == text.rfind(R"("relaxedRotation")"));
@@ -274,6 +282,15 @@ TEST_CASE("Ragdolls with bad bones, parents, sizes or limits are rejected", "[as
       });
       CheckRejected([](pk::RagdollDefinition& ragdoll) {
          ragdoll.softLimitAngle = -0.1f;
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.poweredHertz = -1.0f;
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.poweredDampingRatio = s_NaN;
+      });
+      CheckRejected([](pk::RagdollDefinition& ragdoll) {
+         ragdoll.bones[2].poweredStrength = -0.5f;
       });
    }
    SECTION("Bad cone axes and relaxed rotations") {

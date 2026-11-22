@@ -31,6 +31,22 @@ public enum RagdollFacing {
 // given to the bones then, once they are simulating: one to a ragdoll that is not simulating by
 // then is dropped. For many characters at once, Physics.Blast.
 //
+// A powered ragdoll (IsPowered) keeps animating, with the bones its PoweredMask chooses simulated
+// and driven towards the animated pose, so a hit makes the character flinch rather than fall:
+// an impulse to it is given to its simulated bones at once, and drops its strength to HitStrength
+// for RecoveryTime while it pulls back into the animation (Recovery says how far it has got). A
+// hit that knocks a bone further than FallDeviation from the animation switches IsSimulated on,
+// and the character falls as a limp ragdoll would:
+//
+//    ragdoll.IsPowered = true;
+//    ragdoll.FallDeviation = 0.5f;
+//    ...
+//    ragdoll.ApplyImpulse(hit.Bone, direction * 30.0f, hit.Point);
+//    if (ragdoll.IsSimulated) { /* it fell: get up later */ }
+//
+// Strength blends the whole body's muscle tone from 0 (hanging limp from the animated pelvis) to
+// 1, to tire a character, say. See "Powered ragdolls" in docs/Physics.md.
+//
 // This is the hand-written half of the Ragdoll component. Its settings (Asset, IsSimulated,
 // BlendInTime and the rest) are in the generated half (Generated/Components.g.cs).
 public readonly partial struct Ragdoll {
