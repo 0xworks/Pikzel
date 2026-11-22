@@ -79,6 +79,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Actions = &context.actions;
    m_Physics = &context.physics;
    m_Cameras = &context.cameras;
+   m_Ragdolls = &context.ragdolls;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -339,6 +340,7 @@ ScriptSystem::MakeContext() {
       .pendingDestroys = m_PendingDestroys,
       .queryResults = m_QueryResults,
       .components = m_Components,
+      .ragdolls = m_Ragdolls,
    };
 }
 

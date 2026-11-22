@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Id.h"
+#include "Pikzel/Physics/CollisionLayers.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/Entity.h"
 
@@ -14,6 +15,8 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -55,6 +58,30 @@ enum class RagdollFacing : uint8_t {
    Up,
    // Lying on its front.
    Down,
+};
+
+// A blast from a point (see RagdollSystem::ApplyBlast): what it reaches, and how hard it throws
+// what it reaches. Its strength is a change of speed, not an impulse, so a blast throws a light
+// box and a heavy one, a hand and a torso, alike, as a shock wave roughly does; it falls linearly
+// from the centre to nothing at radius.
+struct RagdollBlast {
+   rtm::vector4f center = rtm::vector_zero();
+   // Metres.
+   float radius = 5.0f;
+   // The speed given at the centre, in metres per second, outwards.
+   float speed = 10.0f;
+   // The turn given to each ragdoll bone at the centre, in radians per second, about the
+   // horizontal axis that tips it away from the blast, varied a little from bone to bone.
+   float spin = 4.0f;
+   // How much straight up is added to the outward direction before it is made unit length: 0 for
+   // none, 1 for as much up as out. A blast at ground level throws things up, not only along
+   // the ground.
+   float lift = 0.5f;
+   // The layers it reaches: bodies' and ragdolls' (Ragdoll::Layer).
+   uint32_t layerMask = AllCollisionLayers;
+   // Whether it switches on the ragdolls it reaches (Ragdoll::IsSimulated). Without it, it pushes
+   // only ragdolls already simulating.
+   bool isSwitchingOn = true;
 };
 
 // Brings characters' Ragdoll components to life: it builds each one's ragdoll in the physics
@@ -173,6 +200,34 @@ public:
    const RagdollAsset* FindRagdoll(AssetId id);
    const SkeletonAsset* FindSkeleton(AssetId id);
 
+   // The bones of the character's ragdoll, from its Ragdoll's asset: their number, a bone's index
+   // by its joint's name, and a bone's joint's name (valid until the asset is reloaded). A bone
+   // index is what a query hit names (PhysicsHit::bone). None, zero or null while the asset
+   // loads, or for an entity with no Ragdoll.
+   uint32_t GetBoneCount(const Scene& scene, Entity entity);
+   std::optional<uint32_t> FindBone(const Scene& scene, Entity entity, std::string_view joint);
+   const std::string* GetBoneName(const Scene& scene, Entity entity, uint32_t bone);
+
+   // Pushes or spins one bone of the character's ragdoll: an impulse in newton seconds, through
+   // point (in world space) or the bone's centre of mass, or an angular impulse. They are kept
+   // until the next UpdateBeforePhysics, which gives them to physics once the ragdoll is
+   // simulating, so that gameplay can switch a ragdoll on (Ragdoll::IsSimulated) and push it in
+   // the same frame, before its bodies are dynamic, or even built. An impulse to a ragdoll that is
+   // not simulating by then, or to a bone it does not have, is dropped.
+   void ApplyImpulse(const Scene& scene, Entity entity, uint32_t bone, rtm::vector4f impulse, std::optional<rtm::vector4f> point = std::nullopt);
+   void ApplyAngularImpulse(const Scene& scene, Entity entity, uint32_t bone, rtm::vector4f impulse);
+
+   // A blast (see RagdollBlast): throws the dynamic bodies around it outwards at once, and
+   // switches on and throws the ragdolls it reaches, bone by bone, as their bodies become dynamic
+   // (see ApplyImpulse). Each bone is pushed outwards from the centre, by its distance from it,
+   // and spun so that it tips away from the blast, with a little difference from bone to bone (the
+   // same every time, for determinism) so that the limbs do not move as one. Ragdolls are
+   // reached if any bone, or before the ragdoll has bones, the character's origin, is within the
+   // radius. Bodies are found with PhysicsWorld::OverlapSphere, and pushed at their entity's
+   // origin, with an impulse of their mass times the speed there; a character's own body is
+   // left to its ragdoll if it has one.
+   void ApplyBlast(Scene& scene, PhysicsWorld& physics, const RagdollBlast& blast);
+
 private:
    // A ragdoll asset bound to a skeleton, or why it could not be.
    struct BoundRagdoll {
@@ -180,6 +235,13 @@ private:
    };
 
    // What the system keeps for each character with a Ragdoll.
+   struct PendingImpulse {
+      rtm::vector4f impulse;
+      std::optional<rtm::vector4f> point;
+      uint32_t bone = 0;
+      bool isAngular = false;
+   };
+
    struct Character {
       Entity entity;
       Entity skeletonEntity;
@@ -214,6 +276,9 @@ private:
       rtm::float3f pelvisForward = {0.0f, 0.0f, 1.0f};
       // The UpdateBeforePhysics that last saw it, to forget characters whose Ragdoll is gone.
       uint64_t lastUpdate = 0;
+      // Impulses and blasts for the next UpdateBeforePhysics (see ApplyImpulse).
+      std::vector<PendingImpulse> impulses;
+      std::vector<RagdollBlast> blasts;
    };
 
    AssetHandle<RagdollAsset>& RequestRagdoll(AssetId id);
@@ -238,6 +303,13 @@ private:
    static void FollowPelvis(Scene& scene, const PhysicsWorld& physics, const Character& character, const Ragdoll& ragdoll, rtm::vector4f pelvis);
 
    // Blends ragdollPose (joint-local) over the pose's animated pose by weight.
+   // The definition of the entity's Ragdoll's asset, or null.
+   const RagdollDefinition* FindDefinition(const Scene& scene, Entity entity);
+   // The character for entity, made if it has none, for impulses kept until the next update.
+   Character& GetCharacter(const Scene& scene, Entity entity);
+   // Gives a simulating ragdoll the impulses and blasts kept for it.
+   static void ApplyPending(PhysicsWorld& physics, const Character& character, const Id& id, std::span<const PendingImpulse> impulses, std::span<const RagdollBlast> blasts);
+
    void BlendIntoPose(const Skeleton& skeleton, SkeletonPose& pose, std::span<const rtm::vqvf> ragdollPose, float weight);
 
    AssetManager& m_Assets;
@@ -253,6 +325,7 @@ private:
    std::vector<RagdollBonePose> m_Simulated;
    std::vector<rtm::vqvf> m_Model;
    std::vector<rtm::vqvf> m_AnimatedPose;
+   std::vector<Entity> m_BlastEntities;
    // Ragdolls with no skeleton to bind to, and whose layer collides with their controller's, by
    // their entities' Ids, each reported once.
    std::unordered_set<Id> m_RagdollsWithoutSkeleton;

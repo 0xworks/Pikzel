@@ -6,12 +6,13 @@ class CameraSystem;
 class InputMap;
 class InputState;
 class PhysicsWorld;
+class RagdollSystem;
 class Scene;
 
 // What a gameplay system is given each frame: the scene to read and change, the frame's input, the
-// camera stack, the physics world, and how far the clock advanced. It is what gameplay code is
-// allowed to touch, and no more: a system cannot replace the scene, pause the world or reload
-// assets from here.
+// camera stack, the physics world and its ragdolls, and how far the clock advanced. It is what
+// gameplay code is allowed to touch, and no more: a system cannot replace the scene, pause the
+// world or reload assets from here.
 struct GameplayContext {
    Scene& scene;
    // The game's input actions ("Move", "Jump"), which gameplay should read (see Input/InputMap.h).
@@ -25,6 +26,10 @@ struct GameplayContext {
    // In Update it shows the simulation as of the last frame, as gameplay runs before physics; in
    // LateUpdate, as of this frame's physics step, with this frame's events.
    PhysicsWorld& physics;
+   // For characters' ragdolls: which bone a hit named, pushing bones, blasts, and which way a
+   // fallen character faces (see Scene/RagdollSystem.h). Ragdolls are switched on and off through
+   // their Ragdoll components.
+   RagdollSystem& ragdolls;
    // How far the clock advanced this frame, in seconds (see World::GetDeltaTime). Gameplay does
    // not run while the world is paused, so this is the frame's length, or one step's.
    float deltaTime = 0.0f;

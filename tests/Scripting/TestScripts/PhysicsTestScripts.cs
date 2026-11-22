@@ -250,4 +250,46 @@ public class CharacterScript : Script {
    }
 }
 
+// On a character with a Ragdoll, high in the air:
+//
+//  1. its bones, by name and number;
+//  3. a ray from above, which hits its kinematic body and names the bone; it switches the ragdoll
+//     on and pushes that bone along +Z, in the same frame;
+//  5. where its first bone is and which way it lies, now that it simulates.
+public class RagdollScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      Ragdoll ragdoll = Entity.Get<Ragdoll>();
+      ++_frame;
+      if (_frame == 1) {
+         Log.Info($"Ragdoll count={ragdoll.BoneCount} spine={ragdoll.FindBone("Spine")} missing={ragdoll.FindBone("Chest")} name={ragdoll.GetBoneName(1)} none={ragdoll.GetBoneName(9) ?? "null"}");
+      } else if (_frame == 3) {
+         Vector3 origin = Entity.WorldTranslation + new Vector3(0.0f, 3.0f, 0.0f);
+         if (Physics.CastRay(origin, -Vector3.UnitY, 10.0f, out PhysicsHit hit)) {
+            Log.Info($"Ragdoll hit={hit.Entity.Name} bone={hit.Bone} name={ragdoll.GetBoneName(hit.Bone)}");
+            ragdoll.IsSimulated = true;
+            ragdoll.ApplyImpulse(hit.Bone, new Vector3(0.0f, 0.0f, 10.0f), hit.Point);
+         } else {
+            Log.Info("Ragdoll miss");
+         }
+      } else if (_frame == 5) {
+         bool isPosed = ragdoll.TryGetBonePose(0, out Vector3 position, out Quaternion rotation);
+         Log.Info($"Ragdoll posed={isPosed} high={position.Y > 5.0f} facing={ragdoll.TryGetFacing(out RagdollFacing facing)}");
+      }
+   }
+}
+
+
+// Sets off a blast a metre to its -X side on its second frame, once its body is built.
+public class BlastScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      if (++_frame == 2) {
+         Physics.Blast(Entity.WorldTranslation - Vector3.UnitX, 5.0f, 10.0f);
+      }
+   }
+}
+
 }

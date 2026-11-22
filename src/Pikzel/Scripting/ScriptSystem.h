@@ -25,6 +25,7 @@ class CameraSystem;
 class ComponentRegistry;
 class InputMap;
 class PhysicsWorld;
+class RagdollSystem;
 class Scene;
 class ScriptHost;
 
@@ -182,6 +183,7 @@ private:
    const InputMap* m_Actions = nullptr;
    PhysicsWorld* m_Physics = nullptr;
    CameraSystem* m_Cameras = nullptr;
+   RagdollSystem* m_Ragdolls = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.
    std::unordered_map<Entity, std::string> m_Instances;

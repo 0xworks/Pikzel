@@ -3,6 +3,8 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Scene/Components/Ragdoll.h"
+#include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/quatf.h>
@@ -30,8 +32,10 @@ namespace Pikzel {
 
 namespace {
 
-// The kind of component a character's functions report missing (see ReportMissingComponent).
+// The kinds of component the character and ragdoll functions report missing (see
+// ReportMissingComponent). Animator's, 101, is ScriptComponentApi.cpp's.
 constexpr int32_t CharacterComponentKind = 100;
+constexpr int32_t RagdollComponentKind = 102;
 
 
 rtm::vector4f
@@ -267,7 +271,7 @@ ReadDirection(const ScriptVector3* direction) {
 
 void
 WriteHit(const ScriptContext& context, const PhysicsHit& hit, ScriptHit& result) {
-   result = {.entity = ToScriptHandle(hit.entity, context.session), .point = ToScriptVector3(hit.point), .normal = ToScriptVector3(hit.normal), .distance = hit.distance};
+   result = {.entity = ToScriptHandle(hit.entity, context.session), .point = ToScriptVector3(hit.point), .normal = ToScriptVector3(hit.normal), .distance = hit.distance, .bone = hit.bone ? static_cast<int32_t>(*hit.bone) : -1};
 }
 
 
@@ -455,6 +459,170 @@ JumpCharacter(ScriptContext* context, const uint64_t entity, const float speed) 
    });
 }
 
+
+// Ragdolls
+
+// The entity a ragdoll function is about, or null if the handle is stale, it has no Ragdoll
+// (reported once), or there is no ragdoll system to ask (a context made outside a World).
+Entity
+ResolveRagdoll(ScriptContext* context, const uint64_t handle) {
+   if (!IsScriptContextValid(context)) {
+      return {};
+   }
+   const Entity entity = ResolveScriptEntity(*context, handle);
+   if (entity.IsNull()) {
+      return {};
+   }
+   if (!context->scene.Has<Ragdoll>(entity)) {
+      ReportMissingComponent(*context, handle, RagdollComponentKind, "Ragdoll");
+      return {};
+   }
+   if (!context->ragdolls) {
+      PKZL_LOG_ERROR("A script called a ragdoll function where there are no ragdolls (outside a world). It was ignored.");
+      return {};
+   }
+   return entity;
+}
+
+
+int32_t
+GetRagdollBoneCount(ScriptContext* context, const uint64_t entity, int32_t* count) {
+   return CallSafely("GetRagdollBoneCount", 0, [&] {
+      const Entity resolved = count ? ResolveRagdoll(context, entity) : Entity{};
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      *count = static_cast<int32_t>(context->ragdolls->GetBoneCount(context->scene, resolved));
+      return 1;
+   });
+}
+
+
+int32_t
+FindRagdollBone(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length) {
+   return CallSafely("FindRagdollBone", -1, [&] {
+      std::string_view joint;
+      const Entity resolved = ResolveRagdoll(context, entity);
+      if (resolved.IsNull() || !ToScriptStringView(name, length, joint)) {
+         return -1;
+      }
+      const std::optional<uint32_t> bone = context->ragdolls->FindBone(context->scene, resolved, joint);
+      return bone ? static_cast<int32_t>(*bone) : -1;
+   });
+}
+
+
+int32_t
+GetRagdollBoneName(ScriptContext* context, const uint64_t entity, const int32_t bone, const char** name, int32_t* length) {
+   return CallSafely("GetRagdollBoneName", 0, [&] {
+      const Entity resolved = name && length && bone >= 0 ? ResolveRagdoll(context, entity) : Entity{};
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      const std::string* joint = context->ragdolls->GetBoneName(context->scene, resolved, static_cast<uint32_t>(bone));
+      if (!joint) {
+         return 0;
+      }
+      *name = joint->data();
+      *length = static_cast<int32_t>(joint->size());
+      return 1;
+   });
+}
+
+
+int32_t
+GetRagdollBonePose(ScriptContext* context, const uint64_t entity, const int32_t bone, ScriptVector3* position, ScriptQuaternion* rotation) {
+   return CallSafely("GetRagdollBonePose", 0, [&] {
+      const Entity resolved = position && rotation && bone >= 0 ? ResolveRagdoll(context, entity) : Entity{};
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      const std::optional<RagdollBonePose> pose = context->physics.GetRagdollBonePose(resolved, static_cast<uint32_t>(bone));
+      if (!pose) {
+         return 0;
+      }
+      *position = ToScriptVector3(pose->position);
+      *rotation = {rtm::quat_get_x(pose->rotation), rtm::quat_get_y(pose->rotation), rtm::quat_get_z(pose->rotation), rtm::quat_get_w(pose->rotation)};
+      return 1;
+   });
+}
+
+
+int32_t
+ApplyRagdollImpulse(ScriptContext* context, const uint64_t entity, const int32_t bone, const ScriptVector3* impulse, const ScriptVector3* point) {
+   return CallSafely("ApplyRagdollImpulse", 0, [&] {
+      const Entity resolved = ResolveRagdoll(context, entity);
+      const std::optional<rtm::vector4f> value = ReadVector(impulse, "impulse");
+      const std::optional<rtm::vector4f> at = ReadVector(point, "point");
+      // A point given but not finite refuses the call rather than pushing through the centre.
+      if (resolved.IsNull() || !value || bone < 0 || (point && !at)) {
+         return 0;
+      }
+      context->ragdolls->ApplyImpulse(context->scene, resolved, static_cast<uint32_t>(bone), *value, at);
+      return 1;
+   });
+}
+
+
+int32_t
+ApplyRagdollAngularImpulse(ScriptContext* context, const uint64_t entity, const int32_t bone, const ScriptVector3* impulse) {
+   return CallSafely("ApplyRagdollAngularImpulse", 0, [&] {
+      const Entity resolved = ResolveRagdoll(context, entity);
+      const std::optional<rtm::vector4f> value = ReadVector(impulse, "angular impulse");
+      if (resolved.IsNull() || !value || bone < 0) {
+         return 0;
+      }
+      context->ragdolls->ApplyAngularImpulse(context->scene, resolved, static_cast<uint32_t>(bone), *value);
+      return 1;
+   });
+}
+
+
+int32_t
+GetRagdollFacing(ScriptContext* context, const uint64_t entity, int32_t* facing) {
+   return CallSafely("GetRagdollFacing", 0, [&] {
+      const Entity resolved = facing ? ResolveRagdoll(context, entity) : Entity{};
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      const std::optional<RagdollFacing> found = context->ragdolls->GetFacing(context->physics, resolved);
+      if (!found) {
+         return 0;
+      }
+      *facing = *found == RagdollFacing::Up ? 0 : 1;
+      return 1;
+   });
+}
+
+
+int32_t
+ApplyBlast(ScriptContext* context, const ScriptBlast* blast) {
+   return CallSafely("ApplyBlast", 0, [&] {
+      if (!IsScriptContextValid(context) || !blast) {
+         return 0;
+      }
+      const std::optional<rtm::vector4f> center = ReadVector(&blast->center, "blast centre");
+      const bool isFinite = std::isfinite(blast->radius) && std::isfinite(blast->speed) && std::isfinite(blast->spin) && std::isfinite(blast->lift);
+      if (!center || !isFinite) {
+         return 0;
+      }
+      if (!context->ragdolls) {
+         PKZL_LOG_ERROR("A script called Physics.Blast where there are no ragdolls (outside a world). It was ignored.");
+         return 0;
+      }
+      context->ragdolls->ApplyBlast(context->scene, context->physics, {
+                                                                         .center = *center,
+                                                                         .radius = blast->radius,
+                                                                         .speed = blast->speed,
+                                                                         .spin = blast->spin,
+                                                                         .lift = blast->lift,
+                                                                         .layerMask = blast->layerMask,
+                                                                         .isSwitchingOn = blast->isSwitchingOn != 0,
+                                                                      });
+      return 1;
+   });
+}
+
 }
 
 
@@ -481,6 +649,15 @@ SetScriptPhysicsApiFunctions(NativeApi& api) {
    api.getCharacterState = &GetCharacterState;
    api.setCharacterVerticalSpeed = &SetCharacterVerticalSpeed;
    api.jumpCharacter = &JumpCharacter;
+
+   api.getRagdollBoneCount = &GetRagdollBoneCount;
+   api.findRagdollBone = &FindRagdollBone;
+   api.getRagdollBoneName = &GetRagdollBoneName;
+   api.getRagdollBonePose = &GetRagdollBonePose;
+   api.applyRagdollImpulse = &ApplyRagdollImpulse;
+   api.applyRagdollAngularImpulse = &ApplyRagdollAngularImpulse;
+   api.getRagdollFacing = &GetRagdollFacing;
+   api.applyBlast = &ApplyBlast;
 }
 
 }

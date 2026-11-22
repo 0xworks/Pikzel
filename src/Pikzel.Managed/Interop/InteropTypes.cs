@@ -41,7 +41,19 @@ internal struct HitData {
    public Vector3 Point;
    public Vector3 Normal;
    public float Distance;
-   public int Reserved;
+   public int Bone;
+}
+
+// Matches Pikzel::ScriptBlast.
+[StructLayout(LayoutKind.Sequential)]
+internal struct BlastData {
+   public Vector3 Center;
+   public float Radius;
+   public float Speed;
+   public float Spin;
+   public float Lift;
+   public uint LayerMask;
+   public int IsSwitchingOn;
 }
 
 // Matches Pikzel::ScriptCharacterState.
@@ -194,6 +206,15 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, float, int> SetCharacterVerticalSpeed;
    public delegate* unmanaged<void*, ulong, float, int> JumpCharacter;
 
+   public delegate* unmanaged<void*, ulong, int*, int> GetRagdollBoneCount;
+   public delegate* unmanaged<void*, ulong, byte*, int, int> FindRagdollBone;
+   public delegate* unmanaged<void*, ulong, int, byte**, int*, int> GetRagdollBoneName;
+   public delegate* unmanaged<void*, ulong, int, Vector3*, Quaternion*, int> GetRagdollBonePose;
+   public delegate* unmanaged<void*, ulong, int, Vector3*, Vector3*, int> ApplyRagdollImpulse;
+   public delegate* unmanaged<void*, ulong, int, Vector3*, int> ApplyRagdollAngularImpulse;
+   public delegate* unmanaged<void*, ulong, int*, int> GetRagdollFacing;
+   public delegate* unmanaged<void*, BlastData*, int> ApplyBlast;
+
    public delegate* unmanaged<void*, ulong, int, int> HasComponent;
    public delegate* unmanaged<void*, ulong, int, int> AddComponent;
    public delegate* unmanaged<void*, ulong, int, int> RemoveComponent;
@@ -264,6 +285,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int UpdateDeltaTimeOffset;
    public int HitSize;
    public int HitDistanceOffset;
+   public int BlastSize;
    public int CharacterStateSize;
    public int PhysicsEventSize;
    public int PhysicsEventKindOffset;
@@ -292,6 +314,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             UpdateDeltaTimeOffset = (int)((byte*)&update.DeltaTime - (byte*)&update),
             HitSize = sizeof(HitData),
             HitDistanceOffset = (int)((byte*)&hit.Distance - (byte*)&hit),
+            BlastSize = sizeof(BlastData),
             CharacterStateSize = sizeof(CharacterStateData),
             PhysicsEventSize = sizeof(PhysicsEventData),
             PhysicsEventKindOffset = (int)((byte*)&physicsEvent.Kind - (byte*)&physicsEvent),
@@ -320,7 +343,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && Vector3Size == other.Vector3Size && QuaternionSize == other.QuaternionSize && TransformSize == other.TransformSize
          && TransformRotationOffset == other.TransformRotationOffset && TransformScaleOffset == other.TransformScaleOffset
          && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset
-         && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && CharacterStateSize == other.CharacterStateSize
+         && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && BlastSize == other.BlastSize && CharacterStateSize == other.CharacterStateSize
          && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize
          && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize;
    }

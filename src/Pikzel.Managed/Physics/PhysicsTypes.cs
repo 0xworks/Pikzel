@@ -27,11 +27,12 @@ public enum JointType : int {
 
 // What a ray or sphere cast hit (Physics.CastRay, Physics.CastSphere).
 public readonly struct PhysicsHit {
-   internal PhysicsHit(Entity entity, Vector3 point, Vector3 normal, float distance) {
+   internal PhysicsHit(Entity entity, Vector3 point, Vector3 normal, float distance, int bone) {
       Entity = entity;
       Point = point;
       Normal = normal;
       Distance = distance;
+      Bone = bone;
    }
 
    // The entity whose collider was hit.
@@ -43,6 +44,9 @@ public readonly struct PhysicsHit {
    public Vector3 Normal { get; }
    // How far the ray or sphere travelled before it hit, in metres.
    public float Distance { get; }
+   // For a ragdoll's body, which of the ragdoll's bones it was (see Ragdoll), and Entity is the
+   // character; -1 for anything else.
+   public int Bone { get; }
 }
 
 // Two colliders hit each other harder than the engine's threshold (1 m/s along the normal): for
