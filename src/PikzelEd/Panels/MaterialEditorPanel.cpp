@@ -464,7 +464,7 @@ MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
          ImGui::TextUnformatted("EV100");
          ImGui::SameLine();
          ImGui::SetNextItemWidth(60_lp);
-         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
+         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "%.1f"});
          ImGui::SetItemTooltip("The camera's exposure value at ISO 100. The preview is lit by sunlight, which about 15 suits. Higher lets in less light, so the image is darker.");
       }
       ImGui::EndChild();

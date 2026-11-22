@@ -643,7 +643,7 @@ ClipViewerPanel::DrawToolbar(const Clip& clip) {
    ImGui::Checkbox("Loop", &animator.IsLooping);
    ImGui::SameLine();
    ImGui::SetNextItemWidth(70_lp);
-   ImGui::DragFloat("##Speed", &animator.Speed, 0.01f, 0.0f, 10.0f, "%.2fx");
+   Widgets::FloatValue("##Speed", animator.Speed, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2fx"});
    ImGui::SetItemTooltip("How fast the preview plays. Only the preview's: the clip itself has no speed.");
 
    ImGui::SameLine();
@@ -718,7 +718,7 @@ ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
          ImGui::TextUnformatted("Exposure (EV100)");
          ImGui::SameLine();
          ImGui::SetNextItemWidth(60_lp);
-         ImGui::DragFloat("##Ev100", &m_Ev100, 0.05f, -6.0f, 24.0f, "%.1f");
+         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "%.1f"});
          ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker.");
          ImGui::SameLine();
          ImGui::Checkbox("Grid", &m_IsGridVisible);
@@ -938,13 +938,13 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
       }
       ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-FLT_MIN);
-      ImGui::InputTextWithHint("##Name", "Event name", &event.name);
+      Widgets::TextValue("##Name", event.name, "Event name");
       if (ImGui::IsItemActivated()) {
          m_SelectedEvent = i;
       }
       ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-FLT_MIN);
-      if (ImGui::DragFloat("##Time", &event.time, 0.01f, 0.0f, duration, "%.2f s")) {
+      if (Widgets::FloatValue("##Time", event.time, {.speed = 0.01f, .min = 0.0f, .max = duration, .format = "%.2f s"})) {
          event.time = std::clamp(event.time, 0.0f, duration);
       }
       if (ImGui::IsItemActivated()) {

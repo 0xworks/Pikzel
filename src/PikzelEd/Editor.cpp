@@ -1302,12 +1302,12 @@ Editor::DrawScriptsMenu() {
          const float width = ImGui::GetFontSize() * 28.0f;
          bool isChanged = false;
          ImGui::SetNextItemWidth(width);
-         isChanged |= ImGui::InputTextWithHint("Program", "Path to the editor's executable", &m_CodeEditor.program);
+         isChanged |= Widgets::TextValue("Program", m_CodeEditor.program, "Path to the editor's executable").isChanged;
          ImGui::SetNextItemWidth(width);
-         isChanged |= ImGui::InputText("File Arguments", &m_CodeEditor.fileArguments);
+         isChanged |= Widgets::TextValue("File Arguments", m_CodeEditor.fileArguments).isChanged;
          ImGui::SetItemTooltip("For opening a file, such as: --line {line} {file}");
          ImGui::SetNextItemWidth(width);
-         isChanged |= ImGui::InputText("Project Arguments", &m_CodeEditor.projectArguments);
+         isChanged |= Widgets::TextValue("Project Arguments", m_CodeEditor.projectArguments).isChanged;
          ImGui::SetItemTooltip("For opening the scripts' project: {folder} for the Scripts folder, {project} for its .csproj, or {solution} for a solution in Library that keeps the IDE's files out of Scripts");
          if (isChanged) {
             ImGui::MarkIniSettingsDirty();

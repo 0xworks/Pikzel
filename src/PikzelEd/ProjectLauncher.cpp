@@ -373,12 +373,12 @@ ProjectLauncher::DrawNewProjectPopup() {
       ImGui::SetKeyboardFocusHere();
    }
    ImGui::SetNextItemWidth(-1.0f);
-   ImGui::InputText("##Name", &m_NewProjectName);
+   Widgets::TextValue("##Name", m_NewProjectName);
 
    ImGui::TextUnformatted("Location");
    const float browseWidth = ImGui::CalcTextSize("Browse...").x + 2.0f * ImGui::GetStyle().FramePadding.x;
    ImGui::SetNextItemWidth(-(browseWidth + ImGui::GetStyle().ItemSpacing.x));
-   ImGui::InputText("##Location", &m_NewProjectLocation);
+   Widgets::TextValue("##Location", m_NewProjectLocation);
    ImGui::SameLine();
    if (ImGui::Button("Browse...")) {
       m_DialogAction = DialogAction::ChooseNewProjectLocation;

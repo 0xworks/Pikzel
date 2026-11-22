@@ -3,6 +3,7 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
+#include "PikzelImGui/Widgets.h"
 #include "PikzelImGui/Theme.h"
 
 #include <imgui.h>
@@ -152,7 +153,7 @@ ScriptsPanel::DrawNewScriptDialog() {
       ImGui::SetKeyboardFocusHere();
    }
    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 20.0f);
-   const bool isEntered = ImGui::InputTextWithHint("##Name", "Class name, such as PlayerController", &m_NewScriptName, ImGuiInputTextFlags_EnterReturnsTrue);
+   const bool isEntered = Widgets::TextValue("##Name", m_NewScriptName, "Class name, such as PlayerController", ImGuiInputTextFlags_EnterReturnsTrue).isChanged;
    if (ImGui::IsItemEdited()) {
       m_NewScriptError.clear();
    }
