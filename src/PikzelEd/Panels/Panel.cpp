@@ -2,6 +2,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelImGui/Scoped.h"
 
+#include <format>
 #include <optional>
 #include <utility>
 
@@ -14,8 +15,9 @@ GetEntityLabel(const Scene& scene, const Entity entity) {
 }
 
 
-Panel::Panel(std::string name, const ImGuiWindowFlags windowFlags, const bool isPadded)
+Panel::Panel(std::string name, const char* icon, const ImGuiWindowFlags windowFlags, const bool isPadded)
 : m_Name(std::move(name))
+, m_Title(std::format("{} {}###{}", icon, m_Name, m_Name))
 , m_WindowFlags(windowFlags)
 , m_IsPadded(isPadded) {}
 
@@ -37,7 +39,7 @@ Panel::Draw(EditorContext& context) {
       if (!m_IsPadded) {
          padding.emplace(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
       }
-      isVisible = ImGui::Begin(m_Name.c_str(), &m_IsOpen, m_WindowFlags);
+      isVisible = ImGui::Begin(m_Title.c_str(), &m_IsOpen, m_WindowFlags);
    }
    if (isVisible) {
       OnImGui(context);
@@ -49,6 +51,12 @@ Panel::Draw(EditorContext& context) {
 const std::string&
 Panel::GetName() const {
    return m_Name;
+}
+
+
+const std::string&
+Panel::GetTitle() const {
+   return m_Title;
 }
 
 

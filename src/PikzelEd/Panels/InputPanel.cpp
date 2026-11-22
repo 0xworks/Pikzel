@@ -4,6 +4,7 @@
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Scene/World.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -72,7 +73,7 @@ GetValueLabel(const InputActionType type, const rtm::float2f value) {
 
 
 InputPanel::InputPanel(const World& world)
-: Panel("Input")
+: Panel("Input", PKZL_ICON_GAME_CONTROLLER)
 , m_World(world) {
    SetOpenByDefault(false);
 }

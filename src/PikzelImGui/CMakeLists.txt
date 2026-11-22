@@ -20,12 +20,14 @@ target_sources(
       AssetDragDrop.cpp
       Branding.h
       Branding.cpp
+      DuotoneIcons.h
       FieldWidgets.h
       FieldWidgets.cpp
       GraphEditor.h
       GraphEditor.cpp
       GraphHistory.h
       GraphHistory.cpp
+      Icons.h
       ImGuiLayer.h
       ImGuiLayer.cpp
       ImGuiRenderer.h

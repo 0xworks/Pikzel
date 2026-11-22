@@ -71,6 +71,8 @@ private:
    bool m_IsOpen = false;
 };
 
+struct DuotoneIcon;
+
 namespace Widgets {
 
 struct FloatSettings {
@@ -131,6 +133,24 @@ EditResult Combo(const char* label, int& index, std::span<const char* const> ite
 // sRGB, as in every other program, and converted to linear in and out. An HDR color may be
 // made brighter than 1, as an emissive color may.
 EditResult LinearColor(const char* label, std::array<float, 3>& value, bool isHdr = false);
+
+// Icons. Regular icons need nothing of their own: they are text, merged into the interface
+// font (see Icons.h). A duotone icon (see DuotoneIcons.h) is two glyphs of its own font drawn
+// on top of each other, so it is drawn by these.
+
+// Draws a duotone icon size pixels square, with its top left corner at topLeft: its
+// background layer in backgroundColor, then its outlines over it in foregroundColor.
+void DrawIcon(ImDrawList& drawList, ImVec2 topLeft, float size, const DuotoneIcon& icon, ImU32 foregroundColor, ImU32 backgroundColor);
+
+// A duotone icon as an item of its own, in a square as tall as a frame (a button or a text
+// field), in the theme's icon colors.
+void Icon(const DuotoneIcon& icon);
+
+// A square button showing a duotone icon, as tall as a frame, for toolbars. It has no
+// background until it is hovered. The tooltip says what it does, since an icon alone may not.
+// A selected button is filled with the accent, for a toggle that is on, or the chosen one of a
+// set, such as the gizmo's operation.
+bool IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, bool isSelected = false);
 
 }
 

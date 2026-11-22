@@ -16,19 +16,26 @@ namespace {
 ImFont* s_MonoFont = nullptr;
 
 
+// The duotone icon font, kept apart from the others: its glyphs have the same code points as
+// the regular icons merged into the interface font.
+ImFont* s_DuotoneIconFont = nullptr;
+
+
 // Loads a font from the Fonts folder that the build copies next to the executable (see
 // src/PikzelImGui/Resources/Fonts).
 //
 // ImGui rasterises glyphs on demand, at whatever size they are drawn, so one font file
 // serves every size and display scale, and nothing needs rebuilding when the scale changes.
-// The size given here is 0: fonts are drawn at style.FontSizeBase (see ApplyStyle).
+// Fonts are drawn at style.FontSizeBase (see ApplyStyle). The size given here, FontSize, is
+// only the reference for the offsets and advances of fonts merged into this one (see
+// LoadFonts): ImGui scales them by the size drawn over this size.
 ImFont*
-AddFont(const char* fileName) {
+AddFont(const char* fileName, const ImFontConfig* config = nullptr) {
    const std::filesystem::path path = Filesystem::GetExecutableDirectory() / "Fonts" / fileName;
    if (!std::filesystem::exists(path)) {
       throw std::runtime_error(std::format("Editor font not found: '{}'", path.string()));
    }
-   ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path.string().c_str(), 0.0f);
+   ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path.string().c_str(), FontSize, config);
    if (font == nullptr) {
       throw std::runtime_error(std::format("Failed to load editor font '{}'", path.string()));
    }
@@ -200,13 +207,36 @@ LoadFonts() {
    // width, so numbers in the properties panel do not shift sideways as they change. The first font
    // added is ImGui's default.
    AddFont("NotoSans-Regular.ttf");
+
+   // Phosphor's regular icons are merged into Noto Sans: ImGui looks a character up in each
+   // font merged into an ImFont in turn. Icons can then go anywhere text does, in the same
+   // string as a label (see Icons.h), and every widget that draws text can show one.
+   //
+   // Each icon is drawn in a square one em wide, with a little space around it, and centred
+   // 0.42 em above the baseline. Noto Sans's capitals are centred 0.36 em above it, so the
+   // icons are moved down the difference, to line up with the text beside them. Every icon is
+   // given at least the full em of width, so that icons of different widths in a column of
+   // menu items keep their labels aligned.
+   ImFontConfig iconConfig;
+   iconConfig.MergeMode = true;
+   iconConfig.GlyphOffset.y = 0.065f * FontSize;
+   iconConfig.GlyphMinAdvanceX = FontSize;
+   AddFont("Phosphor.ttf", &iconConfig);
+
    s_MonoFont = AddFont("CascadiaMono-Regular.ttf");
+   s_DuotoneIconFont = AddFont("Phosphor-Duotone.ttf");
 }
 
 
 ImFont*
 GetMonoFont() {
    return s_MonoFont;
+}
+
+
+ImFont*
+GetDuotoneIconFont() {
+   return s_DuotoneIconFont;
 }
 
 

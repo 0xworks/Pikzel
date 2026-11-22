@@ -31,8 +31,11 @@
 #include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelImGui/Branding.h"
+#include "PikzelImGui/DuotoneIcons.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
+#include "PikzelImGui/Widgets.h"
 
 // The dock builder, which lays out the default arrangement of panels, is part of ImGui's
 // internal API: stable in practice, and the documented way to do this, but not covered by
@@ -1102,37 +1105,37 @@ Editor::DrawMenuBar() {
    }
 
    if (ImGui::BeginMenu("File")) {
-      if (ImGui::MenuItem("New Scene")) {
+      if (ImGui::MenuItem(PKZL_ICON_FILE_PLUS " New Scene")) {
          NewScene();
       }
-      if (ImGui::MenuItem("Open Scene...")) {
+      if (ImGui::MenuItem(PKZL_ICON_FOLDER_OPEN " Open Scene...")) {
          m_FileAction = FileAction::Open;
       }
       ImGui::Separator();
       // A scene being played is not the one being edited, and saving it would keep whatever
       // playing did to it. Stop first.
-      if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, !IsPlaying())) {
+      if (ImGui::MenuItem(PKZL_ICON_FLOPPY_DISK " Save Scene", "Ctrl+S", false, !IsPlaying())) {
          isSaveRequested = true;
       }
-      if (ImGui::MenuItem("Save Scene As...", nullptr, false, !IsPlaying())) {
+      if (ImGui::MenuItem(PKZL_ICON_FLOPPY_DISK_BACK " Save Scene As...", nullptr, false, !IsPlaying())) {
          m_FileAction = FileAction::SaveAs;
       }
       ImGui::Separator();
       // Checked when this is the project's startup scene. A scene must have been saved to
       // become it, since the project refers to it by its file.
       const bool isStartupScene = IsStartupScene();
-      if (ImGui::MenuItem("Startup Scene", nullptr, isStartupScene, !m_ScenePath.empty())) {
+      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_ScenePath.empty())) {
          TryFileAction([&] {
             SetStartupScene(isStartupScene ? std::filesystem::path() : m_ScenePath);
          });
       }
       ImGui::SetItemTooltip("The scene the project opens with");
       ImGui::Separator();
-      if (ImGui::MenuItem("Close Project")) {
+      if (ImGui::MenuItem(PKZL_ICON_FOLDER_SIMPLE_MINUS " Close Project")) {
          m_ExitRequest = EditorExit::CloseProject;
       }
       ImGui::SetItemTooltip("Back to the launcher, to choose another project");
-      if (ImGui::MenuItem("Exit")) {
+      if (ImGui::MenuItem(PKZL_ICON_SIGN_OUT " Exit")) {
          m_ExitRequest = EditorExit::Quit;
       }
       ImGui::EndMenu();
@@ -1154,19 +1157,19 @@ Editor::DrawMenuBar() {
    // The menu items name the step they would undo or redo. The ### keeps each item's ID the
    // same as its label changes.
    if (ImGui::BeginMenu("Edit")) {
-      const std::string undoLabel = std::format("Undo {}###Undo", m_History.GetUndoDescription());
+      const std::string undoLabel = std::format(PKZL_ICON_ARROW_U_UP_LEFT " Undo {}###Undo", m_History.GetUndoDescription());
       if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, m_History.CanUndo())) {
          isUndoRequested = true;
       }
-      const std::string redoLabel = std::format("Redo {}###Redo", m_History.GetRedoDescription());
+      const std::string redoLabel = std::format(PKZL_ICON_ARROW_U_UP_RIGHT " Redo {}###Redo", m_History.GetRedoDescription());
       if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_History.CanRedo())) {
          isRedoRequested = true;
       }
       ImGui::Separator();
-      if (ImGui::MenuItem("Create Entity")) {
+      if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Entity")) {
          CreateEntity(m_Context, {});
       }
-      if (ImGui::BeginMenu("Create Primitive")) {
+      if (ImGui::BeginMenu(PKZL_ICON_CUBE " Create Primitive")) {
          for (const PrimitiveShape shape : AllPrimitiveShapes) {
             if (ImGui::MenuItem(std::string(GetPrimitiveName(shape)).c_str())) {
                CreatePrimitive(m_Context, shape, {});
@@ -1174,7 +1177,7 @@ Editor::DrawMenuBar() {
          }
          ImGui::EndMenu();
       }
-      if (ImGui::MenuItem("Delete", "Del", false, m_World.GetScene().IsValid(m_Context.selection))) {
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, m_World.GetScene().IsValid(m_Context.selection))) {
          isDeleteRequested = true;
       }
       ImGui::EndMenu();
@@ -1191,35 +1194,35 @@ Editor::DrawMenuBar() {
    if (ImGui::BeginMenu("View")) {
       for (const std::unique_ptr<Panel>& panel : m_Panels) {
          bool isOpen = panel->IsOpen();
-         if (ImGui::MenuItem(panel->GetName().c_str(), nullptr, &isOpen)) {
+         if (ImGui::MenuItem(panel->GetTitle().c_str(), nullptr, &isOpen)) {
             panel->SetOpen(isOpen);
          }
       }
       ImGui::Separator();
-      if (ImGui::MenuItem("Reset Layout")) {
+      if (ImGui::MenuItem(PKZL_ICON_LAYOUT " Reset Layout")) {
          m_IsLayoutResetRequested = true;
       }
       ImGui::Separator();
       // ImGui's own demo shows every widget it has, which is handy while building the editor.
-      ImGui::MenuItem("ImGui Demo", nullptr, &m_IsDemoWindowOpen);
+      ImGui::MenuItem(PKZL_ICON_FLASK " ImGui Demo", nullptr, &m_IsDemoWindowOpen);
       ImGui::EndMenu();
    }
 
    DrawScriptsMenu();
 
    if (ImGui::BeginMenu("Play")) {
-      if (ImGui::MenuItem(IsPlaying() ? "Stop" : "Play", "Ctrl+P")) {
+      if (ImGui::MenuItem(IsPlaying() ? PKZL_ICON_STOP " Stop###Play" : PKZL_ICON_PLAY " Play###Play", "Ctrl+P")) {
          isPlayToggleRequested = true;
       }
-      if (ImGui::MenuItem(m_World.IsPaused() ? "Resume" : "Pause", "Ctrl+Shift+P", false, IsPlaying())) {
+      if (ImGui::MenuItem(m_World.IsPaused() ? PKZL_ICON_PLAY " Resume###Pause" : PKZL_ICON_PAUSE " Pause###Pause", "Ctrl+Shift+P", false, IsPlaying())) {
          isPauseToggleRequested = true;
       }
-      if (ImGui::MenuItem("Step", "Ctrl+Alt+P", false, IsPlaying())) {
+      if (ImGui::MenuItem(PKZL_ICON_SKIP_FORWARD " Step", "Ctrl+Alt+P", false, IsPlaying())) {
          isStepRequested = true;
       }
       ImGui::SetItemTooltip("Pause, and advance the scene by one frame");
       ImGui::Separator();
-      if (ImGui::MenuItem("Editor Camera", "F8", IsPlaying() && !m_Viewport->IsGameCameraEnabled(), IsPlaying())) {
+      if (ImGui::MenuItem(PKZL_ICON_CAMERA_ROTATE " Editor Camera", "F8", IsPlaying() && !m_Viewport->IsGameCameraEnabled(), IsPlaying())) {
          isCameraToggleRequested = true;
       }
       ImGui::SetItemTooltip("Look around the playing scene with the editor camera, rather than through the game's");
@@ -1268,20 +1271,20 @@ Editor::DrawScriptsMenu() {
    if (!ImGui::BeginMenu("Scripts")) {
       return;
    }
-   if (ImGui::MenuItem("New Script...")) {
+   if (ImGui::MenuItem(PKZL_ICON_FILE_C_SHARP " New Script...")) {
       m_ScriptsPanel->RequestNewScript();
    }
-   if (ImGui::MenuItem("Open C# Project", nullptr, false, m_ScriptProject.Exists())) {
+   if (ImGui::MenuItem(PKZL_ICON_BRACKETS_CURLY " Open C# Project", nullptr, false, m_ScriptProject.Exists())) {
       OpenScriptProject();
    }
    ImGui::SetItemTooltip("Open the project's Scripts folder in the code editor");
-   if (ImGui::MenuItem("Build Scripts", nullptr, false, m_ScriptHost != nullptr && !m_ScriptProject.GetBuilder().IsBuilding())) {
+   if (ImGui::MenuItem(PKZL_ICON_HAMMER " Build Scripts", nullptr, false, m_ScriptHost != nullptr && !m_ScriptProject.GetBuilder().IsBuilding())) {
       StartScriptBuild();
    }
    ImGui::SetItemTooltip("Build the scripts now. The editor builds them by itself whenever a file in the Scripts folder is saved, and reloads them, while playing too.");
    ImGui::Separator();
 
-   if (ImGui::BeginMenu("Code Editor")) {
+   if (ImGui::BeginMenu(PKZL_ICON_CODE " Code Editor")) {
       for (const CodeEditorKind kind : AllCodeEditorKinds) {
 #ifndef _WIN32
          if (kind == CodeEditorKind::VisualStudio) {
@@ -1317,41 +1320,27 @@ Editor::DrawScriptsMenu() {
 
 
 // Play, pause and step buttons in the middle of the menu bar, where they are always to hand, as
-// in other engines' editors. While playing, the play button becomes Stop and takes the accent
-// color, so that it is obvious the scene is not the one being edited.
+// in other engines' editors. While playing, the play button becomes Stop and is filled with the
+// accent, so that it is obvious the scene is not the one being edited. The pause button is
+// filled while paused.
 void
 Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested) {
    const ImGuiStyle& style = ImGui::GetStyle();
-   // Fixed widths, so that the buttons do not shift as their labels change.
-   const float buttonWidth = ImGui::CalcTextSize("Resume").x + 2.0f * style.FramePadding.x;
-   const float width = 3.0f * buttonWidth + 2.0f * style.ItemSpacing.x;
+   const float width = 3.0f * ImGui::GetFrameHeight() + 2.0f * style.ItemSpacing.x;
    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), 0.5f * (ImGui::GetWindowWidth() - width)));
 
-   {
-      const ScopedColor color(ImGuiCol_Button, IsPlaying() ? Theme::Accent : Theme::Background3);
-      // The ### IDs keep each button's ID the same as its label changes, and apart from the
-      // Play menu beside it, which would otherwise share the "Play" button's ID and take its
-      // clicks.
-      if (ImGui::Button(IsPlaying() ? "Stop###PlayButton" : "Play###PlayButton", {buttonWidth, 0.0f})) {
-         isPlayToggleRequested = true;
-      }
+   // The IDs are apart from the Play menu beside them, which would otherwise share the play
+   // button's ID and take its clicks.
+   if (IsPlaying()) {
+      isPlayToggleRequested |= Widgets::IconButton("##StopButton", DuotoneIcons::Stop, "Stop playing, and put the scene back as it was (Ctrl+P)", true);
+   } else {
+      isPlayToggleRequested |= Widgets::IconButton("##PlayButton", DuotoneIcons::Play, "Play the scene as the game would (Ctrl+P)");
    }
-   ImGui::SetItemTooltip("%s", IsPlaying() ? "Stop playing, and put the scene back as it was (Ctrl+P)" : "Play the scene as the game would (Ctrl+P)");
 
    const ScopedDisabled disabled(!IsPlaying());
-   {
-      const ScopedColor color(ImGuiCol_Button, m_World.IsPaused() ? Theme::Accent : Theme::Background3);
-      if (ImGui::Button(m_World.IsPaused() ? "Resume###PauseButton" : "Pause###PauseButton", {buttonWidth, 0.0f})) {
-         isPauseToggleRequested = true;
-      }
-   }
-   ImGui::SetItemTooltip("Freeze the scene while it plays (Ctrl+Shift+P)");
-
-   const ScopedColor color(ImGuiCol_Button, Theme::Background3);
-   if (ImGui::Button("Step###StepButton", {buttonWidth, 0.0f})) {
-      isStepRequested = true;
-   }
-   ImGui::SetItemTooltip("Pause, and advance the scene by one frame (Ctrl+Alt+P)");
+   const char* pauseTooltip = m_World.IsPaused() ? "Resume the scene (Ctrl+Shift+P)" : "Freeze the scene while it plays (Ctrl+Shift+P)";
+   isPauseToggleRequested |= Widgets::IconButton("##PauseButton", DuotoneIcons::Pause, pauseTooltip, m_World.IsPaused());
+   isStepRequested |= Widgets::IconButton("##StepButton", DuotoneIcons::SkipForward, "Pause, and advance the scene by one frame (Ctrl+Alt+P)");
 }
 
 
@@ -1475,19 +1464,19 @@ Editor::DrawDockSpace() {
       ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
       const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.5f, nullptr, &left);
       const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.25f, nullptr, &center);
-      ImGui::DockBuilderDockWindow("Hierarchy", left);
-      ImGui::DockBuilderDockWindow("Properties", leftBottom);
-      ImGui::DockBuilderDockWindow("Assets", bottom);
-      ImGui::DockBuilderDockWindow("Console", bottom);
-      ImGui::DockBuilderDockWindow("Scripts", bottom);
+      ImGui::DockBuilderDockWindow("###Hierarchy", left);
+      ImGui::DockBuilderDockWindow("###Properties", leftBottom);
+      ImGui::DockBuilderDockWindow("###Assets", bottom);
+      ImGui::DockBuilderDockWindow("###Console", bottom);
+      ImGui::DockBuilderDockWindow("###Scripts", bottom);
       // Not with the viewport, unlike the other editors: the ragdoll is edited on the character in
       // the viewport.
-      ImGui::DockBuilderDockWindow("Ragdoll Editor", bottom);
+      ImGui::DockBuilderDockWindow("###Ragdoll Editor", bottom);
       // The graph panel, clip viewer and material editor share the centre with the viewport, as tabs behind it.
-      ImGui::DockBuilderDockWindow("Graph", center);
-      ImGui::DockBuilderDockWindow("Clip Viewer", center);
-      ImGui::DockBuilderDockWindow("Material Editor", center);
-      ImGui::DockBuilderDockWindow("Viewport", center);
+      ImGui::DockBuilderDockWindow("###Graph", center);
+      ImGui::DockBuilderDockWindow("###Clip Viewer", center);
+      ImGui::DockBuilderDockWindow("###Material Editor", center);
+      ImGui::DockBuilderDockWindow("###Viewport", center);
 
       // A node holding a single panel does not need a tab bar, so it starts hidden, which
       // leaves a little more room for the contents. Hidden rather than removed: the small

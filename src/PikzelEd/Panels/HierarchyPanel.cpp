@@ -2,6 +2,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -51,7 +52,7 @@ AcceptEntityDrop(const Scene& scene, const Entity newParent) {
 
 
 HierarchyPanel::HierarchyPanel()
-: Panel("Hierarchy") {}
+: Panel("Hierarchy", PKZL_ICON_TREE_STRUCTURE) {}
 
 
 void
@@ -94,7 +95,7 @@ HierarchyPanel::OnImGui(EditorContext& context) {
 
    // Right-clicking empty space offers to create a root entity.
    if (ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
-      if (ImGui::MenuItem("Create Entity")) {
+      if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Entity")) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Create};
       }
       DrawCreatePrimitiveMenu("Create Primitive", {});
@@ -186,11 +187,11 @@ HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
    if (!ImGui::BeginPopupContextItem()) {
       return;
    }
-   if (ImGui::MenuItem("Create Child Entity")) {
+   if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Child Entity")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
    }
    DrawCreatePrimitiveMenu("Create Child Primitive", entity);
-   if (ImGui::MenuItem("Delete", "Del")) {
+   if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Delete, .entity = entity};
    }
    ImGui::EndPopup();

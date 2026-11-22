@@ -1,6 +1,6 @@
 #include "PikzelImGui/Widgets.h"
 #include "Pikzel/Renderer/Color.h"
-#include "PikzelImGui/LogicalPixels.h"
+#include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -11,6 +11,7 @@
 
 #include <cfloat>
 #include <numbers>
+#include <optional>
 
 namespace Pikzel {
 
@@ -76,38 +77,21 @@ GetSliderFlags(const Widgets::FloatSettings& settings) {
 }
 
 
-// A pencil outline, pointing down and to the left, in the square of the given size at min.
-// Drawn with lines rather than taken from an icon font: one icon does not justify another font
-// dependency. The points are worked out in a unit square (y down) along the pencil's axis,
-// from the tip at the bottom left to the end at the top right, then scaled to the square.
-void
-DrawPencilIcon(ImDrawList* drawList, const ImVec2 min, const float size, const ImU32 color) {
-   const ImVec2 axis = {0.7071f, -0.7071f};  // along the pencil, tip to end
-   const ImVec2 across = {0.7071f, 0.7071f}; // perpendicular to it
-   const ImVec2 tip = {0.2f, 0.8f};
-   const ImVec2 end = {0.8f, 0.2f};
-   const float halfWidth = 0.12f;
-   const float tipLength = 0.22f;
-   const float ferruleLength = 0.14f;
+// The size of a duotone icon drawn in a square as tall as a frame: a little more than the font
+// size. Phosphor draws each icon in the middle seven eighths of its square, so the icon's
+// outlines are then about the height of the text's capitals plus its descenders, and leave a
+// small margin inside the frame.
+float
+GetIconSize() {
+   return ImGui::GetFontSize() * 1.2f;
+}
 
-   const auto at = [&](const ImVec2 point, const float alongAxis, const float alongAcross) {
-      const float x = point.x + axis.x * alongAxis + across.x * alongAcross;
-      const float y = point.y + axis.y * alongAxis + across.y * alongAcross;
-      return ImVec2(min.x + x * size, min.y + y * size);
-   };
 
-   const float thickness = 1.5_lp;
-   const ImVec2 outline[] = {
-      at(tip, 0.0f, 0.0f),
-      at(tip, tipLength, halfWidth),
-      at(end, 0.0f, halfWidth),
-      at(end, 0.0f, -halfWidth),
-      at(tip, tipLength, -halfWidth),
-   };
-   drawList->AddPolyline(outline, 5, color, thickness, ImDrawFlags_Closed);
-   // Where the sharpened tip meets the body, and the band that holds the eraser.
-   drawList->AddLine(at(tip, tipLength, halfWidth), at(tip, tipLength, -halfWidth), color, thickness);
-   drawList->AddLine(at(end, -ferruleLength, halfWidth), at(end, -ferruleLength, -halfWidth), color, thickness);
+// Where to draw an icon to centre it in the square at min, as tall as a frame.
+ImVec2
+GetIconTopLeft(const ImVec2 min) {
+   const float inset = 0.5f * (ImGui::GetFrameHeight() - GetIconSize());
+   return {min.x + inset, min.y + inset};
 }
 
 }
@@ -162,8 +146,11 @@ EditableHeading(const char* id, std::string& text, const char* placeholder) {
    }
    const EditResult result = GetItemResult(isChanged);
 
+   // Muted until the heading is pointed at, so it does not compete with the name.
    const bool isHighlighted = isIconHovered || ImGui::IsItemHovered() || ImGui::IsItemActive();
-   DrawPencilIcon(ImGui::GetWindowDrawList(), iconMin, iconSize, ImGui::GetColorU32(isHighlighted ? Theme::Text : Theme::TextMuted));
+   const ImU32 foreground = ImGui::GetColorU32(isHighlighted ? Theme::IconForeground : Theme::TextMuted);
+   const ImU32 background = ImGui::GetColorU32(isHighlighted ? Theme::IconBackground : Theme::WithAlpha(Theme::IconBackground, 0.3f));
+   DrawIcon(*ImGui::GetWindowDrawList(), GetIconTopLeft(iconMin), GetIconSize(), DuotoneIcons::PencilSimple, foreground, background);
    return result;
 }
 
@@ -329,6 +316,57 @@ LinearColor(const char* label, std::array<float, 3>& value, const bool isHdr) {
       value = {SrgbToLinear(srgb[0]), SrgbToLinear(srgb[1]), SrgbToLinear(srgb[2])};
    }
    return GetItemResult(isChanged);
+}
+
+
+void
+DrawIcon(ImDrawList& drawList, const ImVec2 topLeft, const float size, const DuotoneIcon& icon, const ImU32 foregroundColor, const ImU32 backgroundColor) {
+   ImFont* font = Theme::GetDuotoneIconFont();
+   drawList.AddText(font, size, topLeft, backgroundColor, icon.background);
+   drawList.AddText(font, size, topLeft, foregroundColor, icon.foreground);
+}
+
+
+void
+Icon(const DuotoneIcon& icon) {
+   const float squareSize = ImGui::GetFrameHeight();
+   const ImVec2 min = ImGui::GetCursorScreenPos();
+   ImGui::Dummy({squareSize, squareSize});
+   DrawIcon(*ImGui::GetWindowDrawList(), GetIconTopLeft(min), GetIconSize(), icon, ImGui::GetColorU32(Theme::IconForeground), ImGui::GetColorU32(Theme::IconBackground));
+}
+
+
+// Built from an invisible button rather than ImGui::Button, which can only show text: the
+// button provides the clicking, hovering and keyboard navigation, and the frame and icon are
+// drawn over it. Being an ImGui item, it is disabled by ScopedDisabled like any other, and
+// ImGui's disabled alpha fades what is drawn here too.
+bool
+IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, const bool isSelected) {
+   const float squareSize = ImGui::GetFrameHeight();
+   const bool isClicked = ImGui::InvisibleButton(id, {squareSize, squareSize});
+   const bool isHovered = ImGui::IsItemHovered();
+   const bool isHeld = ImGui::IsItemActive();
+   ImGui::SetItemTooltip("%s", tooltip);
+
+   std::optional<ImVec4> fill;
+   if (isSelected) {
+      fill = isHeld ? Theme::AccentActive : (isHovered ? Theme::AccentHovered : Theme::Accent);
+   } else if (isHeld) {
+      fill = Theme::Background4;
+   } else if (isHovered) {
+      fill = Theme::Background3;
+   }
+
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   const ImVec2 min = ImGui::GetItemRectMin();
+   if (fill) {
+      drawList.AddRectFilled(min, ImGui::GetItemRectMax(), ImGui::GetColorU32(*fill), ImGui::GetStyle().FrameRounding);
+   }
+   // On the accent fill, the icon's accent background layer would disappear, so it is drawn
+   // faintly in the foreground's color instead, as Phosphor itself draws it.
+   const ImVec4 background = isSelected ? Theme::WithAlpha(Theme::IconForeground, 0.3f) : Theme::IconBackground;
+   DrawIcon(drawList, GetIconTopLeft(min), GetIconSize(), icon, ImGui::GetColorU32(Theme::IconForeground), ImGui::GetColorU32(background));
+   return isClicked;
 }
 
 }

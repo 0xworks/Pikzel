@@ -1,4 +1,5 @@
 #include "PikzelEd/Panels/CollisionLayersPanel.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
 
 #include <imgui.h>
@@ -13,7 +14,7 @@
 namespace Pikzel {
 
 CollisionLayersPanel::CollisionLayersPanel(ChangeFunction onChange)
-: Panel("Collision Layers")
+: Panel("Collision Layers", PKZL_ICON_STACK)
 , m_OnChange(std::move(onChange)) {
    SetOpenByDefault(false);
 }
@@ -68,7 +69,7 @@ CollisionLayersPanel::DrawNames(CollisionLayers& layers) {
 
    const bool canAdd = layers.GetLayerCount() < MaxCollisionLayers;
    ImGui::BeginDisabled(!canAdd);
-   if (ImGui::Button("Add Layer")) {
+   if (ImGui::Button(PKZL_ICON_PLUS " Add Layer")) {
       std::string name = std::format("Layer {}", layers.GetLayerCount());
       while (layers.Find(name)) {
          name += "'";
@@ -81,7 +82,7 @@ CollisionLayersPanel::DrawNames(CollisionLayers& layers) {
    // Only the last layer can be removed: removing one in the middle would renumber those after
    // it, and every collider saved on them would change layer.
    ImGui::BeginDisabled(layers.GetLayerCount() <= 1);
-   if (ImGui::Button("Remove Last Layer")) {
+   if (ImGui::Button(PKZL_ICON_MINUS " Remove Last Layer")) {
       layers.RemoveLastLayer();
       isCommitted = true;
    }
