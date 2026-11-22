@@ -48,10 +48,21 @@ inline constexpr ImVec4 Text = FromRgb(0xDCDDE0);
 inline constexpr ImVec4 TextMuted = FromRgb(0x8B8D93);
 inline constexpr ImVec4 TextDisabled = FromRgb(0x5E6066);
 
-// The accent marks what is selected, active or focused.
-inline constexpr ImVec4 Accent = FromRgb(0x3C82DC);
-inline constexpr ImVec4 AccentHovered = FromRgb(0x5096EB);
-inline constexpr ImVec4 AccentActive = FromRgb(0x2D6EC3);
+// The colours of the Pikzel mark (see docs/branding/README.md): the stem, then the cube's top,
+// left and right faces. The logo is drawn in these (see Branding.h), and the accent is taken
+// from them, so the editor carries the brand without the logo having to be on screen.
+inline constexpr ImVec4 BrandCoral = FromRgb(0xF97066);
+inline constexpr ImVec4 BrandIndigoLight = FromRgb(0xA5B4FC);
+inline constexpr ImVec4 BrandIndigo = FromRgb(0x6366F1);
+inline constexpr ImVec4 BrandIndigoDark = FromRgb(0x4F46E5);
+
+// The accent marks what is selected, active or focused: the brand indigo, a step lighter when
+// hovered and a step darker when pressed. The hovered shade sits between the cube's left face
+// and its top. Coral, the brand's other colour, is not used for state: it is too close to the
+// X axis red, and in a 3D editor red already means X.
+inline constexpr ImVec4 Accent = BrandIndigo;
+inline constexpr ImVec4 AccentHovered = FromRgb(0x818CF8);
+inline constexpr ImVec4 AccentActive = BrandIndigoDark;
 
 // The outline around the selection in the viewport. Orange, as in most 3D tools, stands out
 // against most scenes and differs from the accent used for selection in lists.

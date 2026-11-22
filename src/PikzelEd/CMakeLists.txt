@@ -67,6 +67,12 @@ target_sources(
       Panels/ViewportPanel.cpp
 )
 
+# The icon for the executable and its windows (see Resources/PikzelEd.rc). Other platforms have
+# no icon embedded in the executable.
+if(WIN32)
+   target_sources(PikzelEd PRIVATE Resources/PikzelEd.rc)
+endif()
+
 pikzel_add_shader(PikzelEd SelectionOutline.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(PikzelEd ViewportGrid.slang ENTRY_POINTS VertexMain FragmentMain INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/Pikzel/Renderer/Shaders")
 

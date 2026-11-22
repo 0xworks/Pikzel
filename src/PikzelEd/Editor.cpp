@@ -30,6 +30,7 @@
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelEd/TransformGizmo.h"
+#include "PikzelImGui/Branding.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -1088,6 +1089,17 @@ Editor::DrawMenuBar() {
    // F8 switches a playing scene between the game and editor cameras, as Unreal's eject does.
    // It works while the game has the keyboard too: it is how to step out and look around.
    bool isCameraToggleRequested = IsPlaying() && ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_RouteGlobal);
+
+   // The mark at the left end of the bar, centred in its height, as other applications put
+   // their icon.
+   {
+      const float barTop = ImGui::GetWindowPos().y;
+      const float barHeight = ImGui::GetWindowHeight();
+      const float markHeight = barHeight * 0.75f;
+      const ImVec2 cursor = ImGui::GetCursorScreenPos();
+      Branding::DrawMark(*ImGui::GetWindowDrawList(), ImVec2(cursor.x, barTop + (barHeight - markHeight) / 2.0f), markHeight);
+      ImGui::Dummy(ImVec2(Branding::GetMarkSize(markHeight).x, 0.0f));
+   }
 
    if (ImGui::BeginMenu("File")) {
       if (ImGui::MenuItem("New Scene")) {

@@ -3,3 +3,4 @@
 
 # Fonts and other binary resources.
 *.ttf binary
+*.ico binary

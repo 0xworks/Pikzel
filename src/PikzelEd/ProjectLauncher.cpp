@@ -5,6 +5,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "PikzelEd/RecentProjects.h"
+#include "PikzelImGui/Branding.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -104,7 +105,7 @@ CenterNextPopup() {
 
 ProjectLauncher::ProjectLauncher(const GraphicsApi api, RecentProjects& recentProjects)
 : m_RecentProjects(recentProjects)
-, m_Window({.title = "PikzelEd", .width = 760, .height = 460, .isResizable = false})
+, m_Window({.title = "PikzelEd", .width = 760, .height = 540, .isResizable = false})
 , m_Device({.api = api})
 , m_SwapChain(m_Device, m_Window)
 , m_ImGui(m_Window, m_Device, m_SwapChain, {})
@@ -146,8 +147,8 @@ ProjectLauncher::Run() {
 }
 
 
-// One window filling the main viewport: a heading, the recent projects on the left, the
-// actions down the right, and the last error along the bottom.
+// One window filling the main viewport: the wordmark across the top, then a heading, the recent
+// projects on the left, the actions down the right, and the last error along the bottom.
 void
 ProjectLauncher::DrawUi() {
    const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -156,6 +157,7 @@ ProjectLauncher::DrawUi() {
    const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(16_lp, 14_lp));
    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
    if (ImGui::Begin("Launcher", nullptr, flags)) {
+      DrawHeader();
       {
          const ScopedFont font(nullptr, Theme::HeadingFontSize);
          ImGui::TextUnformatted("Projects");
@@ -186,6 +188,25 @@ ProjectLauncher::DrawUi() {
       DrawDeletePopup();
    }
    ImGui::End();
+}
+
+
+// A band across the top of the window, darker than the rest, holding the wordmark.
+void
+ProjectLauncher::DrawHeader() {
+   const float wordmarkHeight = 40_lp;
+   const float bandPadding = 16_lp;
+   const float bandHeight = wordmarkHeight + 2.0f * bandPadding;
+
+   const ImVec2 windowPos = ImGui::GetWindowPos();
+   const ImVec2 cursor = ImGui::GetCursorScreenPos();
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   drawList.AddRectFilled(windowPos, ImVec2(windowPos.x + ImGui::GetWindowWidth(), windowPos.y + bandHeight), ImGui::GetColorU32(Theme::Background0));
+   Branding::DrawWordmark(drawList, ImVec2(cursor.x, windowPos.y + bandPadding), wordmarkHeight, ImGui::GetColorU32(Theme::Text));
+
+   // Takes up the band, less the window padding the cursor started below, so that what comes
+   // next is the window padding below the band.
+   ImGui::Dummy(ImVec2(0.0f, bandHeight - ImGui::GetStyle().ItemSpacing.y));
 }
 
 

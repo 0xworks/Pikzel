@@ -18,6 +18,8 @@ target_sources(
    PRIVATE
       AssetDragDrop.h
       AssetDragDrop.cpp
+      Branding.h
+      Branding.cpp
       FieldWidgets.h
       FieldWidgets.cpp
       GraphEditor.h
