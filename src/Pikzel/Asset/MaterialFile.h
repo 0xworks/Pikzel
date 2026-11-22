@@ -64,7 +64,19 @@
 //       "thickness_texture": "",
 //       "alpha_mode": "Opaque",
 //       "alpha_cutoff": 0.5,
-//       "double_sided": false
+//       "double_sided": false,
+//       "grid_enabled": false,
+//       "grid_space": "World",
+//       "grid_cell_size": 1.0,
+//       "grid_line_width": 0.02,
+//       "grid_line_color": [0.05, 0.05, 0.05],
+//       "grid_subdivisions": 4,
+//       "grid_secondary_line_width": 0.01,
+//       "grid_secondary_strength": 0.5,
+//       "grid_checker_strength": 0.1,
+//       "grid_floor_color": [1.0, 1.0, 1.0],
+//       "grid_wall_color": [0.8, 0.8, 0.8],
+//       "grid_blend_sharpness": 8.0
 //    }
 //
 // The material is an OpenPBR Surface material (see MaterialData in ModelData.h for what each
@@ -73,7 +85,7 @@
 // named after the parameter they hold (the base color texture also holds geometry_opacity in
 // alpha, and the metalness-roughness texture holds specular_roughness in green and
 // base_metalness in blue, as glTF packs them), and the engine's own settings, outside OpenPBR,
-// come last. Textures are referred to by asset id, an empty string meaning none. A value left
+// come last, ending with the procedural grid pattern (see MaterialGrid in AssetTypes.h). Textures are referred to by asset id, an empty string meaning none. A value left
 // out takes OpenPBR's default, so a hand-written file need only give what it changes; the
 // editor writes them all, so that a file says everything about its material.
 //

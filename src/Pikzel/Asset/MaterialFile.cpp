@@ -27,6 +27,12 @@ constexpr std::string_view s_Format = "Pikzel Material";
 constexpr int64_t s_Version = 2;
 
 constexpr std::array<std::string_view, 3> s_AlphaModeNames = {"Opaque", "Mask", "Blend"};
+constexpr std::array<std::string_view, 2> s_GridSpaceNames = {"World", "Object"};
+
+// The most a grid's cells can be subdivided, and the sharpest blend between its projections:
+// beyond these the finer lines merge into a flat tone, and the blend is as sharp as it gets.
+constexpr uint32_t s_MaxGridSubdivisions = 1000;
+constexpr float s_MaxGridBlendSharpness = 100.0f;
 
 constexpr float s_Unlimited = std::numeric_limits<float>::infinity();
 
@@ -78,8 +84,8 @@ public:
       value = found->get<float>();
    }
 
-   // An index of refraction, which must be above 0 (an index below 1 is valid: a surface less
-   // dense than its surroundings).
+   // A value that must be above 0, such as an index of refraction (an index below 1 is valid:
+   // a surface less dense than its surroundings) or a size.
    void ReadPositiveFloat(const std::string_view key, float& value) const {
       float read = value;
       ReadFloat(key, read, 0.0f, s_Unlimited);
@@ -124,17 +130,34 @@ public:
       texture = *id;
    }
 
-   void ReadAlphaMode(AlphaMode& mode) const {
-      const auto found = m_Json.find("alpha_mode");
+   void ReadUint(const std::string_view key, uint32_t& value, const uint32_t min, const uint32_t max) const {
+      const auto found = m_Json.find(key);
+      if (found == m_Json.end()) {
+         return;
+      }
+      if (!found->is_number_integer() || found->get<int64_t>() < min || found->get<int64_t>() > max) {
+         throw std::runtime_error(std::format("'{}' has {}, which must be a whole number from {} to {}", key, found->dump(), min, max));
+      }
+      value = static_cast<uint32_t>(found->get<int64_t>());
+   }
+
+   // An enumerator, written as its name: names[i] is the name of the enumerator whose value is i.
+   template<typename Enum, std::size_t N>
+   void ReadChoice(const std::string_view key, const std::array<std::string_view, N>& names, Enum& value) const {
+      const auto found = m_Json.find(key);
       if (found == m_Json.end()) {
          return;
       }
       const std::string name = found->is_string() ? found->get<std::string>() : found->dump();
-      const auto known = std::ranges::find(s_AlphaModeNames, name);
-      if (known == s_AlphaModeNames.end()) {
-         throw std::runtime_error(std::format("'alpha_mode' is '{}', which must be Opaque, Mask or Blend", name));
+      const auto known = std::ranges::find(names, name);
+      if (known == names.end()) {
+         std::string choices;
+         for (std::size_t i = 0; i < N; ++i) {
+            choices += std::format("{}{}", i == 0 ? "" : (i == N - 1 ? " or " : ", "), names[i]);
+         }
+         throw std::runtime_error(std::format("'{}' is '{}', which must be {}", key, name, choices));
       }
-      mode = static_cast<AlphaMode>(known - s_AlphaModeNames.begin());
+      value = static_cast<Enum>(known - names.begin());
    }
 
    void ReadBool(const std::string_view key, bool& value) const {
@@ -220,6 +243,18 @@ WriteMaterialSource(const MaterialAsset& material) {
       {"alpha_mode", s_AlphaModeNames[static_cast<std::size_t>(material.alphaMode)]},
       {"alpha_cutoff", ToJsonNumber(material.alphaCutoff)},
       {"double_sided", material.isDoubleSided},
+      {"grid_enabled", material.grid.isEnabled},
+      {"grid_space", s_GridSpaceNames[static_cast<std::size_t>(material.grid.space)]},
+      {"grid_cell_size", ToJsonNumber(material.grid.cellSize)},
+      {"grid_line_width", ToJsonNumber(material.grid.lineWidth)},
+      {"grid_line_color", ToJsonNumbers(material.grid.lineColor)},
+      {"grid_subdivisions", material.grid.subdivisions},
+      {"grid_secondary_line_width", ToJsonNumber(material.grid.secondaryLineWidth)},
+      {"grid_secondary_strength", ToJsonNumber(material.grid.secondaryStrength)},
+      {"grid_checker_strength", ToJsonNumber(material.grid.checkerStrength)},
+      {"grid_floor_color", ToJsonNumbers(material.grid.floorColor)},
+      {"grid_wall_color", ToJsonNumbers(material.grid.wallColor)},
+      {"grid_blend_sharpness", ToJsonNumber(material.grid.blendSharpness)},
    };
    return json.dump(3) + "\n";
 }
@@ -232,8 +267,12 @@ WriteMaterialSource(const MaterialAsset& material) {
 // in water. The normal scales only stretch the normals' x and y, and the tangent rotation is an
 // angle, so any value is valid for them.
 //
-// The coat, fuzz, thin film, anisotropy and transmission fields, and the thickness, were added to
-// version 2 rather than starting version 3: each is optional, and its default leaves its layer
+// The grid fields describe the engine's procedural grid pattern (see MaterialGrid), which is not
+// part of OpenPBR. Its sizes and widths are in metres; a cell must have a size, but a line may
+// have no width, which hides it.
+//
+// The coat, fuzz, thin film, anisotropy and transmission fields, the thickness and the grid were
+// added to version 2 rather than starting version 3: each is optional, and its default leaves its layer
 // out, so every version 2 file written before them still means exactly what it did. A new
 // version is for a change that would make old files read differently.
 MaterialAsset
@@ -312,9 +351,22 @@ ParseMaterialSource(const std::string_view text) {
    reader.ReadFloat("occlusion_strength", material.occlusionStrength, 0.0f, 1.0f);
    reader.ReadFloat("thickness", material.transmissionThickness, 0.0f, s_Unlimited);
    reader.ReadTexture("thickness_texture", material.transmissionThicknessTexture);
-   reader.ReadAlphaMode(material.alphaMode);
+   reader.ReadChoice("alpha_mode", s_AlphaModeNames, material.alphaMode);
    reader.ReadFloat("alpha_cutoff", material.alphaCutoff, 0.0f, 1.0f);
    reader.ReadBool("double_sided", material.isDoubleSided);
+   MaterialGrid& grid = material.grid;
+   reader.ReadBool("grid_enabled", grid.isEnabled);
+   reader.ReadChoice("grid_space", s_GridSpaceNames, grid.space);
+   reader.ReadPositiveFloat("grid_cell_size", grid.cellSize);
+   reader.ReadFloat("grid_line_width", grid.lineWidth, 0.0f, s_Unlimited);
+   reader.ReadColor("grid_line_color", grid.lineColor, 1.0f);
+   reader.ReadUint("grid_subdivisions", grid.subdivisions, 1, s_MaxGridSubdivisions);
+   reader.ReadFloat("grid_secondary_line_width", grid.secondaryLineWidth, 0.0f, s_Unlimited);
+   reader.ReadFloat("grid_secondary_strength", grid.secondaryStrength, 0.0f, 1.0f);
+   reader.ReadFloat("grid_checker_strength", grid.checkerStrength, 0.0f, 1.0f);
+   reader.ReadColor("grid_floor_color", grid.floorColor, 1.0f);
+   reader.ReadColor("grid_wall_color", grid.wallColor, 1.0f);
+   reader.ReadFloat("grid_blend_sharpness", grid.blendSharpness, 1.0f, s_MaxGridBlendSharpness);
    return material;
 }
 

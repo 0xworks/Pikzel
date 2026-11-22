@@ -289,10 +289,10 @@ pikzel_add_shader(Pikzel Renderer/Shaders/ToneMap.slang ENTRY_POINTS VertexMain 
 pikzel_add_shader(Pikzel Renderer/Shaders/Bloom.slang ENTRY_POINTS DownsampleFirst Downsample Upsample)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
 
-# Imported by the shaders above (slangc finds it next to the importing file, and its
-# depfile rebuilds their outputs when it changes). Listed only so that it shows in IDEs.
-target_sources(Pikzel PRIVATE Renderer/Shaders/Pbr.slang)
-set_source_files_properties(Renderer/Shaders/Pbr.slang PROPERTIES HEADER_FILE_ONLY ON)
+# Imported by the shaders above (slangc finds them next to the importing file, and its
+# depfile rebuilds their outputs when they change). Listed only so that they show in IDEs.
+target_sources(Pikzel PRIVATE Renderer/Shaders/Pbr.slang Renderer/Shaders/GridPattern.slang)
+set_source_files_properties(Renderer/Shaders/Pbr.slang Renderer/Shaders/GridPattern.slang PROPERTIES HEADER_FILE_ONLY ON)
 
 # Engine headers are included by their path from src, e.g. "Pikzel/Core/Log.h".
 target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")

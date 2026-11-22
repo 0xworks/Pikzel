@@ -50,6 +50,46 @@ std::string_view GetAssetTypeName(AssetType type);
 // An image, with its mip chain, in the form ImageData describes.
 using TextureAsset = ImageData;
 
+// Where a material's grid pattern is laid out.
+enum class GridSpace : uint8_t {
+   // Fixed in the world: objects move through the grid, and lines continue from one object to
+   // the next, which helps judge distances when blocking out a level.
+   World,
+   // Fixed to the object, moving and turning with it. Cells are still measured in metres: the
+   // object's scale does not stretch them.
+   Object,
+};
+
+// A procedural grid drawn over a material's base color, for blocking out levels and prototyping:
+// lines around cells of a set size, optionally finer lines within them, a faint checkerboard, and
+// different tints for floors and walls. The pattern is projected along the three axes and
+// blended by the surface's normal, so it needs no texture coordinates. See GridPattern.slang.
+struct MaterialGrid {
+   bool isEnabled = false;
+   GridSpace space = GridSpace::World;
+   // The size of a cell, in metres.
+   float cellSize = 1.0f;
+   // In metres.
+   float lineWidth = 0.02f;
+   std::array<float, 3> lineColor = {0.05f, 0.05f, 0.05f};
+   // How many finer cells each cell is divided into along each side. 1 for no finer lines.
+   uint32_t subdivisions = 4;
+   // In metres.
+   float secondaryLineWidth = 0.01f;
+   // How strongly the finer lines show, 0 to 1.
+   float secondaryStrength = 0.5f;
+   // How much darker alternate cells are, 0 to 1.
+   float checkerStrength = 0.1f;
+   // Multiply the base color on surfaces facing up or down, and on the others.
+   std::array<float, 3> floorColor = {1.0f, 1.0f, 1.0f};
+   std::array<float, 3> wallColor = {0.8f, 0.8f, 0.8f};
+   // At least 1: how sharply the pattern and the tints change between surfaces facing along
+   // different axes. Higher confines the blend to surfaces near 45 degrees.
+   float blendSharpness = 8.0f;
+
+   bool operator==(const MaterialGrid&) const = default;
+};
+
 // An OpenPBR material, as MaterialData describes, but referring to its textures by AssetId
 // rather than by index into a model's images.
 struct MaterialAsset {
@@ -126,6 +166,7 @@ struct MaterialAsset {
    AlphaMode alphaMode = AlphaMode::Opaque;
    float alphaCutoff = 0.5f;
    bool isDoubleSided = false;
+   MaterialGrid grid;
 
    bool operator==(const MaterialAsset&) const = default;
 };

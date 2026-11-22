@@ -72,6 +72,13 @@ TEST_CASE("Each optional layer sets its feature bit only when it is used", "[ren
       material.thinFilmWeight = 1.0f;
       CHECK(pk::GetMaterialFeatures(material) == pk::MaterialFeatureThinFilm);
    }
+
+   SECTION("grid") {
+      material.grid.cellSize = 0.5f;
+      CHECK(pk::GetMaterialFeatures(material) == 0);
+      material.grid.isEnabled = true;
+      CHECK(pk::GetMaterialFeatures(material) == pk::MaterialFeatureGrid);
+   }
 }
 
 

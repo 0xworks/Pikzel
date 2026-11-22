@@ -18,18 +18,16 @@
 //
 // The lines
 // ---------
-// Lines follow Ben Golus's "pristine grid" (https://bgolus.medium.com/the-best-darn-grid-shader-yet-727f9278b9d8).
-// A line has a fixed width in world units, as a fraction of its cell. Where that is less than a
-// pixel, the line is drawn one pixel wide and faded in proportion, so its coverage stays what
-// the true width would give. Far away, where a cell shrinks below a couple of pixels and
-// separate lines would only alias into moire, the grid fades to that same coverage as a flat
-// tone. Each axis of the plane is measured separately, from the screen-space derivatives of
-// the grid coordinate, so lines seen at a grazing angle are treated by how thin they look along
-// their width, not along their length.
+// Lines follow Ben Golus's "pristine grid" (see PristineGridLines in
+// Renderer/Shaders/GridPattern.slang, which materials with a grid pattern share): each line keeps
+// a fixed width in world units, and fades to a flat tone where its cells shrink below a couple of
+// pixels, rather than aliasing into moire.
 //
 // The register spaces must match the pipeline in ViewportGrid.cpp:
 //
 //   space0  push constants  (b0)   the inverse view-projection and the colors
+
+import GridPattern;
 
 struct GridConstants {
    // From clip space to the grid's space: world space, unless the grid has been moved (see
@@ -71,40 +69,6 @@ VertexOutput VertexMain(uint vertexId : SV_VertexID) {
    output.position = float4(position, 0.0, 1.0);
    output.clipPosition = position;
    return output;
-}
-
-// The coverage of the lines through each axis's integer coordinates, per axis, before they are
-// combined: x for the lines of constant uv.x, y for those of constant uv.y. lineWidth is a
-// fraction of a cell.
-float2 PristineGridLines(const float2 uv, const float2 lineWidth) {
-   // How far uv moves per pixel, along each axis of the grid.
-   const float4 uvDdxy = float4(ddx(uv), ddy(uv));
-   const float2 uvDeriv = float2(length(uvDdxy.xz), length(uvDdxy.yw));
-
-   // Lines wider than half a cell are drawn as the gaps between narrower ones, inverted, so
-   // that the clamp below works the same way for both.
-   const bool2 isInverted = lineWidth > 0.5;
-   const float2 targetWidth = select(isInverted, 1.0 - lineWidth, lineWidth);
-   // At least a pixel wide, so the line never breaks up, and at most half a cell.
-   const float2 drawWidth = clamp(targetWidth, uvDeriv, 0.5);
-   // A pixel and a half of smoothing on each side.
-   const float2 lineAa = max(uvDeriv, 0.000001) * 1.5;
-
-   // Distance from the nearest line, as a fraction of half a cell: 0 on a line, 1 midway.
-   float2 gridUv = abs(frac(uv) * 2.0 - 1.0);
-   gridUv = select(isInverted, gridUv, 1.0 - gridUv);
-   float2 lines = smoothstep(drawWidth + lineAa, drawWidth - lineAa, gridUv);
-   // A line drawn wider than its true width fades to keep the same coverage.
-   lines *= saturate(targetWidth / drawWidth);
-   // As a cell shrinks from two pixels to one, fade to the flat coverage the lines average to.
-   lines = lerp(lines, targetWidth, saturate(uvDeriv * 2.0 - 1.0));
-   return select(isInverted, 1.0 - lines, lines);
-}
-
-// Lines of both axes combined: where they cross, coverage adds without going over 1.
-float PristineGrid(const float2 uv, const float lineWidth) {
-   const float2 lines = PristineGridLines(uv, float2(lineWidth, lineWidth));
-   return lerp(lines.x, 1.0, lines.y);
 }
 
 // Standard "over" compositing of straight (not premultiplied) colors.
