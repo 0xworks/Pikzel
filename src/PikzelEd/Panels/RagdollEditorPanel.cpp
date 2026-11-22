@@ -347,6 +347,9 @@ RagdollEditorPanel::DrawFit() {
    if (m_Meshes.empty()) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("No meshes are skinned to the ragdoll's skeleton.");
+   } else {
+      ImGui::TextUnformatted("Meshes");
+      ImGui::SetItemTooltip("The meshes skinned to the ragdoll's skeleton. Each bone's shape is fitted around the ticked meshes' vertices that bone moves.");
    }
    for (size_t i = 0; i < m_Meshes.size(); ++i) {
       const ScopedId id(static_cast<int>(i));
@@ -363,17 +366,20 @@ RagdollEditorPanel::DrawFit() {
    }
    {
       const ScopedDisabled disabled(m_Edited.skeleton.IsNull());
-      if (ImGui::Button("Fit")) {
+      // The ### suffix keeps the button's ID stable while its label changes, and distinct from the
+      // "Fit" section header.
+      const bool isSkeletonOnly = chosen.empty();
+      if (ImGui::Button(isSkeletonOnly ? "Fit to Skeleton###FitButton" : "Fit to Meshes###FitButton")) {
          try {
             m_Edited.ragdoll.bones = FitRagdollToMeshes(m_Database, m_Edited.skeleton, chosen).bones;
             m_SelectedBone.reset();
-            m_Message = std::format("Fitted {} bones to {} meshes.", m_Edited.ragdoll.bones.size(), chosen.size());
+            m_Message = isSkeletonOnly ? std::format("Fitted {} bones to the skeleton.", m_Edited.ragdoll.bones.size()) : std::format("Fitted {} bones to {} meshes.", m_Edited.ragdoll.bones.size(), chosen.size());
          } catch (const std::exception& e) {
             m_Message = std::format("Cannot fit the ragdoll: {}", e.what());
          }
       }
+      ImGui::SetItemTooltip(isSkeletonOnly ? "Replace every bone with a fit to the skeleton alone: shapes sized from each bone's length, and default limits and relaxed rotations. Tick a mesh to fit shapes around its vertices instead. The ragdoll's own settings are kept. Revert undoes it." : "Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and relaxed rotations. The ragdoll's own settings are kept. Revert undoes it.");
    }
-   ImGui::SetItemTooltip("Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and relaxed rotations. The ragdoll's own settings are kept. Revert undoes it.");
 }
 
 
