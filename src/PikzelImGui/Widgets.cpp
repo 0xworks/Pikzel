@@ -1,6 +1,7 @@
 #include "PikzelImGui/Widgets.h"
 #include "Pikzel/Renderer/Color.h"
 #include "PikzelImGui/DuotoneIcons.h"
+#include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
@@ -37,9 +38,22 @@ BeginRow(const char* label) {
 }
 
 
-// The EditResult of the widget just drawn.
+// Draws a border around the widget just drawn while it is being dragged or typed into, so it
+// is clear which value is changing. ImGui has no color for an active frame's border, and
+// turning on FrameBorderSize would put a border on every frame all the time.
+void
+OutlineIfActive() {
+   if (ImGui::IsItemActive()) {
+      ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(Theme::EditingOutline), ImGui::GetStyle().FrameRounding, 1_lp);
+   }
+}
+
+
+// The EditResult of the field just drawn. Every editable field goes through here straight
+// after it is drawn, so this is also where it gets its outline while in use.
 EditResult
 GetItemResult(const bool isChanged) {
+   OutlineIfActive();
    return {
       .isChanged = isChanged,
       .isStarted = ImGui::IsItemActivated(),
@@ -341,7 +355,7 @@ Icon(const DuotoneIcon& icon) {
 // drawn over it. Being an ImGui item, it is disabled by ScopedDisabled like any other, and
 // ImGui's disabled alpha fades what is drawn here too.
 bool
-IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, const bool isSelected) {
+IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, const bool isSelected, const IconButtonFill& selectedFill) {
    const float squareSize = ImGui::GetFrameHeight();
    const bool isClicked = ImGui::InvisibleButton(id, {squareSize, squareSize});
    const bool isHovered = ImGui::IsItemHovered();
@@ -350,7 +364,7 @@ IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, const b
 
    std::optional<ImVec4> fill;
    if (isSelected) {
-      fill = isHeld ? Theme::AccentActive : (isHovered ? Theme::AccentHovered : Theme::Accent);
+      fill = isHeld ? selectedFill.activeColor : (isHovered ? selectedFill.hoveredColor : selectedFill.color);
    } else if (isHeld) {
       fill = Theme::Background4;
    } else if (isHovered) {
@@ -362,8 +376,8 @@ IconButton(const char* id, const DuotoneIcon& icon, const char* tooltip, const b
    if (fill) {
       drawList.AddRectFilled(min, ImGui::GetItemRectMax(), ImGui::GetColorU32(*fill), ImGui::GetStyle().FrameRounding);
    }
-   // On the accent fill, the icon's accent background layer would disappear, so it is drawn
-   // faintly in the foreground's color instead, as Phosphor itself draws it.
+   // On a selected button's fill, the icon's accent background layer would disappear or clash,
+   // so it is drawn faintly in the foreground's color instead, as Phosphor itself draws it.
    const ImVec4 background = isSelected ? Theme::WithAlpha(Theme::IconForeground, 0.3f) : Theme::IconBackground;
    DrawIcon(drawList, GetIconTopLeft(min), GetIconSize(), icon, ImGui::GetColorU32(Theme::IconForeground), ImGui::GetColorU32(background));
    return isClicked;

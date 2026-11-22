@@ -482,7 +482,7 @@ ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) const {
    std::optional<ImVec2> previous;
    for (const Breadcrumb& breadcrumb : m_Trail) {
       const std::optional<ImVec2> point = toScreen(breadcrumb.Position);
-      // In the selection outline's orange, which stands out against the grid and the sky, fading
+      // In the selection outline's color, which stands out against the grid and the sky, fading
       // out over the breadcrumb's lifetime, faster towards the end.
       const float life = 1.0f - breadcrumb.Age / s_BreadcrumbLifetime;
       const ImU32 color = ImGui::GetColorU32(Theme::WithAlpha(Theme::SelectionOutline, life * life));

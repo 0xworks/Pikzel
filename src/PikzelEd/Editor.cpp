@@ -1320,9 +1320,9 @@ Editor::DrawScriptsMenu() {
 
 
 // Play, pause and step buttons in the middle of the menu bar, where they are always to hand, as
-// in other engines' editors. While playing, the play button becomes Stop and is filled with the
-// accent, so that it is obvious the scene is not the one being edited. The pause button is
-// filled while paused.
+// in other engines' editors. While playing, the play button becomes Stop and is filled with
+// coral (Theme::Playing), so that it is obvious the scene is not the one being edited. The pause
+// button is filled with the accent while paused, like any other toggle that is on.
 void
 Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested) {
    const ImGuiStyle& style = ImGui::GetStyle();
@@ -1332,7 +1332,8 @@ Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequest
    // The IDs are apart from the Play menu beside them, which would otherwise share the play
    // button's ID and take its clicks.
    if (IsPlaying()) {
-      isPlayToggleRequested |= Widgets::IconButton("##StopButton", DuotoneIcons::Stop, "Stop playing, and put the scene back as it was (Ctrl+P)", true);
+      const Widgets::IconButtonFill playingFill = {.color = Theme::Playing, .hoveredColor = Theme::PlayingHovered, .activeColor = Theme::PlayingActive};
+      isPlayToggleRequested |= Widgets::IconButton("##StopButton", DuotoneIcons::Stop, "Stop playing, and put the scene back as it was (Ctrl+P)", true, playingFill);
    } else {
       isPlayToggleRequested |= Widgets::IconButton("##PlayButton", DuotoneIcons::Play, "Play the scene as the game would (Ctrl+P)");
    }

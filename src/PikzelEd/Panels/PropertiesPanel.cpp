@@ -1587,8 +1587,15 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
 const ComponentDescription*
 PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const float width = ImGui::GetContentRegionAvail().x;
-   if (ImGui::Button(PKZL_ICON_PLUS " Add Component", {width, 0.0f})) {
-      ImGui::OpenPopup("AddComponent");
+   {
+      // Adding a component is the main thing to do from here, so the button has the accent, as
+      // the launcher's New Project button does.
+      const ScopedColor button(ImGuiCol_Button, Theme::Accent);
+      const ScopedColor hovered(ImGuiCol_ButtonHovered, Theme::AccentHovered);
+      const ScopedColor active(ImGuiCol_ButtonActive, Theme::AccentActive);
+      if (ImGui::Button(PKZL_ICON_PLUS " Add Component", {width, 0.0f})) {
+         ImGui::OpenPopup("AddComponent");
+      }
    }
    if (!ImGui::BeginPopup("AddComponent")) {
       return nullptr;
