@@ -136,11 +136,10 @@ EnvironmentMaps::EnvironmentMaps(GraphicsDevice& device, const HdrImageData* ima
    // Descriptor sets are written before recording starts and must stay alive until the GPU
    // has finished, so one is made for every pass up front.
    //
-   // They come from a pool of their own, destroyed with them once the GPU has finished. Made
-   // from the device's pool they could never be given back, and since the sky's maps are
-   // made again whenever its colors are edited (every frame while a color is dragged), the
-   // device's pool would soon run out. Each pass's set holds at most one output, one input
-   // and one sampler, so a pool with that many of each per set always has room.
+   // They come from a pool of their own, destroyed with them once the GPU has finished, so
+   // the dozen or so sets the passes need at once never take room in the device's fixed-size
+   // pool (see DescriptorPool). Each pass's set holds at most one output, one input and one
+   // sampler, so a pool with that many of each per set always has room.
    const uint32_t setCount = 1 + (m_EnvironmentCube.GetMipCount() - 1) + s_SpecularMipCount + 1 + 1;
    const DescriptorPool pool(device, {.setCount = setCount, .textureCount = setCount, .samplerCount = setCount, .storageTextureCount = setCount});
 

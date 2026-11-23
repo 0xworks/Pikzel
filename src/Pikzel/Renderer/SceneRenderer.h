@@ -255,8 +255,9 @@ private:
    // colour" above).
    //
    // The bloom and scene colour passes' sets are made once, one for each pass the longest chain can have, and
-   // pointed at the new textures when those are made again. Sets are never given back to the
-   // device's pool (see DescriptorSet), so making new ones on every resize would use it up.
+   // pointed at the new textures when those are made again. New sets on every resize would have
+   // to wait for the frames in flight to finish before the old ones could be reused (see
+   // DescriptorSet), while rewriting these only needs the wait the textures need anyway.
    struct ViewResources {
       Buffer frameConstants;
       DescriptorSet frameSet;

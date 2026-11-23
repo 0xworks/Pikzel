@@ -276,18 +276,8 @@ ImGuiRenderer::UpdateTexture(ImTextureData& textureData) {
       }
       Texture texture(m_Device, {.width = static_cast<uint32_t>(textureData.Width), .height = static_cast<uint32_t>(textureData.Height), .format = Format::RGBA8Unorm}, GetPixels(textureData));
 
-      // A recycled set belonged to a texture unused for at least m_FramesInFlight frames
-      // (see below), so the GPU has finished with it and it can be rewritten.
-      std::unique_ptr<ManagedTexture> managed;
-      if (!m_FreeSets.empty()) {
-         DescriptorSet set = std::move(m_FreeSets.back());
-         m_FreeSets.pop_back();
-         set.SetTexture(s_TextureRange, texture);
-         managed = std::make_unique<ManagedTexture>(std::move(texture), std::move(set));
-      } else {
-         DescriptorSet set = CreateTextureSet(texture);
-         managed = std::make_unique<ManagedTexture>(std::move(texture), std::move(set));
-      }
+      DescriptorSet set = CreateTextureSet(texture);
+      auto managed = std::make_unique<ManagedTexture>(std::move(texture), std::move(set));
 
       textureData.SetTexID(ToTextureId(managed->set));
       textureData.BackendUserData = managed.release();
@@ -314,8 +304,10 @@ ImGuiRenderer::UpdateTexture(ImTextureData& textureData) {
 
 void
 ImGuiRenderer::DestroyTexture(ImTextureData& textureData) {
-   std::unique_ptr<ManagedTexture> managed(static_cast<ManagedTexture*>(textureData.BackendUserData));
-   m_FreeSets.push_back(std::move(managed->set));
+   // The callers make sure the GPU has finished with the texture (UpdateTexture waits until it
+   // has gone unused for every frame in flight, the destructor for the GPU to go idle), so its
+   // descriptor set can go back to the device for reuse.
+   const std::unique_ptr<ManagedTexture> managed(static_cast<ManagedTexture*>(textureData.BackendUserData));
    textureData.BackendUserData = nullptr;
    textureData.SetTexID(ImTextureID_Invalid);
    textureData.SetStatus(ImTextureStatus_Destroyed);

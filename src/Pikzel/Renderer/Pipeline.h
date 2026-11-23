@@ -83,8 +83,9 @@ struct DescriptorSetLayout {
 // between draws or dispatches at no more cost than that.
 //
 // For buffers that change with every draw or dispatch, such as the source and destination of
-// one mesh's skinning. A descriptor set for each would have to be allocated for good (see
-// DescriptorSet), which is no use for buffers that come and go with the assets.
+// one mesh's skinning. A descriptor set for each would have to be made per mesh and kept, and
+// rewritten only when no frame in flight uses it (see DescriptorSet), which is no use for
+// buffers that come and go with the assets.
 //
 // Only buffers can be root descriptors: ConstantBuffer, StructuredBuffer or
 // StorageStructuredBuffer. A ConstantBuffer one must not use register b0, which the push
@@ -240,12 +241,17 @@ public:
    nri::Pipeline& GetNriPipeline() const;
    nri::PipelineLayout& GetNriPipelineLayout() const;
 
+   // Identifies the pipeline layout to the device's DescriptorSetRecycler, which keeps the
+   // descriptor sets of destroyed DescriptorSets for reuse with the same layout.
+   uint64_t GetLayoutId() const;
+
 private:
    void Release();
 
    GraphicsDevice* m_Device = nullptr;
    nri::PipelineLayout* m_PipelineLayout = nullptr;
    nri::Pipeline* m_Pipeline = nullptr;
+   uint64_t m_LayoutId = 0;
    std::vector<DescriptorSetLayout> m_DescriptorSetLayouts;
    std::vector<RootDescriptor> m_RootDescriptors;
    uint32_t m_VertexStride = 0;

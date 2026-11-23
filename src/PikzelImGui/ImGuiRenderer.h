@@ -90,10 +90,6 @@ private:
    Sampler m_Sampler;
    uint32_t m_FramesInFlight = 0;
    std::vector<FrameBuffers> m_FrameBuffers;
-
-   // Descriptor sets are never returned to the device's pool (see DescriptorSet), so those of
-   // destroyed textures are kept here and reused.
-   std::vector<DescriptorSet> m_FreeSets;
 };
 
 // An engine texture made drawable by Dear ImGui: ImGui::Image(image.GetId(), size).

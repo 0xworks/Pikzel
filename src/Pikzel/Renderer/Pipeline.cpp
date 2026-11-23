@@ -280,6 +280,7 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
       Release();
       CheckNri(result, "CreateGraphicsPipeline");
    }
+   m_LayoutId = device.GetDescriptorSetRecycler().AddLayout();
 }
 
 
@@ -305,6 +306,7 @@ Pipeline::Pipeline(GraphicsDevice& device, const ComputePipelineSettings& settin
       Release();
       CheckNri(result, "CreateComputePipeline");
    }
+   m_LayoutId = device.GetDescriptorSetRecycler().AddLayout();
 }
 
 
@@ -317,6 +319,7 @@ Pipeline::Pipeline(Pipeline&& other) noexcept
 : m_Device(std::exchange(other.m_Device, nullptr))
 , m_PipelineLayout(std::exchange(other.m_PipelineLayout, nullptr))
 , m_Pipeline(std::exchange(other.m_Pipeline, nullptr))
+, m_LayoutId(std::exchange(other.m_LayoutId, 0))
 , m_DescriptorSetLayouts(std::exchange(other.m_DescriptorSetLayouts, {}))
 , m_RootDescriptors(std::exchange(other.m_RootDescriptors, {}))
 , m_VertexStride(std::exchange(other.m_VertexStride, 0))
@@ -331,6 +334,7 @@ Pipeline::operator=(Pipeline&& other) noexcept {
       m_Device = std::exchange(other.m_Device, nullptr);
       m_PipelineLayout = std::exchange(other.m_PipelineLayout, nullptr);
       m_Pipeline = std::exchange(other.m_Pipeline, nullptr);
+      m_LayoutId = std::exchange(other.m_LayoutId, 0);
       m_DescriptorSetLayouts = std::exchange(other.m_DescriptorSetLayouts, {});
       m_RootDescriptors = std::exchange(other.m_RootDescriptors, {});
       m_VertexStride = std::exchange(other.m_VertexStride, 0);
@@ -383,10 +387,20 @@ Pipeline::GetNriPipelineLayout() const {
 }
 
 
+uint64_t
+Pipeline::GetLayoutId() const {
+   return m_LayoutId;
+}
+
+
 // The caller is responsible for making sure the GPU is no longer using the pipeline.
 void
 Pipeline::Release() {
    if (m_Device) {
+      if (m_LayoutId != 0) {
+         m_Device->GetDescriptorSetRecycler().RemoveLayout(m_LayoutId);
+         m_LayoutId = 0;
+      }
       const auto& nri = m_Device->GetNri();
       nri.DestroyPipeline(m_Pipeline);
       nri.DestroyPipelineLayout(m_PipelineLayout);
