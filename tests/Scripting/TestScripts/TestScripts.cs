@@ -85,6 +85,25 @@ public class TimeScript : Script {
 }
 
 
+// Draws with DebugDraw: on the first frame a line, a cross (three lines) and a line that is not
+// finite, which the engine refuses; on every later frame a single line, so a test can tell that
+// the first frame's were cleared.
+public class DebugDrawScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      ++_frame;
+      if (_frame == 1) {
+         DebugDraw.Line(new Vector3(1.0f, 2.0f, 3.0f), new Vector3(4.0f, 5.0f, 6.0f), new Color(0.25f, 0.5f, 0.75f, 0.5f));
+         DebugDraw.Cross(Vector3.Zero, 2.0f, Color.Red);
+         DebugDraw.Line(Vector3.Zero, new Vector3(float.NaN, 0.0f, 0.0f), Color.White);
+      } else {
+         DebugDraw.Ray(Vector3.Zero, Vector3.UnitY, Color.Green);
+      }
+   }
+}
+
+
 // Works the camera stack over three frames, logging the active camera after each step:
 //
 //  1. The primary camera, then the cutscene's once it is pushed.

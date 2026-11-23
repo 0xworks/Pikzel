@@ -21,11 +21,13 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -405,6 +407,41 @@ TEST_CASE("Scripts read and switch the active camera", "[Scripting]") {
                                                   "Cameras 3 active=Main Camera",
                                                }));
    CHECK(capture.Contains("A script pushed entity 'Director', which has no Camera"));
+}
+
+
+TEST_CASE("Scripts draw debug lines for one frame", "[Scripting]") {
+   ScriptFixture fixture;
+   fixture.AddScripted("Drawer", "Tests.DebugDrawScript");
+   CHECK(fixture.scripts->GetDebugLines().empty());
+
+   // The line, as given, and the cross's three; the line that is not finite is refused.
+   fixture.Frame();
+   const std::span<const DebugLine> first = fixture.scripts->GetDebugLines();
+   REQUIRE(first.size() == 4);
+   CHECK(AreClose(rtm::vector_get_x(first[0].from), 1.0f));
+   CHECK(AreClose(rtm::vector_get_y(first[0].from), 2.0f));
+   CHECK(AreClose(rtm::vector_get_z(first[0].from), 3.0f));
+   CHECK(AreClose(rtm::vector_get_x(first[0].to), 4.0f));
+   CHECK(AreClose(rtm::vector_get_z(first[0].to), 6.0f));
+   CHECK(first[0].color == std::array{0.25f, 0.5f, 0.75f, 0.5f});
+   CHECK(AreClose(rtm::vector_get_x(first[1].from), -1.0f));
+   CHECK(AreClose(rtm::vector_get_x(first[1].to), 1.0f));
+
+   // The next frame's scripts start from nothing.
+   fixture.Frame();
+   const std::span<const DebugLine> second = fixture.scripts->GetDebugLines();
+   REQUIRE(second.size() == 1);
+   CHECK(AreClose(rtm::vector_get_y(second[0].to), 1.0f));
+
+   // Paused, scripts do not run, and the last frame's lines stay.
+   fixture.world.SetPaused(true);
+   fixture.Frame();
+   CHECK(fixture.scripts->GetDebugLines().size() == 1);
+
+   // Stopping play clears them.
+   fixture.scripts->Reset();
+   CHECK(fixture.scripts->GetDebugLines().empty());
 }
 
 

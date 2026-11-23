@@ -74,6 +74,16 @@ struct ScriptTransform {
 static_assert(sizeof(ScriptVector2) == 8 && sizeof(ScriptVector3) == 12 && sizeof(ScriptQuaternion) == 16, "Script math types must be packed floats, as System.Numerics lays them out");
 static_assert(offsetof(ScriptTransform, rotation) == 12 && offsetof(ScriptTransform, scale) == 28 && sizeof(ScriptTransform) == 40, "ScriptTransform must have no padding");
 
+// A linear color with alpha (Pikzel.Color), as the renderer's debug lines take it.
+struct ScriptColor {
+   float r = 1.0f;
+   float g = 1.0f;
+   float b = 1.0f;
+   float a = 1.0f;
+};
+
+static_assert(sizeof(ScriptColor) == 16, "ScriptColor must be four packed floats");
+
 // A Guid (see Core/Guid.h), such as an asset's id (Pikzel.AssetId): two 64-bit halves, high first,
 // as the engine's own Guid is.
 struct ScriptGuid {
@@ -341,6 +351,12 @@ struct NativeApi {
    int32_t (*setAnimatorQuaternion)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptQuaternion* value);
    int32_t (*fireAnimatorTrigger)(ScriptContext* context, uint64_t entity, const char* name, int32_t length);
    int32_t (*setAnimatorTarget)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, uint64_t target);
+
+   // Debug drawing (Pikzel.DebugDraw). drawLine adds a line, in world space, to those drawn over
+   // the scene until scripts next run (see ScriptSystem::GetDebugLines): a script draws its lines
+   // every frame it wants them seen. A line with a coordinate or color that is not finite is
+   // refused, as is any line past the frame's limit.
+   int32_t (*drawLine)(ScriptContext* context, const ScriptVector3* from, const ScriptVector3* to, const ScriptColor* color);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),
@@ -493,6 +509,7 @@ struct InteropLayout {
    int32_t loadSize = sizeof(ScriptLoad);
    int32_t loadResultSize = sizeof(ScriptLoadResult);
    int32_t guidSize = sizeof(ScriptGuid);
+   int32_t colorSize = sizeof(ScriptColor);
 };
 
 // The managed entry point fetched through hostfxr (Pikzel.Interop.Bootstrap.Initialize). Every

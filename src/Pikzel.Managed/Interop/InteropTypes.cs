@@ -244,6 +244,8 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, byte*, int, Quaternion*, int> SetAnimatorQuaternion;
    public delegate* unmanaged<void*, ulong, byte*, int, int> FireAnimatorTrigger;
    public delegate* unmanaged<void*, ulong, byte*, int, ulong, int> SetAnimatorTarget;
+
+   public delegate* unmanaged<void*, Vector3*, Vector3*, Color*, int> DrawLine;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
@@ -293,6 +295,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int LoadSize;
    public int LoadResultSize;
    public int GuidSize;
+   public int ColorSize;
 
    public static InteropLayout Expected {
       get {
@@ -322,6 +325,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             LoadSize = sizeof(ScriptLoad),
             LoadResultSize = sizeof(ScriptLoadResult),
             GuidSize = sizeof(AssetId),
+            ColorSize = sizeof(Color),
          };
       }
    }
@@ -345,7 +349,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && BlastSize == other.BlastSize && CharacterStateSize == other.CharacterStateSize
          && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize
-         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize;
+         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize;
    }
 
    public override bool Equals(object? other) => other is InteropLayout layout && Equals(layout);

@@ -86,6 +86,8 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Created.clear();
    m_CreatedFields.clear();
    m_Updated.clear();
+   // Lines last until scripts next run, so they stay on screen while the game is paused.
+   m_DebugLines.lines.clear();
 
    // Instances whose entity, or Script, has gone, or now names another class.
    Scene& scene = context.scene;
@@ -220,9 +222,17 @@ ScriptSystem::Reset() {
    m_ReportedStaleHandles.clear();
    m_ReportedMissingComponents.clear();
    m_PendingDestroys.clear();
+   // After OnDestroy, which may draw: nothing scripts drew should outlive play.
+   m_DebugLines = {};
    m_ElapsedTime = 0.0f;
    // Session 0 is never used, so that no live entity's script handle is ever 0, the null handle.
    m_Session = m_Session == std::numeric_limits<uint32_t>::max() ? 1 : m_Session + 1;
+}
+
+
+std::span<const DebugLine>
+ScriptSystem::GetDebugLines() const {
+   return m_DebugLines.lines;
 }
 
 
@@ -341,6 +351,7 @@ ScriptSystem::MakeContext() {
       .queryResults = m_QueryResults,
       .components = m_Components,
       .ragdolls = m_Ragdolls,
+      .debugLines = &m_DebugLines,
    };
 }
 

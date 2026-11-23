@@ -12,6 +12,7 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <format>
@@ -357,6 +358,41 @@ RemoveCamera(ScriptContext* context, const uint64_t camera) {
    }
 }
 
+
+// A NaN or infinity reaching the renderer would draw a line across the screen, or nothing, with
+// no hint why, so such a line is refused here, where it can be told to the script.
+int32_t
+DrawLine(ScriptContext* context, const ScriptVector3* from, const ScriptVector3* to, const ScriptColor* color) {
+   try {
+      if (!IsScriptContextValid(context) || !from || !to || !color || !context->debugLines) {
+         return 0;
+      }
+      const std::array values = {from->x, from->y, from->z, to->x, to->y, to->z, color->r, color->g, color->b, color->a};
+      if (!std::ranges::all_of(values, [](const float value) {
+             return std::isfinite(value);
+          })) {
+         return 0;
+      }
+      ScriptDebugLines& debugLines = *context->debugLines;
+      if (debugLines.lines.size() >= ScriptDebugLines::MaxLines) {
+         if (!debugLines.isLimitReported) {
+            debugLines.isLimitReported = true;
+            PKZL_LOG_WARN("Scripts drew more than {} debug lines in one frame. The rest were dropped.", ScriptDebugLines::MaxLines);
+         }
+         return 0;
+      }
+      debugLines.lines.push_back({
+         .from = rtm::vector_set(from->x, from->y, from->z, 1.0f),
+         .to = rtm::vector_set(to->x, to->y, to->z, 1.0f),
+         .color = {color->r, color->g, color->b, color->a},
+      });
+      return 1;
+   } catch (...) {
+      ReportScriptApiException("DrawLine");
+      return 0;
+   }
+}
+
 }
 
 
@@ -459,6 +495,7 @@ SetScriptApiFunctions(NativeApi& api) {
    api.getActiveCamera = &GetActiveCamera;
    api.pushCamera = &PushCamera;
    api.removeCamera = &RemoveCamera;
+   api.drawLine = &DrawLine;
 }
 
 }

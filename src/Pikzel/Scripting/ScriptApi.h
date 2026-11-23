@@ -1,9 +1,11 @@
 #pragma once
 
+#include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <set>
 #include <span>
@@ -15,8 +17,8 @@
 
 // The engine API that C# scripts call (the functions of NativeApi), and the context it works in.
 // Internal to src/Pikzel/Scripting: the script system makes the context, and the script host puts
-// the functions in the table it gives managed code. ScriptApi.cpp has the entity, transform and
-// input functions; ScriptPhysicsApi.cpp the physics ones; ScriptComponentApi.cpp the component
+// the functions in the table it gives managed code. ScriptApi.cpp has the entity, transform,
+// input, camera and debug drawing functions; ScriptPhysicsApi.cpp the physics ones; ScriptComponentApi.cpp the component
 // ones.
 namespace Pikzel {
 
@@ -25,6 +27,18 @@ class InputMap;
 class PhysicsWorld;
 class RagdollSystem;
 class Scene;
+
+// The lines scripts have drawn since scripts last started running (see drawLine in NativeApi).
+// The script system owns them, and clears them at the start of each frame's scripts.
+struct ScriptDebugLines {
+   // A limit on lines a frame, so that a script drawing in a runaway loop fills a log line rather
+   // than memory. Far more than anything meant to be read on screen.
+   static constexpr size_t MaxLines = 100'000;
+
+   std::vector<DebugLine> lines;
+   // Whether the limit has been reported, so that a script hitting it every frame logs it once.
+   bool isLimitReported = false;
+};
 
 // What the native API functions work on (ScriptContext in ScriptInterop.h is this). The script
 // system makes one on the stack for each call into managed code, and managed code hands it back
@@ -53,6 +67,9 @@ struct ScriptContext {
    // The characters' ragdolls, for the ragdoll functions. Null where there are none (a context
    // made outside a World), which they report.
    RagdollSystem* ragdolls = nullptr;
+   // Where drawLine adds lines. Null where nothing collects them (a context made outside a script
+   // system), in which case lines are refused.
+   ScriptDebugLines* debugLines = nullptr;
 };
 
 // A script handle for entity in the given session, and back. FromScriptHandle returns null for a
@@ -60,7 +77,7 @@ struct ScriptContext {
 uint64_t ToScriptHandle(Entity entity, uint32_t session);
 Entity FromScriptHandle(const ScriptContext& context, uint64_t handle);
 
-// Fills in the entity, transform, input and camera functions of api.
+// Fills in the entity, transform, input, camera and debug drawing functions of api.
 void SetScriptApiFunctions(NativeApi& api);
 
 // Fills in the physics functions of api: bodies, queries and characters.
