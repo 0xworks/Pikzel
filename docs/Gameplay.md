@@ -99,7 +99,7 @@ so a yaw of 0 puts the camera on the pivot's +Z side, looking towards -Z, and a 
 
 The camera is placed in LateUpdate, after root motion has moved the target this frame. It may be a child of anything, the character included: it is placed in world space, and its local Transform is worked out from its parent's (`RelativeTransform`), so its parent turning does not swing it round.
 
-Nothing stops the camera passing through walls yet. A spring arm, which pulls the camera in towards the pivot when something is in the way, needs collision queries, and comes with physics.
+Nothing stops the camera passing through walls yet. A spring arm, which pulls the camera in towards the pivot when something is in the way, is the fix, and `PhysicsWorld::CastSphere` now gives it the query it needs (see [Not yet](#not-yet)).
 
 ### Trigger volumes
 
@@ -140,14 +140,13 @@ Nothing here needs C#: a game can be written entirely in C++. What it cannot do 
 
 ## C# scripts
 
-C# scripts run as one more gameplay system, `ScriptSystem` (see [Scripting.md](Scripting.md#scripts-on-entities)), added after the engine's own. It does not own the .NET runtime: the program does (`ScriptHost`), and hands it to the system. Its Update works out which entities' scripts to destroy, create and update, and makes one call into managed code for all of them, rather than one per script, which keeps the cost of crossing between native and managed code down. A script instance is created the first time its entity's `Script` component is seen, which covers play starting and entities given a script during play alike, and `Reset` destroys the instances when play stops. Scripts have `OnUpdate` only, for now; an `OnLateUpdate`, from the system's LateUpdate in the same way, will come with the first script that needs it.
+C# scripts run as one more gameplay system, `ScriptSystem` (see [Scripting.md](Scripting.md#scripts-on-entities)), added after the engine's own. It does not own the .NET runtime: the program does (`ScriptHost`), and hands it to the system. Its Update works out which entities' scripts to destroy, create and update, and makes one call into managed code for all of them, rather than one per script, which keeps the cost of crossing between native and managed code down. A script instance is created the first time its entity's `Script` component is seen, which covers play starting and entities given a script during play alike, and `Reset` destroys the instances when play stops. Scripts have `OnUpdate`, `OnFixedUpdate` (see [Scripting.md](Scripting.md#fixed-steps)) and physics callbacks; an `OnLateUpdate`, from the system's LateUpdate in the same way, will come with the first script that needs it.
 
-So the frame did not change when C# arrived, and nothing in this design is specific to C++. Scripts see what gameplay sees, through a C# API: the scene's entities and their transforms, the input actions and the clock, with physics to follow. The engine's systems stay native, as engines' general-purpose movement and camera code usually is, and scripts drive them, through their components, or replace them.
+So the frame did not change when C# arrived, and nothing in this design is specific to C++. Scripts see what gameplay sees, through a C# API: the scene's entities and their transforms, the input actions, the clock and physics queries. The engine's systems stay native, as engines' general-purpose movement and camera code usually is, and scripts drive them, through their components, or replace them.
 
 ## Not yet
 
 - **A spring arm on the camera**, pulling it in when something is between it and the character, with `PhysicsWorld::CastSphere`.
-- **A fixed time step for gameplay.** Gameplay runs once per frame with the frame's length, while physics runs at its own fixed step. Gameplay that drives dynamic bodies with forces may want to run at that step too.
 - **Camera smoothing.** The camera follows the pivot exactly. Damping its movement softens a character's bob and sudden stops, and is a small addition once a game wants it.
 - **Structural changes during a system's loop.** A system must not create or destroy entities, or add or remove the components it iterates over, while iterating (see [Scene.md](Scene.md)). Command buffers, which record such changes and apply them after the loop, come with the first gameplay that needs them, and C# scripts will.
 - **A custom editor build** for games with their own C++ components (see above).
