@@ -21,7 +21,7 @@
 //
 // A project is a directory with two folders:
 //
-//    Assets/    source files (glTF and FBX models, HDR panoramas), each with a .meta file beside
+//    Assets/    source files (glTF and FBX models, images, HDR panoramas), each with a .meta file beside
 //               it. Kept in version control.
 //    Library/   everything generated from them: compiled assets (Library/Assets, see
 //               AssetFile.h) and a record of each source's last import (Library/Imports).
@@ -58,14 +58,22 @@
 //
 //    gltf   .gltf, .glb   a ModelAsset, with the meshes, materials, textures and skeletons it uses
 //    fbx    .fbx          the same as gltf: both importers produce ModelData, split the same way
+//    texture .png, .jpg, .jpeg, .tga, .dds
+//                         a TextureAsset: the image, in the color space its settings give, with mip levels
 //    hdr    .hdr          an EnvironmentAsset: the panorama, scaled down if it is very wide
 //    graph  .pkgraph      an AnimationGraphAsset: the graph, compiled (see Animation/AnimationGraph.h)
 //    mask   .pkmask       a BoneMaskAsset: the mask, checked (see BoneMaskFile.h)
 //    material .pkmat      a MaterialAsset: the material, checked (see MaterialFile.h)
 //    ragdoll .pkragdoll   a RagdollAsset: the ragdoll, checked (see RagdollFile.h)
 //
-// Only model sources have import settings so far; an HDR, graph, mask, material or ragdoll source's .meta holds
-// only its id.
+// Model and texture sources have import settings; an HDR, graph, mask, material or ragdoll
+// source's .meta holds only its id.
+//
+// A texture source is an image file used on its own, by materials authored in the editor. An
+// image file does not say whether its values are colors or data, so its .meta does (see
+// TextureImportSettings). Images that a model file uses are textures of their own too: the model
+// still compiles its own copies, in the color spaces its materials need, so that it does not
+// depend on how its images happen to be set up.
 //
 // A graph file fails to compile if it has errors, or is not an animation graph: the only kind
 // of graph the engine runs so far. Its errors are those the graph editor shows on its nodes.
@@ -131,14 +139,37 @@ enum class AssetImporter : uint8_t {
    Mask,
    Material,
    Ragdoll,
+   Texture,
 };
 
 // Whether the importer produces a model (with ModelImportSettings), rather than a single
-// asset with no settings.
+// asset.
 constexpr bool
 IsModelImporter(const AssetImporter importer) {
    return importer == AssetImporter::Gltf || importer == AssetImporter::Fbx;
 }
+
+// How a texture source is imported, from its .meta file:
+//
+//    "settings": {"colorSpace": "srgb", "mipmaps": true}
+//
+// A new .meta's color space is guessed from the file's name: an image named as data (a normal,
+// roughness, metallic, occlusion, height or opacity map, such as "Brick_Normal.png" or
+// "BrickRoughness.png") is linear, and any other is sRGB, as color images are. The guess is only
+// a starting point, written to the .meta, and changed there or in the editor.
+struct TextureImportSettings {
+   // Whether the values are colors (sRGB) or data (linear). Decides which material slots the
+   // texture can fill, and how its mip levels are averaged (see GenerateMipChain).
+   ColorSpace colorSpace = ColorSpace::Srgb;
+   // Whether mip levels are made for an image that has none. A DDS file's own mip levels are
+   // kept either way, and a block-compressed image cannot be given any (see Image.h).
+   bool isMipmapped = true;
+
+   bool operator==(const TextureImportSettings&) const = default;
+};
+
+// The color space an image file is guessed to be in, from its name (see TextureImportSettings).
+ColorSpace GuessTextureColorSpace(const std::filesystem::path& path);
 
 enum class AssetSourceState {
    // Compiled, and nothing has changed since.
@@ -167,6 +198,8 @@ struct AssetSource {
    AssetImporter importer = AssetImporter::Gltf;
    // Only used by the model importers (see IsModelImporter).
    ModelImportSettings settings;
+   // Only used by the texture importer.
+   TextureImportSettings textureSettings;
    AssetSourceState state = AssetSourceState::Stale;
    // Why the last compile failed, when state is Failed.
    std::string error;
@@ -268,6 +301,8 @@ public:
    // stale, and the next CompileStale compiles it with them. Throws std::runtime_error for a
    // source of another kind, which has no settings, or one being compiled in the background.
    void SetImportSettings(AssetId sourceId, const ModelImportSettings& settings);
+   // The same, for a texture source.
+   void SetImportSettings(AssetId sourceId, const TextureImportSettings& settings);
 
    // path relative to the Assets folder, if it is inside it. Nothing if it is not, or is the
    // folder itself. Symbolic links and, on Windows, differences of case are resolved first, so
@@ -292,6 +327,9 @@ private:
    struct PendingCompile;
 
    AssetSource* FindSourceForEdit(AssetId sourceId);
+   // The source whose settings are about to be set: one of the importer's kind, not being
+   // compiled. Throws std::runtime_error otherwise.
+   AssetSource& FindSourceForSettings(AssetId sourceId, bool isModelWanted);
    // Reads source and the files it uses, and writes its compiled assets. Touches nothing of
    // the database, so that sources can be imported in parallel: static, taking what it needs
    // by value (and the node registry, which nothing changes while it runs, by reference),

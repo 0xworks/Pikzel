@@ -78,7 +78,8 @@ public:
       ColorSpace colorSpace = ColorSpace::Srgb;
    };
 
-   // The textures of one model, under its file's name.
+   // The textures of one model, under its file's name, or the image files of one folder, under
+   // the folder's path.
    struct TextureGroup {
       std::string file;
       std::vector<TextureChoice> textures;
