@@ -55,24 +55,6 @@ constexpr float s_BreadcrumbInterval = 1.0f / 15.0f;
 constexpr float s_BreadcrumbLifetime = 3.0f;
 
 
-Color
-ToColor(const ImVec4& color, const float alpha) {
-   return Color::FromSrgb(color.x, color.y, color.z, alpha);
-}
-
-
-// As the viewport's grid (see ViewportPanel).
-ViewportGrid::Colors
-GetGridColors() {
-   return {
-      .minor = ToColor(Theme::GridLine, 0.25f),
-      .major = ToColor(Theme::GridLine, 0.5f),
-      .axisX = ToColor(Theme::AxisX, 0.9f),
-      .axisZ = ToColor(Theme::AxisZ, 0.9f),
-   };
-}
-
-
 // A sun coming from behind the camera's usual position, over the character's shoulder, so that
 // the side of it seen first is lit, and a sky to go with it.
 void
@@ -359,7 +341,7 @@ ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) 
       // The ground, and the grid on it, is placed by the inverse of how far the character has
       // walked: the grid moves back as the character would move forwards.
       const rtm::matrix3x4f placement = m_IsRootMotionVisible ? MatrixFromTransform(Inverse(m_RootPlacement)) : rtm::matrix3x4f(rtm::matrix_identity());
-      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), GetGridColors(), placement);
+      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), ViewportGrid::GetThemeColors(), placement);
    }
    commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
 }

@@ -35,6 +35,8 @@
 namespace Pikzel {
 
 class AssetBrowserPanel;
+class AssetViewerPanel;
+class BoneMaskEditorPanel;
 class ClipViewerPanel;
 class MaterialEditorPanel;
 class RagdollEditorPanel;
@@ -207,6 +209,9 @@ private:
    void ReloadProjectSettings();
    // Saves the project's collision layers, and has the world use them.
    void SetCollisionLayers(const CollisionLayers& layers);
+   // Follows a file or folder in the Assets folder that the asset browser renamed: the scene
+   // being edited, and the project's startup scene, are kept by path.
+   void OnAssetFileRenamed(const std::filesystem::path& from, const std::filesystem::path& to);
    // Has whatever holds a loaded copy of an asset the compile changed reload it.
    void ReloadCompiledAssets(const CompileResult& result);
 
@@ -326,11 +331,16 @@ private:
    MaterialEditorPanel* m_MaterialEditor = nullptr;
    // Also in m_Panels. Its edited ragdoll is drawn in the viewport each frame.
    RagdollEditorPanel* m_RagdollEditor = nullptr;
+   // Also in m_Panels. Told what each compile changed.
+   BoneMaskEditorPanel* m_BoneMaskEditor = nullptr;
+   AssetViewerPanel* m_AssetViewer = nullptr;
    // Also in m_Panels. Refreshed whenever the scripts are built.
    ScriptsPanel* m_ScriptsPanel = nullptr;
 
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
+   // A scene the asset browser asked to open, opened with the file actions (see RunFileAction).
+   std::optional<std::filesystem::path> m_SceneOpenRequest;
 
    // When the last frame's world was updated, to advance it by the time since.
    std::chrono::steady_clock::time_point m_LastFrameTime = std::chrono::steady_clock::now();

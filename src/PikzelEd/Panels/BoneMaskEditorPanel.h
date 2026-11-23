@@ -1,0 +1,82 @@
+#pragma once
+
+#include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Asset/BoneMaskFile.h"
+#include "PikzelEd/Panels/Panel.h"
+
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Pikzel {
+
+class AssetDatabase;
+
+// Edits a bone mask file (.pkmask, see Asset/BoneMaskFile.h): a weight for each joint of the
+// skeleton the mask is authored against, listed as a tree. A mask is started with New Bone Mask,
+// on a skeleton's menu in the asset browser or on the browser's own menu; double-clicking one
+// opens it here.
+//
+// As in the material editor (see MaterialEditorPanel), the mask being edited is a copy, saved to
+// its file and compiled only when applied, and Revert goes back to the saved one. Opening another
+// mask with changes not applied throws them away, as it does there. Changes made to the file
+// elsewhere while it is open are not picked up until it is opened again.
+//
+// A mask names its joints rather than belonging to one skeleton, so it works on any skeleton with
+// joints of the same names. The skeleton it is authored against only decides which joints are
+// listed; dragging another skeleton onto it lists that one's instead. Joints the mask weights that
+// the skeleton does not have are kept, as they may be meant for another skeleton of the rig.
+class BoneMaskEditorPanel final : public Panel {
+public:
+   using CompileCallback = std::function<void(AssetId)>;
+
+   // A joint of the skeleton the mask is edited against.
+   struct MaskJoint {
+      std::string name;
+      uint32_t depth = 0;
+      // The index of its parent among the mask's joints, or -1 for a root.
+      int32_t parent = -1;
+   };
+
+   BoneMaskEditorPanel(AssetDatabase& database, CompileCallback onCompile);
+
+   // Edits the bone mask file with this source id, and opens the panel.
+   void Open(AssetId source);
+
+   // Forgets the skeleton's joints, which a recompile may have changed.
+   void InvalidateAssets(std::span<const AssetId> ids);
+
+protected:
+   void OnImGui(EditorContext& context) override;
+
+private:
+   void Load();
+   void DrawHeader();
+   void DrawWeights();
+   // Reads the joints of the skeleton into m_Joints, unless they are already there.
+   void LoadJoints(AssetId skeleton);
+   void Apply();
+
+   AssetDatabase& m_Database;
+   CompileCallback m_OnCompile;
+
+   // The mask file being edited, by its source id, and its name, its file's stem.
+   AssetId m_Source;
+   std::string m_Name;
+   // The mask as being edited, and as saved.
+   BoneMaskSource m_Edited;
+   BoneMaskSource m_Saved;
+   // Why the mask could not be read, if it could not.
+   std::string m_Error;
+   bool m_IsApplyRequested = false;
+
+   // The joints of the skeleton the mask is edited against, and which skeleton they are of.
+   std::vector<MaskJoint> m_Joints;
+   AssetId m_JointsSkeleton;
+   // Whether m_JointsSkeleton's joints have been read since it was last set or invalidated.
+   bool m_AreJointsLoaded = false;
+};
+
+}

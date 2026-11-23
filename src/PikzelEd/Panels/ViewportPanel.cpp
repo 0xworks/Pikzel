@@ -7,7 +7,7 @@
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
-#include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -40,19 +40,6 @@ constexpr float s_PreviewScale = 0.25f;
 Color
 ToColor(const ImVec4& color, const float alpha) {
    return Color::FromSrgb(color.x, color.y, color.z, alpha);
-}
-
-
-// The grid is drawn over a tone mapped scene of any brightness, so its lines are a neutral
-// grey, made visible by opacity rather than by contrast with one background.
-ViewportGrid::Colors
-GetGridColors() {
-   return {
-      .minor = ToColor(Theme::GridLine, 0.25f),
-      .major = ToColor(Theme::GridLine, 0.5f),
-      .axisX = ToColor(Theme::AxisX, 0.9f),
-      .axisZ = ToColor(Theme::AxisZ, 0.9f),
-   };
 }
 
 
@@ -158,7 +145,7 @@ ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debug
       // The grid tests against the scene's depth; the barrier orders its reads after the
       // scene's writes.
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
-      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), GetGridColors());
+      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), ViewportGrid::GetThemeColors());
    }
    if (!m_OutlinedEntities.empty()) {
       // The outline's mask pass reuses the depth texture; the barrier orders its depth writes

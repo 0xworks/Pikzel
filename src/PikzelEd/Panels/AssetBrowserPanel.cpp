@@ -1,4 +1,5 @@
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelEd/Panels/AssetViewerPanel.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
@@ -6,8 +7,16 @@
 #include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Graph/Graph.h"
+#include "Pikzel/Graph/GraphSerializer.h"
+#include "Pikzel/Platform/Process.h"
+#include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/RagdollMeshes.h"
+#include "PikzelEd/Trash.h"
+#include "PikzelImGui/AssetDragDrop.h"
+#include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
+#include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -17,11 +26,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <format>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -32,111 +41,67 @@
 
 namespace Pikzel {
 
-// A folder of the Assets folder, as the tree shows it: its subfolders, and the sources directly
-// in it, each in path order.
-//
-// The tree is rebuilt from the database's list of sources every frame. That is cheap for the
-// few hundred sources of a typical project, and means the panel never holds on to a view of
-// the database that a refresh could make out of date.
-struct AssetBrowserPanel::Folder {
+// A folder of the folder pane: its subfolders, and the model files directly in it, which the
+// pane shows as folders too. Rebuilt every frame from the folders read from disk and the
+// database's sources, which is cheap for the few hundred files of a typical project, and means
+// the panel never holds on to a view of the database that a refresh could make out of date.
+struct AssetBrowserPanel::FolderNode {
    std::string name;
-   // A std::vector, rather than a map by name, because it may hold the incomplete type Folder.
-   std::vector<Folder> folders;
-   std::vector<const AssetSource*> sources;
+   // Relative to the Assets folder; empty for the Assets folder itself.
+   std::filesystem::path path;
+   // A std::vector, rather than a map by name, because it may hold the incomplete type FolderNode.
+   std::vector<FolderNode> folders;
+   std::vector<const AssetSource*> models;
 };
 
 namespace {
 
-// The icons (see Icons.h) beside a source file in the tree, by the importer that reads it, and
-// beside each asset compiled from it, by its type.
-const char*
-GetImporterIcon(const AssetImporter importer) {
-   switch (importer) {
-      case AssetImporter::Gltf:
-      case AssetImporter::Fbx:
-         return PKZL_ICON_CUBE;
-      case AssetImporter::Hdr:
-         return PKZL_ICON_SUN_HORIZON;
-      case AssetImporter::Graph:
-         return PKZL_ICON_GRAPH;
-      case AssetImporter::Mask:
-         return PKZL_ICON_CIRCLE_HALF;
-      case AssetImporter::Material:
-         return PKZL_ICON_PALETTE;
-      case AssetImporter::Ragdoll:
-         return PKZL_ICON_PERSON_SIMPLE;
-   }
-   return PKZL_ICON_FILE;
+enum class ItemKind : uint8_t {
+   Folder,
+   // A model file (glTF or FBX), which is shown as a folder of the assets compiled from it.
+   Model,
+   // Any other source file: a panorama, graph, bone mask, material or ragdoll.
+   Source,
+   // A scene file, which is not a source (nothing is compiled from it) but is opened from here.
+   Scene,
+   // An asset compiled from a model file.
+   Asset,
+};
+
 }
 
+struct AssetBrowserPanel::Item {
+   ItemKind kind = ItemKind::Folder;
+   // What the tile is labelled with: a folder's name, a file's name without its extension, or an
+   // asset's name.
+   std::string name;
+   // Relative to the Assets folder. Empty for an asset.
+   std::filesystem::path path;
+   // A model or source file's source; for an asset, the source it was compiled from.
+   const AssetSource* source = nullptr;
+   // An asset item's asset; for a model or source file, its main asset, if it has compiled, which
+   // its thumbnail shows and dragging it drags.
+   const AssetInfo* asset = nullptr;
+};
 
-const char*
-GetAssetTypeIcon(const AssetType type) {
-   switch (type) {
-      case AssetType::Texture:
-         return PKZL_ICON_IMAGE;
-      case AssetType::Material:
-         return PKZL_ICON_PALETTE;
-      case AssetType::Mesh:
-         return PKZL_ICON_POLYGON;
-      case AssetType::Model:
-         return PKZL_ICON_CUBE;
-      case AssetType::Environment:
-         return PKZL_ICON_SUN_HORIZON;
-      case AssetType::Skeleton:
-         return PKZL_ICON_BONE;
-      case AssetType::Clip:
-         return PKZL_ICON_FILM_STRIP;
-      case AssetType::AnimationGraph:
-         return PKZL_ICON_GRAPH;
-      case AssetType::BoneMask:
-         return PKZL_ICON_CIRCLE_HALF;
-      case AssetType::Ragdoll:
-         return PKZL_ICON_PERSON_SIMPLE;
-   }
-   return PKZL_ICON_FILE;
-}
+namespace {
 
+// How often the Assets folder is read for folders and scene files, which the database does not
+// list. Reading it every frame would cost a walk of the folder sixty times a second; this
+// catches a folder made in the file manager quickly enough, and the panel reads it at once after
+// changing anything itself.
+constexpr std::chrono::milliseconds s_ScanInterval(1000);
 
-// The folder of the tree for a path relative to the Assets folder, created if need be.
-AssetBrowserPanel::Folder&
-FindFolder(AssetBrowserPanel::Folder& root, const std::filesystem::path& path) {
-   AssetBrowserPanel::Folder* folder = &root;
-   for (const std::filesystem::path& part : path.parent_path()) {
-      const std::string name = Filesystem::ToUtf8(part);
-      auto found = std::ranges::find(folder->folders, name, &AssetBrowserPanel::Folder::name);
-      if (found == folder->folders.end()) {
-         found = folder->folders.insert(folder->folders.end(), {.name = name});
-      }
-      folder = &*found;
-   }
-   return *folder;
-}
-
-
-// Sources go into the folders of their paths. The list is ordered by path, so folders are added
-// in order.
-AssetBrowserPanel::Folder
-BuildFolderTree(const std::vector<AssetSource>& sources) {
-   AssetBrowserPanel::Folder root;
-   for (const AssetSource& source : sources) {
-      FindFolder(root, source.path).sources.push_back(&source);
-   }
-   return root;
-}
-
-
-// The flags every row of the tree shares: the same look as the hierarchy's tree.
+// The flags every row of the folder pane shares: the same look as the hierarchy's tree.
 constexpr ImGuiTreeNodeFlags s_RowFlags = ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DrawLinesToNodes | ImGuiTreeNodeFlags_FramePadding;
 
+// Characters a file name cannot hold on Windows, which is the strictest of the platforms.
+constexpr std::string_view s_InvalidFileNameCharacters = R"(<>:"/\|?*)";
 
-// Makes the rows of the tree touch, as in the hierarchy (see HierarchyPanel::DrawEntity): the
-// vertical item spacing becomes padding inside each row, which keeps the same row pitch but
-// leaves no gaps between rows, which would otherwise look like breaks in the highlight of a
-// hovered or selected row. Held while a row's items are drawn, including any text after the
-// node on the same line, since the spacing in force when a line's last item is drawn sets the
-// gap below it. Not held while a row's popup or drag tooltip is drawn, which keep the usual
-// spacing.
+
+// Makes the rows of the folder pane touch, as in the hierarchy (see HierarchyPanel::DrawEntity):
+// the vertical item spacing becomes padding inside each row, which keeps the same row pitch but
+// leaves no gaps between rows that would look like breaks in a highlight.
 class ScopedTreeRowStyle {
 public:
    ScopedTreeRowStyle()
@@ -149,14 +114,102 @@ private:
 };
 
 
-// Makes the last item a drag source for asset id, showing label while it is dragged.
-void
-DragAsset(const AssetId id, const std::string& label) {
-   if (ImGui::BeginDragDropSource()) {
-      ImGui::SetDragDropPayload(AssetPayloadType, &id, sizeof(id));
-      ImGui::TextUnformatted(label.c_str());
-      ImGui::EndDragDropSource();
+const DuotoneIcon&
+GetAssetTypeIcon(const AssetType type) {
+   switch (type) {
+      case AssetType::Texture:
+         return DuotoneIcons::Image;
+      case AssetType::Material:
+         return DuotoneIcons::Palette;
+      case AssetType::Mesh:
+         return DuotoneIcons::Polygon;
+      case AssetType::Model:
+         return DuotoneIcons::Cube;
+      case AssetType::Environment:
+         return DuotoneIcons::SunHorizon;
+      case AssetType::Skeleton:
+         return DuotoneIcons::Bone;
+      case AssetType::Clip:
+         return DuotoneIcons::FilmStrip;
+      case AssetType::AnimationGraph:
+         return DuotoneIcons::Graph;
+      case AssetType::BoneMask:
+         return DuotoneIcons::CircleHalf;
+      case AssetType::Ragdoll:
+         return DuotoneIcons::PersonSimple;
    }
+   return DuotoneIcons::File;
+}
+
+
+const DuotoneIcon&
+GetImporterIcon(const AssetImporter importer) {
+   switch (importer) {
+      case AssetImporter::Gltf:
+      case AssetImporter::Fbx:
+         return DuotoneIcons::Cube;
+      case AssetImporter::Hdr:
+         return DuotoneIcons::SunHorizon;
+      case AssetImporter::Graph:
+         return DuotoneIcons::Graph;
+      case AssetImporter::Mask:
+         return DuotoneIcons::CircleHalf;
+      case AssetImporter::Material:
+         return DuotoneIcons::Palette;
+      case AssetImporter::Ragdoll:
+         return DuotoneIcons::PersonSimple;
+   }
+   return DuotoneIcons::File;
+}
+
+
+const DuotoneIcon&
+GetItemIcon(const AssetBrowserPanel::Item& item) {
+   switch (item.kind) {
+      case ItemKind::Folder:
+         return DuotoneIcons::FolderSimple;
+      case ItemKind::Model:
+      case ItemKind::Source:
+         return GetImporterIcon(item.source->importer);
+      case ItemKind::Scene:
+         return DuotoneIcons::FilmSlate;
+      case ItemKind::Asset:
+         return GetAssetTypeIcon(item.asset->type);
+   }
+   return DuotoneIcons::File;
+}
+
+
+// What a tile says it is, under its name.
+std::string
+GetItemTypeName(const AssetBrowserPanel::Item& item) {
+   switch (item.kind) {
+      case ItemKind::Folder:
+         return "Folder";
+      case ItemKind::Scene:
+         return "Scene";
+      case ItemKind::Asset:
+         return std::string(GetAssetTypeName(item.asset->type));
+      case ItemKind::Model:
+      case ItemKind::Source:
+         switch (item.source->importer) {
+            case AssetImporter::Gltf:
+               return "glTF Model";
+            case AssetImporter::Fbx:
+               return "FBX Model";
+            case AssetImporter::Hdr:
+               return "Panorama";
+            case AssetImporter::Graph:
+               return "Animation Graph";
+            case AssetImporter::Mask:
+               return "Bone Mask";
+            case AssetImporter::Material:
+               return "Material";
+            case AssetImporter::Ragdoll:
+               return "Ragdoll";
+         }
+   }
+   return "File";
 }
 
 
@@ -170,11 +223,64 @@ IsDraggable(const AssetType type) {
 }
 
 
-// Whether a source compiles into a single asset that is edited in the editor (a graph, a bone
-// mask, a material or a ragdoll), and so is drawn as a leaf, with nothing to open.
+// Whether the item is a file or folder of its own, which can be renamed and deleted. An asset
+// compiled from a model is part of the model, and changes only with it.
 bool
-IsEditedSource(const AssetSource& source) {
-   return source.importer == AssetImporter::Graph || source.importer == AssetImporter::Mask || source.importer == AssetImporter::Material || source.importer == AssetImporter::Ragdoll;
+IsFileItem(const AssetBrowserPanel::Item& item) {
+   return item.kind != ItemKind::Asset;
+}
+
+
+// What double-clicking the item does, for its tooltip, or nothing if it does nothing.
+std::optional<std::string_view>
+GetOpenHint(const AssetBrowserPanel::Item& item) {
+   switch (item.kind) {
+      case ItemKind::Folder:
+      case ItemKind::Model:
+         return "Double-click to open it.";
+      case ItemKind::Scene:
+         return "Double-click to open the scene, in place of the one being edited.";
+      case ItemKind::Source:
+         switch (item.source->importer) {
+            case AssetImporter::Graph:
+               return "Double-click to edit it in the graph panel; drag it onto an Animator to play it.";
+            case AssetImporter::Mask:
+               return "Double-click to edit it in the bone mask editor; drag it onto the Mask of a Layered Blend or Additive node.";
+            case AssetImporter::Material:
+               return "Double-click to edit it in the material editor; drag it onto a material slot of a Mesh Instance.";
+            case AssetImporter::Ragdoll:
+               return "Double-click to edit it in the ragdoll editor; drag it onto a Ragdoll component's Asset.";
+            case AssetImporter::Hdr:
+               return "Double-click to look at it in the asset viewer; drag it onto a SkyLight's Panorama to light the scene with it.";
+            default:
+               return std::nullopt;
+         }
+      case ItemKind::Asset:
+         switch (item.asset->type) {
+            case AssetType::Clip:
+               return "Double-click to view it, and edit its events, in the clip viewer.";
+            case AssetType::Model:
+               return "Double-click to look at it in the asset viewer; drag it into the viewport or the hierarchy to add it to the scene.";
+            case AssetType::Mesh:
+            case AssetType::Skeleton:
+            case AssetType::Texture:
+            case AssetType::Environment:
+               return "Double-click to look at it in the asset viewer.";
+            case AssetType::Material:
+               return "Double-click to look at it in the material editor, read only: a model's materials are compiled from the model. To edit a copy, use New Material From This on its menu.";
+            default:
+               return std::nullopt;
+         }
+   }
+   return std::nullopt;
+}
+
+
+// The asset that dragging a source drags: its main asset (its model, or its environment), if
+// that can be dragged.
+const AssetInfo*
+FindMainAsset(const AssetSource& source) {
+   return source.assets.empty() ? nullptr : &source.assets.front();
 }
 
 
@@ -184,7 +290,7 @@ std::string
 MakeFileName(const std::string_view name) {
    std::string fileName(name);
    for (char& c : fileName) {
-      if (std::string_view(R"(<>:"/\|?*)").contains(c) || static_cast<unsigned char>(c) < 32) {
+      if (s_InvalidFileNameCharacters.contains(c) || static_cast<unsigned char>(c) < 32) {
          c = '_';
       }
    }
@@ -192,14 +298,70 @@ MakeFileName(const std::string_view name) {
 }
 
 
-// The asset that dragging a source drags: its main asset (its model, or its environment), if
-// that can be dragged.
-const AssetInfo*
-FindDraggableAsset(const AssetSource& source) {
-   if (!source.assets.empty() && IsDraggable(source.assets.front().type)) {
-      return &source.assets.front();
+std::string
+ToLower(std::string_view text) {
+   std::string lower(text);
+   std::ranges::transform(lower, lower.begin(), [](const unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+   });
+   return lower;
+}
+
+
+// path with the part from replaced by to, if it is from or inside it: where something inside a
+// renamed folder now is. Nothing if path is not inside from.
+std::optional<std::filesystem::path>
+Reparent(const std::filesystem::path& path, const std::filesystem::path& from, const std::filesystem::path& to) {
+   if (path == from) {
+      return to;
    }
-   return nullptr;
+   const std::filesystem::path relative = path.lexically_relative(from);
+   if (relative.empty() || *relative.begin() == "..") {
+      return std::nullopt;
+   }
+   return to / relative;
+}
+
+
+// The .meta file beside a source file (see AssetDatabase.h).
+std::filesystem::path
+GetMetaPath(const std::filesystem::path& path) {
+   std::filesystem::path metaPath = path;
+   metaPath += ".meta";
+   return metaPath;
+}
+
+
+// text cut to fit width, ending in an ellipsis if it was cut. UTF-8 aware: it only cuts between
+// characters.
+std::string
+FitText(const std::string& text, const float width) {
+   if (ImGui::CalcTextSize(text.c_str()).x <= width) {
+      return text;
+   }
+   std::string fitted = text;
+   while (!fitted.empty()) {
+      do {
+         fitted.pop_back();
+      } while (!fitted.empty() && (static_cast<unsigned char>(fitted.back()) & 0xC0) == 0x80);
+      // The byte popped last may have been the lead byte of a character whose continuation bytes
+      // were popped before it, so the string now ends on a whole character.
+      if (ImGui::CalcTextSize((fitted + "...").c_str()).x <= width) {
+         break;
+      }
+   }
+   return fitted + "...";
+}
+
+
+// Makes the last item a drag source for asset id, showing label while it is dragged.
+void
+DragAsset(const AssetId id, const std::string& label) {
+   if (ImGui::BeginDragDropSource()) {
+      ImGui::SetDragDropPayload(AssetPayloadType, &id, sizeof(id));
+      ImGui::TextUnformatted(label.c_str());
+      ImGui::EndDragDropSource();
+   }
 }
 
 
@@ -298,8 +460,8 @@ DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::string> 
 }
 
 
-// One clip's settings: its own root motion, if it overrides the model's, and whether it is
-// additive. Its events are edited in the clip viewer, where they can be placed while watching
+// One clip's import settings: its own root motion, if it overrides the model's, and whether it
+// is additive. Its events are edited in the clip viewer, where they can be placed while watching
 // the clip.
 void
 DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints, const std::span<const std::string> clips) {
@@ -346,133 +508,199 @@ SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
       }
    }
 }
+
+
+// A source's state, as the details pane and a tile's tooltip say it.
+void
+DrawSourceState(const AssetSource& source, const bool isBeingCompiled) {
+   switch (source.state) {
+      case AssetSourceState::Compiled:
+         ImGui::TextDisabled("Compiled, %zu asset%s", source.assets.size(), source.assets.size() == 1 ? "" : "s");
+         break;
+      case AssetSourceState::Stale: {
+         const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+         ImGui::TextUnformatted("Not compiled since it last changed");
+         break;
+      }
+      case AssetSourceState::Failed: {
+         const ScopedColor color(ImGuiCol_Text, Theme::Error);
+         ImGui::TextWrapped("Failed to compile: %s", source.error.c_str());
+         break;
+      }
+   }
+   // What is shown above is from before the compile, which replaces it once it is done.
+   if (isBeingCompiled) {
+      ImGui::TextDisabled("Compiling...");
+   }
+}
+
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial, OpenRagdollCallback onOpenRagdoll)
+bool
+AssetBrowserPanel::Selection::IsEmpty() const {
+   return path.empty() && asset.IsNull();
+}
+
+
+AssetBrowserPanel::AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, const std::span<const NewGraphKind> graphKinds, const uint32_t framesInFlight, Callbacks callbacks)
 : Panel("Assets", PKZL_ICON_FOLDERS)
 , m_Database(database)
-, m_OnRefresh(std::move(onRefresh))
-, m_OnCompile(std::move(onCompile))
-, m_OnOpenGraph(std::move(onOpenGraph))
-, m_OnOpenClip(std::move(onOpenClip))
-, m_OnOpenMaterial(std::move(onOpenMaterial))
-, m_OnOpenRagdoll(std::move(onOpenRagdoll)) {}
-
-
-void
-AssetBrowserPanel::InvalidateAssets(std::span<const AssetId>) {
-   // The skeletons may have changed. Read again when next drawn.
-   m_JointsSource = {};
-   m_MaskJointsSkeleton = {};
+, m_GraphNodes(graphNodes)
+, m_GraphKinds(graphKinds)
+, m_Callbacks(std::move(callbacks))
+, m_Thumbnails(device, imGuiRenderer, assets, database, framesInFlight) {
+   ScanFolder();
 }
 
 
-// Saving changes a source's file, which the tree is drawn from, so buttons and menus only note
-// what was asked for, and it is done once the panel has been drawn. Compiles are only asked
-// for: the editor starts them between frames.
+AssetBrowserPanel::~AssetBrowserPanel() = default;
+
+
+void
+AssetBrowserPanel::InvalidateAssets(const std::span<const AssetId> ids) {
+   // The skeletons may have changed. Read again when next drawn.
+   m_JointsSource = {};
+   m_Thumbnails.Invalidate(ids);
+}
+
+
+void
+AssetBrowserPanel::RenderThumbnails(CommandList& commandList, const uint32_t inFlightIndex) {
+   m_Thumbnails.Render(commandList, inFlightIndex);
+}
+
+
+// A folder that cannot be read is skipped, with what could be read kept: a folder the user has
+// no permission for should not hide the rest.
+void
+AssetBrowserPanel::ScanFolder() {
+   m_LastScanTime = std::chrono::steady_clock::now();
+   m_Folders.clear();
+   m_Scenes.clear();
+   const std::filesystem::path& assets = m_Database.GetAssetsDirectory();
+   std::error_code error;
+   for (auto entry = std::filesystem::recursive_directory_iterator(assets, std::filesystem::directory_options::skip_permission_denied, error); !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+      std::error_code typeError;
+      if (entry->is_directory(typeError)) {
+         m_Folders.push_back(entry->path().lexically_relative(assets));
+      } else if (entry->path().extension() == SceneFileExtension) {
+         m_Scenes.push_back(entry->path().lexically_relative(assets));
+      }
+   }
+   std::ranges::sort(m_Folders);
+   std::ranges::sort(m_Scenes);
+}
+
+
+AssetBrowserPanel::FolderNode
+AssetBrowserPanel::BuildFolderTree() const {
+   FolderNode root{.name = "Assets"};
+   const auto findOrAdd = [&](const std::filesystem::path& path) -> FolderNode& {
+      FolderNode* node = &root;
+      std::filesystem::path nodePath;
+      for (const std::filesystem::path& part : path) {
+         nodePath /= part;
+         const std::string name = Filesystem::ToUtf8(part);
+         auto found = std::ranges::find(node->folders, name, &FolderNode::name);
+         if (found == node->folders.end()) {
+            found = node->folders.insert(node->folders.end(), FolderNode{.name = name, .path = nodePath});
+         }
+         node = &*found;
+      }
+      return *node;
+   };
+   for (const std::filesystem::path& folder : m_Folders) {
+      findOrAdd(folder);
+   }
+   // The database may know of a folder before the next scan does.
+   for (const AssetSource& source : m_Database.GetSources()) {
+      FolderNode& folder = findOrAdd(source.path.parent_path());
+      if (IsModelImporter(source.importer)) {
+         folder.models.push_back(&source);
+      }
+   }
+   return root;
+}
+
+
+void
+AssetBrowserPanel::SetLocation(Location location) {
+   if (location != m_Location) {
+      m_Location = std::move(location);
+      m_IsLocationRevealRequested = true;
+   }
+}
+
+
+// Changing files changes what the panes are drawn from, so buttons and menus only note what was
+// asked for, and it is done once the panel has been drawn. Renames and deletions are the
+// exceptions: they only change files on disk, which nothing drawn this frame refers to, and the
+// panes are drawn from the database, which is refreshed afterwards.
 void
 AssetBrowserPanel::OnImGui(EditorContext&) {
-   if (ImGui::Button(PKZL_ICON_ARROWS_CLOCKWISE " Refresh")) {
-      m_IsRefreshRequested = true;
+   if (m_IsScanRequested || std::chrono::steady_clock::now() - m_LastScanTime > s_ScanInterval) {
+      m_IsScanRequested = false;
+      ScanFolder();
    }
-   ImGui::SetItemTooltip("Look for new, changed and removed files in the Assets folder, and compile what changed. The editor also does this whenever its window regains focus.");
-   ImGui::SameLine();
-   if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport All")) {
-      std::vector<AssetId> sources;
-      for (const AssetSource& source : m_Database.GetSources()) {
-         sources.push_back(source.id);
-      }
-      m_OnCompile(sources);
+   // A model whose file has gone takes the browser back to its folder.
+   if (!m_Location.model.IsNull() && m_Database.FindSource(m_Location.model) == nullptr) {
+      SetLocation({.folder = m_Location.folder});
    }
-   ImGui::SetItemTooltip("Compile every source again, whether it changed or not.");
-   ImGui::SameLine();
-   if (ImGui::Button(PKZL_ICON_PLUS " New Material")) {
-      const AssetSource* selected = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
-      CreateMaterial(selected != nullptr ? selected->path.parent_path() : std::filesystem::path(), "New Material", CreateNewMaterial());
-   }
-   ImGui::SetItemTooltip("Start a material in the folder of the selected file, or in the Assets folder if nothing is selected. Folders also have New Material on their context menus.");
-   if (const std::size_t orphanCount = m_Database.GetOrphanedMetaFiles().size(); orphanCount > 0) {
-      ImGui::SameLine();
-      {
-         const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-         ImGui::AlignTextToFramePadding();
-         ImGui::Text("%zu orphaned .meta file%s", orphanCount, orphanCount == 1 ? "" : "s");
-      }
-      if (ImGui::BeginItemTooltip()) {
-         ImGui::TextUnformatted("These .meta files have no source file beside them. If the source was moved, move its .meta with it to keep its id, and every reference to its assets.");
-         for (const std::filesystem::path& path : m_Database.GetOrphanedMetaFiles()) {
-            ImGui::BulletText("%s", Filesystem::ToUtf8(path).c_str());
-         }
-         ImGui::EndTooltip();
-      }
-   }
-   if (m_Database.IsCompiling()) {
-      const CompileProgress progress = m_Database.GetCompileProgress();
-      ImGui::SameLine();
-      const float fraction = progress.sourceCount > 0 ? static_cast<float>(progress.importedCount) / static_cast<float>(progress.sourceCount) : 1.0f;
-      const std::string text = std::format("Compiling {}/{}", progress.importedCount, progress.sourceCount);
-      ImGui::ProgressBar(fraction, ImVec2(ImGui::CalcTextSize("Compiling 0000/0000").x + ImGui::GetStyle().FramePadding.x * 2.0f, 0.0f), text.c_str());
-      ImGui::SetItemTooltip("Sources are being compiled in the background. Those being compiled cannot be changed until it is done; the assets they produce replace the ones in use once every source is done.");
-   }
+   const FolderNode root = BuildFolderTree();
 
+   DrawToolbar();
    const ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
-   if (ImGui::BeginTable("AssetBrowser", 2, tableFlags, ImGui::GetContentRegionAvail())) {
-      ImGui::TableSetupColumn("Tree", ImGuiTableColumnFlags_WidthStretch, 0.6f);
-      ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+   if (ImGui::BeginTable("AssetBrowser", 3, tableFlags, ImGui::GetContentRegionAvail())) {
+      ImGui::TableSetupColumn("Folders", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+      ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+      ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 0.25f);
       ImGui::TableNextRow();
 
       ImGui::TableNextColumn();
-      if (ImGui::BeginChild("Tree")) {
-         if (m_Database.GetSources().empty()) {
-            const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-            ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb), FBX models (.fbx) and HDR panoramas (.hdr) in the project's Assets folder, or make an animation graph in the graph panel.");
-         }
-         DrawFolder(BuildFolderTree(m_Database.GetSources()), {});
-         if (ImGui::BeginPopupContextWindow("TreeMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
-            if (ImGui::MenuItem(PKZL_ICON_PLUS " New Material")) {
-               CreateMaterial({}, "New Material", CreateNewMaterial());
-            }
-            ImGui::SetItemTooltip("Start a material in the Assets folder.");
-            ImGui::EndPopup();
-         }
+      if (ImGui::BeginChild("Folders")) {
+         DrawFolderPane(root);
+      }
+      ImGui::EndChild();
+
+      ImGui::TableNextColumn();
+      if (ImGui::BeginChild("Content")) {
+         DrawContentPane(root);
       }
       ImGui::EndChild();
 
       ImGui::TableNextColumn();
       if (ImGui::BeginChild("Details")) {
-         DrawDetails();
+         DrawDetailsPane();
       }
       ImGui::EndChild();
 
       ImGui::EndTable();
    }
+   DrawDeleteConfirmation();
 
-   if (std::exchange(m_IsMaskSaveRequested, false)) {
-      if (const AssetSource* source = m_Database.FindSource(m_EditedMaskSource); source != nullptr && !IsBeingCompiled(*source)) {
-         try {
-            SaveBoneMaskSource(m_Database.GetAssetsDirectory() / source->path, m_EditedMask);
-            m_SavedMask = m_EditedMask;
-            m_ReimportRequest = source->id;
-         } catch (const std::exception& e) {
-            PKZL_LOG_ERROR("{}", e.what());
-         }
-      }
-   }
    if (std::exchange(m_IsRefreshRequested, false)) {
-      m_OnRefresh();
+      m_Callbacks.onRefresh();
    }
-   // The refresh that finds a new source may wait for a compile under way, so it is looked for
+   // The refresh that finds a new file may wait for a compile under way, so it is looked for
    // until it is found.
-   if (m_CreatedSource) {
-      const auto source = std::ranges::find(m_Database.GetSources(), *m_CreatedSource, &AssetSource::path);
+   if (m_CreatedFile) {
+      const auto source = std::ranges::find(m_Database.GetSources(), m_CreatedFile->path, &AssetSource::path);
       if (source != m_Database.GetSources().end()) {
-         m_CreatedSource.reset();
-         m_SelectedSource = source->id;
-         if (source->importer == AssetImporter::Material) {
-            m_OnOpenMaterial(source->id);
-         } else if (source->importer == AssetImporter::Ragdoll) {
-            m_OnOpenRagdoll(source->id);
+         const CreatedFile created = *std::exchange(m_CreatedFile, std::nullopt);
+         SetLocation({.folder = created.path.parent_path()});
+         m_Selection = {.path = created.path};
+         if (created.isRenameWanted) {
+            StartRename(created.path);
+         }
+         if (created.isOpenWanted) {
+            if (source->importer == AssetImporter::Material) {
+               m_Callbacks.onOpenMaterial(source->id);
+            } else if (source->importer == AssetImporter::Ragdoll) {
+               m_Callbacks.onOpenRagdoll(source->id);
+            } else if (source->importer == AssetImporter::Mask) {
+               m_Callbacks.onOpenBoneMask(source->id);
+            }
          }
       }
    }
@@ -485,168 +713,722 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
       }
    }
    if (const std::optional<AssetId> source = std::exchange(m_ReimportRequest, std::nullopt)) {
-      m_OnCompile({&*source, 1});
+      m_Callbacks.onCompile({&*source, 1});
    }
 }
 
 
-// Its files are being read, and its compiled files written, on other threads, so it is not
-// changed until the compile is done (see "Compiling in the background" in AssetDatabase.h).
 bool
 AssetBrowserPanel::IsBeingCompiled(const AssetSource& source) const {
    return m_Database.IsCompiling(source.id);
 }
 
 
+// Up and the path to where the content pane is, then, at the right, what runs in the background,
+// the search box and the tile size.
 void
-AssetBrowserPanel::DrawFolder(const Folder& folder, const std::filesystem::path& folderPath) {
-   const ImGuiTreeNodeFlags folderFlags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_DefaultOpen;
-   for (const Folder& subfolder : folder.folders) {
-      const std::filesystem::path subfolderPath = folderPath / Filesystem::FromUtf8(subfolder.name);
-      bool isOpen = false;
-      {
-         const ScopedTreeRowStyle rowStyle;
-         isOpen = ImGui::TreeNodeEx(subfolder.name.c_str(), folderFlags, "%s %s", PKZL_ICON_FOLDER_SIMPLE, subfolder.name.c_str());
-      }
-      if (ImGui::BeginPopupContextItem("FolderMenu")) {
-         if (ImGui::MenuItem(PKZL_ICON_PLUS " New Material")) {
-            CreateMaterial(subfolderPath, "New Material", CreateNewMaterial());
-         }
-         ImGui::SetItemTooltip("Start a material in this folder.");
-         ImGui::EndPopup();
-      }
-      if (isOpen) {
-         DrawFolder(subfolder, subfolderPath);
-         ImGui::TreePop();
+AssetBrowserPanel::DrawToolbar() {
+   {
+      const bool isAtRoot = m_Location.folder.empty() && m_Location.model.IsNull();
+      const ScopedDisabled disabled(isAtRoot);
+      if (Widgets::IconButton("Up", DuotoneIcons::ArrowUp, "Up to the folder above (Backspace)")) {
+         SetLocation(m_Location.model.IsNull() ? Location{.folder = m_Location.folder.parent_path()} : Location{.folder = m_Location.folder});
       }
    }
-   for (const AssetSource* source : folder.sources) {
-      DrawSource(*source);
+   ImGui::SameLine();
+   DrawBreadcrumbs();
+
+   const float searchWidth = 160.0_lp;
+   const float sizeWidth = 90.0_lp;
+   const float spacing = ImGui::GetStyle().ItemSpacing.x;
+   const float buttonWidth = ImGui::GetFrameHeight();
+   std::string status;
+   if (m_Database.IsCompiling()) {
+      const CompileProgress progress = m_Database.GetCompileProgress();
+      status = std::format("Compiling {}/{}", progress.importedCount, progress.sourceCount);
+   }
+   const std::size_t orphanCount = m_Database.GetOrphanedMetaFiles().size();
+   const std::string orphans = orphanCount > 0 ? std::format(PKZL_ICON_WARNING " {}", orphanCount) : std::string();
+   float rightWidth = searchWidth + sizeWidth + buttonWidth * 2.0f + spacing * 4.0f;
+   if (!status.empty()) {
+      rightWidth += ImGui::CalcTextSize(status.c_str()).x + spacing;
+   }
+   if (!orphans.empty()) {
+      rightWidth += ImGui::CalcTextSize(orphans.c_str()).x + spacing;
+   }
+   ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - rightWidth));
+
+   if (!status.empty()) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("%s", status.c_str());
+      ImGui::SetItemTooltip("Sources are being compiled in the background. Those being compiled cannot be changed, and no file can be renamed or deleted, until it is done.");
+      ImGui::SameLine();
+   }
+   if (!orphans.empty()) {
+      ImGui::AlignTextToFramePadding();
+      {
+         const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+         ImGui::TextUnformatted(orphans.c_str());
+      }
+      if (ImGui::BeginItemTooltip()) {
+         ImGui::Text("%zu .meta file%s with no source file beside %s. If a source was moved, move its .meta with it to keep its id, and every reference to its assets.", orphanCount, orphanCount == 1 ? "" : "s", orphanCount == 1 ? "it" : "them");
+         for (const std::filesystem::path& path : m_Database.GetOrphanedMetaFiles()) {
+            ImGui::BulletText("%s", Filesystem::ToUtf8(path).c_str());
+         }
+         ImGui::EndTooltip();
+      }
+      ImGui::SameLine();
+   }
+   ImGui::SetNextItemWidth(searchWidth);
+   ImGui::InputTextWithHint("##Search", PKZL_ICON_MAGNIFYING_GLASS " Search", &m_Search);
+   ImGui::SetItemTooltip("Show only what has this in its name.");
+   ImGui::SameLine();
+   ImGui::SetNextItemWidth(sizeWidth);
+   ImGui::SliderFloat("##Size", &m_ThumbnailSize, 48.0f, 160.0f, "%.0f px");
+   ImGui::SetItemTooltip("The size of the tiles.");
+   ImGui::SameLine();
+   if (Widgets::IconButton("Refresh", DuotoneIcons::ArrowsClockwise, "Look for new, changed and removed files in the Assets folder, and compile what changed. The editor also does this whenever its window regains focus.")) {
+      m_IsRefreshRequested = true;
+      m_IsScanRequested = true;
+   }
+   ImGui::SameLine();
+   if (Widgets::IconButton("ReimportAll", DuotoneIcons::ArrowsCounterClockwise, "Reimport All: compile every source again, whether it changed or not.")) {
+      std::vector<AssetId> sources;
+      for (const AssetSource& source : m_Database.GetSources()) {
+         sources.push_back(source.id);
+      }
+      m_Callbacks.onCompile(sources);
    }
 }
 
 
-// A graph source is drawn as a leaf: its one asset is the graph itself, so there is nothing to
-// open, and a double-click opens the graph in the graph panel instead.
+// Each part of the path is a button that goes there.
 void
-AssetBrowserPanel::DrawSource(const AssetSource& source) {
-   const ScopedId id(&source);
-   const bool isGraph = source.importer == AssetImporter::Graph;
+AssetBrowserPanel::DrawBreadcrumbs() {
+   std::vector<std::pair<std::string, Location>> crumbs = {{"Assets", Location{}}};
+   std::filesystem::path path;
+   for (const std::filesystem::path& part : m_Location.folder) {
+      path /= part;
+      crumbs.emplace_back(Filesystem::ToUtf8(part), Location{.folder = path});
+   }
+   if (const AssetSource* model = m_Location.model.IsNull() ? nullptr : m_Database.FindSource(m_Location.model)) {
+      crumbs.emplace_back(Filesystem::ToUtf8(model->path.filename()), m_Location);
+   }
+   const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(2.0_lp, ImGui::GetStyle().ItemSpacing.y));
+   const ScopedColor button(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+   for (std::size_t index = 0; index < crumbs.size(); ++index) {
+      const ScopedId id(static_cast<int>(index));
+      if (index > 0) {
+         ImGui::SameLine();
+         ImGui::AlignTextToFramePadding();
+         ImGui::TextDisabled(PKZL_ICON_CARET_RIGHT);
+         ImGui::SameLine();
+      }
+      const bool isLast = index + 1 == crumbs.size();
+      const ScopedColor text(ImGuiCol_Text, isLast ? Theme::Text : Theme::TextMuted);
+      if (ImGui::Button(crumbs[index].first.c_str())) {
+         SetLocation(crumbs[index].second);
+      }
+   }
+}
+
+
+void
+AssetBrowserPanel::DrawFolderPane(const FolderNode& root) {
+   DrawFolderNode(root);
+   m_IsLocationRevealRequested = false;
+}
+
+
+// The Assets folder is always open. Going somewhere from the content pane opens the folders down
+// to it, so that the folder pane shows where the content pane is.
+void
+AssetBrowserPanel::DrawFolderNode(const FolderNode& node) {
+   const ScopedId id(node.name.c_str());
+   const bool isRoot = node.path.empty();
+   const bool isLocation = m_Location.model.IsNull() && m_Location.folder == node.path;
    ImGuiTreeNodeFlags flags = s_RowFlags | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
-   if (source.assets.empty() || IsEditedSource(source)) {
+   if (isRoot) {
+      flags |= ImGuiTreeNodeFlags_DefaultOpen;
+   }
+   if (node.folders.empty() && node.models.empty()) {
       flags |= ImGuiTreeNodeFlags_Leaf;
    }
-   if (source.id == m_SelectedSource) {
+   if (isLocation) {
       flags |= ImGuiTreeNodeFlags_Selected;
    }
-   const std::string label = Filesystem::ToUtf8(source.path.filename());
+   const bool isAboveLocation = !isLocation && Reparent(m_Location.folder, node.path, node.path).has_value();
+   if (m_IsLocationRevealRequested && (isAboveLocation || (!m_Location.model.IsNull() && m_Location.folder == node.path))) {
+      ImGui::SetNextItemOpen(true);
+   }
    bool isOpen = false;
    {
       const ScopedTreeRowStyle rowStyle;
-      isOpen = ImGui::TreeNodeEx("##Source", flags, "%s %s", GetImporterIcon(source.importer), label.c_str());
+      isOpen = ImGui::TreeNodeEx("##Folder", flags, "%s %s", isRoot ? PKZL_ICON_FOLDERS : PKZL_ICON_FOLDER_SIMPLE, node.name.c_str());
    }
    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-      m_SelectedSource = source.id;
+      SetLocation({.folder = node.path});
    }
-   if (isGraph) {
-      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-         m_OnOpenGraph(m_Database.GetAssetsDirectory() / source.path);
+   if (ImGui::BeginPopupContextItem("FolderMenu")) {
+      DrawNewMenu(node.path);
+      ImGui::Separator();
+      const std::optional<std::string> blocker = GetChangeBlocker(node.path);
+      if (ImGui::MenuItem(PKZL_ICON_PENCIL_SIMPLE " Rename", nullptr, false, !blocker)) {
+         SetLocation({.folder = node.path.parent_path()});
+         StartRename(node.path);
       }
-      ImGui::SetItemTooltip("Double-click to open the graph; drag it onto an Animator to play it.");
-   } else if (source.importer == AssetImporter::Mask) {
-      ImGui::SetItemTooltip("Select to edit the mask's weights; drag it onto the Mask of a Layered Blend or Additive node.");
-   } else if (source.importer == AssetImporter::Material) {
-      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-         m_OnOpenMaterial(source.id);
+      if (blocker) {
+         ImGui::SetItemTooltip("%s", blocker->c_str());
       }
-      ImGui::SetItemTooltip("Double-click to edit the material; drag it onto a material slot of a Mesh Instance.");
-   } else if (source.importer == AssetImporter::Ragdoll) {
-      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-         m_OnOpenRagdoll(source.id);
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", nullptr, false, !blocker)) {
+         m_DeletePath = node.path;
       }
-      ImGui::SetItemTooltip("Double-click to edit the ragdoll; drag it onto a Ragdoll component's Asset.");
-   }
-   if (const AssetInfo* asset = FindDraggableAsset(source)) {
-      DragAsset(asset->id, label);
-   }
-   if (ImGui::BeginPopupContextItem("SourceMenu")) {
-      if (ImGui::MenuItem(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
-         m_ReimportRequest = source.id;
+      if (blocker) {
+         ImGui::SetItemTooltip("%s", blocker->c_str());
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem(PKZL_ICON_ARROW_SQUARE_OUT " Show in File Manager")) {
+         OpenWithDefaultApplication(Filesystem::ToUtf8(m_Database.GetAssetsDirectory() / node.path));
       }
       ImGui::EndPopup();
    }
-
-   // A source that is not compiled says so after its name. A failed one may still have the
-   // assets of its last successful compile, which stay usable.
-   if (IsBeingCompiled(source)) {
-      const ScopedTreeRowStyle rowStyle;
-      ImGui::SameLine();
-      ImGui::TextDisabled("(compiling)");
-   } else if (source.state != AssetSourceState::Compiled) {
-      const ScopedTreeRowStyle rowStyle;
-      ImGui::SameLine();
-      const bool isFailed = source.state == AssetSourceState::Failed;
-      const ScopedColor color(ImGuiCol_Text, isFailed ? Theme::Error : Theme::Warning);
-      ImGui::TextUnformatted(isFailed ? "(failed)" : "(not compiled)");
-      if (isFailed) {
-         ImGui::SetItemTooltip("%s", source.error.c_str());
-      }
-   }
-
    if (!isOpen) {
       return;
    }
-   if (IsEditedSource(source)) {
-      ImGui::TreePop();
-      return;
+   for (const FolderNode& folder : node.folders) {
+      DrawFolderNode(folder);
    }
-   for (const AssetInfo& asset : source.assets) {
-      const ScopedId assetId(&asset);
+   for (const AssetSource* model : node.models) {
+      const ScopedId modelId(model);
+      ImGuiTreeNodeFlags modelFlags = s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+      if (m_Location.model == model->id) {
+         modelFlags |= ImGuiTreeNodeFlags_Selected;
+      }
+      const std::string name = Filesystem::ToUtf8(model->path.filename());
       {
          const ScopedTreeRowStyle rowStyle;
-         ImGui::TreeNodeEx("##Asset", s_RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s %s", GetAssetTypeIcon(asset.type), asset.name.c_str());
+         ImGui::TreeNodeEx("##Model", modelFlags, "%s %s", PKZL_ICON_CUBE, name.c_str());
       }
-      if (IsDraggable(asset.type)) {
-         DragAsset(asset.id, asset.name);
+      if (ImGui::IsItemClicked()) {
+         SetLocation({.folder = node.path, .model = model->id});
       }
-      if (asset.type == AssetType::Clip) {
-         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            m_OnOpenClip(asset.id);
-         }
-         ImGui::SetItemTooltip("%s %s\nDouble-click to view it, and edit its events.", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
-      } else {
-         ImGui::SetItemTooltip("%s %s", GetAssetTypeName(asset.type).data(), std::format("{}", asset.id).c_str());
-      }
-      if (asset.type == AssetType::Skeleton && ImGui::BeginPopupContextItem("SkeletonMenu")) {
-         if (ImGui::MenuItem(PKZL_ICON_CIRCLE_HALF " New Bone Mask")) {
-            CreateMask(source, asset);
-         }
-         ImGui::SetItemTooltip("Start a bone mask for this skeleton, in a new file beside the model.");
-         if (ImGui::MenuItem(PKZL_ICON_PERSON_SIMPLE " New Ragdoll")) {
-            CreateRagdoll(source, asset);
-         }
-         ImGui::SetItemTooltip("Start a ragdoll for this skeleton, fitted to the meshes skinned to it, in a new file beside the model, and open it in the ragdoll editor.");
-         ImGui::EndPopup();
-      }
-      if (asset.type == AssetType::Material && ImGui::BeginPopupContextItem("MaterialMenu")) {
-         if (ImGui::MenuItem(PKZL_ICON_PALETTE " New Material From This")) {
-            try {
-               MaterialAsset material = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), asset.id);
-               material.name.clear();
-               CreateMaterial(source.path.parent_path(), asset.name, material);
-            } catch (const std::exception& e) {
-               PKZL_LOG_ERROR("Cannot copy the material '{}': {}", asset.name, e.what());
-            }
-         }
-         ImGui::SetItemTooltip("Copy this material into a material file beside the model, which can be edited, and given to the model's meshes in their material slots.");
-         ImGui::EndPopup();
-      }
-      const ScopedTreeRowStyle rowStyle;
-      ImGui::SameLine();
-      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextUnformatted(GetAssetTypeName(asset.type).data());
+      ImGui::SetItemTooltip("The assets compiled from this model file.");
    }
    ImGui::TreePop();
+}
+
+
+std::vector<AssetBrowserPanel::Item>
+AssetBrowserPanel::GatherItems(const FolderNode& root) const {
+   std::vector<Item> items;
+   if (const AssetSource* model = m_Location.model.IsNull() ? nullptr : m_Database.FindSource(m_Location.model)) {
+      for (const AssetInfo& asset : model->assets) {
+         items.push_back({.kind = ItemKind::Asset, .name = asset.name, .source = model, .asset = &asset});
+      }
+      // By type, so that a model's many meshes, clips and textures are each together.
+      std::ranges::stable_sort(items, {}, [](const Item& item) {
+         return item.asset->type;
+      });
+   } else {
+      const FolderNode* node = &root;
+      for (const std::filesystem::path& part : m_Location.folder) {
+         const auto found = std::ranges::find(node->folders, Filesystem::ToUtf8(part), &FolderNode::name);
+         if (found == node->folders.end()) {
+            node = nullptr;
+            break;
+         }
+         node = &*found;
+      }
+      if (node != nullptr) {
+         for (const FolderNode& folder : node->folders) {
+            items.push_back({.kind = ItemKind::Folder, .name = folder.name, .path = folder.path});
+         }
+      }
+      const std::size_t fileStart = items.size();
+      for (const AssetSource& source : m_Database.GetSources()) {
+         if (source.path.parent_path() == m_Location.folder) {
+            items.push_back({.kind = IsModelImporter(source.importer) ? ItemKind::Model : ItemKind::Source, .name = Filesystem::ToUtf8(source.path.stem()), .path = source.path, .source = &source, .asset = FindMainAsset(source)});
+         }
+      }
+      for (const std::filesystem::path& scene : m_Scenes) {
+         if (scene.parent_path() == m_Location.folder) {
+            items.push_back({.kind = ItemKind::Scene, .name = Filesystem::ToUtf8(scene.stem()), .path = scene});
+         }
+      }
+      // Folders first, as file managers have them, then everything else by name.
+      std::ranges::sort(items.begin() + static_cast<std::ptrdiff_t>(fileStart), items.end(), {}, [](const Item& item) {
+         return ToLower(item.name);
+      });
+   }
+   if (!m_Search.empty()) {
+      const std::string search = ToLower(m_Search);
+      std::erase_if(items, [&](const Item& item) {
+         return !ToLower(item.name).contains(search);
+      });
+   }
+   return items;
+}
+
+
+void
+AssetBrowserPanel::DrawContentPane(const FolderNode& root) {
+   const std::vector<Item> items = GatherItems(root);
+   if (items.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      if (!m_Search.empty()) {
+         ImGui::TextWrapped("Nothing here has \"%s\" in its name.", m_Search.c_str());
+      } else if (!m_Location.model.IsNull()) {
+         ImGui::TextWrapped("Nothing has been compiled from this model yet.");
+      } else if (m_Location.folder.empty() && m_Database.GetSources().empty()) {
+         ImGui::TextWrapped("No assets. Put glTF models (.gltf, .glb), FBX models (.fbx) and HDR panoramas (.hdr) in the project's Assets folder, or right-click here to make a material, an animation graph or a bone mask.");
+      } else {
+         ImGui::TextWrapped("This folder is empty. Right-click to make something in it.");
+      }
+   }
+
+   // Tiles are laid out in rows, as many to a row as fit.
+   const float thumbnailSize = std::round(m_ThumbnailSize * GetUiScale());
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const float tileWidth = std::max(thumbnailSize + style.FramePadding.x * 2.0f, 64.0_lp);
+   const float available = ImGui::GetContentRegionAvail().x;
+   const int columns = std::max(1, static_cast<int>((available + style.ItemSpacing.x) / (tileWidth + style.ItemSpacing.x)));
+   for (std::size_t index = 0; index < items.size(); ++index) {
+      if (index % static_cast<std::size_t>(columns) != 0) {
+         ImGui::SameLine();
+      }
+      DrawItem(items[index], tileWidth, thumbnailSize);
+   }
+
+   // Clicking where there is no tile clears the selection.
+   if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
+      m_Selection = {};
+   }
+   if (ImGui::BeginPopupContextWindow("ContentMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+      if (m_Location.model.IsNull()) {
+         DrawNewMenu(m_Location.folder);
+         ImGui::Separator();
+      } else if (ImGui::MenuItem(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
+         m_ReimportRequest = m_Location.model;
+      }
+      if (ImGui::MenuItem(PKZL_ICON_ARROW_SQUARE_OUT " Show in File Manager")) {
+         OpenWithDefaultApplication(Filesystem::ToUtf8(m_Database.GetAssetsDirectory() / m_Location.folder));
+      }
+      if (ImGui::MenuItem(PKZL_ICON_ARROWS_CLOCKWISE " Refresh")) {
+         m_IsRefreshRequested = true;
+         m_IsScanRequested = true;
+      }
+      ImGui::EndPopup();
+   }
+   HandleContentKeys(items);
+}
+
+
+// The keys a file manager has: Enter opens, F2 renames, Delete deletes, Backspace goes up. Only
+// while the content pane has the focus, and nothing in it, such as the name being typed, has the
+// keyboard.
+void
+AssetBrowserPanel::HandleContentKeys(const std::vector<Item>& items) {
+   if (!ImGui::IsWindowFocused() || ImGui::GetIO().WantTextInput || !m_RenamePath.empty()) {
+      return;
+   }
+   if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) && (!m_Location.folder.empty() || !m_Location.model.IsNull())) {
+      SetLocation(m_Location.model.IsNull() ? Location{.folder = m_Location.folder.parent_path()} : Location{.folder = m_Location.folder});
+      return;
+   }
+   if (m_Selection.IsEmpty()) {
+      return;
+   }
+   const auto selected = std::ranges::find_if(items, [&](const Item& item) {
+      return item.kind == ItemKind::Asset ? m_Selection.asset == item.asset->id : m_Selection.path == item.path;
+   });
+   if (selected == items.end()) {
+      return;
+   }
+   if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+      OpenItem(*selected);
+   } else if (IsFileItem(*selected) && !GetChangeBlocker(selected->path)) {
+      if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+         StartRename(selected->path);
+      } else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+         m_DeletePath = selected->path;
+      }
+   }
+}
+
+
+// A tile: the thumbnail (or icon), the name, and what it is. A source that failed to compile, or
+// has not been, is marked in its corner.
+void
+AssetBrowserPanel::DrawItem(const Item& item, const float tileWidth, const float thumbnailSize) {
+   // The ID must be the same every frame for ImGui to follow hovering and double-clicks. An
+   // asset's entry in the database stays put; the items are rebuilt each frame, so a file is
+   // known by its path instead.
+   const std::string pathId = item.kind == ItemKind::Asset ? std::string() : Filesystem::ToUtf8(item.path.generic_u8string());
+   const ScopedId id = item.kind == ItemKind::Asset ? ScopedId(static_cast<const void*>(item.asset)) : ScopedId(pathId.c_str());
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const float lineHeight = ImGui::GetTextLineHeight();
+   const float padding = style.FramePadding.y;
+   const ImVec2 tileSize(tileWidth, padding * 3.0f + thumbnailSize + lineHeight * 2.0f);
+   const Selection selection = item.kind == ItemKind::Asset ? Selection{.asset = item.asset->id} : Selection{.path = item.path};
+   const bool isSelected = selection == m_Selection;
+   const bool isRenaming = IsFileItem(item) && !m_RenamePath.empty() && item.path == m_RenamePath;
+
+   const ImVec2 topLeft = ImGui::GetCursorScreenPos();
+   ImGui::SetNextItemAllowOverlap();
+   if (ImGui::Selectable("##Tile", isSelected, ImGuiSelectableFlags_AllowDoubleClick, tileSize)) {
+      m_Selection = selection;
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+         OpenItem(item);
+      }
+   }
+   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+      m_Selection = selection;
+   }
+   const bool isHovered = ImGui::IsItemHovered();
+
+   // Dragging: an asset, or a file by its main asset (a model file drags its model).
+   if (const AssetInfo* dragged = item.asset; dragged != nullptr && IsDraggable(dragged->type)) {
+      DragAsset(dragged->id, item.name);
+   }
+   if (ImGui::BeginPopupContextItem("ItemMenu")) {
+      DrawItemMenu(item);
+      ImGui::EndPopup();
+   }
+   if (isHovered && !isRenaming && ImGui::BeginItemTooltip()) {
+      ImGui::TextUnformatted(item.kind == ItemKind::Asset ? item.name.c_str() : Filesystem::ToUtf8(item.path.filename()).c_str());
+      ImGui::TextDisabled("%s", GetItemTypeName(item).c_str());
+      if (item.source != nullptr && item.kind != ItemKind::Asset) {
+         DrawSourceState(*item.source, IsBeingCompiled(*item.source));
+      }
+      if (const std::optional<std::string_view> hint = GetOpenHint(item)) {
+         ImGui::TextUnformatted(hint->data(), hint->data() + hint->size());
+      }
+      ImGui::EndTooltip();
+   }
+
+   // The picture, centred in the square above the name.
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   const ImVec2 pictureMin(topLeft.x + (tileWidth - thumbnailSize) * 0.5f, topLeft.y + padding);
+   const ImVec2 pictureMax(pictureMin.x + thumbnailSize, pictureMin.y + thumbnailSize);
+   std::optional<AssetThumbnails::Thumbnail> thumbnail;
+   if (item.asset != nullptr && (item.kind == ItemKind::Asset || item.kind == ItemKind::Model || item.source->importer == AssetImporter::Material) && ImGui::IsRectVisible(pictureMin, pictureMax)) {
+      thumbnail = m_Thumbnails.Find(item.asset->id, item.asset->type);
+   }
+   if (thumbnail) {
+      drawList.AddRectFilled(pictureMin, pictureMax, ImGui::GetColorU32(Theme::Background0), style.FrameRounding);
+      drawList.AddImage(thumbnail->texture, pictureMin, pictureMax, thumbnail->uv0, thumbnail->uv1);
+   } else {
+      const float iconSize = std::round(thumbnailSize * 0.6f);
+      const ImVec2 iconMin(pictureMin.x + (thumbnailSize - iconSize) * 0.5f, pictureMin.y + (thumbnailSize - iconSize) * 0.5f);
+      Widgets::DrawIcon(drawList, iconMin, iconSize, GetItemIcon(item), ImGui::GetColorU32(Theme::IconForeground), ImGui::GetColorU32(Theme::IconBackground));
+   }
+   // A model file is a folder of assets: a small folder in its corner says so.
+   if (item.kind == ItemKind::Model) {
+      const float badgeSize = std::round(thumbnailSize * 0.28f);
+      Widgets::DrawIcon(drawList, ImVec2(pictureMax.x - badgeSize, pictureMax.y - badgeSize), badgeSize, DuotoneIcons::FolderSimple, ImGui::GetColorU32(Theme::IconForeground), ImGui::GetColorU32(Theme::IconBackground));
+   }
+   if (item.source != nullptr && item.kind != ItemKind::Asset) {
+      const bool isBeingCompiled = IsBeingCompiled(*item.source);
+      if (isBeingCompiled || item.source->state != AssetSourceState::Compiled) {
+         const char* mark = isBeingCompiled ? PKZL_ICON_HOURGLASS_MEDIUM : item.source->state == AssetSourceState::Failed ? PKZL_ICON_WARNING_CIRCLE
+                                                                                                                          : PKZL_ICON_CLOCK_COUNTER_CLOCKWISE;
+         const ImVec4 color = isBeingCompiled ? Theme::TextMuted : item.source->state == AssetSourceState::Failed ? Theme::Error
+                                                                                                                  : Theme::Warning;
+         drawList.AddText(pictureMin, ImGui::GetColorU32(color), mark);
+      }
+   }
+
+   // The name, and what it is, centred under the picture. The name being typed replaces the name.
+   const float textWidth = tileWidth - style.FramePadding.x;
+   const float nameY = pictureMax.y + padding;
+   if (isRenaming) {
+      const ImVec2 cursor = ImGui::GetCursorScreenPos();
+      ImGui::SetCursorScreenPos(ImVec2(topLeft.x, nameY - style.FramePadding.y));
+      ImGui::SetNextItemWidth(tileWidth);
+      if (std::exchange(m_IsRenameFocusRequested, false)) {
+         ImGui::SetKeyboardFocusHere();
+      }
+      const bool isEntered = ImGui::InputText("##Rename", &m_RenameText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+      if (isEntered) {
+         CommitRename();
+      } else if (ImGui::IsItemDeactivated()) {
+         // Escape cancels; clicking elsewhere keeps what was typed, as a file manager does.
+         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            m_RenamePath.clear();
+         } else {
+            CommitRename();
+         }
+      }
+      ImGui::SetCursorScreenPos(cursor);
+   } else {
+      const std::string name = FitText(item.name, textWidth);
+      const float nameWidth = ImGui::CalcTextSize(name.c_str()).x;
+      drawList.AddText(ImVec2(topLeft.x + (tileWidth - nameWidth) * 0.5f, nameY), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+   }
+   const std::string typeName = FitText(GetItemTypeName(item), textWidth);
+   const float typeWidth = ImGui::CalcTextSize(typeName.c_str()).x;
+   drawList.AddText(ImVec2(topLeft.x + (tileWidth - typeWidth) * 0.5f, nameY + lineHeight), ImGui::GetColorU32(Theme::TextMuted), typeName.c_str());
+}
+
+
+void
+AssetBrowserPanel::DrawItemMenu(const Item& item) {
+   if (GetOpenHint(item) && (item.kind != ItemKind::Asset || item.asset->type == AssetType::Clip || item.asset->type == AssetType::Material || AssetViewerPanel::CanView(item.asset->type))) {
+      if (ImGui::MenuItem(PKZL_ICON_ARROW_SQUARE_OUT " Open", "Enter")) {
+         OpenItem(item);
+      }
+   }
+   if (IsFileItem(item)) {
+      const std::optional<std::string> blocker = GetChangeBlocker(item.path);
+      if (ImGui::MenuItem(PKZL_ICON_PENCIL_SIMPLE " Rename", "F2", false, !blocker)) {
+         StartRename(item.path);
+      }
+      if (blocker) {
+         ImGui::SetItemTooltip("%s", blocker->c_str());
+      }
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Delete", false, !blocker)) {
+         m_DeletePath = item.path;
+      }
+      if (blocker) {
+         ImGui::SetItemTooltip("%s", blocker->c_str());
+      }
+   }
+
+   if (item.kind == ItemKind::Asset && item.asset->type == AssetType::Skeleton) {
+      ImGui::Separator();
+      if (ImGui::MenuItem(PKZL_ICON_CIRCLE_HALF " New Bone Mask")) {
+         CreateMask(item.source->path.parent_path(), std::format("{} Mask", item.asset->name), item.asset->id, true);
+      }
+      ImGui::SetItemTooltip("Start a bone mask for this skeleton, in a new file beside the model, and open it in the bone mask editor.");
+      if (ImGui::MenuItem(PKZL_ICON_PERSON_SIMPLE " New Ragdoll")) {
+         CreateRagdoll(*item.source, *item.asset);
+      }
+      ImGui::SetItemTooltip("Start a ragdoll for this skeleton, fitted to the meshes skinned to it, in a new file beside the model, and open it in the ragdoll editor.");
+   }
+   if (item.kind == ItemKind::Asset && item.asset->type == AssetType::Material) {
+      ImGui::Separator();
+      if (ImGui::MenuItem(PKZL_ICON_PALETTE " New Material From This")) {
+         try {
+            MaterialAsset material = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), item.asset->id);
+            material.name.clear();
+            CreateMaterial(item.source->path.parent_path(), item.asset->name, material, true);
+         } catch (const std::exception& e) {
+            PKZL_LOG_ERROR("Cannot copy the material '{}': {}", item.asset->name, e.what());
+         }
+      }
+      ImGui::SetItemTooltip("Copy this material into a material file beside the model, which can be edited, and given to the model's meshes in their material slots.");
+   }
+
+   ImGui::Separator();
+   if (item.source != nullptr && item.kind != ItemKind::Asset) {
+      if (ImGui::MenuItem(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
+         m_ReimportRequest = item.source->id;
+      }
+   }
+   if (item.kind == ItemKind::Asset || item.source != nullptr) {
+      if (ImGui::MenuItem(PKZL_ICON_COPY " Copy Id")) {
+         ImGui::SetClipboardText(std::format("{}", item.kind == ItemKind::Asset ? item.asset->id : item.source->id).c_str());
+      }
+      ImGui::SetItemTooltip("Copy the %s's id, which scenes and other assets refer to it by.", item.kind == ItemKind::Asset ? "asset" : "source");
+   }
+   if (IsFileItem(item) && ImGui::MenuItem(PKZL_ICON_ARROW_SQUARE_OUT " Show in File Manager")) {
+      // The folder holding a file, since opening the file itself would open it in another program.
+      const std::filesystem::path folder = item.kind == ItemKind::Folder ? item.path : item.path.parent_path();
+      OpenWithDefaultApplication(Filesystem::ToUtf8(m_Database.GetAssetsDirectory() / folder));
+   }
+}
+
+
+// What can be made from nothing, in folder. A ragdoll needs a skeleton to be fitted to, so it is
+// only made from a skeleton's menu.
+void
+AssetBrowserPanel::DrawNewMenu(const std::filesystem::path& folder) {
+   if (!ImGui::BeginMenu(PKZL_ICON_PLUS " New")) {
+      return;
+   }
+   if (ImGui::MenuItem(PKZL_ICON_FOLDER_SIMPLE " Folder")) {
+      CreateFolder(folder);
+   }
+   ImGui::Separator();
+   if (ImGui::MenuItem(PKZL_ICON_PALETTE " Material")) {
+      CreateMaterial(folder, "New Material", CreateNewMaterial(), false);
+   }
+   for (const NewGraphKind& kind : m_GraphKinds) {
+      if (ImGui::MenuItem(std::format(PKZL_ICON_GRAPH " {}", kind.label).c_str())) {
+         CreateGraph(folder, kind);
+      }
+   }
+   if (ImGui::MenuItem(PKZL_ICON_CIRCLE_HALF " Bone Mask")) {
+      CreateMask(folder, "New Bone Mask", {}, false);
+   }
+   ImGui::SetItemTooltip("A mask with no skeleton yet: drag one onto it in the bone mask editor. New Bone Mask on a skeleton's menu starts one with the skeleton chosen.");
+   ImGui::EndMenu();
+}
+
+
+void
+AssetBrowserPanel::OpenItem(const Item& item) {
+   const std::filesystem::path& assets = m_Database.GetAssetsDirectory();
+   switch (item.kind) {
+      case ItemKind::Folder:
+         SetLocation({.folder = item.path});
+         m_Selection = {};
+         break;
+      case ItemKind::Model:
+         SetLocation({.folder = item.path.parent_path(), .model = item.source->id});
+         m_Selection = {};
+         break;
+      case ItemKind::Scene:
+         m_Callbacks.onOpenScene(assets / item.path);
+         break;
+      case ItemKind::Source:
+         switch (item.source->importer) {
+            case AssetImporter::Graph:
+               m_Callbacks.onOpenGraph(assets / item.path);
+               break;
+            case AssetImporter::Mask:
+               m_Callbacks.onOpenBoneMask(item.source->id);
+               break;
+            case AssetImporter::Material:
+               m_Callbacks.onOpenMaterial(item.source->id);
+               break;
+            case AssetImporter::Ragdoll:
+               m_Callbacks.onOpenRagdoll(item.source->id);
+               break;
+            // A panorama is looked at as the environment it compiles to.
+            case AssetImporter::Hdr:
+               if (!item.source->assets.empty()) {
+                  m_Callbacks.onOpenAsset(item.source->assets.front().id, item.source->assets.front().type);
+               }
+               break;
+            default:
+               break;
+         }
+         break;
+      case ItemKind::Asset:
+         if (item.asset->type == AssetType::Clip) {
+            m_Callbacks.onOpenClip(item.asset->id);
+         } else if (item.asset->type == AssetType::Material) {
+            m_Callbacks.onOpenMaterial(item.asset->id);
+         } else if (AssetViewerPanel::CanView(item.asset->type)) {
+            m_Callbacks.onOpenAsset(item.asset->id, item.asset->type);
+         }
+         break;
+   }
+}
+
+
+// The details pane shows import settings: what a source's .meta file holds besides its id. It
+// shows them only for the source itself, selected in the content pane or entered from the
+// folder tree; an asset compiled from a model file shows only which file that is, with a link
+// to select it. Anything else gets a line saying what it is, and how it compiled, which is
+// where a failed compile's error is read in full.
+void
+AssetBrowserPanel::DrawDetailsPane() {
+   const AssetInfo* asset = m_Selection.asset.IsNull() ? nullptr : m_Database.FindAsset(m_Selection.asset);
+   const AssetSource* source = nullptr;
+   if (asset != nullptr) {
+      source = m_Database.FindSource(asset->sourceId);
+   } else if (!m_Selection.path.empty()) {
+      const auto found = std::ranges::find(m_Database.GetSources(), m_Selection.path, &AssetSource::path);
+      source = found != m_Database.GetSources().end() ? &*found : nullptr;
+   } else if (!m_Location.model.IsNull()) {
+      // Inside a model with nothing selected: the model's own settings.
+      source = m_Database.FindSource(m_Location.model);
+   }
+
+   if (source == nullptr) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      if (!m_Selection.path.empty()) {
+         ImGui::TextUnformatted(Filesystem::ToUtf8(m_Selection.path.filename()).c_str());
+         ImGui::TextWrapped("No import settings.");
+      } else {
+         ImGui::TextWrapped("Select a model file to see its import settings. Everything else is opened in its own editor, by double-clicking it.");
+      }
+      return;
+   }
+
+   if (asset != nullptr) {
+      ImGui::TextUnformatted(asset->name.c_str());
+      ImGui::TextDisabled("%s", GetAssetTypeName(asset->type).data());
+      // Only a file with other assets in it is worth pointing to: a material file, say, is the
+      // asset.
+      if (IsModelImporter(source->importer)) {
+         ImGui::TextDisabled("From");
+         ImGui::SameLine();
+         const std::string fileName = Filesystem::ToUtf8(source->path.filename());
+         if (ImGui::TextLink(fileName.c_str())) {
+            m_Selection = {.path = source->path};
+         }
+         ImGui::SetItemTooltip("Select the file, to see its import settings.");
+      }
+      return;
+   }
+
+   ImGui::TextUnformatted(Filesystem::ToUtf8(source->path.filename()).c_str());
+   DrawSourceState(*source, IsBeingCompiled(*source));
+   ImGui::Spacing();
+
+   if (IsModelImporter(source->importer)) {
+      DrawModelSettings(*source);
+      return;
+   }
+   {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextWrapped("No import settings. Double-click it to open it in its editor.");
+   }
+   if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
+      m_ReimportRequest = source->id;
+   }
+   ImGui::SetItemTooltip("Compile the source again.");
+}
+
+
+void
+AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
+   // The settings shown are a copy, edited freely and written to the source only when
+   // applied. A different source being selected starts the copy afresh.
+   if (m_EditedSettingsSource != source.id) {
+      m_EditedSettingsSource = source.id;
+      m_EditedSettings = source.settings;
+   }
+   SyncClipEvents(m_EditedSettings, source.settings);
+   const bool isBeingCompiled = IsBeingCompiled(source);
+
+   if (const PropertyTable table("ImportSettings"); table) {
+      Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.002f, .min = 0.0001f, .max = 10000.0f, .isLogarithmic = true});
+      Widgets::Checkbox("Import Lights", m_EditedSettings.isLightImportEnabled);
+      Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
+      ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
+   }
+   DrawClipSettings(source);
+
+   // Changed settings are applied (saved to the .meta file, then reimported with) or reverted.
+   // Unchanged, the source can be reimported with the settings it has. Only one or the other
+   // is offered, so that there is no reimporting that quietly ignores changes not yet applied.
+   ImGui::Spacing();
+   if (m_EditedSettings != source.settings) {
+      {
+         const ScopedDisabled disabled(isBeingCompiled);
+         if (ImGui::Button(PKZL_ICON_CHECK " Apply & Reimport")) {
+            m_IsApplyRequested = true;
+         }
+      }
+      ImGui::SetItemTooltip(isBeingCompiled ? "The source is being compiled. Its settings can be applied once that is done." : "Save these settings to the source's .meta file, and reimport it with them.");
+      ImGui::SameLine();
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
+         m_EditedSettings = source.settings;
+      }
+      ImGui::SetItemTooltip("Go back to the saved settings.");
+      ImGui::SameLine();
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextUnformatted("Not applied");
+   } else {
+      if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
+         m_ReimportRequest = source.id;
+      }
+      ImGui::SetItemTooltip("Import the source again with its saved settings.");
+   }
 }
 
 
@@ -730,120 +1512,230 @@ AssetBrowserPanel::DrawClipSettings(const AssetSource& source) {
 
 
 void
-AssetBrowserPanel::DrawDetails() {
-   const AssetSource* source = m_SelectedSource.IsNull() ? nullptr : m_Database.FindSource(m_SelectedSource);
-   if (source == nullptr) {
+AssetBrowserPanel::DrawDeleteConfirmation() {
+   constexpr const char* popupName = "Delete?";
+   if (!m_DeletePath.empty() && !ImGui::IsPopupOpen(popupName)) {
+      ImGui::OpenPopup(popupName);
+   }
+   if (!ImGui::BeginPopupModal(popupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      return;
+   }
+   const std::filesystem::path absolute = m_Database.GetAssetsDirectory() / m_DeletePath;
+   std::error_code error;
+   const bool isFolder = std::filesystem::is_directory(absolute, error);
+   ImGui::Text("Delete %s '%s'?", isFolder ? "the folder" : "", Filesystem::ToUtf8(m_DeletePath.filename()).c_str());
+   {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextWrapped("Select a source file to see its import settings. Drag a model into the viewport or the hierarchy to add it to the scene, or a panorama onto a SkyLight's Panorama to light it.");
-      return;
-   }
-
-   // The settings shown are a copy, edited freely and written to the source only when
-   // applied. A different source being selected starts the copy afresh.
-   if (m_EditedSettingsSource != source->id) {
-      m_EditedSettingsSource = source->id;
-      m_EditedSettings = source->settings;
-   }
-   SyncClipEvents(m_EditedSettings, source->settings);
-
-   ImGui::TextUnformatted(Filesystem::ToUtf8(source->path.generic_u8string()).c_str());
-   switch (source->state) {
-      case AssetSourceState::Compiled:
-         ImGui::TextDisabled("Compiled, %zu assets", source->assets.size());
-         break;
-      case AssetSourceState::Stale: {
-         const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-         ImGui::TextUnformatted("Not compiled since it last changed");
-         break;
+      if (isFolder) {
+         ImGui::TextUnformatted("Everything in it is deleted too.");
+      } else if (AssetDatabase::IsSourceFile(m_DeletePath)) {
+         ImGui::TextUnformatted("Its .meta file is deleted with it. Scenes and assets that use what it compiles to will no longer find it.");
       }
-      case AssetSourceState::Failed: {
-         const ScopedColor color(ImGuiCol_Text, Theme::Error);
-         ImGui::TextWrapped("Failed to compile: %s", source->error.c_str());
-         break;
-      }
-   }
-   // What is shown above is from before the compile, which replaces it once it is done.
-   const bool isBeingCompiled = IsBeingCompiled(*source);
-   if (isBeingCompiled) {
-      ImGui::TextDisabled("Compiling...");
+      ImGui::TextUnformatted(IsTrashRecoverable ? "It goes to the Recycle Bin, from where it can be restored." : "This cannot be undone.");
    }
    ImGui::Spacing();
+   if (ImGui::Button(PKZL_ICON_TRASH " Delete")) {
+      Delete(m_DeletePath);
+      m_DeletePath.clear();
+      ImGui::CloseCurrentPopup();
+   }
+   ImGui::SameLine();
+   if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      m_DeletePath.clear();
+      ImGui::CloseCurrentPopup();
+   }
+   ImGui::EndPopup();
+}
 
-   if (source->importer == AssetImporter::Mask) {
-      DrawMaskDetails(*source);
+
+std::optional<std::string>
+AssetBrowserPanel::GetChangeBlocker(const std::filesystem::path& path) const {
+   if (path.empty()) {
+      return "The Assets folder itself cannot be renamed or deleted.";
+   }
+   if (m_Database.IsCompiling()) {
+      return "Assets are being compiled, which reads their files. Files can be renamed and deleted once that is done.";
+   }
+   return std::nullopt;
+}
+
+
+void
+AssetBrowserPanel::StartRename(const std::filesystem::path& path) {
+   std::error_code error;
+   const bool isFolder = std::filesystem::is_directory(m_Database.GetAssetsDirectory() / path, error);
+   m_RenamePath = path;
+   // A file's extension decides what it is, so only the name before it is edited.
+   m_RenameText = Filesystem::ToUtf8(isFolder ? path.filename() : path.stem());
+   m_IsRenameFocusRequested = true;
+   m_Selection = {.path = path};
+}
+
+
+// A source keeps its .meta file, renamed with it: the .meta holds its id, which every reference
+// to its assets uses, so the rename changes nothing for them. A folder's files keep theirs by
+// moving with the folder.
+void
+AssetBrowserPanel::CommitRename() {
+   const std::filesystem::path from = std::exchange(m_RenamePath, {});
+   if (from.empty()) {
       return;
    }
-   if (source->importer == AssetImporter::Material) {
-      if (ImGui::Button(PKZL_ICON_PALETTE " Edit Material")) {
-         m_OnOpenMaterial(source->id);
-      }
-      ImGui::SetItemTooltip("Open the material in the material editor. Double-clicking it does too.");
+   std::string name = m_RenameText;
+   while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) {
+      name.pop_back();
+   }
+   while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) {
+      name.erase(name.begin());
+   }
+   if (name.empty() || name == "." || name == ".." || std::ranges::any_of(name, [](const char c) {
+          return s_InvalidFileNameCharacters.contains(c) || static_cast<unsigned char>(c) < 32;
+       })) {
+      PKZL_LOG_ERROR("Cannot rename '{}' to '{}': a name cannot be empty or hold any of {}", Filesystem::ToUtf8(from.filename()), name, s_InvalidFileNameCharacters);
       return;
    }
-   if (source->importer == AssetImporter::Ragdoll) {
-      if (ImGui::Button(PKZL_ICON_PERSON_SIMPLE " Edit Ragdoll")) {
-         m_OnOpenRagdoll(source->id);
-      }
-      ImGui::SetItemTooltip("Open the ragdoll in the ragdoll editor. Double-clicking it does too.");
-      return;
-   }
-   if (!IsModelImporter(source->importer)) {
-      ImGui::TextDisabled("No import settings");
-      if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
-         m_ReimportRequest = source->id;
-      }
-      ImGui::SetItemTooltip("Import the source again.%s", isBeingCompiled ? " It is being compiled now, so it is compiled again once that is done." : "");
+   if (const std::optional<std::string> blocker = GetChangeBlocker(from)) {
+      PKZL_LOG_ERROR("Cannot rename '{}': {}", Filesystem::ToUtf8(from.filename()), *blocker);
       return;
    }
 
-   if (const PropertyTable table("ImportSettings"); table) {
-      Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.002f, .min = 0.0001f, .max = 10000.0f, .isLogarithmic = true});
-      Widgets::Checkbox("Import Lights", m_EditedSettings.isLightImportEnabled);
-      Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
-      ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
+   const std::filesystem::path& assets = m_Database.GetAssetsDirectory();
+   std::error_code error;
+   const bool isFolder = std::filesystem::is_directory(assets / from, error);
+   std::filesystem::path to = from.parent_path() / Filesystem::FromUtf8(name);
+   if (!isFolder) {
+      to += from.extension();
    }
-   DrawClipSettings(*source);
+   if (to == from) {
+      return;
+   }
+   // Differing only in case is a rename of the same file on Windows, where both names exist.
+   if (std::filesystem::exists(assets / to, error) && !std::filesystem::equivalent(assets / from, assets / to, error)) {
+      PKZL_LOG_ERROR("Cannot rename '{}' to '{}': something of that name is already there", Filesystem::ToUtf8(from.filename()), Filesystem::ToUtf8(to.filename()));
+      return;
+   }
 
-   // Changed settings are applied (saved to the .meta file, then reimported with) or reverted.
-   // Unchanged, the source can be reimported with the settings it has. Only one or the other
-   // is offered, so that there is no reimporting that quietly ignores changes not yet applied.
-   ImGui::Spacing();
-   if (m_EditedSettings != source->settings) {
-      {
-         const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button(PKZL_ICON_CHECK " Apply & Reimport")) {
-            m_IsApplyRequested = true;
-         }
+   std::filesystem::rename(assets / from, assets / to, error);
+   if (error) {
+      PKZL_LOG_ERROR("Cannot rename '{}': {}", Filesystem::ToUtf8(from), error.message());
+      return;
+   }
+   const std::filesystem::path fromMeta = GetMetaPath(assets / from);
+   if (!isFolder && std::filesystem::exists(fromMeta, error)) {
+      std::filesystem::rename(fromMeta, GetMetaPath(assets / to), error);
+      if (error) {
+         // Without its .meta the source would get a new id, and lose every reference to it, so
+         // the rename is undone.
+         PKZL_LOG_ERROR("Cannot rename the .meta file of '{}', so it keeps its name: {}", Filesystem::ToUtf8(from), error.message());
+         std::error_code undoError;
+         std::filesystem::rename(assets / to, assets / from, undoError);
+         return;
       }
-      ImGui::SetItemTooltip(isBeingCompiled ? "The source is being compiled. Its settings can be applied once that is done." : "Save these settings to the source's .meta file, and reimport it with them.");
-      ImGui::SameLine();
-      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
-         m_EditedSettings = source->settings;
+   }
+   PKZL_LOG_INFO("Renamed '{}' to '{}'", Filesystem::ToUtf8(from.generic_u8string()), Filesystem::ToUtf8(to.generic_u8string()));
+
+   if (const std::optional<std::filesystem::path> selected = Reparent(m_Selection.path, from, to)) {
+      m_Selection.path = *selected;
+   }
+   if (const std::optional<std::filesystem::path> folder = Reparent(m_Location.folder, from, to)) {
+      m_Location.folder = *folder;
+   }
+   m_Callbacks.onRenamed(assets / from, assets / to);
+   m_IsRefreshRequested = true;
+   m_IsScanRequested = true;
+}
+
+
+void
+AssetBrowserPanel::Delete(const std::filesystem::path& path) {
+   if (const std::optional<std::string> blocker = GetChangeBlocker(path)) {
+      PKZL_LOG_ERROR("Cannot delete '{}': {}", Filesystem::ToUtf8(path.filename()), *blocker);
+      return;
+   }
+   const std::filesystem::path absolute = m_Database.GetAssetsDirectory() / path;
+   try {
+      std::error_code error;
+      const bool isFolder = std::filesystem::is_directory(absolute, error);
+      MoveToTrash(absolute);
+      if (const std::filesystem::path meta = GetMetaPath(absolute); !isFolder && std::filesystem::exists(meta, error)) {
+         MoveToTrash(meta);
       }
-      ImGui::SetItemTooltip("Go back to the saved settings.");
-      ImGui::SameLine();
-      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextUnformatted("Not applied");
-   } else {
-      if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
-         m_ReimportRequest = source->id;
-      }
-      ImGui::SetItemTooltip("Import the source again with its saved settings.");
+      PKZL_LOG_INFO("Deleted '{}'", Filesystem::ToUtf8(path.generic_u8string()));
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+   }
+   if (Reparent(m_Selection.path, path, path)) {
+      m_Selection = {};
+   }
+   if (Reparent(m_Location.folder, path, path)) {
+      SetLocation({.folder = path.parent_path()});
+   }
+   m_IsRefreshRequested = true;
+   m_IsScanRequested = true;
+}
+
+
+std::filesystem::path
+AssetBrowserPanel::MakeUniquePath(const std::filesystem::path& folder, const std::string_view stem, const std::string_view extension) const {
+   const std::string fileName = MakeFileName(stem);
+   std::filesystem::path path = folder / Filesystem::FromUtf8(std::format("{}{}", fileName, extension));
+   std::error_code error;
+   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path, error); ++number) {
+      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", fileName, number, extension));
+   }
+   return path;
+}
+
+
+// A folder is not a source, so it is renamed straight away rather than once the database has
+// found it.
+void
+AssetBrowserPanel::CreateFolder(const std::filesystem::path& folder) {
+   const std::filesystem::path path = MakeUniquePath(folder, "New Folder", "");
+   std::error_code error;
+   std::filesystem::create_directory(m_Database.GetAssetsDirectory() / path, error);
+   if (error) {
+      PKZL_LOG_ERROR("Cannot create the folder '{}': {}", Filesystem::ToUtf8(path), error.message());
+      return;
+   }
+   ScanFolder();
+   SetLocation({.folder = folder});
+   StartRename(path);
+}
+
+
+void
+AssetBrowserPanel::CreateMaterial(const std::filesystem::path& folder, const std::string_view name, const MaterialAsset& material, const bool isOpenWanted) {
+   const std::filesystem::path path = MakeUniquePath(folder, name, MaterialFileExtension);
+   try {
+      SaveMaterialSource(m_Database.GetAssetsDirectory() / path, material);
+      m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = !isOpenWanted, .isOpenWanted = isOpenWanted};
+      m_IsRefreshRequested = true;
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
    }
 }
 
 
 void
-AssetBrowserPanel::CreateMask(const AssetSource& source, const AssetInfo& skeleton) {
-   const std::filesystem::path folder = source.path.parent_path();
-   const std::string name = MakeFileName(std::format("{} Mask", skeleton.name));
-   std::filesystem::path path = folder / Filesystem::FromUtf8(name + std::string(BoneMaskFileExtension));
-   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
-      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", name, number, BoneMaskFileExtension));
-   }
+AssetBrowserPanel::CreateGraph(const std::filesystem::path& folder, const NewGraphKind& kind) {
+   const std::filesystem::path path = MakeUniquePath(folder, std::format("New {}", kind.label), GraphFileExtension);
    try {
-      SaveBoneMaskSource(m_Database.GetAssetsDirectory() / path, {.skeleton = skeleton.id});
-      m_CreatedSource = path;
+      SaveGraph(Graph(std::string(kind.kind)), m_GraphNodes, m_Database.GetAssetsDirectory() / path);
+      m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = true};
+      m_IsRefreshRequested = true;
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+   }
+}
+
+
+void
+AssetBrowserPanel::CreateMask(const std::filesystem::path& folder, const std::string_view name, const AssetId skeleton, const bool isOpenWanted) {
+   const std::filesystem::path path = MakeUniquePath(folder, name, BoneMaskFileExtension);
+   try {
+      SaveBoneMaskSource(m_Database.GetAssetsDirectory() / path, {.skeleton = skeleton});
+      m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = !isOpenWanted, .isOpenWanted = isOpenWanted};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{}", e.what());
@@ -865,216 +1757,10 @@ AssetBrowserPanel::CreateRagdoll(const AssetSource& source, const AssetInfo& ske
    } catch (const std::exception& e) {
       PKZL_LOG_WARN("Cannot fit a ragdoll to the skeleton '{}', so it starts with no bones: {}", skeleton.name, e.what());
    }
-   const std::filesystem::path folder = source.path.parent_path();
-   const std::string name = MakeFileName(std::format("{} Ragdoll", skeleton.name));
-   std::filesystem::path path = folder / Filesystem::FromUtf8(name + std::string(RagdollFileExtension));
-   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
-      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", name, number, RagdollFileExtension));
-   }
+   const std::filesystem::path path = MakeUniquePath(source.path.parent_path(), std::format("{} Ragdoll", skeleton.name), RagdollFileExtension);
    try {
       SaveRagdollSource(m_Database.GetAssetsDirectory() / path, ragdoll);
-      m_CreatedSource = path;
-      m_IsRefreshRequested = true;
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
-   }
-}
-
-
-void
-AssetBrowserPanel::LoadMaskJoints(const AssetId skeleton) {
-   if (m_MaskJointsSkeleton == skeleton) {
-      return;
-   }
-   m_MaskJointsSkeleton = skeleton;
-   m_MaskJoints.clear();
-   if (skeleton.IsNull()) {
-      return;
-   }
-   try {
-      const SkeletonAsset skeletonAsset = ReadAssetFile<SkeletonAsset>(m_Database.GetCompiledDirectory(), skeleton);
-      const Skeleton& joints = skeletonAsset.skeleton;
-      for (uint32_t joint = 0; joint < joints.GetJointCount(); ++joint) {
-         const uint16_t parent = joints.GetParents()[joint];
-         // Parents come before their children, so a parent's depth is already known.
-         const bool isRoot = parent == NoParent;
-         m_MaskJoints.push_back({.name = joints.GetJointNames()[joint], .depth = isRoot ? 0 : m_MaskJoints[parent].depth + 1, .parent = isRoot ? -1 : static_cast<int32_t>(parent)});
-      }
-   } catch (const std::exception& e) {
-      PKZL_LOG_WARN("Cannot list the joints of skeleton {}: {}", skeleton, e.what());
-   }
-}
-
-
-// The mask being edited is a copy, saved to its file only when applied, as a model's import
-// settings are. Selecting a different mask starts the copy afresh from its file. Changes made
-// to the file elsewhere while it is selected are not picked up until it is selected again.
-void
-AssetBrowserPanel::DrawMaskDetails(const AssetSource& source) {
-   if (m_EditedMaskSource != source.id) {
-      m_EditedMaskSource = source.id;
-      m_MaskError.clear();
-      try {
-         m_SavedMask = LoadBoneMaskSource(m_Database.GetAssetsDirectory() / source.path);
-      } catch (const std::exception& e) {
-         m_SavedMask = {};
-         m_MaskError = e.what();
-      }
-      m_EditedMask = m_SavedMask;
-   }
-   if (!m_MaskError.empty()) {
-      const ScopedColor color(ImGuiCol_Text, Theme::Error);
-      ImGui::TextWrapped("%s", m_MaskError.c_str());
-      return;
-   }
-
-   if (const PropertyTable table("Mask"); table) {
-      const AssetInfo* skeleton = m_EditedMask.skeleton.IsNull() ? nullptr : m_Database.FindAsset(m_EditedMask.skeleton);
-      Widgets::Text("Skeleton", m_EditedMask.skeleton.IsNull() ? "None" : skeleton != nullptr ? skeleton->name
-                                                                                              : std::format("Missing {}", m_EditedMask.skeleton));
-      if (ImGui::BeginDragDropTarget()) {
-         if (const std::optional<AssetId> dropped = AcceptAssetDrop(m_Database, AssetType::Skeleton)) {
-            m_EditedMask.skeleton = *dropped;
-         }
-         ImGui::EndDragDropTarget();
-      }
-      ImGui::SetItemTooltip("The skeleton whose joints are listed to give weights to. Drag another skeleton here to change it. The mask names its joints, so it works on any skeleton with joints of the same names.");
-   }
-
-   DrawMaskWeights();
-
-   ImGui::Spacing();
-   if (m_EditedMask != m_SavedMask) {
-      const bool isBeingCompiled = IsBeingCompiled(source);
-      {
-         const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button(PKZL_ICON_CHECK " Apply")) {
-            m_IsMaskSaveRequested = true;
-         }
-      }
-      ImGui::SetItemTooltip(isBeingCompiled ? "The mask is being compiled. It can be saved once that is done." : "Save the mask to its file, and compile it.");
-      ImGui::SameLine();
-      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
-         m_EditedMask = m_SavedMask;
-      }
-      ImGui::SetItemTooltip("Go back to the saved mask.");
-      ImGui::SameLine();
-      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextUnformatted("Not applied");
-   }
-}
-
-
-// The skeleton's joints as a tree, each with its weight. A joint with no weight is left out of
-// the mask altogether, so the file lists only the joints the mask covers. Most masks cover whole
-// branches (an arm, the upper body), so each joint's menu sets its whole branch at once.
-void
-AssetBrowserPanel::DrawMaskWeights() {
-   LoadMaskJoints(m_EditedMask.skeleton);
-   std::map<std::string, float, std::less<>>& weights = m_EditedMask.mask.weights;
-   if (m_MaskJoints.empty()) {
-      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextWrapped("Choose a skeleton, by dragging one here from a model, to give its joints weights.");
-      return;
-   }
-
-   const auto setWeight = [&](const std::string& joint, const float weight) {
-      if (weight > 0.0f) {
-         weights[joint] = std::min(weight, 1.0f);
-      } else {
-         weights.erase(joint);
-      }
-   };
-   // Sets a joint's weight, and every joint's below it. Parents come before their children, so
-   // one pass from the joint finds every joint whose parent is in the branch.
-   const auto setBranch = [&](const std::size_t root, const float weight) {
-      std::vector<bool> isInBranch(m_MaskJoints.size(), false);
-      for (std::size_t joint = root; joint < m_MaskJoints.size(); ++joint) {
-         const int32_t parent = m_MaskJoints[joint].parent;
-         isInBranch[joint] = joint == root || (parent >= 0 && isInBranch[static_cast<std::size_t>(parent)]);
-         if (isInBranch[joint]) {
-            setWeight(m_MaskJoints[joint].name, weight);
-         }
-      }
-   };
-
-   if (ImGui::Button("Clear")) {
-      weights.clear();
-   }
-   ImGui::SetItemTooltip("Give every joint a weight of 0.");
-   ImGui::SameLine();
-   if (ImGui::Button("All")) {
-      setBranch(0, 1.0f);
-      for (std::size_t joint = 1; joint < m_MaskJoints.size(); ++joint) {
-         if (m_MaskJoints[joint].parent < 0) {
-            setBranch(joint, 1.0f);
-         }
-      }
-   }
-   ImGui::SetItemTooltip("Give every joint a weight of 1.");
-   ImGui::SameLine();
-   ImGui::TextDisabled("Right-click a joint to set its whole branch.");
-
-   if (ImGui::BeginTable("MaskWeights", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
-      ImGui::TableSetupColumn("Joint", ImGuiTableColumnFlags_WidthStretch, 0.6f);
-      ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthStretch, 0.4f);
-      for (std::size_t joint = 0; joint < m_MaskJoints.size(); ++joint) {
-         const MaskJoint& maskJoint = m_MaskJoints[joint];
-         const ScopedId id(static_cast<int>(joint));
-         const auto found = weights.find(maskJoint.name);
-         float weight = found != weights.end() ? found->second : 0.0f;
-
-         ImGui::TableNextRow();
-         ImGui::TableNextColumn();
-         ImGui::AlignTextToFramePadding();
-         {
-            const ScopedColor color(ImGuiCol_Text, weight > 0.0f ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::TextMuted);
-            ImGui::Text("%*s%s", static_cast<int>(maskJoint.depth * 2), "", maskJoint.name.c_str());
-         }
-         if (ImGui::BeginPopupContextItem("JointMenu")) {
-            if (ImGui::MenuItem("Set Branch to 1")) {
-               setBranch(joint, 1.0f);
-            }
-            if (ImGui::MenuItem("Set Branch to 0")) {
-               setBranch(joint, 0.0f);
-            }
-            if (ImGui::MenuItem("Set Branch to This Weight", nullptr, false, weight > 0.0f)) {
-               setBranch(joint, weight);
-            }
-            ImGui::EndPopup();
-         }
-
-         ImGui::TableNextColumn();
-         ImGui::SetNextItemWidth(-FLT_MIN);
-         if (Widgets::FloatValue("##Weight", weight, {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.2f"})) {
-            setWeight(maskJoint.name, weight);
-         }
-      }
-      ImGui::EndTable();
-   }
-
-   // Joints the mask names that the skeleton does not have are kept, as they may be meant for
-   // another skeleton of the rig, but said.
-   const std::size_t unknownCount = std::ranges::count_if(weights, [&](const auto& weight) {
-      return !std::ranges::contains(m_MaskJoints, weight.first, &MaskJoint::name);
-   });
-   if (unknownCount > 0) {
-      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextWrapped("%zu weighted joint%s not in this skeleton, kept as they are.", unknownCount, unknownCount == 1 ? " is" : "s are");
-   }
-}
-
-
-void
-AssetBrowserPanel::CreateMaterial(const std::filesystem::path& folder, const std::string_view name, const MaterialAsset& material) {
-   const std::string fileName = MakeFileName(name);
-   std::filesystem::path path = folder / Filesystem::FromUtf8(fileName + std::string(MaterialFileExtension));
-   for (int number = 2; std::filesystem::exists(m_Database.GetAssetsDirectory() / path); ++number) {
-      path = folder / Filesystem::FromUtf8(std::format("{} {}{}", fileName, number, MaterialFileExtension));
-   }
-   try {
-      SaveMaterialSource(m_Database.GetAssetsDirectory() / path, material);
-      m_CreatedSource = path;
+      m_CreatedFile = CreatedFile{.path = path, .isOpenWanted = true};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{}", e.what());

@@ -31,7 +31,9 @@ class SceneRenderer;
 struct SceneView;
 
 // Edits a material file (.pkmat, see Asset/MaterialFile.h), with a preview of the material on a
-// primitive shape. Double-clicking a material in the asset browser opens it here.
+// primitive shape. Double-clicking a material in the asset browser opens it here. A material
+// compiled from a model is opened here too, read only, to see how it was imported: it has no
+// file to save edits to.
 //
 // Editing
 // -------
@@ -86,8 +88,9 @@ public:
    MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile, PreviewMaterialCallback onPreviewMaterial);
    ~MaterialEditorPanel() override;
 
-   // Edits the material file with this source id, and opens the panel.
-   void Open(AssetId source);
+   // Edits the material file with this source id, or shows, read only, the material compiled
+   // from a model with this asset id, and opens the panel.
+   void Open(AssetId material);
 
    // Stops editing if the panel has been closed, showing the saved material again in place of
    // any edits not applied. Call it every frame after the UI and before the frame's rendering is
@@ -139,6 +142,10 @@ private:
    // and the material's name, its file's stem, as compiling names it.
    AssetId m_Source;
    std::string m_Name;
+   // A material compiled from a model, rather than a file of its own, which is shown but not
+   // edited, and the name of the model's file.
+   bool m_IsReadOnly = false;
+   std::string m_ModelFile;
    // The material as being edited, and as saved.
    MaterialAsset m_EditedMaterial;
    MaterialAsset m_SavedMaterial;

@@ -10,6 +10,10 @@ target_sources(
    PikzelEd
    PRIVATE
       Main.cpp
+      AssetPreviewScene.h
+      AssetPreviewScene.cpp
+      AssetThumbnails.h
+      AssetThumbnails.cpp
       CodeEditor.h
       CodeEditor.cpp
       Editor.h
@@ -34,6 +38,8 @@ target_sources(
       SelectionOutline.cpp
       TransformGizmo.h
       TransformGizmo.cpp
+      Trash.h
+      Trash.cpp
       UndoHistory.h
       UndoHistory.cpp
       ViewportGrid.h
@@ -41,6 +47,10 @@ target_sources(
 
       Panels/AssetBrowserPanel.h
       Panels/AssetBrowserPanel.cpp
+      Panels/AssetViewerPanel.h
+      Panels/AssetViewerPanel.cpp
+      Panels/BoneMaskEditorPanel.h
+      Panels/BoneMaskEditorPanel.cpp
       Panels/ClipViewerPanel.h
       Panels/ClipViewerPanel.cpp
       Panels/CollisionLayersPanel.h
@@ -80,10 +90,13 @@ target_sources(PikzelEd PRIVATE CustomTitleBar.h CustomTitleBar.cpp)
 if(WIN32)
    target_sources(PikzelEd PRIVATE CustomTitleBarWin32.cpp)
    target_link_libraries(PikzelEd PRIVATE dwmapi)
+   # SHFileOperation, which moves deleted assets to the Recycle Bin (see Trash.h).
+   target_link_libraries(PikzelEd PRIVATE shell32)
 else()
    target_sources(PikzelEd PRIVATE CustomTitleBarNative.cpp)
 endif()
 
+pikzel_add_shader(PikzelEd AssetThumbnails.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(PikzelEd SelectionOutline.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(PikzelEd ViewportGrid.slang ENTRY_POINTS VertexMain FragmentMain INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/Pikzel/Renderer/Shaders")
 
