@@ -2,78 +2,87 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
-#include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "PikzelEd/AssetThumbnails.h"
+#include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/Panel.h"
-#include "PikzelImGui/AssetDragDrop.h"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace Pikzel {
 
 class AssetDatabase;
+class AssetManager;
+class CommandList;
+class GraphicsDevice;
+class ImGuiRenderer;
+class NodeRegistry;
 struct AssetInfo;
 struct AssetSource;
 
-// Shows the project's source assets, and the assets compiled from them.
+// Shows the project's Assets folder, and the assets compiled from it, in three panes.
 //
-// The left side is a tree of the Assets folder: folders, then source files, each of which
-// opens to list the assets it produced (its model, meshes, materials and textures, or its
-// environment). A source that is waiting to be compiled, or failed to, says so. A model, or
-// the source that produced it, can be dragged into the viewport or the hierarchy to add it
-// to the scene, and an environment onto a SkyLight component's panorama (see
-// AcceptAssetDrop).
+//  - Folders, on the left: the folder hierarchy. A model file (glTF or FBX) is shown in it as a
+//    folder too, since it holds many assets (its model, meshes, materials, textures, skeletons
+//    and clips), even though on disk it is one file.
+//  - Content, in the middle: what the folder (or model file) chosen on the left holds, as tiles
+//    with a thumbnail where one can be made (see AssetThumbnails) and an icon otherwise.
+//    Double-clicking a folder or a model file goes into it; double-clicking anything else opens
+//    it in its editor. Right-clicking makes new things (folders, materials, animation graphs,
+//    bone masks) and renames and deletes those that are files of their own.
+//  - Details, on the right: a selected source's import settings, which live in its .meta file
+//    (an asset compiled from a model shows only which file it came from). Only models have any
+//    so far: their scale, lights, clip sample rate, root motion, and
+//    the settings of each clip. Things that are content, edited for what they are rather than
+//    for how they are imported (graphs, bone masks, materials, ragdolls, clips), are never edited
+//    here, but in an editor of their own, reached through the callbacks.
 //
-// The right side shows the selected source: its path, its state, why it failed if it did, and
-// its import settings, if it has any, which can be changed and applied. Applying writes the source's .meta
-// file and compiles it again, and the renderer then reloads whatever changed.
+// Files on disk and the database
+// ------------------------------
+// The panes are drawn from the database's list of sources (see AssetDatabase), with what it
+// does not list added from the folder itself: folders, empty ones included, and scene files,
+// which are not sources. Those are read from disk now and then (see ScanFolder) rather than every
+// frame.
 //
-// The panel saves settings to the database, but compiling is the editor's: compiles run in the
-// background, one at a time, and what follows one, reloading the changed assets, involves the
-// asset manager and the renderer, which the panel knows nothing about. So it asks the editor,
-// through onRefresh (look for changed sources and compile them) and onCompile (compile these
-// sources), and shows how far a compile under way has got. A source being compiled says so, and
-// its settings or mask cannot be applied until the compile is done.
+// The panel changes files: it creates them, renames them with their .meta files (which hold
+// their ids, so that every reference to them survives the rename), and deletes them, to the
+// Recycle Bin where there is one (see Trash.h). It never changes the database itself. After
+// changing files it asks the editor, through onRefresh, to look at the folder again, and the
+// database finds what changed. A file the panel has just created is selected once the database
+// lists it, which may be a few frames later if a compile is under way. While a compile is under
+// way, nothing is renamed or deleted, since the compile is reading the files.
 //
-// Graph files (.pkgraph) are sources like any other, compiled into animation graph assets, but
-// edited in the editor rather than in another program: double-clicking one reports it to
-// onOpenGraph. Double-clicking a clip reports it to onOpenClip, for the clip viewer, which is
-// also where a clip's events are edited.
-//
-// Bone mask files (.pkmask) are edited here, in the details of the selected mask: a weight for
-// each joint of the skeleton the mask is authored against, listed as a tree. A mask is started
-// from a skeleton, with New Bone Mask on the skeleton's menu.
-//
-// Material files (.pkmat, see Asset/MaterialFile.h) are edited in the material editor (see
-// MaterialEditorPanel): double-clicking one reports it to onOpenMaterial. A material is started
-// with the New Material button (in the selected file's folder), or New Material on a folder's
-// menu, or copied from a model's material with New Material From This on the material's menu,
-// for when a model's material is to be changed: a model's materials are compiled from the
-// model, and changing them means changing the model. A new material opens in the editor.
-//
-// Ragdoll files (.pkragdoll, see Asset/RagdollFile.h) are edited in the ragdoll editor (see
-// RagdollEditorPanel): double-clicking one reports it to onOpenRagdoll. A ragdoll is started
-// from a skeleton, with New Ragdoll on the skeleton's menu, which fits one to every mesh skinned
-// to the skeleton, and opens it in the editor.
+// Settings are saved to the database, but compiling is the editor's (see "Compiling assets" in
+// Editor.h): the panel asks for it through onCompile.
 class AssetBrowserPanel final : public Panel {
 public:
-   using RefreshCallback = std::function<void()>;
-   using CompileCallback = std::function<void(std::span<const AssetId>)>;
-   using OpenGraphCallback = std::function<void(const std::filesystem::path&)>;
-   using OpenClipCallback = std::function<void(AssetId)>;
-   using OpenMaterialCallback = std::function<void(AssetId)>;
-   using OpenRagdollCallback = std::function<void(AssetId)>;
-
-   // A folder in the tree. Defined with the panel's implementation.
-   struct Folder;
+   struct Callbacks {
+      // Look for changed sources and compile them.
+      std::function<void()> onRefresh;
+      // Compile these sources, changed or not.
+      std::function<void(std::span<const AssetId>)> onCompile;
+      // Open things in their editors. Paths are absolute.
+      std::function<void(const std::filesystem::path&)> onOpenGraph;
+      std::function<void(const std::filesystem::path&)> onOpenScene;
+      std::function<void(AssetId)> onOpenClip;
+      std::function<void(AssetId)> onOpenMaterial;
+      std::function<void(AssetId)> onOpenRagdoll;
+      std::function<void(AssetId)> onOpenBoneMask;
+      // Meshes, models, skeletons, textures and environments, which have nothing to edit, are
+      // opened in the asset viewer to be looked at.
+      std::function<void(AssetId, AssetType)> onOpenAsset;
+      // A file or folder was renamed (or moved). Paths are absolute. For whatever holds a path
+      // rather than an id: open graphs, the scene being edited, the project's startup scene.
+      std::function<void(const std::filesystem::path& from, const std::filesystem::path& to)> onRenamed;
+   };
 
    // A joint offered as the root motion joint, and how deep it is in its skeleton.
    struct JointChoice {
@@ -81,86 +90,144 @@ public:
       uint32_t depth = 0;
    };
 
-   // A joint of the skeleton a bone mask is edited against.
-   struct MaskJoint {
-      std::string name;
-      uint32_t depth = 0;
-      // The index of its parent among the mask's joints, or -1 for a root.
-      int32_t parent = -1;
-   };
+   // A folder of the folder pane. Defined with the panel's implementation.
+   struct FolderNode;
+   // A tile of the content pane. Defined with the panel's implementation.
+   struct Item;
 
-   AssetBrowserPanel(AssetDatabase& database, RefreshCallback onRefresh, CompileCallback onCompile, OpenGraphCallback onOpenGraph, OpenClipCallback onOpenClip, OpenMaterialCallback onOpenMaterial, OpenRagdollCallback onOpenRagdoll);
+   // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight). graphNodes and
+   // graphKinds are for making new graphs, as the graph panel makes them.
+   AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, std::span<const NewGraphKind> graphKinds, uint32_t framesInFlight, Callbacks callbacks);
+   ~AssetBrowserPanel() override;
 
-   // Forgets what was read from compiled files, after a compile changed them.
+   // Forgets what was read from compiled files, and the thumbnails, after a compile changed
+   // them. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids);
+
+   // Records making the next thumbnail asked for (see AssetThumbnails::Render).
+   void RenderThumbnails(CommandList& commandList, uint32_t inFlightIndex);
 
 protected:
    void OnImGui(EditorContext& context) override;
 
 private:
-   // folderPath is the folder's path relative to the Assets folder.
-   void DrawFolder(const Folder& folder, const std::filesystem::path& folderPath);
-   void DrawSource(const AssetSource& source);
-   void DrawDetails();
+   // Where the content pane is looking: a folder, by its path relative to the Assets folder
+   // (empty for the Assets folder itself), or into a model file, by its source id.
+   struct Location {
+      std::filesystem::path folder;
+      AssetId model;
+
+      bool operator==(const Location&) const = default;
+   };
+
+   // What is selected in the content pane. A file or folder by its path relative to the Assets
+   // folder, which survives the database refreshing its list; a compiled asset by its id.
+   struct Selection {
+      std::filesystem::path path;
+      AssetId asset;
+
+      bool operator==(const Selection&) const = default;
+      bool IsEmpty() const;
+   };
+
+   // A file the panel has just created, to select once the database lists it, and then either
+   // rename (as a new folder, material, graph or mask is, for its name to be typed straight away)
+   // or open in its editor.
+   struct CreatedFile {
+      std::filesystem::path path;
+      bool isRenameWanted = false;
+      bool isOpenWanted = false;
+   };
+
+   // Reads the folders and scene files of the Assets folder.
+   void ScanFolder();
+   FolderNode BuildFolderTree() const;
+   void SetLocation(Location location);
+
+   void DrawToolbar();
+   void DrawBreadcrumbs();
+   void DrawFolderPane(const FolderNode& root);
+   void DrawFolderNode(const FolderNode& node);
+   void DrawContentPane(const FolderNode& root);
+   std::vector<Item> GatherItems(const FolderNode& root) const;
+   void DrawItem(const Item& item, float tileWidth, float thumbnailSize);
+   void DrawItemMenu(const Item& item);
+   void DrawNewMenu(const std::filesystem::path& folder);
+   void DrawDetailsPane();
+   void DrawDeleteConfirmation();
+   void OpenItem(const Item& item);
+   void HandleContentKeys(const std::vector<Item>& items);
+
+   // A model file's import settings.
+   void DrawModelSettings(const AssetSource& source);
    void DrawClipSettings(const AssetSource& source);
    // Reads the joints of the source's skeletons into m_Joints, unless they are already there.
    void LoadJoints(const AssetSource& source);
-   void DrawMaskDetails(const AssetSource& source);
-   void DrawMaskWeights();
-   // Reads the joints of the skeleton into m_MaskJoints, unless they are already there.
-   void LoadMaskJoints(AssetId skeleton);
-   // Starts a bone mask for the skeleton, in a new file beside the source it comes from, which
-   // is selected once the database has found it.
-   void CreateMask(const AssetSource& source, const AssetInfo& skeleton);
-   // Starts a ragdoll for the skeleton, fitted to every mesh skinned to it, in a new file beside
-   // the source it comes from, which is selected and opened in the ragdoll editor once the
-   // database has found it.
+
+   // Renaming and deleting. Paths are relative to the Assets folder.
+   void StartRename(const std::filesystem::path& path);
+   void CommitRename();
+   void Delete(const std::filesystem::path& path);
+   // Why the file or folder cannot be renamed or deleted now, or nothing if it can.
+   std::optional<std::string> GetChangeBlocker(const std::filesystem::path& path) const;
+
+   // Making new files, in folder (relative to the Assets folder), named name, or name followed by
+   // a number if that is taken.
+   void CreateFolder(const std::filesystem::path& folder);
+   void CreateMaterial(const std::filesystem::path& folder, std::string_view name, const MaterialAsset& material, bool isOpenWanted);
+   void CreateGraph(const std::filesystem::path& folder, const NewGraphKind& kind);
+   void CreateMask(const std::filesystem::path& folder, std::string_view name, AssetId skeleton, bool isOpenWanted);
+   // Starts a ragdoll for the skeleton, fitted to every mesh skinned to it, beside the model, and
+   // opens it in the ragdoll editor.
    void CreateRagdoll(const AssetSource& source, const AssetInfo& skeleton);
-   // Writes material to a new material file in folder (relative to the Assets folder), named
-   // name, or name followed by a number if that is taken, which is selected and opened in the
-   // material editor once the database has found it.
-   void CreateMaterial(const std::filesystem::path& folder, std::string_view name, const MaterialAsset& material);
-   // Whether the source is in the compile under way, and so must not be changed.
+   // A path in folder, relative to the Assets folder, for a new file named stem with extension,
+   // with a number after the stem if that is taken.
+   std::filesystem::path MakeUniquePath(const std::filesystem::path& folder, std::string_view stem, std::string_view extension) const;
+
    bool IsBeingCompiled(const AssetSource& source) const;
 
    AssetDatabase& m_Database;
-   RefreshCallback m_OnRefresh;
-   CompileCallback m_OnCompile;
-   OpenGraphCallback m_OnOpenGraph;
-   OpenClipCallback m_OnOpenClip;
-   OpenMaterialCallback m_OnOpenMaterial;
-   OpenRagdollCallback m_OnOpenRagdoll;
+   const NodeRegistry& m_GraphNodes;
+   std::span<const NewGraphKind> m_GraphKinds;
+   Callbacks m_Callbacks;
+   AssetThumbnails m_Thumbnails;
 
-   // The selected source, by id, which survives the database refreshing its list.
-   AssetId m_SelectedSource;
-   // The selected source's import settings as being edited, and which source they were
-   // taken from. They are only written to the source when applied.
+   // The folders of the Assets folder, and its scene files, relative to it, sorted, and when
+   // they were last read.
+   std::vector<std::filesystem::path> m_Folders;
+   std::vector<std::filesystem::path> m_Scenes;
+   std::chrono::steady_clock::time_point m_LastScanTime;
+
+   Location m_Location;
+   // Set when the location changes, so that the folder pane opens the folders down to it.
+   bool m_IsLocationRevealRequested = true;
+   Selection m_Selection;
+   // What is typed into the search box: only items whose names contain it are shown.
+   std::string m_Search;
+   // The size of a tile's thumbnail, in logical pixels.
+   float m_ThumbnailSize = 80.0f;
+
+   // The file or folder being renamed, and the name being typed. Empty when nothing is.
+   std::filesystem::path m_RenamePath;
+   std::string m_RenameText;
+   bool m_IsRenameFocusRequested = false;
+   // The file or folder waiting for its deletion to be confirmed.
+   std::filesystem::path m_DeletePath;
+
+   // The selected model's import settings as being edited, and which source they were taken
+   // from. They are only written to the source when applied.
    ModelImportSettings m_EditedSettings;
    AssetId m_EditedSettingsSource;
-   // The joints of the selected source's skeletons, read from their compiled files, and which
-   // source they are of. Read again when the selection changes or something is compiled.
+   // The joints of the selected model's skeletons, and which source they are of.
    std::vector<JointChoice> m_Joints;
    AssetId m_JointsSource;
 
-   // The selected bone mask as being edited, and as saved, and which source they are of. The
-   // edited copy is only saved when applied, as import settings are.
-   BoneMaskSource m_EditedMask;
-   BoneMaskSource m_SavedMask;
-   AssetId m_EditedMaskSource;
-   // Why the selected mask could not be read, if it could not.
-   std::string m_MaskError;
-   // The joints of the skeleton the mask is edited against, and which skeleton they are of.
-   std::vector<MaskJoint> m_MaskJoints;
-   AssetId m_MaskJointsSkeleton;
-
-   // A source just created (a mask, a material or a ragdoll), to select once a refresh has found it, which
-   // may be a few frames later if a compile is under way.
-   std::optional<std::filesystem::path> m_CreatedSource;
+   std::optional<CreatedFile> m_CreatedFile;
 
    // What was asked for while drawing, done once the panel has been drawn (see OnImGui).
    bool m_IsRefreshRequested = false;
+   bool m_IsScanRequested = false;
    bool m_IsApplyRequested = false;
-   bool m_IsMaskSaveRequested = false;
    std::optional<AssetId> m_ReimportRequest;
 };
 

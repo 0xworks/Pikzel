@@ -1175,8 +1175,14 @@ SceneRenderer::LoadAssets(const Scene& scene) {
    // GPU work that a frame would do anyway.
    scene.Each<const SkyLight>([&](Entity, const SkyLight& skyLight) {
       if (!skyLight.Panorama.IsNull()) {
+         // Once prepared (or failed), the slot lets go of the asset, which leaves nothing to
+         // wait for: this is called every frame by panels that want their scene complete.
+         EnvironmentSlot& slot = RequestEnvironment(skyLight.Panorama);
+         if (slot.resource || slot.isFailed) {
+            return;
+         }
          try {
-            RequestEnvironment(skyLight.Panorama).asset.Wait();
+            slot.asset.Wait();
          } catch (const std::exception&) {
             // Logged by the asset manager. Render falls back to the simple sky.
          }

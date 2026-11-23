@@ -6,6 +6,7 @@
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Renderer/ShaderTypes.h"
 #include "Pikzel/Renderer/Texture.h"
+#include "PikzelImGui/Theme.h"
 
 #include <rtm/matrix4x4f.h>
 
@@ -55,6 +56,20 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
    );
 }
 
+}
+
+
+ViewportGrid::Colors
+ViewportGrid::GetThemeColors() {
+   const auto color = [](const ImVec4& themeColor, const float alpha) {
+      return Color::FromSrgb(themeColor.x, themeColor.y, themeColor.z, alpha);
+   };
+   return {
+      .minor = color(Theme::GridLine, 0.25f),
+      .major = color(Theme::GridLine, 0.5f),
+      .axisX = color(Theme::AxisX, 0.9f),
+      .axisZ = color(Theme::AxisZ, 0.9f),
+   };
 }
 
 

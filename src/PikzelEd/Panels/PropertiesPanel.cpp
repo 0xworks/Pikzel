@@ -19,7 +19,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
-#include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"

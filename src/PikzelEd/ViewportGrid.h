@@ -33,6 +33,11 @@ public:
       Color axisZ;
    };
 
+   // The editor's grid colors, from its theme: a neutral grey made visible by opacity rather
+   // than by contrast with one background, since the grid is drawn over a tone mapped scene of
+   // any brightness. Every panel with a grid uses these, so the grids look the same.
+   static Colors GetThemeColors();
+
    // colorFormat and depthFormat are the formats of the image the grid is drawn over and its
    // depth buffer.
    ViewportGrid(GraphicsDevice& device, Format colorFormat, Format depthFormat);

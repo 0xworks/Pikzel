@@ -213,21 +213,33 @@ MaterialEditorPanel::Open(const AssetId source) {
 }
 
 
+// A material file is read from its source, to be edited. A material compiled from a model has
+// no file of its own: it is read from its compiled file, to be looked at, and is changed by
+// changing the model (or copied into a file, with the asset browser's New Material From This).
 void
 MaterialEditorPanel::Load() {
    m_Error.clear();
    m_SavedMaterial = {};
    m_Name.clear();
+   m_ModelFile.clear();
    const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr) {
-      m_Error = "The material's file no longer exists.";
-   } else {
-      m_Name = Filesystem::ToUtf8(source->path.stem());
-      try {
+   const AssetInfo* asset = source == nullptr ? m_Database.FindAsset(m_Source) : nullptr;
+   m_IsReadOnly = asset != nullptr;
+   try {
+      if (source != nullptr) {
+         m_Name = Filesystem::ToUtf8(source->path.stem());
          m_SavedMaterial = LoadMaterialSource(m_Database.GetAssetsDirectory() / source->path);
-      } catch (const std::exception& e) {
-         m_Error = e.what();
+      } else if (asset != nullptr) {
+         m_Name = asset->name;
+         if (const AssetSource* model = m_Database.FindSource(asset->sourceId)) {
+            m_ModelFile = Filesystem::ToUtf8(model->path.filename());
+         }
+         m_SavedMaterial = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), m_Source);
+      } else {
+         m_Error = "The material no longer exists.";
       }
+   } catch (const std::exception& e) {
+      m_Error = e.what();
    }
    m_EditedMaterial = m_SavedMaterial;
 }
@@ -323,7 +335,7 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
       ImGui::TextWrapped("%s", message);
    };
    if (m_Source.IsNull()) {
-      showMessage("Double-click a material (.pkmat) in the asset browser to edit it here.", Theme::TextMuted);
+      showMessage("Double-click a material in the asset browser to edit it here (or, for a model's own materials, to look at them).", Theme::TextMuted);
       return;
    }
    if (!m_Error.empty()) {
@@ -334,7 +346,11 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
    // The material's name, and what there is to do with its edits, above the preview.
    ImGui::AlignTextToFramePadding();
    ImGui::TextUnformatted(m_Name.c_str());
-   if (m_EditedMaterial != m_SavedMaterial) {
+   if (m_IsReadOnly) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", std::format("{} Read only, from {}", PKZL_ICON_LOCK, m_ModelFile).c_str());
+      ImGui::SetItemTooltip("This material is compiled from a model file, so it changes only when the model does. To edit a copy, use New Material From This on its menu in the asset browser.");
+   } else if (m_EditedMaterial != m_SavedMaterial) {
       ImGui::SameLine();
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
@@ -367,6 +383,7 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
          ImGui::TableNextRow();
          ImGui::TableNextColumn();
          if (ImGui::BeginChild("Properties")) {
+            const ScopedDisabled disabled(m_IsReadOnly);
             DrawProperties();
          }
          ImGui::EndChild();
@@ -377,6 +394,7 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
    } else {
       DrawPreview({available.x, std::max(std::min(available.x, available.y * 0.5f), 64_lp)});
       if (ImGui::BeginChild("Properties")) {
+         const ScopedDisabled disabled(m_IsReadOnly);
          DrawProperties();
       }
       ImGui::EndChild();

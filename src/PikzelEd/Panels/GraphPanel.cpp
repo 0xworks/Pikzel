@@ -138,6 +138,24 @@ GraphPanel::Open(const std::filesystem::path& path) {
 }
 
 
+// The file has already moved, so paths are compared as they are written rather than by what they
+// name on disk, which std::filesystem::equivalent would need the old file for.
+void
+GraphPanel::RenameFile(const std::filesystem::path& from, const std::filesystem::path& to) {
+   const std::filesystem::path normalFrom = from.lexically_normal();
+   for (const std::unique_ptr<Document>& document : m_Documents) {
+      if (document->path.empty()) {
+         continue;
+      }
+      const std::filesystem::path relative = document->path.lexically_normal().lexically_relative(normalFrom);
+      if (relative.empty() || *relative.begin() == "..") {
+         continue;
+      }
+      document->path = relative == "." ? to : to / relative;
+   }
+}
+
+
 void
 GraphPanel::OnImGui(EditorContext& context) {
    DrawToolbar();

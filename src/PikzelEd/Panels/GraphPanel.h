@@ -54,6 +54,10 @@ public:
    // failures in the console.
    void Open(const std::filesystem::path& path);
 
+   // Follows a file, or a folder of files, renamed (or moved) from from to to, so that open
+   // graphs are saved where their files now are.
+   void RenameFile(const std::filesystem::path& from, const std::filesystem::path& to);
+
 protected:
    void OnImGui(EditorContext& context) override;
 

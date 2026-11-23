@@ -17,12 +17,14 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
+#include "PikzelEd/Panels/BoneMaskEditorPanel.h"
 #include "PikzelEd/Panels/ClipViewerPanel.h"
 #include "PikzelEd/Panels/CollisionLayersPanel.h"
 #include "PikzelEd/Panels/ConsolePanel.h"
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/InputPanel.h"
+#include "PikzelEd/Panels/AssetViewerPanel.h"
 #include "PikzelEd/Panels/MaterialEditorPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/RagdollEditorPanel.h"
@@ -328,25 +330,53 @@ Editor::Editor(const EditorSettings& settings)
       CompileAssets({&source, 1});
    });
    m_RagdollEditor = ragdollEditor.get();
+   auto boneMaskEditor = std::make_unique<BoneMaskEditorPanel>(m_AssetDatabase, [this](const AssetId source) {
+      CompileAssets({&source, 1});
+   });
+   m_BoneMaskEditor = boneMaskEditor.get();
+   auto assetViewer = std::make_unique<AssetViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SwapChain.GetFramesInFlight());
+   m_AssetViewer = assetViewer.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
+      m_Device,
+      m_ImGui.GetRenderer(),
+      m_AssetManager,
       m_AssetDatabase,
-      [this] {
-         CompileChangedAssets();
-      },
-      [this](const std::span<const AssetId> sources) {
-         CompileAssets(sources);
-      },
-      [graphs](const std::filesystem::path& path) {
-         graphs->Open(path);
-      },
-      [this](const AssetId clip) {
-         m_ClipViewer->Open(clip);
-      },
-      [this](const AssetId material) {
-         m_MaterialEditor->Open(material);
-      },
-      [this](const AssetId ragdoll) {
-         m_RagdollEditor->Open(ragdoll);
+      m_GraphNodes,
+      s_NewGraphKinds,
+      m_SwapChain.GetFramesInFlight(),
+      AssetBrowserPanel::Callbacks{
+         .onRefresh = [this] {
+            CompileChangedAssets();
+         },
+         .onCompile = [this](const std::span<const AssetId> sources) {
+            CompileAssets(sources);
+         },
+         .onOpenGraph = [graphs](const std::filesystem::path& path) {
+            graphs->Open(path);
+         },
+         // Opened between frames (see RunFileAction), not while the panels are being drawn.
+         .onOpenScene = [this](const std::filesystem::path& path) {
+            m_SceneOpenRequest = path;
+         },
+         .onOpenClip = [this](const AssetId clip) {
+            m_ClipViewer->Open(clip);
+         },
+         .onOpenMaterial = [this](const AssetId material) {
+            m_MaterialEditor->Open(material);
+         },
+         .onOpenRagdoll = [this](const AssetId ragdoll) {
+            m_RagdollEditor->Open(ragdoll);
+         },
+         .onOpenBoneMask = [this](const AssetId mask) {
+            m_BoneMaskEditor->Open(mask);
+         },
+         .onOpenAsset = [this](const AssetId id, const AssetType type) {
+            m_AssetViewer->Open(id, type);
+         },
+         .onRenamed = [this, graphs](const std::filesystem::path& from, const std::filesystem::path& to) {
+            graphs->RenameFile(from, to);
+            OnAssetFileRenamed(from, to);
+         },
       }
    );
    m_AssetBrowser = assetBrowser.get();
@@ -355,6 +385,8 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::move(clipViewer));
    m_Panels.push_back(std::move(materialEditor));
    m_Panels.push_back(std::move(ragdollEditor));
+   m_Panels.push_back(std::move(boneMaskEditor));
+   m_Panels.push_back(std::move(assetViewer));
    auto scriptsPanel = std::make_unique<ScriptsPanel>(
       m_ScriptProject,
       ScriptsPanel::Callbacks{
@@ -492,6 +524,8 @@ Editor::Run() {
       m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
+      m_AssetViewer->Render(frame->commandList, frame->inFlightIndex);
+      m_AssetBrowser->RenderThumbnails(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
    }
@@ -562,6 +596,31 @@ Editor::SetStartupScene(const std::filesystem::path& scenePath) {
 bool
 Editor::IsStartupScene() const {
    return !m_ScenePath.empty() && !m_ProjectSettings.startupScene.empty() && m_AssetDatabase.GetAssetsRelativePath(m_ScenePath) == m_ProjectSettings.startupScene;
+}
+
+
+// Compared as written, since the file has already moved (see GraphPanel::RenameFile).
+void
+Editor::OnAssetFileRenamed(const std::filesystem::path& from, const std::filesystem::path& to) {
+   const auto reparent = [&](const std::filesystem::path& path) -> std::optional<std::filesystem::path> {
+      const std::filesystem::path relative = path.lexically_normal().lexically_relative(from.lexically_normal());
+      if (relative.empty() || *relative.begin() == "..") {
+         return std::nullopt;
+      }
+      return relative == "." ? to : to / relative;
+   };
+   if (const std::optional<std::filesystem::path> scenePath = m_ScenePath.empty() ? std::nullopt : reparent(m_ScenePath)) {
+      m_ScenePath = *scenePath;
+      UpdateTitle();
+   }
+   if (m_ProjectSettings.startupScene.empty()) {
+      return;
+   }
+   if (const std::optional<std::filesystem::path> startupScene = reparent(m_AssetDatabase.GetAssetsDirectory() / m_ProjectSettings.startupScene)) {
+      TryFileAction([&] {
+         SetStartupScene(*startupScene);
+      });
+   }
 }
 
 
@@ -787,6 +846,8 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    m_ClipViewer->InvalidateAssets(result.changedAssets);
    m_MaterialEditor->InvalidateAssets(result.changedAssets);
    m_RagdollEditor->InvalidateAssets(result.changedAssets);
+   m_BoneMaskEditor->InvalidateAssets(result.changedAssets);
+   m_AssetViewer->InvalidateAssets(result.changedAssets);
 }
 
 
@@ -953,17 +1014,19 @@ Editor::UpdateTitle() {
 
 // A panel added to the editor after the user's layout was saved has no place in it, and ImGui
 // would show it as a small floating window. It joins the tabs it would share in the default
-// layout instead (the viewport's, for the clip viewer and the material editor, which need the
-// room, and the console's for the rest), and from then on the layout remembers it like any other.
+// layout instead (the viewport's, for the editors and viewers, and the console's for the rest), and from then on the layout remembers it like any other.
 void
 Editor::DockNewPanel(const Panel& panel) {
+   // Only for a panel about to be drawn: the dock ID is a "next window" setting, which a closed
+   // panel would leave for whichever window begins next, forcing that one into the dock.
    const std::string& name = panel.GetName();
-   if (ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
+   if (!panel.IsOpen() || ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
       return;
    }
-   const char* neighbour = &panel == m_ClipViewer || &panel == m_MaterialEditor ? "Viewport" : "Console";
+   const bool isEditor = &panel == m_ClipViewer || &panel == m_MaterialEditor || &panel == m_AssetViewer || &panel == m_RagdollEditor || &panel == m_BoneMaskEditor;
+   const char* neighbour = isEditor ? "Viewport" : "Console";
    if (const ImGuiWindow* window = ImGui::FindWindowByName(neighbour); window != nullptr && window->DockId != 0) {
-      ImGui::SetNextWindowDockID(window->DockId);
+      ImGui::SetNextWindowDockID(window->DockId, ImGuiCond_FirstUseEver);
    }
 }
 
@@ -1498,6 +1561,15 @@ Editor::DrawStatus(const float leftX, const float rightX) {
 // cleared afterwards so that it starts afresh.
 void
 Editor::RunFileAction() {
+   if (const std::optional<std::filesystem::path> scene = std::exchange(m_SceneOpenRequest, std::nullopt)) {
+      if (IsPlaying()) {
+         PKZL_LOG_WARN("Stop playing before opening another scene");
+      } else {
+         TryFileAction([&] {
+            OpenScene(*scene);
+         });
+      }
+   }
    if (m_FileAction == FileAction::None) {
       return;
    }
@@ -1572,20 +1644,20 @@ Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("###Assets", bottom);
       ImGui::DockBuilderDockWindow("###Console", bottom);
       ImGui::DockBuilderDockWindow("###Scripts", bottom);
-      // Not with the viewport, unlike the other editors: the ragdoll is edited on the character in
-      // the viewport.
-      ImGui::DockBuilderDockWindow("###Ragdoll Editor", bottom);
-      // The graph panel, clip viewer and material editor share the centre with the viewport, as tabs behind it.
+      // Editors and viewers share the centre with the viewport, as tabs behind it.
       ImGui::DockBuilderDockWindow("###Graph", center);
+      ImGui::DockBuilderDockWindow("###Ragdoll Editor", center);
+      ImGui::DockBuilderDockWindow("###Bone Mask", center);
       ImGui::DockBuilderDockWindow("###Clip Viewer", center);
       ImGui::DockBuilderDockWindow("###Material Editor", center);
+      ImGui::DockBuilderDockWindow("###Asset Viewer", center);
       ImGui::DockBuilderDockWindow("###Viewport", center);
 
       // A node holding a single panel does not need a tab bar, so it starts hidden, which
       // leaves a little more room for the contents. Hidden rather than removed: the small
       // triangle in the node's corner brings it back, for dragging the panel somewhere else.
       // The bottom node keeps its tab bar, which the asset browser and console share, and so
-      // does the centre, which the viewport and graph panel share.
+      // does the centre, which the viewport shares with the editors and viewers.
       for (const ImGuiID node : {left, leftBottom}) {
          ImGui::DockBuilderGetNode(node)->LocalFlags |= ImGuiDockNodeFlags_HiddenTabBar;
       }
