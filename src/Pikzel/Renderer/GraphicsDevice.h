@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Pikzel/Renderer/DescriptorSetRecycler.h"
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -89,7 +91,9 @@ struct GraphicsDeviceSettings {
 // The device also owns the descriptor pool that every DescriptorSet is allocated from.
 // There is a single pool because D3D12 can only have one shader-visible descriptor heap
 // of each kind bound at a time, and NRI backs a pool with such heaps: descriptor sets used
-// together in one command buffer must come from the same pool. See DescriptorSet.
+// together in one command buffer must come from the same pool. Sets cannot be returned to
+// the pool one at a time, so the device also keeps those of destroyed DescriptorSets for reuse
+// (see DescriptorSetRecycler).
 class GraphicsDevice {
 public:
    // Throws std::runtime_error if the requested API was not compiled in, or if no GPU
@@ -126,6 +130,7 @@ public:
    nri::Device& GetDevice() const;
    nri::Queue& GetGraphicsQueue() const;
    nri::DescriptorPool& GetDescriptorPool() const;
+   DescriptorSetRecycler& GetDescriptorSetRecycler();
 
 private:
    // Held by pointer so that this header does not need NRI's definitions.
@@ -133,6 +138,7 @@ private:
    nri::Device* m_Device = nullptr;
    nri::Queue* m_GraphicsQueue = nullptr;
    nri::DescriptorPool* m_DescriptorPool = nullptr;
+   DescriptorSetRecycler m_DescriptorSetRecycler;
    GraphicsApi m_Api = GraphicsApi::Vulkan;
 };
 

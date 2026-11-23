@@ -23,11 +23,12 @@ struct DescriptorPoolSettings {
 
 // A pool of descriptor sets for short-lived, one-off GPU work, released all at once.
 //
-// Descriptor sets cannot be returned to a pool one by one (see DescriptorSet), so sets made
-// from the device's pool for work that is done once and thrown away are lost for good, and
-// work that is repeated (an environment made again whenever its colors are edited, say)
-// eventually exhausts the pool. Such work makes its sets from a pool of its own instead,
-// sized for exactly what it needs, and destroying the pool reclaims every set in it.
+// Descriptor sets cannot be returned to a pool one by one. The device's pool gets around that
+// by reusing the sets of destroyed DescriptorSets (see DescriptorSetRecycler), but its size is
+// fixed, and a burst of one-off work, such as making an environment's maps (done again
+// whenever its colors are edited), would need room in it for every pass's set at once. Such
+// work makes its sets from a pool of its own instead, sized for exactly what it needs, and
+// destroying the pool reclaims every set in it.
 //
 // A command buffer reads its descriptor sets through the pool it was begun with, so sets
 // from this pool can only be bound in commands recorded for them alone, through

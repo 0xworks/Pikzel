@@ -181,6 +181,8 @@ target_sources(
       Renderer/DebugLine.h
       Renderer/DescriptorSet.h
       Renderer/DescriptorSet.cpp
+      Renderer/DescriptorSetRecycler.h
+      Renderer/DescriptorSetRecycler.cpp
       Renderer/EnvironmentMaps.h
       Renderer/EnvironmentMaps.cpp
       Renderer/Exposure.h

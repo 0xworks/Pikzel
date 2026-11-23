@@ -8,27 +8,62 @@
 
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 namespace Pikzel {
 
 DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex)
-: DescriptorSet(device, pipeline, setIndex, device.GetDescriptorPool()) {}
+: DescriptorSet(device, pipeline, setIndex, device.GetDescriptorPool(), true) {}
 
 
 DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, const DescriptorPool& pool)
-: DescriptorSet(device, pipeline, setIndex, pool.GetNriDescriptorPool()) {}
+: DescriptorSet(device, pipeline, setIndex, pool.GetNriDescriptorPool(), false) {}
 
 
-DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, nri::DescriptorPool& pool)
-: m_Device(&device) {
+DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, const uint32_t setIndex, nri::DescriptorPool& pool, const bool isRecycled)
+: m_Device(&device)
+, m_SetIndex(setIndex) {
    const auto& layouts = pipeline.GetDescriptorSetLayouts();
    if (setIndex >= layouts.size()) {
       throw std::invalid_argument(std::format("The pipeline has {} descriptor sets, so there is no set {}", layouts.size(), setIndex));
    }
    m_Layout = layouts[setIndex];
 
-   // The set's layout comes from the pipeline layout, which already describes it.
-   CheckNri(device.GetNri().AllocateDescriptorSets(pool, pipeline.GetNriPipelineLayout(), setIndex, &m_DescriptorSet, 1, 0), "AllocateDescriptorSets");
+   if (isRecycled) {
+      m_LayoutId = pipeline.GetLayoutId();
+      m_DescriptorSet = device.GetDescriptorSetRecycler().Take(m_LayoutId, setIndex);
+   }
+   if (!m_DescriptorSet) {
+      // The set's layout comes from the pipeline layout, which already describes it.
+      CheckNri(device.GetNri().AllocateDescriptorSets(pool, pipeline.GetNriPipelineLayout(), setIndex, &m_DescriptorSet, 1, 0), "AllocateDescriptorSets");
+   }
+}
+
+
+DescriptorSet::~DescriptorSet() {
+   Release();
+}
+
+
+DescriptorSet::DescriptorSet(DescriptorSet&& other) noexcept
+: m_Device(std::exchange(other.m_Device, nullptr))
+, m_Layout(std::move(other.m_Layout))
+, m_DescriptorSet(std::exchange(other.m_DescriptorSet, nullptr))
+, m_LayoutId(std::exchange(other.m_LayoutId, 0))
+, m_SetIndex(other.m_SetIndex) {}
+
+
+DescriptorSet&
+DescriptorSet::operator=(DescriptorSet&& other) noexcept {
+   if (this != &other) {
+      Release();
+      m_Device = std::exchange(other.m_Device, nullptr);
+      m_Layout = std::move(other.m_Layout);
+      m_DescriptorSet = std::exchange(other.m_DescriptorSet, nullptr);
+      m_LayoutId = std::exchange(other.m_LayoutId, 0);
+      m_SetIndex = other.m_SetIndex;
+   }
+   return *this;
 }
 
 
@@ -77,6 +112,18 @@ DescriptorSet::SetStorageTexture(const uint32_t rangeIndex, const Texture& textu
 nri::DescriptorSet&
 DescriptorSet::GetNriDescriptorSet() const {
    return *m_DescriptorSet;
+}
+
+
+// Sets from a DescriptorPool of their own are reclaimed with the pool, so only those from the
+// device's pool are handed back.
+void
+DescriptorSet::Release() {
+   if (m_DescriptorSet && m_LayoutId != 0) {
+      m_Device->GetDescriptorSetRecycler().Give(m_LayoutId, m_SetIndex, *m_DescriptorSet);
+   }
+   m_DescriptorSet = nullptr;
+   m_LayoutId = 0;
 }
 
 

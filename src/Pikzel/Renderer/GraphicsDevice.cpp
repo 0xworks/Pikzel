@@ -164,15 +164,22 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       CheckNri(m_Nri->GetQueue(*m_Device, nri::QueueType::GRAPHICS, 0, m_GraphicsQueue), "GetQueue");
 
       // The pool has a fixed capacity, chosen generously for the engine's current needs.
-      // Descriptor sets are never returned to it individually (see DescriptorSet), so a
-      // program that keeps creating sets will eventually run out.
+      // Descriptor sets are never returned to it individually, but those of destroyed
+      // DescriptorSets are reused (see DescriptorSetRecycler), so the pool only has to hold
+      // the most sets alive at once.
+      //
+      // A SceneRenderer view takes about 50 sets, 33 constant buffers and 22 samplers per frame
+      // in flight (one set per shadow pass and per bloom and scene colour mip, each of the latter
+      // with a sampler), and the editor runs several renderers (the scene's, thumbnails and each
+      // asset preview), so sets, constant buffers and samplers are sized for a few thousand.
+      // Descriptors are small, so the generous counts cost little memory.
       nri::DescriptorPoolDesc poolDesc = {};
-      poolDesc.descriptorSetMaxNum = 1024;
-      poolDesc.constantBufferMaxNum = 1024;
+      poolDesc.descriptorSetMaxNum = 4096;
+      poolDesc.constantBufferMaxNum = 4096;
       // Each material's set holds 17 textures (see GetMaterialSetLayout), so this leaves room for
       // over 900 materials besides the renderer's own sets.
       poolDesc.textureMaxNum = 16384;
-      poolDesc.samplerMaxNum = 256;
+      poolDesc.samplerMaxNum = 4096;
       poolDesc.storageTextureMaxNum = 256;
       poolDesc.structuredBufferMaxNum = 256;
       poolDesc.storageStructuredBufferMaxNum = 256;
@@ -218,6 +225,12 @@ GraphicsDevice::GetGraphicsQueue() const {
 nri::DescriptorPool&
 GraphicsDevice::GetDescriptorPool() const {
    return *m_DescriptorPool;
+}
+
+
+DescriptorSetRecycler&
+GraphicsDevice::GetDescriptorSetRecycler() {
+   return m_DescriptorSetRecycler;
 }
 
 

@@ -36,9 +36,8 @@ class SceneRenderer;
 // ---------
 // Every thumbnail is a cell of one large texture, the atlas, which ImGui draws with texture
 // coordinates picking out the cell. One texture for all of them, rather than one each, matters
-// because each texture ImGui draws needs a descriptor set, and the device's pool of those is
-// fixed and never given back (see DescriptorPool): a project's few thousand assets would use it
-// up. The atlas also keeps the memory fixed: 256 cells of 128 pixels in a 2048 pixel square of
+// because each texture ImGui draws needs a descriptor set, and the device's pool of those has
+// a fixed size (see GraphicsDevice): a project's few thousand assets would use it up. The atlas also keeps the memory fixed: 256 cells of 128 pixels in a 2048 pixel square of
 // 8-bit color, 16 MB. When every cell is taken, the one shown least recently is given to the
 // next asset, so scrolling through a large folder reuses the cells of what scrolled away.
 //
