@@ -16,6 +16,16 @@
 // in (0, 1] are in view: 0 is the horizon, infinitely far away (see Camera.h on reversed-Z),
 // and above 1 the plane is nearer than the near plane.
 //
+// A floor lying on the plane (say a scene's ground at y = 0) has the same depth, give or take
+// rounding: the rasterizer interpolates the floor's depth from its vertices, while the grid
+// works it out per pixel, so the two disagree by tiny amounts that flip from pixel to pixel and
+// the grid flickers in and out (z-fighting). The grid therefore pulls its depth slightly toward
+// the camera. With the reversed, infinite-far projection, depth = near / distance, so scaling
+// the depth by (1 + bias) brings the point in to distance / (1 + bias): a bias relative to the
+// distance, matching the depth buffer's precision, which is also relative. The grid then draws
+// over a coplanar floor, and over anything less than about bias * distance above the plane
+// (0.5 mm at a metre, 5 mm at ten).
+//
 // The lines
 // ---------
 // Lines follow Ben Golus's "pristine grid" (see PristineGridLines in
@@ -50,6 +60,9 @@ static const float s_MajorCellSize = 10.0;
 static const float s_MinorLineWidth = 0.02 / s_MinorCellSize;
 static const float s_MajorLineWidth = 0.03 / s_MajorCellSize;
 static const float s_AxisLineWidth = 0.06 / s_MajorCellSize;
+
+// How far the grid pulls its depth toward the camera, relative to the distance (see above).
+static const float s_DepthBias = 5.0e-4;
 
 struct VertexOutput {
    float4 position : SV_Position;
@@ -112,6 +125,7 @@ FragmentOutput FragmentMain(VertexOutput input) {
 
    FragmentOutput output;
    output.color = color;
-   output.depth = depth;
+   // Can push depths just past 1, but those are clamped to the depth range like any other.
+   output.depth = depth * (1.0 + s_DepthBias);
    return output;
 }
