@@ -665,74 +665,65 @@ public readonly partial struct FootPlacement : IComponent<FootPlacement> {
    }
 
    // In m. Edited from 0 to 2.
-   public float MaxPelvisDrop {
+   public float MaxBodyDrop {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 3);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 3, value);
    }
 
    // In m. Edited from 0 to 2.
-   public float MaxPelvisRaise {
+   public float MaxBodyRaise {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
    }
 
    // An angle, in radians. Edited from 0 to 1.5.
-   public float MaxFootAngle {
+   public float MaxBodyTilt {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 5);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 5, value);
    }
 
-   // In 1/s. Edited from 0 to 100.
-   public float PelvisSpeed {
+   // An angle, in radians. Edited from 0 to 1.5.
+   public float MaxFootAngle {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
    }
 
    // In 1/s. Edited from 0 to 100.
-   public float FootSpeed {
+   public float BodySpeed {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
    }
 
-   // Edited from 0 to 1.
-   public float Weight {
+   // In 1/s. Edited from 0 to 100.
+   public float FootSpeed {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
    }
 
-   // In m. Read only: the engine writes it.
-   public float PelvisOffset {
+   // Edited from 0 to 1.
+   public float Weight {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
    }
 
    // In m. Read only: the engine writes it.
-   public float LeftOffset {
+   public float BodyOffset {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 10);
    }
 
-   // In m. Read only: the engine writes it.
-   public float RightOffset {
+   // An angle, in radians. Read only: the engine writes it.
+   public float BodyPitch {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 11);
    }
 
-   // Read only: the engine writes it.
-   public Vector3 LeftNormal {
-      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 12);
+   // An angle, in radians. Read only: the engine writes it.
+   public float BodyRoll {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
    }
 
    // Read only: the engine writes it.
-   public Vector3 RightNormal {
-      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 13);
-   }
-
-   // Read only: the engine writes it.
-   public bool IsLeftGrounded {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 14);
-   }
-
-   // Read only: the engine writes it.
-   public bool IsRightGrounded {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 15);
+   public uint GroundedLegCount {
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 13);
    }
 }
 
@@ -1707,19 +1698,17 @@ internal static class ComponentTable {
             {"name":"layer","type":"Uint32","isEditable":true},
             {"name":"rayHeight","type":"Float","isEditable":true},
             {"name":"rayDepth","type":"Float","isEditable":true},
-            {"name":"maxPelvisDrop","type":"Float","isEditable":true},
-            {"name":"maxPelvisRaise","type":"Float","isEditable":true},
+            {"name":"maxBodyDrop","type":"Float","isEditable":true},
+            {"name":"maxBodyRaise","type":"Float","isEditable":true},
+            {"name":"maxBodyTilt","type":"Float","isEditable":true},
             {"name":"maxFootAngle","type":"Float","isEditable":true},
-            {"name":"pelvisSpeed","type":"Float","isEditable":true},
+            {"name":"bodySpeed","type":"Float","isEditable":true},
             {"name":"footSpeed","type":"Float","isEditable":true},
             {"name":"weight","type":"Float","isEditable":true},
-            {"name":"pelvisOffset","type":"Float","isEditable":false},
-            {"name":"leftOffset","type":"Float","isEditable":false},
-            {"name":"rightOffset","type":"Float","isEditable":false},
-            {"name":"leftNormal","type":"Float3","isEditable":false},
-            {"name":"rightNormal","type":"Float3","isEditable":false},
-            {"name":"isLeftGrounded","type":"Bool","isEditable":false},
-            {"name":"isRightGrounded","type":"Bool","isEditable":false}
+            {"name":"bodyOffset","type":"Float","isEditable":false},
+            {"name":"bodyPitch","type":"Float","isEditable":false},
+            {"name":"bodyRoll","type":"Float","isEditable":false},
+            {"name":"groundedLegCount","type":"Uint32","isEditable":false}
          ]},
          {"name": "HingeJoint", "fields": [
             {"name":"connectedBody","type":"Id(Entity)","isEditable":true},

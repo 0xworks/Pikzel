@@ -8,7 +8,6 @@
 
 #include <rtm/types.h>
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -24,6 +23,7 @@ class JobPool;
 class PhysicsWorld;
 class Scene;
 struct FootPlacement;
+struct SkeletonAsset;
 struct SkeletonPose;
 
 // What one foot's ray found in the last update, in world space, for tools that draw it.
@@ -35,41 +35,108 @@ struct FootPlacementRay {
    rtm::vector4f normal;
 };
 
+// One girdle, for fitting the body to the ground (FitBodyPlane): where its root is across the
+// character, on the character's X and Z axes, and how far it should move along the character's
+// up to keep its lowest foot within reach.
+struct GirdleSample {
+   float x = 0.0f;
+   float z = 0.0f;
+   float offset = 0.0f;
+};
+
+// The plane the body is fitted to: offset + slopeX·(x − centre x) + slopeZ·(z − centre z), where
+// the centre is the girdles' mean position. So offset is how far the body moves at the middle of
+// its girdles, and the slopes how much it rises per metre along the character's X and Z.
+struct BodyPlane {
+   float offset = 0.0f;
+   float slopeX = 0.0f;
+   float slopeZ = 0.0f;
+};
+
+// Fits a plane to the girdles' offsets by least squares (see "The body" in FootPlacementSystem).
+// One girdle gives a level plane at its offset; two give the line through both, level across
+// it; three or more the plane nearest them all. No girdles give a level plane at 0.
+BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
+
 // Plants characters' feet on the ground (see FootPlacement): a post-process applied to the pose
 // once animation, physics and ragdolls have had their say, so that it sees where the character
 // really is, after its CharacterController has walked it up a step, and so that its rays see the
 // world as simulated this frame. It runs as a step of World::Update (see World.h).
 //
+// Everything is measured along the character's up, its local Y axis in world space, rather than
+// the world's: the animation's flat ground is the plane through the character's origin
+// perpendicular to it. An upright character behaves exactly as if it were world up; one turned
+// onto a wall or a ceiling (by gameplay, or a character controller that walks on them) places its
+// feet on that wall.
+//
 // The algorithm, for each character, in world space:
 //
-//  1. Under each ankle, as the animation posed it, cast a ray down. The ground's height above the
-//     character's feet (its origin) is how far that ankle should move up or down: the animation
-//     was authored on flat ground through the origin, so an ankle 8 cm above the origin in the
-//     clip belongs 8 cm above the ground under it. On a slope the sole tilts with the ground, and
-//     an ankle h above the sole is h / cos(slope) above the ground straight below it.
-//  2. Lower the pelvis by the lower foot's offset (clamped), so that the leg reaching down can
-//     reach: legs cannot stretch, so without this a foot over lower ground hangs in the air.
-//     Raising the pelvis for higher ground is limited to a little, as a leg already straight
-//     cannot push the body further up; the higher foot's knee bends instead.
-//  3. Solve each leg by two-bone IK (see IK/TwoBoneIK.h) to put its ankle where step 1 says,
-//     keeping the knee bending the way the animation bent it, and turn the ankle by the ground's
-//     tilt, so that the foot lies flat on it (up to MaxFootAngle).
+//  1. Under each foot, as the animation posed it, cast a ray along −up. The ground's height above
+//     the character's feet (its origin) is how far that foot should move: the animation was
+//     authored on flat ground through the origin, so an ankle 8 cm above the origin in the clip
+//     belongs 8 cm above the ground under it. On a slope the sole tilts with the ground, and an
+//     ankle h above the sole is h / cos(slope) above the ground straight below it.
+//  2. Move the body (see below) so that the legs reaching down can reach: legs cannot stretch, so
+//     without this a foot over lower ground hangs in the air.
+//  3. Solve each leg by IK to put its foot where step 1 says, keeping the knee bending the way the
+//     animation bent it, and turn the foot by the ground's tilt, so that it lies flat on it (up to
+//     MaxFootAngle).
 //
-// The offsets and normals are smoothed over time (exponentially, at PelvisSpeed and FootSpeed),
-// so a foot passing over the edge of a step eases up rather than snapping, and blended by the
-// component's Weight and, for a character with a ragdoll, by how much of the pose is not the
-// ragdoll's. Two-bone IK suits legs: they are two bones, and its answer is exact and costs no
-// iterations. CCD or damped least squares would do the same job more slowly; they earn their
-// keep on longer chains and with joint limits.
+// The body
+// --------
+// Legs that share a root joint are a girdle: a biped has one, the pelvis; a quadruped two, the
+// pelvis and the chest. Each girdle wants to be lowered by its lowest foot's offset, as a biped's
+// pelvis is. With one girdle that is all there is. With two, a quadruped standing across a slope
+// or a step wants its front lower or higher than its back: the body should pitch, not just
+// move.
+//
+// So the girdles' wishes are fitted with a plane, offset = a + b·x + c·z, over where each girdle
+// is across the character (FitBodyPlane). Least squares, with x and z measured from the girdles'
+// mean position, splits into a = the mean of the offsets, and a 2×2 system for the slopes:
+//
+//    | Σxx  Σxz | |b|   |Σx·offset|
+//    | Σxz  Σzz | |c| = |Σz·offset|
+//
+// With one girdle, or two (whose positions lie on a line, so the matrix is singular), the system
+// has no unique answer. A tiny amount added to the diagonal (ridge regression) gives the answer
+// with the least slope: none for one girdle, and for two the slope along the line between them
+// and none across it. Three or more (a hexapod's) give the plane nearest them all.
+//
+// The body joint (the lowest joint above every girdle; for most rigs the pelvis, which the spine
+// and chest hang from) and everything below it is then moved by a along up, and turned by the
+// plane's slope (atan b about Z, atan c about X, each at most MaxBodyTilt) about the girdles'
+// middle. A girdle at distance d along a slope s then moves by about d·sin(atan s) ≈ d·s: near
+// enough, as the legs' IK takes up the difference. The offset is clamped to MaxBodyDrop and
+// MaxBodyRaise; the tilt is not limited by MaxBodyRaise, as a girdle tilted up still has its own
+// feet to reach, which are higher still.
+//
+// For a biped (one girdle) this is exactly the old rule: the pelvis lowered by the lower foot,
+// never turned.
+//
+// Legs of more than two bones
+// ---------------------------
+// Two-bone IK suits a leg of two bones: its answer is exact and costs no iterations. A
+// digitigrade leg (a dog's or a horse's: thigh, shin and a long foot bone standing on the toes)
+// has three, and an insect's more. These are solved by FABRIK (see IK/Fabrik.h), starting from
+// the animated pose. The correction is small (a few centimetres, usually), and FABRIK moves each
+// joint only as far as it must and keeps the pose's twist, so the leg keeps the shape the
+// animator gave it. CCD would curl the leg at its foot end first, and damped least squares costs a
+// Jacobian per iteration for the same result; both earn their keep with joint limits, which a
+// leg that starts from a good animated pose and moves a little does not need.
+//
+// The offsets, normals, body offset and tilt are smoothed over time (exponentially, at
+// BodySpeed and FootSpeed), so a foot passing over the edge of a step eases up rather than
+// snapping, and blended by the component's Weight and, for a character with a ragdoll, by how
+// much of the pose is not the ragdoll's.
 //
 // Threading
 // ---------
 // Physics queries are not safe from several threads at once (see PhysicsWorld.h), and each
-// character needs only two rays, so Update runs in two steps: a serial gather, which resolves the
-// joints, casts every character's rays and records what they hit, then a ParallelFor that smooths
-// and solves each character, writing only its own FootPlacement and SkeletonPose. As in the
-// animation system, each character depends on its own state alone, so the result is the same
-// whatever the number of threads.
+// character needs only a ray per leg, so Update runs in two steps: a serial gather, which
+// resolves the joints, casts every character's rays and records what they hit, then a
+// ParallelFor that smooths and solves each character, writing only its own FootPlacement and
+// SkeletonPose. As in the animation system, each character depends on its own state alone, so
+// the result is the same whatever the number of threads.
 class FootPlacementSystem {
 public:
    // Characters are solved on jobs, which must outlive the system.
@@ -85,21 +152,44 @@ public:
    // simulation stops.
    void Clear();
 
-   // The rays the character on entity cast in the last update, left foot first, for tools that
-   // draw them. Empty for an entity that placed no feet.
+   // The rays the character on entity cast in the last update, one per leg in the component's
+   // order, for tools that draw them. Empty for an entity that placed no feet.
    std::vector<FootPlacementRay> Inspect(const Scene& scene, Entity entity) const;
 
 private:
-   // A character's legs resolved on its skeleton, kept while its skeleton and joint names stay the
-   // same, and what its rays found in the last update.
-   struct Legs {
+   // One leg resolved on a skeleton.
+   struct ResolvedLeg {
+      ResolvedIKChain chain;
+      // Which of the character's girdles the leg hangs from.
+      std::size_t girdle = 0;
+      bool isTwoBone = true;
+   };
+
+   // A character's legs resolved on its skeleton, kept while its skeleton and legs stay the same,
+   // and what its rays found in the last update.
+   struct Body {
       AssetId skeleton;
-      std::string leftFoot;
-      std::string rightFoot;
-      std::string pelvis;
-      std::array<ResolvedIKChain, 2> chains;
-      std::optional<uint16_t> pelvisJoint;
-      std::array<FootPlacementRay, 2> rays;
+      // The legs as named when resolved, to notice when they change: foot, root and bone count.
+      std::vector<std::string> legNames;
+      std::vector<uint32_t> boneCounts;
+      // Empty if the legs could not be resolved.
+      std::vector<ResolvedLeg> legs;
+      // Each girdle's root joint, and the joint the whole body is moved by: the lowest above
+      // every girdle.
+      std::vector<uint16_t> girdles;
+      uint16_t bodyJoint = 0;
+      // One per leg: what its ray found, as a ray for tools, and as the height the foot should
+      // move by (or nothing where there was no ground) and the ground's normal there.
+      std::vector<FootPlacementRay> rays;
+      std::vector<std::optional<float>> offsets;
+      std::vector<rtm::vector4f> normals;
+      // Working space for solving, kept so that a character allocates only when its legs change.
+      // Only the job solving this character touches it.
+      std::vector<GirdleSample> girdleSamples;
+      std::vector<rtm::vector4f> girdleCentres;
+      std::vector<rtm::vqvf> animatedFeet;
+      std::vector<rtm::vqvf> chainBefore;
+      std::vector<rtm::vqvf> chainSolved;
       uint64_t lastUpdate = 0;
    };
 
@@ -107,21 +197,20 @@ private:
    struct Character {
       FootPlacement* placement = nullptr;
       SkeletonPose* pose = nullptr;
-      const Legs* legs = nullptr;
+      Body* body = nullptr;
       std::span<const uint16_t> parents;
       Transform skeletonWorld;
+      // The character's origin and rotation, in world space. Its up is its rotation's Y axis.
       rtm::vector4f origin;
+      rtm::quatf rotation;
       float weight = 0.0f;
-      // What each foot's ray found: the height the ankle should move by and the ground's normal,
-      // or nothing where there was no ground.
-      std::array<std::optional<float>, 2> offsets;
-      std::array<rtm::vector4f, 2> normals;
    };
 
+   void Resolve(Body& body, const FootPlacement& placement, const SkeletonAsset& skeletonAsset, Id id);
    static void Solve(const Character& character, float deltaTime);
 
    JobPool& m_Jobs;
-   std::unordered_map<Id, Legs> m_Legs;
+   std::unordered_map<Id, Body> m_Bodies;
    // Characters whose joints cannot be found, each reported once.
    std::unordered_set<Id> m_Reported;
    std::vector<Character> m_Characters;
