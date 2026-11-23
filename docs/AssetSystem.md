@@ -337,7 +337,6 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
 - **Standalone textures**, as sources of their own, which materials in different models could share.
 - **More asset types**: audio, scenes as assets.
-- **Moving and renaming in the asset browser**, which would move each `.meta` with its source.
-- **Parallel compiling**, and compiling in the background while the editor stays responsive.
+- **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.
 - **Packaging** compiled assets into a few large files for shipping, which the asset manager would read in place of the `Library` folder.

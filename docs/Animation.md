@@ -616,7 +616,7 @@ The rest of the brief's build order: compression (IK has its own list, in [IK.md
 
 - **Blending powered bones by weight.** A powered ragdoll simulates a bone or not, by whether its mask weight is above 0 (see [Powered](#powered)). Fractional weights could blend each joint between its body and the animation, and weights raised over time could hand body parts to physics one at a time, upper body first and legs last, so a character stumbles before it falls (see [Physics.md](Physics.md#not-yet)).
 - **Lining up a get-up clip.** Getting up blends from where the body lies into the clip, with the character under the pelvis and turned by gameplay (see [Switching off](#switching-off-blending-back)). A clip whose pelvis starts away from the character's origin (about a quarter of a metre for the Sandbox's two) slides there over `BlendOutTime`. Moving the character by that offset as the ragdoll lets go, and a helper that turns it to match a clip's body, would make getting up exact.
-- **Dispatching events** to scripts and audio, which do not exist yet. Events are listed on the Animator for whatever reads them.
+- **Dispatching events** to scripts, and to audio, which does not exist yet. Events are listed on the Animator for whatever reads them.
 - **A preview of the extracted root motion path** in the clip import settings.
 
 - **Animating ordinary entities.** Channels moving nodes that are not joints (a door, a prop, the node a skeleton hangs from) are skipped on import, and reported. BrainStem has one.
