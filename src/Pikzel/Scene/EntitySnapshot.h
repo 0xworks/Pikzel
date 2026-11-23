@@ -63,6 +63,21 @@ std::vector<EntitySnapshot> CaptureSubtree(const Scene& scene, const ComponentRe
 // CaptureSubtree returns therefore recreates it with its children in their original order.
 Entity RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnapshot& snapshot);
 
+// Creates copies of the entities in snapshots, which must be in CaptureSubtree's order (each
+// parent before its children) and captured with the same registry, and returns them in the
+// same order. This is what duplicating, pasting and (later) instantiating prefabs need.
+//
+// Unlike RestoreEntity, it makes new entities, each with a fresh Id, and leaves the originals
+// alone. A copy whose original's parent is also being copied goes under that parent's copy;
+// the others (the roots of the copied subtrees) go under parent, or become roots if it is null.
+//
+// References between entities are rewritten as the copied set requires (see
+// RemapEntityReferences): a reference to an entity in snapshots points at that entity's copy,
+// so a copied joint connects to the copy of its body, not the original; a reference to anything
+// else still points where it did, so a copied camera follows the same player. References to
+// entities that are not in the scene stay as they are, unresolved.
+std::vector<Entity> InstantiateCopies(Scene& scene, const ComponentRegistry& registry, std::span<const EntitySnapshot> snapshots, Entity parent);
+
 // Captures every entity in the scene: each root followed by its subtree, in CaptureSubtree's
 // order, so the result can be restored front to back.
 std::vector<EntitySnapshot> CaptureScene(const Scene& scene, const ComponentRegistry& registry);

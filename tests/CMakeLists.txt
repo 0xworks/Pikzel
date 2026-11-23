@@ -83,6 +83,7 @@ target_sources(
       Scene/AnimationThreadingTests.cpp
       Scene/CameraSystemTests.cpp
       Scene/ComponentRegistryTests.cpp
+      Scene/EntityReferenceTests.cpp
       Scene/EntitySnapshotTests.cpp
       Scene/MeshBoundsTests.cpp
       Scene/FootPlacementTests.cpp

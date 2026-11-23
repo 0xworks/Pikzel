@@ -191,6 +191,9 @@ HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
    }
    DrawCreatePrimitiveMenu("Create Child Primitive", entity);
+   if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D")) {
+      m_PendingEdit = {.kind = PendingEdit::Kind::Duplicate, .entity = entity};
+   }
    if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Delete, .entity = entity};
    }
@@ -259,6 +262,9 @@ HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
          break;
       case PendingEdit::Kind::CreatePrimitive:
          CreatePrimitive(context, edit.shape, edit.parent);
+         break;
+      case PendingEdit::Kind::Duplicate:
+         DuplicateEntity(context, edit.entity);
          break;
       case PendingEdit::Kind::Delete:
          DeleteEntity(context, edit.entity);

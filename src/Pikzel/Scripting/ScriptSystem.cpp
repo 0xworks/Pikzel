@@ -16,6 +16,7 @@
 #include <cassert>
 #include <expected>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace Pikzel {
@@ -46,6 +47,33 @@ ToContactKind(const TouchPhase phase) {
    return phase == TouchPhase::Begin ? ScriptPhysicsEventKind::ContactBegin : ScriptPhysicsEventKind::ContactEnd;
 }
 
+
+// A Script's field values are one JSON object to reflection, so the entities they refer to (an
+// Entity field, or a physics view of one) are found here instead, for copying and for checking
+// a loaded scene (see EntityReferences.h). The text is rewritten only when a reference changes,
+// so visiting only to read leaves it as it was.
+void
+VisitScriptEntityReferences(Script& script, const EntityReferenceVisitor& visit) {
+   const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(script.Fields);
+   if (!entries) {
+      return;
+   }
+   for (const ScriptFieldEntry& entry : *entries) {
+      if (!entry.value || !IsScriptEntityType(entry.value->type)) {
+         continue;
+      }
+      const Id original = std::get<Id>(entry.value->value);
+      if (original.Value == 0) {
+         continue;
+      }
+      Id target = original;
+      visit(target);
+      if (target != original) {
+         script.Fields = SetScriptField(script.Fields, entry.name, {.type = entry.value->type, .value = target});
+      }
+   }
+}
+
 }
 
 
@@ -53,7 +81,8 @@ void
 RegisterScriptComponents(ComponentRegistry& registry) {
    registry.Register<Script>("Script")
       .Field<&Script::ClassName>("className", {.label = "Class", .hint = FieldHint::ScriptClass})
-      .JsonObjectField<&Script::Fields>("fields");
+      .JsonObjectField<&Script::Fields>("fields")
+      .EntityReferences<&VisitScriptEntityReferences>();
 }
 
 

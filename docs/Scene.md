@@ -19,7 +19,8 @@ This document describes the scene layer: how entities and components are stored,
 | `SkeletonPose`, `Animator` | `Scene/Components/SkeletonPose.h`, `Animator.h` | A skeleton and its current pose, and the clip played on it (see [Animation.md](Animation.md#in-the-scene)). |
 | `Socket` | `Scene/Components/Socket.h` | Attaches an entity to a joint of the skeleton on its parent (see [Animation.md](Animation.md#sockets)). |
 | `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelAsset`'s node hierarchy. |
-| `EntitySnapshot`, `CaptureEntity`, `RestoreEntity` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo. |
+| `EntitySnapshot`, `CaptureEntity`, `RestoreEntity`, `InstantiateCopies` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo, or made into new entities, for duplicating. |
+| `ForEachEntityReference`, `FindUnresolvedEntityReferences`, `RemapEntityReferences` | `Scene/EntityReferences.h` | References from components to other entities: finding them, finding those whose target is missing, and pointing them at copies (see [Entity references](#entity-references)). |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | Saves scenes to, and loads them from, scene files (see [SceneSerialization.md](SceneSerialization.md)). |
 
 ## Scene: the boundary around EnTT
@@ -96,7 +97,21 @@ Saved scenes use Ids this way (see [SceneSerialization.md](SceneSerialization.md
 - Each entity is written with its `Id`, its components, and its parent's `Id`. Children are written in sibling order, and the sibling links themselves are not saved: loading rebuilds them by setting parents in file order.
 - Loading takes separate passes, because a reference may point at an entity later in the file: first create every entity with its saved `Id`, then set parents and fill in components, translating saved Ids back into handles with `FindEntity`.
 
-Duplicating entities, pasting them or instantiating a prefab will give the copies new Ids, with a table from old Id to new to rewrite references within the copied set.
+Copies of entities get new Ids, with a table from old Id to new to rewrite references within the copied set (see below).
+
+## Entity references
+
+Components often refer to other entities: a third-person camera to its target, a joint to the body it connects to, an Animator to the entities its graph follows, a script's `Entity` field to whatever it was given. A component holds such a reference as the target's `Id`, in a field with `FieldHint::Entity` (an `Id`, or an `IdMap` of them; see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)), and code that follows it looks the target up with `FindEntity`, treating an `Id` it cannot find as no entity.
+
+**Why an `Id`, not an `Entity`.** Storing the handle, and translating it to and from an `Id` only when saving and loading, is the obvious alternative, and saves a hash lookup each time a reference is followed. But a handle is only good for one life of its entity, and entities are recreated far more often than scenes are loaded: undoing a deletion, redoing a creation and stopping play mode all recreate entities from snapshots, with their `Id`s but perhaps in other slots. Each of those would need the same fix-up pass as loading, over every reference in the scene, or leave references pointing at the wrong entity or none. An `Id` is the same through all of them, so nothing needs fixing: saving writes it, loading reads it back, and a deleted target that undo brings back is found again by every reference to it. A system that follows many references every frame can cache the handles it looked up, as long as it checks them with `IsValid`. A reference to a deleted entity is simply unresolved until the entity returns, or forever; the editor's properties panel shows it as missing.
+
+**What still needs doing** is in `Scene/EntityReferences.h`, built on reflection so that it works for every registered component:
+
+- `ForEachEntityReference` visits the references a component holds: its `FieldHint::Entity` fields, those inside the elements of `List` fields, and any that its description's `visitEntityReferences` finds where fields cannot describe them. The one such component is `Script`, whose field values are a single JSON object to reflection (see "Script fields" in [Scripting.md](Scripting.md#script-fields)); its visitor reads the entries holding entities and rewrites the text only when an `Id` changes.
+- `FindUnresolvedEntityReferences` lists references whose target is not in the scene. The loader reports each one (see [SceneSerialization.md](SceneSerialization.md#entity-references)).
+- `RemapEntityReferences` points an entity's references at other entities, through a table of old `Id` to new.
+
+**Copies.** `InstantiateCopies` (in `EntitySnapshot.h`) creates new entities from snapshots, each with a fresh `Id`, as duplicating, pasting and prefabs need. Once every copy exists it rewrites the copies' references with a table from each original's `Id` to its copy's. A reference to an entity in the copied set then points at that entity's copy, so a duplicated pair of jointed bodies is joined to itself rather than to the originals; a reference to anything else is left pointing where it did, so a duplicated enemy chases the same player. That is the rule other engines follow for duplicating and for prefab instances, and the only one that is right for both kinds of reference without knowing what they mean. Copies pasted into another scene keep their outside references as they were, which may then be unresolved there. The editor's Duplicate (Ctrl+D) is `CaptureSubtree` followed by `InstantiateCopies`, recorded as the snapshots of the copies, so redoing it recreates them with the same `Id`s and the references between them still hold.
 
 ## The transform hierarchy
 
@@ -211,5 +226,4 @@ The steps run one after another on the calling thread. Animation is the first th
 ## Not yet
 
 - **Command buffers** for structural changes made during iteration or from worker threads.
-- **Entity fields in saved components.** Any registered component is saved (see [SceneSerialization.md](SceneSerialization.md) and [ComponentReflection.md](ComponentReflection.md)), but `Entity` fields inside components are not yet translated to and from Ids.
 - **Scene-level events**, such as reacting to components being added or removed.
