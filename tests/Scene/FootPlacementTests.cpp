@@ -7,6 +7,7 @@
 #include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/FootPlacementSystem.h"
 #include "Pikzel/Scene/IKJointLimits.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scene/World.h"
@@ -64,28 +65,34 @@ Offset(const float x, const float y, const float z) {
 // moves with the pelvis.
 pk::Skeleton
 MakeLegs() {
-   return pk::Skeleton({"Root", "Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToe", "RightUpLeg", "RightLeg", "RightFoot", "RightToe", "Head"}, {pk::NoParent, 0, 1, 2, 3, 4, 1, 6, 7, 8, 1},
-                       {
-                          Offset(0.0f, 0.0f, 0.0f),
-                          Offset(0.0f, 0.95f, 0.0f),
-                          Offset(0.1f, -0.05f, 0.0f),
-                          Offset(0.0f, -0.42f, 0.03f),
-                          Offset(0.0f, -0.42f, -0.03f),
-                          Offset(0.0f, -0.06f, 0.12f),
-                          Offset(-0.1f, -0.05f, 0.0f),
-                          Offset(0.0f, -0.42f, 0.03f),
-                          Offset(0.0f, -0.42f, -0.03f),
-                          Offset(0.0f, -0.06f, 0.12f),
-                          Offset(0.0f, 0.6f, 0.0f),
-                       });
+   return pk::Skeleton({"Root", "Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToe", "RightUpLeg", "RightLeg", "RightFoot", "RightToe", "Head"}, {pk::NoParent, 0, 1, 2, 3, 4, 1, 6, 7, 8, 1}, {
+                                                                                                                                                                                                    Offset(0.0f, 0.0f, 0.0f),
+                                                                                                                                                                                                    Offset(0.0f, 0.95f, 0.0f),
+                                                                                                                                                                                                    Offset(0.1f, -0.05f, 0.0f),
+                                                                                                                                                                                                    Offset(0.0f, -0.42f, 0.03f),
+                                                                                                                                                                                                    Offset(0.0f, -0.42f, -0.03f),
+                                                                                                                                                                                                    Offset(0.0f, -0.06f, 0.12f),
+                                                                                                                                                                                                    Offset(-0.1f, -0.05f, 0.0f),
+                                                                                                                                                                                                    Offset(0.0f, -0.42f, 0.03f),
+                                                                                                                                                                                                    Offset(0.0f, -0.42f, -0.03f),
+                                                                                                                                                                                                    Offset(0.0f, -0.06f, 0.12f),
+                                                                                                                                                                                                    Offset(0.0f, 0.6f, 0.0f),
+                                                                                                                                                                                                 });
+}
+
+
+// A biped's FootPlacement for MakeLegs's skeleton: two legs sharing the pelvis.
+pk::FootPlacement
+MakeBiped() {
+   return {.Legs = {{.Foot = "LeftFoot", .Root = "Hips"}, {.Foot = "RightFoot", .Root = "Hips"}}};
 }
 
 
 // A world with a character standing in its rest pose at its origin, with FootPlacement, on ground
 // that each test builds.
 struct FootFixture {
-   FootFixture() {
-      assets.Add(s_SkeletonId, pk::SkeletonAsset{.name = "Legs", .skeleton = MakeLegs()});
+   explicit FootFixture(pk::Skeleton skeleton = MakeLegs()) {
+      assets.Add(s_SkeletonId, pk::SkeletonAsset{.name = "Legs", .skeleton = std::move(skeleton)});
    }
 
    pk::JobPool backgroundJobs{{.name = "Background worker", .threadCount = 1}};
@@ -105,8 +112,16 @@ struct FootFixture {
       scene.Add<pk::Collider>(ground, pk::Collider{.HalfExtents = halfExtents});
    }
 
-   void Start(const pk::FootPlacement& placement = {.LeftFoot = "LeftFoot", .RightFoot = "RightFoot", .Pelvis = "Hips"}) {
+   // A box collider centred on centre, unturned, for ceilings.
+   void AddBox(const rtm::vector4f centre, const rtm::vector4f halfExtents) {
+      const pk::Entity box = scene.CreateEntity("Box");
+      scene.Get<pk::Transform>(box).Translation = centre;
+      scene.Add<pk::Collider>(box, pk::Collider{.HalfExtents = halfExtents});
+   }
+
+   void Start(const pk::FootPlacement& placement = MakeBiped(), const rtm::quatf rotation = rtm::quat_identity()) {
       character = scene.CreateEntity("Character");
+      scene.Get<pk::Transform>(character).Rotation = rotation;
       scene.Add<pk::Animator>(character);
       scene.Add<pk::SkeletonPose>(character, pk::SkeletonPose{.Skeleton = s_SkeletonId});
       scene.Add<pk::FootPlacement>(character, placement);
@@ -150,9 +165,12 @@ TEST_CASE("Feet on flat ground at the character's feet stay where the animation 
    fixture.Start();
    fixture.Run(30);
    const pk::FootPlacement& placement = fixture.GetPlacement();
-   CHECK(placement.IsLeftGrounded);
-   CHECK(placement.IsRightGrounded);
-   CHECK_THAT(placement.PelvisOffset, WithinAbs(0.0f, 1e-4f));
+   CHECK(placement.Legs[0].IsGrounded);
+   CHECK(placement.Legs[1].IsGrounded);
+   CHECK(placement.GroundedLegCount == 2);
+   CHECK_THAT(placement.BodyOffset, WithinAbs(0.0f, 1e-4f));
+   CHECK_THAT(placement.BodyPitch, WithinAbs(0.0f, 1e-6f));
+   CHECK_THAT(placement.BodyRoll, WithinAbs(0.0f, 1e-6f));
    CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight, 1e-3f));
    CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 1e-3f));
    CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f, 1e-4f));
@@ -170,8 +188,8 @@ TEST_CASE("A foot on a step is raised onto it, its knee bending, while the pelvi
    fixture.AddGround(rtm::vector_set(0.55f, 0.2f, 0.0f), rtm::vector_set(0.5f, 0.1f, 1.0f));
    fixture.Start();
    fixture.Run(90);
-   CHECK_THAT(fixture.GetPlacement().LeftOffset, WithinAbs(0.2f, 1e-3f));
-   CHECK_THAT(fixture.GetPlacement().RightOffset, WithinAbs(0.0f, 1e-3f));
+   CHECK_THAT(fixture.GetPlacement().Legs[0].Offset, WithinAbs(0.2f, 1e-3f));
+   CHECK_THAT(fixture.GetPlacement().Legs[1].Offset, WithinAbs(0.0f, 1e-3f));
    CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight + 0.2f, 2e-3f));
    CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 2e-3f));
    CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f, 1e-3f));
@@ -187,7 +205,7 @@ TEST_CASE("Over lower ground the pelvis drops so that the feet reach it", "[scen
    fixture.AddGround(rtm::vector_set(0.0f, -0.15f, 0.0f), rtm::vector_set(10.0f, 0.5f, 10.0f));
    fixture.Start();
    fixture.Run(120);
-   CHECK_THAT(fixture.GetPlacement().PelvisOffset, WithinAbs(-0.15f, 1e-3f));
+   CHECK_THAT(fixture.GetPlacement().BodyOffset, WithinAbs(-0.15f, 1e-3f));
    CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.8f, 1e-3f));
    // Everything hanging from the pelvis moved with it.
    CHECK_THAT(fixture.GetHeight(s_Head), WithinAbs(1.4f, 1e-3f));
@@ -196,7 +214,7 @@ TEST_CASE("Over lower ground the pelvis drops so that the feet reach it", "[scen
    fixture.CheckLegLengths();
 
    SECTION("No further than its maximum drop") {
-      fixture.GetPlacement().MaxPelvisDrop = 0.05f;
+      fixture.GetPlacement().MaxBodyDrop = 0.05f;
       fixture.Run(120);
       CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.9f, 1e-3f));
    }
@@ -206,7 +224,7 @@ TEST_CASE("Over lower ground the pelvis drops so that the feet reach it", "[scen
       // short of the ground 0.15 below the feet, and the pelvis would go back up.
       fixture.GetPlacement().RayDepth = 0.2f;
       fixture.Run(120);
-      CHECK(fixture.GetPlacement().IsLeftGrounded);
+      CHECK(fixture.GetPlacement().Legs[0].IsGrounded);
       CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.8f, 1e-3f));
    }
 }
@@ -255,20 +273,220 @@ TEST_CASE("Foot placement eases towards the ground rather than snapping", "[scen
    FootFixture fixture;
    fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
    fixture.AddGround(rtm::vector_set(0.55f, 0.2f, 0.0f), rtm::vector_set(0.5f, 0.1f, 1.0f));
-   fixture.Start({.LeftFoot = "LeftFoot", .RightFoot = "RightFoot", .Pelvis = "Hips", .FootSpeed = 10.0f});
+   pk::FootPlacement placement = MakeBiped();
+   placement.FootSpeed = 10.0f;
+   fixture.Start(placement);
    fixture.Run(1);
    // One frame at 10 per second moves 1 − e^(−1/6) of the way.
-   CHECK_THAT(fixture.GetPlacement().LeftOffset, WithinAbs(0.2f * (1.0f - std::exp(-10.0f * FrameTime)), 1e-4f));
+   CHECK_THAT(fixture.GetPlacement().Legs[0].Offset, WithinAbs(0.2f * (1.0f - std::exp(-10.0f * FrameTime)), 1e-4f));
 }
 
 
 TEST_CASE("Foot placement with joints the skeleton does not have places nothing", "[scene][footplacement]") {
    FootFixture fixture;
    fixture.AddGround(rtm::vector_set(0.0f, -0.15f, 0.0f), rtm::vector_set(10.0f, 0.5f, 10.0f));
-   fixture.Start({.LeftFoot = "LeftAnkle", .RightFoot = "RightFoot", .Pelvis = "Hips"});
+   pk::FootPlacement placement = MakeBiped();
+   placement.Legs[0].Foot = "LeftAnkle";
+   fixture.Start(placement);
    fixture.Run(10);
    CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f, 1e-5f));
    CHECK(fixture.world.GetFootPlacement().Inspect(fixture.world.GetScene(), fixture.character).empty());
+}
+
+
+TEST_CASE("A body plane fitted to one girdle is level at its offset", "[scene][footplacement]") {
+   const std::vector<pk::GirdleSample> girdles = {{.x = 0.3f, .z = -0.2f, .offset = -0.15f}};
+   const pk::BodyPlane plane = pk::FitBodyPlane(girdles);
+   CHECK_THAT(plane.offset, WithinAbs(-0.15f, 1e-6f));
+   CHECK_THAT(plane.slopeX, WithinAbs(0.0f, 1e-6f));
+   CHECK_THAT(plane.slopeZ, WithinAbs(0.0f, 1e-6f));
+   CHECK(pk::FitBodyPlane({}).offset == 0.0f);
+}
+
+
+TEST_CASE("A body plane fitted to two girdles slopes along the line between them, and is level across it", "[scene][footplacement]") {
+   SECTION("Front and back") {
+      const std::vector<pk::GirdleSample> girdles = {{.z = -0.5f, .offset = 0.0f}, {.z = 0.5f, .offset = 0.2f}};
+      const pk::BodyPlane plane = pk::FitBodyPlane(girdles);
+      CHECK_THAT(plane.offset, WithinAbs(0.1f, 1e-6f));
+      CHECK_THAT(plane.slopeZ, WithinAbs(0.2f, 1e-4f));
+      CHECK_THAT(plane.slopeX, WithinAbs(0.0f, 1e-6f));
+   }
+
+   SECTION("On a diagonal") {
+      // Along (1, 1)/√2 the offset rises 0.2 over a distance of √2: a slope of 0.2/√2 that way,
+      // which is 0.1 along each of X and Z, and nothing across.
+      const std::vector<pk::GirdleSample> girdles = {{.x = -0.5f, .z = -0.5f, .offset = -0.1f}, {.x = 0.5f, .z = 0.5f, .offset = 0.1f}};
+      const pk::BodyPlane plane = pk::FitBodyPlane(girdles);
+      CHECK_THAT(plane.offset, WithinAbs(0.0f, 1e-6f));
+      CHECK_THAT(plane.slopeX, WithinAbs(0.1f, 1e-4f));
+      CHECK_THAT(plane.slopeZ, WithinAbs(0.1f, 1e-4f));
+   }
+}
+
+
+TEST_CASE("A body plane fitted to three or more girdles is the plane nearest them", "[scene][footplacement]") {
+   SECTION("Through three exactly") {
+      // offset = 0.05 + 0.1·x − 0.2·z.
+      const std::vector<pk::GirdleSample> girdles = {{.x = 0.0f, .z = 0.0f, .offset = 0.05f}, {.x = 1.0f, .z = 0.0f, .offset = 0.15f}, {.x = 0.0f, .z = 1.0f, .offset = -0.15f}};
+      const pk::BodyPlane plane = pk::FitBodyPlane(girdles);
+      CHECK_THAT(plane.slopeX, WithinAbs(0.1f, 1e-4f));
+      CHECK_THAT(plane.slopeZ, WithinAbs(-0.2f, 1e-4f));
+      // At the girdles' mean position, (1/3, 1/3).
+      CHECK_THAT(plane.offset, WithinAbs(0.05f + 0.1f / 3.0f - 0.2f / 3.0f, 1e-5f));
+   }
+
+   SECTION("Through the middle of four that no plane passes through") {
+      // A square whose opposite corners disagree: the best plane is level, at their mean.
+      const std::vector<pk::GirdleSample> girdles = {{.x = -1.0f, .z = -1.0f, .offset = 0.1f}, {.x = 1.0f, .z = 1.0f, .offset = 0.1f}, {.x = -1.0f, .z = 1.0f, .offset = -0.1f}, {.x = 1.0f, .z = -1.0f, .offset = -0.1f}};
+      const pk::BodyPlane plane = pk::FitBodyPlane(girdles);
+      CHECK_THAT(plane.offset, WithinAbs(0.0f, 1e-6f));
+      CHECK_THAT(plane.slopeX, WithinAbs(0.0f, 1e-5f));
+      CHECK_THAT(plane.slopeZ, WithinAbs(0.0f, 1e-5f));
+   }
+}
+
+
+TEST_CASE("A character upside down on a ceiling plants its feet on it, as an upright one does on the floor", "[scene][footplacement]") {
+   FootFixture fixture;
+   // The ceiling's underside at y = 0, and a lower part, 0.2 below it, over the left foot, which
+   // is at world x = −0.1 with the character turned half round about Z.
+   fixture.AddBox(rtm::vector_set(0.0f, 0.5f, 0.0f), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.AddBox(rtm::vector_set(-0.55f, -0.1f, 0.0f), rtm::vector_set(0.5f, 0.1f, 1.0f));
+   fixture.Start(MakeBiped(), rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), std::numbers::pi_v<float>));
+   fixture.Run(90);
+   // In model space, the skeleton's own, it is the upright step test's pose.
+   CHECK(fixture.GetPlacement().Legs[0].IsGrounded);
+   CHECK_THAT(fixture.GetPlacement().Legs[0].Offset, WithinAbs(0.2f, 1e-3f));
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight + 0.2f, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f, 1e-3f));
+   fixture.CheckLegLengths();
+   const std::vector<pk::FootPlacementRay> rays = fixture.world.GetFootPlacement().Inspect(fixture.world.GetScene(), fixture.character);
+   REQUIRE(rays.size() == 2);
+   REQUIRE(rays[0].hit.has_value());
+   CHECK_THAT(rtm::vector_get_y(*rays[0].hit), WithinAbs(-0.2f, 1e-3f));
+}
+
+
+namespace {
+
+// Joint indices of MakeQuadruped's skeleton.
+constexpr uint16_t s_QuadrupedHips = 1;
+constexpr uint16_t s_QuadrupedChest = 3;
+constexpr uint16_t s_LeftHindFoot = 6;
+constexpr uint16_t s_RightHindFoot = 9;
+constexpr uint16_t s_LeftFrontFoot = 13;
+constexpr uint16_t s_RightFrontFoot = 17;
+
+
+// A four-legged animal facing +Z: hips 0.7 up and 0.5 behind the origin, a spine to a chest 0.5
+// in front of it, hind legs of two bones from the hips and front legs of three from the chest
+// (upper arm, forearm and a long foot bone), every ankle 0.06 above the feet, knees a little
+// bent. A head on the chest.
+pk::Skeleton
+MakeQuadruped() {
+   return pk::Skeleton({"Root", "Hips", "Spine", "Chest", "LeftThigh", "LeftShin", "LeftHindFoot", "RightThigh", "RightShin", "RightHindFoot", "LeftUpperArm", "LeftForearm", "LeftCannon", "LeftFrontFoot", "RightUpperArm", "RightForearm", "RightCannon", "RightFrontFoot", "Head"}, {pk::NoParent, 0, 1, 2, 1, 4, 5, 1, 7, 8, 3, 10, 11, 12, 3, 14, 15, 16, 3}, {
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, 0.0f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, 0.7f, -0.5f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, 0.0f, 0.5f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, 0.0f, 0.5f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.15f, -0.05f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.3f, 0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.29f, -0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(-0.15f, -0.05f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.3f, 0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.29f, -0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.15f, -0.05f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.25f, -0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.2f, 0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.14f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(-0.15f, -0.05f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.25f, -0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.2f, 0.06f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, -0.14f, 0.0f),
+                                                                                                                                                                                                                                                                                                                                                                       Offset(0.0f, 0.2f, 0.3f),
+                                                                                                                                                                                                                                                                                                                                                                    });
+}
+
+
+// Two girdles: the hind legs from the hips, two-bone; the front legs from the chest, FABRIK.
+pk::FootPlacement
+MakeQuadrupedPlacement() {
+   return {.Legs = {
+              {.Foot = "LeftHindFoot", .Root = "Hips"},
+              {.Foot = "RightHindFoot", .Root = "Hips"},
+              {.Foot = "LeftFrontFoot", .Root = "Chest", .BoneCount = 3},
+              {.Foot = "RightFrontFoot", .Root = "Chest", .BoneCount = 3},
+           }};
+}
+
+
+void
+CheckQuadrupedLegLengths(const std::vector<rtm::vqvf>& pose) {
+   const pk::Skeleton skeleton = MakeQuadruped();
+   for (uint16_t joint = 4; joint < 18; ++joint) {
+      const uint16_t parent = skeleton.GetParents()[joint];
+      CAPTURE(joint);
+      CHECK_THAT(rtm::vector_distance3(pose[joint].translation, pose[parent].translation), WithinAbs(rtm::vector_length3(skeleton.GetRestPose()[joint].translation), 1e-4f));
+   }
+}
+
+}
+
+
+TEST_CASE("A quadruped on flat ground stays as animated", "[scene][footplacement]") {
+   FootFixture fixture(MakeQuadruped());
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.Start(MakeQuadrupedPlacement());
+   fixture.Run(30);
+   const pk::FootPlacement& placement = fixture.GetPlacement();
+   CHECK(placement.GroundedLegCount == 4);
+   CHECK_THAT(placement.BodyOffset, WithinAbs(0.0f, 1e-4f));
+   CHECK_THAT(placement.BodyPitch, WithinAbs(0.0f, 1e-4f));
+   CHECK_THAT(placement.BodyRoll, WithinAbs(0.0f, 1e-4f));
+   for (const uint16_t foot : {s_LeftHindFoot, s_RightHindFoot, s_LeftFrontFoot, s_RightFrontFoot}) {
+      CAPTURE(foot);
+      CHECK_THAT(fixture.GetHeight(foot), WithinAbs(s_AnkleHeight, 2e-3f));
+   }
+   CHECK_THAT(fixture.GetHeight(s_QuadrupedHips), WithinAbs(0.7f, 1e-4f));
+   CHECK_THAT(fixture.GetHeight(s_QuadrupedChest), WithinAbs(0.7f, 1e-4f));
+   CHECK(fixture.world.GetFootPlacement().Inspect(fixture.world.GetScene(), fixture.character).size() == 4);
+}
+
+
+TEST_CASE("A quadruped with its front feet on a step pitches its body up at the front", "[scene][footplacement]") {
+   FootFixture fixture(MakeQuadruped());
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   // A step 0.08 high from z = 0.1 forwards: under the front feet (z ≈ 0.5), not the hind ones.
+   fixture.AddGround(rtm::vector_set(0.0f, 0.08f, 0.6f), rtm::vector_set(1.0f, 0.04f, 0.5f));
+   fixture.Start(MakeQuadrupedPlacement());
+   fixture.Run(120);
+   const pk::FootPlacement& placement = fixture.GetPlacement();
+   // The girdles want 0 at the back and 0.08 at the front, a metre apart: the plane through them
+   // rises 0.04 at the middle and 0.08 per metre.
+   CHECK_THAT(placement.BodyOffset, WithinAbs(0.04f, 1e-3f));
+   CHECK_THAT(placement.BodyPitch, WithinAbs(std::atan(0.08f), 1e-3f));
+   CHECK_THAT(placement.BodyRoll, WithinAbs(0.0f, 1e-4f));
+   // Turned about the girdles' middle, 0.5 from each: the chest rises by about the slope's
+   // share, the hips hardly move.
+   const float tilt = 0.5f * std::sin(std::atan(0.08f));
+   CHECK_THAT(fixture.GetHeight(s_QuadrupedChest), WithinAbs(0.7f + 0.04f + tilt, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_QuadrupedHips), WithinAbs(0.7f + 0.04f - tilt, 2e-3f));
+   // The front feet, solved by FABRIK, are on the step; the hind feet, by two-bone IK, on the
+   // floor. The bones keep their lengths.
+   CHECK_THAT(fixture.GetHeight(s_LeftFrontFoot), WithinAbs(s_AnkleHeight + 0.08f, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_RightFrontFoot), WithinAbs(s_AnkleHeight + 0.08f, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_LeftHindFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_RightHindFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   CheckQuadrupedLegLengths(fixture.GetPose());
+
+   SECTION("No further than its maximum tilt") {
+      fixture.GetPlacement().MaxBodyTilt = 0.02f;
+      fixture.Run(120);
+      CHECK_THAT(fixture.GetPlacement().BodyPitch, WithinAbs(0.02f, 1e-3f));
+      CHECK_THAT(fixture.GetHeight(s_LeftFrontFoot), WithinAbs(s_AnkleHeight + 0.08f, 2e-3f));
+   }
 }
 
 

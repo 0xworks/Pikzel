@@ -302,25 +302,28 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
    // Like the Ragdoll, FootPlacement is declared in Scene, beside the Animator, and registered
    // here, as it casts its rays through physics.
    registry.Register<FootPlacement>("FootPlacement")
-      .Field<&FootPlacement::LeftFoot>("leftFoot", {.hint = FieldHint::Joint})
-      .Field<&FootPlacement::RightFoot>("rightFoot", {.hint = FieldHint::Joint})
-      .Field<&FootPlacement::Pelvis>("pelvis", {.hint = FieldHint::Joint})
+      .ListField<&FootPlacement::Legs>("legs", {
+                                                  MakeField<&FootPlacementLeg::Foot>("foot", {.hint = FieldHint::Joint}),
+                                                  MakeField<&FootPlacementLeg::Root>("root", {.hint = FieldHint::Joint}),
+                                                  MakeField<&FootPlacementLeg::BoneCount>("boneCount", {.min = 2.0f, .max = 8.0f}),
+                                                  MakeField<&FootPlacementLeg::Offset>("offset", {.unit = "m", .isSaved = false, .isEditable = false}),
+                                                  MakeField<&FootPlacementLeg::Normal>("normal", {.isSaved = false, .isEditable = false}),
+                                                  MakeField<&FootPlacementLeg::IsGrounded>("isGrounded", {.label = "Grounded", .isSaved = false, .isEditable = false}),
+                                               })
       .Field<&FootPlacement::Layer>("layer", {.hint = FieldHint::CollisionLayer})
       .Field<&FootPlacement::RayHeight>("rayHeight", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
       .Field<&FootPlacement::RayDepth>("rayDepth", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&FootPlacement::MaxPelvisDrop>("maxPelvisDrop", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&FootPlacement::MaxPelvisRaise>("maxPelvisRaise", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxBodyDrop>("maxBodyDrop", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxBodyRaise>("maxBodyRaise", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxBodyTilt>("maxBodyTilt", {.hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
       .Field<&FootPlacement::MaxFootAngle>("maxFootAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
-      .Field<&FootPlacement::PelvisSpeed>("pelvisSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&FootPlacement::BodySpeed>("bodySpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&FootPlacement::FootSpeed>("footSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&FootPlacement::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
-      .Field<&FootPlacement::PelvisOffset>("pelvisOffset", {.unit = "m", .isSaved = false, .isEditable = false})
-      .Field<&FootPlacement::LeftOffset>("leftOffset", {.unit = "m", .isSaved = false, .isEditable = false})
-      .Field<&FootPlacement::RightOffset>("rightOffset", {.unit = "m", .isSaved = false, .isEditable = false})
-      .Field<&FootPlacement::LeftNormal>("leftNormal", {.isSaved = false, .isEditable = false})
-      .Field<&FootPlacement::RightNormal>("rightNormal", {.isSaved = false, .isEditable = false})
-      .Field<&FootPlacement::IsLeftGrounded>("isLeftGrounded", {.label = "Left Grounded", .isSaved = false, .isEditable = false})
-      .Field<&FootPlacement::IsRightGrounded>("isRightGrounded", {.label = "Right Grounded", .isSaved = false, .isEditable = false});
+      .Field<&FootPlacement::BodyOffset>("bodyOffset", {.unit = "m", .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::BodyPitch>("bodyPitch", {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::BodyRoll>("bodyRoll", {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false})
+      .Field<&FootPlacement::GroundedLegCount>("groundedLegCount", {.isSaved = false, .isEditable = false});
 
    // Joints. Angles are stored in radians and shown in degrees (FieldHint::Angle), as everywhere
    // in the engine; so are angular speeds, per second.

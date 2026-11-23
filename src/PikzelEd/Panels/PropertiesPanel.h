@@ -73,6 +73,11 @@ private:
    // Draws each field with its widget (see PikzelImGui/FieldWidgets.h), except entity fields, which
    // need the scene to name and choose entities.
    EditResult DrawFields(const ComponentDescription& description, void* component, const EditorContext& context);
+   // One field, as DrawField does, except that a field naming a joint is chosen from the joints
+   // of the skeleton the selected entity animates, once it has loaded.
+   EditResult DrawFieldOrJoint(const FieldDescription& field, void* object, const EditorContext& context);
+   // A List field's elements, each with a button removing it, and a button adding one.
+   EditResult DrawListField(const FieldDescription& field, void* component, const EditorContext& context);
    EditResult DrawTransform(Transform& transform);
    EditResult DrawLight(Light& light);
    EditResult DrawSkyLight(SkyLight& environment, const EditorContext& context);
@@ -106,6 +111,10 @@ private:
    AssetId m_SocketJointsSkeleton;
    std::vector<JointListEntry> m_SocketJoints;
    std::string m_JointSearch;
+   // Likewise, the joints of the skeleton the selected entity animates, for its components'
+   // fields naming joints (FieldHint::Joint), such as a FootPlacement's legs.
+   AssetId m_FieldJointsSkeleton;
+   std::vector<JointListEntry> m_FieldJoints;
 
    // How far above its entity's origin a character model's feet were when its capsule was last
    // fitted (see FitCharacter), for the warning that it will float or sink.

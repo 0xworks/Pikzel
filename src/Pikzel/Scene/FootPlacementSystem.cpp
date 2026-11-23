@@ -1,8 +1,10 @@
 #include "Pikzel/Scene/FootPlacementSystem.h"
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/ParallelFor.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/IK/Fabrik.h"
 #include "Pikzel/IK/IKChain.h"
 #include "Pikzel/IK/IKMath.h"
 #include "Pikzel/IK/TwoBoneIK.h"
@@ -20,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 
 namespace Pikzel {
 
@@ -28,7 +31,14 @@ namespace {
 // Feet are cheap to place, so many characters share a job.
 constexpr std::size_t s_CharactersPerRange = 16;
 
-const rtm::vector4f s_Up = rtm::vector_set(0.0f, 1.0f, 0.0f);
+// Added to the diagonal of the slope fit's normal equations, in square metres (see "The body" in
+// FootPlacementSystem.h): small enough to change no real slope measurably, large enough to make a
+// singular system (one or two girdles) solvable.
+constexpr double s_Ridge = 1e-6;
+
+const rtm::vector4f s_XAxis = rtm::vector_set(1.0f, 0.0f, 0.0f);
+const rtm::vector4f s_YAxis = rtm::vector_set(0.0f, 1.0f, 0.0f);
+const rtm::vector4f s_ZAxis = rtm::vector_set(0.0f, 0.0f, 1.0f);
 
 
 // Points and directions between world space and the skeleton's model space, through the skeleton
@@ -51,6 +61,14 @@ WorldToModelPoint(const Transform& skeletonWorld, const rtm::vector4f& point) {
 }
 
 
+// A world space rotation as the same rotation in the skeleton's model space: R_model = R · T · R⁻¹
+// (RTM order: R applied first), to be applied after a model space rotation.
+rtm::quatf
+WorldToModelRotation(const Transform& skeletonWorld, const rtm::quatf& rotation) {
+   return rtm::quat_normalize(rtm::quat_mul(rtm::quat_mul(skeletonWorld.Rotation, rotation), rtm::quat_conjugate(skeletonWorld.Rotation)));
+}
+
+
 // The fraction of the way to its target a value smoothed at speed (per second) moves in
 // deltaTime: exponential smoothing, the same whatever the frame rate.
 float
@@ -61,8 +79,8 @@ SmoothingFactor(const float speed, const float deltaTime) {
 
 // The rotation tilting up onto the ground's normal, no further than maxAngle.
 rtm::quatf
-FindTilt(const rtm::vector4f& normal, const float maxAngle) {
-   const rtm::quatf tilt = ShortestArc(s_Up, normal);
+FindTilt(const rtm::vector4f& up, const rtm::vector4f& normal, const float maxAngle) {
+   const rtm::quatf tilt = ShortestArc(up, normal);
    const float angle = rtm::quat_get_angle(tilt);
    if (angle <= maxAngle || angle < 1e-6f) {
       return tilt;
@@ -70,11 +88,168 @@ FindTilt(const rtm::vector4f& normal, const float maxAngle) {
    return rtm::quat_from_axis_angle(rtm::quat_get_axis(tilt), std::max(maxAngle, 0.0f));
 }
 
+
+// The legs' names and bone counts as the component has them, flattened (foot, root, foot, root,
+// ...) to compare with what a Body was resolved from.
+bool
+IsResolvedFrom(const std::vector<std::string>& legNames, const std::vector<uint32_t>& boneCounts, const FootPlacement& placement) {
+   if (legNames.size() != placement.Legs.size() * 2 || boneCounts.size() != placement.Legs.size()) {
+      return false;
+   }
+   for (std::size_t i = 0; i < placement.Legs.size(); ++i) {
+      const FootPlacementLeg& leg = placement.Legs[i];
+      if (legNames[i * 2] != leg.Foot || legNames[i * 2 + 1] != leg.Root || boneCounts[i] != leg.BoneCount) {
+         return false;
+      }
+   }
+   return true;
+}
+
+}
+
+
+BodyPlane
+FitBodyPlane(const std::span<const GirdleSample> girdles) {
+   if (girdles.empty()) {
+      return {};
+   }
+   // In double precision: for two girdles the system is singular but for the ridge, and its
+   // determinant is the difference of two nearly equal products, which in single precision would
+   // keep only a couple of significant digits.
+   const double count = static_cast<double>(girdles.size());
+   double meanX = 0.0;
+   double meanZ = 0.0;
+   double meanOffset = 0.0;
+   for (const GirdleSample& girdle : girdles) {
+      meanX += girdle.x;
+      meanZ += girdle.z;
+      meanOffset += girdle.offset;
+   }
+   meanX /= count;
+   meanZ /= count;
+   meanOffset /= count;
+
+   // The normal equations for the slopes, with x, z and offset measured from their means, which
+   // is what makes the plane's offset at the centre the mean offset.
+   double xx = s_Ridge;
+   double xz = 0.0;
+   double zz = s_Ridge;
+   double xOffset = 0.0;
+   double zOffset = 0.0;
+   for (const GirdleSample& girdle : girdles) {
+      const double x = girdle.x - meanX;
+      const double z = girdle.z - meanZ;
+      const double offset = girdle.offset - meanOffset;
+      xx += x * x;
+      xz += x * z;
+      zz += z * z;
+      xOffset += x * offset;
+      zOffset += z * offset;
+   }
+   // Cramer's rule for the 2×2 system. The ridge keeps the determinant positive.
+   const double determinant = xx * zz - xz * xz;
+   return {
+      .offset = static_cast<float>(meanOffset),
+      .slopeX = static_cast<float>((zz * xOffset - xz * zOffset) / determinant),
+      .slopeZ = static_cast<float>((xx * zOffset - xz * xOffset) / determinant),
+   };
 }
 
 
 FootPlacementSystem::FootPlacementSystem(JobPool& jobs)
 : m_Jobs(jobs) {}
+
+
+void
+FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const SkeletonAsset& skeletonAsset, const Id id) {
+   const Skeleton& skeleton = skeletonAsset.skeleton;
+   const std::span<const uint16_t> parents = skeleton.GetParents();
+   for (const FootPlacementLeg& leg : placement.Legs) {
+      body.legNames.push_back(leg.Foot);
+      body.legNames.push_back(leg.Root);
+      body.boneCounts.push_back(leg.BoneCount);
+   }
+
+   std::string problem;
+   if (placement.Legs.empty()) {
+      problem = "it has no legs";
+   }
+   std::vector<ResolvedLeg> legs;
+   for (const FootPlacementLeg& leg : placement.Legs) {
+      const std::optional<uint16_t> foot = skeleton.FindJoint(leg.Foot);
+      const std::optional<uint16_t> root = skeleton.FindJoint(leg.Root);
+      if (!foot) {
+         problem = std::format("The skeleton has no foot joint '{}'", leg.Foot);
+         break;
+      }
+      if (!root) {
+         problem = std::format("The skeleton has no root joint '{}'", leg.Root);
+         break;
+      }
+      const uint32_t boneCount = std::max(leg.BoneCount, 2u);
+      uint16_t top = *foot;
+      for (uint32_t bone = 0; bone < boneCount && top != NoParent; ++bone) {
+         top = parents[top];
+      }
+      if (top == NoParent) {
+         problem = std::format("The foot '{}' has fewer than {} bones above it", leg.Foot, boneCount);
+         break;
+      }
+      if (top != *root && !IsAncestor(parents, *root, top)) {
+         problem = std::format("The root '{}' is not above the leg ending at '{}'", leg.Root, leg.Foot);
+         break;
+      }
+
+      // Two bones are a Two-Bone IK node's chain, rest bend axis and all; more, a FABRIK node's,
+      // from the leg's top joint to its foot.
+      const bool isTwoBone = boneCount == 2;
+      const AnimationIK ik = isTwoBone ? AnimationIK{.joints = {leg.Foot}} : AnimationIK{.solver = IKSolverKind::Fabrik, .joints = {skeleton.GetJointNames()[top], leg.Foot}};
+      ResolvedIKChain chain = std::move(ResolveIKChains({&ik, 1}, skeleton)[0]);
+      if (!chain.problem.empty()) {
+         problem = chain.problem;
+         break;
+      }
+
+      // Legs naming the same root are one girdle.
+      const auto girdle = std::ranges::find(body.girdles, *root);
+      const std::size_t girdleIndex = static_cast<std::size_t>(girdle - body.girdles.begin());
+      if (girdle == body.girdles.end()) {
+         body.girdles.push_back(*root);
+      }
+      legs.push_back({.chain = std::move(chain), .girdle = girdleIndex, .isTwoBone = isTwoBone});
+   }
+
+   // The body joint: the lowest joint at or above every girdle's root, found by climbing from the
+   // first until each of the others hangs from it.
+   if (problem.empty()) {
+      uint16_t bodyJoint = body.girdles[0];
+      for (const uint16_t girdle : body.girdles) {
+         while (bodyJoint != NoParent && bodyJoint != girdle && !IsAncestor(parents, bodyJoint, girdle)) {
+            bodyJoint = parents[bodyJoint];
+         }
+      }
+      if (bodyJoint == NoParent) {
+         problem = "Its legs' roots have no joint in common above them";
+      } else {
+         body.bodyJoint = bodyJoint;
+      }
+   }
+
+   if (!problem.empty()) {
+      body.girdles.clear();
+      if (m_Reported.insert(id).second) {
+         PKZL_CORE_LOG_WARN("FootPlacement of entity {} places no feet on skeleton '{}': {}", id, skeletonAsset.name, problem);
+      }
+      return;
+   }
+   body.legs = std::move(legs);
+   body.rays.resize(body.legs.size());
+   body.offsets.resize(body.legs.size());
+   body.normals.resize(body.legs.size());
+   body.girdleSamples.resize(body.girdles.size());
+   body.girdleCentres.resize(body.girdles.size());
+   body.animatedFeet.resize(body.legs.size());
+}
 
 
 bool
@@ -87,8 +262,10 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
    // from one thread at a time.
    scene.Each<FootPlacement>([&](const Entity entity, FootPlacement& placement) {
       const Id id = scene.Get<const Id>(entity);
-      placement.IsLeftGrounded = false;
-      placement.IsRightGrounded = false;
+      placement.GroundedLegCount = 0;
+      for (FootPlacementLeg& leg : placement.Legs) {
+         leg.IsGrounded = false;
+      }
       float weight = std::clamp(placement.Weight, 0.0f, 1.0f);
       if (const Ragdoll* ragdoll = scene.TryGet<const Ragdoll>(entity)) {
          // Whatever of the pose is the ragdoll's, physics placed.
@@ -109,76 +286,52 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
       if (skeletonAsset == nullptr || pose.ModelPose.size() != skeletonAsset->skeleton.GetJointCount()) {
          return;
       }
-      const Skeleton& skeleton = skeletonAsset->skeleton;
 
-      // The legs, resolved again when the skeleton or the joints named change. Each leg is a
-      // two-bone chain ending at its ankle, as a Two-Bone IK node's is, rest bend axis and all.
-      Legs& legs = m_Legs[id];
-      if (legs.skeleton != pose.PoseSkeleton || legs.leftFoot != placement.LeftFoot || legs.rightFoot != placement.RightFoot || legs.pelvis != placement.Pelvis) {
-         legs = {.skeleton = pose.PoseSkeleton, .leftFoot = placement.LeftFoot, .rightFoot = placement.RightFoot, .pelvis = placement.Pelvis};
-         const std::array<AnimationIK, 2> iks = {AnimationIK{.joints = {placement.LeftFoot}}, AnimationIK{.joints = {placement.RightFoot}}};
-         const std::vector<ResolvedIKChain> chains = ResolveIKChains(iks, skeleton);
-         legs.chains = {chains[0], chains[1]};
-         legs.pelvisJoint = skeleton.FindJoint(placement.Pelvis);
-         std::string problem;
-         for (const ResolvedIKChain& chain : legs.chains) {
-            if (problem.empty() && !chain.problem.empty()) {
-               problem = chain.problem;
-            }
-         }
-         if (problem.empty() && !legs.pelvisJoint) {
-            problem = std::format("The skeleton has no pelvis joint '{}'", placement.Pelvis);
-         }
-         if (problem.empty()) {
-            for (const ResolvedIKChain& chain : legs.chains) {
-               if (chain.joints[0] != *legs.pelvisJoint && !IsAncestor(skeleton.GetParents(), *legs.pelvisJoint, chain.joints[0])) {
-                  problem = std::format("The pelvis '{}' is not above the leg ending at '{}'", placement.Pelvis, skeleton.GetJointNames()[chain.joints[2]]);
-               }
-            }
-         }
-         if (!problem.empty()) {
-            legs.chains = {};
-            if (m_Reported.insert(id).second) {
-               PKZL_CORE_LOG_WARN("FootPlacement of entity {} places no feet on skeleton '{}': {}", id, skeletonAsset->name, problem);
-            }
-         }
+      // The legs, resolved again when the skeleton or the legs change.
+      Body& body = m_Bodies[id];
+      if (body.skeleton != pose.PoseSkeleton || !IsResolvedFrom(body.legNames, body.boneCounts, placement)) {
+         body = {.skeleton = pose.PoseSkeleton};
+         Resolve(body, placement, *skeletonAsset, id);
       }
-      legs.lastUpdate = m_UpdateCount;
-      if (legs.chains[0].joints.empty()) {
+      body.lastUpdate = m_UpdateCount;
+      if (body.legs.empty()) {
          return;
       }
 
-      Character character{.placement = &placement, .pose = &pose, .legs = &legs, .parents = skeleton.GetParents(), .skeletonWorld = scene.ComputeWorldTransform(skeletonEntity), .origin = scene.ComputeWorldTransform(entity).Translation, .weight = weight};
+      const Transform characterWorld = scene.ComputeWorldTransform(entity);
+      Character character{.placement = &placement, .pose = &pose, .body = &body, .parents = skeletonAsset->skeleton.GetParents(), .skeletonWorld = scene.ComputeWorldTransform(skeletonEntity), .origin = characterWorld.Translation, .rotation = characterWorld.Rotation, .weight = weight};
+      const rtm::vector4f up = rtm::quat_mul_vector3(s_YAxis, characterWorld.Rotation);
       const uint32_t layerMask = physics.GetCollisionLayers().GetCollisionMask(placement.Layer);
-      for (std::size_t foot = 0; foot < 2; ++foot) {
-         const rtm::vector4f ankle = ModelToWorldPoint(character.skeletonWorld, pose.ModelPose[legs.chains[foot].joints[2]].translation);
-         // From RayHeight above the ankle down to RayDepth below the character's feet, not below
-         // the ankle: a foot high in its swing (a run's back kick, over the steps below) must
-         // still find the ground under it. A miss would send that foot, and the pelvis following
+      for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+         const rtm::vector4f foot = ModelToWorldPoint(character.skeletonWorld, pose.ModelPose[body.legs[leg].chain.joints.back()].translation);
+         // From RayHeight above the foot down to RayDepth below the character's feet, not below
+         // the foot: a foot high in its swing (a run's back kick, over the steps below) must
+         // still find the ground under it. A miss would send that foot, and the body following
          // it, back to the flat for a frame, and the next hit back again: visible jerking.
-         const float ankleHeight = rtm::vector_dot3(rtm::vector_sub(ankle, character.origin), s_Up);
-         const float rayLength = std::max(placement.RayHeight, 0.0f) + std::max(ankleHeight + std::max(placement.RayDepth, 0.0f), 0.0f);
-         FootPlacementRay& ray = legs.rays[foot];
-         ray.origin = rtm::vector_add(ankle, rtm::vector_mul(s_Up, std::max(placement.RayHeight, 0.0f)));
-         ray.end = rtm::vector_sub(ray.origin, rtm::vector_mul(s_Up, rayLength));
-         ray.normal = s_Up;
+         const float footHeight = rtm::vector_dot3(rtm::vector_sub(foot, character.origin), up);
+         const float rayLength = std::max(placement.RayHeight, 0.0f) + std::max(footHeight + std::max(placement.RayDepth, 0.0f), 0.0f);
+         FootPlacementRay& ray = body.rays[leg];
+         ray.origin = rtm::vector_add(foot, rtm::vector_mul(up, std::max(placement.RayHeight, 0.0f)));
+         ray.end = rtm::vector_sub(ray.origin, rtm::vector_mul(up, rayLength));
+         ray.normal = up;
          ray.hit.reset();
-         character.normals[foot] = s_Up;
+         body.offsets[leg].reset();
+         body.normals[leg] = up;
          // The character's own colliders (its CharacterController) are not ground.
-         if (const std::optional<PhysicsHit> hit = physics.CastRay(ray.origin, rtm::vector_neg(s_Up), rayLength, entity, layerMask)) {
+         if (const std::optional<PhysicsHit> hit = physics.CastRay(ray.origin, rtm::vector_neg(up), rayLength, entity, layerMask)) {
             ray.hit = hit->point;
             ray.normal = hit->normal;
-            // The ground's height above the character's feet: how far the ankle moves.
-            character.offsets[foot] = rtm::vector_dot3(rtm::vector_sub(hit->point, character.origin), s_Up);
-            character.normals[foot] = hit->normal;
+            // The ground's height above the character's feet: how far the foot moves.
+            body.offsets[leg] = rtm::vector_dot3(rtm::vector_sub(hit->point, character.origin), up);
+            body.normals[leg] = hit->normal;
+            placement.Legs[leg].IsGrounded = true;
+            ++placement.GroundedLegCount;
          }
       }
-      placement.IsLeftGrounded = character.offsets[0].has_value();
-      placement.IsRightGrounded = character.offsets[1].has_value();
       m_Characters.push_back(character);
    });
 
-   // Solve (parallel): each character writes only its own FootPlacement and SkeletonPose.
+   // Solve (parallel): each character writes only its own FootPlacement, SkeletonPose and Body.
    ParallelFor(m_Jobs, m_Characters.size(), s_CharactersPerRange, [&](const std::size_t begin, const std::size_t end) {
       PKZL_PROFILE_SCOPE("Place feet");
       for (std::size_t i = begin; i < end; ++i) {
@@ -189,8 +342,8 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
    m_Characters.clear();
 
    // Characters not seen this update are gone, or have no FootPlacement any more.
-   std::erase_if(m_Legs, [&](const auto& legs) {
-      return legs.second.lastUpdate != m_UpdateCount;
+   std::erase_if(m_Bodies, [&](const auto& body) {
+      return body.second.lastUpdate != m_UpdateCount;
    });
    return isPlaced;
 }
@@ -199,74 +352,106 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
 void
 FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
    FootPlacement& placement = *character.placement;
-   const Legs& legs = *character.legs;
+   Body& body = *character.body;
    std::vector<rtm::vqvf>& pose = character.pose->ModelPose;
    const Transform& skeletonWorld = character.skeletonWorld;
    const float weight = character.weight;
+   const rtm::vector4f up = rtm::quat_mul_vector3(s_YAxis, character.rotation);
+   const rtm::vector4f xAxis = rtm::quat_mul_vector3(s_XAxis, character.rotation);
+   const rtm::vector4f zAxis = rtm::quat_mul_vector3(s_ZAxis, character.rotation);
 
-   // Smooth the offsets and normals towards what the rays found; a foot with no ground under it
-   // goes back to where the animation has it.
+   // Smooth each foot's offset and normal towards what its ray found; a foot with no ground under
+   // it goes back to where the animation has it.
    const float footFactor = SmoothingFactor(placement.FootSpeed, deltaTime);
-   const std::array<float*, 2> offsets = {&placement.LeftOffset, &placement.RightOffset};
-   const std::array<std::array<float, 3>*, 2> storedNormals = {&placement.LeftNormal, &placement.RightNormal};
-   std::array<rtm::vector4f, 2> normals;
-   for (std::size_t foot = 0; foot < 2; ++foot) {
-      *offsets[foot] += (character.offsets[foot].value_or(0.0f) - *offsets[foot]) * footFactor;
-      const rtm::vector4f previous = rtm::vector_load3(storedNormals[foot]->data());
-      normals[foot] = rtm::vector_normalize3(rtm::vector_lerp(previous, character.normals[foot], footFactor), s_Up);
-      rtm::vector_store3(normals[foot], storedNormals[foot]->data());
-   }
-   // The pelvis follows the lower foot down, so that its leg can reach (see FootPlacementSystem.h).
-   const float lowest = std::min(character.offsets[0].value_or(0.0f), character.offsets[1].value_or(0.0f));
-   const float pelvisTarget = std::clamp(lowest, -std::max(placement.MaxPelvisDrop, 0.0f), std::max(placement.MaxPelvisRaise, 0.0f));
-   placement.PelvisOffset += (pelvisTarget - placement.PelvisOffset) * SmoothingFactor(placement.PelvisSpeed, deltaTime);
-
-   // Where the animation put each ankle, before the pelvis moves it.
-   std::array<rtm::vqvf, 2> animatedAnkles;
-   for (std::size_t foot = 0; foot < 2; ++foot) {
-      animatedAnkles[foot] = pose[legs.chains[foot].joints[2]];
+   for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+      FootPlacementLeg& state = placement.Legs[leg];
+      state.Offset += (body.offsets[leg].value_or(0.0f) - state.Offset) * footFactor;
+      // A normal more than a right angle from the last (the component's default, world up, on a
+      // character standing on a ceiling) is taken at once: blending towards its opposite would
+      // stall, as the blend shrinks towards nothing rather than turning.
+      const rtm::vector4f previous = rtm::vector_load3(state.Normal.data());
+      const rtm::vector4f normal = rtm::vector_dot3(previous, body.normals[leg]) < 0.0f ? body.normals[leg] : rtm::vector_lerp(previous, body.normals[leg], footFactor);
+      rtm::vector_store3(rtm::vector_normalize3(normal, up), state.Normal.data());
    }
 
-   // Lower the pelvis, and everything hanging from it, by its offset.
-   const rtm::vector4f pelvisShift = WorldToModelVector(skeletonWorld, rtm::vector_mul(s_Up, placement.PelvisOffset * weight));
-   const uint16_t pelvis = *legs.pelvisJoint;
-   for (std::size_t joint = pelvis; joint < pose.size(); ++joint) {
-      if (joint == pelvis || IsAncestor(character.parents, pelvis, static_cast<uint16_t>(joint))) {
-         pose[joint].translation = rtm::vector_add(pose[joint].translation, pelvisShift);
+   // Each girdle wants lowering by its lowest foot, so that leg can reach (see FootPlacementSystem.h),
+   // measured where its root is across the character. The body follows the plane fitted to them.
+   rtm::vector4f centre = rtm::vector_zero();
+   for (std::size_t girdle = 0; girdle < body.girdles.size(); ++girdle) {
+      const rtm::vector4f root = ModelToWorldPoint(skeletonWorld, pose[body.girdles[girdle]].translation);
+      const rtm::vector4f fromOrigin = rtm::vector_sub(root, character.origin);
+      body.girdleCentres[girdle] = root;
+      body.girdleSamples[girdle] = {.x = rtm::vector_dot3(fromOrigin, xAxis), .z = rtm::vector_dot3(fromOrigin, zAxis), .offset = std::numeric_limits<float>::max()};
+      centre = rtm::vector_add(centre, root);
+   }
+   centre = rtm::vector_div(centre, rtm::vector_set(static_cast<float>(body.girdles.size())));
+   for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+      float& offset = body.girdleSamples[body.legs[leg].girdle].offset;
+      offset = std::min(offset, body.offsets[leg].value_or(0.0f));
+   }
+   const BodyPlane plane = FitBodyPlane(body.girdleSamples);
+   const float maxTilt = std::max(placement.MaxBodyTilt, 0.0f);
+   const float bodyFactor = SmoothingFactor(placement.BodySpeed, deltaTime);
+   const float offsetTarget = std::clamp(plane.offset, -std::max(placement.MaxBodyDrop, 0.0f), std::max(placement.MaxBodyRaise, 0.0f));
+   placement.BodyOffset += (offsetTarget - placement.BodyOffset) * bodyFactor;
+   placement.BodyPitch += (std::clamp(std::atan(plane.slopeZ), -maxTilt, maxTilt) - placement.BodyPitch) * bodyFactor;
+   placement.BodyRoll += (std::clamp(std::atan(plane.slopeX), -maxTilt, maxTilt) - placement.BodyRoll) * bodyFactor;
+
+   // Where the animation put each foot, before the body moves it.
+   for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+      body.animatedFeet[leg] = pose[body.legs[leg].chain.joints.back()];
+   }
+
+   // Move the body joint, and everything hanging from it: turned about the girdles' centre onto
+   // the plane's normal, (−tan roll, 1, −tan pitch) in the character's axes, and moved along up.
+   const rtm::vector4f bodyNormal = rtm::vector_normalize3(rtm::vector_add(up, rtm::vector_add(rtm::vector_mul(xAxis, -std::tan(placement.BodyRoll)), rtm::vector_mul(zAxis, -std::tan(placement.BodyPitch)))), up);
+   const rtm::quatf bodyTilt = WorldToModelRotation(skeletonWorld, rtm::quat_normalize(rtm::quat_lerp(rtm::quat_identity(), ShortestArc(up, bodyNormal), weight)));
+   const rtm::vector4f pivot = WorldToModelPoint(skeletonWorld, centre);
+   const rtm::vector4f bodyShift = WorldToModelVector(skeletonWorld, rtm::vector_mul(up, placement.BodyOffset * weight));
+   const uint16_t bodyJoint = body.bodyJoint;
+   for (std::size_t joint = bodyJoint; joint < pose.size(); ++joint) {
+      if (joint == bodyJoint || IsAncestor(character.parents, bodyJoint, static_cast<uint16_t>(joint))) {
+         rtm::vqvf& transform = pose[joint];
+         transform.translation = rtm::vector_add(rtm::vector_add(pivot, rtm::quat_mul_vector3(rtm::vector_sub(transform.translation, pivot), bodyTilt)), bodyShift);
+         transform.rotation = rtm::quat_normalize(rtm::quat_mul(transform.rotation, bodyTilt));
       }
    }
 
    // Solve each leg in model space.
-   for (std::size_t foot = 0; foot < 2; ++foot) {
-      const ResolvedIKChain& chain = legs.chains[foot];
-      // The ground's tilt, in world space, and the ankle's height above the sole: h above flat
+   for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+      const ResolvedLeg& resolved = body.legs[leg];
+      const std::vector<uint16_t>& joints = resolved.chain.joints;
+      const FootPlacementLeg& state = placement.Legs[leg];
+      // The ground's tilt, in world space, and the foot's height above the sole: h above flat
       // ground is h / cos(tilt) above tilted ground, measured straight down.
-      const rtm::quatf tilt = FindTilt(normals[foot], placement.MaxFootAngle);
-      const rtm::vector4f animatedWorld = ModelToWorldPoint(skeletonWorld, animatedAnkles[foot].translation);
-      const float height = rtm::vector_dot3(rtm::vector_sub(animatedWorld, character.origin), s_Up);
+      const rtm::quatf tilt = FindTilt(up, rtm::vector_load3(state.Normal.data()), placement.MaxFootAngle);
+      const rtm::vector4f animatedWorld = ModelToWorldPoint(skeletonWorld, body.animatedFeet[leg].translation);
+      const float height = rtm::vector_dot3(rtm::vector_sub(animatedWorld, character.origin), up);
       const float lift = height > 0.0f ? height * (1.0f / std::cos(rtm::quat_get_angle(tilt)) - 1.0f) : 0.0f;
-      const rtm::vector4f targetWorld = rtm::vector_add(animatedWorld, rtm::vector_mul(s_Up, (*offsets[foot] + lift) * weight));
+      const rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(up, (state.Offset + lift) * weight)));
+      // The foot keeps its animated rotation, turned by the ground's tilt, by weight.
+      const rtm::quatf modelTilt = WorldToModelRotation(skeletonWorld, rtm::quat_lerp(rtm::quat_identity(), tilt, weight));
+      const rtm::quatf targetRotation = rtm::quat_normalize(rtm::quat_mul(body.animatedFeet[leg].rotation, modelTilt));
 
-      // The tilt in model space, R_model = R · tilt · R⁻¹ (RTM order: R applied first), applied
-      // after the ankle's animated rotation, by weight.
-      const rtm::quatf weightedTilt = rtm::quat_lerp(rtm::quat_identity(), tilt, weight);
-      const rtm::quatf modelTilt = rtm::quat_mul(rtm::quat_mul(skeletonWorld.Rotation, weightedTilt), rtm::quat_conjugate(skeletonWorld.Rotation));
-
-      const std::array<rtm::vqvf, 3> before = {pose[chain.joints[0]], pose[chain.joints[1]], pose[chain.joints[2]]};
-      std::array<rtm::vqvf, 3> solved = before;
-      SolveTwoBoneIK(solved, {
-                                .target = WorldToModelPoint(skeletonWorld, targetWorld),
-                                .targetRotation = rtm::quat_normalize(rtm::quat_mul(animatedAnkles[foot].rotation, modelTilt)),
-                                .restBendAxis = chain.restBendAxis,
-                             });
-      ApplyChainToModelPose(character.parents, chain.joints, before, solved, pose);
+      body.chainBefore.clear();
+      for (const uint16_t joint : joints) {
+         body.chainBefore.push_back(pose[joint]);
+      }
+      body.chainSolved = body.chainBefore;
+      if (resolved.isTwoBone) {
+         SolveTwoBoneIK(body.chainSolved, {.target = target, .targetRotation = targetRotation, .restBendAxis = resolved.chain.restBendAxis});
+      } else {
+         SolveFabrik(body.chainSolved, {.target = target});
+         body.chainSolved.back().rotation = targetRotation;
+      }
+      ApplyChainToModelPose(character.parents, joints, body.chainBefore, body.chainSolved, pose);
    }
 }
 
 
 void
 FootPlacementSystem::Clear() {
-   m_Legs.clear();
+   m_Bodies.clear();
    m_Reported.clear();
 }
 
@@ -276,11 +461,11 @@ FootPlacementSystem::Inspect(const Scene& scene, const Entity entity) const {
    if (entity.IsNull() || !scene.IsValid(entity)) {
       return {};
    }
-   const auto found = m_Legs.find(scene.Get<const Id>(entity));
-   if (found == m_Legs.end() || found->second.chains[0].joints.empty()) {
+   const auto found = m_Bodies.find(scene.Get<const Id>(entity));
+   if (found == m_Bodies.end() || found->second.legs.empty()) {
       return {};
    }
-   return {found->second.rays.begin(), found->second.rays.end()};
+   return found->second.rays;
 }
 
 }

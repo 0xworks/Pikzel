@@ -543,7 +543,65 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
          result |= DrawScriptClassRow(field.label.c_str(), field.Get<std::string>(component), context);
          continue;
       }
-      result |= DrawField(field, component, m_RotationEditor, &context.assetDatabase);
+      if (field.type == FieldType::List && field.settings.isEditable) {
+         result |= DrawListField(field, component, context);
+         continue;
+      }
+      result |= DrawFieldOrJoint(field, component, context);
+   }
+   return result;
+}
+
+
+EditResult
+PropertiesPanel::DrawFieldOrJoint(const FieldDescription& field, void* object, const EditorContext& context) {
+   if (field.type != FieldType::String || field.settings.hint != FieldHint::Joint || !field.settings.isEditable) {
+      return DrawField(field, object, m_RotationEditor, &context.assetDatabase);
+   }
+   const Entity skeletonEntity = FindAnimatedSkeleton(context.scene, context.selection);
+   const SkeletonAsset* skeleton = skeletonEntity.IsNull() ? nullptr : m_Animation.FindSkeleton(context.scene.Get<SkeletonPose>(skeletonEntity).Skeleton);
+   const AssetId skeletonId = skeleton == nullptr ? AssetId{} : context.scene.Get<SkeletonPose>(skeletonEntity).Skeleton;
+   if (skeletonId != m_FieldJointsSkeleton) {
+      m_FieldJointsSkeleton = skeletonId;
+      m_FieldJoints = skeleton == nullptr ? std::vector<JointListEntry>{} : MakeJointList(skeleton->skeleton);
+   }
+   if (skeleton == nullptr) {
+      return DrawField(field, object, m_RotationEditor, &context.assetDatabase);
+   }
+   std::string& joint = field.Get<std::string>(object);
+   const ScopedId id(field.label.c_str());
+   Widgets::Row(field.label.c_str());
+   return JointCombo(joint, m_FieldJoints, m_JointSearch, std::format("The skeleton has no joint named '{}'", joint));
+}
+
+
+// Elements are numbered from 1 for people. Adding or removing one is a whole edit in one frame.
+EditResult
+PropertiesPanel::DrawListField(const FieldDescription& field, void* component, const EditorContext& context) {
+   EditResult result;
+   const ScopedId listId(field.label.c_str());
+   std::optional<std::size_t> removal;
+   for (std::size_t i = 0; i < field.GetListSize(component); ++i) {
+      const ScopedId elementId(static_cast<int>(i));
+      void* element = field.GetListElement(component, i);
+      for (const FieldDescription& elementField : field.elementFields) {
+         FieldDescription labelled = elementField;
+         labelled.label = std::format("{} {}: {}", field.label, i + 1, elementField.label);
+         result |= DrawFieldOrJoint(labelled, element, context);
+      }
+      Widgets::Row("");
+      if (ImGui::SmallButton(std::format(PKZL_ICON_TRASH " Remove {} {}", field.label, i + 1).c_str())) {
+         removal = i;
+      }
+   }
+   Widgets::Row(field.label.c_str());
+   if (ImGui::SmallButton(PKZL_ICON_PLUS " Add")) {
+      field.ResizeList(component, field.GetListSize(component) + 1);
+      result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
+   }
+   if (removal) {
+      field.EraseListElement(component, *removal);
+      result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
    }
    return result;
 }

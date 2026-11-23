@@ -3,62 +3,91 @@
 #include "Pikzel/Physics/CollisionLayers.h"
 
 #include <array>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Pikzel {
+
+// One leg of a FootPlacement character.
+//
+// A leg is a chain of BoneCount bones ending at its foot (the ankle), hanging from its Root: the
+// joint that carries it, the girdle. A biped's two legs share one root, the pelvis. A
+// quadruped's hind legs hang from the pelvis and its front legs from the chest (or the shoulders,
+// for a rig that has a joint for them), so it has two girdles. Legs naming the same Root are one
+// girdle, which is moved as one.
+struct FootPlacementLeg {
+   std::string Foot;
+   std::string Root;
+   // How many bones from the leg's top joint down to its foot. Two (thigh and shin) is solved by
+   // two-bone IK, exactly; more, such as a horse's hind leg (thigh, shin and cannon bone), by
+   // FABRIK (see Scene/FootPlacementSystem.h).
+   uint32_t BoneCount = 2;
+
+   // Runtime state, written by the FootPlacementSystem and not saved.
+
+   // How far the foot is moved from where the animation put it (before the body moved), along
+   // the character's up, in metres, as smoothed, before the component's Weight.
+   float Offset = 0.0f;
+   // The ground's normal under the foot, in world space, as smoothed: the character's up where
+   // there is none.
+   std::array<float, 3> Normal = {0.0f, 1.0f, 0.0f};
+   // Whether the foot's ray found ground in the last update.
+   bool IsGrounded = false;
+};
 
 // Plants a character's feet on the ground it stands on: slopes, steps, uneven terrain that its
 // animation, authored on flat ground, knows nothing of (see Scene/FootPlacementSystem.h). It goes
 // on the character, the entity with the Animator, and finds its skeleton the same way (see
 // FindAnimatedSkeleton). The character's origin is taken as its feet, where a
-// CharacterController puts it: animation's flat ground is the horizontal plane through it.
+// CharacterController puts it: animation's flat ground is the plane through it, perpendicular to
+// the character's up (its local Y).
 //
-// Each frame, a ray is cast down under each foot. The pelvis is lowered so that the lower foot can
-// reach its ground, each leg is solved by two-bone IK to put its ankle as far above its ground as
-// the animation had it above the flat, and each foot is tilted to the ground's slope. Offsets and
-// slopes are smoothed over time, so that feet do not snap at the edge of a step, and everything is
-// blended by Weight: gameplay turns it down while the character jumps or falls.
+// Each frame, a ray is cast down, along the character's up, under each foot. The body is lowered
+// so that the lowest feet can reach their ground, and pitched and rolled to follow the ground
+// under its girdles; each leg is solved by IK to put its foot as far above its ground as the
+// animation had it above the flat; and each foot is tilted to the ground's slope. Offsets and
+// slopes are smoothed over time, so that feet do not snap at the edge of a step, and everything
+// is blended by Weight: gameplay turns it down while the character jumps or falls.
 struct FootPlacement {
-   // The ankle joints, each the end of a leg of two bones (thigh and shin), and the pelvis (the
-   // hips), which every joint of the legs hangs from.
-   std::string LeftFoot;
-   std::string RightFoot;
-   std::string Pelvis;
+   // The legs, in any order. A biped has two sharing a root; a quadruped four, in two girdles.
+   std::vector<FootPlacementLeg> Legs;
    // The collision layer the feet's rays are cast as: they hit what this layer collides with
    // (see CollisionLayers.h). Character, the default, does not collide with Debris, so the
    // character's own ragdoll bodies are not taken for ground.
    uint32_t Layer = CollisionLayer::Character;
-   // How far above each ankle its ray starts, and how far below the character's feet (its origin)
+   // How far above each foot its ray starts, and how far below the character's feet (its origin)
    // it looks, in metres. A foot rises to a step no higher than RayHeight above it, and reaches
    // down no further than RayDepth below the feet, however high the animation lifts it.
    float RayHeight = 0.5f;
    float RayDepth = 0.6f;
-   // The most the pelvis is lowered, and raised, in metres: lowered to keep a foot on lower ground
+   // The most the body is lowered, and raised, in metres: lowered to keep a foot on lower ground
    // within reach, raised only a little, as legs cannot push the body up beyond full extension.
-   float MaxPelvisDrop = 0.4f;
-   float MaxPelvisRaise = 0.05f;
+   float MaxBodyDrop = 0.4f;
+   float MaxBodyRaise = 0.05f;
+   // The most the body pitches or rolls to follow the ground under its girdles, in radians. A
+   // character with one girdle (a biped) never tilts.
+   float MaxBodyTilt = 0.5f;
    // The steepest slope a foot tilts to match, in radians. A steeper ground tilts it this far.
    float MaxFootAngle = 0.6f;
-   // How quickly the pelvis and feet follow the ground: the fraction of the way they move each
+   // How quickly the body and feet follow the ground: the fraction of the way they move each
    // second is 1 − e^(−speed), so higher is quicker and 0 never moves.
-   float PelvisSpeed = 8.0f;
+   float BodySpeed = 8.0f;
    float FootSpeed = 15.0f;
    // How much of the placement shows, from 0 (the animation as it is) to 1.
    float Weight = 1.0f;
 
    // Runtime state, written by the FootPlacementSystem and not saved.
 
-   // How far the pelvis is moved along world up, and how far each ankle is moved from where the
-   // animation put it (before the pelvis moved), in metres, as smoothed, before Weight.
-   float PelvisOffset = 0.0f;
-   float LeftOffset = 0.0f;
-   float RightOffset = 0.0f;
-   // The ground's normal under each foot, in world space, as smoothed: up where there is none.
-   std::array<float, 3> LeftNormal = {0.0f, 1.0f, 0.0f};
-   std::array<float, 3> RightNormal = {0.0f, 1.0f, 0.0f};
-   // Whether each foot's ray found ground in the last update.
-   bool IsLeftGrounded = false;
-   bool IsRightGrounded = false;
+   // How far the body is moved along the character's up, at the middle of its girdles, in
+   // metres, and how far it is pitched (about the character's X axis, positive raising its +Z
+   // end) and rolled (about its Z axis, positive raising its +X side), in radians, as smoothed,
+   // before Weight.
+   float BodyOffset = 0.0f;
+   float BodyPitch = 0.0f;
+   float BodyRoll = 0.0f;
+   // How many legs' rays found ground in the last update.
+   uint32_t GroundedLegCount = 0;
 };
 
 }
