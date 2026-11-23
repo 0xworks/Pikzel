@@ -3,6 +3,7 @@
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelImGui/ImGuiLayer.h"
 
@@ -65,6 +66,9 @@ private:
    RecentProjects& m_RecentProjects;
 
    Window m_Window;
+   // The header is the window's title bar, where the platform allows it. Before m_ImGui, whose
+   // platform backend subclasses the window after it (see CustomTitleBar.h).
+   CustomTitleBar m_TitleBar;
    GraphicsDevice m_Device;
    SwapChain m_SwapChain;
    ImGuiLayer m_ImGui;

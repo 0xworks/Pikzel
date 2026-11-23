@@ -336,6 +336,12 @@ Window::IsMaximized() const {
 }
 
 
+bool
+Window::IsResizable() const {
+   return glfwGetWindowAttrib(m_Window, GLFW_RESIZABLE) == GLFW_TRUE;
+}
+
+
 void
 Window::SetTitle(const std::string& title) {
    glfwSetWindowTitle(m_Window, title.c_str());

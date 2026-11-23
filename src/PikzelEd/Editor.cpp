@@ -1315,7 +1315,7 @@ Editor::DrawMenuBar() {
       }
    }
 
-   const float buttonsLeft = m_TitleBar.IsEnabled() ? DrawWindowButtons(titleBar) : barMax.x;
+   const float buttonsLeft = m_TitleBar.IsEnabled() ? m_TitleBar.DrawWindowButtons(titleBar, barMax.x, barMin.y, barSize.y) : barMax.x;
    const TitleBarRect status = DrawStatus(playControls.maxX, buttonsLeft);
    if (status.maxX > status.minX) {
       titleBar.interactive.push_back(status);
@@ -1434,75 +1434,6 @@ Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequest
    placeNextButton();
    isStepRequested |= Widgets::IconButton("##StepButton", DuotoneIcons::SkipForward, "Pause, and advance the scene by one frame (Ctrl+Alt+P)");
    return {left, top, left + width, top + buttonSize};
-}
-
-
-// The window's buttons, drawn as Windows draws them: as tall as the bar, a fixed width, flat until
-// hovered, and the close button red when hovered. They are ImGui buttons, and act through the
-// window. The maximize button is the exception on Windows: the operating system takes the mouse
-// over it (see CustomTitleBarWin32.cpp), to show the snap layouts, and acts on its click itself,
-// so only its hover is drawn from what the title bar reports. ImGui's button must then never act:
-// ImGui can be left believing the mouse is still over it after it has moved on (see
-// HandlesMaximizeClicks), and would take a click meant for its neighbour.
-float
-Editor::DrawWindowButtons(TitleBarLayout& titleBar) {
-   struct WindowButton {
-      const char* id;
-      const char* icon;
-      ImVec4 hoveredColor;
-      ImVec4 activeColor;
-   };
-   const bool isMaximized = m_Window.IsMaximized();
-   const std::array<WindowButton, 3> buttons = {{
-      {"##Minimize", PKZL_ICON_MINUS, Theme::Background3, Theme::Background4},
-      {"##Maximize", isMaximized ? PKZL_ICON_COPY : PKZL_ICON_SQUARE, Theme::Background3, Theme::Background4},
-      {"##Close", PKZL_ICON_X, Theme::CloseHovered, Theme::CloseActive},
-   }};
-
-   const ImVec2 barMin = ImGui::GetWindowPos();
-   const ImVec2 size(46_lp, ImGui::GetWindowHeight());
-   const float left = barMin.x + ImGui::GetWindowWidth() - static_cast<float>(buttons.size()) * size.x;
-   ImDrawList& drawList = *ImGui::GetWindowDrawList();
-   for (size_t i = 0; i < buttons.size(); ++i) {
-      const WindowButton& button = buttons[i];
-      const ImVec2 min(left + static_cast<float>(i) * size.x, barMin.y);
-      const ImVec2 max(min.x + size.x, min.y + size.y);
-      ImGui::SetCursorScreenPos(min);
-      const bool isClicked = ImGui::InvisibleButton(button.id, size);
-      const bool isMaximizeButton = i == 1;
-      const bool isHovered = ImGui::IsItemHovered() || (isMaximizeButton && m_TitleBar.IsMaximizeHovered());
-      if (ImGui::IsItemActive()) {
-         drawList.AddRectFilled(min, max, ImGui::GetColorU32(button.activeColor));
-      } else if (isHovered) {
-         drawList.AddRectFilled(min, max, ImGui::GetColorU32(button.hoveredColor));
-      }
-      const ImVec2 iconSize = ImGui::CalcTextSize(button.icon);
-      drawList.AddText(ImVec2(std::round(min.x + 0.5f * (size.x - iconSize.x)), std::round(min.y + 0.5f * (size.y - iconSize.y))), ImGui::GetColorU32(Theme::Text), button.icon);
-
-      if (isMaximizeButton) {
-         titleBar.maximizeButton = ToTitleBarRect(min, max);
-      } else {
-         titleBar.interactive.push_back(ToTitleBarRect(min, max));
-      }
-      if (!isClicked) {
-         continue;
-      }
-      if (i == 0) {
-         m_Window.Minimize();
-      } else if (isMaximizeButton) {
-         if (m_TitleBar.HandlesMaximizeClicks()) {
-            continue;
-         }
-         if (isMaximized) {
-            m_Window.Restore();
-         } else {
-            m_Window.Maximize();
-         }
-      } else {
-         m_Window.RequestClose();
-      }
-   }
-   return left;
 }
 
 

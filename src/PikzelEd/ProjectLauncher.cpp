@@ -109,6 +109,7 @@ CenterNextPopup() {
 ProjectLauncher::ProjectLauncher(const GraphicsApi api, RecentProjects& recentProjects)
 : m_RecentProjects(recentProjects)
 , m_Window({.title = "PikzelEd", .width = 760, .height = 540, .isResizable = false})
+, m_TitleBar(m_Window)
 , m_Device({.api = api})
 , m_SwapChain(m_Device, m_Window)
 , m_ImGui(m_Window, m_Device, m_SwapChain, {})
@@ -194,7 +195,10 @@ ProjectLauncher::DrawUi() {
 }
 
 
-// A band across the top of the window, darker than the rest, holding the wordmark.
+// A band across the top of the window, darker than the rest, holding the wordmark. Where the
+// platform allows it, the band is the window's title bar too (see CustomTitleBar.h): dragging it
+// moves the window, and the window's buttons are at its top right. The launcher cannot be resized,
+// so they are minimize and close only.
 void
 ProjectLauncher::DrawHeader() {
    const float wordmarkHeight = 40_lp;
@@ -202,13 +206,31 @@ ProjectLauncher::DrawHeader() {
    const float bandHeight = wordmarkHeight + 2.0f * bandPadding;
 
    const ImVec2 windowPos = ImGui::GetWindowPos();
+   const ImVec2 bandMax(windowPos.x + ImGui::GetWindowWidth(), windowPos.y + bandHeight);
    const ImVec2 cursor = ImGui::GetCursorScreenPos();
    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-   drawList.AddRectFilled(windowPos, ImVec2(windowPos.x + ImGui::GetWindowWidth(), windowPos.y + bandHeight), ImGui::GetColorU32(Theme::Background0));
+   drawList.AddRectFilled(windowPos, bandMax, ImGui::GetColorU32(Theme::Background0));
    Branding::DrawWordmark(drawList, ImVec2(cursor.x, windowPos.y + bandPadding), wordmarkHeight, ImGui::GetColorU32(Theme::Text));
+
+   // The wordmark takes no clicks, so all of the band but the buttons is the caption. As in the
+   // editor, a click must reach ImGui while a popup is open, to close it, and the mouse must stay
+   // with ImGui while an item is being dragged.
+   TitleBarLayout titleBar = {
+      .caption = {windowPos.x, windowPos.y, bandMax.x, bandMax.y},
+      .isCaptionEnabled = !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && !ImGui::IsAnyItemActive(),
+   };
+   if (m_TitleBar.IsEnabled()) {
+      // As tall as the editor's bar, and so as a native caption. ImGui clips a window's contents
+      // inside its padding, and the buttons go right up to the window's edge.
+      ImGui::PushClipRect(windowPos, bandMax, false);
+      m_TitleBar.DrawWindowButtons(titleBar, bandMax.x, windowPos.y, 32_lp);
+      ImGui::PopClipRect();
+   }
+   m_TitleBar.SetLayout(std::move(titleBar));
 
    // Takes up the band, less the window padding the cursor started below, so that what comes
    // next is the window padding below the band.
+   ImGui::SetCursorScreenPos(cursor);
    ImGui::Dummy(ImVec2(0.0f, bandHeight - ImGui::GetStyle().ItemSpacing.y));
 }
 

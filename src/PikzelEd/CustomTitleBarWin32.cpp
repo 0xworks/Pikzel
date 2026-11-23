@@ -12,9 +12,9 @@
 // Three messages do the work:
 //
 // - WM_NCCALCSIZE says how much of the window is the client area. The default leaves out the
-//   frame and the caption; here the caption is given to the client area too, so that the editor
+//   frame and the caption; here the caption is given to the client area too, so that the program
 //   draws there. The frame on the other three sides is kept, and with it the native resizing.
-// - WM_NCHITTEST asks what part of the window is under the mouse. Over the editor's menu bar the
+// - WM_NCHITTEST asks what part of the window is under the mouse. Over the program's title bar the
 //   answer is the caption (HTCAPTION) where it is empty, so that Windows moves the window and
 //   maximizes it on a double-click, and the client area (HTCLIENT) over menus and buttons, so that
 //   the clicks reach ImGui. Over the maximize button it is HTMAXBUTTON, which makes Windows 11
@@ -23,7 +23,7 @@
 //   old-style button of its own.
 //
 // The window procedure runs inside glfwPollEvents, on the main thread, so it can read the layout
-// the editor set without synchronisation. It never calls into ImGui: the editor publishes plain
+// the program set without synchronisation. It never calls into ImGui: the program publishes plain
 // rectangles each frame, and those are all it needs.
 
 #include "PikzelEd/CustomTitleBar.h"
@@ -97,7 +97,7 @@ struct CustomTitleBarWin32 {
 
          // While the mouse is over the maximize button, it is in the non-client area, and the
          // client area (GLFW, and so ImGui) hears nothing of it. The hover is tracked here so that
-         // the editor can still draw the button highlighted.
+         // the program can still draw the button highlighted.
          case WM_NCMOUSEMOVE: {
             const bool isOverMaximize = wParam == HTMAXBUTTON;
             if (isOverMaximize && !titleBar->m_IsMaximizeHovered) {
@@ -114,7 +114,7 @@ struct CustomTitleBarWin32 {
             break;
 
          // Windows would press an old-style maximize button of its own, and draw it over the
-         // editor's. The press is swallowed, and the click acted on when the button is released,
+         // program's. The press is swallowed, and the click acted on when the button is released,
          // only if it was pressed there too, as with any button.
          case WM_NCLBUTTONDOWN:
          case WM_NCLBUTTONDBLCLK:
@@ -148,8 +148,10 @@ struct CustomTitleBarWin32 {
       // The top of the frame went with the caption, so its resizing edge is provided here: a
       // strip as deep as the frame's visible part, inside the client area. The rest of a native
       // frame's sizing area is invisible, outside the window, and there is no room for it above
-      // the top. A maximized window has no edges to resize.
-      if (!IsZoomed(hwnd)) {
+      // the top. A maximized window has no edges to resize, and nor does one created without a
+      // sizing frame (WS_THICKFRAME), such as the project launcher's.
+      const bool isResizable = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0;
+      if (isResizable && !IsZoomed(hwnd)) {
          const UINT dpi = GetDpiForWindow(hwnd);
          const int edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi);
          if (point.y < edge) {
@@ -207,7 +209,7 @@ CustomTitleBar::CustomTitleBar(Window& window)
 
    // The desktop window manager draws the shadow only for windows with a frame. Extending the
    // frame into the client area by a pixel keeps the shadow (and on Windows 11 the rounded
-   // corners and the border) now that the caption is part of the client area; the editor draws
+   // corners and the border) now that the caption is part of the client area; the program draws
    // over that pixel.
    const MARGINS margins = {1, 1, 1, 1};
    DwmExtendFrameIntoClientArea(hwnd, &margins);
