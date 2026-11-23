@@ -254,10 +254,6 @@ private:
    // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts. Returns
    // where they were drawn.
    TitleBarRect DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
-   // Minimize, maximize and close, at the right end of the menu bar, when the editor draws the
-   // window's title bar itself. Adds them to the title bar's layout, and returns the left edge
-   // of the leftmost.
-   float DrawWindowButtons(TitleBarLayout& titleBar);
    void RunFileAction();
    void DrawDockSpace();
 

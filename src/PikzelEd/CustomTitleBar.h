@@ -19,7 +19,7 @@ struct TitleBarRect {
    }
 };
 
-// Where the editor drew the parts of its title bar this frame.
+// Where the program drew the parts of its title bar this frame.
 struct TitleBarLayout {
    // The whole bar. Wherever it is not covered by one of the rects below, it acts as the window's
    // caption: dragging it moves the window, and double-clicking it maximizes or restores.
@@ -32,17 +32,19 @@ struct TitleBarLayout {
    bool isCaptionEnabled = true;
 };
 
-// Replaces the operating system's title bar with one the editor draws itself, in its menu bar.
+// Replaces the operating system's title bar with one the program draws itself with ImGui: the
+// editor's menu bar, and the project launcher's header.
 //
 // The window keeps its native frame, so the operating system still provides resizing from the
 // edges, snapping, the drop shadow and the animations: only the caption is removed, and the
-// editor's menu bar is drawn where it was. Each frame, the editor tells the title bar where it
+// program's own bar is drawn where it was. Each frame, the program tells the title bar where it
 // drew the parts of the bar (SetLayout), so that the operating system can treat the empty part
 // as the caption and pass everything else on to ImGui.
 //
 // The platform-specific work is done by one backend file per platform. Windows has one
 // (CustomTitleBarWin32.cpp). On other platforms the window keeps its native title bar,
-// IsEnabled() is false, and the editor draws its menu bar without window buttons.
+// IsEnabled() is false, and the program draws its bar without window buttons. The window
+// buttons themselves are ImGui buttons, the same on every platform (CustomTitleBar.cpp).
 //
 // Create it after the window and before Dear ImGui's platform backend, and destroy it in the
 // reverse order (see CustomTitleBarWin32.cpp for why).
@@ -56,18 +58,23 @@ public:
    CustomTitleBar(CustomTitleBar&&) = delete;
    CustomTitleBar& operator=(CustomTitleBar&&) = delete;
 
-   // Whether the native title bar has been replaced, and the editor should draw the window's
+   // Whether the native title bar has been replaced, and the program should draw the window's
    // buttons itself.
    bool IsEnabled() const;
 
    void SetLayout(TitleBarLayout layout);
+
+   // Draws minimize, maximize and close in the current ImGui window, as tall as height, with
+   // their top right corner at (right, top), and adds them to layout. A window that cannot be
+   // resized has no maximize button. Returns the left edge of the leftmost button.
+   float DrawWindowButtons(TitleBarLayout& layout, float right, float top, float height);
 
    // Whether the mouse is over the maximize button. On Windows, the operating system owns the
    // mouse while it is over that button (so that it can show the snap layouts), and ImGui does
    // not see it there: the button's hover is reported from here instead.
    bool IsMaximizeHovered() const;
 
-   // Whether the operating system acts on clicks on the maximize button itself, so the editor's
+   // Whether the operating system acts on clicks on the maximize button itself, so the drawn
    // button must not. True on Windows.
    //
    // While the mouse is over a part of the bar that the operating system owns, ImGui's GLFW

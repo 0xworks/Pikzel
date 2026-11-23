@@ -15,7 +15,7 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | Type | File | Responsibility |
 |---|---|---|
 | `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, project assets, renderers, scene and panels; runs the frame loop; opens, saves and plays scenes. |
-| `CustomTitleBar` | `PikzelEd/CustomTitleBar.h` | Makes the menu bar the window's title bar, where the platform allows it (Windows, so far). |
+| `CustomTitleBar` | `PikzelEd/CustomTitleBar.h` | Makes the menu bar (and the project launcher's header) the window's title bar, where the platform allows it (Windows, so far). |
 | `ImGuiLayer` | `PikzelImGui/ImGuiLayer.h` | The ImGui context, the GLFW platform backend, and the renderer backend. |
 | `ImGuiRenderer`, `ImGuiImage` | `PikzelImGui/ImGuiRenderer.h` | Draws ImGui's output with the engine's renderer; makes engine textures drawable by ImGui. |
 | `Theme` | `PikzelImGui/Theme.h` | Colors, sizes and fonts, in one place. |
@@ -105,7 +105,9 @@ On Windows the editor has no native title bar: its menu bar is the title bar, as
 
 `CustomTitleBar` does this by subclassing the window procedure GLFW installed, rather than creating an undecorated window (`GLFW_DECORATED` false). An undecorated window has no frame at all, so it also loses resizing from the edges, snapping, the drop shadow and the minimise and maximise animations, and getting those back means reimplementing them; the snap layouts cannot be reimplemented. The subclassed procedure keeps the native frame and removes only the caption: `WM_NCCALCSIZE` gives the caption's area to the client area, `WM_NCHITTEST` reports the empty part of the bar as the caption (`HTCAPTION`), the maximise button as `HTMAXBUTTON` (which is what makes Windows 11 show the snap layouts) and the top strip as the frame's top edge, and `DwmExtendFrameIntoClientArea` keeps the shadow and the rounded corners. Each frame, `Editor::DrawMenuBar` hands the title bar plain rectangles saying where the menus and buttons were drawn, so the window procedure never calls back into ImGui. Upstream GLFW is used as it is. ImGui's GLFW backend subclasses the same window procedure, so the title bar is created before ImGui and destroyed after it, undoing the subclassing in reverse order.
 
-Other platforms keep their native title bar, and the editor draws the taller bar without window buttons. A macOS backend would make the content view full size and keep the native window buttons. On Linux, X11 would need an undecorated window that asks the window manager to move and resize it (`_NET_WM_MOVERESIZE`), and Wayland needs input serials that GLFW does not expose, so neither is done. The project launcher keeps its native title bar: it is a small window that is open only briefly.
+The project launcher uses the same title bar. Its header band, the dark strip holding the wordmark, is the caption, and the window buttons sit at the band's top right. `CustomTitleBar::DrawWindowButtons` draws those buttons for both windows. The launcher can't be resized, so it gets only minimise and close. For the same reason the hook offers no resize from the top edge: that strip is returned only for windows with a sizing frame (`WS_THICKFRAME`).
+
+Other platforms keep their native title bar, and the editor and launcher draw their bars without window buttons. A macOS backend would make the content view full size and keep the native window buttons. On Linux, X11 would need an undecorated window that asks the window manager to move and resize it (`_NET_WM_MOVERESIZE`), and Wayland needs input serials that GLFW does not expose, so neither is done.
 
 ## Display scaling
 

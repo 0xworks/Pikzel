@@ -73,9 +73,10 @@ if(WIN32)
    target_sources(PikzelEd PRIVATE Resources/PikzelEd.rc)
 endif()
 
-# The title bar the editor draws in place of the native one has a backend per platform (see
-# CustomTitleBar.h). The Windows one sets the frame with the desktop window manager (dwmapi).
-target_sources(PikzelEd PRIVATE CustomTitleBar.h)
+# The title bar the editor and the project launcher draw in place of the native one has a backend
+# per platform (see CustomTitleBar.h). The Windows one sets the frame with the desktop window
+# manager (dwmapi).
+target_sources(PikzelEd PRIVATE CustomTitleBar.h CustomTitleBar.cpp)
 if(WIN32)
    target_sources(PikzelEd PRIVATE CustomTitleBarWin32.cpp)
    target_link_libraries(PikzelEd PRIVATE dwmapi)

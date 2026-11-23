@@ -103,6 +103,8 @@ public:
    void Maximize();
    void Restore();
    bool IsMaximized() const;
+   // Whether the user can resize the window, as created (see WindowSettings::isResizable).
+   bool IsResizable() const;
 
    // The text in the window's title bar, encoded as UTF-8.
    void SetTitle(const std::string& title);
