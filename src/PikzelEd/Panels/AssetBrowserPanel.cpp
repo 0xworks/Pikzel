@@ -1142,7 +1142,6 @@ AssetBrowserPanel::DrawItem(const Item& item, const float tileWidth, const float
    const float textWidth = tileWidth - style.FramePadding.x;
    const float nameY = pictureMax.y + padding;
    if (isRenaming) {
-      const ImVec2 cursor = ImGui::GetCursorScreenPos();
       ImGui::SetCursorScreenPos(ImVec2(topLeft.x, nameY - style.FramePadding.y));
       ImGui::SetNextItemWidth(tileWidth);
       if (std::exchange(m_IsRenameFocusRequested, false)) {
@@ -1159,7 +1158,12 @@ AssetBrowserPanel::DrawItem(const Item& item, const float tileWidth, const float
             CommitRename();
          }
       }
-      ImGui::SetCursorScreenPos(cursor);
+      // Put the layout back where the tile left it. Moving the cursor back by hand is not enough:
+      // ImGui rejects a cursor moved past the content it has seen unless an item follows, and the
+      // tile being renamed is often the last in the window (a newly created file). A dummy the
+      // size of the tile, at its corner, lays out exactly as the tile's selectable did.
+      ImGui::SetCursorScreenPos(topLeft);
+      ImGui::Dummy(tileSize);
    } else {
       const std::string name = FitText(item.name, textWidth);
       const float nameWidth = ImGui::CalcTextSize(name.c_str()).x;
