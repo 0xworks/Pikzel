@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Pikzel/Scene/Entity.h"
+#include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Scene/GameplaySystem.h"
+#include "Pikzel/Scripting/ScriptApi.h"
 #include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
@@ -10,6 +12,7 @@
 #include <filesystem>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -105,6 +108,17 @@ struct ScriptStatistics {
 // NativeApi in ScriptInterop.h), so an Entity a script kept from an earlier play is stale, even
 // if an entity now has the same handle.
 //
+// Debug lines
+// -----------
+// Scripts draw lines over the scene through Pikzel.DebugDraw. The system keeps them from the
+// start of one frame's scripts to the start of the next, so a script redraws what it wants seen
+// every frame, and lines drawn in a physics event handler, which runs in LateUpdate, are kept
+// with those of OnUpdate. Nothing keeps a line for longer: a line that outlived the frame would
+// need a lifetime, and a way to be told apart from this frame's, for little gain over drawing it
+// again. While the game is paused, scripts do not run, so the last frame's lines stay on screen.
+// The system only collects them; drawing them is up to whoever shows the scene (see
+// GetDebugLines).
+//
 // Hot reload
 // ----------
 // ReloadScripts loads a rebuilt game assembly in place of the running one, between frames. The
@@ -139,6 +153,10 @@ public:
    void Reset() override;
 
    const ScriptStatistics& GetStatistics() const;
+
+   // The lines scripts drew in the last frame they ran (see "Debug lines" above), for a viewport
+   // to pass to the renderer (SceneView::debugLines). Valid until the next Update or Reset.
+   std::span<const DebugLine> GetDebugLines() const;
 
    // Loads the game assembly at path in place of the running one, recreating every script
    // instance from it (see "Hot reload" above). Call it between frames, outside World::Update.
@@ -201,6 +219,7 @@ private:
    std::vector<ScriptPhysicsEvent> m_Events;
    std::vector<Entity> m_PendingDestroys;
    std::vector<Entity> m_QueryResults;
+   ScriptDebugLines m_DebugLines;
 
    ScriptStatistics m_Statistics;
 };

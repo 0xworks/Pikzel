@@ -183,6 +183,12 @@ ViewportPanel::IsPhysicsViewEnabled() const {
 }
 
 
+bool
+ViewportPanel::IsScriptViewEnabled() const {
+   return m_IsScriptViewEnabled;
+}
+
+
 SceneView
 ViewportPanel::GetSceneView(const Scene& scene) const {
    if (IsViewingGameCamera(scene)) {
@@ -689,6 +695,8 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       toggleButton("##IK", DuotoneIcons::LineSegments, m_IsIKViewEnabled, "IK: draw each IK chain as solved (green if it reached its target, red if not), its target (cyan) and its pole (magenta).");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Physics", DuotoneIcons::CubeTransparent, m_IsPhysicsViewEnabled, "Physics: draw every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green. While playing, each character's ground spring: its ray (green if grounded, red if too steep, grey if not grounded) and a yellow cross where the ground would be at the spring's rest length.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##Scripts", DuotoneIcons::Code, m_IsScriptViewEnabled, "Scripts: draw the lines scripts draw with DebugDraw while the game plays.");
 
       ImGui::SameLine(0.0f, groupSpacing);
       const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);

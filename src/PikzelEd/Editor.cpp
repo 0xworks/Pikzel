@@ -521,6 +521,10 @@ Editor::Run() {
       if (m_Viewport->IsPhysicsViewEnabled() || ragdollPreview) {
          AddRagdollLines(m_World.GetScene(), m_World.GetRagdolls(), ragdollPreview ? &*ragdollPreview : nullptr, debugLines);
       }
+      if (m_Viewport->IsScriptViewEnabled() && m_ScriptSystem) {
+         const std::span<const DebugLine> scriptLines = m_ScriptSystem->GetDebugLines();
+         debugLines.insert(debugLines.end(), scriptLines.begin(), scriptLines.end());
+      }
       m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);

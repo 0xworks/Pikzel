@@ -99,6 +99,9 @@ public:
    // Whether the toolbar's physics toggle is on, for the editor to give Render the colliders to
    // draw.
    bool IsPhysicsViewEnabled() const;
+   // Whether the toolbar's scripts toggle is on, for the editor to give Render the lines scripts
+   // drew (see ScriptSystem::GetDebugLines).
+   bool IsScriptViewEnabled() const;
 
    // Points the camera at a box, so that it fills the view.
    void FrameBounds(const BoundingBox& bounds);
@@ -232,6 +235,8 @@ private:
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;
    bool m_IsPhysicsViewEnabled = false;
+   // On by default, unlike the other views: scripts only draw lines someone asked them to.
+   bool m_IsScriptViewEnabled = true;
    bool m_IsGridVisible = true;
 };
 
