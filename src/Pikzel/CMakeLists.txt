@@ -237,6 +237,8 @@ target_sources(
       Scene/Components/Transform.cpp
       Scene/Entity.h
       Scene/Entity.cpp
+      Scene/EntityReferences.h
+      Scene/EntityReferences.cpp
       Scene/EntitySnapshot.h
       Scene/EntitySnapshot.cpp
       Scene/GameplaySystem.h

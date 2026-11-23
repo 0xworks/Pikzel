@@ -1213,6 +1213,7 @@ Editor::DrawMenuBar() {
    // Delete works wherever the focus is, the viewport included. A text field being typed in
    // owns the Delete key while it is active, so deleting characters never deletes the entity.
    bool isDeleteRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteGlobal);
+   bool isDuplicateRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal);
    // As in other engines' editors: Ctrl+P plays and stops, Ctrl+Shift+P pauses and resumes.
    bool isPlayToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
@@ -1306,6 +1307,9 @@ Editor::DrawMenuBar() {
          }
          ImGui::EndMenu();
       }
+      if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D", false, m_World.GetScene().IsValid(m_Context.selection))) {
+         isDuplicateRequested = true;
+      }
       if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, m_World.GetScene().IsValid(m_Context.selection))) {
          isDeleteRequested = true;
       }
@@ -1316,6 +1320,8 @@ Editor::DrawMenuBar() {
       Undo();
    } else if (isRedoRequested) {
       Redo();
+   } else if (isDuplicateRequested && m_World.GetScene().IsValid(m_Context.selection) && !IsEditUnderWay()) {
+      DuplicateEntity(m_Context, m_Context.selection);
    } else if (isDeleteRequested && m_World.GetScene().IsValid(m_Context.selection) && !IsEditUnderWay()) {
       DeleteEntity(m_Context, m_Context.selection);
    }

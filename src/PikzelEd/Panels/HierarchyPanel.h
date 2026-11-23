@@ -39,12 +39,13 @@ private:
          None,
          Create,
          CreatePrimitive,
+         Duplicate,
          Delete,
          Reparent,
          AddModel,
       };
       Kind kind = Kind::None;
-      // The entity to delete or move. Unused for Create.
+      // The entity to duplicate, delete or move. Unused for Create.
       Entity entity;
       // The parent to create under or move to. Null for a root.
       Entity parent;

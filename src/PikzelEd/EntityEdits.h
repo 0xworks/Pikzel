@@ -35,6 +35,11 @@ Entity CreatePrimitive(EditorContext& context, PrimitiveShape shape, Entity pare
 // why, if the model fails to load.
 Entity InstantiateModelAsset(EditorContext& context, AssetId model, Entity parent);
 
+// Copies entity and all of its descendants (see InstantiateCopies), as the last child of
+// entity's parent, selects the copy and records the step. References within the copied subtree
+// point at the copies; references to anything else still point where they did.
+Entity DuplicateEntity(EditorContext& context, Entity entity);
+
 // Destroys entity and all of its descendants, as one step. The selection is cleared if it was
 // any of them.
 void DeleteEntity(EditorContext& context, Entity entity);

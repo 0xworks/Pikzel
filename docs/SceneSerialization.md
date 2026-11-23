@@ -63,7 +63,7 @@ Scene files are JSON, with the extension `.pkscene`:
 
 **Why nlohmann/json.** It is the most widely used C++ JSON library, and its value-based interface (`json["id"] = ...`, `json.find("parent")`) reads naturally. It is slow to compile, so only the serializers' `.cpp` files include it: nothing in a public engine header exposes it. The JSON for each `FieldType` is shared with other file formats, such as node graphs, in `Core/FieldSerialization.h`, a header internal to the engine library (nlohmann/json is a private dependency, so programs linking the engine cannot include it). The serializers use a `basic_json` configured with `float` numbers and insertion-ordered objects. Keys then come out in a sensible order (`id`, `parent`, `components`) rather than alphabetically, and floats are printed in their shortest exact form: `0.1f` is written `0.1`, where the default `double` would give `0.10000000149011612`.
 
-**A flat list of entities.** Each entity names its parent by `Id`, rather than being nested inside its parent. Moving an entity to a new parent then changes one line, rather than re-indenting a whole subtree, so diffs show what actually changed. The same `Id` references work for any component that will refer to another entity (a constraint's target, say), which nesting would not help with.
+**A flat list of entities.** Each entity names its parent by `Id`, rather than being nested inside its parent. Moving an entity to a new parent then changes one line, rather than re-indenting a whole subtree, so diffs show what actually changed. Components refer to other entities by the same `Id`s (a camera's target, say; see [Entity references](#entity-references)), which nesting would not help with.
 
 **Components by type name.** Everything an entity has, other than its identity and its place in the hierarchy, is a component, saved under its registered name (its C++ type name) with its fields under their described names, in camelCase. The names are given explicitly when a component is registered, rather than taken from the C++ members, so a member can be renamed without changing the file format.
 
@@ -100,8 +100,9 @@ One detail makes that true for rotations: loading normalises quaternions (a hand
 1. **Create** every entity as a root, with its saved `Id` (`Scene::CreateEntityWithId`).
 2. **Parent** them, in file order, translating each `parent` `Id` into a handle with `FindEntity`. Each entity is appended to its parent's children as its parent is set, so taking them in file order recreates the saved sibling order.
 3. **Read components.**
+4. **Check entity references**, now that every entity exists (see [Entity references](#entity-references)).
 
-The engine always writes parents first, so a single pass would do for its own files. The separate passes let a hand-edited or merged file list a child before its parent, and are what component references to other entities will need: every entity must exist before any reference can be resolved.
+The engine always writes parents first, so a single pass would do for its own files. The separate passes let a hand-edited or merged file list a child before its parent, or a component refer to an entity later in the file.
 
 Finally, world transforms are computed, so the scene is ready to use.
 
@@ -110,6 +111,7 @@ Finally, world transforms are computed, so the scene is ready to use.
 A scene file is data from outside the program: it may have been edited by hand, merged badly, or written by another version of the engine. Loading must not trust it.
 
 - **Structural errors are rejected** with a `std::runtime_error` saying what and where, such as `entity 3 (id 5c3e0f6a9b2d4e71): 'Transform.scale' must be an array of 3 numbers`. These are: invalid JSON (nlohmann reports the line and column), the wrong `format`, a newer `version`, a missing, malformed, zero or duplicated `Id`, a `parent` that is not in the file or that would make a cycle, and a field with a value of the wrong type or out of range (non-finite numbers, a zero quaternion, an unknown light type).
+- **References to entities that are not in the file are kept**, with a warning in the log (see [Entity references](#entity-references)).
 - **Unknown components and fields are skipped**, with a warning in the log. A file written by a newer engine, with components this one does not have, then still opens with everything this version understands.
 - **Fields that are absent keep their defaults**, so a hand-written file need only give what differs: `"Transform": {"translation": [0, 2, 0]}` is enough.
 
@@ -120,6 +122,18 @@ The scene is built in a local variable and returned only when everything has suc
 ### Saving safely
 
 `SaveScene` writes through `Filesystem::WriteFile`, which writes to a temporary file next to the destination and then renames it over the original. A rename within a directory replaces the file in one step, so a crash or full disk part way through a save leaves the previous version intact rather than a truncated file.
+
+## Entity references
+
+A component that refers to another entity (a camera's target, a joint's connected body, a script's `Entity` field) holds the target's `Id`, not an `Entity` handle (see [Scene.md](Scene.md#entity-references) for why), so saving writes it as any `Id` is written, and loading reads it back unchanged:
+
+```json
+"ThirdPersonCamera": {"target": "5c3e0f6a9b2d4e71"}
+```
+
+There is no translation to do, because loading recreates every entity with its saved `Id`. A reference is to an entity in the same file; there is no syntax for one in another scene or asset.
+
+**A target that is not there.** A reference can name an entity that is not in the scene: the target was deleted (undo could bring it back, so deleting does not clear references to it), or a file was merged by hand. Saving writes such a reference as it is, rather than dropping it or failing: the scene holds it, and saving should not change what it holds. After reading the components, the loader looks for references whose target is not in the file (`FindUnresolvedEntityReferences`), and logs a warning for each, naming the entity, the component and the missing `Id`. The reference is kept, as a missing asset's id is. Dropping it would lose the link for good at the next save, while kept, it can still be mended; code that follows it meanwhile finds no entity, as it would for an empty reference. It is not an error, since the rest of the scene is still good.
 
 ## Asset references
 
@@ -153,7 +167,6 @@ Before the asset system, a `MeshInstance` recorded a model file path and a mesh 
 
 ## Not yet
 
-- **Entity references inside components**, translated to and from `Id`s automatically. That needs an `Entity` field type (see [ComponentReflection.md](ComponentReflection.md#not-yet)).
 - **Prefabs**, and the stable identities for nodes inside imported models that they need (see [Scene.md](Scene.md#instantiating-models)).
 - **Scene settings**, such as exposure, which belongs to the editor for now and is not saved. (The environment is a component, so it is saved like any other.)
 - **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games.

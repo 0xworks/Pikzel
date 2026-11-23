@@ -19,6 +19,7 @@
 #include <format>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace Pikzel {
 
@@ -134,6 +135,25 @@ InstantiateModelAsset(EditorContext& context, const AssetId model, const Entity 
    }
    context.history.Record(std::move(edit));
    return root;
+}
+
+
+// As for a model, the step holds snapshots of the copies, so redoing recreates them with the
+// Ids they were given here, and later steps that refer to them still find them.
+Entity
+DuplicateEntity(EditorContext& context, const Entity entity) {
+   Scene& scene = context.scene;
+   const std::vector<EntitySnapshot> originals = CaptureSubtree(scene, context.components, entity);
+   const Entity copy = InstantiateCopies(scene, context.components, originals, scene.GetParent(entity)).front();
+   scene.UpdateWorldTransforms();
+   context.selection = copy;
+
+   SceneEdit edit{.description = std::format("Duplicate {}", GetEntityLabel(scene, entity))};
+   for (EntitySnapshot& snapshot : CaptureSubtree(scene, context.components, copy)) {
+      edit.changes.push_back({.after = std::move(snapshot)});
+   }
+   context.history.Record(std::move(edit));
+   return copy;
 }
 
 

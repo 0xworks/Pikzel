@@ -1,10 +1,12 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/EntityReferences.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <algorithm>
 #include <cassert>
 #include <ranges>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace Pikzel {
@@ -76,6 +78,35 @@ RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnaps
       }
    }
    return entity;
+}
+
+
+// Two passes: the references can only be rewritten once every copy exists, and has an Id, as a
+// reference may point at an entity later in the set (a parent's joint to its child's body).
+std::vector<Entity>
+InstantiateCopies(Scene& scene, const ComponentRegistry& registry, const std::span<const EntitySnapshot> snapshots, const Entity parent) {
+   std::vector<Entity> copies;
+   copies.reserve(snapshots.size());
+   std::unordered_map<Id, Id> newIds;
+   newIds.reserve(snapshots.size());
+   for (const EntitySnapshot& snapshot : snapshots) {
+      Entity copyParent = parent;
+      if (const auto found = newIds.find(snapshot.parent); found != newIds.end()) {
+         copyParent = scene.FindEntity(found->second);
+      }
+      const Entity copy = scene.CreateEntity(copyParent);
+      for (const ComponentSnapshot& component : snapshot.components) {
+         component.description->assign(scene, copy, component.value);
+      }
+      assert(!newIds.contains(snapshot.id) && "InstantiateCopies() needs each entity once");
+      newIds.emplace(snapshot.id, scene.Get<const Id>(copy));
+      copies.push_back(copy);
+   }
+
+   for (const Entity copy : copies) {
+      RemapEntityReferences(scene, registry, copy, newIds);
+   }
+   return copies;
 }
 
 

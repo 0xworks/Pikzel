@@ -7,6 +7,7 @@
 #include <cassert>
 #include <concepts>
 #include <deque>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -39,6 +40,10 @@
 // registration it is only read, which is safe from any number of threads.
 namespace Pikzel {
 
+// Called with each reference to another entity that a component holds, as that entity's Id (see
+// EntityReferences.h). It may change the Id, to point the reference at another entity.
+using EntityReferenceVisitor = std::function<void(Id& target)>;
+
 struct ComponentDescription {
    // The component's name in scene files, and for looking it up. PascalCase, like the type.
    std::string_view name;
@@ -69,6 +74,12 @@ struct ComponentDescription {
    // entity does not have it, and replaces its value if it does; value must hold this type.
    std::any (*copy)(const Scene& scene, Entity entity) = nullptr;
    void (*assign)(Scene& scene, Entity entity, const std::any& value) = nullptr;
+
+   // For a component that holds references to entities where its fields cannot describe them,
+   // such as a Script's field values, which are inside a JSON object: calls visit with each of
+   // them. Null for most components, whose references are all fields with FieldHint::Entity,
+   // which ForEachEntityReference finds by itself. Set with ComponentBuilder::EntityReferences.
+   void (*visitEntityReferences)(void* component, const EntityReferenceVisitor& visit) = nullptr;
 
    // The field with the given name, or null.
    const FieldDescription* FindField(std::string_view fieldName) const;
@@ -132,6 +143,19 @@ public:
    ComponentBuilder& JsonObjectField(const std::string_view name, const FieldSettings& settings = {}) {
       CheckOwner<Members...>();
       return Add(MakeJsonObjectField<Members...>(name, settings));
+   }
+
+   // Names a function that visits the references to entities the component holds where its
+   // fields cannot say so (see ComponentDescription::visitEntityReferences). Visit is a template
+   // argument, as the members are for Field, so that it can be wrapped in a plain function
+   // pointer that takes void*.
+   template<auto Visit>
+      requires std::invocable<decltype(Visit), T&, const EntityReferenceVisitor&>
+   ComponentBuilder& EntityReferences() {
+      m_Description.visitEntityReferences = [](void* component, const EntityReferenceVisitor& visit) {
+         Visit(*static_cast<T*>(component), visit);
+      };
+      return *this;
    }
 
 private:

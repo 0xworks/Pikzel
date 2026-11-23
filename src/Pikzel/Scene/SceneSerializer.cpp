@@ -4,6 +4,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/EntityReferences.h"
 
 #include <algorithm>
 #include <charconv>
@@ -263,10 +264,11 @@ DeserializeScene(const std::string_view text, const ComponentRegistry& registry,
 
    // Loading takes three passes over the entities, because a parent may come later in the
    // file than its child (the engine never writes files that way, but a hand-edited or
-   // merged file might), and components will later refer to other entities by Id too.
+   // merged file might).
    //  1. Create every entity, with its saved Id, as a root.
    //  2. Set parents, translating the parent Ids into handles.
    //  3. Read the components.
+   // Then, with every entity in place, references between entities are checked.
    // Each entity is appended to its parent's children as its parent is set, so taking the
    // entities in file order in the second pass recreates the saved sibling order.
    //
@@ -322,6 +324,15 @@ DeserializeScene(const std::string_view text, const ComponentRegistry& registry,
    // have, so they are dropped: reimport the models into the scene.
    if (skippedMeshes > 0) {
       PKZL_CORE_LOG_WARN("Scene file: skipped {} MeshInstance components saved by an older version of the engine, which referred to model files rather than assets. Add the models to the scene again from the project's assets.", skippedMeshes);
+   }
+
+   // Entity references are Ids, which need no translating: every entity was recreated with its
+   // saved Id. What can go wrong is a reference to an entity that is not in the file (a file
+   // merged by hand, or saved while the target was deleted). That is reported, and the reference
+   // kept as it is, as a missing asset is: dropping it would lose the link for good at the next
+   // save, where kept, it may yet be mended, and code that follows it finds no entity meanwhile.
+   for (const UnresolvedEntityReference& reference : FindUnresolvedEntityReferences(scene, registry)) {
+      PKZL_CORE_LOG_WARN("Scene file: entity {}'s {} refers to entity {}, which is not in the file", scene.Get<const Id>(reference.entity), reference.component, reference.target);
    }
 
    scene.UpdateWorldTransforms();
