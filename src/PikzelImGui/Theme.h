@@ -87,6 +87,12 @@ inline constexpr ImVec4 Playing = BrandCoral;
 inline constexpr ImVec4 PlayingHovered = FromRgb(0xFB8F87);
 inline constexpr ImVec4 PlayingActive = FromRgb(0xE5574D);
 
+// The fill of the close button in the editor's title bar, when hovered and pressed. The red
+// Windows uses for its own close button, so that the button is recognised and not mistaken for
+// coral, which means something else here.
+inline constexpr ImVec4 CloseHovered = FromRgb(0xC42B1C);
+inline constexpr ImVec4 CloseActive = FromRgb(0x9E2216);
+
 // The lines of the viewport's ground grid, drawn with some transparency (see ViewportGrid).
 inline constexpr ImVec4 GridLine = FromRgb(0x9A9CA3);
 
