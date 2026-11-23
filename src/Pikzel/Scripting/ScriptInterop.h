@@ -357,6 +357,29 @@ struct NativeApi {
    // every frame it wants them seen. A line with a coordinate or color that is not finite is
    // refused, as is any line past the frame's limit.
    int32_t (*drawLine)(ScriptContext* context, const ScriptVector3* from, const ScriptVector3* to, const ScriptColor* color);
+
+   // The game's time scale (Pikzel.Time.TimeScale, see "Time scale" in Scene/World.h), which takes
+   // effect from the next frame. A scale that is negative or not finite is refused. Read through
+   // ScriptUpdate, which carries this frame's.
+   int32_t (*setTimeScale)(ScriptContext* context, float timeScale);
+
+   // Skeletons (Pikzel.SkeletonPose, see "Procedural animation" in docs/Scripting.md), by joint
+   // index, on an entity with a SkeletonPose; one without is reported (once) and refused. A
+   // skeleton has no joints while it loads, in which case every joint is refused without a word.
+   // findSkeletonJoint returns a joint's index by name, or -1; getSkeletonJointName gives the name
+   // as a pointer to the skeleton asset's own copy, which the caller copies at once. Transforms
+   // are in the skeleton's model space (the SkeletonPose entity's). getSkeletonJointTransforms
+   // reads count joints from first: each one's override, if set, or else its place in the pose as
+   // last posed. setSkeletonJointTransforms overrides count joints, joints[i] with transforms[i],
+   // or joint i if joints is null; clearSkeletonJointOverrides gives count joints back to
+   // animation, or every joint if joints is null. A batch with a joint out of range, or a
+   // transform that is not finite or has a zero rotation, is refused whole.
+   int32_t (*getSkeletonJointCount)(ScriptContext* context, uint64_t entity, int32_t* count);
+   int32_t (*findSkeletonJoint)(ScriptContext* context, uint64_t entity, const char* name, int32_t length);
+   int32_t (*getSkeletonJointName)(ScriptContext* context, uint64_t entity, int32_t joint, const char** name, int32_t* length);
+   int32_t (*getSkeletonJointTransforms)(ScriptContext* context, uint64_t entity, int32_t first, int32_t count, ScriptTransform* transforms);
+   int32_t (*setSkeletonJointTransforms)(ScriptContext* context, uint64_t entity, const int32_t* joints, const ScriptTransform* transforms, int32_t count);
+   int32_t (*clearSkeletonJointOverrides)(ScriptContext* context, uint64_t entity, const int32_t* joints, int32_t count);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),
@@ -371,8 +394,9 @@ struct ScriptCreate {
 };
 
 // One frame's work for the managed side, given to UpdateScripts in a single call (see "Batching"
-// in docs/Scripting.md). Instances are destroyed, then created, then updated: an instance
-// created this frame is also updated this frame.
+// in docs/Scripting.md). Instances are destroyed, then created, then given fixedStepCount fixed
+// steps (OnFixedUpdate, every updated instance in turn for each step), then updated: an instance
+// created this frame is also stepped and updated this frame.
 struct ScriptUpdate {
    ScriptContext* context = nullptr;
    const uint64_t* destroyed = nullptr;
@@ -381,11 +405,20 @@ struct ScriptUpdate {
    int32_t destroyedCount = 0;
    int32_t createdCount = 0;
    int32_t updatedCount = 0;
-   // How far the clock advanced this frame, and since play started, in seconds (Pikzel.Time).
+   // The game's clock (Pikzel.Time, see GameplayContext): how far it advanced this frame, scaled,
+   // and since play started, in seconds; this frame before scaling; and the scale.
    float deltaTime = 0.0f;
    float elapsedTime = 0.0f;
-   int32_t reserved = 0;
+   float unscaledDeltaTime = 0.0f;
+   float timeScale = 1.0f;
+   // The fixed steps due this frame, their length in seconds, and how far the clock is into the
+   // next one, from 0 to 1 (see "The fixed step" in Scene/World.h).
+   float fixedDeltaTime = 0.0f;
+   int32_t fixedStepCount = 0;
+   float fixedStepFraction = 0.0f;
 };
+
+static_assert(offsetof(ScriptUpdate, deltaTime) == 44 && offsetof(ScriptUpdate, fixedStepCount) == 64 && sizeof(ScriptUpdate) == 72, "ScriptUpdate must have no hidden padding");
 
 // One frame's physics events for the managed side, given to DeliverPhysicsEvents in a single call,
 // after the frame's physics steps (see "Physics events" in docs/Scripting.md). Only events whose
@@ -499,6 +532,7 @@ struct InteropLayout {
    int32_t createSize = sizeof(ScriptCreate);
    int32_t updateSize = sizeof(ScriptUpdate);
    int32_t updateDeltaTimeOffset = offsetof(ScriptUpdate, deltaTime);
+   int32_t updateFixedStepCountOffset = offsetof(ScriptUpdate, fixedStepCount);
    int32_t hitSize = sizeof(ScriptHit);
    int32_t hitDistanceOffset = offsetof(ScriptHit, distance);
    int32_t blastSize = sizeof(ScriptBlast);

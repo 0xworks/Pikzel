@@ -180,6 +180,10 @@ public:
    // once physics has moved the limbs (see World.h).
    void UpdateSockets(Scene& scene);
 
+   // Sets each skeleton's JointOverrides over its pose (see Scene/Components/SkeletonPose.h).
+   // Update does this once every Animator has posed its skeleton, before the sockets follow.
+   void ApplyJointOverrides(Scene& scene);
+
    // The clip, if it has loaded; null while it loads, or if it failed to. Starts loading it
    // the first time it is asked for. For tools that show a clip's length and frames, such as
    // the editor's clip viewer.
@@ -325,6 +329,10 @@ private:
    std::unordered_set<Id> m_AnimatorsWithoutSkeleton;
    // The entities of Sockets whose joint cannot be found, each reported once.
    std::unordered_set<Id> m_UnresolvedSockets;
+   // The animated pose of the skeleton whose overrides are being applied, and which of its joints
+   // have moved (see ApplyJointOverrides), kept so that they allocate only for a bigger skeleton.
+   std::vector<rtm::vqvf> m_AnimatedPose;
+   std::vector<uint8_t> m_IsJointMoved;
    // The characters gathered in this update. Kept between updates so that it allocates only when
    // there are more characters than before, and emptied at the end of each, as it points into the
    // scene.

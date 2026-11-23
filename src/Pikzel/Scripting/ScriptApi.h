@@ -18,10 +18,11 @@
 // The engine API that C# scripts call (the functions of NativeApi), and the context it works in.
 // Internal to src/Pikzel/Scripting: the script system makes the context, and the script host puts
 // the functions in the table it gives managed code. ScriptApi.cpp has the entity, transform,
-// input, camera and debug drawing functions; ScriptPhysicsApi.cpp the physics ones; ScriptComponentApi.cpp the component
-// ones.
+// input, camera, debug drawing and time functions; ScriptPhysicsApi.cpp the physics ones;
+// ScriptComponentApi.cpp the component ones; ScriptSkeletonApi.cpp the skeleton ones.
 namespace Pikzel {
 
+class AnimationSystem;
 class CameraSystem;
 class InputMap;
 class PhysicsWorld;
@@ -70,6 +71,12 @@ struct ScriptContext {
    // Where drawLine adds lines. Null where nothing collects them (a context made outside a script
    // system), in which case lines are refused.
    ScriptDebugLines* debugLines = nullptr;
+   // For skeletons' joint names (see ScriptSkeletonApi.cpp). Null where there is none (a context
+   // made outside a World), which the skeleton functions that need names report.
+   AnimationSystem* animation = nullptr;
+   // The world's time scale, which setTimeScale sets (see GameplayContext::timeScale). Null where
+   // there is none (a context made outside a World), which setTimeScale reports.
+   float* timeScale = nullptr;
 };
 
 // A script handle for entity in the given session, and back. FromScriptHandle returns null for a
@@ -86,6 +93,9 @@ void SetScriptPhysicsApiFunctions(NativeApi& api);
 // Fills in the component functions of api: has, add and remove, the fields, and the Animator's
 // inputs and triggers.
 void SetScriptComponentApiFunctions(NativeApi& api);
+
+// Fills in the skeleton functions of api: joints by name and index, and their transforms.
+void SetScriptSkeletonApiFunctions(NativeApi& api);
 
 // Helpers shared by the API's functions.
 

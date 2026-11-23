@@ -36,7 +36,7 @@ internal static unsafe class Bootstrap {
       // would read or write the wrong memory. Nothing can be logged yet, so the engine reports it.
       // Entity must be exactly its 64-bit handle, as queries write handles straight into spans of
       // entities (see Physics.OverlapSphere).
-      if (!layout->Equals(InteropLayout.Expected) || !InteropLayout.AreMathTypesPacked() || sizeof(Entity) != sizeof(ulong)) {
+      if (!layout->Equals(InteropLayout.Expected) || !InteropLayout.AreMathTypesPacked() || sizeof(Entity) != sizeof(ulong) || sizeof(JointTransform) != sizeof(TransformData)) {
          return ScriptResult.LayoutMismatch;
       }
 

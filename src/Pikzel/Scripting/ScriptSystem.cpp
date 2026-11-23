@@ -80,6 +80,8 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Physics = &context.physics;
    m_Cameras = &context.cameras;
    m_Ragdolls = &context.ragdolls;
+   m_Animation = &context.animation;
+   m_TimeScale = &context.timeScale;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -123,7 +125,7 @@ ScriptSystem::Update(GameplayContext& context) {
       m_Created[i].fieldsLength = ToCount(m_CreatedFields[i].size());
    }
 
-   RunScripts(context.deltaTime);
+   RunScripts(&context);
 }
 
 
@@ -216,7 +218,7 @@ ScriptSystem::Reset() {
       for (const auto& [entity, className] : m_Instances) {
          m_Destroyed.push_back(ToScriptHandle(entity, m_Session));
       }
-      RunScripts(0.0f);
+      RunScripts(nullptr);
    }
    m_Instances.clear();
    m_ReportedStaleHandles.clear();
@@ -308,13 +310,13 @@ ScriptSystem::SetScriptField(const Entity entity, const std::string_view name, c
 
 
 void
-ScriptSystem::RunScripts(const float deltaTime) {
+ScriptSystem::RunScripts(const GameplayContext* gameplay) {
    if (m_Destroyed.empty() && m_Created.empty() && m_Updated.empty()) {
       return;
    }
 
    ScriptContext context = MakeContext();
-   const ScriptUpdate update{
+   ScriptUpdate update{
       .context = &context,
       .destroyed = m_Destroyed.data(),
       .created = m_Created.data(),
@@ -322,9 +324,16 @@ ScriptSystem::RunScripts(const float deltaTime) {
       .destroyedCount = ToCount(m_Destroyed.size()),
       .createdCount = ToCount(m_Created.size()),
       .updatedCount = ToCount(m_Updated.size()),
-      .deltaTime = deltaTime,
       .elapsedTime = m_ElapsedTime,
+      .timeScale = m_TimeScale ? *m_TimeScale : 1.0f,
    };
+   if (gameplay) {
+      update.deltaTime = gameplay->deltaTime;
+      update.unscaledDeltaTime = gameplay->unscaledDeltaTime;
+      update.fixedDeltaTime = gameplay->fixedDeltaTime;
+      update.fixedStepCount = gameplay->fixedStepCount;
+      update.fixedStepFraction = gameplay->fixedStepFraction;
+   }
    if (!m_Host.UpdateScripts(update)) {
       PKZL_CORE_LOG_ERROR("Running scripts failed (see the exception above)");
    }
@@ -333,6 +342,7 @@ ScriptSystem::RunScripts(const float deltaTime) {
    m_Statistics.createdCount = static_cast<uint32_t>(m_Created.size());
    m_Statistics.updatedCount = static_cast<uint32_t>(m_Updated.size());
    m_Statistics.destroyedCount = static_cast<uint32_t>(m_Destroyed.size());
+   m_Statistics.fixedStepCount = update.fixedStepCount;
    DestroyPending();
 }
 
@@ -352,6 +362,8 @@ ScriptSystem::MakeContext() {
       .components = m_Components,
       .ragdolls = m_Ragdolls,
       .debugLines = &m_DebugLines,
+      .animation = m_Animation,
+      .timeScale = m_TimeScale,
    };
 }
 

@@ -393,6 +393,28 @@ DrawLine(ScriptContext* context, const ScriptVector3* from, const ScriptVector3*
    }
 }
 
+
+// Time
+
+int32_t
+SetTimeScale(ScriptContext* context, const float timeScale) {
+   return CallSafely("SetTimeScale", 0, [&] {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      if (!context->timeScale) {
+         PKZL_LOG_ERROR("A script set the time scale where there is no clock to scale (outside a world). It was ignored.");
+         return 0;
+      }
+      if (!std::isfinite(timeScale) || timeScale < 0.0f) {
+         PKZL_LOG_ERROR("A script set the time scale to {}, which is negative or not finite. It was ignored.", timeScale);
+         return 0;
+      }
+      *context->timeScale = timeScale;
+      return 1;
+   });
+}
+
 }
 
 
@@ -496,6 +518,7 @@ SetScriptApiFunctions(NativeApi& api) {
    api.pushCamera = &PushCamera;
    api.removeCamera = &RemoveCamera;
    api.drawLine = &DrawLine;
+   api.setTimeScale = &SetTimeScale;
 }
 
 }

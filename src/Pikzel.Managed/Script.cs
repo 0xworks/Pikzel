@@ -18,6 +18,13 @@ namespace Pikzel {
 //
 //  - OnCreate, once, when play starts or the entity gets its Script during play, just after the
 //    constructor. This is where to find other entities.
+//  - OnFixedUpdate, at a fixed rate (the project's fixedUpdateRate, 60 a second unless it says
+//    otherwise), as many times each frame as the clock has steps due: none in some frames,
+//    several in others. For a simulation of the script's own, or logic that must come out the
+//    same whatever the frame rate. Each frame's steps run together, before OnUpdate, with nothing
+//    else in the engine moving between them: physics takes its own steps later in the frame (see
+//    "Fixed steps" in docs/Scripting.md). Time.FixedStepFraction says how far the clock is into
+//    the next step, for drawing what the steps moved smoothly between them.
 //  - OnUpdate, every frame the game runs (not while it is paused), before animation and physics.
 //    An instance created this frame is updated this frame too, after its OnCreate.
 //  - OnDestroy, once, when the entity or its Script goes, or play stops. If the entity was
@@ -78,6 +85,8 @@ public abstract class Script {
    }
 
    protected internal virtual void OnCreate() {}
+
+   protected internal virtual void OnFixedUpdate(float fixedDeltaTime) {}
 
    protected internal virtual void OnUpdate(float deltaTime) {}
 

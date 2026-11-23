@@ -15,6 +15,7 @@
 //       "format": "Pikzel Project",
 //       "version": 1,
 //       "startupScene": "Scenes/Main.pkscene",
+//       "fixedUpdateRate": 50,
 //       "inputActions": [ ... ],
 //       "collisionLayers": [
 //          { "name": "Default", "collidesWith": ["Default", "Static", "Player"] },
@@ -25,6 +26,10 @@
 // "inputActions" lists the game's input actions and their bindings (see Input/InputMap.h, and
 // Input/InputSerialization.h for their format). They belong to the project rather than to a
 // scene because every scene of a game is played with the same controls.
+//
+// "fixedUpdateRate" is how many fixed steps gameplay takes a second (see "The fixed step" in
+// Scene/World.h): what scripts' OnFixedUpdate runs at. It is left out while it is the default,
+// physics' own rate, and must be between 1 and 1000.
 //
 // "collisionLayers" lists the collision layers in order, each with the layers it collides with,
 // by name so that the file can be read and edited by hand (see Physics/CollisionLayers.h). A pair
@@ -37,6 +42,12 @@ namespace Pikzel {
 
 inline constexpr std::string_view ProjectSettingsFileName = "Project.json";
 
+// The fixed update rate a project has unless it chooses its own, in steps a second: physics'
+// rate (PhysicsWorld::FixedDeltaTime), at which gameplay's steps and physics' fall alike.
+inline constexpr float DefaultFixedUpdateRate = 60.0f;
+inline constexpr float MinFixedUpdateRate = 1.0f;
+inline constexpr float MaxFixedUpdateRate = 1000.0f;
+
 struct ProjectSettings {
    // The scene the project opens with, relative to the project's Assets folder, with forward
    // slashes in the file. Empty for none.
@@ -45,6 +56,10 @@ struct ProjectSettings {
    // loaded straight from their files. Moving or renaming the startup scene therefore needs
    // this changing too.
    std::filesystem::path startupScene;
+
+   // How many fixed steps gameplay takes a second (see above). The world takes its reciprocal
+   // (World::SetFixedDeltaTime).
+   float fixedUpdateRate = DefaultFixedUpdateRate;
 
    // The game's input actions: what InputMap is built from when the game is played.
    std::vector<InputAction> inputActions;

@@ -1,7 +1,9 @@
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace Pikzel {
@@ -35,16 +37,18 @@ World::SetScene(Scene scene) {
 void
 World::Update(InputFrame input, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
-   // 1. Clock.
+   // 1. Clock. The scaled frame is limited too, so that a scale above 1 cannot throw the scene
+   // further ahead than an unscaled long frame would (see "Time scale" in World.h).
    const float frameTime = std::clamp(deltaTime, 0.0f, MaxDeltaTime);
    const bool isAdvancing = !m_IsPaused || m_IsStepRequested;
    if (!m_IsPaused) {
-      m_DeltaTime = frameTime;
+      m_UnscaledDeltaTime = frameTime;
    } else if (m_IsStepRequested) {
-      m_DeltaTime = StepDeltaTime;
+      m_UnscaledDeltaTime = StepDeltaTime;
    } else {
-      m_DeltaTime = 0.0f;
+      m_UnscaledDeltaTime = 0.0f;
    }
+   m_DeltaTime = std::min(m_UnscaledDeltaTime * m_TimeScale, MaxDeltaTime);
    m_IsStepRequested = false;
 
    // 2. Input. Rate-based input actions, such as a stick turning a camera, are scaled by the
@@ -62,7 +66,34 @@ World::Update(InputFrame input, const float deltaTime) {
    // 3. Gameplay, only while simulating and advancing: previewing changes nothing, and paused,
    // nothing moves.
    const bool isRunningGame = m_IsSimulating && isAdvancing;
-   GameplayContext context{.scene = m_Scene, .actions = m_InputMap, .input = m_Input, .cameras = m_Cameras, .physics = m_Physics, .ragdolls = m_Ragdolls, .deltaTime = m_DeltaTime};
+
+   // The fixed steps due this frame (see "The fixed step" in World.h), counted only while the
+   // game runs, so that none build up while previewing or paused. Past the limit, the time of
+   // the steps not taken is dropped, keeping only how far the clock is into the next step.
+   m_FixedStepCount = 0;
+   if (isRunningGame) {
+      m_FixedAccumulator += m_DeltaTime;
+      const int32_t dueCount = static_cast<int32_t>(m_FixedAccumulator / m_FixedDeltaTime);
+      m_FixedStepCount = std::min(dueCount, MaxFixedStepsPerFrame);
+      // Rounding can take a hair too much, which would read as a step's worth of negative time.
+      m_FixedAccumulator = std::max(m_FixedAccumulator - static_cast<float>(dueCount) * m_FixedDeltaTime, 0.0f);
+   }
+
+   GameplayContext context{
+      .scene = m_Scene,
+      .actions = m_InputMap,
+      .input = m_Input,
+      .cameras = m_Cameras,
+      .physics = m_Physics,
+      .ragdolls = m_Ragdolls,
+      .animation = m_Animation,
+      .timeScale = m_TimeScale,
+      .deltaTime = m_DeltaTime,
+      .unscaledDeltaTime = m_UnscaledDeltaTime,
+      .fixedDeltaTime = m_FixedDeltaTime,
+      .fixedStepCount = m_FixedStepCount,
+      .fixedStepFraction = std::clamp(m_FixedAccumulator / m_FixedDeltaTime, 0.0f, 1.0f),
+   };
    if (isRunningGame) {
       PKZL_PROFILE_SCOPE("Gameplay");
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
@@ -165,6 +196,45 @@ World::GetDeltaTime() const {
 }
 
 
+bool
+World::SetTimeScale(const float timeScale) {
+   if (!std::isfinite(timeScale) || timeScale < 0.0f) {
+      return false;
+   }
+   m_TimeScale = timeScale;
+   return true;
+}
+
+
+float
+World::GetTimeScale() const {
+   return m_TimeScale;
+}
+
+
+bool
+World::SetFixedDeltaTime(const float fixedDeltaTime) {
+   // Written so that NaN fails too.
+   if (!(fixedDeltaTime >= MinFixedDeltaTime && fixedDeltaTime <= MaxFixedDeltaTime)) {
+      return false;
+   }
+   m_FixedDeltaTime = fixedDeltaTime;
+   return true;
+}
+
+
+float
+World::GetFixedDeltaTime() const {
+   return m_FixedDeltaTime;
+}
+
+
+int32_t
+World::GetFixedStepCount() const {
+   return m_FixedStepCount;
+}
+
+
 Scene&
 World::GetScene() {
    return m_Scene;
@@ -258,9 +328,19 @@ World::ClearRuntimeState() {
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();
    }
+   // Joint overrides are runtime state that gameplay keeps in a component (see
+   // SkeletonPose::JointOverrides). Unlike a camera's orbit, they are not something an entity
+   // should keep when play stops: the skeleton should be animated again.
+   m_Scene.Each<SkeletonPose>([](Entity, SkeletonPose& pose) {
+      pose.JointOverrides.clear();
+   });
    m_IsPaused = false;
    m_IsStepRequested = false;
    m_DeltaTime = 0.0f;
+   m_UnscaledDeltaTime = 0.0f;
+   m_TimeScale = 1.0f;
+   m_FixedAccumulator = 0.0f;
+   m_FixedStepCount = 0;
 }
 
 }

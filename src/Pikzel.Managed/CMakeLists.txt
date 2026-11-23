@@ -42,6 +42,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/Animator.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/AssetId.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/Component.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Components/SkeletonPose.cs"
       "${generatedComponents}"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/Bootstrap.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Interop/Diagnostics.cs"

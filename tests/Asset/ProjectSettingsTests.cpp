@@ -88,6 +88,22 @@ TEST_CASE("Collision layers listed one way collide both ways, and unknown names 
 }
 
 
+TEST_CASE("The fixed update rate is saved only when it is not the default, and must be in range", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsFixedUpdateRate");
+   pk::SaveProjectSettings(directory.GetPath(), {});
+   CHECK(ReadText(directory.GetPath() / pk::ProjectSettingsFileName).find("fixedUpdateRate") == std::string::npos);
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).fixedUpdateRate == pk::DefaultFixedUpdateRate);
+
+   pk::SaveProjectSettings(directory.GetPath(), {.fixedUpdateRate = 50.0f});
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).fixedUpdateRate == 50.0f);
+
+   WriteText(directory.GetPath() / pk::ProjectSettingsFileName, R"({"format": "Pikzel Project", "version": 1, "fixedUpdateRate": 0})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+   WriteText(directory.GetPath() / pk::ProjectSettingsFileName, R"({"format": "Pikzel Project", "version": 1, "fixedUpdateRate": 5000})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+}
+
+
 TEST_CASE("A settings file that cannot be read is an error, not the defaults", "[asset][project]") {
    const TemporaryDirectory directory("ProjectSettingsInvalid");
    const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;

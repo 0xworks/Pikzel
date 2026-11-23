@@ -10,6 +10,7 @@
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -31,13 +32,16 @@ class JobPool;
 //
 //  1. Clock. The frame's length is limited to MaxDeltaTime, so a long frame (a window dragged, a
 //     breakpoint, assets compiling) does not throw the scene far ahead, and paused, it is zero
-//     (see "Pausing and stepping" below).
+//     (see "Pausing and stepping" below). It is scaled by the time scale (see "Time scale"
+//     below), and the fixed steps due this frame are counted (see "The fixed step" below).
 //  2. Input. The frame of input becomes the current one (see Input/InputState.h), and the input
 //     actions are worked out from it (see Input/InputMap.h).
 //  3. Gameplay. Each gameplay system's Update, in the order the systems were added (see
-//     GameplaySystem.h). It runs before animation, so that what gameplay sets (an Animator's
-//     inputs, a character's Transform) shows in the same frame.
-//  4. Animation. Every skeleton is posed (see AnimationSystem::Update).
+//     GameplaySystem.h), each taking the frame's fixed steps first. It runs before animation,
+//     so that what gameplay sets (an Animator's inputs, a character's Transform, a skeleton's
+//     joint overrides) shows in the same frame.
+//  4. Animation. Every skeleton is posed (see AnimationSystem::Update), and the joints gameplay
+//     has overridden are set over the pose (see SkeletonPose::JointOverrides).
 //  5. Root motion. Characters are moved by how far their animation moved them.
 // 6a. Ragdolls, before physics. Ragdolls are switched on and off, built at the animated pose,
 //     given the animated pose to follow while animated, and given their relaxed springs and soft
@@ -95,6 +99,50 @@ class JobPool;
 // Input keeps flowing while paused, at the frame's real length, so the input state never goes
 // stale: whatever is held when the world resumes is already known to be held, not pressed.
 //
+// Time scale
+// ----------
+// The time scale multiplies how far the clock advances each frame: 0.1 plays the game at a tenth
+// of its speed, 2 at double. Everything that moves by the clock is scaled alike, because it all
+// reads the same scaled deltaTime: gameplay, the fixed steps, animation, physics, ragdolls and
+// foot placement. Input is not scaled, and gameplay that should keep its pace whatever the game's
+// speed reads GameplayContext::unscaledDeltaTime. A scaled frame is still limited to
+// MaxDeltaTime, so a scale above 1 cannot make physics take an unbounded number of steps.
+//
+// A scale of 0 is not pausing. The game still runs every frame, with no time passing: gameplay
+// updates (so a script can read input, and set the scale back), and the rest runs as when
+// paused, with physics teleporting rather than sweeping whatever gameplay moves. Pausing is the
+// editor's, or a debugger's, and stops gameplay too. Keeping them apart lets a game freeze itself
+// (a hit-stop, a menu) while the editor's pause still freezes everything, and a paused game
+// resumes at the speed it had. Step advances a paused world by StepDeltaTime times the scale: one
+// frame of the game as it was running.
+//
+// The scale is runtime state: it goes back to 1 when play stops.
+//
+// The fixed step
+// --------------
+// Each frame, gameplay is told how many steps of a fixed length are due (see GameplaySystem.h),
+// for code that must not depend on the frame rate: a simulation of its own, such as a Verlet rig,
+// whose springs would be stiffer or softer with longer steps, or logic that must come out the same
+// on every computer. The steps are counted as physics counts its own (see "The fixed time step" in
+// Physics/PhysicsWorld.h): the frame's scaled time goes into an accumulator, and every whole step
+// that fits is due, with the remainder carried over to the next frame. Only frames in which
+// gameplay runs count, so nothing accumulates while previewing or paused.
+//
+// It is a gameplay clock, apart from physics' own. Physics' steps run in the physics step, after
+// animation, interleaved with its own work (forces, characters, events) in ways that gameplay
+// cannot be called back from part way through; and a project choosing its gameplay rate should
+// not change how its bodies, springs and ragdolls behave, which are tuned to physics' rate. So
+// gameplay's fixed steps all run in step 3, before animation, with nothing else moving between
+// them. Its default length is physics', PhysicsWorld::FixedDeltaTime, at which both clocks take
+// the same number of steps each frame, as both start empty when play starts and both accumulate
+// the same scaled time. A project sets its own in its settings (fixedUpdateRate in
+// Asset/ProjectSettings.h).
+//
+// A frame takes at most MaxFixedStepsPerFrame steps. More are due only if the steps are much
+// shorter than a frame (a rate of hundreds a second); taking them all would make a slow frame
+// slower, and the next one slower still, until the game stops. The time of the steps not taken is
+// dropped, as the clock drops what is beyond MaxDeltaTime: the game slows down rather than stalls.
+//
 // Threading
 // ---------
 // Update runs on the calling thread, which must not be running a job itself, and the steps run one
@@ -107,6 +155,12 @@ public:
    static constexpr float MaxDeltaTime = 0.1f;
    // How far Step advances a paused world, in seconds: one frame at 60 Hz.
    static constexpr float StepDeltaTime = 1.0f / 60.0f;
+   // The most fixed steps one frame takes (see "The fixed step" above). Enough for the default
+   // rate at MaxDeltaTime, with room to spare.
+   static constexpr int32_t MaxFixedStepsPerFrame = 8;
+   // The shortest and longest fixed step SetFixedDeltaTime accepts, in seconds: 1000 and 1 a second.
+   static constexpr float MinFixedDeltaTime = 0.001f;
+   static constexpr float MaxFixedDeltaTime = 1.0f;
 
    // Assets are loaded through assets, and frame work (see "Threading" above) runs on jobs, both
    // of which must outlive the world. actions are the game's input actions, such as a project's
@@ -154,9 +208,23 @@ public:
    // Replaces the input actions, as when the project's settings change.
    void SetInputActions(std::vector<InputAction> actions);
 
-   // How far the clock advanced in the last Update, in seconds: zero while paused. What gameplay
-   // moves things by.
+   // How far the clock advanced in the last Update, in seconds: zero while paused, and scaled by
+   // the time scale. What gameplay moves things by.
    float GetDeltaTime() const;
+
+   // The time scale (see "Time scale" above). SetTimeScale refuses, returning false, a scale that
+   // is negative or not finite. The new scale applies from the next Update.
+   bool SetTimeScale(float timeScale);
+   float GetTimeScale() const;
+
+   // The length of the fixed step, in seconds (see "The fixed step" above), within
+   // [MinFixedDeltaTime, MaxFixedDeltaTime]; SetFixedDeltaTime refuses, returning false, any
+   // other. Changing it keeps the time accumulated towards the next step. Not runtime state: it
+   // is the project's, and stays when play stops.
+   bool SetFixedDeltaTime(float fixedDeltaTime);
+   float GetFixedDeltaTime() const;
+   // How many fixed steps the last Update took.
+   int32_t GetFixedStepCount() const;
 
    Scene& GetScene();
    const Scene& GetScene() const;
@@ -185,13 +253,22 @@ private:
    PhysicsWorld m_Physics;
    InputState m_Input;
    InputMap m_InputMap;
-   std::vector<std::unique_ptr<GameplaySystem>> m_GameplaySystems;
 
    float m_DeltaTime = 0.0f;
+   float m_UnscaledDeltaTime = 0.0f;
+   float m_TimeScale = 1.0f;
+   float m_FixedDeltaTime = PhysicsWorld::FixedDeltaTime;
+   float m_FixedAccumulator = 0.0f;
+   int32_t m_FixedStepCount = 0;
    bool m_IsSimulating = true;
    bool m_IsPaused = false;
    bool m_IsStepRequested = false;
    bool m_IsInputResuming = false;
+
+   // Last, so that the systems are destroyed first, while everything they were given in their
+   // context (the scene, the time scale) is still there: the script system ends its scripts
+   // when it is destroyed, and they may still call the engine.
+   std::vector<std::unique_ptr<GameplaySystem>> m_GameplaySystems;
 };
 
 }

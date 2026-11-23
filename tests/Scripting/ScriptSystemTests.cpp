@@ -1,4 +1,6 @@
+#include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Input/InputMap.h"
@@ -6,6 +8,7 @@
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptApi.h"
@@ -19,6 +22,7 @@
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <array>
@@ -508,4 +512,135 @@ TEST_CASE("Scripts do not run in edit mode, or while paused", "[Scripting]") {
    fixture.world.Step();
    fixture.Frame();
    CHECK(capture.GetMessages("Lifecycle").size() == 3);
+}
+
+
+TEST_CASE("Scripts take the frame's fixed steps in one call, every script each step, before OnUpdate", "[Scripting][Time]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   REQUIRE(fixture.world.SetFixedDeltaTime(0.02f));
+   fixture.AddScripted("A", "Tests.FixedStepScript");
+   fixture.AddScripted("B", "Tests.FixedStepScript");
+
+   // 0.027 s frames against 0.02 s steps take 1, 1 and then 2 steps (see the World tests). The
+   // scripts run in the update list's order, the scene's, which lists B first.
+   fixture.Frame({}, 0.027f);
+   CHECK_THAT(capture.GetMessages("Fixed "), Equals(std::vector<std::string>{
+                                                "Fixed B step=0.020 time=0.020",
+                                                "Fixed A step=0.020 time=0.020",
+                                                "Fixed B update fraction=0.35",
+                                                "Fixed A update fraction=0.35",
+                                             }));
+   fixture.Frame({}, 0.027f);
+   const uint64_t callsBefore = fixture.scripts->GetStatistics().managedCallCount;
+   const std::size_t messagesBefore = capture.GetMessages("Fixed ").size();
+   fixture.Frame({}, 0.027f);
+   const std::vector<std::string> messages = capture.GetMessages("Fixed ");
+   CHECK_THAT(std::vector(messages.begin() + static_cast<std::ptrdiff_t>(messagesBefore), messages.end()), Equals(std::vector<std::string>{
+                                                                                                              "Fixed B step=0.020 time=0.020",
+                                                                                                              "Fixed A step=0.020 time=0.020",
+                                                                                                              "Fixed B step=0.020 time=0.020",
+                                                                                                              "Fixed A step=0.020 time=0.020",
+                                                                                                              "Fixed B update fraction=0.05",
+                                                                                                              "Fixed A update fraction=0.05",
+                                                                                                           }));
+   CHECK(fixture.scripts->GetStatistics().fixedStepCount == 2);
+   CHECK(fixture.scripts->GetStatistics().managedCallCount == callsBefore + 1);
+
+   SECTION("A frame with no step due calls no OnFixedUpdate") {
+      fixture.Frame({}, 0.005f);
+      CHECK(capture.GetMessages("step=").size() == 8);
+      CHECK(fixture.scripts->GetStatistics().fixedStepCount == 0);
+   }
+}
+
+
+TEST_CASE("A script that throws in a fixed step takes no more steps", "[Scripting][Time]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   REQUIRE(fixture.world.SetFixedDeltaTime(0.02f));
+   fixture.AddScripted("Bad", "Tests.ThrowingFixedStepScript");
+   fixture.AddScripted("Good", "Tests.FixedStepScript");
+
+   // Two steps are due in the first frame.
+   fixture.Frame({}, 0.045f);
+   CHECK(capture.GetMessages("ThrowingFixed step").size() == 1);
+   CHECK(capture.GetMessages("threw in OnFixedUpdate, and has been disabled").size() == 1);
+   CHECK(capture.GetMessages("Fixed Good step=").size() == 2);
+}
+
+
+TEST_CASE("Scripts read the time scale and set it for the next frame", "[Scripting][Time]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Clock", "Tests.TimeScaleScript");
+
+   fixture.Frame({}, 0.02f);
+   fixture.Frame({}, 0.02f);
+   CHECK_THAT(capture.GetMessages("TimeScale "), Equals(std::vector<std::string>{
+                                                    "TimeScale delta=0.020 unscaled=0.020 scale=1.00",
+                                                    // The negative scale was refused.
+                                                    "TimeScale set=0.50",
+                                                    "TimeScale delta=0.010 unscaled=0.020 scale=0.50",
+                                                 }));
+   CHECK(capture.Contains("negative or not finite"));
+   CHECK(fixture.world.GetTimeScale() == 0.5f);
+
+   // Stopping play puts it back.
+   fixture.world.SetSimulating(false);
+   CHECK(fixture.world.GetTimeScale() == 1.0f);
+}
+
+
+TEST_CASE("Scripts find a skeleton's joints, read them, and override them", "[Scripting][Animation]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   // A chain of three joints up the Y axis, a metre apart.
+   const AssetId skeletonId{.High = 9, .Low = 1};
+   std::vector<rtm::vqvf> restPose = {
+      rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f)),
+      rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(1.0f)),
+      rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(1.0f)),
+   };
+   fixture.assets.Add(skeletonId, SkeletonAsset{.name = "Chain", .skeleton = Skeleton({"Root", "Middle", "Tip"}, {NoParent, 0, 1}, std::move(restPose))});
+   Scene& scene = fixture.GetScene();
+   const Entity entity = scene.CreateEntity("Chain");
+   scene.Add<SkeletonPose>(entity, SkeletonPose{.Skeleton = skeletonId});
+   scene.Add<Script>(entity, Script{.ClassName = "Tests.SkeletonScript"});
+   const auto tip = [&] {
+      return scene.Get<SkeletonPose>(entity).ModelPose[2].translation;
+   };
+
+   // The skeleton loads in the first frame, and is first posed in the next: the script sees its
+   // joints from the frame after.
+   for (int frame = 0; frame < 10 && capture.GetMessages("Skeleton count").empty(); ++frame) {
+      fixture.Frame();
+   }
+   CHECK_THAT(capture.GetMessages("Skeleton "), Equals(std::vector<std::string>{
+                                                   "Skeleton count=3 middle=1 missing=-1 name=Tip none=null",
+                                                   "Skeleton before=(0.00,1.00,0.00)",
+                                                   // Read back in the same frame, before animation has applied it.
+                                                   "Skeleton after=(1.00,1.00,0.00)",
+                                                   "Skeleton outOfRange=False nan=False read=True middle=(1.00,1.00,0.00)",
+                                                }));
+   CHECK(capture.Contains("named joint 5 of a skeleton with 3 joints"));
+   CHECK(capture.Contains("joint transform that is not finite"));
+   // The tip, not overridden, follows the middle joint.
+   CHECK(rtm::vector_all_near_equal3(tip(), rtm::vector_set(1.0f, 2.0f, 0.0f), 1e-5f));
+
+   // The whole skeleton in one call.
+   fixture.Frame();
+   CHECK(rtm::vector_all_near_equal3(tip(), rtm::vector_set(0.0f, 0.0f, 2.0f), 1e-5f));
+
+   // Overrides last until cleared: paused, scripts do not run, and the pose holds.
+   fixture.world.SetPaused(true);
+   fixture.Frame();
+   CHECK(rtm::vector_all_near_equal3(tip(), rtm::vector_set(0.0f, 0.0f, 2.0f), 1e-5f));
+   fixture.world.SetPaused(false);
+
+   // Cleared, the skeleton is animated again: here, its rest pose.
+   fixture.Frame();
+   fixture.Frame();
+   CHECK(scene.Get<SkeletonPose>(entity).JointOverrides.empty());
+   CHECK(rtm::vector_all_near_equal3(tip(), rtm::vector_set(0.0f, 2.0f, 0.0f), 1e-5f));
 }

@@ -267,6 +267,7 @@ Editor::Editor(const EditorSettings& settings)
    RegisterScriptComponents(m_Components);
    AddGameplaySystems(m_World);
    m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
+   m_World.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
    // The graphs edited here are those the engine runs: animation graphs, so far.
    RegisterAnimationNodes(m_GraphNodes);
    // The editor previews the scene while it is edited, and simulates it only while playing.
@@ -659,6 +660,7 @@ Editor::ReloadProjectSettings() {
       m_ProjectSettings = LoadProjectSettings(m_AssetDatabase.GetProjectDirectory());
       m_World.SetInputActions(m_ProjectSettings.inputActions);
       m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
+      m_World.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{} The settings loaded before are still in use.", e.what());
    }
