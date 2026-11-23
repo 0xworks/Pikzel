@@ -13,6 +13,7 @@
 #include "Pikzel/Renderer/SceneView.h"
 #include "PikzelEd/AssetPreviewScene.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
@@ -420,25 +421,32 @@ AssetViewerPanel::DrawScene(const ImVec2& previewSize) {
       const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
       const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
       if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         if (ImGui::Button(PKZL_ICON_FRAME_CORNERS " Frame")) {
+         // Laid out as the viewport's overlay: icon buttons in groups, each toggle filled while on.
+         const float buttonSpacing = 2_lp;
+         const float groupSpacing = 12_lp;
+         if (Widgets::IconButton("##Frame", DuotoneIcons::FrameCorners, "Frame: point the camera at the whole of what is shown.")) {
             m_IsFramingRequested = true;
          }
-         ImGui::SetItemTooltip("Point the camera at the whole of what is shown.");
-         ImGui::SameLine();
-         if (IsGridAvailable()) {
-            ImGui::Checkbox("Grid", &m_IsGridVisible);
-            ImGui::SetItemTooltip("Draw the ground's grid, as in the viewport: one line a metre, the X and Z axes in their colors.");
-            ImGui::SameLine();
-         }
-         ImGui::Checkbox("Skeleton", &m_IsSkeletonShown);
-         ImGui::SetItemTooltip("Draw the skeletons, in their rest poses: a line for each bone, and each joint's axes.");
-         ImGui::SameLine();
+
+         ImGui::SameLine(0.0f, groupSpacing);
          ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted("EV100");
-         ImGui::SameLine();
-         ImGui::SetNextItemWidth(60_lp);
-         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "%.1f"});
-         ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Higher lets in less light, so the image is darker.");
+         ImGui::TextUnformatted(PKZL_ICON_APERTURE);
+         ImGui::SameLine(0.0f, buttonSpacing);
+         ImGui::SetNextItemWidth(70_lp);
+         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
+         ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Higher lets in less light, so the image is darker.");
+
+         const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
+            if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {
+               isEnabled = !isEnabled;
+            }
+         };
+         ImGui::SameLine(0.0f, groupSpacing);
+         if (IsGridAvailable()) {
+            toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: draw the ground's grid, as in the viewport: one line a metre, the X and Z axes in their colors.");
+            ImGui::SameLine(0.0f, buttonSpacing);
+         }
+         toggleButton("##Skeleton", DuotoneIcons::Bone, m_IsSkeletonShown, "Skeleton: draw the skeletons, in their rest poses: a line for each bone, and each joint's axes.");
       }
       ImGui::EndChild();
    }
@@ -505,16 +513,16 @@ AssetViewerPanel::DrawTexture(const ImVec2& viewSize) {
       const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
       const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
       if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         if (ImGui::Button(PKZL_ICON_FRAME_CORNERS " Fit")) {
+         const float buttonSpacing = 2_lp;
+         const float groupSpacing = 12_lp;
+         if (Widgets::IconButton("##Fit", DuotoneIcons::FrameCorners, "Fit: show the whole texture in the view.")) {
             m_IsFitRequested = true;
          }
-         ImGui::SetItemTooltip("Fit the whole texture in the view.");
-         ImGui::SameLine();
-         if (ImGui::Button("1:1")) {
+         ImGui::SameLine(0.0f, buttonSpacing);
+         if (Widgets::IconButton("##ActualSize", DuotoneIcons::NumberSquareOne, "Actual size: one texel to a pixel of the display.")) {
             m_Zoom = 1.0f / io.DisplayFramebufferScale.x;
          }
-         ImGui::SetItemTooltip("One texel to a pixel of the display.");
-         ImGui::SameLine();
+         ImGui::SameLine(0.0f, groupSpacing);
          ImGui::AlignTextToFramePadding();
          ImGui::TextDisabled("%.0f%%", m_Zoom * io.DisplayFramebufferScale.x * 100.0f);
       }

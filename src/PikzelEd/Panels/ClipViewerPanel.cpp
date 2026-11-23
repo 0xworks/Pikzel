@@ -593,6 +593,7 @@ ClipViewerPanel::DrawToolbar(const Clip& clip) {
 
    // The way it is playing, if it is, is shown by which of reverse, pause and play is filled.
    const float buttonSpacing = 2_lp;
+   const float groupSpacing = 12_lp;
    if (Widgets::IconButton("##First", DuotoneIcons::SkipBack, "First frame (Home)")) {
       PauseAtFrame(clip, 0);
    }
@@ -621,9 +622,14 @@ ClipViewerPanel::DrawToolbar(const Clip& clip) {
       PauseAtFrame(clip, lastFrame);
    }
 
-   ImGui::SameLine();
-   ImGui::Checkbox("Loop", &animator.IsLooping);
-   ImGui::SameLine();
+   ImGui::SameLine(0.0f, groupSpacing);
+   if (Widgets::IconButton("##Loop", DuotoneIcons::Repeat, "Loop: start again from the beginning at the end, rather than stopping.", animator.IsLooping)) {
+      animator.IsLooping = !animator.IsLooping;
+   }
+   ImGui::SameLine(0.0f, groupSpacing);
+   ImGui::AlignTextToFramePadding();
+   ImGui::TextUnformatted(PKZL_ICON_GAUGE);
+   ImGui::SameLine(0.0f, buttonSpacing);
    ImGui::SetNextItemWidth(70_lp);
    Widgets::FloatValue("##Speed", animator.Speed, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2fx"});
    ImGui::SetItemTooltip("How fast the preview plays. Only the preview's: the clip itself has no speed.");
@@ -691,32 +697,38 @@ ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
       const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
       const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
       if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         if (ImGui::Button(PKZL_ICON_FRAME_CORNERS " Frame")) {
+         // Laid out as the viewport's overlay: icon buttons in groups, each toggle filled while on.
+         const float buttonSpacing = 2_lp;
+         const float groupSpacing = 12_lp;
+         if (Widgets::IconButton("##Frame", DuotoneIcons::FrameCorners, "Frame: point the camera at the character.")) {
             m_IsFramingRequested = true;
          }
-         ImGui::SetItemTooltip("Point the camera at the character.");
-         ImGui::SameLine();
+
+         ImGui::SameLine(0.0f, groupSpacing);
          ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted("Exposure (EV100)");
-         ImGui::SameLine();
-         ImGui::SetNextItemWidth(60_lp);
-         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "%.1f"});
-         ImGui::SetItemTooltip("The camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker.");
-         ImGui::SameLine();
-         ImGui::Checkbox("Grid", &m_IsGridVisible);
-         ImGui::SameLine();
-         ImGui::Checkbox("Skeleton", &m_IsSkeletonViewEnabled);
-         ImGui::SetItemTooltip("Draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
+         ImGui::TextUnformatted(PKZL_ICON_APERTURE);
+         ImGui::SameLine(0.0f, buttonSpacing);
+         ImGui::SetNextItemWidth(70_lp);
+         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
+         ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker.");
+
+         const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
+            if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {
+               isEnabled = !isEnabled;
+            }
+         };
+         ImGui::SameLine(0.0f, groupSpacing);
+         toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
+         ImGui::SameLine(0.0f, buttonSpacing);
+         toggleButton("##Skeleton", DuotoneIcons::Bone, m_IsSkeletonViewEnabled, "Skeleton: draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
          if (clip.HasRootMotion()) {
-            ImGui::SameLine();
-            ImGui::Checkbox("Root Motion", &m_IsRootMotionVisible);
-            ImGui::SetItemTooltip("Keep the character in place and move the grid under it by the clip's root motion, leaving a trail where the root has been.");
-            ImGui::SameLine();
-            if (ImGui::Button("Reset")) {
+            ImGui::SameLine(0.0f, groupSpacing);
+            toggleButton("##RootMotion", DuotoneIcons::Footprints, m_IsRootMotionVisible, "Root motion: keep the character in place and move the grid under it by the clip's root motion, leaving a trail where the root has been.");
+            ImGui::SameLine(0.0f, buttonSpacing);
+            if (Widgets::IconButton("##ResetRoot", DuotoneIcons::ArrowCounterClockwise, "Reset: put the grid back where it started.")) {
                m_RootPlacement = {};
                m_Trail.clear();
             }
-            ImGui::SetItemTooltip("Put the grid back where it started.");
          }
       }
       ImGui::EndChild();
