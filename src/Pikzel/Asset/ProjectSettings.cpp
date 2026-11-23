@@ -92,6 +92,11 @@ LoadProjectSettings(const std::filesystem::path& projectDirectory) {
       }
       ProjectSettings settings;
       settings.startupScene = Filesystem::FromUtf8(json.value("startupScene", std::string())).make_preferred();
+      settings.fixedUpdateRate = json.value("fixedUpdateRate", DefaultFixedUpdateRate);
+      // Written so that NaN fails too.
+      if (!(settings.fixedUpdateRate >= MinFixedUpdateRate && settings.fixedUpdateRate <= MaxFixedUpdateRate)) {
+         throw std::runtime_error(std::format("fixedUpdateRate must be between {} and {} steps a second", MinFixedUpdateRate, MaxFixedUpdateRate));
+      }
       if (const auto it = json.find("inputActions"); it != json.end()) {
          settings.inputActions = ReadInputActions(*it);
       }
@@ -114,6 +119,9 @@ SaveProjectSettings(const std::filesystem::path& projectDirectory, const Project
    };
    // Left out when there are none, so that a project that does not use them yet has a file
    // that does not mention them.
+   if (settings.fixedUpdateRate != DefaultFixedUpdateRate) {
+      json["fixedUpdateRate"] = settings.fixedUpdateRate;
+   }
    if (!settings.inputActions.empty()) {
       json["inputActions"] = WriteInputActions(settings.inputActions);
    }

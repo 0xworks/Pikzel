@@ -144,6 +144,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/PhysicsTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/FieldTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/ComponentTestScripts.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TimeTestScripts.cs"
    PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    DEPENDS PikzelManaged
 )

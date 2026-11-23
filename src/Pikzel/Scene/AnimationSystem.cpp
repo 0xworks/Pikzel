@@ -39,6 +39,18 @@ namespace Pikzel {
 
 namespace {
 
+Transform
+ToTransform(const rtm::vqvf& transform) {
+   return Transform{.Translation = transform.translation, .Rotation = transform.rotation, .Scale = transform.scale};
+}
+
+
+rtm::vqvf
+ToVqv(const Transform& transform) {
+   return rtm::vqv_set(transform.Rotation, transform.Translation, transform.Scale);
+}
+
+
 template<typename T>
 void
 Wait(AssetHandle<T>& handle) {
@@ -737,7 +749,44 @@ AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willAppl
       return player.second.lastUpdate != m_UpdateCount;
    });
 
+   ApplyJointOverrides(scene);
    UpdateSockets(scene);
+}
+
+
+// Each joint is overridden, or else keeps its animated transform relative to its parent: one
+// forward pass in joint order, as LocalToModel makes, since a parent comes before its children. A
+// joint is carried along only if its parent moved (was overridden, or carried along itself);
+// the rest keep their model space transforms untouched, which is most of a skeleton when a
+// script overrides a head or an arm.
+void
+AnimationSystem::ApplyJointOverrides(Scene& scene) {
+   scene.Each<SkeletonPose>([&](Entity, SkeletonPose& pose) {
+      if (pose.JointOverrides.empty() || pose.ModelPose.empty()) {
+         // Nothing to apply, or the skeleton is loading: overrides wait for it.
+         return;
+      }
+      if (pose.JointOverrides.size() != pose.ModelPose.size()) {
+         // Written for another skeleton, before Skeleton changed: the joints no longer match.
+         pose.JointOverrides.clear();
+         return;
+      }
+      // ModelPose is not empty, so its skeleton has loaded.
+      const Skeleton& skeleton = RequestSkeleton(pose.PoseSkeleton).Get()->skeleton;
+      const std::span<const uint16_t> parents = skeleton.GetParents();
+      m_AnimatedPose.assign(pose.ModelPose.begin(), pose.ModelPose.end());
+      m_IsJointMoved.assign(pose.ModelPose.size(), 0);
+      for (std::size_t i = 0; i < pose.ModelPose.size(); ++i) {
+         if (const std::optional<rtm::vqvf>& joint = pose.JointOverrides[i]) {
+            pose.ModelPose[i] = *joint;
+            m_IsJointMoved[i] = 1;
+         } else if (const uint16_t parent = parents[i]; parent != NoParent && m_IsJointMoved[parent]) {
+            const Transform local = RelativeTransform(ToTransform(m_AnimatedPose[i]), ToTransform(m_AnimatedPose[parent]), ToTransform(m_AnimatedPose[i]));
+            pose.ModelPose[i] = rtm::vqv_mul(ToVqv(local), pose.ModelPose[parent]);
+            m_IsJointMoved[i] = 1;
+         }
+      }
+   });
 }
 
 

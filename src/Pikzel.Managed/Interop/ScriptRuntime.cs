@@ -30,6 +30,7 @@ internal static unsafe class ScriptRuntime {
 
    private enum Phase {
       OnCreate,
+      OnFixedUpdate,
       OnUpdate,
       OnDestroy,
       OnBeforeReload,
@@ -69,7 +70,7 @@ internal static unsafe class ScriptRuntime {
 
    internal static void* RequireContext() {
       if (s_context == null) {
-         throw new InvalidOperationException("The engine API can only be used while scripts run: in OnCreate, OnUpdate or OnDestroy, on the main thread.");
+         throw new InvalidOperationException("The engine API can only be used while scripts run: in OnCreate, OnFixedUpdate, OnUpdate or OnDestroy, on the main thread.");
       }
       return s_context;
    }
@@ -195,8 +196,7 @@ internal static unsafe class ScriptRuntime {
    internal static ScriptResult UpdateScripts(ScriptUpdate* update) {
       try {
          s_context = update->Context;
-         Time.DeltaTime = update->DeltaTime;
-         Time.ElapsedTime = update->ElapsedTime;
+         Time.Set(update);
 
          for (int i = 0; i < update->DestroyedCount; ++i) {
             Destroy(update->Destroyed[i]);
@@ -204,6 +204,16 @@ internal static unsafe class ScriptRuntime {
          for (int i = 0; i < update->CreatedCount; ++i) {
             ScriptCreate* create = &update->Created[i];
             Create(create->Entity, Bootstrap.StringFromNative(create->ClassName, create->ClassNameLength), Bootstrap.StringFromNative(create->Fields, create->FieldsLength));
+         }
+         // Every script takes step n before any takes step n + 1 (see "Fixed steps" in
+         // ScriptSystem.h). An instance disabled by an exception in one step skips the rest.
+         float fixedDeltaTime = update->FixedDeltaTime;
+         for (int step = 0; step < update->FixedStepCount; ++step) {
+            for (int i = 0; i < update->UpdatedCount; ++i) {
+               if (s_instances.TryGetValue(update->Updated[i], out Instance? instance) && !instance.IsDisabled) {
+                  Run(instance, Phase.OnFixedUpdate, fixedDeltaTime);
+               }
+            }
          }
          float deltaTime = update->DeltaTime;
          for (int i = 0; i < update->UpdatedCount; ++i) {
@@ -464,6 +474,9 @@ internal static unsafe class ScriptRuntime {
          switch (phase) {
             case Phase.OnCreate:
                instance.Script.OnCreate();
+               break;
+            case Phase.OnFixedUpdate:
+               instance.Script.OnFixedUpdate(deltaTime);
                break;
             case Phase.OnUpdate:
                instance.Script.OnUpdate(deltaTime);

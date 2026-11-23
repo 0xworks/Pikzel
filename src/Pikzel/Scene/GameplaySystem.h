@@ -1,7 +1,10 @@
 #pragma once
 
+#include <cstdint>
+
 namespace Pikzel {
 
+class AnimationSystem;
 class CameraSystem;
 class InputMap;
 class InputState;
@@ -30,9 +33,27 @@ struct GameplayContext {
    // fallen character faces (see Scene/RagdollSystem.h). Ragdolls are switched on and off through
    // their Ragdoll components.
    RagdollSystem& ragdolls;
-   // How far the clock advanced this frame, in seconds (see World::GetDeltaTime). Gameplay does
-   // not run while the world is paused, so this is the frame's length, or one step's.
+   // For skeletons' joints by name (FindSkeleton), as procedural animation needs. Poses are
+   // written through SkeletonPose::JointOverrides, which the animation system applies after it
+   // has posed the skeleton (see Scene/Components/SkeletonPose.h).
+   AnimationSystem& animation;
+   // The world's time scale (see "Time scale" in World.h). Gameplay may set it, to slow the game
+   // down or speed it up; the change takes effect from the next frame's clock, as this frame's
+   // times have already been worked out. Not negative, and finite: World::SetTimeScale checks.
+   float& timeScale;
+   // How far the clock advanced this frame, in seconds (see World::GetDeltaTime): the frame's
+   // length, or one step's, times the time scale. Gameplay does not run while the world is paused.
    float deltaTime = 0.0f;
+   // The same, before the time scale: what deltaTime would be at a scale of 1. For what should
+   // keep its pace whatever the game's speed, such as a menu's animation.
+   float unscaledDeltaTime = 0.0f;
+   // The world's fixed step (see "The fixed step" in World.h): fixedStepCount steps of
+   // fixedDeltaTime seconds each are due this frame, which a system takes, in order, before its
+   // frame's work. fixedStepFraction is how far the clock is into the next step, from 0 to 1, for
+   // drawing what the steps moved between its last two positions.
+   float fixedDeltaTime = 0.0f;
+   int32_t fixedStepCount = 0;
+   float fixedStepFraction = 0.0f;
 };
 
 // Code that runs the game: reads input, decides what happens and changes the scene to match.
@@ -47,6 +68,13 @@ struct GameplayContext {
 //    before the animation moved it, and trail a frame behind.
 //
 // Systems run in the order they were added to the world, at each point.
+//
+// Code that must step at a fixed rate (a simulation of its own, logic that must come out the same
+// whatever the frame rate) takes the frame's fixed steps itself, at the start of Update: the
+// context says how many are due (fixedStepCount) and how long each is (see "The fixed step" in
+// World.h). The world does not call a third function once per step, so that a system is still
+// called once a frame: the script system hands every step of every script to managed code in one
+// call (see "Batching" in docs/Scripting.md), rather than crossing the boundary once a step.
 //
 // Systems work on components: a system that moves characters looks for every entity with its
 // component and moves it, rather than being attached to one entity. Its settings live in the

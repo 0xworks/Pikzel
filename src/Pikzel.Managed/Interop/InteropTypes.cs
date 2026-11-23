@@ -124,7 +124,11 @@ internal unsafe struct ScriptUpdate {
    public int UpdatedCount;
    public float DeltaTime;
    public float ElapsedTime;
-   public int Reserved;
+   public float UnscaledDeltaTime;
+   public float TimeScale;
+   public float FixedDeltaTime;
+   public int FixedStepCount;
+   public float FixedStepFraction;
 }
 
 // Matches Pikzel::ScriptLoad. Instances lists every script instance the engine has asked for,
@@ -246,6 +250,15 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, byte*, int, ulong, int> SetAnimatorTarget;
 
    public delegate* unmanaged<void*, Vector3*, Vector3*, Color*, int> DrawLine;
+
+   public delegate* unmanaged<void*, float, int> SetTimeScale;
+
+   public delegate* unmanaged<void*, ulong, int*, int> GetSkeletonJointCount;
+   public delegate* unmanaged<void*, ulong, byte*, int, int> FindSkeletonJoint;
+   public delegate* unmanaged<void*, ulong, int, byte**, int*, int> GetSkeletonJointName;
+   public delegate* unmanaged<void*, ulong, int, int, JointTransform*, int> GetSkeletonJointTransforms;
+   public delegate* unmanaged<void*, ulong, int*, JointTransform*, int, int> SetSkeletonJointTransforms;
+   public delegate* unmanaged<void*, ulong, int*, int, int> ClearSkeletonJointOverrides;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
@@ -285,6 +298,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int CreateSize;
    public int UpdateSize;
    public int UpdateDeltaTimeOffset;
+   public int UpdateFixedStepCountOffset;
    public int HitSize;
    public int HitDistanceOffset;
    public int BlastSize;
@@ -315,6 +329,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             CreateSize = sizeof(ScriptCreate),
             UpdateSize = sizeof(ScriptUpdate),
             UpdateDeltaTimeOffset = (int)((byte*)&update.DeltaTime - (byte*)&update),
+            UpdateFixedStepCountOffset = (int)((byte*)&update.FixedStepCount - (byte*)&update),
             HitSize = sizeof(HitData),
             HitDistanceOffset = (int)((byte*)&hit.Distance - (byte*)&hit),
             BlastSize = sizeof(BlastData),
@@ -346,7 +361,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
       return NativeApiSize == other.NativeApiSize && ManagedApiSize == other.ManagedApiSize && Vector2Size == other.Vector2Size
          && Vector3Size == other.Vector3Size && QuaternionSize == other.QuaternionSize && TransformSize == other.TransformSize
          && TransformRotationOffset == other.TransformRotationOffset && TransformScaleOffset == other.TransformScaleOffset
-         && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset
+         && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset && UpdateFixedStepCountOffset == other.UpdateFixedStepCountOffset
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && BlastSize == other.BlastSize && CharacterStateSize == other.CharacterStateSize
          && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize
          && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize;

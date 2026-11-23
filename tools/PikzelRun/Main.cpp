@@ -174,6 +174,7 @@ Run(const Arguments& arguments) {
    pk::World world(assets, frameJobs, settings.inputActions);
    pk::AddGameplaySystems(world);
    world.GetPhysics().SetCollisionLayers(settings.collisionLayers);
+   world.SetFixedDeltaTime(1.0f / settings.fixedUpdateRate);
 
    // As in the editor, scripts run after the engine's own gameplay. A project with no scripts
    // plays without them.

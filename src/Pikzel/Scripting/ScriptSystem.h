@@ -24,6 +24,7 @@
 // names (see docs/Scripting.md).
 namespace Pikzel {
 
+class AnimationSystem;
 class CameraSystem;
 class ComponentRegistry;
 class InputMap;
@@ -69,6 +70,9 @@ struct ScriptStatistics {
    uint32_t createdCount = 0;
    uint32_t updatedCount = 0;
    uint32_t destroyedCount = 0;
+   // The fixed steps the scripts were given in the last frame that ran them (see "Fixed steps"
+   // below).
+   int32_t fixedStepCount = 0;
    // Physics events delivered to scripts in the last frame, one per script told (see
    // ScriptPhysicsEvent).
    uint32_t eventCount = 0;
@@ -87,9 +91,18 @@ struct ScriptStatistics {
 //  - updated: every entity with an instance, in the scene's order.
 //
 // It then hands all three lists to the managed side in one call (ScriptHost::UpdateScripts),
-// which calls OnDestroy, then OnCreate, then OnUpdate (see "Batching" in docs/Scripting.md for
-// why one call rather than one per entity). Reset, as play stops or the scene is replaced,
-// destroys every instance, while the scene they ran in is still there.
+// which calls OnDestroy, then OnCreate, then OnFixedUpdate, then OnUpdate (see "Batching" in
+// docs/Scripting.md for why one call rather than one per entity). Reset, as play stops or the
+// scene is replaced, destroys every instance, while the scene they ran in is still there.
+//
+// Fixed steps
+// -----------
+// The world says how many fixed steps are due each frame (see "The fixed step" in
+// Scene/World.h). The system passes the count along with the lists, and the managed side takes
+// the steps in the same call: for each step, OnFixedUpdate on every instance, in the update
+// list's order, so that every script has taken step n before any takes step n + 1, as their
+// simulations may read one another. Then OnUpdate, once. A frame with no step due calls no
+// OnFixedUpdate at all; one with two calls each script's twice.
 //
 // Physics events
 // --------------
@@ -177,8 +190,9 @@ public:
    bool SetScriptField(Entity entity, std::string_view name, const ScriptFieldValue& value);
 
 private:
-   // Sends the frame's lists to the managed side, if there is anything in them.
-   void RunScripts(float deltaTime);
+   // Sends the frame's lists to the managed side, if there is anything in them, with the clock of
+   // context (or, from Reset, a clock that has not moved).
+   void RunScripts(const GameplayContext* context);
 
    // Adds an event for receiver's script about other, if receiver has an instance, and other is
    // null or alive (see "Physics events" above).
@@ -202,6 +216,8 @@ private:
    PhysicsWorld* m_Physics = nullptr;
    CameraSystem* m_Cameras = nullptr;
    RagdollSystem* m_Ragdolls = nullptr;
+   AnimationSystem* m_Animation = nullptr;
+   float* m_TimeScale = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.
    std::unordered_map<Entity, std::string> m_Instances;
