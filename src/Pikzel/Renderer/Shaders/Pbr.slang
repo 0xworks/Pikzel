@@ -897,8 +897,12 @@ float2 GetFuzzLtcInverse(float mu, float roughness) {
 //
 //    D(l) = D_cos(M^-1 l / |M^-1 l|) |M^-1| / |M^-1 l|^3 = D_cos(w) a^2 / |w|^4,  w = M^-1 l
 //
-// with D_cos(w) = max(w.z, 0) / pi for unnormalised w as well.
+// with D_cos(w) = max(w.z, 0) / pi for unnormalised w as well. Light below the surface
+// returns before the division, which would otherwise be 0 / 0 for l in the surface plane.
 float EvaluateFuzzLobe(float3 lobeL, float2 ltcInverse) {
+   if (lobeL.z <= 0.0) {
+      return 0.0;
+   }
    const float a = ltcInverse.x;
    const float3 w = float3(a * lobeL.x + ltcInverse.y * lobeL.z, a * lobeL.y, lobeL.z);
    const float lengthSquared = dot(w, w);
@@ -1031,8 +1035,12 @@ SurfaceView PrepareSurfaceView(Surface surface, float3 v, SpecularAlbedoTable ta
       const float roughness = ClampFuzzRoughness(surface.fuzzRoughness);
       view.fuzzAlbedo = saturate(GetFuzzAlbedo(fuzzNDotV, roughness));
       view.fuzzLtcInverse = GetFuzzLtcInverse(fuzzNDotV, roughness);
-      // x is v projected onto the surface; looking straight down, any direction will do.
-      const float3 x = v - view.fuzzNormal * fuzzNDotV;
+      // x is v projected onto the surface; looking straight down, any direction will do. The
+      // projection uses the unclamped N.V: a normal-mapped normal can face away from the eye,
+      // and projecting with the clamped value would leave x tilted out of the surface plane.
+      // The frame would then not be orthonormal, light directions could land near w = 0 in
+      // EvaluateFuzzLobe, and the lobe would blow up to infinity.
+      const float3 x = v - view.fuzzNormal * dot(view.fuzzNormal, v);
       const float lengthSquared = dot(x, x);
       view.fuzzX = lengthSquared > 1e-8 ? x * rsqrt(lengthSquared) : normalize(cross(view.fuzzNormal, abs(view.fuzzNormal.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0)));
       view.fuzzY = cross(view.fuzzNormal, view.fuzzX);

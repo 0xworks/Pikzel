@@ -329,6 +329,10 @@ float3 GetAnyTangent(float3 n) {
 // The fraction of each cascade's range, at its far end, over which it fades into the next.
 static const float CASCADE_BLEND_FRACTION = 0.1;
 
+// The largest finite value a 16-bit float holds: the ceiling for anything written to the HDR
+// image (see FragmentMain).
+static const float HALF_MAX = 65504.0;
+
 // Which cascade a point is looked up in, and how far it has faded into the next one.
 struct CascadeChoice {
    // The first cascade that ends beyond the point's distance into the view.
@@ -767,6 +771,15 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
       const float3 absorption = EvaluateTransmissionAbsorption(surface.transmissionColor, surface.transmissionDepth, surface.transmissionThickness);
       color += behind * absorption * EvaluateTransmissionWeight(surface, view);
    }
+
+   // The HDR image is 16-bit float, whose largest value is 65504. A smooth surface seen at a
+   // grazing angle can legitimately reflect far more than that from a bright light (GGX's
+   // peak grows as 1 / alpha^2 and the visibility term as 1 / N.V), and a value that does not
+   // fit is stored as infinity. Bloom then averages it with weights that give infinity * 0 =
+   // NaN, and the NaN spreads through every mip it touches, appearing as large black blocks.
+   // Clamping to the format's range, as Filament does, keeps the pixel as bright as it can be
+   // stored and nothing worse.
+   color = min(color, HALF_MAX);
 
    // Exposed but not tone mapped: the target is the view's HDR image, which ToneMap.slang
    // turns into display values once everything is drawn. Blended surfaces therefore blend
