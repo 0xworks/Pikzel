@@ -60,7 +60,7 @@ enum class ItemKind : uint8_t {
    Folder,
    // A model file (glTF or FBX), which is shown as a folder of the assets compiled from it.
    Model,
-   // Any other source file: a panorama, graph, bone mask, material or ragdoll.
+   // Any other source file: an image, panorama, graph, bone mask, material or ragdoll.
    Source,
    // A scene file, which is not a source (nothing is compiled from it) but is opened from here.
    Scene,
@@ -158,6 +158,8 @@ GetImporterIcon(const AssetImporter importer) {
          return DuotoneIcons::Palette;
       case AssetImporter::Ragdoll:
          return DuotoneIcons::PersonSimple;
+      case AssetImporter::Texture:
+         return DuotoneIcons::Image;
    }
    return DuotoneIcons::File;
 }
@@ -207,6 +209,8 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
                return "Material";
             case AssetImporter::Ragdoll:
                return "Ragdoll";
+            case AssetImporter::Texture:
+               return "Texture";
          }
    }
    return "File";
@@ -252,6 +256,8 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
                return "Double-click to edit it in the ragdoll editor; drag it onto a Ragdoll component's Asset.";
             case AssetImporter::Hdr:
                return "Double-click to look at it in the asset viewer; drag it onto a SkyLight's Panorama to light the scene with it.";
+            case AssetImporter::Texture:
+               return "Double-click to look at it in the asset viewer; drag it onto a material's texture slot of the same color space.";
             default:
                return std::nullopt;
          }
@@ -706,7 +712,12 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
    }
    if (std::exchange(m_IsApplyRequested, false)) {
       try {
-         m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
+         const AssetSource* source = m_Database.FindSource(m_EditedSettingsSource);
+         if (source != nullptr && source->importer == AssetImporter::Texture) {
+            m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedTextureSettings);
+         } else {
+            m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
+         }
          m_ReimportRequest = m_EditedSettingsSource;
       } catch (const std::exception& e) {
          PKZL_LOG_ERROR("{}", e.what());
@@ -1111,7 +1122,7 @@ AssetBrowserPanel::DrawItem(const Item& item, const float tileWidth, const float
    const ImVec2 pictureMin(topLeft.x + (tileWidth - thumbnailSize) * 0.5f, topLeft.y + padding);
    const ImVec2 pictureMax(pictureMin.x + thumbnailSize, pictureMin.y + thumbnailSize);
    std::optional<AssetThumbnails::Thumbnail> thumbnail;
-   if (item.asset != nullptr && (item.kind == ItemKind::Asset || item.kind == ItemKind::Model || item.source->importer == AssetImporter::Material) && ImGui::IsRectVisible(pictureMin, pictureMax)) {
+   if (item.asset != nullptr && (item.kind == ItemKind::Asset || item.kind == ItemKind::Model || item.source->importer == AssetImporter::Material || item.source->importer == AssetImporter::Texture) && ImGui::IsRectVisible(pictureMin, pictureMax)) {
       thumbnail = m_Thumbnails.Find(item.asset->id, item.asset->type);
    }
    if (thumbnail) {
@@ -1299,8 +1310,9 @@ AssetBrowserPanel::OpenItem(const Item& item) {
             case AssetImporter::Ragdoll:
                m_Callbacks.onOpenRagdoll(item.source->id);
                break;
-            // A panorama is looked at as the environment it compiles to.
+            // A panorama or image is looked at as the asset it compiles to.
             case AssetImporter::Hdr:
+            case AssetImporter::Texture:
                if (!item.source->assets.empty()) {
                   m_Callbacks.onOpenAsset(item.source->assets.front().id, item.source->assets.front().type);
                }
@@ -1347,7 +1359,7 @@ AssetBrowserPanel::DrawDetailsPane() {
          ImGui::TextUnformatted(Filesystem::ToUtf8(m_Selection.path.filename()).c_str());
          ImGui::TextWrapped("No import settings.");
       } else {
-         ImGui::TextWrapped("Select a model file to see its import settings. Everything else is opened in its own editor, by double-clicking it.");
+         ImGui::TextWrapped("Select a model or image file to see its import settings. Everything else is opened in its own editor, by double-clicking it.");
       }
       return;
    }
@@ -1377,6 +1389,10 @@ AssetBrowserPanel::DrawDetailsPane() {
       DrawModelSettings(*source);
       return;
    }
+   if (source->importer == AssetImporter::Texture) {
+      DrawTextureSettings(*source);
+      return;
+   }
    {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("No import settings. Double-click it to open it in its editor.");
@@ -1388,16 +1404,22 @@ AssetBrowserPanel::DrawDetailsPane() {
 }
 
 
+// The settings shown are a copy, edited freely and written to the source only when applied. A
+// different source being selected starts the copy afresh.
 void
-AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
-   // The settings shown are a copy, edited freely and written to the source only when
-   // applied. A different source being selected starts the copy afresh.
+AssetBrowserPanel::StartEditingSettings(const AssetSource& source) {
    if (m_EditedSettingsSource != source.id) {
       m_EditedSettingsSource = source.id;
       m_EditedSettings = source.settings;
+      m_EditedTextureSettings = source.textureSettings;
    }
+}
+
+
+void
+AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
+   StartEditingSettings(source);
    SyncClipEvents(m_EditedSettings, source.settings);
-   const bool isBeingCompiled = IsBeingCompiled(source);
 
    if (const PropertyTable table("ImportSettings"); table) {
       Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.002f, .min = 0.0001f, .max = 10000.0f, .isLogarithmic = true});
@@ -1406,33 +1428,59 @@ AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
       ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
    }
    DrawClipSettings(source);
+   if (DrawApplyButtons(source, m_EditedSettings != source.settings)) {
+      m_EditedSettings = source.settings;
+   }
+}
 
-   // Changed settings are applied (saved to the .meta file, then reimported with) or reverted.
-   // Unchanged, the source can be reimported with the settings it has. Only one or the other
-   // is offered, so that there is no reimporting that quietly ignores changes not yet applied.
+
+void
+AssetBrowserPanel::DrawTextureSettings(const AssetSource& source) {
+   StartEditingSettings(source);
+   if (const PropertyTable table("ImportSettings"); table) {
+      static constexpr std::array<const char*, 2> colorSpaces = {"Data (linear)", "Color (sRGB)"};
+      int colorSpace = static_cast<int>(m_EditedTextureSettings.colorSpace);
+      if (Widgets::Combo("Color Space", colorSpace, colorSpaces)) {
+         m_EditedTextureSettings.colorSpace = static_cast<ColorSpace>(colorSpace);
+      }
+      ImGui::SetItemTooltip("Whether the image holds colors (base color, emission), which are stored in sRGB, or data (normals, roughness, metalness, occlusion), which are used as they are. Decides which material slots it can fill.");
+      Widgets::Checkbox("Mipmaps", m_EditedTextureSettings.isMipmapped);
+      ImGui::SetItemTooltip("Make smaller copies of the image for drawing it at a distance, so that it does not shimmer. A DDS file's own are kept either way.");
+   }
+   if (DrawApplyButtons(source, m_EditedTextureSettings != source.textureSettings)) {
+      m_EditedTextureSettings = source.textureSettings;
+   }
+}
+
+
+// Changed settings are applied (saved to the .meta file, then reimported with) or reverted.
+// Unchanged, the source can be reimported with the settings it has. Only one or the other is
+// offered, so that there is no reimporting that quietly ignores changes not yet applied.
+bool
+AssetBrowserPanel::DrawApplyButtons(const AssetSource& source, const bool isChanged) {
    ImGui::Spacing();
-   if (m_EditedSettings != source.settings) {
-      {
-         const ScopedDisabled disabled(isBeingCompiled);
-         if (ImGui::Button(PKZL_ICON_CHECK " Apply & Reimport")) {
-            m_IsApplyRequested = true;
-         }
-      }
-      ImGui::SetItemTooltip(isBeingCompiled ? "The source is being compiled. Its settings can be applied once that is done." : "Save these settings to the source's .meta file, and reimport it with them.");
-      ImGui::SameLine();
-      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
-         m_EditedSettings = source.settings;
-      }
-      ImGui::SetItemTooltip("Go back to the saved settings.");
-      ImGui::SameLine();
-      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextUnformatted("Not applied");
-   } else {
+   if (!isChanged) {
       if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
          m_ReimportRequest = source.id;
       }
       ImGui::SetItemTooltip("Import the source again with its saved settings.");
+      return false;
    }
+   const bool isBeingCompiled = IsBeingCompiled(source);
+   {
+      const ScopedDisabled disabled(isBeingCompiled);
+      if (ImGui::Button(PKZL_ICON_CHECK " Apply & Reimport")) {
+         m_IsApplyRequested = true;
+      }
+   }
+   ImGui::SetItemTooltip(isBeingCompiled ? "The source is being compiled. Its settings can be applied once that is done." : "Save these settings to the source's .meta file, and reimport it with them.");
+   ImGui::SameLine();
+   const bool isReverted = ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert");
+   ImGui::SetItemTooltip("Go back to the saved settings.");
+   ImGui::SameLine();
+   const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+   ImGui::TextUnformatted("Not applied");
+   return isReverted;
 }
 
 

@@ -124,6 +124,7 @@ Compiling a source runs its importer, chosen by the file's extension and named i
 
 - **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to).
 - **fbx** (`.fbx`) runs `ImportFbx` and splits the result in the same way, with the same settings. FBX files are converted to metres on import, so the import scale is only needed for a file whose declared unit is wrong.
+- **texture** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) decodes an image into one `TextureAsset`, whose id is the source's own, in the color space its settings give, and makes its mip levels unless told not to (see [Textures](#textures)).
 - **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).
 - **graph** (`.pkgraph`) compiles an animation graph (see [Animation.md](Animation.md#animation-graphs)) into one `AnimationGraphAsset`, whose id is the source's own. A graph with errors, or of a kind the engine does not run, fails to compile, with every error in the failure. It has no import settings. Its clips are referred to by id, not read, so a graph is not recompiled when they change.
 - **ragdoll** (`.pkragdoll`) reads a ragdoll file into one `RagdollAsset`, whose id is the source's own, named after the file. Reading checks it (`CheckRagdollDefinition`): one bone per joint, parents declared before their children, a single root, positive sizes and densities, unit axes and rotations, joint limits within the ranges Box3D accepts (a cone up to π/2, twist and hinge angles within ±0.99π, lower ends below upper), a bind pose inside any cone aimed off the bone, and no negative spring, friction or soft limit settings. It does not check the joints against the skeleton the ragdoll names: that skeleton is another source's asset, which may not be compiled yet, and a change to it would not recompile the ragdoll. That check is made when a character uses the ragdoll, where the skeleton is loaded anyway. It has no import settings.
@@ -240,7 +241,7 @@ The built-in **primitive meshes** (`Asset/PrimitiveMeshes.h`: box, sphere, capsu
 
 A glTF file could have been compiled into one asset holding everything. Splitting it into a model, meshes, materials and textures means:
 
-- **Sharing.** Two models that use the same texture can refer to one texture asset. (Today each model's textures are its own; shared textures come with standalone texture sources.)
+- **Sharing.** Two models that use the same texture can refer to one texture asset. (Today each model's textures are its own. Materials authored in the editor share image files' textures, see [Textures](#textures); models do not use them yet.)
 - **Loading what is used.** A scene that places one mesh from a large model loads that mesh and its materials and textures, not the whole file.
 - **Reloading what changed.** Recompiling a model rewrites all of its files, but the renderer only rebuilds what it was using.
 - **Replacing parts.** A mesh instance points one of its submeshes at a different material with nothing but the material's id (see [Materials](#materials)).
@@ -264,7 +265,16 @@ A mesh names a material for each of its submeshes. A `MeshInstance` can override
 
 **Why the material file holds the same fields as the asset.** A material file is the asset in readable form: compiling checks it and copies it. A material graph or a choice of shaders would make the source richer than the compiled form, which is when the two would be worth keeping apart.
 
-**Textures.** A material file refers to textures by id, and the only textures so far are those imported with models, so an authored material uses a model's textures. A texture is imported in the color space its slot needs (sRGB for color, linear for data), so a texture used in another kind of slot is decoded wrongly; standalone texture sources, with a color space of their own, are the fix (see [Not yet](#not-yet)).
+### Textures
+
+A material file refers to textures by id. They come from two places:
+
+- **Image files** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) in the Assets folder, compiled by the `texture` importer into one `TextureAsset` each, with the file's id and named after it. Any number of materials can use one.
+- **Imported with a model.** A model's own copies of its images, which an authored material can use too.
+
+An image does not say whether its values are colors or data, so an image file's `.meta` does: `"settings": {"colorSpace": "srgb", "mipmaps": true}`. The color space decides how mip levels are averaged and which material slots the texture fills; the material editor offers only textures in the slot's space, as one decoded in the other gives wrong colors or wrong data (a normal map read as sRGB bends every normal). A new `.meta` guesses it from the file's name: a name holding a word for data (`normal`, `roughness`, `metallic`, `ao`, `height`, `opacity` and similar, as `Brick_Normal.png` or `BrickNormal.png`) is linear, anything else sRGB. Whole words are matched, so `Enormous.png` is still a color. The guess is a starting point, changed in the asset browser's details pane. `mipmaps` makes a full mip chain for an image with a single level; a DDS file's own levels are kept, and a block-compressed image without them cannot be given any.
+
+A model's textures are imported in the color space their slot needs, by the model's importer, so they are never wrong for the model. **Images that a model uses are image files too**, so they are compiled twice: once as the model's, once on their own. That costs compile time and disk space, but keeps models independent of how their image files happen to be set up. Having models refer to image files' textures instead, so that one compiled copy serves both, is the next step (see [Not yet](#not-yet)).
 
 ### Skeletons
 
@@ -330,12 +340,12 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - `MaterialFileTests.cpp`: material files round-trip every field, fields left out take glTF's defaults, and values out of glTF's ranges are rejected.
 - `RagdollFileTests.cpp`: ragdoll files round-trip, keeping their bones' order and writing only each shape's and constraint's own fields, hand-written files take defaults (and step 1 files keep their meaning) and have their axes normalised, compiled ragdoll assets round-trip, and each kind of bad ragdoll is rejected: fields of the wrong type, duplicate bones, parents undeclared, later or cyclic, two roots, non-positive sizes, zero axes, limits out of Box3D's ranges or upside down, cones that leave the bind pose outside them, and negative springs, frictions and soft limits.
 - `RagdollFittingTests.cpp`: on a procedural humanoid turned to face three ways, fitting chooses the hips, two spine joints, the neck and the upper and lower limbs, with the right parents; capsules take in most of their vertices and lie across the torso; knees and elbows are hinges that bend the natural way and relax a little bent; shoulder and hip cones are aimed forwards. On the Sandbox's Arissa, when the project is on the machine, the same joints are chosen and the capsules hold most of the body mesh.
-- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, material, bone mask and ragdoll files compiling into assets of their own, the same results, records and log on any number of threads, and compiles in the background: collected once done and matching a blocking compile, refusing new settings for a source being compiled, and stopped without a commit when the database is destroyed.
+- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, material, bone mask and ragdoll files compiling into assets of their own, image files compiling into textures with the color space and mipmaps their `.meta` gives (and guessed from their names), the same results, records and log on any number of threads, and compiles in the background: collected once done and matching a blocking compile, refusing new settings for a source being compiled, and stopped without a commit when the database is destroyed.
 
 ## Not yet
 
 - **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
-- **Standalone textures**, as sources of their own, which materials in different models could share.
+- **Models using image files' textures**, rather than compiling copies of their own, so that models sharing an image share one texture.
 - **More asset types**: audio, scenes as assets.
 - **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.

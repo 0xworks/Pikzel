@@ -429,7 +429,7 @@ TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") 
    const std::string meta = ReadText(skies / "Noon.hdr.meta");
    CHECK(meta.find(R"("importer": "hdr")") != std::string::npos);
    CHECK(meta.find("settings") == std::string::npos);
-   CHECK_THROWS_AS(database.SetImportSettings(source->id, {}), std::runtime_error);
+   CHECK_THROWS_AS(database.SetImportSettings(source->id, pk::ModelImportSettings{}), std::runtime_error);
 
    const pk::CompileResult result = database.CompileStale(jobs);
    CHECK(result.failedCount == 0);
@@ -449,6 +449,90 @@ TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") 
    // Compiled once, it is not compiled again.
    database.Refresh();
    CHECK(database.CompileStale(jobs).compiledCount == 0);
+}
+
+
+// A 2x2 uncompressed TGA, 32 bits a texel, top row first, every texel mid grey and opaque.
+void
+WriteTga(const std::filesystem::path& path) {
+   std::string file = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28};
+   for (int texel = 0; texel < 4; ++texel) {
+      file += {static_cast<char>(128), static_cast<char>(128), static_cast<char>(128), static_cast<char>(255)};
+   }
+   WriteText(path, file);
+}
+
+
+TEST_CASE("Image files are guessed to be data or color by their names", "[asset][database][texture]") {
+   CHECK(pk::GuessTextureColorSpace("Brick.png") == pk::ColorSpace::Srgb);
+   CHECK(pk::GuessTextureColorSpace("Brick_Diffuse.png") == pk::ColorSpace::Srgb);
+   CHECK(pk::GuessTextureColorSpace("Brick_Normal.png") == pk::ColorSpace::Linear);
+   CHECK(pk::GuessTextureColorSpace("brick-roughness.jpg") == pk::ColorSpace::Linear);
+   CHECK(pk::GuessTextureColorSpace("BrickMetallic.tga") == pk::ColorSpace::Linear);
+   CHECK(pk::GuessTextureColorSpace("Cat_AO.png") == pk::ColorSpace::Linear);
+   CHECK(pk::GuessTextureColorSpace("Hair_Opacity.png") == pk::ColorSpace::Linear);
+   // Whole words only.
+   CHECK(pk::GuessTextureColorSpace("Enormous.png") == pk::ColorSpace::Srgb);
+   CHECK(pk::GuessTextureColorSpace("Metalwork_Albedo.png") == pk::ColorSpace::Srgb);
+}
+
+
+TEST_CASE("Image files compile into textures with the settings in their .meta", "[asset][database][texture]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
+   const TestProject project("DatabaseTexture");
+   const std::filesystem::path textures = project.directory.GetPath() / "Assets" / "Textures";
+   WriteTga(textures / "Brick.tga");
+   WriteTga(textures / "Brick_Normal.tga");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const auto findSource = [&](const std::string_view fileName) {
+      const auto found = std::ranges::find(database.GetSources(), std::filesystem::path(fileName), [](const pk::AssetSource& source) {
+         return source.path.filename();
+      });
+      REQUIRE(found != database.GetSources().end());
+      return &*found;
+   };
+   const pk::AssetSource* color = findSource("Brick.tga");
+   const pk::AssetSource* normal = findSource("Brick_Normal.tga");
+   CHECK(color->importer == pk::AssetImporter::Texture);
+   // A new .meta takes its color space from the file's name.
+   CHECK(color->textureSettings.colorSpace == pk::ColorSpace::Srgb);
+   CHECK(normal->textureSettings.colorSpace == pk::ColorSpace::Linear);
+   const std::string meta = ReadText(textures / "Brick_Normal.tga.meta");
+   CHECK(meta.find(R"("importer": "texture")") != std::string::npos);
+   CHECK(meta.find(R"("colorSpace": "linear")") != std::string::npos);
+   CHECK(meta.find(R"("mipmaps": true)") != std::string::npos);
+   // Each kind of source takes only its own kind of settings.
+   CHECK_THROWS_AS(database.SetImportSettings(color->id, pk::ModelImportSettings{}), std::runtime_error);
+   CHECK_THROWS_AS(database.SetImportSettings(database.GetSources()[0].id, pk::TextureImportSettings{}), std::runtime_error);
+
+   const pk::CompileResult result = database.CompileStale(jobs);
+   CHECK(result.failedCount == 0);
+   REQUIRE(normal->assets.size() == 1);
+   CHECK(normal->assets[0].id == normal->id);
+   CHECK(normal->assets[0].type == pk::AssetType::Texture);
+   CHECK(normal->assets[0].name == "Brick_Normal");
+   pk::TextureAsset texture = pk::ReadAssetFile<pk::TextureAsset>(database.GetCompiledDirectory(), normal->id);
+   CHECK(texture.width == 2);
+   CHECK(texture.mipCount == 2);
+   CHECK(texture.colorSpace == pk::ColorSpace::Linear);
+
+   // New settings are saved, make it stale, and are compiled with.
+   database.SetImportSettings(normal->id, pk::TextureImportSettings{.colorSpace = pk::ColorSpace::Srgb, .isMipmapped = false});
+   CHECK(normal->state == pk::AssetSourceState::Stale);
+   database.CompileStale(jobs);
+   texture = pk::ReadAssetFile<pk::TextureAsset>(database.GetCompiledDirectory(), normal->id);
+   CHECK(texture.mipCount == 1);
+   CHECK(texture.colorSpace == pk::ColorSpace::Srgb);
+
+   pk::AssetDatabase reopened(project.directory.GetPath());
+   reopened.Refresh();
+   const pk::AssetSource* reopenedNormal = reopened.FindSource(normal->id);
+   REQUIRE(reopenedNormal != nullptr);
+   CHECK(reopenedNormal->textureSettings == pk::TextureImportSettings{.colorSpace = pk::ColorSpace::Srgb, .isMipmapped = false});
+   CHECK(reopenedNormal->state == pk::AssetSourceState::Compiled);
 }
 
 

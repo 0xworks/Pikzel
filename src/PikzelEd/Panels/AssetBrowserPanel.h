@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ModelSplitter.h"
@@ -158,9 +159,14 @@ private:
    void OpenItem(const Item& item);
    void HandleContentKeys(const std::vector<Item>& items);
 
-   // A model file's import settings.
+   // A model or image file's import settings.
+   void StartEditingSettings(const AssetSource& source);
    void DrawModelSettings(const AssetSource& source);
    void DrawClipSettings(const AssetSource& source);
+   void DrawTextureSettings(const AssetSource& source);
+   // Apply & Reimport and Revert for changed settings, or Reimport for unchanged ones. Returns
+   // whether Revert was clicked.
+   bool DrawApplyButtons(const AssetSource& source, bool isChanged);
    // Reads the joints of the source's skeletons into m_Joints, unless they are already there.
    void LoadJoints(const AssetSource& source);
 
@@ -214,9 +220,10 @@ private:
    // The file or folder waiting for its deletion to be confirmed.
    std::filesystem::path m_DeletePath;
 
-   // The selected model's import settings as being edited, and which source they were taken
-   // from. They are only written to the source when applied.
+   // The selected model's or image's import settings as being edited, and which source they
+   // were taken from. They are only written to the source when applied.
    ModelImportSettings m_EditedSettings;
+   TextureImportSettings m_EditedTextureSettings;
    AssetId m_EditedSettingsSource;
    // The joints of the selected model's skeletons, and which source they are of.
    std::vector<JointChoice> m_Joints;

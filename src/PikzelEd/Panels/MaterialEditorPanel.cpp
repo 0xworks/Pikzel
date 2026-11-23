@@ -741,6 +741,33 @@ void
 MaterialEditorPanel::LoadTextureChoices() {
    m_TextureChoices.clear();
    const std::filesystem::path& compiled = m_Database.GetCompiledDirectory();
+
+   // Image files first, as textures of their own, grouped by the folder they are in. Sources are
+   // ordered by path, so each folder's images come together.
+   for (const AssetSource& source : m_Database.GetSources()) {
+      if (source.importer != AssetImporter::Texture || source.assets.empty()) {
+         continue;
+      }
+      const AssetInfo& asset = source.assets.front();
+      TextureAsset description;
+      try {
+         description = ReadTextureDescription(compiled, asset.id);
+      } catch (const std::exception& e) {
+         PKZL_LOG_WARN("Cannot list the texture '{}': {}", asset.name, e.what());
+         continue;
+      }
+      const std::string folder = source.path.has_parent_path() ? Filesystem::ToUtf8(source.path.parent_path().generic_u8string()) + "/" : std::string("Assets");
+      if (m_TextureChoices.empty() || m_TextureChoices.back().file != folder) {
+         m_TextureChoices.push_back({.file = folder});
+      }
+      m_TextureChoices.back().textures.push_back({
+         .id = asset.id,
+         .label = asset.name,
+         .details = std::format("{}, {}x{}, {}", Filesystem::ToUtf8(source.path.filename()), description.width, description.height, DescribeColorSpace(description.colorSpace)),
+         .colorSpace = description.colorSpace,
+      });
+   }
+
    for (const AssetSource& source : m_Database.GetSources()) {
       if (!IsModelImporter(source.importer)) {
          continue;
@@ -808,8 +835,9 @@ MaterialEditorPanel::FindTextureChoice(const AssetId id) const {
 }
 
 
-// Textures are listed by what they are for, under the model they come from, each model's list
-// closed unless it holds the current texture, as a project may have hundreds. Only textures in
+// Textures are listed under the folder of image files or the model they come from (a model's by
+// what they are for), each list closed unless it holds the current texture, as a project may
+// have hundreds. Only textures in
 // the slot's color space are offered: one decoded in the other space would give wrong colors or
 // wrong data (a normal map read as sRGB bends every normal). The search box opens every model
 // with a match. A texture dropped from the asset browser is taken too, if it is in the right space.

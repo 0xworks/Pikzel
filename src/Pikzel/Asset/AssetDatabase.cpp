@@ -68,6 +68,20 @@ constexpr std::string_view s_MaterialImporter = "material";
 constexpr uint32_t s_MaterialImporterVersion = 1;
 constexpr std::string_view s_RagdollImporter = "ragdoll";
 constexpr uint32_t s_RagdollImporterVersion = 1;
+constexpr std::string_view s_TextureImporter = "texture";
+constexpr uint32_t s_TextureImporterVersion = 1;
+
+constexpr std::array<std::string_view, 2> s_ColorSpaceNames = {"linear", "srgb"};
+
+// Words that name an image as data rather than color (see GuessTextureColorSpace). Single
+// letters ("Brick_N") are left out: too many names end in one for other reasons.
+constexpr std::array<std::string_view, 26> s_DataImageWords = {
+   "normal", "normals", "norm", "nrm", "nor", "bump", "height", "displacement", "disp",
+   "rough", "roughness", "smooth", "smoothness", "gloss", "glossiness",
+   "metal", "metallic", "metalness",
+   "ao", "occlusion", "orm", "arm", "rma", "mra",
+   "opacity", "mask"
+};
 
 // The widest a panorama is kept. The renderer turns a panorama into a cube of 512 x 512
 // texels per face (see EnvironmentMaps.cpp), whose faces each span 90 degrees, so about
@@ -148,6 +162,10 @@ FindImporter(const std::filesystem::path& path) {
    if (extension == RagdollFileExtension) {
       return AssetImporter::Ragdoll;
    }
+   // The formats DecodeImage reads.
+   if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".tga" || extension == ".dds") {
+      return AssetImporter::Texture;
+   }
    return std::nullopt;
 }
 
@@ -169,6 +187,8 @@ GetImporterName(const AssetImporter importer) {
          return s_MaterialImporter;
       case AssetImporter::Ragdoll:
          return s_RagdollImporter;
+      case AssetImporter::Texture:
+         return s_TextureImporter;
    }
    return s_GltfImporter;
 }
@@ -191,6 +211,8 @@ GetImporterVersion(const AssetImporter importer) {
          return s_MaterialImporterVersion;
       case AssetImporter::Ragdoll:
          return s_RagdollImporterVersion;
+      case AssetImporter::Texture:
+         return s_TextureImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -366,7 +388,18 @@ struct MetaFile {
    AssetId id;
    AssetImporter importer = AssetImporter::Gltf;
    ModelImportSettings settings;
+   TextureImportSettings textureSettings;
 };
+
+
+ColorSpace
+ReadColorSpace(const std::string& name) {
+   const auto found = std::ranges::find(s_ColorSpaceNames, name);
+   if (found == s_ColorSpaceNames.end()) {
+      throw std::runtime_error(std::format("'colorSpace' must be \"srgb\" or \"linear\", not \"{}\"", name));
+   }
+   return static_cast<ColorSpace>(found - s_ColorSpaceNames.begin());
+}
 
 
 std::string
@@ -396,6 +429,11 @@ WriteMeta(const MetaFile& meta) {
          }
          settings["clips"] = std::move(clips);
       }
+   } else if (meta.importer == AssetImporter::Texture) {
+      json["settings"] = {
+         {"colorSpace", s_ColorSpaceNames[static_cast<std::size_t>(meta.textureSettings.colorSpace)]},
+         {"mipmaps", meta.textureSettings.isMipmapped},
+      };
    }
    return json.dump(3) + "\n";
 }
@@ -426,7 +464,17 @@ ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
    // Missing settings take their defaults, so a hand-written .meta can give just the id,
    // and settings added in later versions need no change to existing files.
    MetaFile meta{.id = *id, .importer = expectedImporter};
-   if (const auto settings = json.find("settings"); settings != json.end() && settings->is_object()) {
+   const auto settings = json.find("settings");
+   if (expectedImporter == AssetImporter::Texture) {
+      if (settings != json.end() && settings->is_object()) {
+         if (const auto colorSpace = settings->find("colorSpace"); colorSpace != settings->end()) {
+            meta.textureSettings.colorSpace = ReadColorSpace(colorSpace->get<std::string>());
+         }
+         meta.textureSettings.isMipmapped = GetOr<bool>(*settings, "mipmaps", meta.textureSettings.isMipmapped);
+      }
+      return meta;
+   }
+   if (settings != json.end() && settings->is_object()) {
       meta.settings.scale = GetOr<float>(*settings, "scale", meta.settings.scale);
       meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
       meta.settings.clipSampleRate = GetOr<float>(*settings, "clipSampleRate", meta.settings.clipSampleRate);
@@ -611,6 +659,34 @@ Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
 }
 
 
+// The name is split into words, at anything that is not a letter or digit and where a lower
+// case letter is followed by an upper case one, so that "Brick_Normal", "brick-normal" and
+// "BrickNormal" all hold the word "normal". Whole words are matched, not parts of them, so that
+// "Enormous.png" is not taken for a normal map.
+ColorSpace
+GuessTextureColorSpace(const std::filesystem::path& path) {
+   const std::string name = Filesystem::ToUtf8(path.stem());
+   std::string word;
+   const auto isDataWord = [&] {
+      return std::ranges::contains(s_DataImageWords, ToLower(word));
+   };
+   for (std::size_t i = 0; i < name.size(); ++i) {
+      const auto c = static_cast<unsigned char>(name[i]);
+      const bool isWordBreak = !std::isalnum(c) || (i > 0 && std::isupper(c) && std::islower(static_cast<unsigned char>(name[i - 1])));
+      if (isWordBreak) {
+         if (isDataWord()) {
+            return ColorSpace::Linear;
+         }
+         word.clear();
+      }
+      if (std::isalnum(c)) {
+         word.push_back(static_cast<char>(c));
+      }
+   }
+   return isDataWord() ? ColorSpace::Linear : ColorSpace::Srgb;
+}
+
+
 // What importing a source produced, for CommitSource to apply.
 struct AssetDatabase::ImportOutcome {
    // Whether the import succeeded. If not, record.error says why.
@@ -620,6 +696,7 @@ struct AssetDatabase::ImportOutcome {
    ImportRecord record;
    // The settings read from the source's .meta file, if it could be read.
    std::optional<ModelImportSettings> settings;
+   std::optional<TextureImportSettings> textureSettings;
    // What the import logged, held back so that imports running in parallel are logged in the
    // database's order.
    std::vector<Log::CapturedMessage> messages;
@@ -780,12 +857,13 @@ AssetDatabase::Refresh() {
          }
       } else {
          meta.id = GenerateGuid();
+         meta.textureSettings.colorSpace = GuessTextureColorSpace(sourcePath);
          WriteTextFile(metaPath, WriteMeta(meta));
          PKZL_CORE_LOG_INFO("Created '{}{}'", relativeName, s_MetaExtension);
       }
       idOwners.emplace(meta.id, sourcePath.lexically_relative(m_AssetsDirectory));
 
-      AssetSource& source = m_Sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .importer = importer, .settings = meta.settings});
+      AssetSource& source = m_Sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .importer = importer, .settings = meta.settings, .textureSettings = meta.textureSettings});
       UpdateState(source);
    }
 
@@ -878,8 +956,11 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
    ImportRecord& record = outcome.record;
    std::vector<std::filesystem::path> inputs = {sourcePath};
    try {
-      record.metaHash = HashText(ReadTextFile(GetMetaPath(sourcePath)));
-      outcome.settings = ReadMeta(ReadTextFile(GetMetaPath(sourcePath)), source.importer).settings;
+      const std::string metaText = ReadTextFile(GetMetaPath(sourcePath));
+      record.metaHash = HashText(metaText);
+      const MetaFile meta = ReadMeta(metaText, source.importer);
+      outcome.settings = meta.settings;
+      outcome.textureSettings = meta.textureSettings;
 
       // The main asset first, so that it is always assets[0].
       if (IsModelImporter(source.importer)) {
@@ -938,6 +1019,20 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
          imported.asset.name = Filesystem::ToUtf8(source.path.stem());
          WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
+      } else if (source.importer == AssetImporter::Texture) {
+         // A texture is a single asset, whose id is the source's own, named after its file.
+         const TextureImportSettings& settings = meta.textureSettings;
+         ImportedAsset<TextureAsset> imported{.id = source.id, .asset = DecodeImage(Filesystem::ReadBinaryFile(sourcePath), settings.colorSpace)};
+         imported.asset.name = Filesystem::ToUtf8(source.path.stem());
+         if (settings.isMipmapped && imported.asset.mipCount == 1) {
+            if (!IsBlockCompressed(imported.asset.format)) {
+               GenerateMipChain(imported.asset);
+            } else if (std::max(imported.asset.width, imported.asset.height) > 4) {
+               PKZL_CORE_LOG_WARN("'{}' is block-compressed with no mip levels, so it will alias when drawn small", name);
+            }
+         }
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
       } else {
          // A panorama is a single asset, whose id is the source's own.
          ImportedAsset<EnvironmentAsset> environment{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .panorama = DecodeHdrImage(Filesystem::ReadBinaryFile(sourcePath))}};
@@ -967,6 +1062,9 @@ AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, CompileR
    Log::Replay(outcome.messages);
    if (outcome.settings) {
       source.settings = *outcome.settings;
+   }
+   if (outcome.textureSettings) {
+      source.textureSettings = *outcome.textureSettings;
    }
 
    ImportRecord& record = outcome.record;
@@ -1201,26 +1299,43 @@ AssetDatabase::GetOrphanedMetaFiles() const {
 }
 
 
-void
-AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportSettings& settings) {
+AssetSource&
+AssetDatabase::FindSourceForSettings(const AssetId sourceId, const bool isModelWanted) {
    AssetSource* source = FindSourceForEdit(sourceId);
    if (source == nullptr) {
       throw std::runtime_error(std::format("There is no source with id {}", sourceId));
    }
-   if (!IsModelImporter(source->importer)) {
-      throw std::runtime_error(std::format("'{}' has no import settings", Filesystem::ToUtf8(source->path.generic_u8string())));
+   const bool isKindRight = isModelWanted ? IsModelImporter(source->importer) : source->importer == AssetImporter::Texture;
+   if (!isKindRight) {
+      throw std::runtime_error(std::format("'{}' has no {} import settings", Filesystem::ToUtf8(source->path.generic_u8string()), isModelWanted ? "model" : "texture"));
    }
    // Its import is reading the .meta, and committing it would replace these settings with
    // those it read.
    if (IsCompiling(sourceId)) {
       throw std::runtime_error(std::format("'{}' is being compiled: change its settings once the compile is done", Filesystem::ToUtf8(source->path.generic_u8string())));
    }
+   return *source;
+}
+
+
+void
+AssetDatabase::SetImportSettings(const AssetId sourceId, const ModelImportSettings& settings) {
+   AssetSource& source = FindSourceForSettings(sourceId, true);
    if (!(settings.scale > 0.0f)) {
       throw std::runtime_error(std::format("The scale must be greater than zero, not {}", settings.scale));
    }
-   WriteTextFile(GetMetaPath(m_AssetsDirectory / source->path), WriteMeta({.id = source->id, .importer = source->importer, .settings = settings}));
-   source->settings = settings;
-   UpdateState(*source);
+   WriteTextFile(GetMetaPath(m_AssetsDirectory / source.path), WriteMeta({.id = source.id, .importer = source.importer, .settings = settings}));
+   source.settings = settings;
+   UpdateState(source);
+}
+
+
+void
+AssetDatabase::SetImportSettings(const AssetId sourceId, const TextureImportSettings& settings) {
+   AssetSource& source = FindSourceForSettings(sourceId, false);
+   WriteTextFile(GetMetaPath(m_AssetsDirectory / source.path), WriteMeta({.id = source.id, .importer = source.importer, .textureSettings = settings}));
+   source.textureSettings = settings;
+   UpdateState(source);
 }
 
 
