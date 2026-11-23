@@ -93,6 +93,16 @@ public:
    static void WaitEvents();
 
    bool ShouldClose() const;
+   // Asks the window to close, as its close button would: ShouldClose() turns true.
+   void RequestClose();
+
+   // Shrinks the window to the taskbar or dock, fills the screen with it, and puts it back to
+   // its size and position before either. For programs that draw the window's buttons
+   // themselves, such as the editor in its own title bar.
+   void Minimize();
+   void Maximize();
+   void Restore();
+   bool IsMaximized() const;
 
    // The text in the window's title bar, encoded as UTF-8.
    void SetTitle(const std::string& title);

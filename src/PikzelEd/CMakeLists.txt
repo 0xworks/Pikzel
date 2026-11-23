@@ -73,6 +73,16 @@ if(WIN32)
    target_sources(PikzelEd PRIVATE Resources/PikzelEd.rc)
 endif()
 
+# The title bar the editor draws in place of the native one has a backend per platform (see
+# CustomTitleBar.h). The Windows one sets the frame with the desktop window manager (dwmapi).
+target_sources(PikzelEd PRIVATE CustomTitleBar.h)
+if(WIN32)
+   target_sources(PikzelEd PRIVATE CustomTitleBarWin32.cpp)
+   target_link_libraries(PikzelEd PRIVATE dwmapi)
+else()
+   target_sources(PikzelEd PRIVATE CustomTitleBarNative.cpp)
+endif()
+
 pikzel_add_shader(PikzelEd SelectionOutline.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(PikzelEd ViewportGrid.slang ENTRY_POINTS VertexMain FragmentMain INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/Pikzel/Renderer/Shaders")
 

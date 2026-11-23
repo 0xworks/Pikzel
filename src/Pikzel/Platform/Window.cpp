@@ -307,6 +307,36 @@ Window::ShouldClose() const {
 
 
 void
+Window::RequestClose() {
+   glfwSetWindowShouldClose(m_Window, GLFW_TRUE);
+}
+
+
+void
+Window::Minimize() {
+   glfwIconifyWindow(m_Window);
+}
+
+
+void
+Window::Maximize() {
+   glfwMaximizeWindow(m_Window);
+}
+
+
+void
+Window::Restore() {
+   glfwRestoreWindow(m_Window);
+}
+
+
+bool
+Window::IsMaximized() const {
+   return glfwGetWindowAttrib(m_Window, GLFW_MAXIMIZED) == GLFW_TRUE;
+}
+
+
+void
 Window::SetTitle(const std::string& title) {
    glfwSetWindowTitle(m_Window, title.c_str());
 }

@@ -33,6 +33,7 @@
 #include "PikzelImGui/Branding.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
+#include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
@@ -204,8 +205,46 @@ CheckSceneIsInProject(const AssetDatabase& database, const std::filesystem::path
 }
 
 
+namespace {
+
+// The height of the menu bar, which is the window's title bar too where the editor draws it (see
+// CustomTitleBar.h): about as tall as other applications' title bars, and taller than ImGui's
+// menu bar, which is the height of a frame.
+float
+GetMenuBarHeight() {
+   return 32_lp;
+}
+
+
+// ImGui makes the main menu bar a frame tall, so the bar is made taller by the frame padding
+// in effect when it begins.
+ImVec2
+GetMenuBarFramePadding() {
+   return {ImGui::GetStyle().FramePadding.x, std::max(0.0f, std::floor(0.5f * (GetMenuBarHeight() - ImGui::GetFontSize())))};
+}
+
+
+// Begins one of the menus in the menu bar. ImGui places a menu's popup under the bar using the
+// frame padding in effect as the menu begins, so the bar's own padding is put back for that, or
+// the popup would leave a gap below the taller bar. What the menu holds has the usual padding.
+bool
+BeginMenuBarMenu(const char* label) {
+   const ScopedStyle padding(ImGuiStyleVar_FramePadding, GetMenuBarFramePadding());
+   return ImGui::BeginMenu(label);
+}
+
+
+TitleBarRect
+ToTitleBarRect(const ImVec2 min, const ImVec2 max) {
+   return {min.x, min.y, max.x, max.y};
+}
+
+}
+
+
 Editor::Editor(const EditorSettings& settings)
 : m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true})
+, m_TitleBar(m_Window)
 , m_Device({.api = settings.api})
 , m_SwapChain(m_Device, m_Window)
 , m_ImGui(m_Window, m_Device, m_SwapChain, Filesystem::GetExecutableDirectory() / "PikzelEd.ini")
@@ -899,10 +938,16 @@ Editor::UpdateInputCapture(const bool escapePressed) {
 }
 
 
+std::string
+Editor::GetSceneName() const {
+   return m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.filename());
+}
+
+
+// The title is still set when the editor draws its own title bar: the taskbar and Alt+Tab show it.
 void
 Editor::UpdateTitle() {
-   const std::string name = m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.filename());
-   m_Window.SetTitle(std::format("{}{} - PikzelEd", name, IsPlaying() ? " [Playing]" : ""));
+   m_Window.SetTitle(std::format("{}{} - PikzelEd", GetSceneName(), IsPlaying() ? " [Playing]" : ""));
 }
 
 
@@ -1066,9 +1111,24 @@ Editor::DrawUi() {
 
 void
 Editor::DrawMenuBar() {
-   if (!ImGui::BeginMainMenuBar()) {
-      return;
+   {
+      const ScopedStyle padding(ImGuiStyleVar_FramePadding, GetMenuBarFramePadding());
+      if (!ImGui::BeginMainMenuBar()) {
+         return;
+      }
    }
+   const ImVec2 barMin = ImGui::GetWindowPos();
+   const ImVec2 barSize = ImGui::GetWindowSize();
+   const ImVec2 barMax(barMin.x + barSize.x, barMin.y + barSize.y);
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+
+   // Where the parts of the bar are, for the window's title bar (see CustomTitleBar.h). While a
+   // menu is open, a click on the empty part of the bar must reach ImGui, to close it. While an
+   // item is being dragged, such as a slider, the mouse must stay with ImGui wherever it goes.
+   TitleBarLayout titleBar = {
+      .caption = ToTitleBarRect(barMin, barMax),
+      .isCaptionEnabled = !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && !ImGui::IsAnyItemActive(),
+   };
 
    // File actions run as soon as they are chosen, while the UI is being built. That is safe
    // because nothing is iterating over the scene at this point: the panels that read it have
@@ -1094,17 +1154,17 @@ Editor::DrawMenuBar() {
    bool isCameraToggleRequested = IsPlaying() && ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_RouteGlobal);
 
    // The mark at the left end of the bar, centred in its height, as other applications put
-   // their icon.
+   // their icon. It is part of the caption: dragging it moves the window.
    {
-      const float barTop = ImGui::GetWindowPos().y;
-      const float barHeight = ImGui::GetWindowHeight();
-      const float markHeight = barHeight * 0.75f;
-      const ImVec2 cursor = ImGui::GetCursorScreenPos();
-      Branding::DrawMark(*ImGui::GetWindowDrawList(), ImVec2(cursor.x, barTop + (barHeight - markHeight) / 2.0f), markHeight);
-      ImGui::Dummy(ImVec2(Branding::GetMarkSize(markHeight).x, 0.0f));
+      const float markHeight = std::round(0.8f * barSize.y);
+      const float markLeft = barMin.x + 8_lp;
+      Branding::DrawMark(drawList, ImVec2(markLeft, barMin.y + std::round(0.5f * (barSize.y - markHeight))), markHeight);
+      ImGui::Dummy(ImVec2(markLeft + Branding::GetMarkSize(markHeight).x + 4_lp - ImGui::GetCursorScreenPos().x, 0.0f));
    }
 
-   if (ImGui::BeginMenu("File")) {
+   // The menus are one stretch of the bar, recorded as a whole for the title bar.
+   const float menusLeft = ImGui::GetCursorScreenPos().x;
+   if (BeginMenuBarMenu("File")) {
       if (ImGui::MenuItem(PKZL_ICON_FILE_PLUS " New Scene")) {
          NewScene();
       }
@@ -1156,7 +1216,7 @@ Editor::DrawMenuBar() {
 
    // The menu items name the step they would undo or redo. The ### keeps each item's ID the
    // same as its label changes.
-   if (ImGui::BeginMenu("Edit")) {
+   if (BeginMenuBarMenu("Edit")) {
       const std::string undoLabel = std::format(PKZL_ICON_ARROW_U_UP_LEFT " Undo {}###Undo", m_History.GetUndoDescription());
       if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, m_History.CanUndo())) {
          isUndoRequested = true;
@@ -1191,7 +1251,7 @@ Editor::DrawMenuBar() {
       DeleteEntity(m_Context, m_Context.selection);
    }
 
-   if (ImGui::BeginMenu("View")) {
+   if (BeginMenuBarMenu("View")) {
       for (const std::unique_ptr<Panel>& panel : m_Panels) {
          bool isOpen = panel->IsOpen();
          if (ImGui::MenuItem(panel->GetTitle().c_str(), nullptr, &isOpen)) {
@@ -1210,7 +1270,7 @@ Editor::DrawMenuBar() {
 
    DrawScriptsMenu();
 
-   if (ImGui::BeginMenu("Play")) {
+   if (BeginMenuBarMenu("Play")) {
       if (ImGui::MenuItem(IsPlaying() ? PKZL_ICON_STOP " Stop###Play" : PKZL_ICON_PLAY " Play###Play", "Ctrl+P")) {
          isPlayToggleRequested = true;
       }
@@ -1228,6 +1288,8 @@ Editor::DrawMenuBar() {
       ImGui::SetItemTooltip("Look around the playing scene with the editor camera, rather than through the game's");
       ImGui::EndMenu();
    }
+   const float menusRight = ImGui::GetCursorScreenPos().x;
+   titleBar.interactive.push_back({menusLeft, barMin.y, menusRight, barMax.y});
 
    // Switching to the editor camera gives the mouse back, since the editor camera needs it.
    // Switching back leaves it with the editor: a click in the viewport gives it to the game.
@@ -1239,8 +1301,26 @@ Editor::DrawMenuBar() {
       }
    }
 
-   DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested, isStepRequested);
-   DrawStatus();
+   const TitleBarRect playControls = DrawPlayControls(isPlayToggleRequested, isPauseToggleRequested, isStepRequested);
+   titleBar.interactive.push_back(playControls);
+
+   // The scene's name, muted, after the menus, as other editors show the open document. Only
+   // when it fits before the play controls; the taskbar shows it anyway.
+   {
+      const std::string sceneName = GetSceneName();
+      const float spacing = 16_lp;
+      const ImVec2 textSize = ImGui::CalcTextSize(sceneName.c_str());
+      if (menusRight + spacing + textSize.x + spacing <= playControls.minX) {
+         drawList.AddText(ImVec2(menusRight + spacing, barMin.y + std::round(0.5f * (barSize.y - textSize.y))), ImGui::GetColorU32(Theme::TextMuted), sceneName.c_str());
+      }
+   }
+
+   const float buttonsLeft = m_TitleBar.IsEnabled() ? DrawWindowButtons(titleBar) : barMax.x;
+   const TitleBarRect status = DrawStatus(playControls.maxX, buttonsLeft);
+   if (status.maxX > status.minX) {
+      titleBar.interactive.push_back(status);
+   }
+   m_TitleBar.SetLayout(std::move(titleBar));
 
    // Like undo, these wait for an edit under way to finish, so that it is recorded in the
    // history it was started in. Starting or stopping play is safe here, before the panels
@@ -1268,7 +1348,7 @@ Editor::DrawMenuBar() {
 // settings as needing saving, which saves it (see AddCodeEditorSettingsHandler).
 void
 Editor::DrawScriptsMenu() {
-   if (!ImGui::BeginMenu("Scripts")) {
+   if (!BeginMenuBarMenu("Scripts")) {
       return;
    }
    if (ImGui::MenuItem(PKZL_ICON_FILE_C_SHARP " New Script...")) {
@@ -1323,14 +1403,23 @@ Editor::DrawScriptsMenu() {
 // in other engines' editors. While playing, the play button becomes Stop and is filled with
 // coral (Theme::Playing), so that it is obvious the scene is not the one being edited. The pause
 // button is filled with the accent while paused, like any other toggle that is on.
-void
+TitleBarRect
 Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested) {
    const ImGuiStyle& style = ImGui::GetStyle();
-   const float width = 3.0f * ImGui::GetFrameHeight() + 2.0f * style.ItemSpacing.x;
-   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), 0.5f * (ImGui::GetWindowWidth() - width)));
+   const float buttonSize = ImGui::GetFrameHeight();
+   const float width = 3.0f * buttonSize + 2.0f * style.ItemSpacing.x;
+   const float left = std::max(ImGui::GetCursorScreenPos().x, ImGui::GetWindowPos().x + std::round(0.5f * (ImGui::GetWindowWidth() - width)));
+   // The buttons are a frame tall, centred in the taller bar. Each is placed explicitly: in the
+   // bar's row, ImGui would put each at the top of the row, after the one before it.
+   const float top = ImGui::GetWindowPos().y + std::round(0.5f * (ImGui::GetWindowHeight() - buttonSize));
+   int buttonIndex = 0;
+   const auto placeNextButton = [&] {
+      ImGui::SetCursorScreenPos(ImVec2(left + static_cast<float>(buttonIndex++) * (buttonSize + style.ItemSpacing.x), top));
+   };
 
    // The IDs are apart from the Play menu beside them, which would otherwise share the play
    // button's ID and take its clicks.
+   placeNextButton();
    if (IsPlaying()) {
       const Widgets::IconButtonFill playingFill = {.color = Theme::Playing, .hoveredColor = Theme::PlayingHovered, .activeColor = Theme::PlayingActive};
       isPlayToggleRequested |= Widgets::IconButton("##StopButton", DuotoneIcons::Stop, "Stop playing, and put the scene back as it was (Ctrl+P)", true, playingFill);
@@ -1340,13 +1429,85 @@ Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequest
 
    const ScopedDisabled disabled(!IsPlaying());
    const char* pauseTooltip = m_World.IsPaused() ? "Resume the scene (Ctrl+Shift+P)" : "Freeze the scene while it plays (Ctrl+Shift+P)";
+   placeNextButton();
    isPauseToggleRequested |= Widgets::IconButton("##PauseButton", DuotoneIcons::Pause, pauseTooltip, m_World.IsPaused());
+   placeNextButton();
    isStepRequested |= Widgets::IconButton("##StepButton", DuotoneIcons::SkipForward, "Pause, and advance the scene by one frame (Ctrl+Alt+P)");
+   return {left, top, left + width, top + buttonSize};
 }
 
 
-void
-Editor::DrawStatus() {
+// The window's buttons, drawn as Windows draws them: as tall as the bar, a fixed width, flat until
+// hovered, and the close button red when hovered. They are ImGui buttons, and act through the
+// window. The maximize button is the exception on Windows: the operating system takes the mouse
+// over it (see CustomTitleBarWin32.cpp), to show the snap layouts, and acts on its click itself,
+// so only its hover is drawn from what the title bar reports. ImGui's button must then never act:
+// ImGui can be left believing the mouse is still over it after it has moved on (see
+// HandlesMaximizeClicks), and would take a click meant for its neighbour.
+float
+Editor::DrawWindowButtons(TitleBarLayout& titleBar) {
+   struct WindowButton {
+      const char* id;
+      const char* icon;
+      ImVec4 hoveredColor;
+      ImVec4 activeColor;
+   };
+   const bool isMaximized = m_Window.IsMaximized();
+   const std::array<WindowButton, 3> buttons = {{
+      {"##Minimize", PKZL_ICON_MINUS, Theme::Background3, Theme::Background4},
+      {"##Maximize", isMaximized ? PKZL_ICON_COPY : PKZL_ICON_SQUARE, Theme::Background3, Theme::Background4},
+      {"##Close", PKZL_ICON_X, Theme::CloseHovered, Theme::CloseActive},
+   }};
+
+   const ImVec2 barMin = ImGui::GetWindowPos();
+   const ImVec2 size(46_lp, ImGui::GetWindowHeight());
+   const float left = barMin.x + ImGui::GetWindowWidth() - static_cast<float>(buttons.size()) * size.x;
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   for (size_t i = 0; i < buttons.size(); ++i) {
+      const WindowButton& button = buttons[i];
+      const ImVec2 min(left + static_cast<float>(i) * size.x, barMin.y);
+      const ImVec2 max(min.x + size.x, min.y + size.y);
+      ImGui::SetCursorScreenPos(min);
+      const bool isClicked = ImGui::InvisibleButton(button.id, size);
+      const bool isMaximizeButton = i == 1;
+      const bool isHovered = ImGui::IsItemHovered() || (isMaximizeButton && m_TitleBar.IsMaximizeHovered());
+      if (ImGui::IsItemActive()) {
+         drawList.AddRectFilled(min, max, ImGui::GetColorU32(button.activeColor));
+      } else if (isHovered) {
+         drawList.AddRectFilled(min, max, ImGui::GetColorU32(button.hoveredColor));
+      }
+      const ImVec2 iconSize = ImGui::CalcTextSize(button.icon);
+      drawList.AddText(ImVec2(std::round(min.x + 0.5f * (size.x - iconSize.x)), std::round(min.y + 0.5f * (size.y - iconSize.y))), ImGui::GetColorU32(Theme::Text), button.icon);
+
+      if (isMaximizeButton) {
+         titleBar.maximizeButton = ToTitleBarRect(min, max);
+      } else {
+         titleBar.interactive.push_back(ToTitleBarRect(min, max));
+      }
+      if (!isClicked) {
+         continue;
+      }
+      if (i == 0) {
+         m_Window.Minimize();
+      } else if (isMaximizeButton) {
+         if (m_TitleBar.HandlesMaximizeClicks()) {
+            continue;
+         }
+         if (isMaximized) {
+            m_Window.Restore();
+         } else {
+            m_Window.Maximize();
+         }
+      } else {
+         m_Window.RequestClose();
+      }
+   }
+   return left;
+}
+
+
+TitleBarRect
+Editor::DrawStatus(const float leftX, const float rightX) {
    struct Status {
       std::string text;
       ImVec4 color;
@@ -1364,7 +1525,7 @@ Editor::DrawStatus() {
       statuses.push_back({"Scripts failed to build", Theme::Warning, "The latest build of the scripts failed, so the scripts loaded before carry on. The errors are in the console."});
    }
    if (statuses.empty()) {
-      return;
+      return {};
    }
 
    const ImGuiStyle& style = ImGui::GetStyle();
@@ -1372,15 +1533,25 @@ Editor::DrawStatus() {
    for (const Status& status : statuses) {
       width += ImGui::CalcTextSize(status.text.c_str()).x + 2.0f * style.ItemSpacing.x;
    }
-   ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - width));
-   for (const Status& status : statuses) {
-      {
-         const ScopedColor color(ImGuiCol_Text, status.color);
-         ImGui::TextUnformatted(status.text.c_str());
-      }
+   // Placed explicitly, like the play controls, and centred in the bar's height. Each text is an
+   // item of its own, for its tooltip.
+   const float barTop = ImGui::GetWindowPos().y;
+   const float barHeight = ImGui::GetWindowHeight();
+   const float left = std::max(leftX, rightX - width);
+   float x = left;
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   for (size_t i = 0; i < statuses.size(); ++i) {
+      const Status& status = statuses[i];
+      const ImVec2 textSize = ImGui::CalcTextSize(status.text.c_str());
+      const ImVec2 textPos(x + style.ItemSpacing.x, barTop + std::round(0.5f * (barHeight - textSize.y)));
+      ImGui::SetCursorScreenPos(textPos);
+      const ScopedId id(static_cast<int>(i));
+      ImGui::InvisibleButton("##Status", textSize);
       ImGui::SetItemTooltip("%s", status.tooltip);
-      ImGui::SameLine(0.0f, 2.0f * style.ItemSpacing.x);
+      drawList.AddText(textPos, ImGui::GetColorU32(status.color), status.text.c_str());
+      x += textSize.x + 2.0f * style.ItemSpacing.x;
    }
+   return {left, barTop, x, barTop + barHeight};
 }
 
 

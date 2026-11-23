@@ -14,6 +14,7 @@
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "PikzelEd/CodeEditor.h"
+#include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/ScriptProject.h"
@@ -235,6 +236,8 @@ private:
    // asked. Called after the UI is built. escapePressed is whether Escape went down this frame.
    void UpdateInputCapture(bool escapePressed);
 
+   // The scene's file name, or "Untitled", for the window's title.
+   std::string GetSceneName() const;
    void UpdateTitle();
    void DrawUi();
    void DockNewPanel(const Panel& panel);
@@ -245,13 +248,23 @@ private:
    void DrawScriptsMenu();
    // What runs in the background, at the right of the menu bar: a compile and its progress, a
    // script build, or that the latest build failed.
-   void DrawStatus();
-   // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts.
-   void DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
+   // Drawn against rightX, but never left of leftX. Returns where it was drawn, empty if there
+   // was nothing to show.
+   TitleBarRect DrawStatus(float leftX, float rightX);
+   // The buttons set the flags, which DrawMenuBar acts on along with the shortcuts. Returns
+   // where they were drawn.
+   TitleBarRect DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequested, bool& isStepRequested);
+   // Minimize, maximize and close, at the right end of the menu bar, when the editor draws the
+   // window's title bar itself. Adds them to the title bar's layout, and returns the left edge
+   // of the leftmost.
+   float DrawWindowButtons(TitleBarLayout& titleBar);
    void RunFileAction();
    void DrawDockSpace();
 
    Window m_Window;
+   // The window's title bar is the menu bar, where the platform allows it. Before m_ImGui, whose
+   // platform backend subclasses the window after it (see CustomTitleBar.h).
+   CustomTitleBar m_TitleBar;
    GraphicsDevice m_Device;
    SwapChain m_SwapChain;
    // Whether each panel is open, by name, as saved in the editor's settings file (see
