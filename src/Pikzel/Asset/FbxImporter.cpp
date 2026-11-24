@@ -789,12 +789,13 @@ ImportMeshPart(ImportContext& context, const ufbx_mesh& fbxMesh, const ufbx_mesh
       }
    }
 
-   if (material && NeedsTangents(model.materials[*material])) {
-      if (fbxMesh.vertex_uv.exists) {
-         GenerateTangents(vertices, skinVertices, indices);
-      } else {
-         context.ignoredFeatures.insert("normal maps on meshes without texture coordinates");
-      }
+   // Tangents are generated for every mesh with texture coordinates, not only those whose
+   // imported material has a normal map: a material with one can be assigned later, and the
+   // vertex has room for a tangent either way.
+   if (fbxMesh.vertex_uv.exists) {
+      GenerateTangents(vertices, skinVertices, indices);
+   } else if (material && NeedsTangents(model.materials[*material])) {
+      context.ignoredFeatures.insert("normal maps on meshes without texture coordinates");
    }
 
    SubmeshData submesh;

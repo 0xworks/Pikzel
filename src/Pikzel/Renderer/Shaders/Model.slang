@@ -275,7 +275,15 @@ float3 SafeNormalize(float3 v) {
 // for every normal map, rather than only for two-channel ones, keeps one code path, and for
 // three-channel maps differs only where the stored normal is not unit length, as in heavily
 // filtered mip levels, which it then makes slightly flatter.
+//
+// A mesh without texture coordinates has no tangents (they are zero), so a normal map has no
+// frame to be expressed in and is ignored. Without this, the result would be z times the
+// vertex normal, and z is 0 wherever a texel's x and y reach unit length: normalising zero
+// gives NaN.
 float3 DecodeNormalMap(float2 texel, float scale, float3 vertexNormal, float3 tangent, float3 bitangent) {
+   if (dot(tangent, tangent) < 1e-12) {
+      return normalize(vertexNormal);
+   }
    float3 tangentSpaceNormal;
    tangentSpaceNormal.xy = texel * 2.0 - 1.0;
    tangentSpaceNormal.z = sqrt(saturate(1.0 - dot(tangentSpaceNormal.xy, tangentSpaceNormal.xy)));
