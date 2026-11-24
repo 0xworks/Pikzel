@@ -85,7 +85,10 @@ struct EditorSettings {
 // starts once the running one is committed. While a source is being compiled, the panels do not
 // let it be edited: their Apply and Save buttons wait, as its files are being read. The one
 // compile that blocks is the first, when the project opens: the scene about to be opened needs
-// its assets, which is what a user waits for at that point anyway.
+// its assets, which is what a user waits for at that point anyway. That one can be long (every
+// source, the first time, after Library is deleted, or after an importer's version changes), so
+// the editor goes on drawing frames while it waits, showing the compile's progress in place of
+// the panels, and runs it on the frame pool as well, which has nothing else to do yet.
 //
 // Each frame it
 //  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
@@ -185,6 +188,10 @@ private:
    // Called once a frame, between frames: commits a compile whose imports are done, and reloads
    // what it changed, then starts the compile asked for meanwhile, if any.
    void UpdateAssetCompile();
+   // The compile when the project opens, which the editor waits for, drawing its progress
+   // meanwhile (see "Compiling assets" above). Returns false if the window was closed first.
+   bool CompileAssetsAtStartup();
+   void DrawStartupCompile(std::chrono::steady_clock::duration elapsed);
    // Starts building the project's scripts in the background, if there are scripts, .NET is
    // available, and no build is running already.
    void StartScriptBuild();
