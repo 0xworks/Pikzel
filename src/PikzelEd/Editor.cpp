@@ -59,6 +59,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -417,8 +418,10 @@ Editor::Editor(const EditorSettings& settings)
    // or after Library has been deleted), before a scene needs it. The one compile the editor
    // waits for (see "Compiling assets" in Editor.h).
    PKZL_LOG_INFO("Opened project '{}'", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory()));
-   m_AssetDatabase.Refresh();
-   ReloadCompiledAssets(m_AssetDatabase.CompileStale(m_BackgroundJobs));
+   if (!CompileAssetsAtStartup()) {
+      // Closed while compiling: Run returns at once, and nothing else is worth starting.
+      return;
+   }
    StartScriptBuild();
 
    // Failing to open what was asked for on the command line ends the program, rather than
@@ -827,6 +830,114 @@ Editor::UpdateAssetCompile() {
    if (!sourceIds.empty()) {
       m_AssetDatabase.StartCompile(sourceIds, m_BackgroundJobs);
    }
+}
+
+
+// A compile started in the background, waited for here by drawing frames until FinishCompile
+// has it, so the window shows what is happening rather than nothing. The frame pool imports too:
+// nothing else uses it until the scene opens, and a full compile is many seconds even so. Closing
+// the window gives up: the database's destructor then stops the compile, committing nothing, so
+// the sources not yet committed are compiled again next time.
+bool
+Editor::CompileAssetsAtStartup() {
+   PKZL_PROFILE_FUNCTION();
+   m_AssetDatabase.Refresh();
+   m_AssetDatabase.StartCompileStale(m_FrameJobs);
+   const auto start = std::chrono::steady_clock::now();
+   while (true) {
+      // Checked before drawing, so that a project with nothing to compile shows no progress at all.
+      if (const std::optional<CompileResult> result = m_AssetDatabase.FinishCompile()) {
+         ReloadCompiledAssets(*result);
+         return true;
+      }
+
+      PKZL_PROFILE_FRAME();
+      Window::PollEvents();
+      if (m_Window.ShouldClose()) {
+         return false;
+      }
+      if (m_Window.IsMinimized()) {
+         // Nothing to draw, and nothing to wake for but the compile, which sends no events.
+         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+         continue;
+      }
+
+      m_ImGui.BeginFrame();
+      DrawStartupCompile(std::chrono::steady_clock::now() - start);
+      auto frame = m_SwapChain.BeginFrame();
+      if (!frame) {
+         m_ImGui.EndFrame();
+         continue;
+      }
+      m_ImGui.Render(*frame);
+      m_SwapChain.EndFrame();
+   }
+}
+
+
+// One window filling the main viewport, in place of the panels, which are not drawn until the
+// compile is done: a bar along the top, which is the window's title bar (as the menu bar is
+// later), and the progress in the middle. The imports are only counted, as each finishes, so a
+// single large source can hold the count still for a while; the elapsed time shows it has not
+// stopped.
+void
+Editor::DrawStartupCompile(const std::chrono::steady_clock::duration elapsed) {
+   const ImGuiViewport* viewport = ImGui::GetMainViewport();
+   ImGui::SetNextWindowPos(viewport->Pos);
+   ImGui::SetNextWindowSize(viewport->Size);
+   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav;
+   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+   const ScopedStyle border(ImGuiStyleVar_WindowBorderSize, 0.0f);
+   if (ImGui::Begin("Opening Project", nullptr, flags)) {
+      const ImVec2 windowPos = ImGui::GetWindowPos();
+      const ImVec2 windowSize = ImGui::GetWindowSize();
+      const ImVec2 barMax(windowPos.x + windowSize.x, windowPos.y + GetMenuBarHeight());
+      ImDrawList& drawList = *ImGui::GetWindowDrawList();
+      drawList.AddRectFilled(windowPos, barMax, ImGui::GetColorU32(Theme::Background0));
+      const float markHeight = std::round(0.6f * GetMenuBarHeight());
+      Branding::DrawMark(drawList, ImVec2(windowPos.x + 10_lp, windowPos.y + std::round(0.5f * (GetMenuBarHeight() - markHeight))), markHeight);
+
+      TitleBarLayout titleBar = {.caption = ToTitleBarRect(windowPos, barMax)};
+      if (m_TitleBar.IsEnabled()) {
+         m_TitleBar.DrawWindowButtons(titleBar, barMax.x, windowPos.y, GetMenuBarHeight());
+      }
+      m_TitleBar.SetLayout(std::move(titleBar));
+
+      const CompileProgress progress = m_AssetDatabase.GetCompileProgress();
+      const std::string project = Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory().filename());
+      const std::string count = std::format("{} of {} sources", progress.importedCount, progress.sourceCount);
+      const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
+      const std::string time = std::format("{}:{:02}", seconds / 60, seconds % 60);
+      const char* explanation = "Sources that are new, have changed, or whose importer has been updated since the project was last opened are compiled before the scene opens.";
+
+      const float width = std::min(480_lp, windowSize.x - 32_lp);
+      const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
+      const float blockHeight = 5.0f * lineHeight + ImGui::GetFrameHeight();
+      const float left = windowPos.x + std::round(0.5f * (windowSize.x - width));
+      ImGui::SetCursorScreenPos(ImVec2(left, windowPos.y + std::round(0.5f * (windowSize.y - blockHeight))));
+      ImGui::PushTextWrapPos(left + width - windowPos.x);
+      {
+         const ScopedFont font(nullptr, Theme::HeadingFontSize);
+         ImGui::TextUnformatted(std::format("Opening {}", project).c_str());
+      }
+      ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y));
+      ImGui::TextUnformatted("Compiling assets...");
+      ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y));
+      const float fraction = progress.sourceCount > 0 ? static_cast<float>(progress.importedCount) / static_cast<float>(progress.sourceCount) : 0.0f;
+      {
+         const ScopedColor bar(ImGuiCol_PlotHistogram, Theme::Accent);
+         ImGui::ProgressBar(fraction, ImVec2(width, 0.0f), count.c_str());
+      }
+      ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y));
+      {
+         const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+         ImGui::TextUnformatted(time.c_str());
+         ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y + 0.5f * lineHeight));
+         ImGui::TextWrapped("%s", explanation);
+      }
+      ImGui::PopTextWrapPos();
+   }
+   ImGui::End();
 }
 
 
