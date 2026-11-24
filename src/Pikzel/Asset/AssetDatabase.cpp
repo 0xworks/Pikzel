@@ -55,9 +55,9 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 6; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips
+constexpr uint32_t s_GltfImporterVersion = 7; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh
 constexpr std::string_view s_FbxImporter = "fbx";
-constexpr uint32_t s_FbxImporterVersion = 3; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips
+constexpr uint32_t s_FbxImporterVersion = 4; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 constexpr std::string_view s_GraphImporter = "graph";

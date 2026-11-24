@@ -296,14 +296,14 @@ ImportPrimitive(ImportContext& context, const fastgltf::Primitive& primitive, Me
       GenerateFlatNormals(vertices, skinVertices, indices);
    }
 
-   // Tangents are only needed by normal maps and anisotropy, and generating them is slow on
-   // large meshes, so they are only generated where a material will use them (NeedsTangents). glTF says tangents in the
-   // file must be used as they are, even when normals were generated.
-   const bool needsTangents = primitive.materialIndex && *primitive.materialIndex < context.model.materials.size() && NeedsTangents(context.model.materials[*primitive.materialIndex]);
-   if (needsTangents && !tangents) {
+   // Tangents are needed by normal maps and anisotropy. They are generated for every primitive
+   // with texture coordinates, not only those whose imported material uses them: a material
+   // that does can be assigned later, and the vertex has room for a tangent either way. glTF
+   // says tangents in the file must be used as they are, even when normals were generated.
+   if (!tangents) {
       if (uvs) {
          GenerateTangents(vertices, skinVertices, indices);
-      } else {
+      } else if (primitive.materialIndex && *primitive.materialIndex < context.model.materials.size() && NeedsTangents(context.model.materials[*primitive.materialIndex])) {
          context.ignoredFeatures.insert("normal maps on primitives without texture coordinates");
       }
    }

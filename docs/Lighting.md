@@ -8,7 +8,7 @@ This document describes how surfaces are lit: the lights a model brings with it,
 |---|---|---|
 | `LightData`, `LightType` | `Asset/ModelData.h`, `Asset/LightType.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
 | glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
-| Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for normal-mapped primitives. |
+| Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for primitives with texture coordinates. |
 | `MaterialData`, `MaterialAsset` | `Asset/ModelData.h`, `Asset/AssetTypes.h` | A material's OpenPBR parameters, as imported and as compiled. |
 | `Pbr.slang` | `Renderer/Shaders/` | The OpenPBR BRDF, light evaluation, image-based lighting and emission. No resource bindings, so it can be read on its own. |
 | `ToneMap.slang` | `Renderer/Shaders/` | The tone mapping pass: reads the view's HDR target and writes display values. |
@@ -213,7 +213,7 @@ which keeps *α_t² + α_b² = 2r⁴*: the average roughness stays the same what
 
 The prefiltered environment and the split-sum table are isotropic, so environment light needs approximations. The reflection is looked up along a **bent reflection vector** (McAuley's approximation, as in Filament and Unreal): the normal is bent towards the direction across the grooves, so the reflection swings along the streak as the view moves. The bend is scaled down for smooth surfaces, where the stretch is too small to see. The lobe's albedo, for layering and multiple scattering, is the table's at the average roughness *r*. The white furnace test measures what that costs: for a white metal of roughness 0.5 and anisotropy 0.8, within 1% from most views, but 2.6% too bright seen at *N·V* = 0.25 along the tangent. The alphas' geometric mean and the alpha along the view were tried as the table's roughness instead, and were worse elsewhere.
 
-The tangent is `geometry_tangent`: the mesh's tangent (MikkTSpace, generated at import for every material that is anisotropic or has a normal map), turned about the normal by the material's tangent rotation, and, where the material has an anisotropy texture (from `KHR_materials_anisotropy`), by the direction in the texture's red and green channels, whose blue channel scales the anisotropy. It is made perpendicular to the normal-mapped normal, so the frame stays orthonormal on a bumpy surface.
+The tangent is `geometry_tangent`: the mesh's tangent (MikkTSpace, generated at import for every mesh with texture coordinates), turned about the normal by the material's tangent rotation, and, where the material has an anisotropy texture (from `KHR_materials_anisotropy`), by the direction in the texture's red and green channels, whose blue channel scales the anisotropy. It is made perpendicular to the normal-mapped normal, so the frame stays orthonormal on a bumpy surface.
 
 ### Thin film
 
@@ -383,6 +383,7 @@ Two details make the frame match:
 
 - **In the importer:** MikkTSpace is given texture coordinates with *v* flipped. glTF puts (0, 0) at the top left of an image, while tangent-space normal maps follow the OpenGL convention, in which the bitangent points up the image.
 - **In the shader:** MikkTSpace's own recipe is followed. The bitangent is rebuilt per pixel from the interpolated normal and tangent, which are not normalised first, and only the final normal is normalised. The vertex shader does normalise both after transforming them: the inverse transpose shrinks normals where the model matrix stretches tangents, and MikkTSpace's frames are defined for unit vectors.
+- **Without tangents:** a mesh with no texture coordinates has zero tangents, so a normal map assigned to it has no frame and is ignored. Decoding it anyway would give z times the vertex normal, and z is 0 wherever a texel's x and y reach unit length, so normalising would give NaN: a speck that the HDR clamp turns into the brightest value the target holds and bloom into a glowing dot.
 
 Only x and y are read from a normal map; the shader rebuilds z as sqrt(1 - x² - y²). A tangent-space normal has unit length and points out of the surface, so z carries no information of its own, and two-channel normal maps (BC5, which DDS assets usually use) rely on that: they spend all their bits on x and y. Rebuilding z for every normal map keeps one code path. For an RGB map it gives the same normal wherever the stored one is unit length, and a slightly flatter one in heavily filtered mip levels, whose averaged normals are shorter.
 
