@@ -55,9 +55,9 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 7; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh
+constexpr uint32_t s_GltfImporterVersion = 8; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared
 constexpr std::string_view s_FbxImporter = "fbx";
-constexpr uint32_t s_FbxImporterVersion = 4; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh
+constexpr uint32_t s_FbxImporterVersion = 5; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 constexpr std::string_view s_GraphImporter = "graph";
@@ -650,6 +650,63 @@ RemoveCompiledAssets(const std::filesystem::path& compiledDirectory, const std::
 }
 
 
+// The texture an image file that a model uses is compiled into, if the model can share it (see
+// FindImageFileTexture). It can if the file is a texture source, in the Assets folder with a
+// .meta file, whose texture is what the model would have made of the file itself: in the color
+// space the model needs it in, with mip levels. Otherwise the model compiles its own copy,
+// which is never wrong for it.
+//
+// Whether the model shares the texture depends on the image file's .meta, so the .meta is added
+// to the model's inputs, shared or not: changing the image's settings recompiles the model,
+// which then shares the texture or stops sharing it. Its texture's contents do not depend on
+// the model, nor the model on them, so either source can be compiled first, or alone.
+std::optional<AssetId>
+FindTextureSource(const std::filesystem::path& assetsDirectory, const std::filesystem::path& file, const ColorSpace colorSpace, std::vector<std::filesystem::path>& inputs) {
+   if (FindImporter(file) != AssetImporter::Texture) {
+      return std::nullopt;
+   }
+   // weakly_canonical gives the names their real case, as a model file may spell its images'
+   // paths with another case than the files have, which Windows does not mind.
+   std::error_code assetsError;
+   std::error_code fileError;
+   const std::filesystem::path assets = std::filesystem::weakly_canonical(assetsDirectory, assetsError);
+   const std::filesystem::path canonicalFile = std::filesystem::weakly_canonical(file, fileError);
+   if (assetsError || fileError) {
+      return std::nullopt;
+   }
+   const std::filesystem::path relative = canonicalFile.lexically_relative(assets);
+   if (relative.empty() || *relative.begin() == "..") {
+      return std::nullopt;
+   }
+   const std::filesystem::path metaPath = GetMetaPath(assetsDirectory / relative);
+   if (std::error_code error; !std::filesystem::exists(metaPath, error)) {
+      return std::nullopt;
+   }
+   inputs.push_back(metaPath);
+
+   MetaFile meta;
+   try {
+      meta = ReadMeta(ReadTextFile(metaPath), AssetImporter::Texture);
+   } catch (const std::exception&) {
+      // The image file's own compile reports what is wrong with its .meta.
+      return std::nullopt;
+   }
+   const std::string name = Filesystem::ToUtf8(relative.generic_u8string());
+   const auto colorSpaceName = [](const ColorSpace space) {
+      return space == ColorSpace::Srgb ? "sRGB" : "linear";
+   };
+   if (meta.textureSettings.colorSpace != colorSpace) {
+      PKZL_CORE_LOG_WARN("'{}' is used as {} by the model, but its import settings make it {}, so the model compiles a copy of its own. If the settings are wrong, correct them to share one texture.", name, colorSpaceName(colorSpace), colorSpaceName(meta.textureSettings.colorSpace));
+      return std::nullopt;
+   }
+   if (!meta.textureSettings.isMipmapped) {
+      PKZL_CORE_LOG_INFO("'{}' is compiled without mip levels, so the model compiles a copy of its own, with them", name);
+      return std::nullopt;
+   }
+   return meta.id;
+}
+
+
 template<typename T>
 AssetInfo
 Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
@@ -965,7 +1022,10 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
       // The main asset first, so that it is always assets[0].
       if (IsModelImporter(source.importer)) {
          const bool isGltf = source.importer == AssetImporter::Gltf;
-         ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath) : ImportFbx(sourcePath), source.id, Filesystem::ToUtf8(source.path.stem()), *outcome.settings);
+         const FindImageFileTexture findTexture = [&](const std::filesystem::path& file, const ColorSpace colorSpace) {
+            return FindTextureSource(assetsDirectory, file, colorSpace, inputs);
+         };
+         ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath, findTexture) : ImportFbx(sourcePath, findTexture), source.id, Filesystem::ToUtf8(source.path.stem()), *outcome.settings);
          for (std::filesystem::path& dependency : isGltf ? ListGltfDependencies(sourcePath) : ListFbxDependencies(sourcePath)) {
             inputs.push_back(std::move(dependency));
          }

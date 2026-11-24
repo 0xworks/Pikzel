@@ -583,12 +583,19 @@ SplitModel(ModelData model, const AssetId sourceId, std::string name, const Mode
    ImportedModel result;
    KeyMaker keys;
 
-   // Textures first, then materials, then meshes: each refers to the ones before.
+   // Textures first, then materials, then meshes: each refers to the ones before. A shared
+   // texture is another source's asset, so it is referred to, not made; its key is still taken,
+   // so that the ids of the model's other textures do not change when it starts or stops
+   // sharing one.
    std::vector<AssetId> textureIds;
    for (std::size_t i = 0; i < model.images.size(); ++i) {
-      ImageData& image = model.images[i];
-      std::string key = keys.MakeKey("Texture", image.name, i);
-      ImportedAsset<TextureAsset>& texture = result.textures.emplace_back(MakeSubAsset(sourceId, std::move(key), std::move(image)));
+      ModelImage& image = model.images[i];
+      std::string key = keys.MakeKey("Texture", image.image.name, i);
+      if (image.sharedTexture) {
+         textureIds.push_back(*image.sharedTexture);
+         continue;
+      }
+      ImportedAsset<TextureAsset>& texture = result.textures.emplace_back(MakeSubAsset(sourceId, std::move(key), std::move(image.image)));
       textureIds.push_back(texture.id);
    }
 

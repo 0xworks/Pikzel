@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -361,7 +362,7 @@ TEST_CASE("FBX materials and textures are imported", "[asset][fbx]") {
       CHECK(material.geometryOpacity == 1.0f);
       CHECK(material.alphaMode == pk::AlphaMode::Opaque);
 
-      const pk::ImageData& image = model.images[*material.baseColorImage];
+      const pk::ImageData& image = model.images[*material.baseColorImage].image;
       CHECK(image.width == 2);
       CHECK(image.height == 2);
       CHECK(image.colorSpace == pk::ColorSpace::Srgb);
@@ -396,9 +397,28 @@ TEST_CASE("FBX materials and textures are imported", "[asset][fbx]") {
       // roughness (green) 0. Read as roughness without inverting, it would be 255.
       REQUIRE(material.metalnessRoughnessImage);
       CHECK(material.specularRoughness == 1.0f);
-      const pk::ImageData& packed = model.images[*material.metalnessRoughnessImage];
+      const pk::ImageData& packed = model.images[*material.metalnessRoughnessImage].image;
       CHECK(packed.colorSpace == pk::ColorSpace::Linear);
       CHECK(packed.texels[1] == std::byte{0});
+   }
+
+   SECTION("An image file whose texture the caller has is shared, not decoded") {
+      WriteFile(directory.GetPath() / "Test.fbx", s_Fbx);
+      const pk::AssetId checkerId{.High = 7, .Low = 7};
+      std::vector<std::pair<std::filesystem::path, pk::ColorSpace>> asked;
+      const pk::ModelData model = pk::ImportFbx(directory.GetPath() / "Test.fbx", [&](const std::filesystem::path& file, const pk::ColorSpace colorSpace) {
+         asked.emplace_back(file, colorSpace);
+         return std::optional(checkerId);
+      });
+
+      REQUIRE(asked.size() == 1);
+      CHECK(std::filesystem::equivalent(asked[0].first, directory.GetPath() / "checker.tga"));
+      CHECK(asked[0].second == pk::ColorSpace::Srgb);
+      REQUIRE(model.materials[0].baseColorImage);
+      const pk::ModelImage& image = model.images[*model.materials[0].baseColorImage];
+      CHECK(image.sharedTexture == checkerId);
+      CHECK(image.image.colorSpace == pk::ColorSpace::Srgb);
+      CHECK(image.image.texels.empty());
    }
 
    SECTION("A texture that cannot be found is left out, and the color used instead") {

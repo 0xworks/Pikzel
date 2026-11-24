@@ -69,11 +69,14 @@
 // Model and texture sources have import settings; an HDR, graph, mask, material or ragdoll
 // source's .meta holds only its id.
 //
-// A texture source is an image file used on its own, by materials authored in the editor. An
-// image file does not say whether its values are colors or data, so its .meta does (see
-// TextureImportSettings). Images that a model file uses are textures of their own too: the model
-// still compiles its own copies, in the color spaces its materials need, so that it does not
-// depend on how its images happen to be set up.
+// A texture source is an image file, compiled into a texture that materials authored in the
+// editor use. An image file does not say whether its values are colors or data, so its .meta
+// does (see TextureImportSettings). A model file's images in the Assets folder are texture
+// sources too, and the model's materials share their textures rather than the model compiling
+// copies, so that models using one image share one texture. A model needs each image in a color
+// space, though, which the image's settings may not give (the guess from its name can be
+// wrong), and then the model compiles a copy of its own, which is always right for it. Images
+// embedded in the model file, or outside the Assets folder, are always the model's own.
 //
 // A graph file fails to compile if it has errors, or is not an animation graph: the only kind
 // of graph the engine runs so far. Its errors are those the graph editor shows on its nodes.
@@ -82,7 +85,8 @@
 // ---------
 // After compiling a source, the database writes an import record to
 // Library/Imports/<source id>.json: the size and modification time of the source and of
-// every file it reads (a .gltf's .bin and image files, an .fbx's external textures), a hash of the .meta's contents, the
+// every file it reads (a .gltf's .bin and image files, an .fbx's external textures, and the .meta
+// files of the image files it could share), a hash of the .meta's contents, the
 // importer's and compiled format's versions, and the assets produced. A source is stale,
 // and needs compiling, if any of those differ from what is on disk now, or a produced
 // asset's file is missing. Sizes and times are cheap to check, so checking a large project

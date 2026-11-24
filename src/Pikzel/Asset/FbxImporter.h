@@ -41,7 +41,9 @@ namespace Pikzel {
 //    the file says, then by file name next to the FBX file and in a Textures folder beside
 //    or above it, as files exported on another machine often hold paths that only existed
 //    there. A texture that cannot be found is left out with a warning, rather than failing
-//    the import. PNG, JPEG and TGA are decoded;
+//    the import. PNG, JPEG and TGA are decoded, except an external file that findTexture (if
+//    given) says is compiled already, whose texture the model shares instead (see
+//    FindImageFileTexture);
 //  - skins: each skin deformer becomes a skin, with each cluster's bone a joint and its
 //    geometry-to-bone matrix the inverse bind matrix. Vertices keep their four largest
 //    weights, scaled to sum to 1;
@@ -57,7 +59,7 @@ namespace Pikzel {
 // MaterialData holds (such as transmission).
 //
 // Throws std::runtime_error if the file cannot be read or is not a valid FBX file.
-ModelData ImportFbx(const std::filesystem::path& path);
+ModelData ImportFbx(const std::filesystem::path& path, const FindImageFileTexture& findTexture = {});
 
 // The external texture files that the FBX file at path uses, as absolute paths, found as
 // ImportFbx finds them. Embedded textures and files that cannot be found are not listed. The

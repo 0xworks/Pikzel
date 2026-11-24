@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/LightType.h"
 
@@ -7,6 +8,8 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -432,6 +435,25 @@ struct AnimationData {
    std::vector<AnimationChannelData> channels;
 };
 
+// An image a model's materials use. Usually decoded by the importer, the model's own copy.
+// But an image read from a file of its own may already be compiled into a texture asset (in a
+// project, image files are texture sources, see AssetDatabase.h), and then the model refers to
+// that texture rather than holding a second copy (see FindImageFileTexture).
+struct ModelImage {
+   // The name and color space are always set; the size and texels only when the image is the
+   // model's own, without a sharedTexture.
+   ImageData image;
+   // The texture asset the image file was compiled into, when the model shares it.
+   std::optional<AssetId> sharedTexture;
+};
+
+// Asked by an importer, for each image file a model's materials use, whether the file is
+// already compiled into a texture the model can share. file is the image's absolute path, and
+// colorSpace what the material slot needs. Returns the texture's id, in which case the importer
+// does not decode the file, or nothing, in which case it does. Images embedded in the model
+// file, or packed from several files, are never asked about.
+using FindImageFileTexture = std::function<std::optional<AssetId>(const std::filesystem::path& file, ColorSpace colorSpace)>;
+
 struct ModelData {
    std::vector<MeshVertex> vertices;
    std::vector<uint32_t> indices;
@@ -441,7 +463,7 @@ struct ModelData {
 
    std::vector<MeshData> meshes;
    std::vector<MaterialData> materials;
-   std::vector<ImageData> images;
+   std::vector<ModelImage> images;
    std::vector<LightData> lights;
    std::vector<SkinData> skins;
    std::vector<AnimationData> animations;

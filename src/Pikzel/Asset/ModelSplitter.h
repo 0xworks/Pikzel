@@ -110,7 +110,9 @@ struct ImportedModel {
 
 // Splits an imported model into stand-alone assets: a ModelAsset, whose id is sourceId,
 // for its node hierarchy, and a MeshAsset, MaterialAsset and TextureAsset for each of its
-// meshes, materials and images, with references by index replaced by references by id.
+// meshes, materials and images, with references by index replaced by references by id. An
+// image the model shares with an image file (ModelImage::sharedTexture) becomes no asset of
+// its own: its materials refer to the image file's texture.
 //
 // The nodes its skins use become SkeletonAssets. A skeleton is made of a skin's joints and
 // the nodes between them and their nearest common ancestor; skins whose joints are connected
