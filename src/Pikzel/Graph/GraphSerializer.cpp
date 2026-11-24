@@ -36,7 +36,9 @@ constexpr std::string_view s_FormatName = "Pikzel Graph";
 //     "graph.parameter" node, whose property "parameter" became "input", became "graph.input".
 //     The child graph interface nodes, which had been "graph.input" and "graph.output", became
 //     "graph.interfaceInput" and "graph.interfaceOutput".
-constexpr int64_t s_FormatVersion = 2;
+//  3: links' "conditions" (a state machine transition's list of conditions, all of which had
+//     to hold) became "conditionGroups", a list of groups of conditions, any of which may hold.
+constexpr int64_t s_FormatVersion = 3;
 
 using PinRenames = std::vector<std::pair<std::string, std::string>>;
 
@@ -87,11 +89,50 @@ MigrateFromVersion1(Json& graph, const bool isRoot) {
 }
 
 
+// Brings a version 2 graph, and the graphs nested in it, to version 3 (see s_FormatVersion): a
+// link's list of conditions becomes the only group of its condition groups, which means the same.
+void
+MigrateFromVersion2(Json& graph) {
+   if (!graph.is_object()) {
+      return;
+   }
+   if (const auto links = graph.find("links"); links != graph.end() && links->is_array()) {
+      for (Json& link : *links) {
+         const auto properties = link.is_object() ? link.find("properties") : link.end();
+         if (properties == link.end() || !properties->is_object()) {
+            continue;
+         }
+         if (const auto conditions = properties->find("conditions"); conditions != properties->end()) {
+            Json groups = Json::array();
+            if (conditions->is_array() && !conditions->empty()) {
+               groups.push_back(Json{{"conditions", std::move(*conditions)}});
+            }
+            properties->erase("conditions");
+            (*properties)["conditionGroups"] = std::move(groups);
+         }
+      }
+   }
+   if (const auto nodes = graph.find("nodes"); nodes != graph.end() && nodes->is_array()) {
+      for (Json& node : *nodes) {
+         const auto children = node.is_object() ? node.find("children") : node.end();
+         if (children != node.end() && children->is_object()) {
+            for (Json& child : *children) {
+               MigrateFromVersion2(child);
+            }
+         }
+      }
+   }
+}
+
+
 // Brings a document of an older format version to the current one, a version at a time.
 void
 MigrateDocument(Json& document, const int64_t version) {
    if (version < 2) {
       MigrateFromVersion1(document, true);
+   }
+   if (version < 3) {
+      MigrateFromVersion2(document);
    }
 }
 

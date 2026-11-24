@@ -391,8 +391,7 @@ enum class TransitionTest : uint8_t {
    Less,
 };
 
-// One test of a graph input. A transition fires only when all of its conditions hold: for
-// "either", make two transitions.
+// One test of a graph input.
 struct TransitionCondition {
    // The graph input, by name.
    std::string Input;
@@ -401,14 +400,25 @@ struct TransitionCondition {
    float Value = 0.0f;
 };
 
+// Conditions that must all hold together: one reason for a transition to fire, such as "grounded
+// and jump fired".
+struct TransitionConditionGroup {
+   std::vector<TransitionCondition> Conditions;
+};
+
 // The properties of a link between states: the transition from the state it leaves to the one it
 // enters.
 //
-// A transition fires when its conditions all hold and, if it is At End, when the state it leaves
+// A transition's conditions are in groups. It can fire when any group holds, and a group holds
+// when all of its conditions do: "(A and B) or C" is the groups [A, B] and [C]. Any mix of "and"
+// and "or" can be written this way, and there is no precedence to get wrong.
+//
+// A transition fires when its conditions hold and, if it is At End, when the state it leaves
 // is within the transition's duration of its end, for "play this, then that". At most one
 // transition fires from a state in an update: the first, by priority (lowest first), then by the
 // order the transitions were made in, whose conditions hold. A transition with no conditions that
-// is not At End would fire as soon as its state was entered, so it is refused.
+// is not At End would fire as soon as its state was entered, so it is refused, and so is an empty
+// group, which would always hold and make the other groups pointless.
 //
 // While it runs, both states play, and their poses are cross-faded linearly over the duration.
 // A transition is not interrupted: once it starts, it finishes, and the state it enters decides
@@ -422,7 +432,7 @@ struct AnimationTransition {
    // Whether it waits for the state it leaves to near its end (see above).
    bool IsAtEnd = false;
    uint32_t Priority = 0;
-   std::vector<TransitionCondition> Conditions;
+   std::vector<TransitionConditionGroup> ConditionGroups;
 };
 
 struct StateMachineNode {};

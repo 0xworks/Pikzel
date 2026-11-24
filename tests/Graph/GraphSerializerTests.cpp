@@ -209,7 +209,7 @@ TEST_CASE("Version 1 files, from before parameters were called graph inputs, are
          old.replace(at, from.size(), to);
       }
    };
-   replaceAll(R"("version": 2)", R"("version": 1)");
+   replaceAll(R"("version": 3)", R"("version": 1)");
    replaceAll(R"("graph.input")", R"("graph.parameter")");
    replaceAll(R"("graph.interfaceInput")", R"("graph.input")");
    replaceAll(R"("graph.interfaceOutput")", R"("graph.output")");
@@ -228,7 +228,7 @@ TEST_CASE("Nodes saved by a newer version of their type are kept as saved", "[Gr
    const pk::NodeRegistry registry = CreateRegistry();
    const std::string text = R"({
    "format": "Pikzel Graph",
-   "version": 2,
+   "version": 3,
    "kind": "test.outer",
    "nodes": [
       {
@@ -332,7 +332,7 @@ TEST_CASE("Malformed graph files are rejected or loaded with warnings", "[Graph]
 
    CHECK_THROWS_WITH(pk::DeserializeGraph("{", registry, diagnostics), ContainsSubstring("not valid JSON"));
    CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Scene", "version": 1})", registry, diagnostics), ContainsSubstring("not a graph file"));
-   CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Graph", "version": 99, "kind": "test.outer"})", registry, diagnostics), ContainsSubstring("up to version 2"));
+   CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Graph", "version": 99, "kind": "test.outer"})", registry, diagnostics), ContainsSubstring("up to version 3"));
    CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value"}, {"id": 1, "type": "test.value"}])"), ContainsSubstring("node 1: the id 1 is used by more than one node"));
    CHECK_THROWS_WITH(load(R"("nodes": [{"type": "test.value"}])"), ContainsSubstring("node 0: a node needs an 'id'"));
    CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value", "properties": {"value": "fast"}}])"), ContainsSubstring("node 1:"));

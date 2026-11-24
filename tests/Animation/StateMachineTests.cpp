@@ -5,6 +5,7 @@
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -136,7 +137,14 @@ struct StateMachineFixture {
 // A transition that fires while the Bool input is on.
 pk::AnimationTransition
 WhenOn(const std::string& input, const float duration = 0.2f) {
-   return {.Duration = duration, .Conditions = {{.Input = input, .Test = pk::TransitionTest::IsTrue}}};
+   return {.Duration = duration, .ConditionGroups = {{.Conditions = {{.Input = input, .Test = pk::TransitionTest::IsTrue}}}}};
+}
+
+
+// A transition that fires when any of the groups of conditions holds.
+pk::AnimationTransition
+WhenAny(std::vector<pk::TransitionConditionGroup> groups) {
+   return {.Duration = 0.0f, .ConditionGroups = std::move(groups)};
 }
 
 
@@ -186,9 +194,9 @@ TEST_CASE("A state machine compiles its states, transitions and conditions", "[a
    pk::AnimationTransition toWalk = WhenOn("moving");
    toWalk.Priority = 1;
    fixture.AddTransition(idle, walk, toWalk);
-   fixture.AddTransition(idle, run, {.Priority = 0, .Conditions = {{.Input = "speed", .Test = pk::TransitionTest::Greater, .Value = 3.0f}}});
+   fixture.AddTransition(idle, run, {.Priority = 0, .ConditionGroups = {{.Conditions = {{.Input = "speed", .Test = pk::TransitionTest::Greater, .Value = 3.0f}}}}});
    fixture.AddTransition(walk, idle, {.Duration = 0.5f, .IsAtEnd = true});
-   fixture.AddTransition(run, idle, {.Conditions = {{.Input = "moving", .Test = pk::TransitionTest::IsFalse}}});
+   fixture.AddTransition(run, idle, {.ConditionGroups = {{.Conditions = {{.Input = "moving", .Test = pk::TransitionTest::IsFalse}}}}});
 
    const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
    REQUIRE(compiled.GetStateMachines().size() == 1);
@@ -209,8 +217,10 @@ TEST_CASE("A state machine compiles its states, transitions and conditions", "[a
    REQUIRE(machine.states[0].transitionCount == 2);
    const pk::AnimationStateTransition& first = machine.transitions[machine.states[0].firstTransition];
    CHECK(first.target == 2);
-   REQUIRE(first.conditionCount == 1);
-   const pk::AnimationTransitionCondition& condition = machine.conditions[first.firstCondition];
+   REQUIRE(first.groupCount == 1);
+   const pk::AnimationConditionGroup& group = machine.groups[first.firstGroup];
+   REQUIRE(group.conditionCount == 1);
+   const pk::AnimationTransitionCondition& condition = machine.conditions[group.firstCondition];
    CHECK(condition.test == pk::TransitionTest::Greater);
    CHECK(condition.threshold == 3.0f);
    CHECK(condition.value == *compiled.FindInput("speed"));
@@ -219,7 +229,7 @@ TEST_CASE("A state machine compiles its states, transitions and conditions", "[a
    const pk::AnimationStateTransition& atEnd = machine.transitions[machine.states[1].firstTransition];
    CHECK(atEnd.isAtEnd);
    CHECK(atEnd.duration == 0.5f);
-   CHECK(atEnd.conditionCount == 0);
+   CHECK(atEnd.groupCount == 0);
    // Each state's pose may be the one blended into a buffer during a transition.
    CHECK(compiled.GetPoseBufferCount() == 1);
 }
@@ -259,6 +269,12 @@ TEST_CASE("A state machine reports what it cannot compile", "[animation][graph][
    SECTION("A transition with no conditions that is not At End") {
       fixture.SetEntry(idle);
       fixture.AddTransition(idle, walk, {});
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasError(diagnostics, {fixture.machine, idle}));
+   }
+   SECTION("A condition group with no conditions") {
+      fixture.SetEntry(idle);
+      fixture.AddTransition(idle, walk, WhenAny({{.Conditions = {{.Input = "moving"}}}, {}}));
       CHECK_FALSE(fixture.Compile(diagnostics).has_value());
       CHECK(HasError(diagnostics, {fixture.machine, idle}));
    }
@@ -455,7 +471,7 @@ TEST_CASE("A trigger can only be tested by transitions", "[animation][graph][sta
    const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
    const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
    fixture.SetEntry(walk);
-   fixture.AddTransition(walk, strafe, {.Conditions = {{.Input = "jump", .Test = pk::TransitionTest::IsFalse}}});
+   fixture.AddTransition(walk, strafe, {.ConditionGroups = {{.Conditions = {{.Input = "jump", .Test = pk::TransitionTest::IsFalse}}}}});
    std::vector<pk::Diagnostic> diagnostics;
    CHECK_FALSE(fixture.Compile(diagnostics).has_value());
    CHECK(HasError(diagnostics, {fixture.machine, walk}));
@@ -559,7 +575,7 @@ TEST_CASE("A compiled state machine survives being written and read", "[animatio
    const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
    const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
    fixture.SetEntry(walk);
-   fixture.AddTransition(walk, strafe, {.Duration = 0.3f, .IsSynchronised = true, .Conditions = {{.Input = "go"}, {.Input = "jump"}}});
+   fixture.AddTransition(walk, strafe, {.Duration = 0.3f, .IsSynchronised = true, .ConditionGroups = {{.Conditions = {{.Input = "go"}, {.Input = "jump"}}}, {.Conditions = {{.Input = "go", .Test = pk::TransitionTest::IsFalse}}}}});
    fixture.AddTransition(strafe, walk, {.IsAtEnd = true});
 
    const pk::AnimationGraphAsset asset{.name = "Machine", .graph = fixture.CompileOrFail()};
@@ -575,7 +591,7 @@ TEST_CASE("A state machine's transitions and their conditions are saved in the g
    const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
    const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
    fixture.SetEntry(walk);
-   fixture.AddTransition(walk, strafe, {.Duration = 0.4f, .Priority = 3, .Conditions = {{.Input = "speed", .Test = pk::TransitionTest::Less, .Value = 0.5f}}});
+   fixture.AddTransition(walk, strafe, {.Duration = 0.4f, .Priority = 3, .ConditionGroups = {{.Conditions = {{.Input = "speed", .Test = pk::TransitionTest::Less, .Value = 0.5f}}}, {.Conditions = {{.Input = "speed", .Test = pk::TransitionTest::Greater, .Value = 2.0f}}}}});
 
    std::vector<pk::Diagnostic> diagnostics;
    const pk::Graph read = pk::DeserializeGraph(pk::SerializeGraph(fixture.graph, fixture.registry), fixture.registry, diagnostics);
@@ -586,9 +602,88 @@ TEST_CASE("A state machine's transitions and their conditions are saved in the g
    const auto& transition = std::any_cast<const pk::AnimationTransition&>(link->properties);
    CHECK(transition.Duration == 0.4f);
    CHECK(transition.Priority == 3);
-   REQUIRE(transition.Conditions.size() == 1);
-   CHECK(transition.Conditions[0].Input == "speed");
-   CHECK(transition.Conditions[0].Test == pk::TransitionTest::Less);
-   CHECK(transition.Conditions[0].Value == 0.5f);
+   REQUIRE(transition.ConditionGroups.size() == 2);
+   REQUIRE(transition.ConditionGroups[0].Conditions.size() == 1);
+   CHECK(transition.ConditionGroups[0].Conditions[0].Input == "speed");
+   CHECK(transition.ConditionGroups[0].Conditions[0].Test == pk::TransitionTest::Less);
+   CHECK(transition.ConditionGroups[0].Conditions[0].Value == 0.5f);
+   REQUIRE(transition.ConditionGroups[1].Conditions.size() == 1);
+   CHECK(transition.ConditionGroups[1].Conditions[0].Test == pk::TransitionTest::Greater);
    CHECK(std::any_cast<const pk::ClipStateNode&>(states.FindNode(strafe)->properties).Name == "Strafe");
+}
+
+
+TEST_CASE("A transition fires when any of its condition groups holds", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("grounded");
+   fixture.AddTriggerInput("jump");
+   fixture.AddFloatInput("fall");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   fixture.SetEntry(walk);
+   // (grounded and jump) or fall > 1
+   fixture.AddTransition(walk, strafe, WhenAny({
+                                          {.Conditions = {{.Input = "grounded"}, {.Input = "jump"}}},
+                                          {.Conditions = {{.Input = "fall", .Test = pk::TransitionTest::Greater, .Value = 1.0f}}},
+                                       }));
+   const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
+   const Clips clips;
+
+   SECTION("Part of a group is not enough") {
+      pk::AnimationGraphInstance instance(compiled);
+      instance.SetInput("jump", true);
+      instance.Update(clips.For(instance), 0.0f);
+      CHECK(InspectMachine(instance).currentState == 0u);
+      instance.SetInput("grounded", true);
+      instance.SetInput("fall", 0.5f);
+      instance.Update(clips.For(instance), 0.0f);
+      CHECK(InspectMachine(instance).currentState == 0u);
+   }
+   SECTION("The whole of the first group") {
+      pk::AnimationGraphInstance instance(compiled);
+      instance.SetInput("grounded", true);
+      instance.SetInput("jump", true);
+      instance.Update(clips.For(instance), 0.0f);
+      CHECK(InspectMachine(instance).currentState == 1u);
+   }
+   SECTION("The second group alone") {
+      pk::AnimationGraphInstance instance(compiled);
+      instance.SetInput("fall", 2.0f);
+      instance.Update(clips.For(instance), 0.0f);
+      CHECK(InspectMachine(instance).currentState == 1u);
+   }
+}
+
+
+TEST_CASE("Version 2 graph files, whose transitions had one list of conditions, are migrated", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("go");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   fixture.SetEntry(walk);
+   fixture.AddTransition(walk, strafe, WhenOn("go"));
+   fixture.AddTransition(strafe, walk, {.IsAtEnd = true});
+   const std::string current = pk::SerializeGraph(fixture.graph, fixture.registry);
+
+   // As version 2 wrote it: each transition's one group as a plain list of conditions, and none
+   // as an empty list.
+   pk::Json old = pk::Json::parse(current);
+   old["version"] = 2;
+   for (pk::Json& node : old["nodes"]) {
+      if (!node.contains("children")) {
+         continue;
+      }
+      for (pk::Json& link : node["children"]["states"]["links"]) {
+         pk::Json& properties = link["properties"];
+         const pk::Json groups = properties["conditionGroups"];
+         properties.erase("conditionGroups");
+         properties["conditions"] = groups.empty() ? pk::Json::array() : groups[0]["conditions"];
+      }
+   }
+   REQUIRE(old.dump().find("conditionGroups") == std::string::npos);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const pk::Graph loaded = pk::DeserializeGraph(old.dump(), fixture.registry, diagnostics);
+   CHECK(diagnostics.empty());
+   CHECK(pk::SerializeGraph(loaded, fixture.registry) == current);
 }
