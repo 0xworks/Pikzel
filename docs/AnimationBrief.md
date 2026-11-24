@@ -358,7 +358,7 @@ Catch2 tests for the parts that are pure functions and easy to get subtly wrong:
 
 ## Build order
 
-Each step ends with something visible in the `ModelViewer` example or the editor, using the glTF samples in `X:\PikzelProjects`.
+Each step ends with something visible in the `ModelViewer` example or the editor, using sample glTF models.
 
 1. **Skeleton and skin import; GPU skinning of the rest pose.** Joint indices and weights in the vertex format, compute skinning, skeleton debug draw.
 2. **Clips and playback.** Clip import with resampling, `SampleClip`, an `Animator` that plays one clip with loop and speed. Timeline in the editor.

@@ -419,7 +419,7 @@ TEST_CASE("glTF specular weight and color are imported", "[asset][gltf]") {
    CHECK(cloth.specularColorImage == 0u);
    // One image serves both, imported once, as sRGB for the color.
    REQUIRE(model.images.size() == 1);
-   CHECK(model.images[0].colorSpace == pk::ColorSpace::Srgb);
+   CHECK(model.images[0].image.colorSpace == pk::ColorSpace::Srgb);
 
    const pk::MaterialData& plain = model.materials[1];
    CHECK(plain.specularWeight == 1.0f);

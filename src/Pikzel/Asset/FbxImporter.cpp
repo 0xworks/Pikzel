@@ -89,6 +89,8 @@ struct ImportContext {
    const ufbx_scene& scene;
    std::filesystem::path directory;
    ModelData& model;
+   // May be empty: then every image is decoded.
+   const FindImageFileTexture& findTexture;
 
    // ufbx node typed_id -> ModelData::nodes index. The scene's implicit root node has none.
    std::vector<std::optional<uint32_t>> nodeIndices;
@@ -96,7 +98,7 @@ struct ImportContext {
    std::vector<std::optional<uint32_t>> skinIndices;
    std::map<MeshKey, uint32_t> meshIndices;
 
-   // ModelData::images entries still to be decoded, parallel to it.
+   // ModelData::images entries still to be decoded, parallel to it. Empty for a shared image.
    std::vector<PendingImage> pendingImages;
    // (first texture file index, second texture file index, packed) -> ModelData::images
    // index, so that a file used by several materials is decoded once.
@@ -309,7 +311,7 @@ ImportTexture(ImportContext& context, const ufbx_texture* texture, const ColorSp
    }
    const auto key = std::tuple(texture->file_index, uint32_t{0}, false);
    if (const auto it = context.imageIndices.find(key); it != context.imageIndices.end()) {
-      const ImageData& image = context.model.images[it->second];
+      const ImageData& image = context.model.images[it->second].image;
       if (image.colorSpace != colorSpace) {
          PKZL_CORE_LOG_WARN("Image '{}' is used both as color (sRGB) and as data (linear). It is imported as {}.", image.name, image.colorSpace == ColorSpace::Srgb ? "sRGB" : "linear");
       }
@@ -321,10 +323,13 @@ ImportTexture(ImportContext& context, const ufbx_texture* texture, const ColorSp
       return std::nullopt;
    }
    const uint32_t index = ToUint32(context.model.images.size(), "images");
-   ImageData& image = context.model.images.emplace_back();
-   image.name = GetImageName(*texture);
-   image.colorSpace = colorSpace;
-   context.pendingImages.push_back({.source = std::move(source)});
+   ModelImage& image = context.model.images.emplace_back();
+   image.image.name = GetImageName(*texture);
+   image.image.colorSpace = colorSpace;
+   if (context.findTexture && !source->path.empty()) {
+      image.sharedTexture = context.findTexture(source->path, colorSpace);
+   }
+   context.pendingImages.push_back(image.sharedTexture ? PendingImage{} : PendingImage{.source = std::move(source)});
    context.imageIndices.emplace(key, index);
    return index;
 }
@@ -360,7 +365,7 @@ ImportRoughnessMetalness(ImportContext& context, const ufbx_texture* roughness, 
    }
 
    const uint32_t index = ToUint32(context.model.images.size(), "images");
-   ImageData& image = context.model.images.emplace_back();
+   ImageData& image = context.model.images.emplace_back().image;
    image.name = std::format("{} + {}", roughness ? GetImageName(*roughness) : "(no roughness)", metalness ? GetImageName(*metalness) : "(no metalness)");
    image.colorSpace = ColorSpace::Linear;
    context.pendingImages.push_back(std::move(pending));
@@ -430,8 +435,8 @@ PackRoughnessMetalness(const PendingImage& pending) {
 }
 
 
-// Decodes every imported image and builds its mip chain, in parallel, as GltfImporter does
-// (see DecodeImages there for why it is arranged this way).
+// Decodes every imported image the model does not share and builds its mip chain, in
+// parallel, as GltfImporter does (see DecodeImages there for why it is arranged this way).
 void
 DecodeImages(ImportContext& context) {
    std::vector<std::exception_ptr> errors(context.model.images.size());
@@ -441,7 +446,10 @@ DecodeImages(ImportContext& context) {
    std::vector<std::string> warnings(context.model.images.size());
    const auto indices = std::views::iota(std::size_t{0}, context.model.images.size());
    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](const std::size_t i) {
-      ImageData& image = context.model.images[i];
+      if (context.model.images[i].sharedTexture) {
+         return;
+      }
+      ImageData& image = context.model.images[i].image;
       try {
          const PendingImage& pending = context.pendingImages[i];
          std::string name = std::move(image.name);
@@ -1051,13 +1059,13 @@ ReportUfbxWarnings(const std::filesystem::path& path, const ufbx_scene& scene) {
 
 
 ModelData
-ImportFbx(const std::filesystem::path& path) {
+ImportFbx(const std::filesystem::path& path, const FindImageFileTexture& findTexture) {
    const auto startTime = std::chrono::steady_clock::now();
    const ScenePtr scene = LoadScene(path, true);
    ReportUfbxWarnings(path, *scene);
 
    ModelData model;
-   ImportContext context{.scene = *scene, .directory = path.parent_path(), .model = model};
+   ImportContext context{.scene = *scene, .directory = path.parent_path(), .model = model, .findTexture = findTexture};
 
    // Materials first, so that the images they use are known before decoding starts. Every
    // material in the file is imported, used or not, as GltfImporter does.

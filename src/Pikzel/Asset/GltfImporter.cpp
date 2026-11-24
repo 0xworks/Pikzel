@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Tangents.h"
+#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 
 #include <fastgltf/core.hpp>
@@ -51,6 +52,10 @@ constexpr auto s_SupportedExtensions = fastgltf::Extensions::KHR_mesh_quantizati
 struct ImportContext {
    const fastgltf::Asset& asset;
    ModelData& model;
+   // The folder the glTF file is in, which external files' URIs are relative to.
+   std::filesystem::path directory;
+   // May be empty: then every image is decoded.
+   const FindImageFileTexture& findTexture;
 
    // glTF image index -> index in ModelData::images. Only images that materials use are
    // imported, and each is decoded in the color space of its first use.
@@ -66,6 +71,17 @@ template<typename... Ts>
 struct Overloaded : Ts... {
    using Ts::operator()...;
 };
+
+
+// The file that data (a buffer's or an image's) is read from, when it is an external file
+// rather than embedded in the glTF file (a data URI, or part of a .glb's buffer).
+std::optional<std::filesystem::path>
+GetExternalFile(const std::filesystem::path& directory, const fastgltf::DataSource& source) {
+   if (const auto* uri = std::get_if<fastgltf::sources::URI>(&source); uri != nullptr && uri->uri->isLocalPath()) {
+      return std::filesystem::absolute(directory / uri->uri->fspath()).lexically_normal();
+   }
+   return std::nullopt;
+}
 
 
 uint32_t
@@ -394,7 +410,7 @@ ImportTexture(ImportContext& context, const fastgltf::TextureInfo& textureInfo, 
    }
    const std::size_t gltfImage = *texture.imageIndex;
    if (const auto it = context.imageIndices.find(gltfImage); it != context.imageIndices.end()) {
-      ImageData& image = context.model.images[it->second];
+      const ImageData& image = context.model.images[it->second].image;
       if (image.colorSpace != colorSpace) {
          PKZL_CORE_LOG_WARN("Image '{}' is used both as color (sRGB) and as data (linear). It is imported as {}.", image.name, image.colorSpace == ColorSpace::Srgb ? "sRGB" : "linear");
       }
@@ -402,12 +418,17 @@ ImportTexture(ImportContext& context, const fastgltf::TextureInfo& textureInfo, 
    }
 
    const uint32_t index = ToUint32(context.model.images.size(), "images");
-   ImageData& image = context.model.images.emplace_back();
-   image.name = context.asset.images[gltfImage].name;
-   if (image.name.empty()) {
-      image.name = std::format("image {}", gltfImage);
+   ModelImage& image = context.model.images.emplace_back();
+   image.image.name = context.asset.images[gltfImage].name;
+   if (image.image.name.empty()) {
+      image.image.name = std::format("image {}", gltfImage);
    }
-   image.colorSpace = colorSpace;
+   image.image.colorSpace = colorSpace;
+   if (context.findTexture) {
+      if (const std::optional<std::filesystem::path> file = GetExternalFile(context.directory, context.asset.images[gltfImage].data)) {
+         image.sharedTexture = context.findTexture(*file, colorSpace);
+      }
+   }
    context.imageIndices.emplace(gltfImage, index);
    context.sourceImages.push_back(gltfImage);
    return index;
@@ -675,9 +696,9 @@ ImportMaterial(ImportContext& context, const fastgltf::Material& gltfMaterial) {
 }
 
 
-// Returns the encoded (PNG or JPEG) bytes of an image. The parser has already loaded
-// external files and decoded base64 data URIs into memory; images stored in a buffer view
-// (as in .glb files) are a range of a loaded buffer.
+// Returns the encoded (PNG or JPEG) bytes of an image embedded in the file. The parser has
+// already decoded base64 data URIs into memory; images stored in a buffer view (as in .glb
+// files) are a range of a loaded buffer. External image files are read by DecodeImages.
 std::span<const std::byte>
 GetEncodedImage(const fastgltf::Asset& asset, const fastgltf::Image& image) {
    const auto bytesOf = Overloaded{
@@ -707,7 +728,8 @@ GetEncodedImage(const fastgltf::Asset& asset, const fastgltf::Image& image) {
 }
 
 
-// Decodes every imported image and builds its mip chain. Each image is independent, so
+// Decodes every imported image the model does not share, reading those that are files of
+// their own, and builds its mip chain. Each image is independent, so
 // they are processed in parallel with the standard library's parallel algorithms. Jobs
 // can be very unequal in size (a 4K texture next to a 64x64 one), which a dynamically
 // scheduled parallel for_each handles well. An exception escaping a parallel algorithm's
@@ -718,11 +740,22 @@ DecodeImages(ImportContext& context) {
    std::vector<std::exception_ptr> errors(context.model.images.size());
    const auto indices = std::views::iota(std::size_t{0}, context.model.images.size());
    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](const std::size_t i) {
-      ImageData& image = context.model.images[i];
+      if (context.model.images[i].sharedTexture) {
+         return;
+      }
+      ImageData& image = context.model.images[i].image;
       try {
          const auto& source = context.asset.images[context.sourceImages[i]];
+         std::vector<std::byte> fileData;
+         std::span<const std::byte> encoded;
+         if (const std::optional<std::filesystem::path> file = GetExternalFile(context.directory, source.data)) {
+            fileData = Filesystem::ReadBinaryFile(*file);
+            encoded = fileData;
+         } else {
+            encoded = GetEncodedImage(context.asset, source);
+         }
          std::string name = std::move(image.name);
-         image = DecodeImage(GetEncodedImage(context.asset, source), image.colorSpace);
+         image = DecodeImage(encoded, image.colorSpace);
          image.name = std::move(name);
          // glTF images are PNG or JPEG, but DecodeImage also reads DDS files, which bring
          // their own mip levels.
@@ -1024,16 +1057,17 @@ Parse(const std::filesystem::path& path, const fastgltf::Options options) {
 
 
 ModelData
-ImportGltf(const std::filesystem::path& path) {
+ImportGltf(const std::filesystem::path& path, const FindImageFileTexture& findTexture) {
    const auto startTime = std::chrono::steady_clock::now();
 
-   // Load external buffers and images into memory, split node matrices into translation,
-   // rotation and scale, and give every primitive indices.
-   constexpr auto options = fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadExternalImages | fastgltf::Options::DecomposeNodeMatrices | fastgltf::Options::GenerateMeshIndices;
+   // Load external buffers into memory, split node matrices into translation, rotation and
+   // scale, and give every primitive indices. External images are left as their URIs, and
+   // read only if they are decoded: a shared image file is not read at all.
+   constexpr auto options = fastgltf::Options::LoadExternalBuffers | fastgltf::Options::DecomposeNodeMatrices | fastgltf::Options::GenerateMeshIndices;
    const fastgltf::Asset asset = Parse(path, options);
 
    ModelData model;
-   ImportContext context{.asset = asset, .model = model};
+   ImportContext context{.asset = asset, .model = model, .directory = path.parent_path(), .findTexture = findTexture};
 
    // Materials first, so that the images they use are known before decoding starts.
    model.materials.reserve(asset.materials.size());
@@ -1094,11 +1128,8 @@ ListGltfDependencies(const std::filesystem::path& path) {
 
    std::vector<std::filesystem::path> dependencies;
    const auto add = [&](const fastgltf::DataSource& source) {
-      if (const auto* uri = std::get_if<fastgltf::sources::URI>(&source); uri != nullptr && uri->uri->isLocalPath()) {
-         std::filesystem::path dependency = (path.parent_path() / uri->uri->fspath()).lexically_normal();
-         if (!std::ranges::contains(dependencies, dependency)) {
-            dependencies.push_back(std::move(dependency));
-         }
+      if (std::optional<std::filesystem::path> dependency = GetExternalFile(path.parent_path(), source); dependency && !std::ranges::contains(dependencies, *dependency)) {
+         dependencies.push_back(std::move(*dependency));
       }
    };
    for (const fastgltf::Buffer& buffer : asset.buffers) {

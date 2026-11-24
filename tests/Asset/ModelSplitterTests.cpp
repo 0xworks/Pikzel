@@ -41,7 +41,7 @@ MakeModel() {
    model.meshes.push_back({.name = "", .submeshes = {{.firstIndex = 3, .indexCount = 3, .baseVertex = 3, .vertexCount = 3, .material = 1}, {.firstIndex = 6, .indexCount = 3, .baseVertex = 6, .vertexCount = 3}}});
    model.materials.push_back({.name = "Paint", .baseColorImage = 0});
    model.materials.push_back({.name = "Paint"});
-   model.images.push_back({.name = "", .width = 1, .height = 1, .mipCount = 1, .texels = std::vector<std::byte>(4)});
+   model.images.push_back({.image = {.name = "", .width = 1, .height = 1, .mipCount = 1, .texels = std::vector<std::byte>(4)}});
    model.lights.push_back({.name = "Lamp", .intensity = 5.0f});
    model.nodes.push_back({.name = "Root", .localTransform = Translation(1.0f, 2.0f, 3.0f), .light = 0, .children = {1}});
    model.nodes.push_back({.name = "Child", .localTransform = Translation(10.0f, 0.0f, 0.0f), .mesh = 1, .parent = 0});

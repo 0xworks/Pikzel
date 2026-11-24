@@ -28,7 +28,7 @@ The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once
 
 ## The glTF importer
 
-[fastgltf](https://github.com/spnda/fastgltf) does the parsing: JSON (with simdjson), GLB containers, loading external buffers and images, decoding base64 data URIs, and reading accessor data in any component type glTF allows (including normalised integers from `KHR_mesh_quantization`). The importer converts the result into `ModelData`.
+[fastgltf](https://github.com/spnda/fastgltf) does the parsing: JSON (with simdjson), GLB containers, loading external buffers, decoding base64 data URIs, and reading accessor data in any component type glTF allows (including normalised integers from `KHR_mesh_quantization`). The importer converts the result into `ModelData`.
 
 ### Geometry
 
@@ -178,6 +178,12 @@ An image file does not say whether its values are colors or data; how it is used
 
 An image used both ways is very unusual (it would be a mistake in the asset); it is imported in the color space of its first use, with a warning.
 
+### Shared image files
+
+An image that is a file of its own, rather than embedded in the model file, may already be compiled into a texture: in a project, every image file in the Assets folder is a texture source (see [Textures](AssetSystem.md#textures)). Both importers take an optional `FindImageFileTexture`, which they ask about each such file, with the color space its first use needs. If it returns a texture's id, the image becomes a `ModelImage` with that `sharedTexture` and only its name and color space, and is not read or decoded; `SplitModel` then refers the model's materials to the texture instead of making one. Embedded images, and the FBX importer's packed roughness and metalness images (made from two files), are never asked about. Without the function, as in ModelViewer, every image is decoded.
+
+The glTF importer reads external images itself, rather than having fastgltf load them with the rest of the file (`LoadExternalImages`), so that a shared image is not read at all. The question is asked as materials are imported, before decoding, so the importer knows which images to skip; and it is asked through a function, so that the importers do not know about the asset database.
+
 ### Mip generation
 
 Each RGBA8 texture without mip levels of its own gets a full mip chain down to 1x1, built on the CPU at import time. Without mips, a texture drawn smaller than its full size is sampled sparsely and shimmers as the camera moves; mips also make sampling more cache friendly. The chain adds a third to the memory.
@@ -230,4 +236,4 @@ The [Khronos glTF sample assets](https://github.com/KhronosGroup/glTF-Sample-Ass
 
 - `ImageTests.cpp`: mip counts and dimensions, linear-space averaging of sRGB images, fractional weighting for odd sizes, alpha-weighted color, and rejection of undecodable data; DDS files built in memory: BC levels kept as stored, a missing mip count, single-block images padded to 4x4, BGRA swizzled to RGBA8, and rejection of partial blocks and truncated files.
 - `GltfImporterTests.cpp`: listing a `.gltf`'s external files (`ListGltfDependencies`); a small glTF file written by the test (with a separate `.bin` buffer) checks indexed and strip primitives, generated flat normals, materials, the node hierarchy and world transforms, and that quaternion and matrix rotations both turn the way glTF specifies; plus files that must fail (missing file, required unknown extension, out-of-range index).
-- `FbxImporterTests.cpp`: a small ASCII FBX file written by the test, Z up and in centimetres as 3ds Max writes them, checks the conversion to Y up and metres, triangulation and flipped texture coordinates, a Phong material whose texture (a TGA, given by a path from another machine) is found next to the file or left out when missing, a two-bone skin (inverse bind matrices that put the mesh back where its node is, and weights sorted and normalised), and a baked animation; plus files that must fail.
+- `FbxImporterTests.cpp`: a small ASCII FBX file written by the test, Z up and in centimetres as 3ds Max writes them, checks the conversion to Y up and metres, triangulation and flipped texture coordinates, a Phong material whose texture (a TGA, given by a path from another machine) is found next to the file or left out when missing, or is shared rather than decoded when the caller has its texture, a two-bone skin (inverse bind matrices that put the mesh back where its node is, and weights sorted and normalised), and a baked animation; plus files that must fail.

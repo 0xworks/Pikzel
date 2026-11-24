@@ -536,6 +536,91 @@ TEST_CASE("Image files compile into textures with the settings in their .meta", 
 }
 
 
+// s_Gltf with two more materials, each with a base color texture from an image file beside the
+// Models folder: Brick.tga, and Brick_Normal.tga (a normal map used as color, which its name
+// says it is not).
+std::string
+MakeTexturedGltf() {
+   std::string gltf(s_Gltf);
+   const std::string_view materials = R"("materials": [{"name": "Red", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}],)";
+   gltf.replace(gltf.find(materials), materials.size(), R"("materials": [
+      {"name": "Red", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}},
+      {"name": "Brick", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+      {"name": "Bumpy", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}}
+   ],
+   "textures": [{"source": 0}, {"source": 1}],
+   "images": [{"name": "Brick", "uri": "../Textures/Brick.tga"}, {"name": "Bumpy", "uri": "../Textures/Brick_Normal.tga"}],)");
+   return gltf;
+}
+
+
+TEST_CASE("Models share the textures of the image files they use, in the color space they need", "[asset][database][texture]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
+   const TestProject project("DatabaseSharedTextures");
+   const std::filesystem::path textures = project.directory.GetPath() / "Assets" / "Textures";
+   WriteTga(textures / "Brick.tga");
+   WriteTga(textures / "Brick_Normal.tga");
+   WriteText(project.GetModels() / "First.gltf", MakeTexturedGltf());
+   WriteText(project.GetModels() / "Second.gltf", MakeTexturedGltf());
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const auto findSource = [&](const std::string_view fileName) {
+      const auto found = std::ranges::find(database.GetSources(), std::filesystem::path(fileName), [](const pk::AssetSource& source) {
+         return source.path.filename();
+      });
+      REQUIRE(found != database.GetSources().end());
+      return &*found;
+   };
+   const pk::AssetSource* brick = findSource("Brick.tga");
+   const pk::AssetSource* bumpy = findSource("Brick_Normal.tga");
+   std::array<const pk::AssetSource*, 2> models = {findSource("First.gltf"), findSource("Second.gltf")};
+
+   const auto readMaterial = [&](const pk::AssetSource& model, const std::string_view name) {
+      const auto found = std::ranges::find(model.assets, name, &pk::AssetInfo::name);
+      REQUIRE(found != model.assets.end());
+      return pk::ReadAssetFile<pk::MaterialAsset>(database.GetCompiledDirectory(), found->id);
+   };
+   const auto countTextures = [](const pk::AssetSource& model) {
+      return std::ranges::count(model.assets, pk::AssetType::Texture, &pk::AssetInfo::type);
+   };
+
+   CHECK(database.CompileStale(jobs).failedCount == 0);
+   for (const pk::AssetSource* model : models) {
+      // Brick.tga is sRGB, as a base color needs, so both models use its texture.
+      CHECK(readMaterial(*model, "Brick").baseColorTexture == brick->id);
+      // Brick_Normal.tga is guessed to be linear, so each model has a copy of its own.
+      REQUIRE(countTextures(*model) == 1);
+      const pk::AssetId copy = readMaterial(*model, "Bumpy").baseColorTexture.value();
+      CHECK(copy != bumpy->id);
+      CHECK(database.FindAsset(copy)->sourceId == model->id);
+      CHECK(pk::ReadAssetFile<pk::TextureAsset>(database.GetCompiledDirectory(), copy).colorSpace == pk::ColorSpace::Srgb);
+   }
+
+   // Correcting the image's settings recompiles the models that use it, which then share it,
+   // and their copies go.
+   const pk::AssetId firstCopy = readMaterial(*models[0], "Bumpy").baseColorTexture.value();
+   database.SetImportSettings(bumpy->id, pk::TextureImportSettings{.colorSpace = pk::ColorSpace::Srgb});
+   database.Refresh();
+   brick = findSource("Brick.tga");
+   bumpy = findSource("Brick_Normal.tga");
+   models = {findSource("First.gltf"), findSource("Second.gltf")};
+   CHECK(models[0]->state == pk::AssetSourceState::Stale);
+   CHECK(models[1]->state == pk::AssetSourceState::Stale);
+   CHECK(brick->state == pk::AssetSourceState::Compiled);
+   const pk::CompileResult result = database.CompileStale(jobs);
+   CHECK(result.compiledCount == 3);
+   CHECK(result.failedCount == 0);
+   for (const pk::AssetSource* model : models) {
+      CHECK(countTextures(*model) == 0);
+      CHECK(readMaterial(*model, "Bumpy").baseColorTexture == bumpy->id);
+   }
+   CHECK(std::ranges::contains(result.changedAssets, firstCopy));
+   CHECK(!std::filesystem::exists(pk::GetCompiledAssetPath(database.GetCompiledDirectory(), firstCopy)));
+}
+
+
 TEST_CASE("Animation graph files compile into animation graph assets, or report their errors", "[asset][database][animation]") {
    // No workers: the imports run on the test's thread, in order.
    pk::JobPool jobs;
