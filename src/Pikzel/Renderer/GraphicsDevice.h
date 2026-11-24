@@ -1,10 +1,13 @@
 #pragma once
 
+#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/DescriptorSetRecycler.h"
+#include "Pikzel/Renderer/Format.h"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 namespace nri {
@@ -124,6 +127,16 @@ public:
    // The alignment, in bytes, of each row of texels in a buffer that a texture is copied to
    // (see CommandList::CopyTextureToBuffer). 256 on D3D12; usually smaller on Vulkan.
    uint32_t GetTextureCopyRowAlignment() const;
+
+   // Whether textures of format can have sampleCount samples (see "Multisampling" in
+   // Texture.h). Every format supports 1. A colour format that can be rendered into can also
+   // be resolved, unless it is an integer one; for depth, see GetDepthResolveOp.
+   bool IsSampleCountSupported(Format format, uint32_t sampleCount) const;
+
+   // How a multisampled depth target can be resolved at the end of a pass (see
+   // RenderPassSettings): SampleZero where supported, as on Vulkan, else Max, the nearest
+   // sample under reversed-Z, as on D3D12. Nothing if the device cannot resolve depth there.
+   std::optional<DepthResolveOp> GetDepthResolveOp() const;
 
    // Renderer internal: used by the other renderer classes to call into NRI.
    const NriInterface& GetNri() const;

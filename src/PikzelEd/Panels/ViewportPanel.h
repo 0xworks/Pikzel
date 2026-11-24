@@ -231,6 +231,8 @@ private:
    float m_Ev100 = 15.0f;
    // Off shows the image without bloom, through either camera.
    bool m_IsBloomEnabled = true;
+   // Samples per pixel (see SceneView::sampleCount), through either camera.
+   uint32_t m_SampleCount = 4;
    bool m_IsCascadeViewEnabled = false;
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;

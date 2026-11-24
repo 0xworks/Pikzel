@@ -97,7 +97,7 @@ Each mesh asset has its own vertex and index buffer, rather than all of a model'
 1. **Gather draws.** Every entity with a `MeshInstance` and `WorldTransform` contributes one draw per submesh, with its model matrix and normal matrix (the inverse transpose of the 3x3 part). Transforms with a zero determinant (hidden) are skipped, and negative ones (mirrored) swap the culled face. Each draw's world-space bounding sphere is computed for sorting and culling, and the box around all of them becomes the scene's bounds for the frame. Meshes still loading are skipped, and requested. Draws are split into opaque and transparent (blended or transmissive); opaque ones are sorted by pipeline, mesh and material so each is bound as few times as possible, and transparent ones back to front. Only opaque draws cast shadows.
 2. **Gather lights.** Every entity with a `Light` and `WorldTransform` becomes a `GpuLight`, up to 16 (the fixed array in the frame constants).
 3. **Choose shadow casters.** The brightest directional light gets cascaded shadows; the brightest four spot and four point lights get shadow maps.
-4. **Shadow passes**, then the **main pass** into the view's HDR target, in two parts: opaque surfaces and the skybox; then, if the view has transparent surfaces, a **copy of the opaque scene** with a chain of blurrier levels (see [Scene colour](#scene-colour)), and the transparent surfaces, which can read it.
+4. **Shadow passes**, then the **main pass** into the view's HDR target, in two parts: opaque surfaces and the skybox; then, if the view has transparent surfaces, a **copy of the opaque scene** with a chain of blurrier levels (see [Scene colour](#scene-colour)), and the transparent surfaces, which can read it. With multisampling, the main pass draws into multisampled targets and resolves them into the HDR target and the caller's depth target (see [Multisampling and alpha to coverage](#multisampling-and-alpha-to-coverage)).
 5. **Bloom**, from the HDR target into the view's bloom chain, unless the view turns it off (see [Bloom](#bloom)).
 6. **Tone mapping** into the caller's target, with the bloom mixed in, then the skeletons and debug lines over it.
 
@@ -119,7 +119,7 @@ The shadow map textures are created at their largest (4 spot layers, 4 cubes: 16
 
 ### HDR target
 
-The main pass does not draw into the target the caller gives `Render`. It draws into an HDR target of the renderer's own, an `RGBA16Float` texture the same size, in exposed values: radiance times the camera's exposure, near 1 for whatever the camera is set for, but free to go far above it. A full-screen pass (`ToneMap.slang`) then reads each pixel, applies the tone mapper (see [Tone mapping](Lighting.md#tone-mapping)) and writes the result into the caller's target, whose sRGB format encodes it for display. The caller's depth target is still the one the main pass uses, so it holds the scene's depth afterwards, as the editor's grid needs.
+The main pass does not draw into the target the caller gives `Render`. It draws into an HDR target of the renderer's own, an `RGBA16Float` texture the same size, in exposed values: radiance times the camera's exposure, near 1 for whatever the camera is set for, but free to go far above it. A full-screen pass (`ToneMap.slang`) then reads each pixel, applies the tone mapper (see [Tone mapping](Lighting.md#tone-mapping)) and writes the result into the caller's target, whose sRGB format encodes it for display. The caller's depth target holds the scene's depth afterwards, as the editor's grid needs: the main pass draws into it, or, with multisampling, resolves its depth into it.
 
 Why a separate target, rather than tone mapping each fragment as it is written:
 
@@ -189,6 +189,35 @@ Transmissive surfaces cast no shadow, being kept out of the opaque list the shad
 - What is in front of the transmissive surface is in the copy too, and strong refraction can pull it in, so a nearby object seems to appear inside the glass. Comparing the depth at the sampled position with the surface's would reject those samples, but the depth buffer is not copied yet.
 
 **What it costs.** Per view per frame in flight: at 1920x1080, a full-size `RGBA16Float` level (16 MB) and a third as much again for the smaller levels, about 21 MB in all, and seven downsampling descriptor sets. Per frame, with transparent surfaces: one full-size copy, the downsampling passes (about a third of a full-screen pass, like bloom's chain), an extra render pass, and a handful of barriers. Without them: one barrier. None of this has been measured yet.
+
+### Multisampling and alpha to coverage
+
+A view can ask for several samples per pixel: `SceneView::sampleCount`, 1, 2, 4 or 8, 4 by default. The editor's viewport has a menu for it.
+
+**Multisampling.** A multisampled target stores several samples per pixel at different positions inside it. The rasteriser tests coverage and depth at each sample, but the fragment shader runs once per pixel and its result goes to every sample the triangle covers. A pixel that a triangle's edge crosses ends up with some samples of the triangle and some of what is behind, and averaging them (the *resolve*) gives the edge a ramp instead of a staircase. The cost is memory and bandwidth for the extra samples, not shading: unlike supersampling, a 4x image is shaded about as often as a 1x one.
+
+**Where the samples live.** Only the main pass is multisampled. Each view gets a multisampled `RGBA16Float` colour target and a multisampled depth target of its own, in its `ViewResources`, and each part of the main pass resolves them as it ends (`RenderPassSettings::colorResolveTarget` and `depthResolveTarget`, which NRI turns into the render pass's own resolve, done while the samples are still on chip):
+
+- the colour, averaged, into the HDR target, at the end of each part. After the opaque part it is what the scene colour copy reads, after the transparent part what bloom and tone mapping read;
+- the depth, at the end of the last part, into the caller's depth target. Averaging depths would make depths no surface has, so one sample is chosen: sample 0 on Vulkan, the nearest (`Max`, under reversed-Z) on D3D12, which does not offer sample 0 (`GraphicsDevice::GetDepthResolveOp`).
+
+So everything after the main pass, the scene colour chain, bloom, tone mapping, and the editor's grid, outline and picking, sees ordinary single-sampled images and needed no change. The shadow maps and the entity id passes stay single-sampled: a shadow map is filtered as it is read, and an id cannot be averaged.
+
+**The alternatives.** Post-process anti-aliasing (FXAA, SMAA) costs less memory but blurs texture detail and cannot recover detail smaller than a pixel. Temporal anti-aliasing handles every kind of aliasing, shading included, but needs motion vectors, a history buffer and care against ghosting, and blurs the image in motion. MSAA is simple, exact for geometry, and is what makes alpha to coverage possible, so it came first; a temporal method may join it later, for specular aliasing.
+
+**Alpha to coverage.** Cut-out (alpha-tested, `AlphaMode::Mask`) materials, such as leaves, grass, fences and fur cards, are drawn opaque where their alpha is above a cutoff and discarded below it. With one sample, each pixel is all in or all out, so the outline of every leaf or tuft is a hard, shimmering staircase, however finely the texture draws it. Blending would soften it, but blended surfaces must be sorted back to front and cannot write depth, and a cut-out mesh usually overlaps itself: a fur-covered body drawn as one blended mesh shows its far side through its near side.
+
+Alpha to coverage, a fixed-function stage enabled per pipeline (`GraphicsPipelineSettings::isAlphaToCoverageEnabled`), turns the fragment's output alpha into a sample mask: at alpha 0.5, about half of the pixel's samples are covered. Only covered samples take the colour and the depth, so the surface still writes depth, needs no sorting, and is resolved into a soft edge like any triangle's. When a view is multisampled, cut-out materials are drawn with their own pipelines, which enable it (`SurfaceKind::AlphaToCoverage` in `SceneRenderer.cpp`), and `Model.slang` outputs a coverage alpha instead of discarding. With one sample, they are drawn as before.
+
+**Sharpening the alpha.** Passing the texture's alpha straight to coverage makes cut-outs look washed out: a fringe of texels at alpha 0.3, which alpha testing would cut away, becomes 30% coverage, a faint halo. Ben Golus's sharpening ("Anti-aliased Alpha Test: The Esoteric Alpha To Coverage", 2017) keeps alpha testing's outline and anti-aliases only the step at it:
+
+```
+coverage = saturate((alpha - cutoff) / max(fwidth(alpha), 1e-4) + 0.5)
+```
+
+`fwidth(alpha)` is how much alpha changes from one pixel to the next, so the result is the distance from the cutoff measured in pixels. It is 0.5 exactly on the cutoff, where alpha testing would draw the edge, and reaches 0 or 1 within about half a pixel either side, so the edge becomes a ramp one pixel wide however much the texture is magnified or minified. Fragments whose coverage is 0 are still discarded, before any lighting is spent on them. (Golus also scales alpha by mip level, since mipmapping averages a cut-out's alpha towards the background and thins distant foliage; that is not done here yet.)
+
+**What it costs.** Memory: sample count times 12 bytes per pixel (8 of colour, 4 of depth) per view per frame in flight, about 100 MB at 4 samples for a 1920 x 1080 view, which is why 4 is the default rather than 8. Bandwidth: the main pass writes, and the resolves read, that many samples. Shading is about the same, except along edges, where a pixel may be shaded once for each triangle that covers part of it. Pipelines: each sample count has its own surface and skybox pipelines, made when a view first uses it.
 
 ## Entity ids
 

@@ -197,6 +197,7 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       if (!m_IsBloomEnabled) {
          view.bloomStrength = 0.0f;
       }
+      view.sampleCount = m_SampleCount;
       view.isCascadeViewEnabled = m_IsCascadeViewEnabled;
       view.isSkeletonViewEnabled = m_IsSkeletonViewEnabled;
       return view;
@@ -209,6 +210,7 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .nearDistance = m_NearDistance,
       .ev100 = m_Ev100,
       .bloomStrength = m_IsBloomEnabled ? SceneView{}.bloomStrength : 0.0f,
+      .sampleCount = m_SampleCount,
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
    };
@@ -685,6 +687,23 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       };
       ImGui::SameLine(0.0f, groupSpacing);
       toggleButton("##Bloom", DuotoneIcons::Sparkle, m_IsBloomEnabled, "Bloom: spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      {
+         constexpr std::array<uint32_t, 4> sampleCounts = {1, 2, 4, 8};
+         const auto label = [](const uint32_t count) {
+            return count == 1 ? std::string("No MSAA") : std::format("MSAA {}x", count);
+         };
+         ImGui::SetNextItemWidth(84_lp);
+         if (ImGui::BeginCombo("##Msaa", label(m_SampleCount).c_str())) {
+            for (const uint32_t count : sampleCounts) {
+               if (ImGui::Selectable(label(count).c_str(), count == m_SampleCount)) {
+                  m_SampleCount = count;
+               }
+            }
+            ImGui::EndCombo();
+         }
+         ImGui::SetItemTooltip("Multisample anti-aliasing: samples per pixel. More smooth the edges of triangles, and of cut-out surfaces such as leaves, fur cards and fences, which are then drawn with alpha to coverage. Each sample costs memory and some speed.");
+      }
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
       ImGui::SameLine(0.0f, buttonSpacing);
