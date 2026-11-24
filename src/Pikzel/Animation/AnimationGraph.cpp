@@ -101,7 +101,7 @@ CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, co
       fail(std::format("starts in state {}, but there are only {}", machine.entry, machine.states.size()));
    }
    // Each state's transitions follow the last state's, so that every transition belongs to
-   // exactly one state, and likewise each transition's conditions.
+   // exactly one state, and likewise each transition's groups and each group's conditions.
    uint32_t nextTransition = 0;
    for (const AnimationMachineState& state : machine.states) {
       if (state.firstTransition != nextTransition || state.transitionCount > machine.transitions.size() - state.firstTransition) {
@@ -112,7 +112,7 @@ CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, co
    if (nextTransition != machine.transitions.size()) {
       fail("has transitions that belong to no state");
    }
-   uint32_t nextCondition = 0;
+   uint32_t nextGroup = 0;
    for (const AnimationStateTransition& transition : machine.transitions) {
       if (transition.target >= machine.states.size()) {
          fail(std::format("has a transition to state {}, but there are only {}", transition.target, machine.states.size()));
@@ -120,10 +120,23 @@ CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, co
       if (!std::isfinite(transition.duration) || transition.duration < 0.0f) {
          fail("has a transition whose duration is not a finite number of seconds, 0 or more");
       }
-      if (transition.firstCondition != nextCondition || transition.conditionCount > machine.conditions.size() - transition.firstCondition) {
-         fail("has a transition whose conditions are not the ones after the transition before's");
+      if (transition.firstGroup != nextGroup || transition.groupCount > machine.groups.size() - transition.firstGroup) {
+         fail("has a transition whose condition groups are not the ones after the transition before's");
       }
-      nextCondition += transition.conditionCount;
+      nextGroup += transition.groupCount;
+   }
+   if (nextGroup != machine.groups.size()) {
+      fail("has condition groups that belong to no transition");
+   }
+   uint32_t nextCondition = 0;
+   for (const AnimationConditionGroup& group : machine.groups) {
+      if (group.conditionCount == 0) {
+         fail("has a condition group with no conditions, which would always hold");
+      }
+      if (group.firstCondition != nextCondition || group.conditionCount > machine.conditions.size() - group.firstCondition) {
+         fail("has a condition group whose conditions are not the ones after the group before's");
+      }
+      nextCondition += group.conditionCount;
    }
    if (nextCondition != machine.conditions.size()) {
       fail("has conditions that belong to no transition");
@@ -1094,7 +1107,7 @@ private:
       for (const Outgoing& transition : outgoing) {
          const std::string& targetName = machine.states[transition.target].name;
          const AnimationTransition& properties = transition.properties;
-         if (properties.Conditions.empty() && !properties.IsAtEnd) {
+         if (properties.ConditionGroups.empty() && !properties.IsAtEnd) {
             Error(states, stateNode.id, "out", std::format("The transition to '{}' has no conditions and is not At End, so it would fire as soon as '{}' was entered: give it a condition", targetName, state.name));
          }
          if (!std::isfinite(properties.Duration) || properties.Duration < 0.0f) {
@@ -1105,13 +1118,27 @@ private:
             .duration = std::max(properties.Duration, 0.0f),
             .isSynchronised = properties.IsSynchronised,
             .isAtEnd = properties.IsAtEnd,
-            .firstCondition = static_cast<uint32_t>(machine.conditions.size()),
-            .conditionCount = 0,
+            .firstGroup = static_cast<uint32_t>(machine.groups.size()),
+            .groupCount = 0,
          });
-         for (const TransitionCondition& condition : properties.Conditions) {
-            if (const std::optional<AnimationTransitionCondition> resolved = CompileCondition(states, stateNode, targetName, condition)) {
-               machine.conditions.push_back(*resolved);
-               ++compiled.conditionCount;
+         for (std::size_t g = 0; g < properties.ConditionGroups.size(); ++g) {
+            const std::vector<TransitionCondition>& conditions = properties.ConditionGroups[g].Conditions;
+            if (conditions.empty()) {
+               Error(states, stateNode.id, "out", std::format("The transition to '{}' has a condition group ({}) with no conditions, which would always hold: give it a condition or remove it", targetName, g + 1));
+               continue;
+            }
+            AnimationConditionGroup group{.firstCondition = static_cast<uint32_t>(machine.conditions.size())};
+            for (const TransitionCondition& condition : conditions) {
+               if (const std::optional<AnimationTransitionCondition> resolved = CompileCondition(states, stateNode, targetName, condition)) {
+                  machine.conditions.push_back(*resolved);
+                  ++group.conditionCount;
+               }
+            }
+            // A group whose conditions were all refused has been reported, and is left out
+            // rather than kept empty, which would make it always hold.
+            if (group.conditionCount > 0) {
+               machine.groups.push_back(group);
+               ++compiled.groupCount;
             }
          }
       }

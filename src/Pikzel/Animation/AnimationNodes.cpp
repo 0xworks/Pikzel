@@ -50,11 +50,15 @@ RegisterStateMachineTypes(NodeRegistry& registry) {
       .Field<&AnimationTransition::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
       .Field<&AnimationTransition::IsAtEnd>("isAtEnd", {.label = "At End"})
       .Field<&AnimationTransition::Priority>("priority")
-      .ListField<&AnimationTransition::Conditions>("conditions", {
-                                                                    MakeField<&TransitionCondition::Input>("input", {.hint = FieldHint::GraphInput}),
-                                                                    MakeField<&TransitionCondition::Test>("test", {.enumValues = s_TransitionTestValues}),
-                                                                    MakeField<&TransitionCondition::Value>("value", {.speed = 0.01f}),
-                                                                 });
+      .ListField<&AnimationTransition::ConditionGroups>("conditionGroups", {
+                                                                              MakeListField<&TransitionConditionGroup::Conditions>("conditions", {
+                                                                                                                                                    MakeField<&TransitionCondition::Input>("input", {.hint = FieldHint::GraphInput}),
+                                                                                                                                                    MakeField<&TransitionCondition::Test>("test", {.enumValues = s_TransitionTestValues}),
+                                                                                                                                                    MakeField<&TransitionCondition::Value>("value", {.speed = 0.01f}),
+                                                                                                                                                 },
+                                                                                                                                   {.label = "Condition"}),
+                                                                           },
+                                                        {.label = "Group"});
 }
 
 

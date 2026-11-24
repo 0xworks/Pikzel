@@ -317,7 +317,7 @@ private:
    float GetTransitionWeight(const AnimationGraphNode& node) const;
    rtm::vqvf UpdateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime);
    // The first transition out of the State Machine's current state that can start now, as an
-   // index into its state machine's transitions: all its conditions hold and, for one At End,
+   // index into its state machine's transitions: a group of its conditions holds and, for one At End,
    // the state will be within the transition's duration of its end by the end of the update.
    std::optional<uint32_t> FindTransition(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime) const;
    bool IsConditionTrue(const AnimationTransitionCondition& condition) const;

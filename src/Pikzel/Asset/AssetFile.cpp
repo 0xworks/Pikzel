@@ -46,7 +46,8 @@ namespace {
 // 23: ragdolls' cone axes, relaxed rotations, relaxed springs and soft limits.
 // 25: animation graph CCD and damped least squares IK nodes.
 // 26: materials' grid pattern.
-constexpr uint32_t s_AssetFileVersion = 26;
+// 27: animation graph transitions' condition groups.
+constexpr uint32_t s_AssetFileVersion = 27;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -781,7 +782,8 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
 // its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit),
 // its constants, its clip inputs' names, its mask slots' ids, its blend spaces (input nodes,
 // positions, points, Y slot and unsynchronised samples) and its state machines (states, each its
-// pose node, transition range, name and source path; transitions; conditions; entry), its IKs
+// pose node, transition range, name and source path; transitions; condition groups; conditions;
+// entry), its IKs
 // (solver, joint names, position, rotation and pole values, axes, offset and settings), its target
 // inputs' names, its Vector3 and Quaternion inputs (name, type, default value and slot) and its
 // Target Transforms (target and slots). A blend
@@ -855,8 +857,13 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
          writer.Write(transition.duration);
          writer.Write(static_cast<uint8_t>(transition.isSynchronised));
          writer.Write(static_cast<uint8_t>(transition.isAtEnd));
-         writer.Write(transition.firstCondition);
-         writer.Write(transition.conditionCount);
+         writer.Write(transition.firstGroup);
+         writer.Write(transition.groupCount);
+      }
+      writer.WriteCount(machine.groups.size());
+      for (const AnimationConditionGroup& group : machine.groups) {
+         writer.Write(group.firstCondition);
+         writer.Write(group.conditionCount);
       }
       writer.WriteCount(machine.conditions.size());
       for (const AnimationTransitionCondition& condition : machine.conditions) {
@@ -984,8 +991,13 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
          transition.duration = reader.Read<float>();
          transition.isSynchronised = ReadFlag(reader);
          transition.isAtEnd = ReadFlag(reader);
-         transition.firstCondition = reader.Read<uint32_t>();
-         transition.conditionCount = reader.Read<uint32_t>();
+         transition.firstGroup = reader.Read<uint32_t>();
+         transition.groupCount = reader.Read<uint32_t>();
+      }
+      machine.groups.resize(reader.ReadCount(2 * sizeof(uint32_t)));
+      for (AnimationConditionGroup& group : machine.groups) {
+         group.firstCondition = reader.Read<uint32_t>();
+         group.conditionCount = reader.Read<uint32_t>();
       }
       // A condition is a uint32, a byte of test and a float.
       machine.conditions.resize(reader.ReadCount(2 * sizeof(uint32_t) + 1));

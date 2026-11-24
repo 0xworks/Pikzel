@@ -805,10 +805,15 @@ AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std
    const AnimationMachineState& state = machine.states[m_Machines[node.stateMachine].current];
    for (uint32_t i = state.firstTransition; i < state.firstTransition + state.transitionCount; ++i) {
       const AnimationStateTransition& transition = machine.transitions[i];
-      const std::span<const AnimationTransitionCondition> conditions = std::span(machine.conditions).subspan(transition.firstCondition, transition.conditionCount);
-      if (!std::ranges::all_of(conditions, [&](const AnimationTransitionCondition& condition) {
-             return IsConditionTrue(condition);
-          })) {
+      // Any group of conditions, all of whose conditions hold, lets it fire. No groups at all
+      // means it needs none.
+      const std::span<const AnimationConditionGroup> groups = std::span(machine.groups).subspan(transition.firstGroup, transition.groupCount);
+      const bool isAnyGroupTrue = std::ranges::any_of(groups, [&](const AnimationConditionGroup& group) {
+         return std::ranges::all_of(std::span(machine.conditions).subspan(group.firstCondition, group.conditionCount), [&](const AnimationTransitionCondition& condition) {
+            return IsConditionTrue(condition);
+         });
+      });
+      if (!groups.empty() && !isAnyGroupTrue) {
          continue;
       }
       if (transition.isAtEnd) {

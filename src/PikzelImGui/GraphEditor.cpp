@@ -1586,7 +1586,7 @@ GraphEditor::DrawNodeProperties(Graph& root, Graph& graph, Node& node, const Nod
 
 // A link is named by the nodes it joins, by their titles, so that a transition reads as "Idle to
 // Walk". Its properties are drawn with the generic field widgets, except for two things those
-// cannot do on their own. A List field (a transition's conditions) has buttons to add and remove
+// cannot do on their own. A List field (a transition's condition groups) has buttons to add and remove
 // elements: a link's list stands for no pins, so it can change length freely, unlike a node's
 // pin list. And a String field hinted as naming a graph input is chosen from the root graph's
 // inputs, as a graph input node's input is.
@@ -1634,33 +1634,46 @@ GraphEditor::DrawLinkProperties(const Graph& root, Graph& graph, Link& link, con
       result |= edit;
    };
 
+   // Each element of a list gets a row of its own, labelled with its index and holding the
+   // button that removes it, with its fields below, indented. A list in an element (a
+   // transition's condition groups, each a list of conditions) is drawn the same way, a level
+   // further in.
+   const auto drawList = [&](this const auto& self, const FieldDescription& list, void* object, const std::string& indent) -> void {
+      const ScopedId listId(list.name.data());
+      const std::string inner = indent + "   ";
+      std::optional<std::size_t> removal;
+      for (std::size_t i = 0; i < list.GetListSize(object); ++i) {
+         const ScopedId elementId(static_cast<int>(i));
+         void* element = list.GetListElement(object, i);
+         Widgets::Row(std::format("{}{} {}", indent, list.label, i + 1).c_str());
+         if (ImGui::SmallButton("Remove")) {
+            removal = i;
+         }
+         for (const FieldDescription& elementField : list.elementFields) {
+            if (elementField.type == FieldType::List) {
+               self(elementField, element, inner);
+            } else {
+               drawField(elementField, element, inner + elementField.label);
+            }
+         }
+      }
+      Widgets::Row(indent.c_str());
+      if (ImGui::SmallButton(std::format("Add {}", list.label).c_str())) {
+         list.ResizeList(object, list.GetListSize(object) + 1);
+         result |= MakeStructureEdit(std::format("Add {}", list.label));
+      }
+      if (removal) {
+         list.EraseListElement(object, *removal);
+         result |= MakeStructureEdit(std::format("Remove {}", list.label));
+      }
+   };
+
    if (const PropertyTable table("Link"); table) {
       for (const FieldDescription& field : kind->linkFields) {
-         if (field.type != FieldType::List) {
+         if (field.type == FieldType::List) {
+            drawList(field, properties, "");
+         } else {
             drawField(field, properties, field.label);
-            continue;
-         }
-         const ScopedId listId(field.name.data());
-         std::optional<std::size_t> removal;
-         for (std::size_t i = 0; i < field.GetListSize(properties); ++i) {
-            const ScopedId elementId(static_cast<int>(i));
-            void* element = field.GetListElement(properties, i);
-            for (const FieldDescription& elementField : field.elementFields) {
-               drawField(elementField, element, std::format("{} {}: {}", field.label, i + 1, elementField.label));
-            }
-            Widgets::Row("");
-            if (ImGui::SmallButton(std::format("Remove {} {}", field.label, i + 1).c_str())) {
-               removal = i;
-            }
-         }
-         Widgets::Row(field.label.c_str());
-         if (ImGui::SmallButton("Add")) {
-            field.ResizeList(properties, field.GetListSize(properties) + 1);
-            result |= MakeStructureEdit(std::format("Add to {}", field.label));
-         }
-         if (removal) {
-            field.EraseListElement(properties, *removal);
-            result |= MakeStructureEdit(std::format("Remove from {}", field.label));
          }
       }
    }

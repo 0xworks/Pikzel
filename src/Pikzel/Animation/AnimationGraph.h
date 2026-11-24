@@ -166,6 +166,15 @@ struct AnimationTransitionCondition {
    bool operator==(const AnimationTransitionCondition&) const = default;
 };
 
+// Conditions that must all hold together (see TransitionConditionGroup in AnimationNodes.h): a
+// range of its state machine's conditions.
+struct AnimationConditionGroup {
+   uint32_t firstCondition = 0;
+   uint32_t conditionCount = 0;
+
+   bool operator==(const AnimationConditionGroup&) const = default;
+};
+
 // A transition out of a state (see AnimationTransition in AnimationNodes.h).
 struct AnimationStateTransition {
    // The state it enters, as an index into its state machine's states.
@@ -173,9 +182,10 @@ struct AnimationStateTransition {
    float duration = 0.0f;
    bool isSynchronised = false;
    bool isAtEnd = false;
-   // Its conditions: a range of its state machine's conditions.
-   uint32_t firstCondition = 0;
-   uint32_t conditionCount = 0;
+   // Its condition groups, any of which lets it fire: a range of its state machine's groups.
+   // None means it needs no conditions (it is At End).
+   uint32_t firstGroup = 0;
+   uint32_t groupCount = 0;
 
    bool operator==(const AnimationStateTransition&) const = default;
 };
@@ -199,12 +209,13 @@ struct AnimationMachineState {
 };
 
 // What a State Machine node moves between (see AnimationNodes.h). Kept apart from the node, as
-// the number of states and transitions varies. Each state's transitions, and each transition's
-// conditions, are contiguous ranges of the arrays here, so that the whole machine is three flat
-// arrays rather than vectors of vectors.
+// the number of states and transitions varies. Each state's transitions, each transition's
+// condition groups and each group's conditions are contiguous ranges of the arrays here, so that
+// the whole machine is four flat arrays rather than vectors of vectors.
 struct AnimationStateMachine {
    std::vector<AnimationMachineState> states;
    std::vector<AnimationStateTransition> transitions;
+   std::vector<AnimationConditionGroup> groups;
    std::vector<AnimationTransitionCondition> conditions;
    // The state it starts in.
    uint32_t entry = 0;
