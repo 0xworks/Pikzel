@@ -86,6 +86,9 @@ struct FrameConstants {
    float3x4 worldToEnvironment;
    // Scales the environment maps' values to luminance.
    float environmentIntensity;
+   // Non-zero when the view is multisampled, and cut-out materials are drawn with alpha to
+   // coverage rather than discarding their holes (see CoverageAlpha).
+   uint isAlphaToCoverageEnabled;
    Light lights[MAX_LIGHTS];
 };
 
@@ -611,13 +614,36 @@ float3 ApplyMaterialGrid(const float3 color, const VertexOutput input, const flo
    return ApplyGridPattern(pattern, color, input.worldPosition, worldNormal);
 }
 
+// The alpha a cut-out (alpha-tested) surface outputs under alpha to coverage, where the
+// hardware turns alpha into the fraction of the pixel's samples the fragment covers.
+//
+// Used as it is, the texture's alpha would make a soft, see-through fringe: a texel of alpha
+// 0.3 would cover about a third of the samples, although alpha testing would have cut it
+// away entirely. Instead the edge is sharpened (Ben Golus, "Anti-aliased Alpha Test: The
+// Esoteric Alpha To Coverage", 2017): the distance from the cutoff, in units of how much
+// alpha changes from one pixel to the next (fwidth), plus 0.5. That is 0.5 exactly on the
+// cutoff, where alpha testing draws the edge, and reaches 0 or 1 within about half a pixel
+// either side. So the outline is where alpha testing puts it, but its stair steps become a
+// ramp a pixel wide, however much the texture is magnified or minified.
+float CoverageAlpha(float alpha, float cutoff) {
+   return saturate((alpha - cutoff) / max(fwidth(alpha), 1e-4) + 0.5);
+}
+
 [shader("fragment")]
 float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
    // sRGB textures (and the white placeholder) are decoded to linear values as they are
    // sampled.
    const float4 baseColorTexel = g_BaseColor.Sample(g_Sampler, input.uv);
-   const float opacity = g_Material.geometryOpacity * baseColorTexel.a;
-   if (opacity < g_Material.alphaCutoff) {
+   float opacity = g_Material.geometryOpacity * baseColorTexel.a;
+   // Only cut-outs have a cutoff above 0. With alpha to coverage, their alpha becomes their
+   // coverage of the pixel; fragments that cover nothing are still discarded, before any
+   // lighting is spent on them. Otherwise the holes are cut out here.
+   if (g_Material.alphaCutoff > 0.0 && g_Frame.isAlphaToCoverageEnabled != 0) {
+      opacity = CoverageAlpha(opacity, g_Material.alphaCutoff);
+      if (opacity <= 0.0) {
+         discard;
+      }
+   } else if (opacity < g_Material.alphaCutoff) {
       discard;
    }
 
@@ -783,8 +809,9 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
    // Exposed but not tone mapped: the target is the view's HDR image, which ToneMap.slang
    // turns into display values once everything is drawn. Blended surfaces therefore blend
-   // light with light. Alpha only matters for blended materials: a transmissive surface that is
-   // not blended is drawn with an opaque pipeline, which ignores it.
+   // light with light. Alpha only matters for blended materials, and for cut-outs drawn with
+   // alpha to coverage, whose coverage it is: a transmissive surface that is not blended is
+   // drawn with an opaque pipeline, which ignores it.
    return float4(color, opacity);
 }
 

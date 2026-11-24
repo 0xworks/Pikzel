@@ -4,6 +4,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/EnvironmentMaps.h"
@@ -127,6 +128,23 @@ struct ScissorRect;
 // A view with no transparent surfaces skips the copy, the chain and the split, since nothing
 // would read them. The copy is of opaque surfaces only: a transmissive surface does not see
 // other transparent surfaces behind it, nor anything off screen. See docs/SceneRenderer.md.
+//
+// Multisampling
+// -------------
+// A view can ask for several samples per pixel (SceneView::sampleCount, 4 by default). Its
+// main pass then draws into multisampled colour and depth targets of its own, and each pass
+// resolves them as it ends: the colour, averaged, into the HDR target, and after the last pass
+// the depth, one sample per pixel, into the caller's depth target. Everything after the main
+// pass (the scene colour copy, bloom, tone mapping, and the caller's own passes that read the
+// depth) sees ordinary single-sampled images, and is unchanged. Alpha-tested surfaces are
+// drawn with alpha to coverage instead of discarding their holes, which softens their cut-out
+// edges as multisampling softens triangles' (see docs/SceneRenderer.md).
+//
+// The multisampled targets cost sampleCount times the HDR target's 8 bytes and the depth's 4
+// per pixel: about 100 MB at 4 samples for a 1920 x 1080 view, and each frame in flight's view
+// has its own, like its HDR target. Sharing one pair between frames in flight would halve
+// that, at the cost of barriers ordering each frame's main pass after the last one's. Shadow
+// maps and the entity id passes stay single-sampled.
 //
 // Several views per frame
 // -----------------------
@@ -265,6 +283,10 @@ private:
       std::vector<DescriptorSet> shadowPassSets;
       std::optional<Buffer> lineVertices;
       std::optional<Texture> hdrTarget;
+      // With more than one sample (see "Multisampling" above), the main pass draws into these
+      // instead, and resolves them into hdrTarget and the caller's depth target.
+      std::optional<Texture> multisampledColor;
+      std::optional<Texture> multisampledDepth;
       std::optional<Texture> bloomTexture;
       // Set i writes bloom mip i: from the HDR target for i = 0, else from mip i - 1.
       std::vector<DescriptorSet> bloomDownsampleSets;
@@ -276,6 +298,18 @@ private:
       std::vector<DescriptorSet> sceneColorDownsampleSets;
       DescriptorSet toneMapSet;
    };
+
+   // The pipelines that draw into a view's HDR target with one sample count: the surfaces'
+   // (by SurfaceKind, then culling; see SceneRenderer.cpp) and the skybox's.
+   struct ScenePipelines {
+      std::vector<Pipeline> surfaces;
+      Pipeline skybox;
+   };
+
+   static ScenePipelines CreateScenePipelines(GraphicsDevice& device, Format depthFormat, uint32_t sampleCount);
+   const ScenePipelines& GetScenePipelines(uint32_t sampleCount);
+   // The sample count a view asking for requested is drawn with (see SceneView::sampleCount).
+   uint32_t ChooseSampleCount(uint32_t requested) const;
 
    // What one entity id pass writes: its constants (the camera's view-projection) and its
    // frame set.
@@ -364,8 +398,9 @@ private:
    void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer);
 
    // Makes the view's HDR target, bloom chain and scene colour chain for a target of this size,
-   // if it has none of that size yet, and points its descriptor sets at them.
-   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height);
+   // if it has none of that size yet, and points its descriptor sets at them. With more than
+   // one sample, makes its multisampled targets too, else releases them.
+   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height, uint32_t sampleCount);
 
    // Records the bloom passes, from the HDR target (in the ShaderResource state) into the
    // view's bloom texture, which they leave in the ShaderResource state for tone mapping.
@@ -399,13 +434,22 @@ private:
    // refracted ray leaving the screen repeats its edge.
    Sampler m_SceneColorSampler;
 
-   // The main pipelines (by blending and culling), the shadow pipelines (by alpha testing
-   // and culling), and the skybox's.
-   std::vector<Pipeline> m_Pipelines;
+   Format m_DepthFormat;
+   // How the main pass's multisampled depth is resolved into the caller's depth target, and
+   // the most samples a view can have: 1 if depth cannot be resolved.
+   std::optional<DepthResolveOp> m_DepthResolveOp;
+   uint32_t m_MaxSampleCount = 1;
+
+   // The pipelines that draw into the HDR target, for each sample count: the single-sampled
+   // ones, made up front, which descriptor sets for the main pass and the skybox are made
+   // for (sets work with every pipeline of the same layout, whatever its sample count), and
+   // those for 2, 4 and 8 samples, made when first used. Then the shadow pipelines (by alpha
+   // testing and culling).
+   ScenePipelines m_SingleSamplePipelines;
+   std::array<std::optional<ScenePipelines>, 3> m_MultisamplePipelines;
    std::vector<Pipeline> m_ShadowPipelines;
    // The entity id pipelines, by culling.
    std::vector<Pipeline> m_EntityIdPipelines;
-   Pipeline m_SkyboxPipeline;
    Pipeline m_SkinningPipeline;
    // For the skeleton view.
    Pipeline m_LinesPipeline;

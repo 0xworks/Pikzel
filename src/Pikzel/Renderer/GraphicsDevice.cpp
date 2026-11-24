@@ -292,4 +292,35 @@ GraphicsDevice::GetTextureCopyRowAlignment() const {
    return m_Nri->GetDeviceDesc(*m_Device).memoryAlignment.uploadBufferTextureRow;
 }
 
+
+bool
+GraphicsDevice::IsSampleCountSupported(const Format format, const uint32_t sampleCount) const {
+   const nri::FormatSupportBits support = m_Nri->GetFormatSupport(*m_Device, ToNri(format));
+   switch (sampleCount) {
+      case 1:
+         return true;
+      case 2:
+         return (support & nri::FormatSupportBits::MULTISAMPLE_2X) != 0;
+      case 4:
+         return (support & nri::FormatSupportBits::MULTISAMPLE_4X) != 0;
+      case 8:
+         return (support & nri::FormatSupportBits::MULTISAMPLE_8X) != 0;
+      default:
+         return false;
+   }
+}
+
+
+std::optional<DepthResolveOp>
+GraphicsDevice::GetDepthResolveOp() const {
+   const nri::ResolveOpBits ops = m_Nri->GetDeviceDesc(*m_Device).resolve.attachment.depth;
+   if (ops & nri::ResolveOpBits::SAMPLE_ZERO) {
+      return DepthResolveOp::SampleZero;
+   }
+   if (ops & nri::ResolveOpBits::MAX) {
+      return DepthResolveOp::Max;
+   }
+   return std::nullopt;
+}
+
 }

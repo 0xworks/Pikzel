@@ -77,6 +77,7 @@ target_sources(
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
       Renderer/MaterialFeaturesTests.cpp
+      Renderer/MultisampleTests.cpp
       Renderer/PbrFurnaceTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/SceneViewTests.cpp
@@ -130,6 +131,9 @@ pikzel_add_shader(
    ENTRY_POINTS IntegrateFurnace
    INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/Pikzel/Renderer/Shaders"
 )
+
+# The multisampling tests draw with their own small shader (see MultisampleTests.cpp).
+pikzel_add_shader(PikzelTests Renderer/Shaders/Multisample.slang ENTRY_POINTS VertexMain FragmentMain)
 
 pikzel_set_compile_options(PikzelTests)
 pikzel_use_precompiled_headers(PikzelTests <catch2/catch_test_macros.hpp>)

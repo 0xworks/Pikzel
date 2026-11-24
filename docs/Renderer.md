@@ -193,6 +193,16 @@ A shadow map is a depth buffer rendered from a light's point of view and then sa
 
 The [scene renderer](SceneRenderer.md) puts these together into cascaded shadow maps for a directional light, with one texture array layer per cascade; see [Lighting](Lighting.md#shadows).
 
+## Multisampling
+
+Multisample anti-aliasing takes three pieces, none specific to the scene:
+
+- **Multisampled textures.** `TextureSettings::sampleCount` (2, 4 or 8) makes a colour or depth attachment with that many samples per pixel. They can only be rendered into and resolved, so they need a single mip level and layer and attachment usage alone. `GraphicsDevice::IsSampleCountSupported` says which counts a format allows.
+- **Pipelines.** `GraphicsPipelineSettings::sampleCount` must match the targets'. `isAlphaToCoverageEnabled` turns the fragment shader's output alpha into the fraction of samples it covers.
+- **Resolves.** `RenderPassSettings::colorResolveTarget` and `depthResolveTarget` name single-sampled targets that the pass resolves its multisampled targets into as it ends: colour averaged, depth by `depthResolveOp`, since averaged depths belong to no surface. `GraphicsDevice::GetDepthResolveOp` gives one the device supports (sample 0 on Vulkan, which D3D12 lacks; there, the nearest). Resolve targets are in the attachment states, like the targets themselves. `TextureState::ColorAttachment` and `DepthAttachment` include the resolve's access, from a multisampled texture or into a single-sampled one, because Vulkan resolves in a pipeline stage of its own that a barrier must name to wait for it.
+
+The [scene renderer](SceneRenderer.md#multisampling-and-alpha-to-coverage) uses them for the main pass and for alpha to coverage on cut-out materials. `MultisampleTests.cpp` checks on the GPU that a resolved edge is anti-aliased and that alpha to coverage covers samples in proportion to alpha.
+
 ## Frames in flight
 
 The CPU records frame N+1 while the GPU executes frame N. Anything the CPU writes during a frame — the command allocator and command buffer, and any per-frame data the application keeps (see [Per-frame data](#per-frame-data)) — exists once per frame in flight (two by default).

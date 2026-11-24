@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -114,7 +115,8 @@ struct FrameConstants {
    float pointShadowNear = 1.0f;
    Float3x4 worldToEnvironment;
    float environmentIntensity = 1.0f;
-   std::array<float, 3> padding = {};
+   uint32_t isAlphaToCoverageEnabled = 0;
+   std::array<float, 2> padding = {};
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
@@ -133,6 +135,7 @@ static_assert(offsetof(FrameConstants, isCascadeViewEnabled) == 664);
 static_assert(offsetof(FrameConstants, pointShadowNear) == 668);
 static_assert(offsetof(FrameConstants, worldToEnvironment) == 672);
 static_assert(offsetof(FrameConstants, environmentIntensity) == 720);
+static_assert(offsetof(FrameConstants, isAlphaToCoverageEnabled) == 724);
 static_assert(offsetof(FrameConstants, lights) == 736);
 static_assert(sizeof(FrameConstants) == 736 + sizeof(GpuLight) * s_MaxLights);
 
@@ -311,8 +314,20 @@ const std::vector<VertexAttribute> s_VertexAttributes = {
 };
 
 
+// How a surface is drawn into the HDR target. Index into the pipeline tables, with Culling.
+enum class SurfaceKind : uint8_t {
+   Opaque,
+   Blended,
+   // Alpha-tested (cut-out) surfaces in a multisampled view, whose coverage comes from their
+   // alpha (see "Alpha to coverage" in docs/SceneRenderer.md). With one sample they are drawn
+   // as Opaque, discarding their holes in the shader.
+   AlphaToCoverage,
+};
+
+
 Pipeline
-CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat, const Shader& vertexShader, const Shader& fragmentShader, const bool isBlended, const Culling culling) {
+CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat, const uint32_t sampleCount, const Shader& vertexShader, const Shader& fragmentShader, const SurfaceKind kind, const Culling culling) {
+   const bool isBlended = kind == SurfaceKind::Blended;
    return Pipeline(
       device,
       {
@@ -352,6 +367,8 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
          // Blended surfaces are tested against the depth buffer, so opaque surfaces hide
          // them, but do not write to it: a blended surface must not hide what is behind it.
          .isDepthWriteEnabled = !isBlended,
+         .sampleCount = sampleCount,
+         .isAlphaToCoverageEnabled = kind == SurfaceKind::AlphaToCoverage,
       }
    );
 }
@@ -425,7 +442,7 @@ CreateEntityIdPipeline(GraphicsDevice& device, const Format depthFormat, const S
 // The skybox: a full-screen triangle at the far plane, drawn after opaque geometry where
 // nothing else has been drawn (see Skybox.slang).
 Pipeline
-CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat) {
+CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat, const uint32_t sampleCount) {
    const Shader vertexShader(device, "Skybox", "VertexMain");
    const Shader fragmentShader(device, "Skybox", "FragmentMain");
    return Pipeline(
@@ -444,6 +461,7 @@ CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, const For
          // 0, where no geometry was drawn, pass "greater or equal" against the triangle's 0.
          .depthCompareOp = CompareOp::GreaterEqual,
          .isDepthWriteEnabled = false,
+         .sampleCount = sampleCount,
       }
    );
 }
@@ -907,7 +925,9 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
 , m_BloomSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_SceneColorSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
-, m_SkyboxPipeline(CreateSkyboxPipeline(device, s_HdrFormat, settings.depthFormat))
+, m_DepthFormat(settings.depthFormat)
+, m_DepthResolveOp(device.GetDepthResolveOp())
+, m_SingleSamplePipelines(CreateScenePipelines(device, settings.depthFormat, 1))
 , m_SkinningPipeline(CreateSkinningPipeline(device))
 , m_LinesPipeline(CreateLinesPipeline(device, settings.colorFormat))
 , m_BloomDownsampleFirstPipeline(CreateBloomPipeline(device, "DownsampleFirst"))
@@ -917,16 +937,19 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
 , m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
-, m_SkyboxSet(device, m_SkyboxPipeline, 0) {
-   // One pipeline for each combination of blending and culling a draw can need, drawing into
-   // the HDR target. They share a layout, so descriptor sets made for one work with all of
-   // them.
-   const Shader vertexShader(device, "Model", "VertexMain");
-   const Shader fragmentShader(device, "Model", "FragmentMain");
-   for (const bool isBlended : {false, true}) {
-      for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
-         m_Pipelines.push_back(CreatePipeline(device, s_HdrFormat, settings.depthFormat, vertexShader, fragmentShader, isBlended, culling));
+, m_SkyboxSet(device, m_SingleSamplePipelines.skybox, 0) {
+   // The largest sample count both the HDR and the depth format support, if multisampled depth
+   // can be resolved at all. Devices that support a count support the smaller ones too.
+   if (m_DepthResolveOp) {
+      for (const uint32_t sampleCount : {8u, 4u, 2u}) {
+         if (device.IsSampleCountSupported(s_HdrFormat, sampleCount) && device.IsSampleCountSupported(settings.depthFormat, sampleCount)) {
+            m_MaxSampleCount = sampleCount;
+            break;
+         }
       }
+   }
+   if (m_MaxSampleCount == 1) {
+      PKZL_LOG_WARN("The graphics device cannot multisample and resolve the scene's targets: views are drawn with one sample, without alpha to coverage.");
    }
 
    // The shadow pipelines, for opaque and alpha-tested materials and each culling mode.
@@ -954,7 +977,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    m_IsSkinnedVertexBufferUsed.resize(settings.framesInFlight, false);
    m_SkinnedDraws.resize(settings.framesInFlight);
 
-   m_DefaultMaterial.emplace(CreateMaterial(device, m_Pipelines.front(), s_MaterialSetIndex, GetGltfDefaultMaterial(), {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
+   m_DefaultMaterial.emplace(CreateMaterial(device, m_SingleSamplePipelines.surfaces.front(), s_MaterialSetIndex, GetGltfDefaultMaterial(), {m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_FlatNormalTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture, m_WhiteTexture}, m_MaterialSampler));
 
    // Every layer of every shadow map is cleared before anything else happens. The main pass
    // has them all bound, including layers no light uses this frame, and D3D12 does not
@@ -985,6 +1008,49 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 
 
 SceneRenderer::~SceneRenderer() = default;
+
+
+// One surface pipeline for each kind and culling a draw can need, then the skybox's. With one
+// sample there is no alpha to coverage, so its pipelines are left out. The surface pipelines
+// share a layout, so descriptor sets made for one work with all of them, whatever their
+// sample count.
+SceneRenderer::ScenePipelines
+SceneRenderer::CreateScenePipelines(GraphicsDevice& device, const Format depthFormat, const uint32_t sampleCount) {
+   const Shader vertexShader(device, "Model", "VertexMain");
+   const Shader fragmentShader(device, "Model", "FragmentMain");
+   std::vector<Pipeline> surfaces;
+   for (const SurfaceKind kind : {SurfaceKind::Opaque, SurfaceKind::Blended, SurfaceKind::AlphaToCoverage}) {
+      if (kind == SurfaceKind::AlphaToCoverage && sampleCount == 1) {
+         break;
+      }
+      for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
+         surfaces.push_back(CreatePipeline(device, s_HdrFormat, depthFormat, sampleCount, vertexShader, fragmentShader, kind, culling));
+      }
+   }
+   return {.surfaces = std::move(surfaces), .skybox = CreateSkyboxPipeline(device, s_HdrFormat, depthFormat, sampleCount)};
+}
+
+
+// The multisampled pipelines are made the first time a view asks for their sample count:
+// pipelines are slow to create, and most programs only ever use one count.
+const SceneRenderer::ScenePipelines&
+SceneRenderer::GetScenePipelines(const uint32_t sampleCount) {
+   if (sampleCount == 1) {
+      return m_SingleSamplePipelines;
+   }
+   std::optional<ScenePipelines>& pipelines = m_MultisamplePipelines[std::bit_width(sampleCount) - 2];
+   if (!pipelines) {
+      pipelines.emplace(CreateScenePipelines(m_Device, m_DepthFormat, sampleCount));
+   }
+   return *pipelines;
+}
+
+
+// Down to a power of two, 8 at most, and no more than the device supports.
+uint32_t
+SceneRenderer::ChooseSampleCount(const uint32_t requested) const {
+   return std::min(std::bit_floor(std::clamp(requested, 1u, 8u)), m_MaxSampleCount);
+}
 
 
 SceneRenderer::TextureSlot&
@@ -1139,7 +1205,7 @@ SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration time
       if (!textures) {
          return false;
       }
-      slot.resource.emplace(CreateMaterial(m_Device, m_Pipelines.front(), s_MaterialSetIndex, material, *textures, m_MaterialSampler));
+      slot.resource.emplace(CreateMaterial(m_Device, m_SingleSamplePipelines.surfaces.front(), s_MaterialSetIndex, material, *textures, m_MaterialSampler));
       slot.asset = {};
       hasUploaded = true;
       return true;
@@ -1670,7 +1736,7 @@ SceneRenderer::AcquireViewResources() {
    if (m_ViewCount == frameViews.size()) {
       ViewResources view = {
          .frameConstants = Buffer(m_Device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true}),
-         .frameSet = DescriptorSet(m_Device, m_Pipelines.front(), s_FrameSetIndex),
+         .frameSet = DescriptorSet(m_Device, m_SingleSamplePipelines.surfaces.front(), s_FrameSetIndex),
          .toneMapSet = DescriptorSet(m_Device, m_ToneMapPipeline, 0),
       };
       view.frameSet.SetConstantBuffer(FrameBindingConstants, view.frameConstants);
@@ -1804,6 +1870,9 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    frameConstants.worldToEnvironment = ToFloat3x4(worldToEnvironment);
    frameConstants.environmentIntensity = m_EnvironmentIntensity;
    frameConstants.isCascadeViewEnabled = view.isCascadeViewEnabled ? 1 : 0;
+   const uint32_t sampleCount = ChooseSampleCount(view.sampleCount);
+   const bool isMultisampled = sampleCount > 1;
+   frameConstants.isAlphaToCoverageEnabled = isMultisampled ? 1 : 0;
    ChooseShadowLight(frameConstants);
    const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
 
@@ -1886,13 +1955,42 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       }
    }
 
-   PrepareViewTargets(resources, colorTarget.GetWidth(), colorTarget.GetHeight());
+   const ScenePipelines& pipelines = GetScenePipelines(sampleCount);
+   PrepareViewTargets(resources, colorTarget.GetWidth(), colorTarget.GetHeight(), sampleCount);
    const Texture& hdrTexture = *resources.hdrTarget;
    const RenderTarget hdrTarget = hdrTexture.GetRenderTarget();
 
    // Undefined: last frame's contents are cleared anyway, and the tone mapping that read them
-   // belongs to a frame the GPU has finished.
+   // belongs to a frame the GPU has finished. With multisampling, the HDR target is only
+   // written by resolves, which overwrite all of it.
    commandList.TransitionTexture(hdrTexture, TextureState::Undefined, TextureState::ColorAttachment);
+
+   // The targets the main pass draws into: the HDR target and the caller's depth, or with
+   // multisampling the view's own multisampled pair, resolved into those (see "Multisampling"
+   // in SceneRenderer.h). The caller's depth target is then only written by the resolve.
+   std::optional<RenderTarget> multisampledColorTarget;
+   std::optional<RenderTarget> multisampledDepthTarget;
+   if (isMultisampled) {
+      commandList.TransitionTexture(*resources.multisampledColor, TextureState::Undefined, TextureState::ColorAttachment);
+      commandList.TransitionTexture(*resources.multisampledDepth, TextureState::Undefined, TextureState::DepthAttachment);
+      multisampledColorTarget = resources.multisampledColor->GetRenderTarget();
+      multisampledDepthTarget = resources.multisampledDepth->GetRenderTarget();
+   }
+   const RenderTarget& sceneColorTarget = isMultisampled ? *multisampledColorTarget : hdrTarget;
+   const RenderTarget& sceneDepthTarget = isMultisampled ? *multisampledDepthTarget : depthTarget;
+   // Each main pass resolves its colour as it ends, so that the HDR target holds what has been
+   // drawn so far, for the scene colour copy or for bloom and tone mapping. Depth is resolved
+   // only by the last, since nothing reads it in between.
+   const auto addResolves = [&](RenderPassSettings settings, const bool isLastPass) {
+      if (isMultisampled) {
+         settings.colorResolveTarget = &hdrTarget;
+         if (isLastPass) {
+            settings.depthResolveTarget = &depthTarget;
+            settings.depthResolveOp = *m_DepthResolveOp;
+         }
+      }
+      return settings;
+   };
 
    // The scene colour texture is bound in the frame set, which every draw of the main pass
    // binds, the opaque ones included, and both APIs expect a bound texture to be in the layout
@@ -1904,12 +2002,16 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const Texture& sceneColorTexture = *resources.sceneColor;
    commandList.TransitionTexture(sceneColorTexture, TextureState::Undefined, TextureState::ShaderResource);
 
-   commandList.BeginRendering({
-      .colorTarget = &hdrTarget,
-      .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it, if it is shown
-      .depthTarget = &depthTarget,
-      .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
-   });
+   const bool hasTransparentPass = !m_TransparentItems.empty();
+   commandList.BeginRendering(addResolves(
+      {
+         .colorTarget = &sceneColorTarget,
+         .clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f}, // the skybox covers it, if it is shown
+         .depthTarget = &sceneDepthTarget,
+         .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
+      },
+      !hasTransparentPass
+   ));
 
    // Binding a pipeline unbinds the descriptor sets, so they are bound again whenever the
    // pipeline changes.
@@ -1919,7 +2021,13 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const auto draw = [&](const DrawItem& item) {
       const GpuMaterial& material = *item.material;
       const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored ? Culling::Front : Culling::Back);
-      const Pipeline& pipeline = m_Pipelines[(material.isBlended ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
+      SurfaceKind kind = SurfaceKind::Opaque;
+      if (material.isBlended) {
+         kind = SurfaceKind::Blended;
+      } else if (material.isAlphaTested && isMultisampled) {
+         kind = SurfaceKind::AlphaToCoverage;
+      }
+      const Pipeline& pipeline = pipelines.surfaces[static_cast<std::size_t>(kind) * s_CullingCount + static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
          commandList.BindDescriptorSet(s_FrameSetIndex, resources.frameSet);
@@ -1961,7 +2069,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
             .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection)), toEnvironment)),
             .scale = m_EnvironmentIntensity * frameConstants.exposure,
          };
-         commandList.BindPipeline(m_SkyboxPipeline);
+         commandList.BindPipeline(pipelines.skybox);
          commandList.BindDescriptorSet(0, m_SkyboxSet);
          commandList.PushConstants(skyboxConstants);
          commandList.Draw(3);
@@ -1978,12 +2086,12 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    //
    // A view with no transparent surfaces skips the copy and the split entirely: nothing would
    // read the copy, and the copy and its chain cost about as much as a full-screen pass.
-   if (!m_TransparentItems.empty()) {
+   if (hasTransparentPass) {
       PKZL_PROFILE_SCOPE("Transparent pass");
       PKZL_PROFILE_GPU_SCOPE(commandList, "Transparent pass");
       commandList.EndRendering();
       CopySceneColor(commandList, resources);
-      commandList.BeginRendering({.colorTarget = &hdrTarget, .depthTarget = &depthTarget});
+      commandList.BeginRendering(addResolves({.colorTarget = &sceneColorTarget, .depthTarget = &sceneDepthTarget}, true));
       boundPipeline = nullptr;
       for (const DrawItem& item : m_TransparentItems) {
          draw(item);
@@ -2032,7 +2140,17 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 // resources are only reused once the GPU has finished the frame that last used them, so nothing
 // still reads it.
 void
-SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height) {
+SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height, const uint32_t sampleCount) {
+   // Attachments only: they are drawn into and resolved, never sampled (see "Multisampling" in
+   // Texture.h).
+   if (sampleCount == 1) {
+      resources.multisampledColor.reset();
+      resources.multisampledDepth.reset();
+   } else if (!resources.multisampledColor || resources.multisampledColor->GetWidth() != width || resources.multisampledColor->GetHeight() != height || resources.multisampledColor->GetSampleCount() != sampleCount) {
+      resources.multisampledColor.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment, .sampleCount = sampleCount});
+      resources.multisampledDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = m_DepthFormat, .usage = TextureUsage::DepthAttachment, .sampleCount = sampleCount});
+   }
+
    if (resources.hdrTarget && resources.hdrTarget->GetWidth() == width && resources.hdrTarget->GetHeight() == height) {
       return;
    }

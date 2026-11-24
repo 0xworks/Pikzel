@@ -37,6 +37,11 @@ struct SceneView {
    // blurred image. It shows only around light much brighter than its surroundings, such as
    // highlights, the sun and emissive surfaces. 0 turns bloom off, skipping its passes.
    float bloomStrength = 0.04f;
+   // Samples per pixel of the scene's colour and depth: 1, 2, 4 or 8 (see "Multisampling" in
+   // docs/SceneRenderer.md). More smooth triangles' edges, and the edges of alpha-tested
+   // (cut-out) surfaces, which are drawn with alpha to coverage when this is above 1. A count
+   // the device does not support falls back to the largest it does below it.
+   uint32_t sampleCount = 4;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
    // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes

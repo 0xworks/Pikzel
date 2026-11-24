@@ -120,6 +120,9 @@ ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettings& s
    if (settings.depthFormat != Format::Unknown && !IsDepthFormat(settings.depthFormat)) {
       throw std::invalid_argument("GraphicsPipelineSettings::depthFormat must be a depth format");
    }
+   if (settings.sampleCount != 1 && settings.sampleCount != 2 && settings.sampleCount != 4 && settings.sampleCount != 8) {
+      throw std::invalid_argument(std::format("GraphicsPipelineSettings::sampleCount must be 1, 2, 4 or 8, not {}", settings.sampleCount));
+   }
 
    // Checked on every API, so that a pipeline written and tested on Vulkan does not
    // fail only when it is first run on D3D12.
@@ -272,6 +275,13 @@ Pipeline::Pipeline(GraphicsDevice& device, const GraphicsPipelineSettings& setti
       desc.outputMerger.depth.compareOp = ToNri(settings.depthCompareOp);
       desc.outputMerger.depth.write = settings.isDepthWriteEnabled;
    }
+   // sampleMask 0 is NRI's "all samples".
+   const nri::MultisampleDesc multisample = {
+      .sampleMask = nri::ALL,
+      .sampleNum = static_cast<nri::Sample_t>(settings.sampleCount),
+      .alphaToCoverage = settings.isAlphaToCoverageEnabled,
+   };
+   desc.multisample = &multisample;
    desc.shaders = shaders.data();
    desc.shaderNum = static_cast<uint32_t>(shaders.size());
 

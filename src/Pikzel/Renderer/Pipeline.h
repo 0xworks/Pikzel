@@ -193,6 +193,17 @@ struct GraphicsPipelineSettings {
 
    // Off by default. See DepthBias.
    DepthBias depthBias;
+
+   // Samples per pixel of the targets the pipeline draws into, which must match theirs (see
+   // "Multisampling" in Texture.h).
+   uint32_t sampleCount = 1;
+
+   // Alpha to coverage: the fragment shader's output alpha decides how many of the pixel's
+   // samples the fragment covers, roughly alpha * sampleCount of them, instead of all those
+   // inside the triangle. Once the samples are resolved, a cut-out's edge fades over a pixel
+   // or so rather than stepping from covered to empty. Depth is written only to the covered
+   // samples, so unlike blending it needs no sorting. Only meaningful with sampleCount > 1.
+   bool isAlphaToCoverageEnabled = false;
 };
 
 // A compute pipeline runs a single compute shader, dispatched with CommandList::Dispatch in

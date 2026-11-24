@@ -68,6 +68,15 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    if (settings.layerCount > 1 && !settings.isArray) {
       throw std::invalid_argument(std::format("A texture with {} layers must have TextureSettings::isArray set", settings.layerCount));
    }
+   if (settings.sampleCount != 1 && settings.sampleCount != 2 && settings.sampleCount != 4 && settings.sampleCount != 8) {
+      throw std::invalid_argument(std::format("TextureSettings::sampleCount must be 1, 2, 4 or 8, not {}", settings.sampleCount));
+   }
+   if (settings.sampleCount > 1) {
+      const bool isAttachmentOnly = settings.usage == TextureUsage::ColorAttachment || settings.usage == TextureUsage::DepthAttachment;
+      if (!isAttachmentOnly || settings.mipCount != 1 || settings.layerCount != 1 || settings.isCube) {
+         throw std::invalid_argument("A multisampled texture must be a single-level, single-layer color or depth attachment");
+      }
+   }
 
    const auto& nri = device.GetNri();
 
@@ -98,7 +107,7 @@ Texture::Texture(GraphicsDevice& device, const TextureSettings& settings)
    // cube.
    const uint32_t layerNum = settings.isCube ? 6 * settings.layerCount : settings.layerCount;
    desc.layerNum = static_cast<nri::Dim_t>(layerNum);
-   desc.sampleNum = 1;
+   desc.sampleNum = static_cast<nri::Sample_t>(settings.sampleCount);
    CheckNri(nri.CreateTexture(device.GetDevice(), desc, m_Texture), "CreateTexture");
 
    // As in Buffer, release what has been created so far if a later step throws.
@@ -276,6 +285,12 @@ Texture::GetMipCount() const {
 uint32_t
 Texture::GetLayerCount() const {
    return m_Settings.layerCount;
+}
+
+
+uint32_t
+Texture::GetSampleCount() const {
+   return m_Settings.sampleCount;
 }
 
 

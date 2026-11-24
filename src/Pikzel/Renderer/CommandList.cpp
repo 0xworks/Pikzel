@@ -19,17 +19,23 @@ GetBindPoint(const Pipeline& pipeline) {
 
 // What each state means to the GPU: which accesses happen, in which layout, at which
 // pipeline stages. Shader reads can happen in any shader stage the engine uses.
+//
+// The attachment states include a resolve at the end of a pass (see RenderPassSettings):
+// Vulkan resolves in a stage of its own, so a barrier that left it out would not wait for a
+// resolve into, or out of, the texture. A multisampled texture can only be resolved from, and
+// a single-sampled one only into, and NRI expects the barrier to say which.
 nri::AccessLayoutStage
-ToNri(const TextureState state) {
+ToNri(const TextureState state, const uint32_t sampleCount) {
+   const nri::AccessBits resolveAccess = sampleCount > 1 ? nri::AccessBits::RESOLVE_ATTACHMENT_SOURCE : nri::AccessBits::RESOLVE_ATTACHMENT_DESTINATION;
    switch (state) {
       case TextureState::ShaderResource:
          return {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER};
       case TextureState::Storage:
          return {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE, nri::StageBits::COMPUTE_SHADER};
       case TextureState::ColorAttachment:
-         return {nri::AccessBits::COLOR_ATTACHMENT, nri::Layout::COLOR_ATTACHMENT, nri::StageBits::COLOR_ATTACHMENT};
+         return {nri::AccessBits::COLOR_ATTACHMENT | resolveAccess, nri::Layout::COLOR_ATTACHMENT, nri::StageBits::COLOR_ATTACHMENT | nri::StageBits::RESOLVE_ATTACHMENT};
       case TextureState::DepthAttachment:
-         return {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
+         return {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT | resolveAccess, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT | nri::StageBits::RESOLVE_ATTACHMENT};
       case TextureState::CopySource:
          return {nri::AccessBits::COPY_SOURCE, nri::Layout::COPY_SOURCE, nri::StageBits::COPY};
       case TextureState::CopyDestination:
@@ -37,6 +43,20 @@ ToNri(const TextureState state) {
       case TextureState::Undefined:
       default:
          return {nri::AccessBits::NONE, nri::Layout::UNDEFINED, nri::StageBits::NONE};
+   }
+}
+
+
+nri::ResolveOp
+ToNri(const DepthResolveOp op) {
+   switch (op) {
+      case DepthResolveOp::Min:
+         return nri::ResolveOp::MIN;
+      case DepthResolveOp::Max:
+         return nri::ResolveOp::MAX;
+      case DepthResolveOp::SampleZero:
+      default:
+         return nri::ResolveOp::SAMPLE_ZERO;
    }
 }
 
@@ -110,6 +130,10 @@ CommandList::BeginRendering(const RenderPassSettings& settings) {
       } else {
          colorAttachment.loadOp = nri::LoadOp::LOAD;
       }
+      if (settings.colorResolveTarget) {
+         colorAttachment.resolveDst = &settings.colorResolveTarget->GetNriView();
+         colorAttachment.resolveOp = nri::ResolveOp::AVERAGE;
+      }
       renderingDesc.colors = &colorAttachment;
       renderingDesc.colorNum = 1;
    }
@@ -122,6 +146,10 @@ CommandList::BeginRendering(const RenderPassSettings& settings) {
          renderingDesc.depth.clearValue.depthStencil = {.depth = *settings.clearDepth, .stencil = 0};
       } else {
          renderingDesc.depth.loadOp = nri::LoadOp::LOAD;
+      }
+      if (settings.depthResolveTarget) {
+         renderingDesc.depth.resolveDst = &settings.depthResolveTarget->GetNriView();
+         renderingDesc.depth.resolveOp = ToNri(settings.depthResolveOp);
       }
    }
 
@@ -274,8 +302,8 @@ CommandList::TransitionTexture(const Texture& texture, const TextureState before
    assert(firstMip < texture.GetMipCount() && "firstMip is beyond the texture's mip levels");
    nri::TextureBarrierDesc barrier = {};
    barrier.texture = &texture.GetNriTexture();
-   barrier.before = ToNri(before);
-   barrier.after = ToNri(after);
+   barrier.before = ToNri(before, texture.GetSampleCount());
+   barrier.after = ToNri(after, texture.GetSampleCount());
    barrier.mipOffset = static_cast<nri::Dim_t>(firstMip);
    barrier.mipNum = static_cast<nri::Dim_t>(mipCount); // 0 is NRI's REMAINING
    barrier.layerNum = nri::REMAINING;

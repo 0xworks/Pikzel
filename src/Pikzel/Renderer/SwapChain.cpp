@@ -196,9 +196,12 @@ SwapChain::BeginFrame() {
    // The depth buffer stays in the depth attachment layout from frame to frame, but this
    // frame's depth writes must not start until the previous frame's have finished (a
    // write-after-write hazard), so a barrier orders them. A new depth buffer has nothing to
-   // wait for, and moves from UNDEFINED to the depth attachment layout instead.
+   // wait for, and moves from UNDEFINED to the depth attachment layout instead. The depth may
+   // also be written by a resolve from a multisampled target (see RenderPassSettings), as the
+   // SceneRenderer's is, which Vulkan does in a stage of its own, so the barrier names that too
+   // (as TextureState::DepthAttachment does).
    if (m_DepthBuffer) {
-      constexpr nri::AccessLayoutStage depthAttachment = {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
+      constexpr nri::AccessLayoutStage depthAttachment = {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT | nri::AccessBits::RESOLVE_ATTACHMENT_DESTINATION, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT | nri::StageBits::RESOLVE_ATTACHMENT};
 
       nri::TextureBarrierDesc& depthBarrier = barriers[barrierCount++];
       depthBarrier.texture = &m_DepthBuffer->GetNriTexture();

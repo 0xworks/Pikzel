@@ -71,12 +71,36 @@ struct ScissorRect {
 // The clear color is linear, like every Color; it is encoded for display along with
 // everything else drawn to an sRGB target. With the engine's reversed-Z convention (see
 // Camera.h) the far plane is at depth 0, so a depth buffer is normally cleared to 0.
+//
+// Multisampled targets (see "Multisampling" in Texture.h) can be resolved as the pass ends,
+// each into a single-sampled target of the same size and format, given as its resolve
+// target. Resolving there, rather than with a separate command afterwards, lets the GPU do
+// it while the samples are still on chip. The resolve targets must be in the
+// ColorAttachment and DepthAttachment states, like the targets themselves.
+//
+// A colour target's samples are averaged, which is what anti-aliases its edges. Averaging
+// depths would invent depths no surface has, so a depth target is resolved with
+// depthResolveOp, which picks one of the samples. Not every op is supported everywhere:
+// Vulkan always supports SampleZero, D3D12 only Min and Max (see
+// GraphicsDevice::GetDepthResolveOp).
+enum class DepthResolveOp : uint8_t {
+   // The pixel's first sample.
+   SampleZero,
+   // The smallest of the samples: under reversed-Z, the farthest.
+   Min,
+   // The largest: under reversed-Z, the nearest.
+   Max,
+};
+
 struct RenderPassSettings {
    const RenderTarget* colorTarget = nullptr;
    std::optional<Color> clearColor;
+   const RenderTarget* colorResolveTarget = nullptr;
 
    const RenderTarget* depthTarget = nullptr;
    std::optional<float> clearDepth;
+   const RenderTarget* depthResolveTarget = nullptr;
+   DepthResolveOp depthResolveOp = DepthResolveOp::SampleZero;
 };
 
 // The size of each index in an index buffer. 16-bit indices halve the memory and bandwidth

@@ -68,6 +68,11 @@ struct TextureSettings {
    // A cube map: six square faces, sampled by direction rather than by coordinates (see
    // Texture). width and height must be equal.
    bool isCube = false;
+
+   // Samples per texel: 1, or 2, 4 or 8 for a multisampled render target (see
+   // "Multisampling"). A multisampled texture can only be rendered into and resolved, so it
+   // must have a single mip level and layer and only attachment usage.
+   uint32_t sampleCount = 1;
 };
 
 // The number of mip levels in a complete chain for a width x height texture: each level
@@ -137,6 +142,17 @@ GetMipDimension(const uint32_t dimension, const uint32_t mipLevel) {
 // levels are then in different states (see CommandList::TransitionTexture), and a view must
 // only cover subresources in the state it is used in, so storage textures also get a
 // shader resource view of each single mip level.
+//
+// Multisampling
+// -------------
+// A multisampled texture stores several samples per texel, at different positions inside
+// it. The rasteriser tests each triangle's coverage and depth at every sample, but runs the
+// fragment shader once per pixel and writes its result to every covered sample, so edges
+// get several samples' worth of anti-aliasing for little more than the cost of the extra
+// memory. Before the image can be sampled or shown, it is resolved into an ordinary
+// texture: each texel's samples are combined into one value (see
+// RenderPassSettings::colorResolveTarget). Shaders could read individual samples
+// (Texture2DMS), but nothing needs that yet, so multisampled textures are attachments only.
 class Texture {
 public:
    // Creates a texture with undefined contents, for example a render target or depth
@@ -171,6 +187,7 @@ public:
    TextureUsage GetUsage() const;
    uint32_t GetMipCount() const;
    uint32_t GetLayerCount() const;
+   uint32_t GetSampleCount() const;
    bool IsCube() const;
 
    // One layer of the texture (its first mip level) as a target for rendering. Requires
