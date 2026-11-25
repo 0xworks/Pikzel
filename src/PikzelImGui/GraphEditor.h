@@ -166,6 +166,7 @@ private:
    void DrawBreadcrumbs(Graph& root, const NodeRegistry& registry);
    void DrawGraphDiagnostics(std::span<const Diagnostic> diagnostics) const;
    void PlaceNodes(Canvas& canvas, Graph& graph);
+   void PlaceArrows(Canvas& canvas, const Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry);
    GraphEditResult DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlot* slot, const NodeRegistry& registry, std::span<const Diagnostic> diagnostics, const NodeDebugState* debug);
    GraphEditResult HandleCreate(Graph& root, Graph& graph, const ChildGraphSlot* slot, const NodeRegistry& registry);
    GraphEditResult HandleDelete(Graph& graph);
@@ -186,6 +187,7 @@ private:
    GraphEditResult DrawJointPicker(Graph& graph, const NodeRegistry& registry);
    bool IsKnownJoint(std::string_view name) const;
    void SelectInput(std::string name);
+   void StartTitleEdit(NodeId node, std::string text);
 
    // The diagnostics about the node with the given id in the current graph.
    std::vector<const Diagnostic*> FindNodeDiagnostics(std::span<const Diagnostic> diagnostics, NodeId node) const;
@@ -228,6 +230,17 @@ private:
    };
    std::optional<JointPick> m_JointPick;
    bool m_IsJointPickerOpening = false;
+
+   // The node whose title is being edited in place (see DrawNode), with the text typed so far,
+   // which is set on the node's title field once the edit finishes.
+   struct TitleEdit {
+      NodeId node = NodeId::Invalid;
+      std::string text;
+      bool isFocusPending = true;
+   };
+   std::optional<TitleEdit> m_TitleEdit;
+   // A child graph to open at the end of Draw, once the current graph has been drawn.
+   std::optional<PathStep> m_OpenRequest;
 };
 
 }

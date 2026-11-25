@@ -394,7 +394,7 @@ private:
 
          for (const pk::Diagnostic& diagnostic : document.diagnostics) {
             const pk::ScopedColor color(ImGuiCol_Text, diagnostic.severity == pk::DiagnosticSeverity::Error ? pk::Theme::Error : pk::Theme::Warning);
-            ImGui::TextWrapped("%s", pk::FormatDiagnostic(diagnostic).c_str());
+            ImGui::TextWrapped("%s", pk::FormatDiagnostic(diagnostic, document.graph, m_Registry).c_str());
          }
       }
       ImGui::End();

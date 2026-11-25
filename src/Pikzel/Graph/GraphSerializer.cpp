@@ -413,15 +413,18 @@ private:
          Node node = ReadNode(json, nodeRenames);
          const NodeId id = node.id;
          if (!graph.InsertNode(std::move(node))) {
-            throw std::runtime_error(std::format("the id {} is used by more than one node", id));
+            throw std::runtime_error("its id is used by another node too");
          }
          if (!nodeRenames.empty()) {
             renames[id] = std::move(nodeRenames);
          }
       } catch (const std::exception& e) {
-         std::string label = std::format("node {}", index);
-         if (const auto id = json.is_object() ? json.find("id") : json.end(); id != json.end() && id->is_number_unsigned()) {
-            label = std::format("node {}", id->get<uint64_t>());
+         // Named by its type and its place among the graph's nodes, as its id means nothing to
+         // the author.
+         std::string label = std::format("the node at position {} in the file", index + 1);
+         if (const auto type = json.is_object() ? json.find("type") : json.end(); type != json.end() && type->is_string()) {
+            const NodeDescription* description = m_Registry.FindNode(type->get<std::string>());
+            label = std::format("the '{}' node at position {} in the file", description != nullptr ? description->label : type->get<std::string>(), index + 1);
          }
          throw std::runtime_error(std::format("{}: {}", label, e.what()));
       }
@@ -537,7 +540,7 @@ private:
             ApplyRenames(link.to, renames);
             for (const PinRef& end : {link.from, link.to}) {
                if (graph.FindNode(end.node) == nullptr) {
-                  throw std::runtime_error(std::format("node {} is not in the graph", end.node));
+                  throw std::runtime_error("it joins a node that is not in the graph");
                }
             }
 
@@ -555,10 +558,10 @@ private:
                }
             }
             if (!graph.AddLink(std::move(link))) {
-               Warn(NodeId::Invalid, std::format("Skipped link {}, which joins pins already linked, or a pin with no name", i));
+               Warn(NodeId::Invalid, std::format("Skipped the link at position {} in the file, which joins pins already linked, or a pin with no name", i + 1));
             }
          } catch (const std::exception& e) {
-            throw std::runtime_error(std::format("link {}: {}", i, e.what()));
+            throw std::runtime_error(std::format("the link at position {} in the file: {}", i + 1, e.what()));
          }
       }
    }
@@ -582,10 +585,10 @@ private:
          uint32_t id = 0;
          const auto [last, error] = std::from_chars(key.data(), key.data() + key.size(), id);
          if (error != std::errc{} || last != key.data() + key.size() || graph.FindNode(static_cast<NodeId>(id)) == nullptr) {
-            Warn(NodeId::Invalid, std::format("Skipped the layout position of '{}', which is not a node of the graph", key));
+            Warn(NodeId::Invalid, "Skipped a layout position for a node that is not in the graph");
             continue;
          }
-         const std::string what = std::format("layout.{}", key);
+         const std::string what = "a node's layout position";
          if (!value.is_array() || value.size() != 2) {
             throw std::runtime_error(std::format("'{}' must be an array of 2 numbers", what));
          }

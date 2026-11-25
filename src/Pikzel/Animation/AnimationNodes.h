@@ -351,8 +351,19 @@ struct DlsIKNode {
 //    state machine.
 //  - A Clip State plays one clip, as a Play Clip does, with no child graph. Most states in
 //    practice are just a clip, and a Clip State keeps those small.
-//  - The Entry node's one link names the state the machine starts in. The link's transition
-//    properties are not used.
+//  - The Entry node's links name the states the machine may start in. One of them has no
+//    conditions: the default. The others are tried first, by priority and then in the order
+//    they were made, and the first with a group of conditions that holds names the state instead,
+//    so that one machine can start an attack to the left or the right. They are chosen each time
+//    the machine starts, when the graph is made and whenever a state holding it is entered. Their
+//    other properties (duration, Synchronise, At End) are not used.
+//  - Links into an Exit node are transitions out of the machine. When one fires, the machine has
+//    finished: it stays in the state it was in, and makes no more transitions until it starts
+//    again. Its pose then counts as being at its end, so an At End transition out of the state in
+//    the machine above, whose graph holds it, fires. Without an Exit, a nested machine never
+//    finishes, and an At End transition above follows the end of the clip of whichever state it
+//    is in. An Exit lets a nested machine play its way out, a stand up after a sit, before the
+//    machine above moves on.
 //
 // Each state has a name, shown as its node's title and given with the events of the state being
 // entered and exited (see AnimationGraphInstance).
@@ -380,6 +391,7 @@ inline constexpr std::string_view StateMachineNodeType = "anim.stateMachine";
 inline constexpr std::string_view StateNodeType = "anim.state";
 inline constexpr std::string_view ClipStateNodeType = "anim.clipState";
 inline constexpr std::string_view EntryNodeType = "anim.entry";
+inline constexpr std::string_view ExitNodeType = "anim.exit";
 
 // How a transition's condition tests its graph input. A Bool or trigger is tested for being on
 // or off, a Float compared with the condition's value. Equality is left out, as Floats are rarely
@@ -435,7 +447,11 @@ struct AnimationTransition {
    std::vector<TransitionConditionGroup> ConditionGroups;
 };
 
-struct StateMachineNode {};
+struct StateMachineNode {
+   // Shown as the node's title, to tell a graph's state machines apart (a locomotion machine and
+   // an upper-body one, say). Only tools read it.
+   std::string Name = "State Machine";
+};
 
 struct StateNode {
    std::string Name = "State";
@@ -450,6 +466,8 @@ struct ClipStateNode {
 };
 
 struct EntryNode {};
+
+struct ExitNode {};
 
 // Registers the "anim" and "anim.states" graph kinds, their pin types, and the nodes above.
 void RegisterAnimationNodes(NodeRegistry& registry);

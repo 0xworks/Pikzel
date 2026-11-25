@@ -32,8 +32,12 @@ struct Diagnostic {
    std::string message;
 };
 
-// "Error at node 4 > 2, pin 'a': ..." for showing outside the editor.
-std::string FormatDiagnostic(const Diagnostic& diagnostic);
+class NodeRegistry;
+
+// "Error at 'Locomotion' > 'Walk', pin 'out': ..." for showing outside the canvas, naming the
+// nodes on the path by their titles (see GetNodeTitle) in root, the graph diagnosed, rather than
+// by their ids, which mean nothing to the author.
+std::string FormatDiagnostic(const Diagnostic& diagnostic, const Graph& root, const NodeRegistry& registry);
 
 // Whether any of the diagnostics is an error.
 bool HasErrors(const std::vector<Diagnostic>& diagnostics);

@@ -92,6 +92,10 @@ struct PinTypeDescription {
    // Unreal's FLinearColor holds; tools convert them to sRGB to draw them). Like the label, a hint
    // for presenting the type. None means one worked out from the type's name.
    std::optional<std::array<float, 3>> color;
+   // Another hint for presenting the type: its links join nodes rather than particular rows of
+   // them, as a state machine's transitions join states. Tools draw such links as straight
+   // arrows between the edges of their nodes, and do not give the pins rows of their own.
+   bool isDrawnBetweenNodes = false;
 };
 
 // Optional settings for a pin type.
@@ -107,6 +111,8 @@ struct PinTypeSettings {
    // Give a type a color of its own when the one made from its name is too like another type's
    // that it will be seen beside.
    std::optional<std::array<float, 3>> color;
+   // See PinTypeDescription::isDrawnBetweenNodes.
+   bool isDrawnBetweenNodes = false;
 };
 
 struct PinDescription {
@@ -600,6 +606,13 @@ private:
 // nodes (graph.interfaceInput and graph.interfaceOutput), whose pins are given by the slot that owns the graph.
 // slot is null for a root graph, where interface nodes have no pins.
 std::span<const PinDescription> GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot);
+
+// A node's title, as tools show it: the value of its type's title field (a state's name) when it
+// has one and it is not empty, or else its type's label. Tools name nodes by their titles, never
+// by their ids, which mean nothing to the author.
+std::string GetNodeTitle(const Node& node, const NodeDescription& description);
+// As above, or the node's type name if its type is not registered.
+std::string GetNodeTitle(const NodeRegistry& registry, const Node& node);
 
 // The name of the pin of element index of a pin list: "samples.2" for element 2 of "samples".
 std::string MakeListPinName(std::string_view list, std::size_t index);

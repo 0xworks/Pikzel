@@ -232,11 +232,14 @@ private:
       if (cycle.empty()) {
          return;
       }
+      const auto describe = [&](const NodeId id) {
+         return std::format("'{}'", GetNodeTitle(m_Registry, *graph.FindNode(id)));
+      };
       std::string nodes;
       for (const NodeId id : cycle) {
-         nodes += std::format("{} > ", id);
+         nodes += describe(id) + " > ";
       }
-      nodes += std::format("{}", cycle.front());
+      nodes += describe(cycle.front());
       // Reported on each node of the cycle, so that the editor marks all of them.
       for (const NodeId id : cycle) {
          Report(id, {}, std::format("The links form a cycle ({}), which graphs of kind '{}' do not allow", nodes, graph.GetKind()));
