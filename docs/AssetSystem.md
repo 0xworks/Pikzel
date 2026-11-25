@@ -29,6 +29,7 @@ MyGame/
       Models/Robot.glb.meta              the source's id and import settings
       Scenes/Main.pkscene                scenes refer to assets by id
    Project.json                          project settings, such as the startup scene
+   Thumbnail.png                         the picture the editor's launcher shows (optional)
    Library/                              generated: delete it at any time
       .gitignore                         "*", so version control ignores the folder
       Assets/3f/3fa2...e1.pkasset        one compiled file per asset, named by its id

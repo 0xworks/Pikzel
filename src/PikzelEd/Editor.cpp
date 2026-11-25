@@ -257,6 +257,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
+, m_ThumbnailCapture(m_Device, m_SceneRenderer, m_AssetDatabase.GetProjectDirectory())
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_World(m_AssetManager, m_FrameJobs, m_ProjectSettings.inputActions)
 , m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
@@ -450,6 +451,7 @@ Editor::Editor(const EditorSettings& settings)
 Editor::~Editor() {
    // Frames in flight may still be using GPU objects that the members' destructors release.
    m_Device.WaitIdle();
+   m_ThumbnailCapture.SavePending();
 }
 
 
@@ -530,6 +532,7 @@ Editor::Run() {
          debugLines.insert(debugLines.end(), scriptLines.begin(), scriptLines.end());
       }
       m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
+      m_ThumbnailCapture.Render(m_World.GetScene(), m_Viewport->GetSceneView(m_World.GetScene()), frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
       m_AssetViewer->Render(frame->commandList, frame->inFlightIndex);
@@ -1371,6 +1374,10 @@ Editor::DrawMenuBar() {
          });
       }
       ImGui::SetItemTooltip("The scene the project opens with");
+      if (ImGui::MenuItem(PKZL_ICON_CAMERA " Capture Project Thumbnail")) {
+         m_ThumbnailCapture.Request();
+      }
+      ImGui::SetItemTooltip("Saves the viewport's view as the picture the launcher shows for this project");
       ImGui::Separator();
       if (ImGui::MenuItem(PKZL_ICON_FOLDER_SIMPLE_MINUS " Close Project")) {
          m_ExitRequest = EditorExit::CloseProject;
