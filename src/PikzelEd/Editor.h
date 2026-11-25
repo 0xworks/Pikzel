@@ -17,6 +17,7 @@
 #include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/ScriptProject.h"
 #include "PikzelEd/UndoHistory.h"
 #include "PikzelImGui/ImGuiLayer.h"
@@ -291,6 +292,9 @@ private:
    ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
+   // Captures the project's thumbnail from the viewport, when File > Capture Project Thumbnail
+   // asks for one.
+   ProjectThumbnailCapture m_ThumbnailCapture;
    // Null if .NET could not be started. Before the world, whose script system uses it.
    std::unique_ptr<ScriptHost> m_ScriptHost;
    ScriptProject m_ScriptProject;

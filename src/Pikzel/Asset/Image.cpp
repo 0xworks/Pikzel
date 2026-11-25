@@ -14,6 +14,13 @@
 #define STBI_NO_STDIO
 #include <stb_image.h>
 
+// stb_image_write, its encoding counterpart, likewise compiled here once. Only PNG is used, for
+// pictures the editor saves (see EncodePng), written to memory rather than to a file so that
+// files are written the engine's way (Filesystem::WriteFile), with its handling of paths.
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STBI_WRITE_NO_STDIO
+#include <stb_image_write.h>
+
 // Likewise dds-ktx, compiled here once. It asserts when a file is shorter than its header
 // says, before reporting the missing data as a null pointer. A malformed file is bad input
 // rather than a programming error, so the assertion is disabled and DecodeDds checks every
@@ -277,6 +284,33 @@ DecodeImage(const std::span<const std::byte> fileData, const ColorSpace colorSpa
    const auto* bytes = reinterpret_cast<const std::byte*>(pixels);
    image.texels.assign(bytes, bytes + static_cast<std::size_t>(width) * height * s_Channels);
    return image;
+}
+
+
+std::vector<std::byte>
+EncodePng(const ImageData& image) {
+   if (image.format != ImageFormat::RGBA8 || image.width == 0 || image.height == 0 || image.width > INT_MAX / s_Channels || image.height > INT_MAX) {
+      throw std::runtime_error("Only RGBA8 images can be saved as PNG");
+   }
+   const std::size_t levelSize = static_cast<std::size_t>(image.width) * image.height * s_Channels;
+   if (image.texels.size() < levelSize) {
+      throw std::runtime_error("The image has fewer texels than its size says");
+   }
+
+   // stb_image_write hands the encoded file over in pieces, to a callback.
+   std::vector<std::byte> file;
+   const auto append = [](void* context, void* data, const int size) {
+      auto& output = *static_cast<std::vector<std::byte>*>(context);
+      const auto* bytes = static_cast<const std::byte*>(data);
+      output.insert(output.end(), bytes, bytes + size);
+   };
+   const int width = static_cast<int>(image.width);
+   const int height = static_cast<int>(image.height);
+   const int rowPitch = width * static_cast<int>(s_Channels);
+   if (stbi_write_png_to_func(append, &file, width, height, static_cast<int>(s_Channels), image.texels.data(), rowPitch) == 0) {
+      throw std::runtime_error("Failed to encode PNG image");
+   }
+   return file;
 }
 
 

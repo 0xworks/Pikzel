@@ -79,6 +79,10 @@ inline constexpr ImVec4 SelectionOutline = BrandCoral;
 // use has it, so it says which value is changing without adding borders everywhere else.
 inline constexpr ImVec4 EditingOutline = BrandCoral;
 
+// The border around the project card under the mouse in the launcher, drawn instead of
+// changing the card's background, so a selected card keeps its accent while hovered.
+inline constexpr ImVec4 HoverOutline = BrandCoral;
+
 // The fill of the Stop button while the scene plays, a step lighter when hovered and darker
 // when pressed. Coral rather than the accent, which the button had before, because it is the
 // one state where editing would go to a scene that is about to be put back, so it should not

@@ -163,6 +163,24 @@ TEST_CASE("Decoding invalid image data throws", "[asset][image]") {
 }
 
 
+TEST_CASE("PNG encoding round-trips through decoding", "[asset][image]") {
+   const pk::ImageData image = MakeImage(2, 2, pk::ColorSpace::Srgb, {255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 10, 20, 30, 40});
+   const std::vector<std::byte> file = pk::EncodePng(image);
+   const pk::ImageData decoded = pk::DecodeImage(file, pk::ColorSpace::Srgb);
+   CHECK(decoded.width == 2);
+   CHECK(decoded.height == 2);
+   CHECK(decoded.texels == image.texels);
+}
+
+
+TEST_CASE("Only RGBA8 images can be encoded as PNG", "[asset][image]") {
+   pk::ImageData image = MakeImage(4, 4, pk::ColorSpace::Srgb, {});
+   image.format = pk::ImageFormat::BC1;
+   image.texels.resize(8);
+   CHECK_THROWS_AS(pk::EncodePng(image), std::runtime_error);
+}
+
+
 TEST_CASE("Block-compressed levels occupy whole 4x4 blocks", "[asset][image]") {
    // 8x8, 4x4, 2x2 and 1x1: 4 blocks, then 1 each.
    CHECK(pk::GetImageSize(pk::ImageFormat::BC1, 8, 8, 4) == (4 + 1 + 1 + 1) * 8);

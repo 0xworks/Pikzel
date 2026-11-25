@@ -3,21 +3,32 @@
 #include "Pikzel/Platform/Window.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Renderer/Texture.h"
 #include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelImGui/ImGuiLayer.h"
 
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
 namespace Pikzel {
 
 class RecentProjects;
+struct ImageData;
+struct RecentProject;
 
 // The small window PikzelEd shows when it is started without a project, for choosing one: from
 // the recent projects, by creating a new one, or by browsing for an existing one. Recent
 // projects can also be taken off the list, or deleted from disk.
+//
+// Recent projects are shown as cards, each with the project's thumbnail (see
+// ProjectThumbnail.h), or a placeholder for a project without one. Thumbnails are read the first
+// time their card is drawn, each into a texture of its own: there are at most
+// RecentProjects::MaxCount of them, so the atlas the asset browser needs (see AssetThumbnails.h)
+// would be more machinery than it saves.
 //
 // The launcher has a window, graphics device and ImGui layer of its own, and they are all
 // destroyed before the editor creates its own. Sharing them with the editor would save
@@ -53,6 +64,9 @@ private:
    void DrawUi();
    void DrawHeader();
    void DrawRecentProjects(float width, float height);
+   // Draws one project's card, which the Selectable before it covers, from min to max, outlined
+   // while the mouse is over it.
+   void DrawProjectCard(const RecentProject& project, ImVec2 min, ImVec2 max, bool exists, bool isHovered);
    void DrawActions();
    void DrawNewProjectPopup();
    void DrawDeletePopup();
@@ -62,6 +76,18 @@ private:
    void Choose(const std::filesystem::path& path);
    void BeginNewProject();
    void DeleteProject(const std::filesystem::path& path);
+
+   // A project's thumbnail, uploaded for ImGui to draw. Held by pointer, as ImGuiImage cannot
+   // move.
+   struct Thumbnail {
+      Thumbnail(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const ImageData& image);
+
+      Texture texture;
+      ImGuiImage image;
+   };
+   // The thumbnail of the project at path, read the first time it is asked for. Null for a
+   // project without one, or whose thumbnail cannot be read.
+   const Thumbnail* FindThumbnail(const std::filesystem::path& path);
 
    RecentProjects& m_RecentProjects;
 
@@ -73,6 +99,8 @@ private:
    SwapChain m_SwapChain;
    ImGuiLayer m_ImGui;
    FileDialogs m_FileDialogs;
+   // After m_ImGui, whose descriptor pool the images' sets come from, so destroyed before it.
+   std::map<std::filesystem::path, std::unique_ptr<Thumbnail>> m_Thumbnails;
 
    std::optional<std::filesystem::path> m_ChosenProject;
    // The recent project selected in the list. Empty for none.

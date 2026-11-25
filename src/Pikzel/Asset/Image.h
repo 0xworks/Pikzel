@@ -86,6 +86,12 @@ struct ImageData {
 // std::runtime_error if the data cannot be decoded.
 ImageData DecodeImage(std::span<const std::byte> fileData, ColorSpace colorSpace);
 
+// Encodes the top mip level of an RGBA8 image as a PNG file, for pictures the editor saves,
+// such as a project's thumbnail. The values are stored as they are: PNG has no sRGB flag that
+// readers agree on, and images are assumed to be sRGB, as colorSpace usually is. Throws
+// std::runtime_error for an image of any other format, or if encoding fails.
+std::vector<std::byte> EncodePng(const ImageData& image);
+
 // A decoded high dynamic range image, such as an environment map for image-based lighting.
 //
 // Ordinary images store values between 0 and 1. Light in the real world spans many orders

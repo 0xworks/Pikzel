@@ -4,6 +4,8 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/Renderer/GpuAssets.h"
+#include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/RecentProjects.h"
 #include "PikzelImGui/Branding.h"
 #include "PikzelImGui/DuotoneIcons.h"
@@ -18,7 +20,9 @@
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -108,7 +112,7 @@ CenterNextPopup() {
 
 ProjectLauncher::ProjectLauncher(const GraphicsApi api, RecentProjects& recentProjects)
 : m_RecentProjects(recentProjects)
-, m_Window({.title = "PikzelEd", .width = 760, .height = 540, .isResizable = false})
+, m_Window({.title = "PikzelEd", .width = 920, .height = 620, .isResizable = false})
 , m_TitleBar(m_Window)
 , m_Device({.api = api})
 , m_SwapChain(m_Device, m_Window)
@@ -122,6 +126,31 @@ ProjectLauncher::ProjectLauncher(const GraphicsApi api, RecentProjects& recentPr
 
 ProjectLauncher::~ProjectLauncher() {
    m_Device.WaitIdle();
+}
+
+
+ProjectLauncher::Thumbnail::Thumbnail(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const ImageData& image)
+: texture(UploadTexture(device, image))
+, image(imGuiRenderer, texture) {
+}
+
+
+// A thumbnail that cannot be read is logged once, and the project shown with the placeholder:
+// the picture is a convenience, and should never stop a project being opened.
+const ProjectLauncher::Thumbnail*
+ProjectLauncher::FindThumbnail(const std::filesystem::path& path) {
+   if (const auto found = m_Thumbnails.find(path); found != m_Thumbnails.end()) {
+      return found->second.get();
+   }
+   std::unique_ptr<Thumbnail>& thumbnail = m_Thumbnails[path];
+   try {
+      if (const std::optional<ImageData> image = LoadProjectThumbnail(path)) {
+         thumbnail = std::make_unique<Thumbnail>(m_Device, m_ImGui.GetRenderer(), *image);
+      }
+   } catch (const std::exception& e) {
+      PKZL_LOG_WARN("Cannot show the thumbnail of '{}': {}", Filesystem::ToUtf8(path), e.what());
+   }
+   return thumbnail.get();
 }
 
 
@@ -235,13 +264,16 @@ ProjectLauncher::DrawHeader() {
 }
 
 
-// Each project is a row of two lines beside a folder icon: its folder's name and when it was last
-// opened, and its full path beneath, muted. A project that is no longer there is shown greyed
-// out, and can only be taken off the list.
+// Each project is a card: its thumbnail, with its folder's name and when it was last opened
+// beneath, and its full path in a tooltip. The cards fill rows as wide as the list, as many to a
+// row as fit at their smallest width, stretched to share the rest. A project that is no longer
+// there is shown greyed out, and can only be taken off the list.
 void
 ProjectLauncher::DrawRecentProjects(const float width, const float height) {
    const ScopedColor background(ImGuiCol_ChildBg, Theme::Background0);
-   if (!ImGui::BeginChild("RecentProjects", ImVec2(width, height), ImGuiChildFlags_Borders)) {
+   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(10_lp, 10_lp));
+   const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(10_lp, 10_lp));
+   if (!ImGui::BeginChild("RecentProjects", ImVec2(width, height), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
       ImGui::EndChild();
       return;
    }
@@ -251,9 +283,15 @@ ProjectLauncher::DrawRecentProjects(const float width, const float height) {
       ImGui::TextWrapped("No recent projects. Create a new project, or open an existing one.");
    }
 
-   const float lineHeight = ImGui::GetTextLineHeight();
-   const float rowPadding = 4_lp;
-   const float rowHeight = 2.0f * lineHeight + 3.0f * rowPadding;
+   // Room is left for the scroll bar whether or not it is showing, so that the cards do not
+   // change size as the list grows past the window.
+   const float available = ImGui::GetContentRegionAvail().x - (ImGui::GetScrollMaxY() > 0.0f ? 0.0f : ImGui::GetStyle().ScrollbarSize);
+   const float gap = ImGui::GetStyle().ItemSpacing.x;
+   const int columns = std::max(1, static_cast<int>((available + gap) / (180_lp + gap)));
+   const float cardWidth = std::floor((available - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns));
+   const float cardPadding = 4_lp;
+   const float imageHeight = std::round((cardWidth - 2.0f * cardPadding) * static_cast<float>(ProjectThumbnailHeight) / static_cast<float>(ProjectThumbnailWidth));
+   const float cardHeight = imageHeight + 2.0f * ImGui::GetTextLineHeight() + 4.0f * cardPadding;
 
    // Copied, because removing a project from inside the loop would change the list under it.
    const std::vector<RecentProject> projects = m_RecentProjects.Get();
@@ -261,14 +299,29 @@ ProjectLauncher::DrawRecentProjects(const float width, const float height) {
       const RecentProject& project = projects[i];
       const ScopedId id(static_cast<int>(i));
       const bool exists = AssetDatabase::IsProjectDirectory(project.path);
+      if (i % static_cast<std::size_t>(columns) != 0) {
+         ImGui::SameLine();
+      }
 
-      if (ImGui::Selectable("##Project", m_SelectedProject == project.path, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, rowHeight))) {
+      // Hovering and pressing leave the card's background as it is, selected or not: the card
+      // under the mouse is outlined instead (see DrawProjectCard).
+      const bool isSelected = m_SelectedProject == project.path;
+      const ImVec4 cardBackground = isSelected ? ImGui::GetStyleColorVec4(ImGuiCol_Header) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+      bool isClicked = false;
+      {
+         const ScopedColor hovered(ImGuiCol_HeaderHovered, cardBackground);
+         const ScopedColor active(ImGuiCol_HeaderActive, cardBackground);
+         isClicked = ImGui::Selectable("##Project", isSelected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(cardWidth, cardHeight));
+      }
+      if (isClicked) {
          m_SelectedProject = project.path;
          m_Error.clear();
          if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             Choose(project.path);
          }
       }
+      const bool isHovered = ImGui::IsItemHovered();
+      ImGui::SetItemTooltip("%s", Filesystem::ToUtf8(project.path).c_str());
       if (ImGui::BeginPopupContextItem()) {
          m_SelectedProject = project.path;
          if (ImGui::MenuItem(PKZL_ICON_SIGN_IN " Open", nullptr, false, exists)) {
@@ -285,46 +338,78 @@ ProjectLauncher::DrawRecentProjects(const float width, const float height) {
          }
          ImGui::EndPopup();
       }
-
-      // The text is drawn over the selectable rather than as widgets of its own, so the whole
-      // row is one thing to click.
-      const ImVec2 min = ImGui::GetItemRectMin();
-      const ImVec2 max = ImGui::GetItemRectMax();
-      const float iconSize = rowHeight - 2.0f * rowPadding;
-      const float left = min.x + 2.0f * rowPadding + iconSize + 2.0f * rowPadding;
-      const float right = max.x - 2.0f * rowPadding;
-      const float nameY = min.y + rowPadding;
-      const float pathY = nameY + lineHeight + rowPadding;
-      ImDrawList* drawList = ImGui::GetWindowDrawList();
-
-      // On the selected row the icon's accent background would vanish into the row's own accent,
-      // so it is drawn faintly in the text color there instead.
-      const bool isSelected = m_SelectedProject == project.path;
-      const ImVec4 iconForeground = exists ? Theme::IconForeground : Theme::TextDisabled;
-      const ImVec4 iconBackground = !exists ? Theme::WithAlpha(Theme::TextDisabled, 0.3f) : (isSelected ? Theme::WithAlpha(Theme::IconForeground, 0.3f) : Theme::IconBackground);
-      Widgets::DrawIcon(*drawList, ImVec2(min.x + 2.0f * rowPadding, min.y + rowPadding), iconSize, DuotoneIcons::FolderSimple, ImGui::GetColorU32(iconForeground), ImGui::GetColorU32(iconBackground));
-
-      // Muted text is too dark to read on the accent of the selected row, so there it is the
-      // text color, faded.
-      const ImVec4 mutedColor = isSelected ? Theme::WithAlpha(Theme::Text, 0.7f) : Theme::TextMuted;
-      const std::string lastOpened = exists ? FormatLastOpened(project.lastOpened) : std::string("Not found");
-      const float lastOpenedWidth = ImGui::CalcTextSize(lastOpened.c_str()).x;
-      drawList->AddText(ImVec2(right - lastOpenedWidth, nameY), ImGui::GetColorU32(exists ? mutedColor : Theme::Warning), lastOpened.c_str());
-
-      const std::string name = Filesystem::ToUtf8(project.path.filename());
-      const std::string path = Filesystem::ToUtf8(project.path);
-      {
-         const ScopedColor color(ImGuiCol_Text, exists ? Theme::Text : Theme::TextDisabled);
-         const float nameRight = right - lastOpenedWidth - ImGui::GetStyle().ItemSpacing.x;
-         ImGui::RenderTextEllipsis(drawList, ImVec2(left, nameY), ImVec2(nameRight, nameY + lineHeight), nameRight, name.c_str(), nullptr, nullptr);
-      }
-      {
-         const ScopedColor color(ImGuiCol_Text, exists ? mutedColor : Theme::TextDisabled);
-         ImGui::RenderTextEllipsis(drawList, ImVec2(left, pathY), ImVec2(right, pathY + lineHeight), right, path.c_str(), nullptr, nullptr);
-      }
+      DrawProjectCard(project, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), exists, isHovered);
    }
 
    ImGui::EndChild();
+}
+
+
+// The card is drawn over the selectable rather than as widgets of its own, so the whole card is
+// one thing to click. The selectable's highlight shows as a frame around the thumbnail.
+void
+ProjectLauncher::DrawProjectCard(const RecentProject& project, const ImVec2 min, const ImVec2 max, const bool exists, const bool isHovered) {
+   ImDrawList* drawList = ImGui::GetWindowDrawList();
+   const float padding = 4_lp;
+   const float rounding = 3_lp;
+   const float lineHeight = ImGui::GetTextLineHeight();
+   const ImVec2 imageMin(min.x + padding, min.y + padding);
+   const ImVec2 imageMax(max.x - padding, max.y - 2.0f * lineHeight - 3.0f * padding);
+   const ImVec2 imageSize(imageMax.x - imageMin.x, imageMax.y - imageMin.y);
+
+   if (const Thumbnail* thumbnail = exists ? FindThumbnail(project.path) : nullptr) {
+      // A picture of another shape, put there by hand, is cropped to fill the frame, keeping its
+      // proportions.
+      const float imageAspect = static_cast<float>(thumbnail->texture.GetWidth()) / static_cast<float>(thumbnail->texture.GetHeight());
+      const float frameAspect = imageSize.x / imageSize.y;
+      ImVec2 uv0(0.0f, 0.0f);
+      ImVec2 uv1(1.0f, 1.0f);
+      if (imageAspect > frameAspect) {
+         const float crop = 0.5f * (1.0f - frameAspect / imageAspect);
+         uv0.x = crop;
+         uv1.x = 1.0f - crop;
+      } else {
+         const float crop = 0.5f * (1.0f - imageAspect / frameAspect);
+         uv0.y = crop;
+         uv1.y = 1.0f - crop;
+      }
+      drawList->AddImageRounded(thumbnail->image.GetId(), imageMin, imageMax, uv0, uv1, IM_COL32_WHITE, rounding);
+   } else {
+      // A folder in the middle of an empty frame, for a project without a thumbnail.
+      drawList->AddRectFilled(imageMin, imageMax, ImGui::GetColorU32(Theme::Background2), rounding);
+      const float iconSize = std::round(0.4f * imageSize.y);
+      const ImVec2 iconPosition(std::round(imageMin.x + 0.5f * (imageSize.x - iconSize)), std::round(imageMin.y + 0.5f * (imageSize.y - iconSize)));
+      const ImVec4 iconForeground = exists ? Theme::IconForeground : Theme::TextDisabled;
+      const ImVec4 iconBackground = exists ? Theme::IconBackground : Theme::WithAlpha(Theme::TextDisabled, 0.3f);
+      Widgets::DrawIcon(*drawList, iconPosition, iconSize, DuotoneIcons::FolderSimple, ImGui::GetColorU32(iconForeground), ImGui::GetColorU32(iconBackground));
+   }
+
+   // Muted text is too dark to read on the accent of the selected card, so there it is the text
+   // color, faded.
+   const bool isSelected = m_SelectedProject == project.path;
+   const ImVec4 mutedColor = isSelected ? Theme::WithAlpha(Theme::Text, 0.7f) : Theme::TextMuted;
+   const float left = min.x + padding;
+   const float right = max.x - padding;
+   const float nameY = imageMax.y + padding;
+   const float lastOpenedY = nameY + lineHeight + padding;
+   const std::string name = Filesystem::ToUtf8(project.path.filename());
+   const std::string lastOpened = exists ? FormatLastOpened(project.lastOpened) : std::string("Not found");
+   {
+      const ScopedColor color(ImGuiCol_Text, exists ? Theme::Text : Theme::TextDisabled);
+      ImGui::RenderTextEllipsis(drawList, ImVec2(left, nameY), ImVec2(right, nameY + lineHeight), right, name.c_str(), nullptr, nullptr);
+   }
+   {
+      const ScopedColor color(ImGuiCol_Text, exists ? mutedColor : Theme::Warning);
+      ImGui::RenderTextEllipsis(drawList, ImVec2(left, lastOpenedY), ImVec2(right, lastOpenedY + lineHeight), right, lastOpened.c_str(), nullptr, nullptr);
+   }
+
+   // Square, as the selectable's highlight is. Inset by half its thickness so that it is not
+   // clipped at the list's edges.
+   if (isHovered) {
+      const float thickness = 2_lp;
+      const float inset = 0.5f * thickness;
+      drawList->AddRect(ImVec2(min.x + inset, min.y + inset), ImVec2(max.x - inset, max.y - inset), ImGui::GetColorU32(Theme::HoverOutline), 0.0f, thickness);
+   }
 }
 
 

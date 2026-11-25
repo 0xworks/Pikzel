@@ -103,6 +103,10 @@ public:
    // drew (see ScriptSystem::GetDebugLines).
    bool IsScriptViewEnabled() const;
 
+   // The view the scene is rendered with: the game camera's (see IsViewingGameCamera), or the
+   // editor camera's, with the toolbar's rendering options. As of the last OnImGui.
+   SceneView GetSceneView(const Scene& scene) const;
+
    // Points the camera at a box, so that it fills the view.
    void FrameBounds(const BoundingBox& bounds);
 
@@ -126,9 +130,6 @@ protected:
 
 private:
    void Resize(uint32_t width, uint32_t height);
-   // The view the scene is rendered with: the game camera's (see IsViewingGameCamera), or the
-   // editor camera's.
-   SceneView GetSceneView(const Scene& scene) const;
    // Whether the scene is seen through its active Camera rather than the editor camera.
    bool IsViewingGameCamera(const Scene& scene) const;
    // Adds the frustum of every Camera in the scene to m_DebugLines, the selected one brighter.

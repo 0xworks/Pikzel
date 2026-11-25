@@ -28,6 +28,8 @@ target_sources(
       PhysicsDebugLines.cpp
       ProjectLauncher.h
       ProjectLauncher.cpp
+      ProjectThumbnail.h
+      ProjectThumbnail.cpp
       RagdollMeshes.h
       RagdollMeshes.cpp
       RecentProjects.h
