@@ -321,7 +321,7 @@ void
 NodeRegistry::RegisterPinType(const std::string_view name, const PinTypeSettings& settings) {
    assert(FindPinType(name) == nullptr && "A pin type with this name is already registered");
    assert((settings.hint != FieldHint::Asset || settings.fieldType == FieldType::Guid) && "FieldHint::Asset is for Guid pin types");
-   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(settings.label, name), .fieldType = settings.fieldType, .hint = settings.hint, .assetType = settings.assetType, .color = settings.color});
+   m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(settings.label, name), .fieldType = settings.fieldType, .hint = settings.hint, .assetType = settings.assetType, .color = settings.color, .isDrawnBetweenNodes = settings.isDrawnBetweenNodes});
 }
 
 
@@ -410,6 +410,28 @@ GetNodePins(const NodeDescription& description, const ChildGraphSlot* slot) {
       return slot != nullptr ? std::span<const PinDescription>(slot->outputs) : std::span<const PinDescription>();
    }
    return description.pins;
+}
+
+
+std::string
+GetNodeTitle(const Node& node, const NodeDescription& description) {
+   if (!description.titleField.empty()) {
+      const FieldDescription* field = description.FindField(description.titleField);
+      const void* properties = description.GetProperties(node.properties);
+      if (field != nullptr && field->type == FieldType::String && properties != nullptr) {
+         if (const std::string& title = field->Get<std::string>(properties); !title.empty()) {
+            return title;
+         }
+      }
+   }
+   return description.label;
+}
+
+
+std::string
+GetNodeTitle(const NodeRegistry& registry, const Node& node) {
+   const NodeDescription* description = registry.FindNode(node.type);
+   return description != nullptr ? GetNodeTitle(node, *description) : node.type;
 }
 
 

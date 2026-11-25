@@ -38,9 +38,6 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 , m_IsTargetSet(graph.GetTargetTransforms().size(), false)
 , m_IKStates(graph.GetIKs().size())
 , m_RootMotion(rtm::vqv_identity()) {
-   for (std::size_t i = 0; i < m_Machines.size(); ++i) {
-      m_Machines[i].current = graph.GetStateMachines()[i].entry;
-   }
    m_Values.reserve(graph.GetValueCount());
    for (const AnimationGraphInput& input : graph.GetInputs()) {
       m_Values.push_back(input.defaultValue);
@@ -49,6 +46,10 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
       m_Values.insert(m_Values.end(), input.defaultValue.begin(), input.defaultValue.begin() + input.GetSlotCount());
    }
    m_Values.insert(m_Values.end(), graph.GetConstants().begin(), graph.GetConstants().end());
+   // After the values, which the Entry nodes' choices test.
+   for (std::size_t i = 0; i < m_Machines.size(); ++i) {
+      m_Machines[i].current = ChooseEntry(graph.GetStateMachines()[i]);
+   }
 }
 
 
@@ -250,6 +251,7 @@ AnimationGraphInstance::InspectNodes() const {
       } else if (node.kind == AnimationNodeKind::StateMachine) {
          const MachineState& machine = m_Machines[node.stateMachine];
          state.currentState = machine.current;
+         state.isFinished = machine.isFinished;
          if (machine.transition) {
             state.nextState = m_Graph->GetStateMachines()[node.stateMachine].transitions[*machine.transition].target;
             state.transitionProgress = GetTransitionWeight(node);
@@ -747,8 +749,11 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
    const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
    MachineState& state = m_Machines[node.stateMachine];
 
-   if (!state.transition) {
-      if (const std::optional<uint32_t> transition = FindTransition(node, clips, deltaTime)) {
+   if (!state.transition && !state.isFinished) {
+      if (const std::optional<uint32_t> transition = FindTransition(node, clips, deltaTime); transition && machine.transitions[*transition].target == ExitStateTarget) {
+         // Finished: the state goes on playing, but no other transition starts.
+         state.isFinished = true;
+      } else if (transition) {
          const AnimationStateTransition& starting = machine.transitions[*transition];
          // A synchronised transition starts the state entered where the one left is in its
          // cycle; any other, at its start.
@@ -805,15 +810,7 @@ AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std
    const AnimationMachineState& state = machine.states[m_Machines[node.stateMachine].current];
    for (uint32_t i = state.firstTransition; i < state.firstTransition + state.transitionCount; ++i) {
       const AnimationStateTransition& transition = machine.transitions[i];
-      // Any group of conditions, all of whose conditions hold, lets it fire. No groups at all
-      // means it needs none.
-      const std::span<const AnimationConditionGroup> groups = std::span(machine.groups).subspan(transition.firstGroup, transition.groupCount);
-      const bool isAnyGroupTrue = std::ranges::any_of(groups, [&](const AnimationConditionGroup& group) {
-         return std::ranges::all_of(std::span(machine.conditions).subspan(group.firstCondition, group.conditionCount), [&](const AnimationTransitionCondition& condition) {
-            return IsConditionTrue(condition);
-         });
-      });
-      if (!groups.empty() && !isAnyGroupTrue) {
+      if (!IsAnyGroupTrue(machine, transition)) {
          continue;
       }
       if (transition.isAtEnd) {
@@ -827,6 +824,30 @@ AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std
       return i;
    }
    return std::nullopt;
+}
+
+
+// Any group of conditions, all of whose conditions hold, lets a transition fire. No groups at all
+// means it needs none.
+bool
+AnimationGraphInstance::IsAnyGroupTrue(const AnimationStateMachine& machine, const AnimationStateTransition& transition) const {
+   const std::span<const AnimationConditionGroup> groups = std::span(machine.groups).subspan(transition.firstGroup, transition.groupCount);
+   return groups.empty() || std::ranges::any_of(groups, [&](const AnimationConditionGroup& group) {
+             return std::ranges::all_of(std::span(machine.conditions).subspan(group.firstCondition, group.conditionCount), [&](const AnimationTransitionCondition& condition) {
+                return IsConditionTrue(condition);
+             });
+          });
+}
+
+
+uint32_t
+AnimationGraphInstance::ChooseEntry(const AnimationStateMachine& machine) const {
+   for (uint32_t i = machine.firstEntryTransition; i < machine.firstEntryTransition + machine.entryTransitionCount; ++i) {
+      if (IsAnyGroupTrue(machine, machine.transitions[i])) {
+         return machine.transitions[i].target;
+      }
+   }
+   return machine.entry;
 }
 
 
@@ -851,13 +872,21 @@ AnimationGraphInstance::IsConditionTrue(const AnimationTransitionCondition& cond
 // with half its length to go, at a rate of 0.5 clip lengths a second, has a second left. A
 // looping clip reaches its end once in each cycle, so an At End transition from it starts near
 // the end of whichever cycle it is in when its conditions hold. A State Machine's pose is led by
-// its current state, or by the state it is going to.
+// its current state, or by the state it is going to, unless it has an Exit: then its end is
+// when it finishes, rather than wherever the clip of the state it happens to be in ends. A
+// layer, an additive or an IK node is led by its base, as for GetLeaderTime.
 std::optional<float>
 AnimationGraphInstance::GetRemainingTime(const uint32_t index, const std::span<const Clip* const> clips, const float direction) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::IK) {
+      return GetRemainingTime(node.inputs[0], clips, direction);
+   }
    if (node.kind == AnimationNodeKind::StateMachine) {
       const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
       const MachineState& state = m_Machines[node.stateMachine];
+      if (machine.HasExit()) {
+         return state.isFinished ? std::optional(0.0f) : std::nullopt;
+      }
       const uint32_t leader = state.transition ? machine.transitions[*state.transition].target : state.current;
       return GetRemainingTime(machine.states[leader].node, clips, direction);
    }
@@ -898,8 +927,8 @@ AnimationGraphInstance::Restart(const uint32_t index, const std::optional<float>
          return;
       case AnimationNodeKind::StateMachine: {
          const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
-         m_Machines[node.stateMachine] = {.current = machine.entry};
-         Restart(machine.states[machine.entry].node, time);
+         m_Machines[node.stateMachine] = {.current = ChooseEntry(machine)};
+         Restart(machine.states[m_Machines[node.stateMachine].current].node, time);
          return;
       }
    }

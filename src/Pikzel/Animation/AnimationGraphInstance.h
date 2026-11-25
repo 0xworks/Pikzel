@@ -98,6 +98,17 @@
 // Events say when a state is entered (when a transition into it starts) and exited (when a
 // transition out of it ends), beside clip events, in the order they happened.
 //
+// A machine starts in the state its Entry node chooses (ChooseEntry) from the graph inputs'
+// values at the time: when the instance is made, for every machine, and again whenever Restart
+// starts a machine over, as entering the state that holds it does. So the root machine chooses
+// from the inputs' defaults, and a nested one from the inputs as they are when it is entered.
+//
+// A transition to an Exit starts no cross-fade. It marks the machine finished: the machine stays
+// in its state, which goes on playing, and tries no more transitions until it is started again.
+// A finished machine's pose counts as at its end (GetRemainingTime), which is what an At End
+// transition in the machine above waits for. Since the machine above tries its transitions
+// before its states are updated, it sees the finish in the update after the one it happens in.
+//
 // When a graph is compiled again while it plays, a new instance can carry over what the old one
 // was doing (CarryOver), so that editing a graph while a scene plays does not send every
 // character back to its start.
@@ -183,6 +194,8 @@ struct AnimationNodeState {
    std::optional<uint32_t> currentState;
    std::optional<uint32_t> nextState;
    float transitionProgress = 0.0f;
+   // Whether a State Machine has finished, by a transition to its Exit.
+   bool isFinished = false;
    // An IK node's last solve.
    std::optional<AnimationIKState> ik;
 
@@ -288,6 +301,8 @@ private:
       uint32_t current = 0;
       std::optional<uint32_t> transition;
       float elapsed = 0.0f;
+      // Whether a transition to its Exit has fired since it last started.
+      bool isFinished = false;
    };
 
    // A sample a Blend Space mixes, its weight, and whether it shares a sync group's time.
@@ -320,15 +335,21 @@ private:
    // index into its state machine's transitions: a group of its conditions holds and, for one At End,
    // the state will be within the transition's duration of its end by the end of the update.
    std::optional<uint32_t> FindTransition(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime) const;
+   // Whether any of a transition's condition groups holds, or it has none.
+   bool IsAnyGroupTrue(const AnimationStateMachine& machine, const AnimationStateTransition& transition) const;
    bool IsConditionTrue(const AnimationTransitionCondition& condition) const;
+   // The state a machine starts in: the first of its Entry node's choices whose conditions hold,
+   // or its default.
+   uint32_t ChooseEntry(const AnimationStateMachine& machine) const;
    // How many seconds of playback the node's pose has left before its leading clip reaches its
    // end (its start, when played backwards), at its current rate; nothing if no clip leads it,
-   // or its clip is paused. direction is 1, or -1 when the graph is played backwards.
+   // or its clip is paused. direction is 1, or -1 when the graph is played backwards. A State
+   // Machine with an Exit has none left once it has finished, and is never otherwise at its end.
    std::optional<float> GetRemainingTime(uint32_t index, std::span<const Clip* const> clips, float direction) const;
    // Puts the node's pose back to its start, as when the state holding it is entered: every
    // Play Clip and Blend Space beneath at its start (a Play Clip at its end, at a negative
-   // speed), or, given a time, at that normalized time, and every State Machine in its entry
-   // state.
+   // speed), or, given a time, at that normalized time, and every State Machine in the state its
+   // Entry node chooses now.
    void Restart(uint32_t index, std::optional<float> time);
    // sync is the stretch of shared time a synchronised Blend Space above the node played in this
    // update, or null when the node is in no synchronised Blend Space.

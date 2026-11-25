@@ -512,9 +512,9 @@ CompileGraphFile(const std::filesystem::path& path, const NodeRegistry& registry
    for (const Diagnostic& diagnostic : diagnostics) {
       if (diagnostic.severity == DiagnosticSeverity::Error) {
          errors += errors.empty() ? "" : "; ";
-         errors += FormatDiagnostic(diagnostic);
+         errors += FormatDiagnostic(diagnostic, graph, registry);
       } else {
-         PKZL_CORE_LOG_WARN("'{}': {}", name, FormatDiagnostic(diagnostic));
+         PKZL_CORE_LOG_WARN("'{}': {}", name, FormatDiagnostic(diagnostic, graph, registry));
       }
    }
    if (!compiled) {

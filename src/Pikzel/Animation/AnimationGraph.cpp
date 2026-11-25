@@ -109,13 +109,19 @@ CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, co
       }
       nextTransition += state.transitionCount;
    }
-   if (nextTransition != machine.transitions.size()) {
-      fail("has transitions that belong to no state");
+   // The Entry node's choices follow, and are the last.
+   if (machine.firstEntryTransition != nextTransition || machine.entryTransitionCount != machine.transitions.size() - nextTransition) {
+      fail("has transitions that belong to no state, or Entry choices that are not the last transitions");
    }
    uint32_t nextGroup = 0;
-   for (const AnimationStateTransition& transition : machine.transitions) {
-      if (transition.target >= machine.states.size()) {
+   for (uint32_t i = 0; i < machine.transitions.size(); ++i) {
+      const AnimationStateTransition& transition = machine.transitions[i];
+      const bool isEntryChoice = i >= machine.firstEntryTransition;
+      if (transition.target >= machine.states.size() && (transition.target != ExitStateTarget || isEntryChoice)) {
          fail(std::format("has a transition to state {}, but there are only {}", transition.target, machine.states.size()));
+      }
+      if (isEntryChoice && transition.groupCount == 0) {
+         fail("has an Entry choice with no conditions, which would always hold");
       }
       if (!std::isfinite(transition.duration) || transition.duration < 0.0f) {
          fail("has a transition whose duration is not a finite number of seconds, 0 or more");
@@ -191,6 +197,12 @@ AnimationBlendSpace::IsTwoDimensional() const {
 bool
 AnimationBlendSpace::IsSynchronised(const uint32_t sample) const {
    return !std::ranges::binary_search(unsynchronised, sample);
+}
+
+
+bool
+AnimationStateMachine::HasExit() const {
+   return std::ranges::contains(transitions, ExitStateTarget, &AnimationStateTransition::target);
 }
 
 
@@ -974,18 +986,21 @@ private:
 
    // A State Machine: its states are found in its child graph, each state's pose compiled as one
    // of the node's inputs, and the links between them turned into transitions, each state's in
-   // the order they are tried.
+   // the order they are tried, followed by the Entry node's choices of the state to start in.
    uint32_t CompileStateMachine(Scope& scope, const Node& node, AnimationGraphNode compiled) {
       // Validation has checked that the node has its child graph.
       Scope states{.graph = *node.FindChild("states"), .path = scope.MakePath(node.id)};
 
       std::vector<const Node*> stateNodes;
       std::vector<const Node*> entries;
+      std::vector<const Node*> exits;
       for (const Node& child : states.graph.GetNodes()) {
          if (child.type == StateNodeType || child.type == ClipStateNodeType) {
             stateNodes.push_back(&child);
          } else if (child.type == EntryNodeType) {
             entries.push_back(&child);
+         } else if (child.type == ExitNodeType) {
+            exits.push_back(&child);
          }
       }
       if (stateNodes.empty()) {
@@ -997,23 +1012,15 @@ private:
          return 0;
       }
       states.reached.insert(entries.front()->id);
+      // An Exit is used if a transition leads to it. One that none does is reported as unused.
+      for (const Node* exit : exits) {
+         if (std::ranges::contains(states.graph.GetLinks(), exit->id, [](const Link& link) {
+                return link.to.node;
+             })) {
+            states.reached.insert(exit->id);
+         }
+      }
       AnimationStateMachine machine;
-      std::optional<uint32_t> entry;
-      for (const Link& link : states.graph.GetLinks()) {
-         if (link.from.node != entries.front()->id) {
-            continue;
-         }
-         if (entry) {
-            Error(states, entries.front()->id, "start", "A state machine starts in only one state: link the Entry node to just one");
-            return 0;
-         }
-         entry = FindState(stateNodes, link.to.node);
-      }
-      if (!entry) {
-         Error(states, entries.front()->id, "start", "Link the Entry node to the state the machine starts in");
-         return 0;
-      }
-      machine.entry = *entry;
 
       for (const Node* stateNode : stateNodes) {
          states.reached.insert(stateNode->id);
@@ -1027,7 +1034,10 @@ private:
          }
       }
       for (uint32_t i = 0; i < machine.states.size(); ++i) {
-         CompileTransitions(states, stateNodes, machine, i);
+         CompileTransitions(states, stateNodes, exits, machine, i);
+      }
+      if (!CompileEntry(states, *entries.front(), stateNodes, exits, machine)) {
+         return 0;
       }
       WarnAboutUnreachableStates(states, stateNodes, machine);
       WarnAboutUnusedNodes(states, "Not used by any state, so it does nothing");
@@ -1071,9 +1081,25 @@ private:
       return root;
    }
 
+   // A link's target: a state, by its index, or ExitStateTarget for an Exit node. Empty for
+   // anything else, which validation does not let a transition reach.
+   static std::optional<uint32_t> FindTarget(const std::span<const Node* const> stateNodes, const std::span<const Node* const> exits, const NodeId id) {
+      if (const std::optional<uint32_t> state = FindState(stateNodes, id)) {
+         return state;
+      }
+      if (std::ranges::contains(exits, id, &Node::id)) {
+         return ExitStateTarget;
+      }
+      return std::nullopt;
+   }
+
+   static std::string GetTargetName(const AnimationStateMachine& machine, const uint32_t target) {
+      return target == ExitStateTarget ? "Exit" : machine.states[target].name;
+   }
+
    // The links out of a state, as its transitions, sorted by priority and otherwise in the order
    // they were made (the order of the graph's links), each with its conditions.
-   void CompileTransitions(const Scope& states, const std::span<const Node* const> stateNodes, AnimationStateMachine& machine, const uint32_t stateIndex) {
+   void CompileTransitions(const Scope& states, const std::span<const Node* const> stateNodes, const std::span<const Node* const> exits, AnimationStateMachine& machine, const uint32_t stateIndex) {
       const Node& stateNode = *stateNodes[stateIndex];
       struct Outgoing {
          uint32_t target = 0;
@@ -1085,8 +1111,8 @@ private:
             continue;
          }
          // Validation has checked that the link joins pins of the same type, and only states
-         // have transition inputs.
-         const std::optional<uint32_t> target = FindState(stateNodes, link.to.node);
+         // and Exits have transition inputs.
+         const std::optional<uint32_t> target = FindTarget(stateNodes, exits, link.to.node);
          if (!target) {
             continue;
          }
@@ -1105,80 +1131,147 @@ private:
       state.firstTransition = static_cast<uint32_t>(machine.transitions.size());
       state.transitionCount = static_cast<uint32_t>(outgoing.size());
       for (const Outgoing& transition : outgoing) {
-         const std::string& targetName = machine.states[transition.target].name;
+         const std::string where = std::format("The transition to '{}'", GetTargetName(machine, transition.target));
          const AnimationTransition& properties = transition.properties;
          if (properties.ConditionGroups.empty() && !properties.IsAtEnd) {
-            Error(states, stateNode.id, "out", std::format("The transition to '{}' has no conditions and is not At End, so it would fire as soon as '{}' was entered: give it a condition", targetName, state.name));
+            Error(states, stateNode.id, "out", std::format("{} has no conditions and is not At End, so it would fire as soon as '{}' was entered: give it a condition", where, state.name));
          }
          if (!std::isfinite(properties.Duration) || properties.Duration < 0.0f) {
-            Error(states, stateNode.id, "out", std::format("The transition to '{}' needs a duration of 0 seconds or more", targetName));
+            Error(states, stateNode.id, "out", std::format("{} needs a duration of 0 seconds or more", where));
          }
-         AnimationStateTransition& compiled = machine.transitions.emplace_back(AnimationStateTransition{
+         machine.transitions.push_back(AnimationStateTransition{
             .target = transition.target,
             .duration = std::max(properties.Duration, 0.0f),
             .isSynchronised = properties.IsSynchronised,
             .isAtEnd = properties.IsAtEnd,
-            .firstGroup = static_cast<uint32_t>(machine.groups.size()),
-            .groupCount = 0,
          });
-         for (std::size_t g = 0; g < properties.ConditionGroups.size(); ++g) {
-            const std::vector<TransitionCondition>& conditions = properties.ConditionGroups[g].Conditions;
-            if (conditions.empty()) {
-               Error(states, stateNode.id, "out", std::format("The transition to '{}' has a condition group ({}) with no conditions, which would always hold: give it a condition or remove it", targetName, g + 1));
-               continue;
+         CompileConditionGroups(states, stateNode, "out", where, properties, machine);
+      }
+   }
+
+   // The Entry node's links. The one without conditions names the state the machine starts in
+   // by default, and the others are its choices, tried before it in the order transitions are
+   // (by priority, then as made), each naming the state to start in when a group of its
+   // conditions holds. Returns whether they can be used: when not, the errors have been
+   // reported.
+   bool CompileEntry(const Scope& states, const Node& entryNode, const std::span<const Node* const> stateNodes, const std::span<const Node* const> exits, AnimationStateMachine& machine) {
+      struct Choice {
+         uint32_t target = 0;
+         AnimationTransition properties;
+      };
+      std::vector<Choice> choices;
+      std::optional<uint32_t> fallback;
+      bool isValid = true;
+      for (const Link& link : states.graph.GetLinks()) {
+         if (link.from.node != entryNode.id) {
+            continue;
+         }
+         const std::optional<uint32_t> target = FindTarget(stateNodes, exits, link.to.node);
+         if (!target) {
+            continue;
+         }
+         if (*target == ExitStateTarget) {
+            Error(states, entryNode.id, "start", "The Entry node cannot lead straight to an Exit, as the machine would have nothing to play: link it to a state");
+            isValid = false;
+            continue;
+         }
+         const auto* properties = std::any_cast<AnimationTransition>(&link.properties);
+         Choice choice{.target = *target, .properties = properties != nullptr ? *properties : AnimationTransition{}};
+         if (!choice.properties.ConditionGroups.empty()) {
+            choices.push_back(std::move(choice));
+         } else if (fallback) {
+            Error(states, entryNode.id, "start", "Only one of the Entry node's links can be without conditions: the state the machine starts in when no other's hold. Give the others conditions");
+            isValid = false;
+         } else {
+            fallback = choice.target;
+         }
+      }
+      if (!fallback) {
+         Error(states, entryNode.id, "start", choices.empty() ? "Link the Entry node to the state the machine starts in" : "Leave one of the Entry node's links without conditions, to name the state the machine starts in when no other's hold");
+         return false;
+      }
+      machine.entry = *fallback;
+
+      std::ranges::stable_sort(choices, {}, [](const Choice& choice) {
+         return choice.properties.Priority;
+      });
+      machine.firstEntryTransition = static_cast<uint32_t>(machine.transitions.size());
+      machine.entryTransitionCount = static_cast<uint32_t>(choices.size());
+      for (const Choice& choice : choices) {
+         machine.transitions.push_back(AnimationStateTransition{.target = choice.target});
+         CompileConditionGroups(states, entryNode, "start", std::format("The Entry node's link to '{}'", machine.states[choice.target].name), choice.properties, machine);
+      }
+      return isValid;
+   }
+
+   // The condition groups of the machine's last transition, appended to the machine's groups and
+   // conditions. Errors are reported on the pin the link leaves from, and say which link it is.
+   void CompileConditionGroups(const Scope& states, const Node& from, const std::string_view pin, const std::string_view where, const AnimationTransition& properties, AnimationStateMachine& machine) {
+      AnimationStateTransition& compiled = machine.transitions.back();
+      compiled.firstGroup = static_cast<uint32_t>(machine.groups.size());
+      compiled.groupCount = 0;
+      for (std::size_t g = 0; g < properties.ConditionGroups.size(); ++g) {
+         const std::vector<TransitionCondition>& conditions = properties.ConditionGroups[g].Conditions;
+         if (conditions.empty()) {
+            Error(states, from.id, std::string(pin), std::format("{} has a condition group ({}) with no conditions, which would always hold: give it a condition or remove it", where, g + 1));
+            continue;
+         }
+         AnimationConditionGroup group{.firstCondition = static_cast<uint32_t>(machine.conditions.size())};
+         for (const TransitionCondition& condition : conditions) {
+            if (const std::optional<AnimationTransitionCondition> resolved = CompileCondition(states, from, pin, where, condition)) {
+               machine.conditions.push_back(*resolved);
+               ++group.conditionCount;
             }
-            AnimationConditionGroup group{.firstCondition = static_cast<uint32_t>(machine.conditions.size())};
-            for (const TransitionCondition& condition : conditions) {
-               if (const std::optional<AnimationTransitionCondition> resolved = CompileCondition(states, stateNode, targetName, condition)) {
-                  machine.conditions.push_back(*resolved);
-                  ++group.conditionCount;
-               }
-            }
-            // A group whose conditions were all refused has been reported, and is left out
-            // rather than kept empty, which would make it always hold.
-            if (group.conditionCount > 0) {
-               machine.groups.push_back(group);
-               ++compiled.groupCount;
-            }
+         }
+         // A group whose conditions were all refused has been reported, and is left out
+         // rather than kept empty, which would make it always hold.
+         if (group.conditionCount > 0) {
+            machine.groups.push_back(group);
+            ++compiled.groupCount;
          }
       }
    }
 
    // A condition, with its graph input resolved to the input's value slot.
-   std::optional<AnimationTransitionCondition> CompileCondition(const Scope& states, const Node& stateNode, const std::string& targetName, const TransitionCondition& condition) {
-      const std::string where = std::format("The transition to '{}'", targetName);
+   std::optional<AnimationTransitionCondition> CompileCondition(const Scope& states, const Node& from, const std::string_view pin, const std::string_view where, const TransitionCondition& condition) {
       if (condition.Input.empty()) {
-         Error(states, stateNode.id, "out", std::format("{} has a condition that tests no graph input: choose one", where));
+         Error(states, from.id, std::string(pin), std::format("{} has a condition that tests no graph input: choose one", where));
          return std::nullopt;
       }
       const auto input = std::ranges::find(m_Inputs, condition.Input, &AnimationGraphInput::name);
       if (input == m_Inputs.end()) {
-         Error(states, stateNode.id, "out", std::format("{} tests '{}', which is not a Float, Bool or trigger graph input", where, condition.Input));
+         Error(states, from.id, std::string(pin), std::format("{} tests '{}', which is not a Float, Bool or trigger graph input", where, condition.Input));
          return std::nullopt;
       }
       if (!CanTest(input->type, condition.Test)) {
          const char* advice = input->type == AnimationValueType::Float ? "a Float can only be compared, by Greater or Less" : input->type == AnimationValueType::Trigger ? "a trigger can only be tested by Is True"
                                                                                                                                                                          : "a Bool can only be tested by Is True or Is False";
-         Error(states, stateNode.id, "out", std::format("{} tests '{}' in a way it cannot be tested: {}", where, condition.Input, advice));
+         Error(states, from.id, std::string(pin), std::format("{} tests '{}' in a way it cannot be tested: {}", where, condition.Input, advice));
          return std::nullopt;
       }
       return AnimationTransitionCondition{.value = static_cast<uint32_t>(input - m_Inputs.begin()), .test = condition.Test, .threshold = condition.Value};
    }
 
-   // States that no chain of transitions from the entry leads to can never play.
+   // States that no chain of transitions from the Entry node, by any of its links, leads to can
+   // never play.
    void WarnAboutUnreachableStates(const Scope& states, const std::span<const Node* const> stateNodes, const AnimationStateMachine& machine) {
       std::vector<bool> isReachable(machine.states.size(), false);
-      std::vector<uint32_t> toVisit = {machine.entry};
-      isReachable[machine.entry] = true;
+      std::vector<uint32_t> toVisit;
+      const auto visit = [&](const uint32_t target) {
+         if (target != ExitStateTarget && !isReachable[target]) {
+            isReachable[target] = true;
+            toVisit.push_back(target);
+         }
+      };
+      visit(machine.entry);
+      for (uint32_t i = 0; i < machine.entryTransitionCount; ++i) {
+         visit(machine.transitions[machine.firstEntryTransition + i].target);
+      }
       while (!toVisit.empty()) {
          const AnimationMachineState& state = machine.states[toVisit.back()];
          toVisit.pop_back();
          for (uint32_t i = 0; i < state.transitionCount; ++i) {
-            const uint32_t target = machine.transitions[state.firstTransition + i].target;
-            if (!isReachable[target]) {
-               isReachable[target] = true;
-               toVisit.push_back(target);
-            }
+            visit(machine.transitions[state.firstTransition + i].target);
          }
       }
       for (std::size_t i = 0; i < isReachable.size(); ++i) {

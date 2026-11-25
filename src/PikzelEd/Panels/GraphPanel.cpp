@@ -302,7 +302,7 @@ GraphPanel::DrawDocument(Document& document, EditorContext& context) {
             ImGui::SeparatorText("Problems");
             for (const Diagnostic& diagnostic : document.diagnostics) {
                const ScopedColor color(ImGuiCol_Text, diagnostic.severity == DiagnosticSeverity::Error ? Theme::Error : Theme::Warning);
-               ImGui::TextWrapped("%s", FormatDiagnostic(diagnostic).c_str());
+               ImGui::TextWrapped("%s", FormatDiagnostic(diagnostic, document.graph, m_Registry).c_str());
             }
          }
       }
@@ -459,12 +459,14 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
          // through the transition it is.
          const AnimationStateMachine& machine = graph.GetStateMachines()[node.stateMachine];
          const std::string& current = machine.states[*state.currentState].name;
-         debug.text = state.nextState ? std::format("{} to {}, {:.0f}%", current, machine.states[*state.nextState].name, state.transitionProgress * 100.0f) : current;
+         debug.text = state.nextState ? std::format("{} to {}, {:.0f}%", current, machine.states[*state.nextState].name, state.transitionProgress * 100.0f) : state.isFinished ? std::format("{} (finished)", current)
+                                                                                                                                                                               : current;
          for (uint32_t s = 0; s < machine.states.size(); ++s) {
             NodeDebugState& stateDebug = findState(machine.states[s].source);
             if (s == *state.currentState) {
                stateDebug.weight = state.weight * (1.0f - state.transitionProgress);
-               appendText(stateDebug, state.nextState ? "Leaving" : "Current");
+               appendText(stateDebug, state.nextState ? "Leaving" : state.isFinished ? "Current, finished"
+                                                                                     : "Current");
             } else if (state.nextState && s == *state.nextState) {
                stateDebug.weight = state.weight * state.transitionProgress;
                appendText(stateDebug, std::format("Entering, {:.0f}%", state.transitionProgress * 100.0f));

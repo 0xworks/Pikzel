@@ -47,7 +47,8 @@ namespace {
 // 25: animation graph CCD and damped least squares IK nodes.
 // 26: materials' grid pattern.
 // 27: animation graph transitions' condition groups.
-constexpr uint32_t s_AssetFileVersion = 27;
+// 28: animation graph state machines' Entry choices and Exits.
+constexpr uint32_t s_AssetFileVersion = 28;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -783,7 +784,7 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
 // its constants, its clip inputs' names, its mask slots' ids, its blend spaces (input nodes,
 // positions, points, Y slot and unsynchronised samples) and its state machines (states, each its
 // pose node, transition range, name and source path; transitions; condition groups; conditions;
-// entry), its IKs
+// entry and the range of its choices), its IKs
 // (solver, joint names, position, rotation and pole values, axes, offset and settings), its target
 // inputs' names, its Vector3 and Quaternion inputs (name, type, default value and slot) and its
 // Target Transforms (target and slots). A blend
@@ -872,6 +873,8 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
          writer.Write(condition.threshold);
       }
       writer.Write(machine.entry);
+      writer.Write(machine.firstEntryTransition);
+      writer.Write(machine.entryTransitionCount);
    }
    writer.WriteCount(graph.GetIKs().size());
    for (const AnimationIK& ik : graph.GetIKs()) {
@@ -972,8 +975,8 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       blendSpace.y = reader.Read<uint32_t>();
       blendSpace.unsynchronised = reader.ReadVector<uint32_t>();
    }
-   // A state machine is at least its three arrays' counts and its entry.
-   std::vector<AnimationStateMachine> stateMachines(reader.ReadCount(4 * sizeof(uint32_t)));
+   // A state machine is at least its four arrays' counts, its entry and its entry choices' range.
+   std::vector<AnimationStateMachine> stateMachines(reader.ReadCount(7 * sizeof(uint32_t)));
    for (AnimationStateMachine& machine : stateMachines) {
       // A state is at least three uint32s, its name's length and its source's count.
       machine.states.resize(reader.ReadCount(5 * sizeof(uint32_t)));
@@ -1007,6 +1010,8 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
          condition.threshold = reader.Read<float>();
       }
       machine.entry = reader.Read<uint32_t>();
+      machine.firstEntryTransition = reader.Read<uint32_t>();
+      machine.entryTransitionCount = reader.Read<uint32_t>();
    }
    // An IK is at least a byte of solver, its joints' count, six uint32s of values, nine floats of
    // axes and offset, two floats, a uint32, four floats and a flag.

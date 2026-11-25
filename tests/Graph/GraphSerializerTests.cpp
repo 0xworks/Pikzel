@@ -113,7 +113,7 @@ TEST_CASE("A graph survives a round trip unchanged", "[Graph]") {
    CHECK(diagnostics.empty());
    CHECK(pk::SerializeGraph(loaded, fixture.registry) == text);
    for (const pk::Diagnostic& diagnostic : pk::ValidateGraph(loaded, fixture.registry)) {
-      FAIL_CHECK(pk::FormatDiagnostic(diagnostic));
+      FAIL_CHECK(pk::FormatDiagnostic(diagnostic, loaded, fixture.registry));
    }
 
    SECTION("Graph inputs keep their defaults and hints") {
@@ -333,14 +333,14 @@ TEST_CASE("Malformed graph files are rejected or loaded with warnings", "[Graph]
    CHECK_THROWS_WITH(pk::DeserializeGraph("{", registry, diagnostics), ContainsSubstring("not valid JSON"));
    CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Scene", "version": 1})", registry, diagnostics), ContainsSubstring("not a graph file"));
    CHECK_THROWS_WITH(pk::DeserializeGraph(R"({"format": "Pikzel Graph", "version": 99, "kind": "test.outer"})", registry, diagnostics), ContainsSubstring("up to version 3"));
-   CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value"}, {"id": 1, "type": "test.value"}])"), ContainsSubstring("node 1: the id 1 is used by more than one node"));
-   CHECK_THROWS_WITH(load(R"("nodes": [{"type": "test.value"}])"), ContainsSubstring("node 0: a node needs an 'id'"));
-   CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value", "properties": {"value": "fast"}}])"), ContainsSubstring("node 1:"));
-   CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value"}], "links": [{"from": [2, "result"], "to": [1, "value"]}])"), ContainsSubstring("link 0: node 2 is not in the graph"));
+   CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value"}, {"id": 1, "type": "test.value"}])"), ContainsSubstring("node at position 2 in the file: its id is used by another node too"));
+   CHECK_THROWS_WITH(load(R"("nodes": [{"type": "test.value"}])"), ContainsSubstring("node at position 1 in the file: a node needs an 'id'"));
+   CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value", "properties": {"value": "fast"}}])"), ContainsSubstring("node at position 1 in the file:"));
+   CHECK_THROWS_WITH(load(R"("nodes": [{"id": 1, "type": "test.value"}], "links": [{"from": [2, "result"], "to": [1, "value"]}])"), ContainsSubstring("the link at position 1 in the file: it joins a node that is not in the graph"));
 
    load(R"("nodes": [{"id": 1, "type": "test.value", "properties": {"value": 2, "colour": "red"}}], "layout": {"1": [0, 0], "9": [1, 1]})");
    CHECK(HasDiagnostic(diagnostics, "unknown property 'colour'"));
-   CHECK(HasDiagnostic(diagnostics, "layout position of '9'"));
+   CHECK(HasDiagnostic(diagnostics, "layout position for a node that is not in the graph"));
 }
 
 

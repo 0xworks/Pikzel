@@ -23,9 +23,11 @@ constexpr std::array s_BlendColor = {0.5f, 0.4f, 0.08f};
 // orange that stands apart from a Bool's pink.
 constexpr std::array s_TransitionColor = {0.75f, 0.75f, 0.75f};
 constexpr std::array s_TriggerColor = {1.0f, 0.35f, 0.05f};
-// States are a dull green, apart from the pose and clip nodes, and the Entry node a brighter one.
+// States are a dull green, apart from the pose and clip nodes, the Entry node a brighter one, and
+// the Exit node a red, the way out.
 constexpr std::array s_StateColor = {0.1f, 0.4f, 0.15f};
 constexpr std::array s_EntryColor = {0.2f, 0.75f, 0.25f};
+constexpr std::array s_ExitColor = {0.75f, 0.15f, 0.1f};
 // A target is a place in the world, a cool violet apart from every value type, and the nodes that
 // read one, or reach for a place, a dull shade of it.
 constexpr std::array s_TargetColor = {0.6f, 0.4f, 1.0f};
@@ -42,7 +44,7 @@ constexpr std::array s_TransitionTestValues = {
 // The pin types and graph kind, which must be registered before the nodes that use them.
 void
 RegisterStateMachineTypes(NodeRegistry& registry) {
-   registry.RegisterPinType(TransitionPinType, {.label = "Transition", .color = s_TransitionColor});
+   registry.RegisterPinType(TransitionPinType, {.label = "Transition", .color = s_TransitionColor, .isDrawnBetweenNodes = true});
    registry.RegisterPinType(TriggerPinType, {.label = "Trigger", .fieldType = FieldType::Bool, .color = s_TriggerColor});
 
    registry.RegisterGraphKind<AnimationTransition>(StateMachineGraphKind, {.label = "State Machine", .allowsCycles = true})
@@ -144,13 +146,14 @@ void
 RegisterStateMachineNodes(NodeRegistry& registry) {
    const std::vector<std::string_view> states = {StateMachineGraphKind};
 
-   registry.RegisterNode<StateMachineNode>(StateMachineNodeType, {.label = "State Machine", .category = "States", .description = "Plays one of its states at a time, moving between them by transitions that cross-fade from one to the next. Double-click to open its states.", .graphKinds = {AnimationGraphKind}, .color = s_StateColor})
+   registry.RegisterNode<StateMachineNode>(StateMachineNodeType, {.label = "State Machine", .category = "States", .description = "Plays one of its states at a time, moving between them by transitions that cross-fade from one to the next. Click [open] to open its states, and double-click its name to rename it.", .graphKinds = {AnimationGraphKind}, .color = s_StateColor, .titleField = "name"})
+      .Field<&StateMachineNode::Name>("name")
       .Output("pose", PosePinType)
       .ChildGraph("states", StateMachineGraphKind);
 
    // A state's pose is passed back through its graph's interface rather than an Output Pose node,
    // which belongs to the graph as a whole.
-   registry.RegisterNode<StateNode>(StateNodeType, {.label = "State", .category = "States", .description = "A state whose pose is made by a graph of its own. Double-click to open it. Links out of it are transitions to other states.", .graphKinds = states, .color = s_StateColor, .titleField = "name"})
+   registry.RegisterNode<StateNode>(StateNodeType, {.label = "State", .category = "States", .description = "A state whose pose is made by a graph of its own. Click [open] to open it, and double-click its name to rename it. Links out of it are transitions to other states.", .graphKinds = states, .color = s_StateColor, .titleField = "name"})
       .Field<&StateNode::Name>("name")
       .Input("in", TransitionPinType, {.label = "In", .allowsManyLinks = true})
       .Output("out", TransitionPinType, {.label = "Out"})
@@ -165,8 +168,11 @@ RegisterStateMachineNodes(NodeRegistry& registry) {
       .Field<&ClipStateNode::IsLooping>("isLooping", {.label = "Loop"})
       .Output("out", TransitionPinType, {.label = "Out"});
 
-   registry.RegisterNode<EntryNode>(EntryNodeType, {.label = "Entry", .category = "States", .description = "Link it to the state the machine starts in.", .graphKinds = states, .color = s_EntryColor})
+   registry.RegisterNode<EntryNode>(EntryNodeType, {.label = "Entry", .category = "States", .description = "Link it to the state the machine starts in. More links, each with conditions, choose another state to start in when their conditions hold as the machine starts; the one link without conditions is the default.", .graphKinds = states, .color = s_EntryColor})
       .Output("start", TransitionPinType, {.label = "Start"});
+
+   registry.RegisterNode<ExitNode>(ExitNodeType, {.label = "Exit", .category = "States", .description = "Transitions into it finish the machine, which stays in the state it was in until it starts again. An At End transition out of the state holding the machine then fires.", .graphKinds = states, .color = s_ExitColor})
+      .Input("in", TransitionPinType, {.label = "In", .allowsManyLinks = true});
 }
 
 }

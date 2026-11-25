@@ -1,4 +1,5 @@
 #include "MathNodes.h"
+#include "Pikzel/Graph/Diagnostic.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <any>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,13 +30,14 @@ CreateRegistry() {
 }
 
 
-// The diagnostics about the node at path (and pin, if given), formatted, for checking messages.
+// Validates graph, and returns the diagnostics about the node at path (and pin, if given),
+// formatted, for checking messages.
 std::vector<std::string>
-FindDiagnostics(const std::vector<pk::Diagnostic>& diagnostics, const std::vector<pk::NodeId>& path, const std::string_view pin = {}) {
+FindDiagnostics(const pk::Graph& graph, const pk::NodeRegistry& registry, const std::vector<pk::NodeId>& path, const std::string_view pin = {}) {
    std::vector<std::string> found;
-   for (const pk::Diagnostic& diagnostic : diagnostics) {
+   for (const pk::Diagnostic& diagnostic : pk::ValidateGraph(graph, registry)) {
       if (diagnostic.path == path && (pin.empty() || diagnostic.pin == pin)) {
-         found.push_back(pk::FormatDiagnostic(diagnostic));
+         found.push_back(pk::FormatDiagnostic(diagnostic, graph, registry));
       }
    }
    return found;
@@ -67,8 +70,11 @@ TEST_CASE("A valid graph has no diagnostics", "[Graph]") {
 
 
 TEST_CASE("Diagnostics are formatted with the node and pin they concern", "[Graph]") {
-   CHECK(pk::FormatDiagnostic({.path = {pk::NodeId{4}, pk::NodeId{2}}, .pin = "a", .message = "Broken"}) == "Error at node 4 > 2, pin 'a': Broken");
-   CHECK(pk::FormatDiagnostic({.severity = pk::DiagnosticSeverity::Warning, .message = "Odd"}) == "Warning: Odd");
+   const MathGraphFixture math;
+   const std::string addTitle = pk::GetNodeTitle(math.registry, *math.graph.FindNode(math.add));
+   CHECK(pk::FormatDiagnostic({.path = {math.add}, .pin = "a", .message = "Broken"}, math.graph, math.registry) == std::format("Error at '{}', pin 'a': Broken", addTitle));
+   CHECK(pk::FormatDiagnostic({.path = {pk::NodeId{99}}, .message = "Gone"}, math.graph, math.registry) == "Error at a missing node: Gone");
+   CHECK(pk::FormatDiagnostic({.severity = pk::DiagnosticSeverity::Warning, .message = "Odd"}, math.graph, math.registry) == "Warning: Odd");
    CHECK(pk::HasErrors({{.severity = pk::DiagnosticSeverity::Warning}, {}}));
    CHECK_FALSE(pk::HasErrors({{.severity = pk::DiagnosticSeverity::Warning}}));
 }
@@ -79,21 +85,21 @@ TEST_CASE("Validation reports problems with nodes", "[Graph]") {
 
    SECTION("Unknown node types") {
       const pk::NodeId unknown = math.graph.AddNode("math.sqrt", {});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {unknown});
+      const auto found = FindDiagnostics(math.graph, math.registry, {unknown});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("'math.sqrt' is not registered"));
    }
 
    SECTION("Nodes not allowed in the graph's kind") {
       const pk::NodeId state = pk::CreateNode(math.graph, math.registry, "test.state");
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {state});
+      const auto found = FindDiagnostics(math.graph, math.registry, {state});
       REQUIRE_FALSE(found.empty());
       CHECK_THAT(found[0], ContainsSubstring("'test.state' nodes are not allowed in graphs of kind 'math'"));
    }
 
    SECTION("Unknown graph kinds") {
       const pk::Graph graph("math.extended");
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, math.registry), {});
+      const auto found = FindDiagnostics(graph, math.registry, {});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("graph kind 'math.extended' is not registered"));
    }
@@ -105,14 +111,14 @@ TEST_CASE("Validation reports problems with links", "[Graph]") {
 
    SECTION("Links to pins that do not exist") {
       math.graph.AddLink({.from = {math.two, "noSuchOutput"}, .to = {math.add, "b"}});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {math.two}, "noSuchOutput");
+      const auto found = FindDiagnostics(math.graph, math.registry, {math.two}, "noSuchOutput");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("which 'math.constant' nodes do not have"));
    }
 
    SECTION("Links that run the wrong way") {
       math.graph.AddLink({.from = {math.add, "b"}, .to = {math.multiply, "b"}});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {math.add}, "b");
+      const auto found = FindDiagnostics(math.graph, math.registry, {math.add}, "b");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("which is an input"));
    }
@@ -122,21 +128,21 @@ TEST_CASE("Validation reports problems with links", "[Graph]") {
       const pk::NodeId input = pk::CreateNode(math.graph, math.registry, pk::GraphInputNodeType);
       std::any_cast<pk::GraphInputNode&>(math.graph.FindNode(input)->properties).Input = "isOn";
       pk::CreateLink(math.graph, math.registry, {input, std::string(pk::GraphInputNodePin)}, {math.add, "b"});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {math.add}, "b");
+      const auto found = FindDiagnostics(math.graph, math.registry, {math.add}, "b");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("A 'Bool' output cannot be linked to the 'Float' input 'b'"));
    }
 
    SECTION("Too many links into an input") {
       pk::CreateLink(math.graph, math.registry, {math.two, "result"}, {math.add, "a"});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {math.add}, "a");
+      const auto found = FindDiagnostics(math.graph, math.registry, {math.add}, "a");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("accepts one link, but has 2"));
    }
 
    SECTION("Required inputs that are not linked") {
       math.graph.RemoveLinksTo({math.output, "value"});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {math.output}, "value");
+      const auto found = FindDiagnostics(math.graph, math.registry, {math.output}, "value");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("must be linked"));
    }
@@ -144,13 +150,15 @@ TEST_CASE("Validation reports problems with links", "[Graph]") {
    SECTION("Cycles, in kinds that do not allow them") {
       // add -> multiply -> add
       pk::CreateLink(math.graph, math.registry, {math.add, "result"}, {math.multiply, "b"});
-      const std::vector<pk::Diagnostic> diagnostics = pk::ValidateGraph(math.graph, math.registry);
-      const auto onAdd = FindDiagnostics(diagnostics, {math.add});
-      const auto onMultiply = FindDiagnostics(diagnostics, {math.multiply});
+      const auto onAdd = FindDiagnostics(math.graph, math.registry, {math.add});
+      const auto onMultiply = FindDiagnostics(math.graph, math.registry, {math.multiply});
       REQUIRE(onAdd.size() == 1);
       REQUIRE(onMultiply.size() == 1);
-      CHECK_THAT(onAdd[0], ContainsSubstring("The links form a cycle (2 > 3 > 2)"));
-      CHECK(FindDiagnostics(diagnostics, {math.two}).empty());
+      // Nodes are named by their titles, not their ids.
+      const std::string multiplyTitle = pk::GetNodeTitle(math.registry, *math.graph.FindNode(math.multiply));
+      const std::string addTitle = pk::GetNodeTitle(math.registry, *math.graph.FindNode(math.add));
+      CHECK_THAT(onAdd[0], ContainsSubstring(std::format("The links form a cycle ('{0}' > '{1}' > '{0}')", multiplyTitle, addTitle)));
+      CHECK(FindDiagnostics(math.graph, math.registry, {math.two}).empty());
    }
 }
 
@@ -175,7 +183,7 @@ TEST_CASE("State machines may have cycles", "[Graph]") {
 
    const std::vector<pk::Diagnostic> diagnostics = pk::ValidateGraph(graph, registry);
    for (const pk::Diagnostic& diagnostic : diagnostics) {
-      UNSCOPED_INFO(pk::FormatDiagnostic(diagnostic));
+      UNSCOPED_INFO(pk::FormatDiagnostic(diagnostic, graph, registry));
    }
    CHECK(diagnostics.empty());
 }
@@ -186,14 +194,14 @@ TEST_CASE("Validation reports graph input problems", "[Graph]") {
    const pk::NodeId input = pk::CreateNode(math.graph, math.registry, pk::GraphInputNodeType);
 
    SECTION("A graph input node with no graph input chosen") {
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {input});
+      const auto found = FindDiagnostics(math.graph, math.registry, {input});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("No graph input is chosen"));
    }
 
    SECTION("A graph input node naming a graph input that is not declared") {
       std::any_cast<pk::GraphInputNode&>(math.graph.FindNode(input)->properties).Input = "speed";
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {input});
+      const auto found = FindDiagnostics(math.graph, math.registry, {input});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("The graph input 'speed' is not declared"));
    }
@@ -201,7 +209,7 @@ TEST_CASE("Validation reports graph input problems", "[Graph]") {
    SECTION("A graph input of a type that is not registered") {
       math.graph.RemoveNode(input);
       math.graph.AddInput({.name = "pose", .type = "anim.Pose"});
-      const auto found = FindDiagnostics(pk::ValidateGraph(math.graph, math.registry), {});
+      const auto found = FindDiagnostics(math.graph, math.registry, {});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("'anim.Pose', which is not registered"));
    }
@@ -221,28 +229,28 @@ TEST_CASE("Validation reports child graphs that do not match their slots", "[Gra
 
    SECTION("A missing output node") {
       body.RemoveNode(graphOutput);
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop});
+      const auto found = FindDiagnostics(graph, registry, {loop});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("has no 'graph.interfaceOutput' node"));
    }
 
    SECTION("A second input node") {
       const pk::NodeId second = pk::CreateNode(body, registry, pk::InterfaceInputNodeType);
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop, second});
+      const auto found = FindDiagnostics(graph, registry, {loop, second});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("at most one 'graph.interfaceInput' node"));
    }
 
    SECTION("Interface pins that the slot does not have") {
       body.AddLink({.from = {graphInput, "seed"}, .to = {graphOutput, "next"}});
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop, graphInput}, "seed");
+      const auto found = FindDiagnostics(graph, registry, {loop, graphInput}, "seed");
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("'seed', which 'graph.interfaceInput' nodes do not have"));
    }
 
    SECTION("Interface nodes in the root graph") {
       const pk::NodeId stray = pk::CreateNode(graph, registry, pk::InterfaceOutputNodeType);
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {stray});
+      const auto found = FindDiagnostics(graph, registry, {stray});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("belong only in graphs owned by another node"));
    }
@@ -251,28 +259,28 @@ TEST_CASE("Validation reports child graphs that do not match their slots", "[Gra
       const pk::NodeId machine = pk::CreateNode(graph, registry, "test.machine");
       pk::Graph& states = *graph.FindNode(machine)->FindChild("states");
       const pk::NodeId stray = pk::CreateNode(states, registry, pk::InterfaceInputNodeType);
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {machine, stray});
+      const auto found = FindDiagnostics(graph, registry, {machine, stray});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("passes no values into its graph"));
    }
 
    SECTION("A missing child graph") {
       loopNode.children.clear();
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop});
+      const auto found = FindDiagnostics(graph, registry, {loop});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("The child graph 'body' is missing"));
    }
 
    SECTION("A child graph of the wrong kind") {
       loopNode.children[0].graph = pk::Graph(std::string(GraphTest::BlendKind));
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop});
+      const auto found = FindDiagnostics(graph, registry, {loop});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("is of kind 'test.blend', but must be of kind 'test.body'"));
    }
 
    SECTION("A child graph in a slot the node's type does not have") {
       loopNode.children.push_back({.slot = "extra", .graph = pk::Graph(std::string(GraphTest::BodyKind))});
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {loop});
+      const auto found = FindDiagnostics(graph, registry, {loop});
       REQUIRE(found.size() == 1);
       CHECK_THAT(found[0], ContainsSubstring("The child graph 'extra' is not one that 'test.loop' nodes have"));
    }
@@ -282,8 +290,10 @@ TEST_CASE("Validation reports child graphs that do not match their slots", "[Gra
       pk::Graph& states = *graph.FindNode(machine)->FindChild("states");
       const pk::NodeId state = pk::CreateNode(states, registry, "test.state");
       // The state's blend graph passes nothing back.
-      const auto found = FindDiagnostics(pk::ValidateGraph(graph, registry), {machine, state, pk::NodeId{1}}, "result");
+      const auto found = FindDiagnostics(graph, registry, {machine, state, pk::NodeId{1}}, "result");
       REQUIRE(found.size() == 1);
-      CHECK_THAT(found[0], ContainsSubstring("Error at node 2 > 1 > 1, pin 'result'"));
+      const pk::Node& stateNode = *states.FindNode(state);
+      const std::string expected = std::format("Error at '{}' > '{}' > '{}', pin 'result'", pk::GetNodeTitle(registry, *graph.FindNode(machine)), pk::GetNodeTitle(registry, stateNode), pk::GetNodeTitle(registry, *stateNode.children[0].graph.FindNode(pk::NodeId{1})));
+      CHECK_THAT(found[0], ContainsSubstring(expected));
    }
 }
