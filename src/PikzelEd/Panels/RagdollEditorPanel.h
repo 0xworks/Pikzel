@@ -3,9 +3,10 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Scene/Entity.h"
+#include "Pikzel/Renderer/DebugLine.h"
 #include "PikzelEd/Panels/Panel.h"
-#include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelEd/RagdollMeshes.h"
+#include "PikzelEd/ScenePreview.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/JointPicker.h"
 
@@ -24,6 +25,10 @@ namespace Pikzel {
 
 class AnimationSystem;
 class AssetDatabase;
+class AssetManager;
+class CommandList;
+class GraphicsDevice;
+class ImGuiRenderer;
 class Skeleton;
 
 // Edits a ragdoll file (.pkragdoll, see Asset/RagdollFile.h): which joints get bodies, each body's
@@ -39,12 +44,14 @@ class Skeleton;
 // suit its skeleton (BindRagdoll) can, with a warning, since a ragdoll names joints rather than
 // belonging to one skeleton, but it will not be built on that skeleton.
 //
-// The ragdoll is shown in the viewport rather than in a preview of its own: the editor draws the
-// edited copy (see GetPreview and AddRagdollLines) on every character whose Ragdoll uses the asset,
-// and on the selected character, whether or not it has a Ragdoll yet, posed as the scene has it.
-// So it is fitted against the character as it really stands, and, while playing, can be watched
-// falling with Simulated ticked (though the bodies are built from the compiled ragdoll, so changes
-// show in the simulation only once applied).
+// The preview
+// -----------
+// The ragdoll being edited is shown in a preview of the panel's own (see ScenePreview): the model
+// its skeleton came from, in its rest pose, with the edited bones' shapes and joint limits drawn
+// over it, the selected bone highlighted. Each bone has a dot at its shape's middle, and clicking
+// one selects the bone, as the bone list does. The scene viewport draws only the compiled ragdoll
+// (with its physics view), so what is shown there is what a game would build; edits are seen here
+// until they are applied.
 //
 // Fitting and relaxing
 // --------------------
@@ -52,23 +59,24 @@ class Skeleton;
 // default to all those skinned to the ragdoll's skeleton: leaving out a prop or a cape keeps it
 // from fattening the shape of the bone it rides with. Set Relaxed Pose sets every bone's relaxed
 // rotation (see RagdollBone::relaxedRotation) from a frame of a clip, or from the selected
-// character's pose, for the pose a limp ragdoll settles into.
+// character's pose in the scene, for the pose a limp ragdoll settles into.
 class RagdollEditorPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(AssetId)>;
 
-   // animation loads the skeletons and clips the panel reads, as the properties panel's does.
-   RagdollEditorPanel(AssetDatabase& database, AnimationSystem& animation, CompileCallback onCompile);
+   // animation loads the skeletons and clips the panel reads, as the properties panel's does. The
+   // preview is drawn with device, imGuiRenderer and assets; framesInFlight is the swap chain's.
+   RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, uint32_t framesInFlight, CompileCallback onCompile);
    ~RagdollEditorPanel() override;
 
    // Edits the ragdoll file with this source id, and opens the panel.
    void Open(AssetId source);
 
-   // What the viewport should draw in place of the compiled ragdoll: the edited copy, while the
-   // panel is open with a ragdoll that could be read. None otherwise.
-   std::optional<RagdollPreview> GetPreview() const;
+   // Records rendering the preview, if the panel showed it this frame.
+   void Render(CommandList& commandList, uint32_t inFlightIndex);
 
-   // Forgets the meshes offered for fitting, which a recompile may have changed.
+   // Forgets the meshes offered for fitting, and the preview's copies of assets, which a recompile
+   // may have changed. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids);
 
 protected:
@@ -91,6 +99,11 @@ private:
    void Check(const Skeleton* skeleton);
 
    void DrawHeader();
+   void DrawProperties(const EditorContext& context, const Skeleton* skeleton);
+   // Builds the preview's scene for the edited ragdoll's skeleton, if it is not built for it already.
+   void UpdatePreviewScene();
+   // Draws the preview, size in display units, and the edited ragdoll over it.
+   void DrawPreview(const Skeleton* skeleton, ImVec2 size);
    void DrawSettings(const Skeleton* skeleton);
    void DrawFit();
    void DrawRelaxedPose(const EditorContext& context);
@@ -127,8 +140,17 @@ private:
    std::string m_SkeletonProblem;
    bool m_IsApplyRequested = false;
    std::optional<uint32_t> m_SelectedBone;
-   // The character the ragdoll is previewed on: the selection, as of the last frame drawn.
-   Entity m_PreviewCharacter;
+   // The entity selected in the scene, as of the last frame drawn, for Set Relaxed Pose.
+   Entity m_SelectedCharacter;
+
+   // The preview: the skeleton its scene was built for, why it could not be, if it could not, and
+   // whether a recompile asks for it to be built again. The lines drawn over it are worked out
+   // while the panel is drawn, and kept for Render.
+   ScenePreview m_Preview;
+   AssetId m_PreviewSkeleton;
+   std::string m_PreviewError;
+   bool m_IsPreviewRebuildRequested = false;
+   std::vector<DebugLine> m_PreviewLines;
 
    // The meshes that Fit fits to, which of them are ticked, and which skeleton they were found
    // for.

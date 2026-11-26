@@ -159,7 +159,8 @@ AddWireSphere(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const 
          const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(segmentCount);
          const float a = radius * std::cos(angle);
          const float b = radius * std::sin(angle);
-         const rtm::vector4f offset = plane == 0 ? rtm::vector_set(a, b, 0.0f) : plane == 1 ? rtm::vector_set(0.0f, a, b) : rtm::vector_set(a, 0.0f, b);
+         const rtm::vector4f offset = plane == 0 ? rtm::vector_set(a, b, 0.0f) : plane == 1 ? rtm::vector_set(0.0f, a, b)
+                                                                                            : rtm::vector_set(a, 0.0f, b);
          const rtm::vector4f point = rtm::vector_add(centre, offset);
          if (segment > 0) {
             lines.push_back({.from = previous, .to = point, .color = color});
@@ -380,7 +381,7 @@ Editor::Editor(const EditorSettings& settings)
       }
    );
    m_MaterialEditor = materialEditor.get();
-   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_AssetDatabase, m_World.GetAnimation(), [this](const AssetId source) {
+   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_World.GetAnimation(), m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
       CompileAssets({&source, 1});
    });
    m_RagdollEditor = ragdollEditor.get();
@@ -572,12 +573,7 @@ Editor::Run() {
       }
       if (m_Viewport->IsPhysicsViewEnabled()) {
          AddPhysicsLines(m_World.GetScene(), m_World.GetPhysics(), debugLines);
-      }
-      // Ragdolls with the physics view, and always while one is being edited, so that it can be
-      // seen on the character without turning on everything else the physics view draws.
-      const std::optional<RagdollPreview> ragdollPreview = m_RagdollEditor->GetPreview();
-      if (m_Viewport->IsPhysicsViewEnabled() || ragdollPreview) {
-         AddRagdollLines(m_World.GetScene(), m_World.GetRagdolls(), ragdollPreview ? &*ragdollPreview : nullptr, debugLines);
+         AddRagdollLines(m_World.GetScene(), m_World.GetRagdolls(), debugLines);
       }
       if (m_Viewport->IsScriptViewEnabled() && m_ScriptSystem) {
          const std::span<const DebugLine> scriptLines = m_ScriptSystem->GetDebugLines();
@@ -588,6 +584,7 @@ Editor::Run() {
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
       m_AssetViewer->Render(frame->commandList, frame->inFlightIndex);
+      m_RagdollEditor->Render(frame->commandList, frame->inFlightIndex);
       m_AssetBrowser->RenderThumbnails(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
