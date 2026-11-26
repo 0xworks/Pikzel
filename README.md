@@ -128,7 +128,7 @@ A separate asset-processing pipeline converts source assets into runtime-ready r
 build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
 ```
 
-glTF and FBX models, including skeletons and animation clips with root motion extraction, are supported today. Texture compression, mesh optimisation and animation compression are planned.
+glTF and FBX models, including skeletons and animation clips with root motion extraction, and standalone image textures are supported today. Texture compression, mesh optimisation and animation compression are planned.
 
 ## Rendering
 
@@ -302,6 +302,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Scene renderer driven by the ECS
 - [x] GPU skinning (compute)
 - [x] HDR render target, tone mapping and bloom
+- [x] Multisampling, with alpha to coverage for cut-out materials
+- [x] Procedural grid patterns in materials
 - [ ] Subsurface scattering
 - [ ] Shader reflection to generate or verify pipeline layouts
 - [ ] Memory sub-allocation and asynchronous uploads
@@ -334,7 +336,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Command-line asset compiler
 - [ ] Texture compression (KTX-Software)
 - [ ] Mesh optimisation (meshoptimizer)
-- [ ] Standalone texture sources
+- [x] Standalone texture sources
 - [x] Parallel compiling, on the job system
 - [x] Background compiling in the editor
 - [ ] Unloading unused assets
@@ -354,6 +356,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Bone mask editor
 - [x] Material editor and per-instance material overrides
 - [x] Ragdoll editor: fitting, bone, shape and limit editing, relaxed pose from a clip
+- [x] Asset preview editors, and gizmos for jiggle and ragdoll colliders
 - [ ] Unsaved-change tracking
 - [ ] Viewport icons for lights and other mesh-less entities
 - [ ] Asset thumbnails, moving and renaming assets
@@ -401,7 +404,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Jacobian / damped least squares solver
 - [x] Joint limits
 - [x] Multiple weighted constraints
-- [x] Foot placement
+- [x] Foot placement, including multi-legged rigs
+- [x] Jiggle bones (spring-driven secondary motion, with colliders)
 - [ ] Other procedural animation
 
 ### Physics
@@ -432,6 +436,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Hot reload
 - [x] Script fields in the editor
 - [x] Typed component access
+- [x] Fixed update, time scaling and joint overrides for procedural animation
+- [x] Debug drawing
 - [ ] Animation events
 - [ ] Game-defined components
 
