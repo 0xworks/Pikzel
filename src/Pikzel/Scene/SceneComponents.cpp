@@ -4,6 +4,7 @@
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -85,6 +86,25 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Animator::ClipInputs>("clipInputs", {.hint = FieldHint::Asset})
       .Field<&Animator::Targets>("targets", {.hint = FieldHint::Entity})
       .Field<&Animator::JointLimits>("jointLimits", {.hint = FieldHint::Asset, .assetType = "ragdoll"});
+
+   registry.Register<JiggleBones>("JiggleBones")
+      .ListField<&JiggleBones::Chains>("chains", {
+                                                    MakeField<&JiggleBonesChain::Start>("start", {.hint = FieldHint::Joint}),
+                                                    MakeField<&JiggleBonesChain::End>("end", {.hint = FieldHint::Joint}),
+                                                    MakeField<&JiggleBonesChain::Frequency>("frequency", {.min = 0.1f, .max = 15.0f, .speed = 0.05f, .unit = "Hz"}),
+                                                    MakeField<&JiggleBonesChain::DampingRatio>("dampingRatio", {.min = 0.0f, .max = 1.0f, .speed = 0.01f}),
+                                                    MakeField<&JiggleBonesChain::GravityScale>("gravityScale", {.min = 0.0f, .max = 2.0f, .speed = 0.01f}),
+                                                    MakeField<&JiggleBonesChain::MaxAngle>("maxAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = std::numbers::pi_v<float>}),
+                                                    MakeField<&JiggleBonesChain::Radius>("radius", {.min = 0.0f, .max = 1.0f, .speed = 0.001f, .unit = "m"}),
+                                                 })
+      .ListField<&JiggleBones::Colliders>("colliders", {
+                                                          MakeField<&JiggleBonesCollider::Joint>("joint", {.hint = FieldHint::Joint}),
+                                                          MakeField<&JiggleBonesCollider::Start>("start", {.speed = 0.001f, .unit = "m"}),
+                                                          MakeField<&JiggleBonesCollider::End>("end", {.speed = 0.001f, .unit = "m"}),
+                                                          MakeField<&JiggleBonesCollider::Radius>("radius", {.min = 0.0f, .max = 2.0f, .speed = 0.001f, .unit = "m"}),
+                                                       })
+      .Field<&JiggleBones::ResetDistance>("resetDistance", {.min = 0.0f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&JiggleBones::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.01f});
 
    // The sky colors are saved even with a panorama, so that removing the panorama brings the
    // same sky back. The component was called Environment until 2026-11, and scenes saved

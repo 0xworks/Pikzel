@@ -9,6 +9,7 @@
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/FootPlacement.h"
+#include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
@@ -52,8 +53,10 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <format>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -86,6 +89,9 @@ constexpr std::array<float, 4> s_IKPoleColor = {1.0f, 0.3f, 0.9f, 1.0f};
 // Foot placement rays: grey where they found nothing, and the ground's normal where they hit.
 constexpr std::array<float, 4> s_FootRayColor = {0.6f, 0.6f, 0.6f, 1.0f};
 constexpr std::array<float, 4> s_FootNormalColor = {1.0f, 0.85f, 0.2f, 1.0f};
+// Jiggle chains, and the colliders they are kept out of.
+constexpr std::array<float, 4> s_JiggleChainColor = {1.0f, 0.55f, 0.1f, 1.0f};
+constexpr std::array<float, 4> s_JiggleColliderColor = {0.5f, 0.5f, 1.0f, 1.0f};
 
 
 // Adds a cross of three lines, along the world axes, centred on the point.
@@ -137,6 +143,51 @@ AddFootPlacementLines(const Scene& scene, const FootPlacementSystem& footPlaceme
          if (ray.hit) {
             AddCross(lines, *ray.hit, 0.03f, s_IKTargetColor);
             lines.push_back({.from = *ray.hit, .to = rtm::vector_add(*ray.hit, rtm::vector_mul(ray.normal, 0.25f)), .color = s_FootNormalColor});
+         }
+      }
+   });
+}
+
+
+// Adds a wireframe sphere: a circle in each plane of the world axes.
+void
+AddWireSphere(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const float radius, const std::array<float, 4>& color) {
+   constexpr int segmentCount = 16;
+   for (int plane = 0; plane < 3; ++plane) {
+      rtm::vector4f previous = centre;
+      for (int segment = 0; segment <= segmentCount; ++segment) {
+         const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(segmentCount);
+         const float a = radius * std::cos(angle);
+         const float b = radius * std::sin(angle);
+         const rtm::vector4f offset = plane == 0 ? rtm::vector_set(a, b, 0.0f) : plane == 1 ? rtm::vector_set(0.0f, a, b) : rtm::vector_set(a, 0.0f, b);
+         const rtm::vector4f point = rtm::vector_add(centre, offset);
+         if (segment > 0) {
+            lines.push_back({.from = previous, .to = point, .color = color});
+         }
+         previous = point;
+      }
+   }
+}
+
+
+// Adds lines showing each JiggleBones character's chains as simulated, joint to joint out to the
+// tip, a cross on each joint, and its colliders: a sphere at each end of a capsule, and the line
+// between them.
+void
+AddJiggleLines(const Scene& scene, const JiggleSystem& jiggle, std::vector<DebugLine>& lines) {
+   scene.Each<const JiggleBones>([&](const Entity entity, const JiggleBones&) {
+      const JiggleDebug debug = jiggle.Inspect(scene, entity);
+      for (const std::vector<rtm::vector4f>& chain : debug.chains) {
+         for (std::size_t i = 1; i < chain.size(); ++i) {
+            lines.push_back({.from = chain[i - 1], .to = chain[i], .color = s_JiggleChainColor});
+            AddCross(lines, chain[i], std::max(0.1f * rtm::vector_distance3(chain[i - 1], chain[i]), 0.003f), s_JiggleChainColor);
+         }
+      }
+      for (const JiggleCollider& collider : debug.colliders) {
+         AddWireSphere(lines, collider.start, collider.radius, s_JiggleColliderColor);
+         if (rtm::vector_distance3(collider.start, collider.end) > 1e-4f) {
+            AddWireSphere(lines, collider.end, collider.radius, s_JiggleColliderColor);
+            lines.push_back({.from = collider.start, .to = collider.end, .color = s_JiggleColliderColor});
          }
       }
    });
@@ -517,6 +568,7 @@ Editor::Run() {
       if (m_Viewport->IsIKViewEnabled()) {
          AddIKLines(m_World.GetScene(), m_World.GetAnimation(), debugLines);
          AddFootPlacementLines(m_World.GetScene(), m_World.GetFootPlacement(), debugLines);
+         AddJiggleLines(m_World.GetScene(), m_World.GetJiggle(), debugLines);
       }
       if (m_Viewport->IsPhysicsViewEnabled()) {
          AddPhysicsLines(m_World.GetScene(), m_World.GetPhysics(), debugLines);
