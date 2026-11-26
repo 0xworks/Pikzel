@@ -237,7 +237,7 @@ TryFileAction(Action&& action) {
 // it ends. Undoing in the middle of one would restore an earlier state underneath it.
 bool
 IsEditUnderWay() {
-   return ImGui::IsAnyItemActive() || TransformGizmo::IsUsing();
+   return ImGui::IsAnyItemActive() || TransformGizmo::IsAnyUsing();
 }
 
 

@@ -14,6 +14,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/AssetPreviewScene.h"
 #include "PikzelEd/PhysicsDebugLines.h"
+#include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -134,6 +135,35 @@ MakeDefaultShape(const Skeleton& skeleton, const uint16_t joint) {
    return shape;
 }
 
+
+// Names an edit from what it changed, for edits no button names: the skeleton, the ragdoll's own
+// settings, or the bones, by name when only one changed.
+std::string
+DescribeEdit(const RagdollSource& before, const RagdollSource& after) {
+   if (before.skeleton != after.skeleton) {
+      return "Change Skeleton";
+   }
+   const std::vector<RagdollBone>& beforeBones = before.ragdoll.bones;
+   const std::vector<RagdollBone>& afterBones = after.ragdoll.bones;
+   if (beforeBones.size() == afterBones.size()) {
+      std::optional<size_t> changed;
+      for (size_t i = 0; i < afterBones.size(); ++i) {
+         if (beforeBones[i] != afterBones[i]) {
+            if (changed) {
+               return "Edit Bones";
+            }
+            changed = i;
+         }
+      }
+      if (changed) {
+         return std::format("Edit {}", afterBones[*changed].joint);
+      }
+   } else {
+      return "Edit Bones";
+   }
+   return "Edit Ragdoll Settings";
+}
+
 }
 
 
@@ -182,6 +212,8 @@ RagdollEditorPanel::Load() {
       }
    }
    m_Edited = m_Saved;
+   m_History.Reset(m_Edited);
+   m_EditDescription.clear();
 }
 
 
@@ -244,8 +276,61 @@ RagdollEditorPanel::OnImGui(EditorContext& context) {
       DrawProperties(context, skeleton);
    }
 
+   RecordEdit();
+   // These take precedence over the editor's own shortcuts for the scene while the panel has the
+   // focus, as focused routes win over global ones, as in the graph panel.
+   if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) {
+      Undo();
+   }
+   if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat)) {
+      Redo();
+   }
+
    if (std::exchange(m_IsApplyRequested, false)) {
       Apply();
+   }
+}
+
+
+// An edit is recorded once it is over: a value being dragged or typed, or the gizmo being
+// dragged, changes the copy every frame, and becomes one step when let go. Buttons that change the
+// copy in one go name their step in m_EditDescription; anything else is named from what changed.
+void
+RagdollEditorPanel::RecordEdit() {
+   if (ImGui::IsAnyItemActive() || m_Gizmo.IsUsing() || m_Edited == m_History.GetCurrent()) {
+      return;
+   }
+   std::string description = std::exchange(m_EditDescription, {});
+   if (description.empty()) {
+      description = DescribeEdit(m_History.GetCurrent(), m_Edited);
+   }
+   m_History.Record(std::move(description), m_Edited);
+}
+
+
+void
+RagdollEditorPanel::Undo() {
+   if (m_History.CanUndo() && !ImGui::IsAnyItemActive() && !m_Gizmo.IsUsing()) {
+      m_Edited = m_History.Undo();
+      ForgetMissingSelection();
+   }
+}
+
+
+void
+RagdollEditorPanel::Redo() {
+   if (m_History.CanRedo() && !ImGui::IsAnyItemActive() && !m_Gizmo.IsUsing()) {
+      m_Edited = m_History.Redo();
+      ForgetMissingSelection();
+   }
+}
+
+
+// Undoing an Add Bone, say, can leave the selection past the end of the bones.
+void
+RagdollEditorPanel::ForgetMissingSelection() {
+   if (m_SelectedBone && *m_SelectedBone >= m_Edited.ragdoll.bones.size()) {
+      m_SelectedBone.reset();
    }
 }
 
@@ -307,15 +392,25 @@ RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
       }
    }
 
+   if (m_SelectedBone && (!placed || *m_SelectedBone >= placed->bones.size())) {
+      m_SelectedBone.reset();
+   }
+   HandleGizmoShortcuts();
+
+   // The gizmo's handles are drawn over the dots, and take the mouse ahead of them, as in the
+   // viewport. IsOver reports the last frame, and any gizmo, so it is asked only while the mouse
+   // is over the preview.
+   const ImVec2 mouse = ImGui::GetMousePos();
+   const bool isMouseInside = ImGui::IsWindowHovered() && mouse.x >= view->position.x && mouse.y >= view->position.y && mouse.x < view->position.x + view->size.x && mouse.y < view->position.y + view->size.y;
+   const bool isGizmoUnderMouse = m_SelectedBone && ((isMouseInside && TransformGizmo::IsOver()) || m_Gizmo.IsUsing());
+
    // Each bone's dot, at its shape's middle. The one nearest the mouse, within reach, is hovered.
    std::optional<uint32_t> hoveredBone;
    if (placed) {
       AddRagdollLines(m_Edited.ragdoll, *placed, m_SelectedBone, m_PreviewLines);
       ImDrawList& drawList = *ImGui::GetWindowDrawList();
-      const ImVec2 mouse = ImGui::GetMousePos();
       const float radius = 4_lp;
       float hoveredDistanceSquared = 8_lp * 8_lp;
-      const bool isMouseInside = ImGui::IsWindowHovered() && mouse.x >= view->position.x && mouse.y >= view->position.y && mouse.x < view->position.x + view->size.x && mouse.y < view->position.y + view->size.y;
       for (uint32_t i = 0; i < placed->bones.size(); ++i) {
          const Transform& bone = placed->bones[i];
          const RagdollShape& shape = m_Edited.ragdoll.bones[i].shape;
@@ -326,7 +421,7 @@ RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
          }
          const float dx = point->x - mouse.x;
          const float dy = point->y - mouse.y;
-         if (isMouseInside && dx * dx + dy * dy < hoveredDistanceSquared) {
+         if (isMouseInside && !isGizmoUnderMouse && dx * dx + dy * dy < hoveredDistanceSquared) {
             hoveredDistanceSquared = dx * dx + dy * dy;
             hoveredBone = i;
          }
@@ -340,12 +435,66 @@ RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
          m_SelectedBone = hoveredBone;
       }
    }
+
+   // The selected bone's shape, on its joint as placed, scaled as the character is. A drag is
+   // one undo step (see RecordEdit).
+   if (placed && m_SelectedBone) {
+      const Transform& bone = placed->bones[*m_SelectedBone];
+      const Transform joint = {.Translation = bone.Translation, .Rotation = bone.Rotation, .Scale = rtm::vector_set(placed->scale)};
+      m_Gizmo.SetSnapping(ImGui::GetIO().KeyCtrl);
+      if (m_Gizmo.DrawRagdollShape(m_Edited.ragdoll.bones[*m_SelectedBone].shape, joint, view->viewMatrix, view->projection, view->position, view->size, true)) {
+         constexpr std::array<const char*, 3> verbs = {"Move", "Rotate", "Resize"};
+         m_EditDescription = std::format("{} {} Shape", verbs[static_cast<size_t>(m_Gizmo.GetOperation())], m_Edited.ragdoll.bones[*m_SelectedBone].joint);
+      }
+   }
    if (!m_PreviewError.empty()) {
       ImGui::SetCursorScreenPos({view->position.x + 8_lp, view->position.y + view->size.y - ImGui::GetTextLineHeightWithSpacing() - 8_lp});
       const ScopedColor color(ImGuiCol_Text, Theme::Error);
       ImGui::TextUnformatted(m_PreviewError.c_str());
    }
-   m_Preview.EndDraw(hoveredBone.has_value());
+   m_Preview.EndDraw(hoveredBone.has_value() || isGizmoUnderMouse, [this] {
+      DrawGizmoButtons();
+   });
+}
+
+
+// The gizmo's operation, as the viewport's toolbar shows it.
+void
+RagdollEditorPanel::DrawGizmoButtons() {
+   const auto operationButton = [&](const char* id, const DuotoneIcon& icon, const TransformGizmo::Operation operation, const char* tooltip) {
+      if (Widgets::IconButton(id, icon, tooltip, m_Gizmo.GetOperation() == operation)) {
+         m_Gizmo.SetOperation(operation);
+      }
+      ImGui::SameLine(0.0f, 2_lp);
+   };
+   operationButton("##Move", DuotoneIcons::ArrowsOutCardinal, TransformGizmo::Operation::Translate, "Move the selected bone's shape (W). Hold Ctrl to snap.");
+   operationButton("##Rotate", DuotoneIcons::ArrowClockwise, TransformGizmo::Operation::Rotate, "Rotate the selected bone's shape (E). A sphere does not turn. Hold Ctrl to snap.");
+   operationButton("##Scale", DuotoneIcons::ArrowsOut, TransformGizmo::Operation::Scale, "Resize the selected bone's shape (R): X and Z set a capsule's radius and Y its length; any axis sets a sphere's radius; each axis sets a box's size along it. Hold Ctrl to snap.");
+   const bool isLocal = m_Gizmo.GetSpace() == TransformGizmo::Space::Local;
+   const ScopedDisabled disabled(m_Gizmo.GetOperation() == TransformGizmo::Operation::Scale);
+   const char* tooltip = isLocal ? "Handles follow the shape's own axes. Click to follow the world's. Scaling always uses the shape's own." : "Handles follow the world's axes. Click to follow the shape's own. Scaling always uses the shape's own.";
+   if (Widgets::IconButton("##Space", isLocal ? DuotoneIcons::Cube : DuotoneIcons::Globe, tooltip)) {
+      m_Gizmo.SetSpace(isLocal ? TransformGizmo::Space::World : TransformGizmo::Space::Local);
+   }
+}
+
+
+// W, E and R choose the operation, as in the viewport, while the mouse is over the panel or it
+// has focus, and nothing is being typed.
+void
+RagdollEditorPanel::HandleGizmoShortcuts() {
+   const ImGuiIO& io = ImGui::GetIO();
+   const bool isTargeted = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+   if (!isTargeted || io.WantTextInput || io.KeyCtrl) {
+      return;
+   }
+   if (ImGui::IsKeyPressed(ImGuiKey_W, false)) {
+      m_Gizmo.SetOperation(TransformGizmo::Operation::Translate);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_E, false)) {
+      m_Gizmo.SetOperation(TransformGizmo::Operation::Rotate);
+   } else if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
+      m_Gizmo.SetOperation(TransformGizmo::Operation::Scale);
+   }
 }
 
 
@@ -373,6 +522,22 @@ void
 RagdollEditorPanel::DrawHeader() {
    ImGui::AlignTextToFramePadding();
    ImGui::TextUnformatted(m_Name.c_str());
+   ImGui::SameLine();
+   {
+      const ScopedDisabled disabled(!m_History.CanUndo());
+      if (ImGui::Button(PKZL_ICON_ARROW_U_UP_LEFT "##Undo")) {
+         Undo();
+      }
+   }
+   ImGui::SetItemTooltip("%s", m_History.CanUndo() ? std::format("Undo {} (Ctrl+Z)", m_History.GetUndoDescription()).c_str() : "Nothing to undo.");
+   ImGui::SameLine(0.0f, 2_lp);
+   {
+      const ScopedDisabled disabled(!m_History.CanRedo());
+      if (ImGui::Button(PKZL_ICON_ARROW_U_UP_RIGHT "##Redo")) {
+         Redo();
+      }
+   }
+   ImGui::SetItemTooltip("%s", m_History.CanRedo() ? std::format("Redo {} (Ctrl+Y)", m_History.GetRedoDescription()).c_str() : "Nothing to redo.");
    if (m_Edited != m_Saved) {
       ImGui::SameLine();
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
@@ -392,9 +557,10 @@ RagdollEditorPanel::DrawHeader() {
       ImGui::SameLine();
       if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_Edited = m_Saved;
-         m_SelectedBone.reset();
+         m_EditDescription = "Revert";
+         ForgetMissingSelection();
       }
-      ImGui::SetItemTooltip("Go back to the saved ragdoll.");
+      ImGui::SetItemTooltip("Go back to the saved ragdoll. Undo brings the edits back.");
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextUnformatted("Not applied");
@@ -496,13 +662,14 @@ RagdollEditorPanel::DrawFit() {
       if (ImGui::Button(isSkeletonOnly ? "Fit to Skeleton###FitButton" : "Fit to Meshes###FitButton")) {
          try {
             m_Edited.ragdoll.bones = FitRagdollToMeshes(m_Database, m_Edited.skeleton, chosen).bones;
+            m_EditDescription = "Fit";
             m_SelectedBone.reset();
             m_Message = isSkeletonOnly ? std::format("Fitted {} bones to the skeleton.", m_Edited.ragdoll.bones.size()) : std::format("Fitted {} bones to {} meshes.", m_Edited.ragdoll.bones.size(), chosen.size());
          } catch (const std::exception& e) {
             m_Message = std::format("Cannot fit the ragdoll: {}", e.what());
          }
       }
-      ImGui::SetItemTooltip(isSkeletonOnly ? "Replace every bone with a fit to the skeleton alone: shapes sized from each bone's length, and default limits and relaxed rotations. Tick a mesh to fit shapes around its vertices instead. The ragdoll's own settings are kept. Revert undoes it." : "Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and relaxed rotations. The ragdoll's own settings are kept. Revert undoes it.");
+      ImGui::SetItemTooltip(isSkeletonOnly ? "Replace every bone with a fit to the skeleton alone: shapes sized from each bone's length, and default limits and relaxed rotations. Tick a mesh to fit shapes around its vertices instead. The ragdoll's own settings are kept. Undo (Ctrl+Z) undoes it." : "Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and relaxed rotations. The ragdoll's own settings are kept. Undo (Ctrl+Z) undoes it.");
    }
 }
 
@@ -561,6 +728,7 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
          SampleClip(clip->clip, skeleton, m_ClipTime, local);
          LocalToModel(skeleton, local, model);
          report(SetRelaxedPose(skeleton, model), std::format("'{}' at {:.2f} s", clip->name, m_ClipTime));
+         m_EditDescription = "Set Relaxed Pose";
       }
    }
    ImGui::SetItemTooltip("Set every bone's relaxed rotation from the clip's pose at the time above.");
@@ -575,6 +743,7 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
       const ScopedDisabled disabled(!hasBones || !hasPose);
       if (ImGui::Button("From Selected Character")) {
          report(SetRelaxedPose(poseSkeleton->skeleton, pose->ModelPose), "the selected character's pose");
+         m_EditDescription = "Set Relaxed Pose";
       }
    }
    ImGui::SetItemTooltip("Set every bone's relaxed rotation from the selected character's pose, as it stands in the scene now.");
@@ -586,6 +755,7 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
             bone.relaxedRotation = {0.0f, 0.0f, 0.0f, 1.0f};
          }
          m_Message = "Set the relaxed pose to the bind pose.";
+         m_EditDescription = "Set Relaxed Pose";
       }
    }
    ImGui::SetItemTooltip("Relax every bone towards its rotation in the skeleton's bind pose.");
@@ -672,6 +842,7 @@ RagdollEditorPanel::DrawBones(const Skeleton* skeleton) {
       {
          const ScopedDisabled disabled(problem.has_value());
          if (ImGui::Button("Add Bone")) {
+            m_EditDescription = std::format("Add Bone {}", m_NewBoneJoint);
             AddBone(*skeleton, m_NewBoneJoint);
             m_NewBoneJoint.clear();
          }
@@ -684,6 +855,7 @@ RagdollEditorPanel::DrawBones(const Skeleton* skeleton) {
    {
       const ScopedDisabled disabled(!m_SelectedBone || (isRoot && childCount > 1));
       if (ImGui::Button("Remove Bone")) {
+         m_EditDescription = std::format("Remove Bone {}", bones[*m_SelectedBone].joint);
          RemoveBone(*m_SelectedBone);
       }
    }

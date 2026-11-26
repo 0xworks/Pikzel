@@ -7,6 +7,8 @@
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/RagdollMeshes.h"
 #include "PikzelEd/ScenePreview.h"
+#include "PikzelEd/SnapshotHistory.h"
+#include "PikzelEd/TransformGizmo.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/JointPicker.h"
 
@@ -39,7 +41,9 @@ class Skeleton;
 // Editing
 // -------
 // As in the material editor (see MaterialEditorPanel), the ragdoll being edited is a copy, saved to
-// its file and compiled only when applied, and Revert goes back to the saved one. A ragdoll that
+// its file and compiled only when applied, and Revert goes back to the saved one. The copy has an
+// undo history of its own (see SnapshotHistory and RecordEdit), which Ctrl+Z and Ctrl+Y step
+// through while the panel has the focus. A ragdoll that
 // CheckRagdollDefinition rejects cannot be applied: the panel says why. One whose joints do not
 // suit its skeleton (BindRagdoll) can, with a warning, since a ragdoll names joints rather than
 // belonging to one skeleton, but it will not be built on that skeleton.
@@ -52,6 +56,10 @@ class Skeleton;
 // one selects the bone, as the bone list does. The scene viewport draws only the compiled ragdoll
 // (with its physics view), so what is shown there is what a game would build; edits are seen here
 // until they are applied.
+//
+// The selected bone's shape has the viewport's transform gizmo on it (see
+// TransformGizmo::DrawRagdollShape), with the same operations and shortcuts (W, E, R), to move,
+// turn and resize it on the model.
 //
 // Fitting and relaxing
 // --------------------
@@ -99,11 +107,18 @@ private:
    void Check(const Skeleton* skeleton);
 
    void DrawHeader();
+   // Records the edited copy as an undo step, if it changed and no edit is under way.
+   void RecordEdit();
+   void Undo();
+   void Redo();
+   void ForgetMissingSelection();
    void DrawProperties(const EditorContext& context, const Skeleton* skeleton);
    // Builds the preview's scene for the edited ragdoll's skeleton, if it is not built for it already.
    void UpdatePreviewScene();
    // Draws the preview, size in display units, and the edited ragdoll over it.
    void DrawPreview(const Skeleton* skeleton, ImVec2 size);
+   void DrawGizmoButtons();
+   void HandleGizmoShortcuts();
    void DrawSettings(const Skeleton* skeleton);
    void DrawFit();
    void DrawRelaxedPose(const EditorContext& context);
@@ -139,6 +154,10 @@ private:
    std::string m_Problem;
    std::string m_SkeletonProblem;
    bool m_IsApplyRequested = false;
+   // The edited copy's undo history, and the name of the step the next RecordEdit records, if a
+   // button gave it one this frame.
+   SnapshotHistory<RagdollSource> m_History;
+   std::string m_EditDescription;
    std::optional<uint32_t> m_SelectedBone;
    // The entity selected in the scene, as of the last frame drawn, for Set Relaxed Pose.
    Entity m_SelectedCharacter;
@@ -151,6 +170,8 @@ private:
    std::string m_PreviewError;
    bool m_IsPreviewRebuildRequested = false;
    std::vector<DebugLine> m_PreviewLines;
+   // Moves, turns and resizes the selected bone's shape in the preview.
+   TransformGizmo m_Gizmo;
 
    // The meshes that Fit fits to, which of them are ticked, and which skeleton they were found
    // for.

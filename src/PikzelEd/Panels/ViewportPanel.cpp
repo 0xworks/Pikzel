@@ -536,7 +536,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
          isMoved = m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
          description = GetGizmoEditDescription(m_Gizmo.GetOperation(), context.scene, context.selection);
       }
-      m_GizmoEditRecorder.End(context, isMoved, TransformGizmo::IsUsing(), description);
+      m_GizmoEditRecorder.End(context, isMoved, m_Gizmo.IsUsing(), description);
    } else {
       m_GizmoEditRecorder.End(context, false, false, {});
    }
@@ -554,7 +554,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
    // A collider's dot under the mouse takes the click the same way, as long as the gizmo's
    // handles are not under it too: they are drawn over the dots.
    const bool isGizmoUnderMouse = isGizmoShown && !m_IsCameraMoving && TransformGizmo::IsOver();
-   const bool isColliderUnderMouse = hoveredCollider && !isGizmoUnderMouse && !m_IsCameraMoving && !TransformGizmo::IsUsing();
+   const bool isColliderUnderMouse = hoveredCollider && !isGizmoUnderMouse && !m_IsCameraMoving && !m_Gizmo.IsUsing();
    bool isHovered = false;
    bool isActive = false;
    if (isGizmoUnderMouse) {
