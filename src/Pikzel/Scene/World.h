@@ -7,6 +7,7 @@
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/FootPlacementSystem.h"
 #include "Pikzel/Scene/GameplaySystem.h"
+#include "Pikzel/Scene/JiggleSystem.h"
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -58,6 +59,10 @@ class JobPool;
 //     pelvis lowered and the legs solved by IK, and sockets follow the joints again (see
 //     FootPlacementSystem.h). Last of the steps that change poses, so that it sees where the
 //     character controller really put each character, and the world as simulated this frame.
+// 6d. Jiggle bones. Tails, ears and the like swing after the body (see JiggleSystem.h), and
+//     sockets follow the joints again. After every other step that poses skeletons, so that the
+//     chains follow where the body really ended up; unlike 6a to 6c, also while previewing, as it
+//     needs no physics and changes nothing but poses.
 //  7. Late gameplay. Each gameplay system's LateUpdate: for code that follows where characters
 //     ended up this frame, such as a camera following one.
 //  8. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
@@ -236,6 +241,8 @@ public:
    const RagdollSystem& GetRagdolls() const;
    FootPlacementSystem& GetFootPlacement();
    const FootPlacementSystem& GetFootPlacement() const;
+   JiggleSystem& GetJiggle();
+   const JiggleSystem& GetJiggle() const;
    PhysicsWorld& GetPhysics();
    const PhysicsWorld& GetPhysics() const;
    const InputState& GetInput() const;
@@ -249,6 +256,7 @@ private:
    AnimationSystem m_Animation;
    RagdollSystem m_Ragdolls;
    FootPlacementSystem m_FootPlacement;
+   JiggleSystem m_Jiggle;
    CameraSystem m_Cameras;
    PhysicsWorld m_Physics;
    InputState m_Input;

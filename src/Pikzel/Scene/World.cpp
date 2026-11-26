@@ -12,6 +12,7 @@ World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actio
 : m_Animation(assets, jobs)
 , m_Ragdolls(assets)
 , m_FootPlacement(jobs)
+, m_Jiggle(jobs)
 , m_Physics(jobs)
 , m_InputMap(std::move(actions)) {}
 
@@ -123,6 +124,11 @@ World::Update(InputFrame input, const float deltaTime) {
       if (isRagdollPosed || isFootPlaced) {
          m_Animation.UpdateSockets(m_Scene);
       }
+   }
+
+   // 6d. Jiggle bones, while previewing too: they need no physics, and change only poses.
+   if (m_Jiggle.Update(m_Scene, m_Animation, m_DeltaTime)) {
+      m_Animation.UpdateSockets(m_Scene);
    }
 
    // 7. Late gameplay.
@@ -283,6 +289,18 @@ World::GetFootPlacement() const {
 }
 
 
+JiggleSystem&
+World::GetJiggle() {
+   return m_Jiggle;
+}
+
+
+const JiggleSystem&
+World::GetJiggle() const {
+   return m_Jiggle;
+}
+
+
 RagdollSystem&
 World::GetRagdolls() {
    return m_Ragdolls;
@@ -324,6 +342,7 @@ World::ClearRuntimeState() {
    m_Cameras.Clear();
    m_Ragdolls.Clear();
    m_FootPlacement.Clear();
+   m_Jiggle.Clear();
    m_Physics.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();

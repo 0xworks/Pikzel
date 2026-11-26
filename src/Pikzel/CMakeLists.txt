@@ -32,6 +32,8 @@ target_sources(
       Animation/Playback.cpp
       Animation/RootMotion.h
       Animation/RootMotion.cpp
+      Animation/JiggleChain.h
+      Animation/JiggleChain.cpp
       Animation/Retarget.h
       Animation/Retarget.cpp
       Animation/Skeleton.h
@@ -227,6 +229,7 @@ target_sources(
       Scene/Components/Animator.cpp
       Scene/Components/Camera.h
       Scene/Components/FootPlacement.h
+      Scene/Components/JiggleBones.h
       Scene/Components/Camera.cpp
       Scene/Components/SkyLight.h
       Scene/Components/Identity.h
@@ -252,6 +255,8 @@ target_sources(
       Scene/PrimitiveInstantiation.cpp
       Scene/FootPlacementSystem.h
       Scene/FootPlacementSystem.cpp
+      Scene/JiggleSystem.h
+      Scene/JiggleSystem.cpp
       Scene/IKJointLimits.h
       Scene/IKJointLimits.cpp
       Scene/RagdollSystem.h

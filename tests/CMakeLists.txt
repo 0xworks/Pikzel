@@ -18,6 +18,7 @@ target_sources(
       Animation/BoneMaskTests.cpp
       Animation/AnimationIKTests.cpp
       Animation/ClipTests.cpp
+      Animation/JiggleChainTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RetargetTests.cpp
       Animation/RootMotionTests.cpp
@@ -89,6 +90,7 @@ target_sources(
       Scene/EntitySnapshotTests.cpp
       Scene/MeshBoundsTests.cpp
       Scene/FootPlacementTests.cpp
+      Scene/JiggleSystemTests.cpp
       Scene/RagdollSystemTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
