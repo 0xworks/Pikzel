@@ -13,6 +13,7 @@
 #include <rtm/types.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -78,8 +79,9 @@ public:
    // called.
    std::optional<View> BeginDraw(ImVec2 size);
    // Lets the camera have the mouse, unless isMouseTaken (a handle the editor drew is under it),
-   // and draws the preview's settings over the top-left corner.
-   void EndDraw(bool isMouseTaken);
+   // and draws the preview's settings over the top-left corner, after drawTools, the editor's
+   // own buttons, if it has any.
+   void EndDraw(bool isMouseTaken, const std::function<void()>& drawTools = {});
 
    // Records rendering the scene into the image, with lines over it, if the image was placed this
    // frame.
@@ -89,7 +91,7 @@ public:
    void InvalidateAssets(std::span<const AssetId> ids);
 
 private:
-   void DrawOverlay();
+   void DrawOverlay(const std::function<void()>& drawTools);
    void Resize(uint32_t width, uint32_t height);
    SceneView GetSceneView() const;
 

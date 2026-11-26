@@ -121,7 +121,7 @@ ScenePreview::BeginDraw(const ImVec2 previewSize) {
 
 
 void
-ScenePreview::EndDraw(const bool isMouseTaken) {
+ScenePreview::EndDraw(const bool isMouseTaken, const std::function<void()>& drawTools) {
    const ImVec2 position = m_Position;
    ImGui::SetCursorScreenPos(position);
    // As in the viewport: while the editor's handles have the mouse, the camera's button is left
@@ -146,7 +146,7 @@ ScenePreview::EndDraw(const bool isMouseTaken) {
       .viewportHeight = m_Size.y,
    });
 
-   DrawOverlay();
+   DrawOverlay(drawTools);
    ImGui::EndChild();
 }
 
@@ -154,7 +154,7 @@ ScenePreview::EndDraw(const bool isMouseTaken) {
 // Settings, floating over the top-left corner, as the viewport's. The styles are scoped to this
 // function, so that they are popped before EndDraw ends the preview's child window.
 void
-ScenePreview::DrawOverlay() {
+ScenePreview::DrawOverlay(const std::function<void()>& drawTools) {
    ImGui::SetCursorScreenPos({m_Position.x + 8_lp, m_Position.y + 8_lp});
    const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
    const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
@@ -162,6 +162,10 @@ ScenePreview::DrawOverlay() {
    if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
       const float buttonSpacing = 2_lp;
       const float groupSpacing = 12_lp;
+      if (drawTools) {
+         drawTools();
+         ImGui::SameLine(0.0f, groupSpacing);
+      }
       if (Widgets::IconButton("##Frame", DuotoneIcons::FrameCorners, "Frame: point the camera at the whole of what is shown.")) {
          m_IsFramingRequested = true;
       }

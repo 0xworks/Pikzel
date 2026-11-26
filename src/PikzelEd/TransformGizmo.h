@@ -6,10 +6,13 @@
 
 #include <rtm/types.h>
 
+#include <optional>
+
 namespace Pikzel {
 
 class Scene;
 struct JiggleBonesCollider;
+struct RagdollShape;
 struct Transform;
 
 // The viewport's transform gizmo: handles drawn over the selected entity that move, turn or
@@ -40,8 +43,10 @@ struct Transform;
 // errors. Moving an entity should change its translation and nothing else, not nudge its
 // rotation by a rounding error every frame of the drag.
 //
-// ImGuizmo keeps its state in a global context, so there is one gizmo, and BeginFrame must be
-// called once per frame after ImGui::NewFrame.
+// ImGuizmo keeps its state in a global context, and BeginFrame must be called once per frame
+// after ImGui::NewFrame. Each TransformGizmo pushes an ID of its own around its handles, so that
+// one being dragged (in an asset editor's preview, say) is not taken for another (the
+// viewport's) drawn in the same frame.
 class TransformGizmo {
 public:
    enum class Operation {
@@ -85,14 +90,27 @@ public:
    // turn of the character does not leak into them.
    bool DrawCollider(JiggleBonesCollider& collider, const Transform& joint, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
 
-   // Whether the mouse was over a handle in the last frame, or a handle is being dragged.
+   // Draws the gizmo for a ragdoll bone's shape (see RagdollShape) on joint, the bone's joint
+   // in the world, its scale the character's (uniform) scale, and applies any drag to the
+   // shape, returning whether it changed. The other arguments are as for Draw.
+   //
+   // A capsule is handled as a jiggle collider is (see DrawCollider), its center and axis in
+   // place of the ends. A sphere is a capsule of no length that does not turn, and scaling it
+   // along any axis sets its radius. A box's handles sit on its own frame, its axes scaled by
+   // its half extents: moving sets its center, turning its rotation, and scaling an axis that
+   // axis's half extent.
+   bool DrawRagdollShape(RagdollShape& shape, const Transform& joint, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
+
+   // Whether the mouse was over any gizmo's handle in the last frame, or one is being dragged.
    // Asked before Draw, to keep a click on the gizmo from also reaching the viewport behind
    // it.
    static bool IsOver();
 
-   // Whether a handle is being dragged. A drag changes the Transform over many frames, and
-   // ends in the frame this becomes false.
-   static bool IsUsing();
+   // Whether this gizmo's handle is being dragged. A drag changes the Transform over many
+   // frames, and ends in the frame this becomes false.
+   bool IsUsing() const;
+   // Whether any gizmo's handle is being dragged.
+   static bool IsAnyUsing();
 
    Operation GetOperation() const;
    void SetOperation(Operation operation);
@@ -112,12 +130,29 @@ private:
    float m_ScaleStep = 0.1f;
    // Colliders are small, so they move in finer steps.
    float m_ColliderTranslationStep = 0.01f;
-   // The collider's radius and half its length when the current drag began (see DrawCollider).
-   struct ColliderShape {
+
+   // A capsule in its joint's space: its middle, the unit direction of its segment, half the
+   // segment's length, and its radius.
+   struct Capsule {
+      rtm::vector4f middle;
+      rtm::vector4f direction;
+      float halfLength = 0.0f;
+      float radius = 0.0f;
+   };
+   // The capsule's radius and half its length when the current drag began (see
+   // ManipulateCapsule).
+   struct CapsuleSize {
       float radius = 0.0f;
       float halfLength = 0.0f;
    };
-   ColliderShape m_ColliderDragStart;
+   CapsuleSize m_CapsuleDragStart;
+
+   // Lets ImGuizmo drag frame, given in parent's space, and returns it as dragged, back in
+   // parent's space, or nothing if it was not dragged. translationStep is the move's snap.
+   std::optional<rtm::matrix3x4f> ManipulateFrame(const rtm::matrix3x4f& frame, const rtm::matrix3x4f& parent, float translationStep, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
+   // Drags capsule, in parent's space, on the frame DrawCollider describes, returning whether it
+   // changed. isSphere drops the length and the turn, and scales the radius along any axis.
+   bool ManipulateCapsule(Capsule& capsule, bool isSphere, const rtm::matrix3x4f& parent, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
 };
 
 }

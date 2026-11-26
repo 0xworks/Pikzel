@@ -37,6 +37,7 @@ target_sources(
       ScenePreview.h
       ScenePreview.cpp
       ScriptProject.h
+      SnapshotHistory.h
       ScriptProject.cpp
       SelectionOutline.h
       SelectionOutline.cpp
