@@ -30,6 +30,9 @@ struct JiggleDebug {
    // Each chain's joints as posed, from its start to its tip.
    std::vector<std::vector<rtm::vector4f>> chains;
    std::vector<JiggleCollider> colliders;
+   // The joint each collider is on, in world space, without scale: a collider's Start and End
+   // are offsets along these axes, in metres. For editor tools that move colliders.
+   std::vector<Transform> colliderJoints;
 };
 
 // Simulates characters' jiggle chains (see JiggleBones): a post-process on the pose, like foot

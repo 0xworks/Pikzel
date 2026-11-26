@@ -1,4 +1,6 @@
 #include "PikzelEd/TransformGizmo.h"
+#include "Pikzel/IK/IKMath.h"
+#include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Theme.h"
@@ -8,9 +10,11 @@
 
 #include <rtm/matrix3x4f.h>
 #include <rtm/matrix4x4f.h>
+#include <rtm/quatf.h>
 #include <rtm/scalarf.h>
 #include <rtm/vector4f.h>
 
+#include <algorithm>
 #include <array>
 
 namespace Pikzel {
@@ -19,6 +23,15 @@ namespace {
 
 // Scales closer to zero than this are left alone when separating rotation from scale.
 constexpr float s_MinScale = 1e-6f;
+
+// A collider's frame is never scaled smaller than this, in metres, so that a collider of radius
+// 0 still has a matrix ImGuizmo can invert.
+constexpr float s_MinColliderScale = 1e-4f;
+
+// How far a collider frame's axis may differ in length from what it was given, in metres, and
+// still count as unchanged: ImGuizmo's scaling rebuilds every axis, the ones not dragged included,
+// with rounding errors that should not creep into the radius or length.
+constexpr float s_ColliderScaleTolerance = 1e-5f;
 
 
 // ImGuizmo takes matrices as 16 floats, row after row. With RTM's row-vector convention,
@@ -205,6 +218,107 @@ TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& v
          local.Scale = newLocal.Scale;
          break;
    }
+   return true;
+}
+
+
+bool
+TransformGizmo::DrawCollider(JiggleBonesCollider& collider, const Transform& joint, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
+   // The capsule in the joint's space: its middle, its direction (Y for a sphere), half its
+   // length and its radius.
+   const rtm::vector4f start = rtm::vector_load3(collider.Start.data());
+   const rtm::vector4f end = rtm::vector_load3(collider.End.data());
+   const rtm::vector4f middle = rtm::vector_mul(rtm::vector_add(start, end), 0.5f);
+   const float halfLength = 0.5f * rtm::vector_distance3(start, end);
+   const rtm::vector4f yAxis = rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f);
+   const rtm::vector4f direction = halfLength > s_MinColliderScale ? rtm::vector_normalize3(rtm::vector_sub(end, start)) : yAxis;
+   const float radius = std::max(collider.Radius, s_MinColliderScale);
+   const float halfHeight = halfLength + radius;
+   // ImGuizmo scales each axis from its length when the drag began, not from the matrix it is
+   // given each frame, so a scale is read against the collider as it was then.
+   if (!ImGuizmo::IsUsing()) {
+      m_ColliderDragStart = {.radius = radius, .halfLength = halfLength};
+   }
+
+   const rtm::quatf turn = ShortestArc(yAxis, direction);
+   const rtm::matrix3x4f frame = rtm::matrix_set(rtm::vector_mul(rtm::quat_mul_vector3(rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f), turn), radius), rtm::vector_mul(direction, halfHeight), rtm::vector_mul(rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f), turn), radius), rtm::vector_set(rtm::vector_get_x(middle), rtm::vector_get_y(middle), rtm::vector_get_z(middle), 1.0f));
+   const rtm::matrix3x4f jointMatrix = MatrixFromTransform(joint);
+
+   const FloatMatrix viewFloats = ToFloats(view);
+   const FloatMatrix projectionFloats = ToFloats(projection);
+   FloatMatrix worldFloats = ToFloats(rtm::matrix_mul(frame, jointMatrix));
+
+   std::array<float, 3> snap{};
+   switch (m_Operation) {
+      case Operation::Translate:
+         snap.fill(m_ColliderTranslationStep);
+         break;
+      case Operation::Rotate:
+         snap.fill(m_RotationStepDegrees);
+         break;
+      case Operation::Scale:
+         snap.fill(m_ScaleStep);
+         break;
+   }
+
+   const ImGuizmo::MODE mode = m_Space == Space::Local || m_Operation == Operation::Scale ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+
+   ImGuizmo::SetOrthographic(false);
+   ImGuizmo::SetDrawlist();
+   ImGuizmo::SetRect(position.x, position.y, size.x, size.y);
+   ImGuizmo::Enable(isEnabled);
+   if (!ImGuizmo::Manipulate(viewFloats.data(), projectionFloats.data(), ToImGuizmo(m_Operation), mode, worldFloats.data(), nullptr, m_IsSnapping ? snap.data() : nullptr)) {
+      return false;
+   }
+
+   // Back into the joint's space, where the offsets are.
+   const rtm::matrix3x4f newFrame = rtm::matrix_mul(ToAffineMatrix(worldFloats), rtm::matrix_inverse(jointMatrix));
+   rtm::vector4f newMiddle = middle;
+   rtm::vector4f newDirection = direction;
+   float newHalfLength = halfLength;
+   float newRadius = collider.Radius;
+   switch (m_Operation) {
+      case Operation::Translate:
+         newMiddle = rtm::vector_set(rtm::vector_get_x(newFrame.w_axis), rtm::vector_get_y(newFrame.w_axis), rtm::vector_get_z(newFrame.w_axis), 0.0f);
+         break;
+
+      case Operation::Rotate:
+         // Only the direction of the capsule matters: a turn about its own axis changes nothing,
+         // and a sphere has no direction to turn.
+         if (halfLength <= s_MinColliderScale) {
+            return false;
+         }
+         newDirection = rtm::vector_normalize3(newFrame.y_axis);
+         break;
+
+      case Operation::Scale: {
+         // ImGuizmo gives each axis its length at the start of the drag times its scale, which
+         // is 1 for the axes not being dragged, up to rounding. The radius follows whichever of
+         // X and Z changed more. The length follows Y, as what is left of half the height once
+         // the new radius is taken off, unless Y did not change, when the length stays as it
+         // was, so that changing the radius does not change the length too. Scaling all three
+         // together scales the radius and length alike.
+         const float startRadius = m_ColliderDragStart.radius;
+         const float startHalfLength = m_ColliderDragStart.halfLength;
+         const float x = rtm::vector_length3(newFrame.x_axis);
+         const float y = rtm::vector_length3(newFrame.y_axis);
+         const float z = rtm::vector_length3(newFrame.z_axis);
+         newRadius = startRadius;
+         if (rtm::scalar_abs(x - startRadius) > s_ColliderScaleTolerance || rtm::scalar_abs(z - startRadius) > s_ColliderScaleTolerance) {
+            newRadius = rtm::scalar_abs(x - startRadius) >= rtm::scalar_abs(z - startRadius) ? x : z;
+         }
+         newHalfLength = startHalfLength;
+         if (rtm::scalar_abs(y - (startHalfLength + startRadius)) > s_ColliderScaleTolerance) {
+            newHalfLength = std::max(y - newRadius, 0.0f);
+         }
+         break;
+      }
+   }
+
+   const rtm::vector4f halfAxis = rtm::vector_mul(newDirection, newHalfLength);
+   rtm::vector_store3(rtm::vector_sub(newMiddle, halfAxis), collider.Start.data());
+   rtm::vector_store3(rtm::vector_add(newMiddle, halfAxis), collider.End.data());
+   collider.Radius = newRadius;
    return true;
 }
 

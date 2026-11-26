@@ -210,6 +210,7 @@ JiggleSystem::Simulate(const Character& character, const float deltaTime) {
    const Transform& skeletonWorld = character.skeletonWorld;
 
    // The colliders, placed on their joints as the pose has them before any chain moves.
+   body.debug.colliderJoints.resize(body.colliderJoints.size());
    for (std::size_t i = 0; i < body.colliderJoints.size(); ++i) {
       const JiggleBonesCollider& collider = jiggle.Colliders[i];
       const rtm::vqvf& joint = pose[body.colliderJoints[i]];
@@ -220,6 +221,7 @@ JiggleSystem::Simulate(const Character& character, const float deltaTime) {
          .end = rtm::vector_add(origin, rtm::quat_mul_vector3(rtm::vector_load3(collider.End.data()), rotation)),
          .radius = std::max(collider.Radius, 0.0f),
       };
+      body.debug.colliderJoints[i] = {.Translation = origin, .Rotation = rotation};
    }
    body.debug.colliders = body.colliders;
 

@@ -326,7 +326,7 @@ Editor::Editor(const EditorSettings& settings)
    // The editor previews the scene while it is edited, and simulates it only while playing.
    m_World.SetSimulating(false);
 
-   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_World.GetCameras(), m_SwapChain.GetFramesInFlight());
+   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_World.GetCameras(), m_World.GetJiggle(), m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());

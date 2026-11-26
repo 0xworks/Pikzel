@@ -5,6 +5,7 @@
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Texture.h"
+#include "Pikzel/Scene/Components/Transform.h"
 #include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SelectionOutline.h"
@@ -23,6 +24,7 @@ namespace Pikzel {
 class CameraSystem;
 class CommandList;
 class GraphicsDevice;
+class JiggleSystem;
 class SceneRenderer;
 struct SceneView;
 
@@ -77,6 +79,16 @@ struct SceneView;
 // repeat whatever the GPU does to vertices, such as skinning once there is animation. The id
 // pass sees exactly what was drawn, cut-out holes included, for the cost of one extra pass
 // on the frames that need it.
+//
+// Jiggle colliders
+// ----------------
+// With the IK view on, the selected character's jiggle colliders (see JiggleBones) each have a
+// dot at their middle. Clicking one hands the gizmo to that collider, in place of the entity's
+// Transform, until the dot is clicked again, Esc is pressed, or something else is picked (see
+// TransformGizmo::DrawCollider). Colliders are placed on joints, which the scene does not hold as
+// entities, so they cannot be picked by the id pass: their joints' world transforms come from the
+// last jiggle update (JiggleSystem::Inspect), and the dots are drawn and hit-tested over the image
+// with ImGui, as the gizmo is.
 class ViewportPanel final : public Panel {
 public:
    // The formats of the viewport's color and depth textures, which the SceneRenderer must be
@@ -85,8 +97,9 @@ public:
    static constexpr Format DepthFormat = Format::D32Float;
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   // cameras decides which camera a playing scene is seen through, and must outlive the panel.
-   ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, uint32_t framesInFlight);
+   // cameras decides which camera a playing scene is seen through, and jiggle where jiggle
+   // colliders' joints are; both must outlive the panel.
+   ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, const JiggleSystem& jiggle, uint32_t framesInFlight);
 
    // Records rendering the scene into the viewport's image, if the panel was drawn this frame,
    // and the entity id pass if there was a click to pick from. Reads back the result of a
@@ -149,11 +162,16 @@ private:
    // Reads the entity a pick made with this in-flight slot found, if there was one.
    void CollectPick(const Scene& scene, uint32_t inFlightIndex);
    void HandleGizmoShortcuts();
+   // Draws a dot at the middle of each of the selection's jiggle colliders, over the image at
+   // position and size, and returns the one under the mouse, if any. Empty unless the IK view is
+   // on and the selection has colliders on joints the last jiggle update found.
+   std::optional<size_t> DrawColliderHandles(const Scene& scene, Entity entity, const rtm::matrix4x4f& viewProjection, ImVec2 position, ImVec2 size);
    void DrawOverlay(const Scene& scene);
 
    GraphicsDevice& m_Device;
    SceneRenderer& m_SceneRenderer;
    const CameraSystem& m_Cameras;
+   const JiggleSystem& m_Jiggle;
 
    Texture m_ColorTexture;
    Texture m_DepthTexture;
@@ -205,6 +223,13 @@ private:
    bool m_IsCameraMoving = false;
    TransformGizmo m_Gizmo;
    EntityEditRecorder m_GizmoEditRecorder;
+   // The jiggle collider the gizmo is on instead of the selection's Transform: an index into the
+   // selection's JiggleBones colliders. Cleared when the selection changes.
+   std::optional<size_t> m_SelectedCollider;
+   Entity m_SelectedColliderEntity;
+   // Each of the selection's colliders' joints, as of the last jiggle update (see
+   // JiggleDebug::colliderJoints). Kept between frames only to reuse their memory.
+   std::vector<Transform> m_ColliderJoints;
 
    // A pixel of the viewport's textures that was clicked, to be picked from in the next
    // Render.

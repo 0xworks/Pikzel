@@ -9,6 +9,8 @@
 namespace Pikzel {
 
 class Scene;
+struct JiggleBonesCollider;
+struct Transform;
 
 // The viewport's transform gizmo: handles drawn over the selected entity that move, turn or
 // scale it when dragged.
@@ -68,6 +70,21 @@ public:
    // as while the camera is being moved.
    bool Draw(Scene& scene, Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
 
+   // Draws the gizmo for a jiggle collider (see JiggleBones) on joint, the joint's world
+   // transform without scale, and applies any drag to the collider's Start, End and Radius,
+   // returning whether they changed. The other arguments are as for Draw.
+   //
+   // The handles sit on a frame of the collider's own: at the middle of its capsule, with its Y
+   // axis along the capsule (the joint's Y axis for a sphere, which has no direction), turned
+   // from the joint's axes by the shortest arc, so that its X and Z axes follow the joint's.
+   // Moving moves both ends; turning swings them about the middle; scaling along X or Z sets the
+   // radius, and along Y the capsule's length. The frame's Y axis is scaled to half the
+   // capsule's full height, caps included, rather than to half its length, so that a sphere,
+   // whose length is 0, can be stretched into a capsule: a scale would leave a length of 0 as it
+   // is. The work is done in the joint's space, so that a move adds exactly to the offsets and a
+   // turn of the character does not leak into them.
+   bool DrawCollider(JiggleBonesCollider& collider, const Transform& joint, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
+
    // Whether the mouse was over a handle in the last frame, or a handle is being dragged.
    // Asked before Draw, to keep a click on the gizmo from also reaching the viewport behind
    // it.
@@ -93,6 +110,14 @@ private:
    float m_TranslationStep = 0.25f;
    float m_RotationStepDegrees = 15.0f;
    float m_ScaleStep = 0.1f;
+   // Colliders are small, so they move in finer steps.
+   float m_ColliderTranslationStep = 0.01f;
+   // The collider's radius and half its length when the current drag began (see DrawCollider).
+   struct ColliderShape {
+      float radius = 0.0f;
+      float halfLength = 0.0f;
+   };
+   ColliderShape m_ColliderDragStart;
 };
 
 }
