@@ -2,7 +2,9 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
+#include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/SnapshotHistory.h"
 
 #include <cstdint>
 #include <functional>
@@ -20,7 +22,9 @@ class AssetDatabase;
 // opens it here.
 //
 // As in the material editor (see MaterialEditorPanel), the mask being edited is a copy, saved to
-// its file and compiled only when applied, and Revert goes back to the saved one. Opening another
+// its file and compiled only when applied, and Revert goes back to the saved one. The copy has an
+// undo history of its own (see SnapshotHistory), which Ctrl+Z and Ctrl+Y step through while the
+// panel has the focus. Opening another
 // mask with changes not applied throws them away, as it does there. Changes made to the file
 // elsewhere while it is open are not picked up until it is opened again.
 //
@@ -58,6 +62,11 @@ private:
    // Reads the joints of the skeleton into m_Joints, unless they are already there.
    void LoadJoints(AssetId skeleton);
    void Apply();
+   // Records the edited mask as an undo step, if it changed and no edit is under way.
+   void RecordEdit();
+   void Undo();
+   void Redo();
+   void OnHistoryAction(HistoryAction action);
 
    AssetDatabase& m_Database;
    CompileCallback m_OnCompile;
@@ -71,6 +80,10 @@ private:
    // Why the mask could not be read, if it could not.
    std::string m_Error;
    bool m_IsApplyRequested = false;
+   // The edited mask's undo history (see SnapshotHistory), and the name of the step the next
+   // RecordEdit records, if a button gave it one this frame.
+   SnapshotHistory<BoneMaskSource> m_History;
+   std::string m_EditDescription;
 
    // The joints of the skeleton the mask is edited against, and which skeleton they are of.
    std::vector<MaskJoint> m_Joints;

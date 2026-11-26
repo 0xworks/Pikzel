@@ -7,6 +7,7 @@
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/RagdollMeshes.h"
 #include "PikzelEd/ScenePreview.h"
+#include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/SnapshotHistory.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelImGui/FieldWidgets.h"
@@ -111,6 +112,7 @@ private:
    void RecordEdit();
    void Undo();
    void Redo();
+   void OnHistoryAction(HistoryAction action);
    void ForgetMissingSelection();
    void DrawProperties(const EditorContext& context, const Skeleton* skeleton);
    // Builds the preview's scene for the edited ragdoll's skeleton, if it is not built for it already.

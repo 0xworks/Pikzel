@@ -1,4 +1,5 @@
 #include "PikzelEd/Panels/ClipViewerPanel.h"
+#include "PikzelEd/HistoryControls.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -132,6 +133,27 @@ SnapToFrame(const Clip& clip, const float seconds) {
    return std::clamp(std::round(seconds / frameTime) * frameTime, 0.0f, duration);
 }
 
+
+// Names an edit to the events from what changed: one added or removed, or one renamed or moved.
+std::string
+DescribeEventEdit(const std::vector<ClipEvent>& before, const std::vector<ClipEvent>& after) {
+   if (after.size() > before.size()) {
+      return "Add Event";
+   }
+   if (after.size() < before.size()) {
+      return "Remove Event";
+   }
+   for (std::size_t i = 0; i < after.size(); ++i) {
+      if (before[i].name != after[i].name) {
+         return std::format("Rename {}", before[i].name);
+      }
+      if (before[i] != after[i]) {
+         return std::format("Move {}", after[i].name);
+      }
+   }
+   return "Edit Events";
+}
+
 }
 
 
@@ -178,6 +200,8 @@ ClipViewerPanel::Open(const AssetId clip) {
          m_SavedEvents = GetSavedEvents(*source, m_ClipName);
          m_EditedEvents = m_SavedEvents;
       }
+      m_History.Reset(m_EditedEvents);
+      m_EditDescription.clear();
    }
    SetOpen(true);
    ImGui::SetWindowFocus(GetTitle().c_str());
@@ -524,9 +548,63 @@ ClipViewerPanel::OnImGui(EditorContext&) {
    DrawPreview(clip, std::max(ImGui::GetContentRegionAvail().y - timelineHeight - eventsHeight, 64_lp));
    DrawTimeline(clip);
    DrawEvents(clip);
+   RecordEdit();
+   OnHistoryAction(ReadHistoryShortcuts());
 
    if (std::exchange(m_IsApplyRequested, false)) {
       ApplyEvents();
+   }
+}
+
+
+// As in the ragdoll editor (see RagdollEditorPanel::RecordEdit): once nothing is held (a flag
+// dragged on the timeline, a name typed, a time dragged), events that differ from the history's
+// current step become a step.
+void
+ClipViewerPanel::RecordEdit() {
+   if (ImGui::IsAnyItemActive() || m_EditedEvents == m_History.GetCurrent()) {
+      return;
+   }
+   std::string description = std::exchange(m_EditDescription, {});
+   if (description.empty()) {
+      description = DescribeEventEdit(m_History.GetCurrent(), m_EditedEvents);
+   }
+   m_History.Record(std::move(description), m_EditedEvents);
+}
+
+
+void
+ClipViewerPanel::Undo() {
+   if (m_History.CanUndo() && !ImGui::IsAnyItemActive()) {
+      m_EditedEvents = m_History.Undo();
+      ForgetMissingSelection();
+   }
+}
+
+
+void
+ClipViewerPanel::Redo() {
+   if (m_History.CanRedo() && !ImGui::IsAnyItemActive()) {
+      m_EditedEvents = m_History.Redo();
+      ForgetMissingSelection();
+   }
+}
+
+
+void
+ClipViewerPanel::OnHistoryAction(const HistoryAction action) {
+   if (action == HistoryAction::Undo) {
+      Undo();
+   } else if (action == HistoryAction::Redo) {
+      Redo();
+   }
+}
+
+
+void
+ClipViewerPanel::ForgetMissingSelection() {
+   if (m_SelectedEvent && *m_SelectedEvent >= m_EditedEvents.size()) {
+      m_SelectedEvent.reset();
    }
 }
 
@@ -881,6 +959,8 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
    }
    ImGui::SetItemTooltip("Add an event at the playhead.");
    ImGui::SameLine();
+   OnHistoryAction(DrawHistoryButtons(m_History));
+   ImGui::SameLine();
    if (m_EditedEvents != m_SavedEvents) {
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
@@ -893,8 +973,10 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
       ImGui::SameLine();
       if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_EditedEvents = m_SavedEvents;
+         m_EditDescription = "Revert";
          m_SelectedEvent.reset();
       }
+      ImGui::SetItemTooltip("Go back to the saved events. Undo brings the edits back.");
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::AlignTextToFramePadding();
@@ -975,10 +1057,12 @@ ClipViewerPanel::SyncEvents() {
    if (saved == m_SavedEvents) {
       return;
    }
-   // Edits not yet applied are kept; with none, the new saved events are shown.
+   // Edits not yet applied are kept; with none, the new saved events are shown, and the history
+   // starts again from them, since undoing would otherwise go back to events no file holds.
    if (m_EditedEvents == m_SavedEvents) {
       m_EditedEvents = saved;
       m_SelectedEvent.reset();
+      m_History.Reset(m_EditedEvents);
    }
    m_SavedEvents = std::move(saved);
 }

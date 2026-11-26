@@ -4,6 +4,7 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "PikzelEd/HistoryControls.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/Scoped.h"
@@ -18,9 +19,46 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace Pikzel {
+
+namespace {
+
+// Names an edit to a mask from what changed: its skeleton, or the weight of one joint, or several.
+std::string
+DescribeMaskEdit(const BoneMaskSource& before, const BoneMaskSource& after) {
+   if (before.skeleton != after.skeleton) {
+      return "Change Skeleton";
+   }
+   std::optional<std::string_view> changed;
+   const auto note = [&](const std::string_view joint) {
+      if (changed && *changed != joint) {
+         changed = std::string_view();
+      } else if (!changed) {
+         changed = joint;
+      }
+   };
+   for (const auto& [joint, weight] : before.mask.weights) {
+      const auto found = after.mask.weights.find(joint);
+      if (found == after.mask.weights.end() || found->second != weight) {
+         note(joint);
+      }
+   }
+   for (const auto& [joint, weight] : after.mask.weights) {
+      if (!before.mask.weights.contains(joint)) {
+         note(joint);
+      }
+   }
+   if (changed && !changed->empty()) {
+      return std::format("Set {} Weight", *changed);
+   }
+   return "Set Weights";
+}
+
+}
+
 
 BoneMaskEditorPanel::BoneMaskEditorPanel(AssetDatabase& database, CompileCallback onCompile)
 : Panel("Bone Mask", PKZL_ICON_CIRCLE_HALF)
@@ -65,6 +103,8 @@ BoneMaskEditorPanel::Load() {
       }
    }
    m_Edited = m_Saved;
+   m_History.Reset(m_Edited);
+   m_EditDescription.clear();
 }
 
 
@@ -88,9 +128,52 @@ BoneMaskEditorPanel::OnImGui(EditorContext&) {
       DrawWeights();
    }
    ImGui::EndChild();
+   RecordEdit();
+   OnHistoryAction(ReadHistoryShortcuts());
 
    if (std::exchange(m_IsApplyRequested, false)) {
       Apply();
+   }
+}
+
+
+// As in the ragdoll editor (see RagdollEditorPanel::RecordEdit): once nothing is held, a mask
+// that differs from the history's current step becomes a step, so a dragged weight is one step.
+void
+BoneMaskEditorPanel::RecordEdit() {
+   if (ImGui::IsAnyItemActive() || m_Edited == m_History.GetCurrent()) {
+      return;
+   }
+   std::string description = std::exchange(m_EditDescription, {});
+   if (description.empty()) {
+      description = DescribeMaskEdit(m_History.GetCurrent(), m_Edited);
+   }
+   m_History.Record(std::move(description), m_Edited);
+}
+
+
+void
+BoneMaskEditorPanel::Undo() {
+   if (m_History.CanUndo() && !ImGui::IsAnyItemActive()) {
+      m_Edited = m_History.Undo();
+   }
+}
+
+
+void
+BoneMaskEditorPanel::Redo() {
+   if (m_History.CanRedo() && !ImGui::IsAnyItemActive()) {
+      m_Edited = m_History.Redo();
+   }
+}
+
+
+void
+BoneMaskEditorPanel::OnHistoryAction(const HistoryAction action) {
+   if (action == HistoryAction::Undo) {
+      Undo();
+   } else if (action == HistoryAction::Redo) {
+      Redo();
    }
 }
 
@@ -99,6 +182,8 @@ void
 BoneMaskEditorPanel::DrawHeader() {
    ImGui::AlignTextToFramePadding();
    ImGui::TextUnformatted(m_Name.c_str());
+   ImGui::SameLine();
+   OnHistoryAction(DrawHistoryButtons(m_History));
    if (m_Edited != m_Saved) {
       ImGui::SameLine();
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
@@ -112,8 +197,9 @@ BoneMaskEditorPanel::DrawHeader() {
       ImGui::SameLine();
       if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_Edited = m_Saved;
+         m_EditDescription = "Revert";
       }
-      ImGui::SetItemTooltip("Go back to the saved mask.");
+      ImGui::SetItemTooltip("Go back to the saved mask. Undo brings the edits back.");
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextUnformatted("Not applied");
@@ -195,6 +281,7 @@ BoneMaskEditorPanel::DrawWeights() {
 
    if (ImGui::Button("Clear")) {
       weights.clear();
+      m_EditDescription = "Clear Weights";
    }
    ImGui::SetItemTooltip("Give every joint a weight of 0.");
    ImGui::SameLine();
@@ -204,6 +291,7 @@ BoneMaskEditorPanel::DrawWeights() {
             setBranch(joint, 1.0f);
          }
       }
+      m_EditDescription = "Set All Weights";
    }
    ImGui::SetItemTooltip("Give every joint a weight of 1.");
    ImGui::SameLine();
@@ -228,12 +316,15 @@ BoneMaskEditorPanel::DrawWeights() {
          if (ImGui::BeginPopupContextItem("JointMenu")) {
             if (ImGui::MenuItem("Set Branch to 1")) {
                setBranch(joint, 1.0f);
+               m_EditDescription = std::format("Set {} Branch", maskJoint.name);
             }
             if (ImGui::MenuItem("Set Branch to 0")) {
                setBranch(joint, 0.0f);
+               m_EditDescription = std::format("Set {} Branch", maskJoint.name);
             }
             if (ImGui::MenuItem("Set Branch to This Weight", nullptr, false, weight > 0.0f)) {
                setBranch(joint, weight);
+               m_EditDescription = std::format("Set {} Branch", maskJoint.name);
             }
             ImGui::EndPopup();
          }

@@ -32,6 +32,8 @@ target_sources(
       ProjectThumbnail.cpp
       RagdollMeshes.h
       RagdollMeshes.cpp
+      HistoryControls.h
+      HistoryControls.cpp
       RecentProjects.h
       RecentProjects.cpp
       ScenePreview.h

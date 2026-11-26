@@ -8,6 +8,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/SnapshotHistory.h"
 #include "PikzelImGui/ImGuiRenderer.h"
 
@@ -122,6 +123,7 @@ private:
    void RecordEdit();
    void Undo();
    void Redo();
+   void OnHistoryAction(HistoryAction action);
    void DrawPreview(const ImVec2& previewSize);
    void DrawProperties();
    void Apply();

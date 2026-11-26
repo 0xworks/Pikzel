@@ -1,4 +1,5 @@
 #include "PikzelEd/Panels/MaterialEditorPanel.h"
+#include "PikzelEd/HistoryControls.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/MaterialFile.h"
@@ -305,6 +306,16 @@ MaterialEditorPanel::Redo() {
 
 
 void
+MaterialEditorPanel::OnHistoryAction(const HistoryAction action) {
+   if (action == HistoryAction::Undo) {
+      Undo();
+   } else if (action == HistoryAction::Redo) {
+      Redo();
+   }
+}
+
+
+void
 MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    if (m_Renderer) {
       m_Renderer->InvalidateAssets(ids);
@@ -381,21 +392,7 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
    ImGui::TextUnformatted(m_Name.c_str());
    if (!m_IsReadOnly) {
       ImGui::SameLine();
-      {
-         const ScopedDisabled disabled(!m_History.CanUndo());
-         if (ImGui::Button(PKZL_ICON_ARROW_U_UP_LEFT "##Undo")) {
-            Undo();
-         }
-      }
-      ImGui::SetItemTooltip("%s", m_History.CanUndo() ? std::format("Undo {} (Ctrl+Z)", m_History.GetUndoDescription()).c_str() : "Nothing to undo.");
-      ImGui::SameLine(0.0f, 2_lp);
-      {
-         const ScopedDisabled disabled(!m_History.CanRedo());
-         if (ImGui::Button(PKZL_ICON_ARROW_U_UP_RIGHT "##Redo")) {
-            Redo();
-         }
-      }
-      ImGui::SetItemTooltip("%s", m_History.CanRedo() ? std::format("Redo {} (Ctrl+Y)", m_History.GetRedoDescription()).c_str() : "Nothing to redo.");
+      OnHistoryAction(DrawHistoryButtons(m_History));
    }
    if (m_IsReadOnly) {
       ImGui::SameLine();
@@ -454,14 +451,7 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
 
    if (!m_IsReadOnly) {
       RecordEdit();
-      // Ahead of the editor's own shortcuts for the scene while the panel has the focus, as in the
-      // graph panel.
-      if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) {
-         Undo();
-      }
-      if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat)) {
-         Redo();
-      }
+      OnHistoryAction(ReadHistoryShortcuts());
    }
 
    if (std::exchange(m_IsApplyRequested, false)) {
