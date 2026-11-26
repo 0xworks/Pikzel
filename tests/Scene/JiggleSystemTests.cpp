@@ -200,6 +200,31 @@ TEST_CASE("Jiggle bones move while the scene is previewed", "[scene][jiggle]") {
 }
 
 
+TEST_CASE("Jiggle bones report each collider's joint, which its ends are offsets from", "[scene][jiggle]") {
+   JiggleFixture fixture;
+   pk::JiggleBones jiggle = MakeTail();
+   jiggle.Colliders = {{.Joint = "Head", .Start = {0.1f, 0.0f, 0.0f}, .End = {0.1f, 0.2f, 0.0f}, .Radius = 0.05f}};
+   fixture.Start(jiggle);
+   // The character turned a quarter turn about Y and moved, so that the joint's world transform
+   // differs from its model space one.
+   pk::Transform& transform = fixture.world.GetScene().Get<pk::Transform>(fixture.character);
+   transform.Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 1.5707963f);
+   transform.Translation = rtm::vector_set(2.0f, 0.0f, 0.0f);
+   fixture.world.GetScene().UpdateWorldTransforms();
+   fixture.Run(1);
+
+   const pk::JiggleDebug debug = fixture.world.GetJiggle().Inspect(fixture.world.GetScene(), fixture.character);
+   REQUIRE(debug.colliderJoints.size() == 1);
+   REQUIRE(debug.colliders.size() == 1);
+   const pk::Transform& joint = debug.colliderJoints[0];
+   CHECK(rtm::vector_distance3(joint.Translation, rtm::vector_set(2.0f, 1.6f, 0.0f)) < 1e-5f);
+   // The collider's ends are its offsets along the joint's axes: +X of the joint is −Z of the
+   // world, turned a quarter turn about Y.
+   CHECK(rtm::vector_distance3(debug.colliders[0].start, rtm::vector_set(2.0f, 1.6f, -0.1f)) < 1e-5f);
+   CHECK(rtm::vector_distance3(debug.colliders[0].end, rtm::vector_add(joint.Translation, rtm::quat_mul_vector3(rtm::vector_set(0.1f, 0.2f, 0.0f), joint.Rotation))) < 1e-5f);
+}
+
+
 TEST_CASE("Jiggle bones with joints the skeleton does not have move nothing", "[scene][jiggle]") {
    JiggleFixture fixture;
    pk::JiggleBones jiggle = MakeTail(1.0f);

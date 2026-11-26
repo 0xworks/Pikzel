@@ -5,6 +5,8 @@
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/Components/Camera.h"
+#include "Pikzel/Scene/Components/JiggleBones.h"
+#include "Pikzel/Scene/JiggleSystem.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelImGui/AssetDragDrop.h"
@@ -15,6 +17,8 @@
 #include "PikzelImGui/Theme.h"
 #include "PikzelImGui/Widgets.h"
 
+#include <rtm/matrix4x4f.h>
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
@@ -59,6 +63,36 @@ GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& 
 }
 
 
+// The undo description of a drag of a jiggle collider's gizmo: "Move Collider on Head", for
+// example.
+std::string
+GetColliderEditDescription(const TransformGizmo::Operation operation, const JiggleBonesCollider& collider) {
+   switch (operation) {
+      case TransformGizmo::Operation::Translate:
+         return std::format("Move Collider on {}", collider.Joint);
+      case TransformGizmo::Operation::Rotate:
+         return std::format("Rotate Collider on {}", collider.Joint);
+      case TransformGizmo::Operation::Scale:
+         return std::format("Resize Collider on {}", collider.Joint);
+   }
+   return std::format("Edit Collider on {}", collider.Joint);
+}
+
+
+// Where a world space point lands on the viewport's image, at position and size, as the renderer
+// projects it (see Camera.h). Nothing for a point behind the camera.
+std::optional<ImVec2>
+ProjectToImage(const rtm::vector4f& point, const rtm::matrix4x4f& viewProjection, const ImVec2 position, const ImVec2 size) {
+   const rtm::vector4f clip = rtm::matrix_mul_vector(rtm::vector_set(rtm::vector_get_x(point), rtm::vector_get_y(point), rtm::vector_get_z(point), 1.0f), viewProjection);
+   // w is the distance in front of the camera.
+   const float w = rtm::vector_get_w(clip);
+   if (!(w > 0.0f)) {
+      return std::nullopt;
+   }
+   return ImVec2(position.x + (0.5f + 0.5f * rtm::vector_get_x(clip) / w) * size.x, position.y + (0.5f - 0.5f * rtm::vector_get_y(clip) / w) * size.y);
+}
+
+
 // Appends entity and all its descendants to entities.
 void
 CollectSubtree(const Scene& scene, const Entity entity, std::vector<Entity>& entities) {
@@ -89,11 +123,12 @@ CreateEntityIdTexture(GraphicsDevice& device, const uint32_t width, const uint32
 }
 
 
-ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, const uint32_t framesInFlight)
+ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, SceneRenderer& sceneRenderer, const CameraSystem& cameras, const JiggleSystem& jiggle, const uint32_t framesInFlight)
 : Panel("Viewport", PKZL_ICON_CUBE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, false)
 , m_Device(device)
 , m_SceneRenderer(sceneRenderer)
 , m_Cameras(cameras)
+, m_Jiggle(jiggle)
 , m_ColorTexture(CreateColorTexture(device, s_InitialSize, s_InitialSize))
 , m_DepthTexture(CreateDepthTexture(device, s_InitialSize, s_InitialSize))
 , m_EntityIdTexture(CreateEntityIdTexture(device, s_InitialSize, s_InitialSize))
@@ -468,13 +503,40 @@ ViewportPanel::OnImGui(EditorContext& context) {
       CollectSubtree(context.scene, context.selection, m_OutlinedEntities);
    }
    m_OutlineWidth = 2.0f * GetUiScale() * framebufferScale.x;
+
+   // A collider belongs to the entity it was chosen on, and lasts no longer than its selection.
+   if (context.selection != m_SelectedColliderEntity) {
+      m_SelectedCollider.reset();
+      m_SelectedColliderEntity = context.selection;
+   }
+   const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
+   std::optional<size_t> hoveredCollider;
+   m_ColliderJoints.clear();
+   if (isGizmoShown) {
+      hoveredCollider = DrawColliderHandles(context.scene, context.selection, rtm::matrix_mul(m_Camera.GetViewMatrix(), projection), position, size);
+   }
+   if (m_SelectedCollider && *m_SelectedCollider >= m_ColliderJoints.size()) {
+      m_SelectedCollider.reset();
+   }
+   if (m_SelectedCollider && !context.isInputCaptured && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+      m_SelectedCollider.reset();
+   }
+
    if (isGizmoShown) {
       // A drag of the gizmo is recorded for undo as one step, when it ends.
-      const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
       m_GizmoEditRecorder.Begin(context.scene, context.components, context.selection);
       m_Gizmo.SetSnapping(ImGui::GetIO().KeyCtrl);
-      const bool isMoved = m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
-      m_GizmoEditRecorder.End(context, isMoved, TransformGizmo::IsUsing(), GetGizmoEditDescription(m_Gizmo.GetOperation(), context.scene, context.selection));
+      bool isMoved = false;
+      std::string description;
+      if (m_SelectedCollider) {
+         JiggleBonesCollider& collider = context.scene.Get<JiggleBones>(context.selection).Colliders[*m_SelectedCollider];
+         isMoved = m_Gizmo.DrawCollider(collider, m_ColliderJoints[*m_SelectedCollider], m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
+         description = GetColliderEditDescription(m_Gizmo.GetOperation(), collider);
+      } else {
+         isMoved = m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
+         description = GetGizmoEditDescription(m_Gizmo.GetOperation(), context.scene, context.selection);
+      }
+      m_GizmoEditRecorder.End(context, isMoved, TransformGizmo::IsUsing(), description);
    } else {
       m_GizmoEditRecorder.End(context, false, false, {});
    }
@@ -488,12 +550,27 @@ ViewportPanel::OnImGui(EditorContext& context) {
    // in ImGui's usual arbitration of who gets the mouse). IsOver reports the previous frame,
    // so the handle under the mouse takes over a frame after the mouse reaches it, which is
    // too short to notice.
+   //
+   // A collider's dot under the mouse takes the click the same way, as long as the gizmo's
+   // handles are not under it too: they are drawn over the dots.
    const bool isGizmoUnderMouse = isGizmoShown && !m_IsCameraMoving && TransformGizmo::IsOver();
+   const bool isColliderUnderMouse = hoveredCollider && !isGizmoUnderMouse && !m_IsCameraMoving && !TransformGizmo::IsUsing();
    bool isHovered = false;
    bool isActive = false;
    if (isGizmoUnderMouse) {
       isHovered = ImGui::IsWindowHovered();
       ImGui::Dummy(size);
+   } else if (isColliderUnderMouse) {
+      isHovered = ImGui::IsWindowHovered();
+      ImGui::Dummy(size);
+      const JiggleBonesCollider& collider = context.scene.Get<const JiggleBones>(context.selection).Colliders[*hoveredCollider];
+      const bool isSelected = m_SelectedCollider == hoveredCollider;
+      if (isHovered) {
+         ImGui::SetTooltip("%s", std::format("Collider on {}. Click to {} it.", collider.Joint, isSelected ? "stop editing" : "edit").c_str());
+         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            m_SelectedCollider = isSelected ? std::nullopt : hoveredCollider;
+         }
+      }
    } else {
       const bool isClicked = ImGui::InvisibleButton("##Viewport", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
       isHovered = ImGui::IsItemHovered();
@@ -512,6 +589,8 @@ ViewportPanel::OnImGui(EditorContext& context) {
       if (isClicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !isDrag && m_CapturesOnClick) {
          m_IsCaptureRequested = true;
       } else if (isClicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !isDrag) {
+         // Picking something else, or nothing, hands the gizmo back to the entity.
+         m_SelectedCollider.reset();
          const ImVec2 mouse = ImGui::GetMousePos();
          m_PickRequest = PickRequest{
             .x = static_cast<uint32_t>(std::max(0.0f, (mouse.x - position.x) * framebufferScale.x)),
@@ -602,6 +681,53 @@ ViewportPanel::Resize(const uint32_t width, const uint32_t height) {
    m_SelectionOutline.Resize(width, height);
    m_Image.SetTexture(m_ColorTexture);
    m_AreTexturesNew = true;
+}
+
+
+std::optional<size_t>
+ViewportPanel::DrawColliderHandles(const Scene& scene, const Entity entity, const rtm::matrix4x4f& viewProjection, const ImVec2 position, const ImVec2 size) {
+   const JiggleBones* jiggle = scene.TryGet<const JiggleBones>(entity);
+   if (!m_IsIKViewEnabled || !jiggle) {
+      return std::nullopt;
+   }
+   // The last update's joints match the component's colliders, unless a collider was added or
+   // removed since, when the next update finds them again.
+   JiggleDebug debug = m_Jiggle.Inspect(scene, entity);
+   if (debug.colliderJoints.size() != jiggle->Colliders.size()) {
+      return std::nullopt;
+   }
+   m_ColliderJoints = std::move(debug.colliderJoints);
+
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   drawList.PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
+   const ImVec2 mouse = ImGui::GetMousePos();
+   const float radius = 5_lp;
+   const float hitRadius = 8_lp;
+   std::optional<size_t> hovered;
+   float hoveredDistanceSquared = hitRadius * hitRadius;
+   for (size_t i = 0; i < m_ColliderJoints.size(); ++i) {
+      const JiggleBonesCollider& collider = jiggle->Colliders[i];
+      const Transform& joint = m_ColliderJoints[i];
+      const rtm::vector4f middle = rtm::vector_mul(rtm::vector_add(rtm::vector_load3(collider.Start.data()), rtm::vector_load3(collider.End.data())), 0.5f);
+      const rtm::vector4f world = rtm::vector_add(joint.Translation, rtm::quat_mul_vector3(middle, joint.Rotation));
+      const std::optional<ImVec2> point = ProjectToImage(world, viewProjection, position, size);
+      if (!point) {
+         continue;
+      }
+      const float dx = point->x - mouse.x;
+      const float dy = point->y - mouse.y;
+      if (dx * dx + dy * dy < hoveredDistanceSquared) {
+         hoveredDistanceSquared = dx * dx + dy * dy;
+         hovered = i;
+      }
+      // The selected collider in the selection's colour; the others in the colour the IK view
+      // draws colliders in.
+      const ImVec4 color = m_SelectedCollider == i ? Theme::SelectionOutline : ImVec4(0.5f, 0.5f, 1.0f, 1.0f);
+      drawList.AddCircleFilled(*point, radius, ImGui::GetColorU32(color));
+      drawList.AddCircle(*point, radius, ImGui::GetColorU32(Theme::Background0), 0, 1_lp);
+   }
+   drawList.PopClipRect();
+   return hovered;
 }
 
 
