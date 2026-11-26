@@ -321,7 +321,7 @@ Handles to the old version stay valid, and keep the old asset, until they are re
 
 Entities already created from a model keep the hierarchy they were created with; only what they refer to is reloaded. Applying a changed hierarchy to existing instances is what prefabs will do.
 
-A material being edited is shown before it is saved: the editor gives the edited `MaterialAsset` to the asset manager (`AssetManager::Add`, which later loads of the id return) and to the renderer (`SceneRenderer::ReplaceMaterial`, which updates its GPU copy in place). Applying the edit saves and compiles the file, and the reload above replaces both with the compiled version.
+A material being edited is shown before it is saved, in the material editor's preview only: the editor gives the edited `MaterialAsset` to the asset manager under an id of the preview's own (`AssetManager::Add`, which later loads of that id return) and to the preview's renderer (`SceneRenderer::ReplaceMaterial`, which updates its GPU copy in place). The scene refers to the material by its real id, so it goes on drawing the compiled version. Applying the edit saves and compiles the file, and the reload above gives the scene the new version.
 
 ## The command-line compiler
 
