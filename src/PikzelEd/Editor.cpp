@@ -370,14 +370,6 @@ Editor::Editor(const EditorSettings& settings)
       m_SwapChain.GetFramesInFlight(),
       [this](const AssetId source) {
          CompileAssets({&source, 1});
-      },
-      // An edited material is given to the asset manager, so that anything loading it from now
-      // on gets the edit, and replaced on the GPU, so that the scene shows it on the next frame.
-      // Compiling the material once the edit is applied invalidates both, so the compiled file
-      // takes over again (see ReloadCompiledAssets).
-      [this](const AssetId id, const MaterialAsset& material) {
-         m_AssetManager.Add(id, material);
-         m_SceneRenderer.ReplaceMaterial(id, material);
       }
    );
    m_MaterialEditor = materialEditor.get();
@@ -557,7 +549,6 @@ Editor::Run() {
       m_LastFrameTime = now;
       // After the UI, which decides who has the input this frame.
       UpdateScene(RouteGameInput(std::move(windowInput)), deltaTime);
-      // Before recording starts: it may replace a material the frame would draw with.
       m_MaterialEditor->StopEditingIfClosed();
 
       auto frame = m_SwapChain.BeginFrame();

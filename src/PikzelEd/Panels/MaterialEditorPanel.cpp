@@ -168,13 +168,12 @@ ContainsIgnoringCase(const std::string_view text, const std::string_view search)
 }
 
 
-MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile, PreviewMaterialCallback onPreviewMaterial)
+MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile)
 : Panel("Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
 , m_Device(device)
 , m_Assets(assets)
 , m_Database(database)
 , m_OnCompile(std::move(onCompile))
-, m_OnPreviewMaterial(std::move(onPreviewMaterial))
 , m_FramesInFlight(framesInFlight)
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
 , m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
@@ -183,8 +182,9 @@ MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRend
    // Opened by choosing a material to edit.
    SetOpenByDefault(false);
    AddLighting(m_Scene);
+   m_PreviewMaterial = GenerateGuid();
    m_Shape = m_Scene.CreateEntity("Shape");
-   m_Scene.Add<MeshInstance>(m_Shape, MeshInstance{.Mesh = GetPrimitiveMeshId(m_ShapeType)});
+   m_Scene.Add<MeshInstance>(m_Shape, MeshInstance{.Mesh = GetPrimitiveMeshId(m_ShapeType), .Materials = {MaterialOverride{.Material = m_PreviewMaterial}}});
    // The renderer reads world transforms, not Transforms. Nothing in the preview moves, so
    // they are worked out once; without this, the sun would shine down -Z, its unturned axis.
    m_Scene.UpdateWorldTransforms();
@@ -202,11 +202,10 @@ MaterialEditorPanel::Open(const AssetId source) {
    if (source != m_Source) {
       Close();
       m_Source = source;
-      Load();
-      m_Scene.Get<MeshInstance>(m_Shape).Materials = {MaterialOverride{.Material = source}};
       if (!m_Renderer) {
          m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
       }
+      Load();
    }
    SetOpen(true);
    ImGui::SetWindowFocus(GetTitle().c_str());
@@ -242,14 +241,14 @@ MaterialEditorPanel::Load() {
       m_Error = e.what();
    }
    m_EditedMaterial = m_SavedMaterial;
+   m_History.Reset(m_EditedMaterial);
+   m_EditDescription.clear();
+   Preview(m_EditedMaterial);
 }
 
 
 void
 MaterialEditorPanel::Close() {
-   if (!m_Source.IsNull() && m_Error.empty() && m_EditedMaterial != m_SavedMaterial) {
-      Preview(m_SavedMaterial);
-   }
    m_Source = {};
    m_EditedMaterial = {};
    m_SavedMaterial = {};
@@ -258,15 +257,49 @@ MaterialEditorPanel::Close() {
 
 // A material compiled from a file is named after it (see AssetDatabase), so the material shown
 // is too, to be the same as the one compiling it will make.
+//
+// The material goes to the asset manager under the preview's own id, so that the preview's
+// renderer loads it from there when it has no copy yet (or has dropped its copy, as when one of
+// its textures is recompiled), and to the renderer, which updates its copy in place if it has
+// one. The scene's renderer never asks for that id, so the scene goes on showing the material as
+// compiled.
 void
 MaterialEditorPanel::Preview(const MaterialAsset& material) {
    MaterialAsset named = material;
    named.name = m_Name;
-   // The scene's first: it gives the material to the asset manager, which the preview's renderer
-   // loads it from too, should it not have it yet.
-   m_OnPreviewMaterial(m_Source, named);
+   m_Assets.Add(m_PreviewMaterial, named);
    if (m_Renderer) {
-      m_Renderer->ReplaceMaterial(m_Source, named);
+      m_Renderer->ReplaceMaterial(m_PreviewMaterial, named);
+   }
+}
+
+
+// As in the ragdoll editor (see RagdollEditorPanel::RecordEdit): once nothing is held, a copy that
+// differs from the history's current step becomes a step, so a dragged slider is one step.
+void
+MaterialEditorPanel::RecordEdit() {
+   if (ImGui::IsAnyItemActive() || m_EditedMaterial == m_History.GetCurrent()) {
+      return;
+   }
+   std::string description = std::exchange(m_EditDescription, {});
+   m_History.Record(description.empty() ? "Edit Material" : std::move(description), m_EditedMaterial);
+}
+
+
+void
+MaterialEditorPanel::Undo() {
+   if (m_History.CanUndo() && !ImGui::IsAnyItemActive()) {
+      m_EditedMaterial = m_History.Undo();
+      Preview(m_EditedMaterial);
+   }
+}
+
+
+void
+MaterialEditorPanel::Redo() {
+   if (m_History.CanRedo() && !ImGui::IsAnyItemActive()) {
+      m_EditedMaterial = m_History.Redo();
+      Preview(m_EditedMaterial);
    }
 }
 
@@ -346,6 +379,24 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
    // The material's name, and what there is to do with its edits, above the preview.
    ImGui::AlignTextToFramePadding();
    ImGui::TextUnformatted(m_Name.c_str());
+   if (!m_IsReadOnly) {
+      ImGui::SameLine();
+      {
+         const ScopedDisabled disabled(!m_History.CanUndo());
+         if (ImGui::Button(PKZL_ICON_ARROW_U_UP_LEFT "##Undo")) {
+            Undo();
+         }
+      }
+      ImGui::SetItemTooltip("%s", m_History.CanUndo() ? std::format("Undo {} (Ctrl+Z)", m_History.GetUndoDescription()).c_str() : "Nothing to undo.");
+      ImGui::SameLine(0.0f, 2_lp);
+      {
+         const ScopedDisabled disabled(!m_History.CanRedo());
+         if (ImGui::Button(PKZL_ICON_ARROW_U_UP_RIGHT "##Redo")) {
+            Redo();
+         }
+      }
+      ImGui::SetItemTooltip("%s", m_History.CanRedo() ? std::format("Redo {} (Ctrl+Y)", m_History.GetRedoDescription()).c_str() : "Nothing to redo.");
+   }
    if (m_IsReadOnly) {
       ImGui::SameLine();
       ImGui::TextDisabled("%s", std::format("{} Read only, from {}", PKZL_ICON_LOCK, m_ModelFile).c_str());
@@ -363,9 +414,10 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
       ImGui::SameLine();
       if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_EditedMaterial = m_SavedMaterial;
+         m_EditDescription = "Revert";
          Preview(m_EditedMaterial);
       }
-      ImGui::SetItemTooltip("Go back to the saved material.");
+      ImGui::SetItemTooltip("Go back to the saved material. Undo brings the edits back.");
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextUnformatted("Not applied");
@@ -398,6 +450,18 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
          DrawProperties();
       }
       ImGui::EndChild();
+   }
+
+   if (!m_IsReadOnly) {
+      RecordEdit();
+      // Ahead of the editor's own shortcuts for the scene while the panel has the focus, as in the
+      // graph panel.
+      if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) {
+         Undo();
+      }
+      if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat)) {
+         Redo();
+      }
    }
 
    if (std::exchange(m_IsApplyRequested, false)) {
@@ -916,6 +980,9 @@ MaterialEditorPanel::DrawTextureRow(const char* label, std::optional<AssetId>& t
          }
       }
       ImGui::EndDragDropTarget();
+   }
+   if (isChanged) {
+      m_EditDescription = std::format("Change {}", label);
    }
    return isChanged;
 }

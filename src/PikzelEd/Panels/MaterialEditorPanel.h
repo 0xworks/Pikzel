@@ -8,6 +8,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/SnapshotHistory.h"
 #include "PikzelImGui/ImGuiRenderer.h"
 
 #include <imgui.h>
@@ -38,11 +39,15 @@ struct SceneView;
 // Editing
 // -------
 // The material being edited is a copy, saved to its file and compiled only when applied, as the
-// asset browser applies import settings. Each change is shown at once, before it is saved, both
-// in the preview and in the scene being edited: the panel reports it to onPreviewMaterial, which
-// gives it to the asset manager and the scene's renderer (see SceneRenderer::ReplaceMaterial).
-// Revert, opening another material, or closing the panel without applying shows the saved
-// material again, so the scene never goes on showing edits that no file holds.
+// asset browser applies import settings. Each change is shown at once in the preview, and only
+// there: the scene shows the compiled material until the edit is applied, so it never shows
+// edits that no file holds. The preview draws the edited copy under an id of its own (see
+// m_PreviewMaterial), which nothing in the scene refers to, so giving it to the asset manager and
+// the preview's renderer (see SceneRenderer::ReplaceMaterial) cannot reach the scene's renderer.
+// Closing the panel or opening another material discards edits not applied.
+//
+// The copy has an undo history of its own, as the ragdoll editor's has (see SnapshotHistory and
+// RecordEdit), which Ctrl+Z and Ctrl+Y step through while the panel has the focus.
 //
 // Applying asks the editor, through onCompile, to compile the material, which it does in the
 // background. While the material is being compiled, its file is being read, so it cannot be
@@ -65,7 +70,6 @@ struct SceneView;
 class MaterialEditorPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(AssetId)>;
-   using PreviewMaterialCallback = std::function<void(AssetId, const MaterialAsset&)>;
 
    // A texture offered for a material's texture slot (see DrawTextureRow).
    struct TextureChoice {
@@ -86,18 +90,15 @@ public:
    };
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile, PreviewMaterialCallback onPreviewMaterial);
+   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile);
    ~MaterialEditorPanel() override;
 
    // Edits the material file with this source id, or shows, read only, the material compiled
    // from a model with this asset id, and opens the panel.
    void Open(AssetId material);
 
-   // Stops editing if the panel has been closed, showing the saved material again in place of
-   // any edits not applied. Call it every frame after the UI and before the frame's rendering is
-   // recorded: putting the saved material back replaces its GPU copy in the scene's renderer
-   // (see SceneRenderer::ReplaceMaterial), which must not happen while a command buffer that
-   // already draws with it is being recorded.
+   // Stops editing if the panel has been closed, discarding any edits not applied. Call it every
+   // frame after the UI.
    void StopEditingIfClosed();
 
    // Records rendering the preview into the panel's image, if the panel was drawn this frame.
@@ -113,10 +114,14 @@ protected:
 private:
    // Reads the material from its file into the saved and edited copies.
    void Load();
-   // Shows the saved material again, if the edited one differs, and stops editing.
+   // Stops editing, discarding any edits not applied.
    void Close();
-   // Shows material in the preview and the scene, in place of the material being edited.
+   // Shows material in the preview.
    void Preview(const MaterialAsset& material);
+   // Records the edited copy as an undo step, if it changed and no edit is under way.
+   void RecordEdit();
+   void Undo();
+   void Redo();
    void DrawPreview(const ImVec2& previewSize);
    void DrawProperties();
    void Apply();
@@ -136,7 +141,6 @@ private:
    AssetManager& m_Assets;
    AssetDatabase& m_Database;
    CompileCallback m_OnCompile;
-   PreviewMaterialCallback m_OnPreviewMaterial;
    uint32_t m_FramesInFlight = 0;
 
    // The material file being edited, by its source id, which is also its material's asset id,
@@ -150,6 +154,13 @@ private:
    // The material as being edited, and as saved.
    MaterialAsset m_EditedMaterial;
    MaterialAsset m_SavedMaterial;
+   // The id the preview draws the edited material under: random, made once per panel, and named
+   // by nothing but the preview's shape.
+   AssetId m_PreviewMaterial;
+   // The edited copy's undo history, and the name of the step the next RecordEdit records, if a
+   // control gave it one this frame.
+   SnapshotHistory<MaterialAsset> m_History;
+   std::string m_EditDescription;
    // Why the material could not be read, if it could not.
    std::string m_Error;
    bool m_IsApplyRequested = false;
