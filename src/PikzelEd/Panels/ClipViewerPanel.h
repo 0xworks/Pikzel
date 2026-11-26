@@ -8,6 +8,8 @@
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EditorCamera.h"
+#include "PikzelEd/HistoryControls.h"
+#include "PikzelEd/SnapshotHistory.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/ViewportGrid.h"
 #include "PikzelImGui/ImGuiRenderer.h"
@@ -61,7 +63,9 @@ struct SceneView;
 // Clip events are authored in the import settings of the model the clip came from (glTF and
 // FBX cannot carry them), as times in seconds. The viewer edits a copy of the clip's events:
 // they are drawn on the timeline as they are edited, and saved to the model's .meta file and
-// compiled in only when applied, as the asset browser applies its settings. Applying asks the
+// compiled in only when applied, as the asset browser applies its settings. They have an undo
+// history of their own (see SnapshotHistory and RecordEdit), which Ctrl+Z and Ctrl+Y step
+// through while the panel has the focus. Applying asks the
 // editor, through onCompile, to compile the model, which it does in the background, reloading
 // what changed once it is done. While the model is being compiled, its events cannot be applied.
 //
@@ -122,6 +126,12 @@ private:
    // an earlier apply, may have changed.
    void SyncEvents();
    void ApplyEvents();
+   // Records the edited events as an undo step, if they changed and no edit is under way.
+   void RecordEdit();
+   void Undo();
+   void Redo();
+   void OnHistoryAction(HistoryAction action);
+   void ForgetMissingSelection();
    void PauseAtFrame(const Clip& clip, int64_t frame);
    void Play(float direction);
    void Resize(uint32_t width, uint32_t height);
@@ -199,6 +209,10 @@ private:
    // to apply.
    std::vector<ClipEvent> m_EditedEvents;
    std::vector<ClipEvent> m_SavedEvents;
+   // The edited events' undo history (see SnapshotHistory), and the name of the step the next
+   // RecordEdit records, if a button gave it one this frame.
+   SnapshotHistory<std::vector<ClipEvent>> m_History;
+   std::string m_EditDescription;
    // The event selected in the list, or dragged on the timeline.
    std::optional<std::size_t> m_SelectedEvent;
    std::optional<std::size_t> m_DraggedEvent;
