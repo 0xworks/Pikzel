@@ -6,11 +6,14 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
+#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/AssetPreviewScene.h"
+#include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -134,11 +137,12 @@ MakeDefaultShape(const Skeleton& skeleton, const uint16_t joint) {
 }
 
 
-RagdollEditorPanel::RagdollEditorPanel(AssetDatabase& database, AnimationSystem& animation, CompileCallback onCompile)
+RagdollEditorPanel::RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, const uint32_t framesInFlight, CompileCallback onCompile)
 : Panel("Ragdoll Editor", PKZL_ICON_PERSON_SIMPLE)
 , m_Database(database)
 , m_Animation(animation)
 , m_OnCompile(std::move(onCompile))
+, m_Preview(device, imGuiRenderer, assets, framesInFlight)
 , m_Rotations(std::make_unique<EditedRotations>(EditedRotations{.relaxed = rtm::quat_identity(), .box = rtm::quat_identity()})) {
    SetOpenByDefault(false);
 }
@@ -181,12 +185,9 @@ RagdollEditorPanel::Load() {
 }
 
 
-std::optional<RagdollPreview>
-RagdollEditorPanel::GetPreview() const {
-   if (!IsOpen() || m_Source.IsNull() || !m_Error.empty()) {
-      return std::nullopt;
-   }
-   return RagdollPreview{.ragdoll = m_Source, .definition = &m_Edited.ragdoll, .character = m_PreviewCharacter, .selectedBone = m_SelectedBone};
+void
+RagdollEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
+   m_Preview.Render(commandList, inFlightIndex, m_PreviewLines);
 }
 
 
@@ -195,12 +196,18 @@ RagdollEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    if (!ids.empty()) {
       m_MeshesSkeleton.reset();
    }
+   m_Preview.InvalidateAssets(ids);
+   // A skeleton is recompiled with its model, so its own id is enough to tell.
+   if (!m_PreviewSkeleton.IsNull() && std::ranges::contains(ids, m_PreviewSkeleton)) {
+      m_IsPreviewRebuildRequested = true;
+   }
 }
 
 
 void
 RagdollEditorPanel::OnImGui(EditorContext& context) {
-   m_PreviewCharacter = context.scene.IsValid(context.selection) ? context.selection : Entity{};
+   m_SelectedCharacter = context.scene.IsValid(context.selection) ? context.selection : Entity{};
+   m_PreviewLines.clear();
    if (m_Source.IsNull()) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("Double-click a ragdoll (.pkragdoll) in the asset browser to edit it here, or start one with New Ragdoll on a skeleton's menu.");
@@ -216,6 +223,35 @@ RagdollEditorPanel::OnImGui(EditorContext& context) {
    const Skeleton* skeleton = skeletonAsset == nullptr ? nullptr : &skeletonAsset->skeleton;
    Check(skeleton);
    DrawHeader();
+   UpdatePreviewScene();
+
+   // Laid out as the asset viewer is: the properties on the left and the preview on the right in
+   // a wide panel, the preview above the properties in a tall one.
+   const ImVec2 available = ImGui::GetContentRegionAvail();
+   if (available.x > available.y) {
+      if (ImGui::BeginTable("Layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, available)) {
+         ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+         ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+         ImGui::TableNextRow();
+         ImGui::TableNextColumn();
+         DrawProperties(context, skeleton);
+         ImGui::TableNextColumn();
+         DrawPreview(skeleton, ImGui::GetContentRegionAvail());
+         ImGui::EndTable();
+      }
+   } else {
+      DrawPreview(skeleton, {available.x, std::max(std::min(available.x, available.y * 0.5f), 64_lp)});
+      DrawProperties(context, skeleton);
+   }
+
+   if (std::exchange(m_IsApplyRequested, false)) {
+      Apply();
+   }
+}
+
+
+void
+RagdollEditorPanel::DrawProperties(const EditorContext& context, const Skeleton* skeleton) {
    if (ImGui::BeginChild("Properties")) {
       DrawSettings(skeleton);
       DrawFit();
@@ -223,10 +259,93 @@ RagdollEditorPanel::OnImGui(EditorContext& context) {
       DrawBones(skeleton);
    }
    ImGui::EndChild();
+}
 
-   if (std::exchange(m_IsApplyRequested, false)) {
-      Apply();
+
+void
+RagdollEditorPanel::UpdatePreviewScene() {
+   if (m_PreviewSkeleton == m_Edited.skeleton && !std::exchange(m_IsPreviewRebuildRequested, false)) {
+      return;
    }
+   m_PreviewSkeleton = m_Edited.skeleton;
+   m_PreviewError.clear();
+   Scene scene;
+   if (!m_PreviewSkeleton.IsNull()) {
+      AddPreviewLighting(scene, std::nullopt, true);
+      try {
+         PlaceAssetInScene(scene, m_Database, m_PreviewSkeleton, AssetType::Skeleton);
+      } catch (const std::exception& e) {
+         m_PreviewError = std::format("Cannot show the skeleton's model: {}", e.what());
+      }
+   }
+   m_Preview.SetScene(std::move(scene));
+}
+
+
+// The ragdoll is placed on the preview's skeleton, in its rest pose, as the RagdollSystem would
+// place it on a character standing in that pose (see PlaceRagdoll), so the shapes sit on the model
+// as they will on a character.
+void
+RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
+   const std::optional<ScenePreview::View> view = m_Preview.BeginDraw(size);
+   if (!view) {
+      return;
+   }
+
+   // The skeleton in the preview: the entity posing the ragdoll's skeleton in its model.
+   std::optional<PlacedRagdoll> placed;
+   if (skeleton != nullptr) {
+      const Scene& scene = m_Preview.GetScene();
+      Entity skeletonEntity;
+      scene.Each<const SkeletonPose>([&](const Entity entity, const SkeletonPose& pose) {
+         if (skeletonEntity.IsNull() && pose.Skeleton == m_Edited.skeleton) {
+            skeletonEntity = entity;
+         }
+      });
+      if (!skeletonEntity.IsNull()) {
+         placed = PlaceRagdoll(m_Edited.ragdoll, *skeleton, skeleton->GetModelRestPose(), scene.ComputeWorldTransform(skeletonEntity));
+      }
+   }
+
+   // Each bone's dot, at its shape's middle. The one nearest the mouse, within reach, is hovered.
+   std::optional<uint32_t> hoveredBone;
+   if (placed) {
+      AddRagdollLines(m_Edited.ragdoll, *placed, m_SelectedBone, m_PreviewLines);
+      ImDrawList& drawList = *ImGui::GetWindowDrawList();
+      const ImVec2 mouse = ImGui::GetMousePos();
+      const float radius = 4_lp;
+      float hoveredDistanceSquared = 8_lp * 8_lp;
+      const bool isMouseInside = ImGui::IsWindowHovered() && mouse.x >= view->position.x && mouse.y >= view->position.y && mouse.x < view->position.x + view->size.x && mouse.y < view->position.y + view->size.y;
+      for (uint32_t i = 0; i < placed->bones.size(); ++i) {
+         const Transform& bone = placed->bones[i];
+         const RagdollShape& shape = m_Edited.ragdoll.bones[i].shape;
+         const rtm::vector4f center = rtm::vector_mul(rtm::vector_load3(shape.center.data()), placed->scale);
+         const std::optional<ImVec2> point = view->Project(rtm::vector_add(bone.Translation, rtm::quat_mul_vector3(center, bone.Rotation)));
+         if (!point) {
+            continue;
+         }
+         const float dx = point->x - mouse.x;
+         const float dy = point->y - mouse.y;
+         if (isMouseInside && dx * dx + dy * dy < hoveredDistanceSquared) {
+            hoveredDistanceSquared = dx * dx + dy * dy;
+            hoveredBone = i;
+         }
+         drawList.AddCircleFilled(*point, radius, ImGui::GetColorU32(m_SelectedBone == i ? Theme::SelectionOutline : Theme::Text));
+         drawList.AddCircle(*point, radius, ImGui::GetColorU32(Theme::Background0), 0, 1_lp);
+      }
+   }
+   if (hoveredBone) {
+      ImGui::SetTooltip("%s", m_Edited.ragdoll.bones[*hoveredBone].joint.c_str());
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+         m_SelectedBone = hoveredBone;
+      }
+   }
+   if (!m_PreviewError.empty()) {
+      ImGui::SetCursorScreenPos({view->position.x + 8_lp, view->position.y + view->size.y - ImGui::GetTextLineHeightWithSpacing() - 8_lp});
+      const ScopedColor color(ImGuiCol_Text, Theme::Error);
+      ImGui::TextUnformatted(m_PreviewError.c_str());
+   }
+   m_Preview.EndDraw(hoveredBone.has_value());
 }
 
 
@@ -447,7 +566,7 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
    ImGui::SetItemTooltip("Set every bone's relaxed rotation from the clip's pose at the time above.");
 
    // The selected character's pose, as the scene has it now: whatever its animation left it in.
-   const Entity skeletonEntity = m_PreviewCharacter.IsNull() ? Entity{} : FindAnimatedSkeleton(context.scene, m_PreviewCharacter);
+   const Entity skeletonEntity = m_SelectedCharacter.IsNull() ? Entity{} : FindAnimatedSkeleton(context.scene, m_SelectedCharacter);
    const SkeletonPose* pose = skeletonEntity.IsNull() ? nullptr : &context.scene.Get<const SkeletonPose>(skeletonEntity);
    const SkeletonAsset* poseSkeleton = pose == nullptr || pose->ModelPose.empty() ? nullptr : m_Animation.FindSkeleton(pose->PoseSkeleton);
    const bool hasPose = poseSkeleton != nullptr && poseSkeleton->skeleton.GetJointCount() == pose->ModelPose.size();

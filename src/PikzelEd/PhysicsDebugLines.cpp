@@ -591,36 +591,54 @@ AddRagdollJoint(std::vector<DebugLine>& lines, const RagdollJoint& joint, const 
 
 // Draws one character's ragdoll, from its skeleton entity's pose.
 void
-AddRagdoll(std::vector<DebugLine>& lines, const Scene& scene, RagdollSystem& ragdolls, const Entity skeletonEntity, const RagdollDefinition& definition, const std::optional<uint32_t> selectedBone) {
+AddRagdoll(std::vector<DebugLine>& lines, const Scene& scene, RagdollSystem& ragdolls, const Entity skeletonEntity, const RagdollDefinition& definition) {
    const SkeletonPose& pose = scene.Get<const SkeletonPose>(skeletonEntity);
    // The pose is in PoseSkeleton's joints once animation has run, and is Skeleton's rest pose
    // before it has.
    const bool isPosed = !pose.ModelPose.empty() && !pose.PoseSkeleton.IsNull();
    const SkeletonAsset* skeletonAsset = ragdolls.FindSkeleton(isPosed ? pose.PoseSkeleton : pose.Skeleton);
-   if (skeletonAsset == nullptr || definition.bones.empty()) {
+   if (skeletonAsset == nullptr) {
       return;
    }
    const Skeleton& skeleton = skeletonAsset->skeleton;
    const std::span<const rtm::vqvf> model = isPosed ? std::span<const rtm::vqvf>(pose.ModelPose) : skeleton.GetModelRestPose();
-   if (model.size() != skeleton.GetJointCount()) {
-      return;
+   if (const std::optional<PlacedRagdoll> placed = PlaceRagdoll(definition, skeleton, model, scene.ComputeWorldTransform(skeletonEntity))) {
+      AddRagdollLines(definition, *placed, std::nullopt, lines);
+   }
+}
+
+}
+
+
+std::optional<PlacedRagdoll>
+PlaceRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton, const std::span<const rtm::vqvf> modelPose, const Transform& skeletonWorld) {
+   if (definition.bones.empty() || modelPose.size() != skeleton.GetJointCount()) {
+      return std::nullopt;
    }
    RagdollBinding binding;
    try {
       binding = BindRagdoll(definition, skeleton);
    } catch (const std::exception&) {
-      return;
+      return std::nullopt;
    }
-
-   const Transform skeletonWorld = scene.ComputeWorldTransform(skeletonEntity);
-   const float scale = GetLargestAxis(skeletonWorld.Scale);
-   std::vector<Frame> bones(definition.bones.size());
-   for (size_t i = 0; i < bones.size(); ++i) {
+   PlacedRagdoll placed{.bones = std::vector<Transform>(definition.bones.size()), .bindRotations = std::move(binding.bindRotations), .scale = GetLargestAxis(skeletonWorld.Scale)};
+   for (size_t i = 0; i < placed.bones.size(); ++i) {
       // As the RagdollSystem places a bone's body: the joint's model transform carried through the
-      // skeleton entity's world transform, leaving out scale.
-      const rtm::vqvf& joint = model[binding.joints[i]];
-      const rtm::vector4f position = rtm::vector_add(skeletonWorld.Translation, rtm::quat_mul_vector3(rtm::vector_mul(joint.translation, skeletonWorld.Scale), skeletonWorld.Rotation));
-      bones[i] = {.translation = position, .rotation = rtm::quat_normalize(rtm::quat_mul(joint.rotation, skeletonWorld.Rotation))};
+      // skeleton's world transform, leaving out scale.
+      const rtm::vqvf& joint = modelPose[binding.joints[i]];
+      placed.bones[i].Translation = rtm::vector_add(skeletonWorld.Translation, rtm::quat_mul_vector3(rtm::vector_mul(joint.translation, skeletonWorld.Scale), skeletonWorld.Rotation));
+      placed.bones[i].Rotation = rtm::quat_normalize(rtm::quat_mul(joint.rotation, skeletonWorld.Rotation));
+   }
+   return placed;
+}
+
+
+void
+AddRagdollLines(const RagdollDefinition& definition, const PlacedRagdoll& placed, const std::optional<uint32_t> selectedBone, std::vector<DebugLine>& lines) {
+   const float scale = placed.scale;
+   std::vector<Frame> bones(placed.bones.size());
+   for (size_t i = 0; i < bones.size(); ++i) {
+      bones[i] = {.translation = placed.bones[i].Translation, .rotation = placed.bones[i].Rotation};
    }
    for (size_t i = 0; i < bones.size(); ++i) {
       const RagdollBone& bone = definition.bones[i];
@@ -635,36 +653,22 @@ AddRagdoll(std::vector<DebugLine>& lines, const Scene& scene, RagdollSystem& rag
          continue;
       }
       const auto parentIndex = static_cast<size_t>(parent - definition.bones.begin());
-      AddRagdollJoint(lines, bone.constraint, binding.bindRotations[i], bones[parentIndex], bones[i], (isSelected ? 2.0f : 1.0f) * s_RagdollJointSize * scale, isSelected ? s_RagdollSelectedColor : s_JointColor);
+      AddRagdollJoint(lines, bone.constraint, placed.bindRotations[i], bones[parentIndex], bones[i], (isSelected ? 2.0f : 1.0f) * s_RagdollJointSize * scale, isSelected ? s_RagdollSelectedColor : s_JointColor);
    }
-}
-
 }
 
 
 void
-AddRagdollLines(const Scene& scene, RagdollSystem& ragdolls, const RagdollPreview* preview, std::vector<DebugLine>& lines) {
-   const bool hasPreview = preview != nullptr && preview->definition != nullptr;
-   bool isPreviewDrawn = false;
+AddRagdollLines(const Scene& scene, RagdollSystem& ragdolls, std::vector<DebugLine>& lines) {
    scene.Each<const Ragdoll>([&](const Entity entity, const Ragdoll& ragdoll) {
       const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
       if (skeletonEntity.IsNull()) {
          return;
       }
-      const bool isPreviewCharacter = hasPreview && entity == preview->character;
-      isPreviewDrawn |= isPreviewCharacter;
-      if (isPreviewCharacter || (hasPreview && !ragdoll.Asset.IsNull() && ragdoll.Asset == preview->ragdoll)) {
-         AddRagdoll(lines, scene, ragdolls, skeletonEntity, *preview->definition, preview->selectedBone);
-      } else if (const RagdollAsset* asset = ragdolls.FindRagdoll(ragdoll.Asset)) {
-         AddRagdoll(lines, scene, ragdolls, skeletonEntity, asset->ragdoll, std::nullopt);
+      if (const RagdollAsset* asset = ragdolls.FindRagdoll(ragdoll.Asset)) {
+         AddRagdoll(lines, scene, ragdolls, skeletonEntity, asset->ragdoll);
       }
    });
-   // The previewed character, when it has no Ragdoll of its own yet.
-   if (hasPreview && !isPreviewDrawn && !preview->character.IsNull()) {
-      if (const Entity skeletonEntity = FindAnimatedSkeleton(scene, preview->character); !skeletonEntity.IsNull()) {
-         AddRagdoll(lines, scene, ragdolls, skeletonEntity, *preview->definition, preview->selectedBone);
-      }
-   }
 }
 
 }

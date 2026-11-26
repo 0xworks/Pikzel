@@ -34,6 +34,8 @@ target_sources(
       RagdollMeshes.cpp
       RecentProjects.h
       RecentProjects.cpp
+      ScenePreview.h
+      ScenePreview.cpp
       ScriptProject.h
       ScriptProject.cpp
       SelectionOutline.h
