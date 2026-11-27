@@ -33,19 +33,40 @@ ReadText(const std::filesystem::path& path) {
 TEST_CASE("A project without a settings file gets the defaults", "[asset][project]") {
    const TemporaryDirectory directory("ProjectSettingsMissing");
    const pk::ProjectSettings settings = pk::LoadProjectSettings(directory.GetPath());
-   CHECK(settings.startupScene.empty());
+   CHECK(settings.startupScene.IsNull());
 }
 
 
-TEST_CASE("Project settings are saved with forward slashes and read back", "[asset][project]") {
+TEST_CASE("The startup scene is saved by id and read back", "[asset][project]") {
    const TemporaryDirectory directory("ProjectSettingsRoundTrip");
-   const std::filesystem::path scene = std::filesystem::path("Scenes") / "Main.pkscene";
+   const pk::AssetId scene = {.High = 0x9d41c7a0e2b34f6a, .Low = 0x8c15d3e07b92a6f1};
    pk::SaveProjectSettings(directory.GetPath(), {.startupScene = scene});
 
-   CHECK(ReadText(directory.GetPath() / pk::ProjectSettingsFileName).contains(R"("startupScene": "Scenes/Main.pkscene")"));
+   const std::string text = ReadText(directory.GetPath() / pk::ProjectSettingsFileName);
+   CHECK(text.contains(R"("version": 2)"));
+   CHECK(text.contains(R"("startupScene": "9d41c7a0e2b34f6a8c15d3e07b92a6f1")"));
 
    const pk::ProjectSettings settings = pk::LoadProjectSettings(directory.GetPath());
    CHECK(settings.startupScene == scene);
+   CHECK(settings.formerStartupScene.empty());
+
+   pk::SaveProjectSettings(directory.GetPath(), {});
+   CHECK_FALSE(ReadText(directory.GetPath() / pk::ProjectSettingsFileName).contains("startupScene"));
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).startupScene.IsNull());
+}
+
+
+TEST_CASE("A version 1 file's startup scene path is kept for the editor to look up", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsVersion1");
+   const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;
+   WriteText(file, R"({"format": "Pikzel Project", "version": 1, "startupScene": "Scenes/Main.pkscene"})");
+
+   const pk::ProjectSettings settings = pk::LoadProjectSettings(directory.GetPath());
+   CHECK(settings.startupScene.IsNull());
+   CHECK(settings.formerStartupScene == (std::filesystem::path("Scenes") / "Main.pkscene"));
+
+   WriteText(file, R"({"format": "Pikzel Project", "version": 2, "startupScene": "Scenes/Main.pkscene"})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
 }
 
 
@@ -124,7 +145,7 @@ TEST_CASE("A new project has a settings file with no startup scene", "[asset][pr
    const std::filesystem::path project = directory.GetPath() / "Game";
    pk::AssetDatabase::CreateProject(project);
    CHECK(std::filesystem::exists(project / pk::ProjectSettingsFileName));
-   CHECK(pk::LoadProjectSettings(project).startupScene.empty());
+   CHECK(pk::LoadProjectSettings(project).startupScene.IsNull());
 }
 
 

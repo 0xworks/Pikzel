@@ -70,6 +70,8 @@ constexpr std::string_view s_RagdollImporter = "ragdoll";
 constexpr uint32_t s_RagdollImporterVersion = 1;
 constexpr std::string_view s_TextureImporter = "texture";
 constexpr uint32_t s_TextureImporterVersion = 1;
+constexpr std::string_view s_SceneImporter = "scene";
+constexpr uint32_t s_SceneImporterVersion = 1;
 
 constexpr std::array<std::string_view, 2> s_ColorSpaceNames = {"linear", "srgb"};
 
@@ -162,6 +164,9 @@ FindImporter(const std::filesystem::path& path) {
    if (extension == RagdollFileExtension) {
       return AssetImporter::Ragdoll;
    }
+   if (extension == SceneFileExtension) {
+      return AssetImporter::Scene;
+   }
    // The formats DecodeImage reads.
    if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".tga" || extension == ".dds") {
       return AssetImporter::Texture;
@@ -189,6 +194,8 @@ GetImporterName(const AssetImporter importer) {
          return s_RagdollImporter;
       case AssetImporter::Texture:
          return s_TextureImporter;
+      case AssetImporter::Scene:
+         return s_SceneImporter;
    }
    return s_GltfImporter;
 }
@@ -213,6 +220,8 @@ GetImporterVersion(const AssetImporter importer) {
          return s_RagdollImporterVersion;
       case AssetImporter::Texture:
          return s_TextureImporterVersion;
+      case AssetImporter::Scene:
+         return s_SceneImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -562,6 +571,8 @@ struct ImportRecord {
    std::string metaHash;
    std::vector<FileStamp> files;
    std::vector<AssetInfo> assets;
+   // See AssetSource::dependencies.
+   std::vector<AssetId> dependencies;
    // Empty if the import succeeded.
    std::string error;
 };
@@ -586,6 +597,14 @@ WriteRecord(const ImportRecord& record) {
       {"files", std::move(files)},
       {"assets", std::move(assets)},
    };
+   // Left out when there are none, as for every source but a scene.
+   if (!record.dependencies.empty()) {
+      Json dependencies = Json::array();
+      for (const AssetId dependency : record.dependencies) {
+         dependencies.push_back(std::format("{}", dependency));
+      }
+      json["dependencies"] = std::move(dependencies);
+   }
    if (!record.error.empty()) {
       json["error"] = record.error;
    }
@@ -595,7 +614,7 @@ WriteRecord(const ImportRecord& record) {
 
 std::optional<AssetType>
 ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -633,6 +652,15 @@ ReadRecord(const std::filesystem::path& path, const AssetId sourceId) {
             return std::nullopt;
          }
          record.assets.push_back({.id = *id, .type = *type, .name = asset.at("name").get<std::string>(), .sourceId = sourceId});
+      }
+      if (const auto dependencies = json.find("dependencies"); dependencies != json.end()) {
+         for (const Json& dependency : *dependencies) {
+            const std::optional<AssetId> id = ParseGuid(dependency.get<std::string>());
+            if (!id) {
+               return std::nullopt;
+            }
+            record.dependencies.push_back(*id);
+         }
       }
       return record;
    } catch (const std::exception&) {
@@ -707,6 +735,18 @@ FindTextureSource(const std::filesystem::path& assetsDirectory, const std::files
 }
 
 
+// Gives the source file at sourcePath a .meta file, with a new id and default settings (for an
+// image, its color space guessed from its name), and returns what it holds.
+MetaFile
+CreateMeta(const std::filesystem::path& sourcePath, const AssetImporter importer, const std::string_view name) {
+   MetaFile meta{.id = GenerateGuid(), .importer = importer};
+   meta.textureSettings.colorSpace = GuessTextureColorSpace(sourcePath);
+   WriteTextFile(GetMetaPath(sourcePath), WriteMeta(meta));
+   PKZL_CORE_LOG_INFO("Created '{}{}'", name, s_MetaExtension);
+   return meta;
+}
+
+
 template<typename T>
 AssetInfo
 Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
@@ -778,11 +818,12 @@ struct AssetDatabase::PendingCompile {
 };
 
 
-AssetDatabase::AssetDatabase(const std::filesystem::path& projectDirectory)
+AssetDatabase::AssetDatabase(const std::filesystem::path& projectDirectory, SceneDependencyReader readSceneDependencies)
 : m_ProjectDirectory(std::filesystem::absolute(projectDirectory).lexically_normal())
 , m_AssetsDirectory(m_ProjectDirectory / "Assets")
 , m_CompiledDirectory(m_ProjectDirectory / "Library" / "Assets")
-, m_ImportsDirectory(m_ProjectDirectory / "Library" / "Imports") {
+, m_ImportsDirectory(m_ProjectDirectory / "Library" / "Imports")
+, m_ReadSceneDependencies(std::move(readSceneDependencies)) {
    RegisterAnimationNodes(m_GraphNodes);
    if (!std::filesystem::is_directory(m_AssetsDirectory)) {
       throw std::runtime_error(std::format("'{}' is not a project: it has no Assets folder", Filesystem::ToUtf8(m_ProjectDirectory)));
@@ -913,10 +954,7 @@ AssetDatabase::Refresh() {
             WriteTextFile(metaPath, WriteMeta(meta));
          }
       } else {
-         meta.id = GenerateGuid();
-         meta.textureSettings.colorSpace = GuessTextureColorSpace(sourcePath);
-         WriteTextFile(metaPath, WriteMeta(meta));
-         PKZL_CORE_LOG_INFO("Created '{}{}'", relativeName, s_MetaExtension);
+         meta = CreateMeta(sourcePath, importer, relativeName);
       }
       idOwners.emplace(meta.id, sourcePath.lexically_relative(m_AssetsDirectory));
 
@@ -963,6 +1001,7 @@ AssetDatabase::UpdateState(AssetSource& source) {
    if (!record) {
       source.state = AssetSourceState::Stale;
       source.assets.clear();
+      source.dependencies.clear();
       source.error.clear();
       return;
    }
@@ -970,6 +1009,7 @@ AssetDatabase::UpdateState(AssetSource& source) {
    // What the last compile produced stays visible even while the source is stale or broken:
    // the compiled files are still there, and still the best version available.
    source.assets = record->assets;
+   source.dependencies = record->dependencies;
    source.error = record->error;
 
    const auto isUnchanged = [&] {
@@ -1002,7 +1042,7 @@ AssetDatabase::UpdateState(AssetSource& source) {
 
 
 AssetDatabase::ImportOutcome
-AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::path assetsDirectory, const std::filesystem::path compiledDirectory, const NodeRegistry& graphNodes) {
+AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::path assetsDirectory, const std::filesystem::path compiledDirectory, const ImportContext context) {
    PKZL_PROFILE_SCOPE("Import source");
    const std::filesystem::path sourcePath = assetsDirectory / source.path;
    const std::string name = Filesystem::ToUtf8(source.path.generic_u8string());
@@ -1054,7 +1094,7 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
          }
       } else if (source.importer == AssetImporter::Graph) {
          // A graph is a single asset, whose id is the source's own.
-         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = CompileGraphFile(sourcePath, graphNodes, name)};
+         ImportedAsset<AnimationGraphAsset> graph{.id = source.id, .asset = CompileGraphFile(sourcePath, context.graphNodes, name)};
          WriteAssetFile(compiledDirectory, graph.id, graph.asset);
          record.assets.push_back(Describe(graph, source.id));
       } else if (source.importer == AssetImporter::Mask) {
@@ -1079,6 +1119,17 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
          imported.asset.name = Filesystem::ToUtf8(source.path.stem());
          WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
+      } else if (source.importer == AssetImporter::Scene) {
+         // A scene is a single asset, whose id is the source's own: its text, as it is, and the
+         // assets it refers to, which reading it lists (and checks it in doing so).
+         if (!context.readSceneDependencies) {
+            throw std::runtime_error("this program cannot compile scenes: it was not given the game's components to read them with");
+         }
+         ImportedAsset<SceneAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .text = ReadTextFile(sourcePath)}};
+         imported.asset.dependencies = context.readSceneDependencies(imported.asset.text);
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
+         record.dependencies = imported.asset.dependencies;
       } else if (source.importer == AssetImporter::Texture) {
          // A texture is a single asset, whose id is the source's own, named after its file.
          const TextureImportSettings& settings = meta.textureSettings;
@@ -1145,12 +1196,14 @@ AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, CompileR
 
       source.state = AssetSourceState::Compiled;
       source.error.clear();
+      source.dependencies = record.dependencies;
       ++result.compiledCount;
       PKZL_CORE_LOG_INFO("Compiled '{}': {} assets", name, record.assets.size());
    } else {
       // The previous compile's assets are kept, and still listed, so that scenes using
       // them go on working with the last good version until the source is fixed.
       record.assets = source.assets;
+      record.dependencies = source.dependencies;
       source.state = AssetSourceState::Failed;
       source.error = record.error;
       ++result.failedCount;
@@ -1178,11 +1231,11 @@ AssetDatabase::StartCompileSources(std::vector<std::size_t> sourceIndices, JobPo
    // A job for each source, on a copy of it, taken here, on the database's thread: an import
    // takes milliseconds to seconds, so handing them out one at a time balances them best.
    for (std::size_t i = 0; i < compile.sourceIndices.size(); ++i) {
-      compile.group.Run([&compile, i, source = m_Sources[compile.sourceIndices[i]], assetsDirectory = m_AssetsDirectory, compiledDirectory = m_CompiledDirectory, &graphNodes = m_GraphNodes, stopToken = compile.stop.get_token()]() mutable {
+      compile.group.Run([&compile, i, source = m_Sources[compile.sourceIndices[i]], assetsDirectory = m_AssetsDirectory, compiledDirectory = m_CompiledDirectory, &graphNodes = m_GraphNodes, &readSceneDependencies = m_ReadSceneDependencies, stopToken = compile.stop.get_token()]() mutable {
          if (stopToken.stop_requested()) {
             return;
          }
-         compile.outcomes[i] = ImportSource(std::move(source), std::move(assetsDirectory), std::move(compiledDirectory), graphNodes);
+         compile.outcomes[i] = ImportSource(std::move(source), std::move(assetsDirectory), std::move(compiledDirectory), {.graphNodes = graphNodes, .readSceneDependencies = readSceneDependencies});
          compile.importedCount.fetch_add(1, std::memory_order_relaxed);
       });
    }
@@ -1316,7 +1369,7 @@ AssetDatabase::Compile(const AssetId sourceId) {
    assert(!m_Compile && "Compile is not allowed while a compile runs in the background");
    CompileResult result;
    if (AssetSource* source = FindSourceForEdit(sourceId)) {
-      CommitSource(*source, ImportSource(*source, m_AssetsDirectory, m_CompiledDirectory, m_GraphNodes), result);
+      CommitSource(*source, ImportSource(*source, m_AssetsDirectory, m_CompiledDirectory, {.graphNodes = m_GraphNodes, .readSceneDependencies = m_ReadSceneDependencies}), result);
       RebuildAssetIndex();
    }
    return result;
@@ -1333,6 +1386,46 @@ const AssetSource*
 AssetDatabase::FindSource(const AssetId sourceId) const {
    const auto found = std::ranges::find(m_Sources, sourceId, &AssetSource::id);
    return found != m_Sources.end() ? &*found : nullptr;
+}
+
+
+const AssetSource*
+AssetDatabase::FindSource(const std::filesystem::path& path) const {
+   const std::filesystem::path normal = path.lexically_normal();
+   const auto found = std::ranges::find(m_Sources, normal, &AssetSource::path);
+   return found != m_Sources.end() ? &*found : nullptr;
+}
+
+
+AssetId
+AssetDatabase::ReadOrCreateSourceId(const std::filesystem::path& path) const {
+   const std::optional<std::filesystem::path> relative = GetAssetsRelativePath(path.is_absolute() ? path : m_AssetsDirectory / path);
+   const std::string name = Filesystem::ToUtf8((relative ? *relative : path).generic_u8string());
+   const std::optional<AssetImporter> importer = FindImporter(path);
+   if (!relative || !importer) {
+      throw std::runtime_error(std::format("'{}' is not a source file in the project's Assets folder", name));
+   }
+   const std::filesystem::path sourcePath = m_AssetsDirectory / *relative;
+   if (const std::filesystem::path metaPath = GetMetaPath(sourcePath); std::filesystem::exists(metaPath)) {
+      try {
+         return ReadMeta(ReadTextFile(metaPath), *importer).id;
+      } catch (const std::exception& e) {
+         throw std::runtime_error(std::format("The .meta file of '{}' is invalid: {}", name, e.what()));
+      }
+   }
+   return CreateMeta(sourcePath, *importer, name).id;
+}
+
+
+std::vector<const AssetSource*>
+AssetDatabase::FindDependents(const AssetId assetId) const {
+   std::vector<const AssetSource*> dependents;
+   for (const AssetSource& source : m_Sources) {
+      if (std::ranges::binary_search(source.dependencies, assetId)) {
+         dependents.push_back(&source);
+      }
+   }
+   return dependents;
 }
 
 

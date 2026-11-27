@@ -7,6 +7,10 @@
 // frames of 1/60 s (600 by default) as the editor's Play does. Everything the game logs goes to
 // the console.
 //
+// The scene is loaded as a game would load it: as the compiled scene asset, by its id, through the
+// asset manager, not from its source file. A scene whose source has changed since it was compiled
+// plays as it was compiled, with a warning.
+//
 // There is no keyboard, so input is scripted: --hold W:0-120 holds the W key down from frame 0 up
 // to (not including) frame 120. Key names are those of the project file's bindings ("W", "Space",
 // "LeftShift"). It may be given more than once, for several keys or several presses of one.
@@ -22,6 +26,7 @@
 
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
@@ -152,10 +157,32 @@ MakeInput(const std::vector<KeyHold>& holds, const int frame) {
 }
 
 
+// Finds the compiled scene asset of the scene source at scenePath, relative to the Assets folder.
+// Throws std::runtime_error if there is no such source, or it has never compiled.
+pk::AssetId
+FindCompiledScene(const pk::AssetDatabase& database, const std::filesystem::path& scenePath) {
+   const std::string name = pk::Filesystem::ToUtf8(scenePath.generic_u8string());
+   const pk::AssetSource* source = database.FindSource(scenePath);
+   if (source == nullptr || source->importer != pk::AssetImporter::Scene) {
+      throw std::runtime_error(std::format("'{}' is not a scene in the project", name));
+   }
+   if (source->assets.empty()) {
+      throw std::runtime_error(std::format("'{}' has not been compiled{}. Compile the project with the editor or PikzelAssetCompiler.", name, source->error.empty() ? "" : std::format(" ({})", source->error)));
+   }
+   if (source->state != pk::AssetSourceState::Compiled) {
+      PKZL_LOG_WARN("'{}' has {} since it was compiled, so it plays as it was then. Compile the project to play it as it is.", name, source->state == pk::AssetSourceState::Failed ? "failed to compile" : "changed");
+   }
+   return source->assets.front().id;
+}
+
+
 // Plays the scene, and returns whether everything it needed loaded.
 bool
 Run(const Arguments& arguments) {
-   const pk::AssetDatabase database(arguments.projectPath);
+   // Refreshed, as the compiler does, to find the scene's id and whether it is compiled; nothing is
+   // compiled here.
+   pk::AssetDatabase database(arguments.projectPath);
+   database.Refresh();
    const pk::ProjectSettings settings = pk::LoadProjectSettings(database.GetProjectDirectory());
    // Before the world and the asset manager, which run jobs on them.
    pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
@@ -188,7 +215,11 @@ Run(const Arguments& arguments) {
    pk::ScriptSystem& scriptRunner = *scriptSystem;
    world.AddGameplaySystem(std::move(scriptSystem));
 
-   world.SetScene(pk::LoadScene(database.GetAssetsDirectory() / arguments.scenePath, components));
+   // A scene asset holds its file's text (see SceneAsset), read here as the file would be. Paths in
+   // it would be relative to the file, which a compiled asset has no notion of; no component of the
+   // engine's holds one.
+   const pk::AssetHandle<pk::SceneAsset> sceneAsset = assets.Load<pk::SceneAsset>(FindCompiledScene(database, arguments.scenePath));
+   world.SetScene(pk::DeserializeScene(sceneAsset.Wait().text, components, {}));
    world.SetSimulating(true);
    PKZL_LOG_INFO("Playing '{}' for {} frames{}", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount, arguments.isWatching ? ", in real time, reloading the scripts when they change" : "");
    const auto start = std::chrono::steady_clock::now();

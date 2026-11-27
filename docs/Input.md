@@ -99,8 +99,8 @@ Actions belong to the project, not to a scene: every scene in a game is played w
 ```json
 {
    "format": "Pikzel Project",
-   "version": 1,
-   "startupScene": "Scenes/Main.pkscene",
+   "version": 2,
+   "startupScene": "9d41c7a0e2b34f6a8c15d3e07b92a6f1",
    "inputActions": [
       {
          "name": "Move",

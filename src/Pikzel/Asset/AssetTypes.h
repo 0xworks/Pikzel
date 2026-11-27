@@ -43,6 +43,7 @@ enum class AssetType : uint8_t {
    AnimationGraph,
    BoneMask,
    Ragdoll,
+   Scene,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -307,6 +308,30 @@ struct RagdollAsset {
    RagdollDefinition ragdoll;
 };
 
+// The extension scene files are saved with (see Scene/SceneSerializer.h). It is what makes a file a
+// scene source to the asset database, and how tools such as the editor recognise one.
+inline constexpr std::string_view SceneFileExtension = ".pkscene";
+
+// A scene as an asset: compiled from a scene file (.pkscene), and loaded by a game to play it. Its
+// id is its file's.
+//
+// The compiled form is the scene file's text, unchanged, plus the assets it refers to. A scene file
+// is already in the engine's own format, refers to assets by id, and imports nothing, so there is
+// no expensive work for compiling to move out of loading; DeserializeScene reads the text as it
+// would the file. What compiling adds is the dependency list, which needs the game's components to
+// work out (see SceneDependencyReader in AssetDatabase.h): a loader or packager can find everything
+// a scene needs without understanding a single component. A binary form, and data baked from the
+// whole scene (navigation meshes, say), are what a compiled scene would add next.
+struct SceneAsset {
+   std::string name;
+   // The scene file's text (see Scene/SceneSerializer.h).
+   std::string text;
+   // Every asset the scene's components refer to directly, sorted, without duplicates. Not what
+   // those assets refer to in turn: a mesh's materials, or a material's textures, are found by
+   // loading the mesh, as the renderer does.
+   std::vector<AssetId> dependencies;
+};
+
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
 // prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
 // needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
@@ -370,6 +395,11 @@ struct AssetTraits<BoneMaskAsset> {
 template<>
 struct AssetTraits<RagdollAsset> {
    static constexpr AssetType Type = AssetType::Ragdoll;
+};
+
+template<>
+struct AssetTraits<SceneAsset> {
+   static constexpr AssetType Type = AssetType::Scene;
 };
 
 }

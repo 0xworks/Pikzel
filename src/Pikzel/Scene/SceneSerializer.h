@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <filesystem>
@@ -44,9 +45,9 @@ namespace Pikzel {
 
 class ComponentRegistry;
 
-// The extension scene files are saved with. Loading does not require it; it is how tools
-// such as the editor recognise a scene file among other files.
-inline constexpr std::string_view SceneFileExtension = ".pkscene";
+// The extension scene files are saved with, SceneFileExtension, is declared with SceneAsset (see
+// Asset/AssetTypes.h), since it is also what makes a file a scene source to the asset database.
+// Loading does not require it.
 
 // Writes scene as the text of a scene file.
 //

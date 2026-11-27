@@ -11,11 +11,21 @@
 //
 // It exits with 1 if any source has failed to compile, including one that failed before and has not changed since,
 // so a build script can stop on a broken asset.
+//
+// Scenes are compiled by reading them with the engine's components, to list the assets they use (see
+// SceneDependencyReader in Asset/AssetDatabase.h), so the compiler registers the same components the editor and
+// PikzelRun do.
 
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Gameplay/GameplaySystems.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
+#include "Pikzel/Scene/AssetReferences.h"
+#include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/SceneComponents.h"
+#include "Pikzel/Scripting/ScriptSystem.h"
 
 #include <cstddef>
 #include <exception>
@@ -63,7 +73,14 @@ ParseArguments(const std::span<char*> arguments) {
 // Compiles the project, and returns whether every source is compiled.
 bool
 CompileProject(const Arguments& arguments) {
-   pk::AssetDatabase database(arguments.projectPath);
+   // Before the database, which reads scenes with them, and must not outlive them.
+   pk::ComponentRegistry components;
+   pk::RegisterSceneComponents(components);
+   pk::RegisterPhysicsComponents(components);
+   pk::RegisterGameplayComponents(components);
+   pk::RegisterScriptComponents(components);
+
+   pk::AssetDatabase database(arguments.projectPath, pk::MakeSceneDependencyReader(components));
    database.Refresh();
    for (const std::filesystem::path& path : database.GetOrphanedMetaFiles()) {
       PKZL_LOG_WARN("'{}' has no source file beside it", pk::Filesystem::ToUtf8(path));

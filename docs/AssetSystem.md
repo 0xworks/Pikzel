@@ -8,7 +8,7 @@ This document describes how a project's source files become assets that the engi
 |---|---|---|
 | `Guid`, `GenerateGuid`, `DeriveGuid` | `Core/Guid.h` | A 128-bit globally unique id, random or derived from another and a name. |
 | `AssetId` | `Asset/AssetId.h` | An asset's identity: an alias of `Guid`. |
-| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `RagdollAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `RagdollAsset`, `SceneAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
 | `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture, skeleton and clip asset per part. |
 | `WriteMaterialSource`, `ParseMaterialSource`, `CreateNewMaterial` | `Asset/MaterialFile.h` | Material files (`.pkmat`): materials authored in the editor rather than imported with a model. |
 | `WriteRagdollSource`, `ParseRagdollSource` | `Asset/RagdollFile.h` | Ragdoll files (`.pkragdoll`): a skeleton's ragdoll, its bodies, shapes, joint limits, relaxed pose and soft limits (see `Physics/RagdollDefinition.h`). |
@@ -16,6 +16,7 @@ This document describes how a project's source files become assets that the engi
 | `WriteAssetFile`, `ReadAssetFile` | `Asset/AssetFile.h` | The compiled (binary) form of every asset type. |
 | `BinaryWriter`, `BinaryReader` | `Core/BinaryStream.h` | Little-endian binary encoding, with reads that are checked against the end of the data. |
 | `AssetDatabase` | `Asset/AssetDatabase.h` | The source side: scans a project, keeps `.meta` files, decides what is out of date and compiles it. Editor and tools only. |
+| `ListAssetReferences`, `MakeSceneDependencyReader` | `Scene/AssetReferences.h` | The assets a scene refers to, found through its components' fields: what the database records as a compiled scene's dependencies. |
 | `ProjectSettings` | `Asset/ProjectSettings.h` | Settings for a whole project, such as its startup scene, in `Project.json`. |
 | `AssetManager`, `AssetHandle<T>` | `Asset/AssetManager.h` | The runtime side: loads compiled assets by id, in the background, shared and reference counted. |
 | `PikzelAssetCompiler` | `tools/PikzelAssetCompiler` | Compiles a project from the command line. |
@@ -27,7 +28,8 @@ MyGame/
    Assets/                               sources, kept in version control
       Models/Robot.glb
       Models/Robot.glb.meta              the source's id and import settings
-      Scenes/Main.pkscene                scenes refer to assets by id
+      Scenes/Main.pkscene                a scene: a source too, and refers to assets by id
+      Scenes/Main.pkscene.meta
    Project.json                          project settings, such as the startup scene
    Thumbnail.png                         the picture the editor's launcher shows (optional)
    Library/                              generated: delete it at any time
@@ -128,6 +130,7 @@ Compiling a source runs its importer, chosen by the file's extension and named i
 - **texture** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) decodes an image into one `TextureAsset`, whose id is the source's own, in the color space its settings give, and makes its mip levels unless told not to (see [Textures](#textures)).
 - **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).
 - **graph** (`.pkgraph`) compiles an animation graph (see [Animation.md](Animation.md#animation-graphs)) into one `AnimationGraphAsset`, whose id is the source's own. A graph with errors, or of a kind the engine does not run, fails to compile, with every error in the failure. It has no import settings. Its clips are referred to by id, not read, so a graph is not recompiled when they change.
+- **scene** (`.pkscene`) compiles a scene file into one `SceneAsset`, whose id is the source's own, holding the file's text and the assets the scene refers to (see [Scenes](#scenes)). It has no import settings.
 - **ragdoll** (`.pkragdoll`) reads a ragdoll file into one `RagdollAsset`, whose id is the source's own, named after the file. Reading checks it (`CheckRagdollDefinition`): one bone per joint, parents declared before their children, a single root, positive sizes and densities, unit axes and rotations, joint limits within the ranges Box3D accepts (a cone up to π/2, twist and hinge angles within ±0.99π, lower ends below upper), a bind pose inside any cone aimed off the bone, and no negative spring, friction or soft limit settings. It does not check the joints against the skeleton the ragdoll names: that skeleton is another source's asset, which may not be compiled yet, and a change to it would not recompile the ragdoll. That check is made when a character uses the ragdoll, where the skeleton is loaded anyway. It has no import settings.
 
 Each asset's file is written into `Library/Assets`, followed by an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
@@ -305,6 +308,22 @@ A skeleton whose root is a root node of the model is scaled with the model, so i
 
 A `MeshInstance` is just `{ AssetId Mesh; }`. The scene stores the id, saves it (as 32 hex digits) and copies it, and never loads anything: a scene can be built, saved and loaded with no GPU and no asset manager. `InstantiateModel(scene, modelAsset, parent)` creates entities from a loaded `ModelAsset`, giving each node with a mesh a `MeshInstance` naming the mesh's id. See [Scene.md](Scene.md#instantiating-models) and [SceneSerialization.md](SceneSerialization.md#asset-references).
 
+### Scenes
+
+A scene file (`.pkscene`, see [SceneSerialization.md](SceneSerialization.md)) is a source like any other: it has a `.meta` file, and so an id, and compiles into a `SceneAsset`. The id is what the project's startup scene names (see [Editor.md](Editor.md#scene-files)), so moving or renaming a scene, with its `.meta`, keeps the setting; and it is what a game, or one scene, will name another by.
+
+**What compiling a scene does.** Less than for most sources. A scene file is already in the engine's own format, refers to assets by id, and imports nothing, so there is no expensive work to move out of loading. The compiled asset holds the file's text unchanged, which `DeserializeScene` reads as it would the file. What compiling adds is the scene's **dependencies**: every asset its components refer to, sorted, without duplicates. They are kept in the compiled asset, for a game or a packager to find everything a scene needs without understanding a single component, and in the source's import record, from which the database fills in `AssetSource::dependencies`. `AssetDatabase::FindDependents(id)` lists the sources that use an asset, without loading every scene; the asset browser's details pane shows them as **Used By** (see [Editor.md](Editor.md#assets)).
+
+**Who knows which fields are assets.** The asset layer sits below the scene layer: the scene refers to assets, not the other way round, and the database knows no component types, least of all the game's own. So the program gives the database a function that reads a scene's text and returns its dependencies (`SceneDependencyReader`). `MakeSceneDependencyReader` in `Scene/AssetReferences.h` makes one from a `ComponentRegistry`: it reads the scene with `DeserializeScene`, which also checks it, and then collects every field marked `FieldHint::Asset` (`ListAssetReferences`), the same marking that tells the editor to show an asset picker. The editor and `PikzelAssetCompiler` both register the engine's components and pass a reader; a database without one fails to compile scenes, with an error saying why. A scene that cannot be read fails to compile, as any broken source does, so a mistake in a hand-edited scene is found when the project compiles rather than when it is played.
+
+The reader runs in the database's import jobs, in parallel. A `ComponentRegistry` is only read once registration is done, so one registry serves every import; it must outlive the database, whose destructor waits for imports still running.
+
+**Only direct dependencies.** A scene lists the meshes it places, not the materials those meshes use or the textures those materials use: those are found by loading the mesh, as the renderer already does, and recording them would mean recompiling every scene that uses a mesh whenever its model changes. For the same reason a scene is not recompiled when an asset it uses changes: it lists ids, which stay the same. Dependencies are recorded for scenes only, so far; models' shared textures and materials' textures would be the next to record, when something needs to ask what uses a texture.
+
+**Why compile scenes at all**, when the editor could go on reading them from their files? Because a shipped game reads compiled assets by id, not sources by path (`PikzelRun` already does: it loads the scene asset through the asset manager), and because the compiled form is where work derived from a whole scene belongs once there is some: a binary encoding that loads without parsing, navigation meshes, light probes, or flattened prefab instances. None of that exists yet, so the compiled form is the text; adding it changes the asset, not every program that loads one.
+
+The editor still opens and saves the scene file itself, since that is what it edits. Saving a scene asks for it to be compiled again (and, for a scene saved for the first time, gives it a `.meta` at once, through `AssetDatabase::ReadOrCreateSourceId`, so that it can become the startup scene before the next refresh finds it).
+
 ### In the renderer
 
 The scene renderer is given an `AssetManager` and loads what it draws on demand: when it gathers draws and finds a `MeshInstance` whose mesh it does not have, it asks for it. An uploaded mesh asks for its materials, and a material for its textures. Each frame, the renderer uploads whatever has finished loading, within a small time budget, so a scene streams in over a few frames rather than stalling one. A mesh is drawn once its buffers and all its materials are ready, so a model never appears briefly in the wrong colours. `LoadAssets(scene)` does the same thing, waiting until everything the scene uses is ready, for programs that want a scene fully loaded before showing it. See [SceneRenderer.md](SceneRenderer.md#assets-on-demand).
@@ -345,12 +364,14 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - `MaterialFileTests.cpp`: material files round-trip every field, fields left out take glTF's defaults, and values out of glTF's ranges are rejected.
 - `RagdollFileTests.cpp`: ragdoll files round-trip, keeping their bones' order and writing only each shape's and constraint's own fields, hand-written files take defaults (and step 1 files keep their meaning) and have their axes normalised, compiled ragdoll assets round-trip, and each kind of bad ragdoll is rejected: fields of the wrong type, duplicate bones, parents undeclared, later or cyclic, two roots, non-positive sizes, zero axes, limits out of Box3D's ranges or upside down, cones that leave the bind pose outside them, and negative springs, frictions and soft limits.
 - `RagdollFittingTests.cpp`: on a procedural humanoid turned to face three ways, fitting chooses the hips, two spine joints, the neck and the upper and lower limbs, with the right parents; capsules take in most of their vertices and lie across the torso; knees and elbows are hinges that bend the natural way and relax a little bent; shoulder and hip cones are aimed forwards. On a Mixamo character (Arissa), when its file is on the machine, the same joints are chosen and the capsules hold most of the body mesh.
+- `tests/Scene/AssetReferenceTests.cpp`: a scene's asset references, from single fields, maps and the elements of lists, sorted and without null ids or duplicates; scene files compiling into scene assets with their dependencies, kept in the import record for a database opened later, the last good compile kept when one fails (with no reader, or a broken scene); `FindDependents`; and a scene saved since the last refresh given an id that the refresh then keeps.
 - `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, material, bone mask and ragdoll files compiling into assets of their own, image files compiling into textures with the color space and mipmaps their `.meta` gives (and guessed from their names), models sharing image files' textures where the color space suits them and compiling copies where it does not, until correcting the image's settings recompiles them to share it, the same results, records and log on any number of threads, and compiles in the background: collected once done and matching a blocking compile, refusing new settings for a source being compiled, and stopped without a commit when the database is destroyed.
 
 ## Not yet
 
 - **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
-- **More asset types**: audio, scenes as assets.
+- **More asset types**: audio, prefabs.
+- **More dependencies**: recorded for scenes only so far (see [Scenes](#scenes)). A binary form for compiled scenes, and data baked from them, are what compiling a scene would add next.
 - **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.
 - **Packaging** compiled assets into a few large files for shipping, which the asset manager would read in place of the `Library` folder.

@@ -60,10 +60,8 @@ enum class ItemKind : uint8_t {
    Folder,
    // A model file (glTF or FBX), which is shown as a folder of the assets compiled from it.
    Model,
-   // Any other source file: an image, panorama, graph, bone mask, material or ragdoll.
+   // Any other source file: an image, panorama, graph, bone mask, material, ragdoll or scene.
    Source,
-   // A scene file, which is not a source (nothing is compiled from it) but is opened from here.
-   Scene,
    // An asset compiled from a model file.
    Asset,
 };
@@ -86,8 +84,7 @@ struct AssetBrowserPanel::Item {
 
 namespace {
 
-// How often the Assets folder is read for folders and scene files, which the database does not
-// list. Reading it every frame would cost a walk of the folder sixty times a second; this
+// How often the Assets folder is read for folders, which the database does not list. Reading it every frame would cost a walk of the folder sixty times a second; this
 // catches a folder made in the file manager quickly enough, and the panel reads it at once after
 // changing anything itself.
 constexpr std::chrono::milliseconds s_ScanInterval(1000);
@@ -137,6 +134,8 @@ GetAssetTypeIcon(const AssetType type) {
          return DuotoneIcons::CircleHalf;
       case AssetType::Ragdoll:
          return DuotoneIcons::PersonSimple;
+      case AssetType::Scene:
+         return DuotoneIcons::FilmSlate;
    }
    return DuotoneIcons::File;
 }
@@ -160,6 +159,8 @@ GetImporterIcon(const AssetImporter importer) {
          return DuotoneIcons::PersonSimple;
       case AssetImporter::Texture:
          return DuotoneIcons::Image;
+      case AssetImporter::Scene:
+         return DuotoneIcons::FilmSlate;
    }
    return DuotoneIcons::File;
 }
@@ -173,8 +174,6 @@ GetItemIcon(const AssetBrowserPanel::Item& item) {
       case ItemKind::Model:
       case ItemKind::Source:
          return GetImporterIcon(item.source->importer);
-      case ItemKind::Scene:
-         return DuotoneIcons::FilmSlate;
       case ItemKind::Asset:
          return GetAssetTypeIcon(item.asset->type);
    }
@@ -188,8 +187,6 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
    switch (item.kind) {
       case ItemKind::Folder:
          return "Folder";
-      case ItemKind::Scene:
-         return "Scene";
       case ItemKind::Asset:
          return std::string(GetAssetTypeName(item.asset->type));
       case ItemKind::Model:
@@ -211,6 +208,8 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
                return "Ragdoll";
             case AssetImporter::Texture:
                return "Texture";
+            case AssetImporter::Scene:
+               return "Scene";
          }
    }
    return "File";
@@ -242,8 +241,6 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
       case ItemKind::Folder:
       case ItemKind::Model:
          return "Double-click to open it.";
-      case ItemKind::Scene:
-         return "Double-click to open the scene, in place of the one being edited.";
       case ItemKind::Source:
          switch (item.source->importer) {
             case AssetImporter::Graph:
@@ -258,6 +255,8 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
                return "Double-click to look at it in the asset viewer; drag it onto a SkyLight's Panorama to light the scene with it.";
             case AssetImporter::Texture:
                return "Double-click to look at it in the asset viewer; drag it onto a material's texture slot of the same color space.";
+            case AssetImporter::Scene:
+               return "Double-click to open the scene, in place of the one being edited.";
             default:
                return std::nullopt;
          }
@@ -583,19 +582,15 @@ void
 AssetBrowserPanel::ScanFolder() {
    m_LastScanTime = std::chrono::steady_clock::now();
    m_Folders.clear();
-   m_Scenes.clear();
    const std::filesystem::path& assets = m_Database.GetAssetsDirectory();
    std::error_code error;
    for (auto entry = std::filesystem::recursive_directory_iterator(assets, std::filesystem::directory_options::skip_permission_denied, error); !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
       std::error_code typeError;
       if (entry->is_directory(typeError)) {
          m_Folders.push_back(entry->path().lexically_relative(assets));
-      } else if (entry->path().extension() == SceneFileExtension) {
-         m_Scenes.push_back(entry->path().lexically_relative(assets));
       }
    }
    std::ranges::sort(m_Folders);
-   std::ranges::sort(m_Scenes);
 }
 
 
@@ -961,11 +956,6 @@ AssetBrowserPanel::GatherItems(const FolderNode& root) const {
             items.push_back({.kind = IsModelImporter(source.importer) ? ItemKind::Model : ItemKind::Source, .name = Filesystem::ToUtf8(source.path.stem()), .path = source.path, .source = &source, .asset = FindMainAsset(source)});
          }
       }
-      for (const std::filesystem::path& scene : m_Scenes) {
-         if (scene.parent_path() == m_Location.folder) {
-            items.push_back({.kind = ItemKind::Scene, .name = Filesystem::ToUtf8(scene.stem()), .path = scene});
-         }
-      }
       // Folders first, as file managers have them, then everything else by name.
       std::ranges::sort(items.begin() + static_cast<std::ptrdiff_t>(fileStart), items.end(), {}, [](const Item& item) {
          return ToLower(item.name);
@@ -1293,9 +1283,6 @@ AssetBrowserPanel::OpenItem(const Item& item) {
          SetLocation({.folder = item.path.parent_path(), .model = item.source->id});
          m_Selection = {};
          break;
-      case ItemKind::Scene:
-         m_Callbacks.onOpenScene(assets / item.path);
-         break;
       case ItemKind::Source:
          switch (item.source->importer) {
             case AssetImporter::Graph:
@@ -1309,6 +1296,9 @@ AssetBrowserPanel::OpenItem(const Item& item) {
                break;
             case AssetImporter::Ragdoll:
                m_Callbacks.onOpenRagdoll(item.source->id);
+               break;
+            case AssetImporter::Scene:
+               m_Callbacks.onOpenScene(assets / item.path);
                break;
             // A panorama or image is looked at as the asset it compiles to.
             case AssetImporter::Hdr:
@@ -1338,7 +1328,7 @@ AssetBrowserPanel::OpenItem(const Item& item) {
 // shows them only for the source itself, selected in the content pane or entered from the
 // folder tree; an asset compiled from a model file shows only which file that is, with a link
 // to select it. Anything else gets a line saying what it is, and how it compiled, which is
-// where a failed compile's error is read in full.
+// where a failed compile's error is read in full. Below that, what uses it (see DrawUsedBy).
 void
 AssetBrowserPanel::DrawDetailsPane() {
    const AssetInfo* asset = m_Selection.asset.IsNull() ? nullptr : m_Database.FindAsset(m_Selection.asset);
@@ -1378,6 +1368,7 @@ AssetBrowserPanel::DrawDetailsPane() {
          }
          ImGui::SetItemTooltip("Select the file, to see its import settings.");
       }
+      DrawUsedBy({asset, 1});
       return;
    }
 
@@ -1387,20 +1378,62 @@ AssetBrowserPanel::DrawDetailsPane() {
 
    if (IsModelImporter(source->importer)) {
       DrawModelSettings(*source);
-      return;
-   }
-   if (source->importer == AssetImporter::Texture) {
+   } else if (source->importer == AssetImporter::Texture) {
       DrawTextureSettings(*source);
+   } else {
+      {
+         const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+         ImGui::TextWrapped("No import settings. Double-click it to open it in its editor.");
+      }
+      if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
+         m_ReimportRequest = source->id;
+      }
+      ImGui::SetItemTooltip("Compile the source again.");
+   }
+   // Nothing refers to a scene yet, so a scene would only ever say that nothing uses it.
+   if (source->importer != AssetImporter::Scene) {
+      DrawUsedBy(source->assets);
+   }
+}
+
+
+// The users are the sources that list one of the assets among their dependencies, which only
+// scenes record so far (see AssetSource::dependencies): a material used by a model's mesh is not
+// listed. For a model file, that is the scenes using any of its meshes, materials, clips and the
+// rest, each listed once. As of each scene's last compile, so a scene saved since shows its new
+// uses once it has compiled again, a moment later.
+void
+AssetBrowserPanel::DrawUsedBy(const std::span<const AssetInfo> assets) {
+   std::vector<const AssetSource*> users;
+   for (const AssetInfo& asset : assets) {
+      for (const AssetSource* user : m_Database.FindDependents(asset.id)) {
+         if (!std::ranges::contains(users, user)) {
+            users.push_back(user);
+         }
+      }
+   }
+   // In the database's order, which is by path, whichever asset each was found through.
+   std::ranges::sort(users, {}, &AssetSource::path);
+
+   ImGui::Spacing();
+   ImGui::SeparatorText("Used By");
+   if (users.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextWrapped("No scene uses it.");
       return;
    }
-   {
-      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextWrapped("No import settings. Double-click it to open it in its editor.");
+   for (const AssetSource* user : users) {
+      ImGui::PushID(user);
+      // Only scenes record what they use, so every user is a scene.
+      ImGui::TextUnformatted(PKZL_ICON_FILM_SLATE);
+      ImGui::SameLine();
+      if (ImGui::TextLink(Filesystem::ToUtf8(user->path.stem()).c_str())) {
+         SetLocation({.folder = user->path.parent_path()});
+         m_Selection = {.path = user->path};
+      }
+      ImGui::SetItemTooltip("%s\nSelect it; double-click it there to open it.", Filesystem::ToUtf8(user->path.generic_u8string()).c_str());
+      ImGui::PopID();
    }
-   if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
-      m_ReimportRequest = source->id;
-   }
-   ImGui::SetItemTooltip("Compile the source again.");
 }
 
 

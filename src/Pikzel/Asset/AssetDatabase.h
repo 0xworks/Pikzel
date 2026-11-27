@@ -8,10 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -65,9 +67,10 @@
 //    mask   .pkmask       a BoneMaskAsset: the mask, checked (see BoneMaskFile.h)
 //    material .pkmat      a MaterialAsset: the material, checked (see MaterialFile.h)
 //    ragdoll .pkragdoll   a RagdollAsset: the ragdoll, checked (see RagdollFile.h)
+//    scene  .pkscene      a SceneAsset: the scene file's text, and the assets it refers to
 //
-// Model and texture sources have import settings; an HDR, graph, mask, material or ragdoll
-// source's .meta holds only its id.
+// Model and texture sources have import settings; an HDR, graph, mask, material, ragdoll or
+// scene source's .meta holds only its id.
 //
 // A texture source is an image file, compiled into a texture that materials authored in the
 // editor use. An image file does not say whether its values are colors or data, so its .meta
@@ -80,6 +83,16 @@
 //
 // A graph file fails to compile if it has errors, or is not an animation graph: the only kind
 // of graph the engine runs so far. Its errors are those the graph editor shows on its nodes.
+//
+// A scene file is compiled by reading it, to list the assets its components refer to (its
+// dependencies), and fails to compile if it cannot be read. Which fields of a component name
+// assets is known only to the program, which registers the game's components; the asset layer
+// sits below the scene layer and knows none of them. So the program gives the database a
+// SceneDependencyReader (Scene/AssetReferences.h makes one from a ComponentRegistry), and a
+// database without one fails to compile scenes. Dependencies are kept with the source
+// (AssetSource::dependencies, FindDependents), so that tools can ask what uses an asset without
+// reading every scene. A scene is not recompiled when an asset it uses changes: it lists ids,
+// which stay the same.
 //
 // Staleness
 // ---------
@@ -144,7 +157,13 @@ enum class AssetImporter : uint8_t {
    Material,
    Ragdoll,
    Texture,
+   Scene,
 };
+
+// Reads the text of a scene file and lists the assets it refers to, sorted and without duplicates.
+// Throws std::runtime_error if the text is not a valid scene file. Called by imports running in
+// parallel, so it must be safe to call from several threads at once.
+using SceneDependencyReader = std::function<std::vector<AssetId>(std::string_view sceneText)>;
 
 // Whether the importer produces a model (with ModelImportSettings), rather than a single
 // asset.
@@ -209,6 +228,9 @@ struct AssetSource {
    std::string error;
    // What the last compile produced, main asset first. Empty if it never succeeded.
    std::vector<AssetInfo> assets;
+   // The assets, of any source, that this source's assets refer to, as of its last successful
+   // compile: sorted, without duplicates. Recorded for scenes only, so far.
+   std::vector<AssetId> dependencies;
 };
 
 // What a compile did.
@@ -229,8 +251,10 @@ struct CompileProgress {
 class AssetDatabase {
 public:
    // The project at projectDirectory, which must contain an Assets folder. Call Refresh to
-   // scan it.
-   explicit AssetDatabase(const std::filesystem::path& projectDirectory);
+   // scan it. readSceneDependencies is how scene sources are compiled (see "Importers"); without
+   // it, they fail to compile. Whatever it refers to (a ComponentRegistry) must outlive the
+   // database, whose destructor waits for imports still running.
+   explicit AssetDatabase(const std::filesystem::path& projectDirectory, SceneDependencyReader readSceneDependencies = {});
    // Stops a compile running in the background, and waits for its running imports (see
    // "Compiling in the background").
    ~AssetDatabase();
@@ -294,6 +318,21 @@ public:
 
    // The source with id sourceId, or null.
    const AssetSource* FindSource(AssetId sourceId) const;
+   // The source at path, relative to the Assets folder, or null. Only sources found by the last
+   // Refresh: a file saved since has none yet (see ReadOrCreateSourceId).
+   const AssetSource* FindSource(const std::filesystem::path& path) const;
+
+   // The id of the source file at path (absolute, or relative to the Assets folder), read from its
+   // .meta file, which is created first if it has none, as Refresh would. For a file saved since
+   // the last Refresh, whose id is wanted now, such as a scene just saved for the first time
+   // becoming the startup scene; Refresh then finds the source with this id. Allowed while
+   // compiling, as it touches no source the compile knows of. Throws std::runtime_error if path is
+   // not a source in the Assets folder, or its .meta cannot be read or written.
+   AssetId ReadOrCreateSourceId(const std::filesystem::path& path) const;
+
+   // The sources whose assets refer to the asset with id assetId (see AssetSource::dependencies),
+   // in the database's order.
+   std::vector<const AssetSource*> FindDependents(AssetId assetId) const;
 
    // A compiled asset, from any source, or null if no successful compile produced it.
    const AssetInfo* FindAsset(AssetId id) const;
@@ -334,11 +373,18 @@ private:
    // The source whose settings are about to be set: one of the importer's kind, not being
    // compiled. Throws std::runtime_error otherwise.
    AssetSource& FindSourceForSettings(AssetId sourceId, bool isModelWanted);
+   // What an import needs besides its source and the directories: shared by every import, and
+   // only read while they run.
+   struct ImportContext {
+      const NodeRegistry& graphNodes;
+      const SceneDependencyReader& readSceneDependencies;
+   };
+
    // Reads source and the files it uses, and writes its compiled assets. Touches nothing of
    // the database, so that sources can be imported in parallel: static, taking what it needs
-   // by value (and the node registry, which nothing changes while it runs, by reference),
+   // by value (and the registries, which nothing changes while it runs, by reference),
    // with its messages held back for CommitSource to log.
-   static ImportOutcome ImportSource(AssetSource source, std::filesystem::path assetsDirectory, std::filesystem::path compiledDirectory, const NodeRegistry& graphNodes);
+   static ImportOutcome ImportSource(AssetSource source, std::filesystem::path assetsDirectory, std::filesystem::path compiledDirectory, ImportContext context);
    // Applies what importing source produced: its state, error, settings and assets, the
    // result's counts and changed assets, and its import record. Logs the import's messages.
    void CommitSource(AssetSource& source, ImportOutcome outcome, CompileResult& result);
@@ -360,6 +406,8 @@ private:
    std::unordered_map<AssetId, std::pair<std::size_t, std::size_t>> m_AssetIndex;
    // The node types graph sources are compiled with.
    NodeRegistry m_GraphNodes;
+   // How scene sources are compiled. Empty if the program gave none.
+   SceneDependencyReader m_ReadSceneDependencies;
    // The compile running in the background, if any. Last, so that it is destroyed (stopping
    // and waiting for its imports) before anything they use.
    std::unique_ptr<PendingCompile> m_Compile;
