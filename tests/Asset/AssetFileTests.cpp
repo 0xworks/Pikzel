@@ -565,3 +565,14 @@ TEST_CASE("Compiled bone masks round-trip", "[asset][file][animation]") {
    CHECK(loaded.skeleton == s_OtherId);
    CHECK(loaded.mask == mask.mask);
 }
+
+
+TEST_CASE("Compiled scenes round-trip, and are rejected as another type", "[asset][file][scene]") {
+   const pk::SceneAsset scene{.name = "Level", .text = R"({"format": "Pikzel Scene", "version": 1, "entities": []})", .dependencies = {{.High = 1, .Low = 2}, s_OtherId}};
+   const std::vector<std::byte> data = pk::SerializeAsset(s_Id, scene);
+   const pk::SceneAsset loaded = pk::DeserializeAsset<pk::SceneAsset>(data, s_Id);
+   CHECK(loaded.name == "Level");
+   CHECK(loaded.text == scene.text);
+   CHECK(loaded.dependencies == scene.dependencies);
+   CHECK_THROWS_AS(pk::DeserializeAsset<pk::BoneMaskAsset>(data, s_Id), std::runtime_error);
+}

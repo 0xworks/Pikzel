@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/FieldSerialization.h"
+#include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Input/InputSerialization.h"
 
@@ -18,7 +19,8 @@ namespace Pikzel {
 namespace {
 
 constexpr std::string_view s_Format = "Pikzel Project";
-constexpr int64_t s_Version = 1;
+// 2: the startup scene by id rather than by path.
+constexpr int64_t s_Version = 2;
 
 
 // Reads "collisionLayers" (see ProjectSettings.h). Names must be unique and non-empty, and each
@@ -87,11 +89,21 @@ LoadProjectSettings(const std::filesystem::path& projectDirectory) {
       if (json.at("format").get<std::string>() != s_Format) {
          throw std::runtime_error("it is not a project settings file");
       }
-      if (const int64_t version = json.at("version").get<int64_t>(); version != s_Version) {
+      const int64_t version = json.at("version").get<int64_t>();
+      if (version < 1 || version > s_Version) {
          throw std::runtime_error(std::format("version {} is not supported", version));
       }
       ProjectSettings settings;
-      settings.startupScene = Filesystem::FromUtf8(json.value("startupScene", std::string())).make_preferred();
+      const std::string startupScene = json.value("startupScene", std::string());
+      if (version == 1) {
+         settings.formerStartupScene = Filesystem::FromUtf8(startupScene).make_preferred();
+      } else if (!startupScene.empty()) {
+         const std::optional<Guid> id = ParseGuid(startupScene);
+         if (!id) {
+            throw std::runtime_error(std::format("startupScene must be a scene's id, 32 hexadecimal digits, not '{}'", startupScene));
+         }
+         settings.startupScene = *id;
+      }
       settings.fixedUpdateRate = json.value("fixedUpdateRate", DefaultFixedUpdateRate);
       // Written so that NaN fails too.
       if (!(settings.fixedUpdateRate >= MinFixedUpdateRate && settings.fixedUpdateRate <= MaxFixedUpdateRate)) {
@@ -115,8 +127,10 @@ SaveProjectSettings(const std::filesystem::path& projectDirectory, const Project
    Json json = {
       {"format", s_Format},
       {"version", s_Version},
-      {"startupScene", Filesystem::ToUtf8(settings.startupScene.generic_u8string())},
    };
+   if (!settings.startupScene.IsNull()) {
+      json["startupScene"] = std::format("{}", settings.startupScene);
+   }
    // Left out when there are none, so that a project that does not use them yet has a file
    // that does not mention them.
    if (settings.fixedUpdateRate != DefaultFixedUpdateRate) {

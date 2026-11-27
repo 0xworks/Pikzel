@@ -323,8 +323,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Gameplay systems in C++, run by the world before animation and after root motion
 - [x] Third person player character and orbit camera, driven by input and root motion
 - [x] Built-in primitive meshes
+- [x] Scenes as assets, with ids and recorded dependencies
 - [ ] Prefabs
-- [ ] Scenes as assets
 
 ### Asset Pipeline
 

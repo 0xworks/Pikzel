@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 
@@ -13,8 +14,8 @@
 //
 //    {
 //       "format": "Pikzel Project",
-//       "version": 1,
-//       "startupScene": "Scenes/Main.pkscene",
+//       "version": 2,
+//       "startupScene": "9d41c7a0e2b34f6a8c15d3e07b92a6f1",
 //       "fixedUpdateRate": 50,
 //       "inputActions": [ ... ],
 //       "collisionLayers": [
@@ -22,6 +23,12 @@
 //          ...
 //       ]
 //    }
+//
+// "startupScene" is the id of the scene the editor opens the project with: a scene is an asset,
+// with its id in its .meta file, so moving or renaming it does not lose the setting. Version 1
+// files named it by path, relative to the Assets folder, from before scenes had ids; such a path is
+// read into formerStartupScene, for the editor to look up once the scene has a .meta file, and the
+// file is saved as version 2 from then on.
 //
 // "inputActions" lists the game's input actions and their bindings (see Input/InputMap.h, and
 // Input/InputSerialization.h for their format). They belong to the project rather than to a
@@ -49,13 +56,11 @@ inline constexpr float MinFixedUpdateRate = 1.0f;
 inline constexpr float MaxFixedUpdateRate = 1000.0f;
 
 struct ProjectSettings {
-   // The scene the project opens with, relative to the project's Assets folder, with forward
-   // slashes in the file. Empty for none.
-   //
-   // A path rather than an id, because scenes are not assets the database compiles: they are
-   // loaded straight from their files. Moving or renaming the startup scene therefore needs
-   // this changing too.
-   std::filesystem::path startupScene;
+   // The scene source the project opens with, by id. Null for none.
+   AssetId startupScene;
+   // The startup scene of a version 1 file, by path relative to the Assets folder, for the editor
+   // to turn into an id (see above). Empty otherwise, and never written.
+   std::filesystem::path formerStartupScene;
 
    // How many fixed steps gameplay takes a second (see above). The world takes its reciprocal
    // (World::SetFixedDeltaTime).

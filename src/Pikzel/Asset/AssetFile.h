@@ -55,6 +55,7 @@ std::vector<std::byte> SerializeAsset(AssetId id, const ClipAsset& asset);
 std::vector<std::byte> SerializeAsset(AssetId id, const AnimationGraphAsset& asset);
 std::vector<std::byte> SerializeAsset(AssetId id, const BoneMaskAsset& asset);
 std::vector<std::byte> SerializeAsset(AssetId id, const RagdollAsset& asset);
+std::vector<std::byte> SerializeAsset(AssetId id, const SceneAsset& asset);
 
 // Reads a compiled asset file's bytes back into an asset of type T. Throws
 // std::runtime_error if the data is not a compiled asset file of the current version, is

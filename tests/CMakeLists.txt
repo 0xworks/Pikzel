@@ -84,6 +84,7 @@ target_sources(
       Renderer/SceneViewTests.cpp
       Renderer/ShaderTypesTests.cpp
       Scene/AnimationThreadingTests.cpp
+      Scene/AssetReferenceTests.cpp
       Scene/CameraSystemTests.cpp
       Scene/ComponentRegistryTests.cpp
       Scene/EntityReferenceTests.cpp

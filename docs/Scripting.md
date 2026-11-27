@@ -530,7 +530,7 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]
 ```
 
-It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. A small game written entirely in C# can be played through this way: say, a character walked and jumped by a `PlayerController`, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor, and an exit that logs the win, laid out so that holding W walks straight through:
+It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. The scene is named by its path in the `Assets` folder, and loaded as a game would load it: the compiled scene asset, through the asset manager (see [Scenes](AssetSystem.md#scenes) in AssetSystem.md). A scene changed since it was compiled plays as it was compiled, with a warning. A small game written entirely in C# can be played through this way: say, a character walked and jumped by a `PlayerController`, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor, and an exit that logs the win, laid out so that holding W walks straight through:
 
 ```
 PikzelRun MyProject Level.pkscene --frames 600 --hold W:0-600

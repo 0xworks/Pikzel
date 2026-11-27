@@ -155,6 +155,8 @@ private:
    void DrawItemMenu(const Item& item);
    void DrawNewMenu(const std::filesystem::path& folder);
    void DrawDetailsPane();
+   // Lists the scenes that use any of assets, each a link that selects it.
+   void DrawUsedBy(std::span<const AssetInfo> assets);
    void DrawDeleteConfirmation();
    void OpenItem(const Item& item);
    void HandleContentKeys(const std::vector<Item>& items);
@@ -198,10 +200,8 @@ private:
    Callbacks m_Callbacks;
    AssetThumbnails m_Thumbnails;
 
-   // The folders of the Assets folder, and its scene files, relative to it, sorted, and when
-   // they were last read.
+   // The folders of the Assets folder, relative to it, sorted, and when they were last read.
    std::vector<std::filesystem::path> m_Folders;
-   std::vector<std::filesystem::path> m_Scenes;
    std::chrono::steady_clock::time_point m_LastScanTime;
 
    Location m_Location;

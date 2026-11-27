@@ -170,10 +170,13 @@ private:
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
 
-   // Makes the scene file at scenePath the one the project opens with, or leaves the project
-   // with none if scenePath is empty, and saves the project's settings. Throws
+   // Makes the scene source with id sceneId the one the project opens with, or leaves the
+   // project with none if sceneId is null, and saves the project's settings. Throws
    // std::runtime_error if they cannot be saved, leaving them as they were.
-   void SetStartupScene(const std::filesystem::path& scenePath);
+   void SetStartupScene(AssetId sceneId);
+   // Turns the startup scene of a project saved before scenes had ids, a path, into the id of
+   // the scene there, and saves the settings with it (see ProjectSettings::formerStartupScene).
+   void ConvertFormerStartupScene();
    // Whether the scene being edited is the project's startup scene.
    bool IsStartupScene() const;
 
@@ -286,6 +289,10 @@ private:
    // anything else that runs jobs on them, so that they are destroyed after them.
    JobPool m_FrameJobs;
    JobPool m_BackgroundJobs;
+   // The component types the editor can save, show and add. Declared, like m_History, before
+   // m_Context, which refers to them, and before the asset database, which reads scenes with
+   // them as it compiles them, and must not outlive them.
+   ComponentRegistry m_Components;
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.
    AssetDatabase m_AssetDatabase;
@@ -314,9 +321,6 @@ private:
    // m_Context and the panels, which refer to its scene and systems.
    World m_World;
 
-   // The component types the editor can save, show and add. Declared, like m_History, before
-   // m_Context, which refers to them.
-   ComponentRegistry m_Components;
    // The node types graphs can be made of, for the graph panel. Before the panels, which refer
    // to it.
    NodeRegistry m_GraphNodes;
@@ -325,6 +329,9 @@ private:
    EditorContext m_Context;
    // The file the scene was opened from or last saved to. Empty for a scene never saved.
    std::filesystem::path m_ScenePath;
+   // That file's id as a source (see AssetDatabase::ReadOrCreateSourceId), which is what the
+   // project's startup scene names. Null for a scene never saved.
+   AssetId m_SceneId;
 
    // While playing: the scene as it was when play started, which Stop restores, and the
    // editing history, set aside while m_History records edits made during play.

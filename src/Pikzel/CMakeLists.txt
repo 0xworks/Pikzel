@@ -221,6 +221,8 @@ target_sources(
 
       Scene/AnimationSystem.h
       Scene/AnimationSystem.cpp
+      Scene/AssetReferences.h
+      Scene/AssetReferences.cpp
       Scene/CameraSystem.h
       Scene/CameraSystem.cpp
       Scene/ComponentRegistry.h

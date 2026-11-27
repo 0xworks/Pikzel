@@ -145,6 +145,8 @@ A scene refers to meshes, and will refer to other assets, by `AssetId` (see [Ass
 
 Loading a scene only reads the ids. It does not check that the assets exist, or load them: that is the job of whoever uses the scene, such as the renderer, which loads what it draws and reports an asset it cannot find, once, while drawing everything else. So a scene opens even when some of its assets are missing, and a headless program can load and save scenes without an asset manager, keeping every reference as it was.
 
+The ids a scene's components hold are what make up its dependencies when the scene is compiled as an asset: every field marked `FieldHint::Asset` is one (see `Scene/AssetReferences.h`, and [Scenes](AssetSystem.md#scenes) in AssetSystem.md).
+
 The file holds only the id, not the source's path as a hint for people reading it. A hint would go stale whenever a source moved, which is exactly when the id keeps working; the editor shows each asset's name, from the project's asset database, instead.
 
 ### Renaming a component
@@ -169,4 +171,4 @@ Before the asset system, a `MeshInstance` recorded a model file path and a mesh 
 
 - **Prefabs**, and the stable identities for nodes inside imported models that they need (see [Scene.md](Scene.md#instantiating-models)).
 - **Scene settings**, such as exposure, which belongs to the editor for now and is not saved. (The environment is a component, so it is saved like any other.)
-- **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games.
+- **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games. Scenes are compiled as assets already, but the compiled form is the file's text (see [Scenes](AssetSystem.md#scenes) in AssetSystem.md).

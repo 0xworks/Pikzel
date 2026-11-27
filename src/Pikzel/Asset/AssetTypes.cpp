@@ -25,6 +25,8 @@ GetAssetTypeName(const AssetType type) {
          return "bone mask";
       case AssetType::Ragdoll:
          return "ragdoll";
+      case AssetType::Scene:
+         return "scene";
    }
    return "unknown asset type";
 }

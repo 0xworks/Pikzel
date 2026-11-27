@@ -12,6 +12,7 @@
 #include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/AssetReferences.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
@@ -305,7 +306,8 @@ Editor::Editor(const EditorSettings& settings)
 , m_ImGui(m_Window, m_Device, m_SwapChain, Filesystem::GetExecutableDirectory() / "PikzelEd.ini")
 , m_FrameJobs({.name = "Frame worker", .threadCount = JobPool::GetFrameThreadCount()})
 , m_BackgroundJobs({.name = "Background worker", .threadCount = 2})
-, m_AssetDatabase(settings.projectPath)
+// The components are registered in the body, before anything is compiled.
+, m_AssetDatabase(settings.projectPath, MakeSceneDependencyReader(m_Components))
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
@@ -468,6 +470,7 @@ Editor::Editor(const EditorSettings& settings)
       return;
    }
    StartScriptBuild();
+   ConvertFormerStartupScene();
 
    // Failing to open what was asked for on the command line ends the program, rather than
    // leaving the user looking at an empty scene they might mistake for theirs. A startup
@@ -475,9 +478,13 @@ Editor::Editor(const EditorSettings& settings)
    // would leave no way to open the project and fix it.
    if (!settings.scenePath.empty()) {
       OpenScene(settings.scenePath);
-   } else if (!m_ProjectSettings.startupScene.empty()) {
+   } else if (!m_ProjectSettings.startupScene.IsNull()) {
       try {
-         OpenScene(m_AssetDatabase.GetAssetsDirectory() / m_ProjectSettings.startupScene);
+         const AssetSource* startupScene = m_AssetDatabase.FindSource(m_ProjectSettings.startupScene);
+         if (startupScene == nullptr) {
+            throw std::runtime_error(std::format("There is no scene with id {} in the project: it may have been deleted, or moved without its .meta file.", m_ProjectSettings.startupScene));
+         }
+         OpenScene(m_AssetDatabase.GetAssetsDirectory() / startupScene->path);
       } catch (const std::exception& e) {
          PKZL_LOG_ERROR("The project's startup scene could not be opened. {}", e.what());
          NewScene();
@@ -598,6 +605,11 @@ Editor::OpenScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    SetScene(LoadScene(path, m_Components), ToAbsolute(path));
    PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_ScenePath), m_World.GetScene().GetEntityCount());
+   // The scene is open by now, so a .meta that cannot be read only leaves it without an id: it
+   // cannot become the startup scene until that is fixed.
+   TryFileAction([&] {
+      m_SceneId = m_AssetDatabase.ReadOrCreateSourceId(m_ScenePath);
+   });
 }
 
 
@@ -610,43 +622,71 @@ Editor::SaveScene(const std::filesystem::path& path) {
    UpdateTitle();
    PKZL_LOG_INFO("Saved scene to '{}'", Filesystem::ToUtf8(m_ScenePath));
 
+   // The scene has been saved by now, so failing to give it an id, or to record it as the startup
+   // scene, is reported but does not fail the save.
+   m_SceneId = {};
+   TryFileAction([&] {
+      m_SceneId = m_AssetDatabase.ReadOrCreateSourceId(m_ScenePath);
+   });
+   if (m_SceneId.IsNull()) {
+      return;
+   }
+   // A saved scene is a changed source. Asked for by id as well as by a refresh, so that it is
+   // compiled again even if a compile running now read it before it was saved, and stamped it
+   // after; a scene saved for the first time is found by the refresh.
+   CompileChangedAssets();
+   CompileAssets({&m_SceneId, 1});
+
    // A project's first scene is almost always the one it should open with. Later scenes
-   // become the startup scene only when the user says so, from the File menu. The scene has
-   // been saved by now, so failing to record this is reported but does not fail the save.
-   if (m_ProjectSettings.startupScene.empty()) {
+   // become the startup scene only when the user says so, from the File menu.
+   if (m_ProjectSettings.startupScene.IsNull()) {
       TryFileAction([&] {
-         SetStartupScene(m_ScenePath);
+         SetStartupScene(m_SceneId);
       });
    }
 }
 
 
 void
-Editor::SetStartupScene(const std::filesystem::path& scenePath) {
+Editor::SetStartupScene(const AssetId sceneId) {
    ProjectSettings settings = m_ProjectSettings;
-   if (scenePath.empty()) {
-      settings.startupScene.clear();
-   } else {
-      const std::optional<std::filesystem::path> relativePath = m_AssetDatabase.GetAssetsRelativePath(scenePath);
-      if (!relativePath) {
-         throw std::runtime_error(std::format("'{}' is not in the project's Assets folder, so it cannot be the startup scene", Filesystem::ToUtf8(scenePath)));
-      }
-      settings.startupScene = *relativePath;
-   }
+   settings.startupScene = sceneId;
+   settings.formerStartupScene.clear();
    // Changed only once saved, so the editor never shows a setting the file does not have.
    SaveProjectSettings(m_AssetDatabase.GetProjectDirectory(), settings);
    m_ProjectSettings = std::move(settings);
-   if (m_ProjectSettings.startupScene.empty()) {
+   if (m_ProjectSettings.startupScene.IsNull()) {
       PKZL_LOG_INFO("The project has no startup scene");
+   } else if (const AssetSource* source = m_AssetDatabase.FindSource(sceneId)) {
+      PKZL_LOG_INFO("The project's startup scene is now '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
    } else {
-      PKZL_LOG_INFO("The project's startup scene is now '{}'", Filesystem::ToUtf8(m_ProjectSettings.startupScene.generic_u8string()));
+      // A scene saved for the first time, which the database finds at its next refresh.
+      PKZL_LOG_INFO("The project's startup scene is now '{}'", Filesystem::ToUtf8(m_ScenePath.filename()));
    }
+}
+
+
+// After the startup compile, whose refresh has given every scene a .meta file, and so an id.
+void
+Editor::ConvertFormerStartupScene() {
+   if (m_ProjectSettings.formerStartupScene.empty()) {
+      return;
+   }
+   const AssetSource* scene = m_AssetDatabase.FindSource(m_ProjectSettings.formerStartupScene);
+   if (scene == nullptr) {
+      PKZL_LOG_WARN("The project's startup scene '{}' is not in the project, so it has none. Choose one from the File menu.", Filesystem::ToUtf8(m_ProjectSettings.formerStartupScene.generic_u8string()));
+      m_ProjectSettings.formerStartupScene.clear();
+      return;
+   }
+   TryFileAction([&] {
+      SetStartupScene(scene->id);
+   });
 }
 
 
 bool
 Editor::IsStartupScene() const {
-   return !m_ScenePath.empty() && !m_ProjectSettings.startupScene.empty() && m_AssetDatabase.GetAssetsRelativePath(m_ScenePath) == m_ProjectSettings.startupScene;
+   return !m_SceneId.IsNull() && m_SceneId == m_ProjectSettings.startupScene;
 }
 
 
@@ -660,17 +700,10 @@ Editor::OnAssetFileRenamed(const std::filesystem::path& from, const std::filesys
       }
       return relative == "." ? to : to / relative;
    };
+   // The scene keeps its id, which moved with it in its .meta, and so does the startup scene.
    if (const std::optional<std::filesystem::path> scenePath = m_ScenePath.empty() ? std::nullopt : reparent(m_ScenePath)) {
       m_ScenePath = *scenePath;
       UpdateTitle();
-   }
-   if (m_ProjectSettings.startupScene.empty()) {
-      return;
-   }
-   if (const std::optional<std::filesystem::path> startupScene = reparent(m_AssetDatabase.GetAssetsDirectory() / m_ProjectSettings.startupScene)) {
-      TryFileAction([&] {
-         SetStartupScene(*startupScene);
-      });
    }
 }
 
@@ -690,6 +723,7 @@ Editor::SetScene(Scene scene, std::filesystem::path path) {
    // goes.
    m_World.SetScene(std::move(scene));
    m_ScenePath = std::move(path);
+   m_SceneId = {};
    m_Context.selection = {};
    m_History.Clear();
    m_SceneRenderer.LoadAssets(m_World.GetScene());
@@ -1406,11 +1440,11 @@ Editor::DrawMenuBar() {
       }
       ImGui::Separator();
       // Checked when this is the project's startup scene. A scene must have been saved to
-      // become it, since the project refers to it by its file.
+      // become it, since the project refers to it by its file's id.
       const bool isStartupScene = IsStartupScene();
-      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_ScenePath.empty())) {
+      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_SceneId.IsNull())) {
          TryFileAction([&] {
-            SetStartupScene(isStartupScene ? std::filesystem::path() : m_ScenePath);
+            SetStartupScene(isStartupScene ? AssetId() : m_SceneId);
          });
       }
       ImGui::SetItemTooltip("The scene the project opens with");
