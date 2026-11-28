@@ -264,7 +264,7 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
             case AssetImporter::Scene:
                return "Double-click to open the scene, in place of the one being edited.";
             case AssetImporter::Prefab:
-               return "Double-click to edit the prefab, in place of the scene; drag it into the viewport or the hierarchy to add an instance of it.";
+               return "Double-click to edit the prefab in the prefab editor, beside the scene; drag it into the viewport or the hierarchy to add an instance of it.";
             default:
                return std::nullopt;
          }
@@ -556,10 +556,11 @@ AssetBrowserPanel::Selection::IsEmpty() const {
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, const std::span<const NewGraphKind> graphKinds, const uint32_t framesInFlight, Callbacks callbacks)
+AssetBrowserPanel::AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, const std::span<const NewGraphKind> graphKinds, const ComponentRegistry& components, const uint32_t framesInFlight, Callbacks callbacks)
 : Panel("Assets", PKZL_ICON_FOLDERS)
 , m_Database(database)
 , m_GraphNodes(graphNodes)
+, m_Components(components)
 , m_GraphKinds(graphKinds)
 , m_Callbacks(std::move(callbacks))
 , m_Thumbnails(device, imGuiRenderer, assets, database, framesInFlight) {
@@ -1275,6 +1276,10 @@ AssetBrowserPanel::DrawNewMenu(const std::filesystem::path& folder) {
       CreateMask(folder, "New Bone Mask", {}, false);
    }
    ImGui::SetItemTooltip("A mask with no skeleton yet: drag one onto it in the bone mask editor. New Bone Mask on a skeleton's menu starts one with the skeleton chosen.");
+   if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Prefab")) {
+      CreatePrefab(folder);
+   }
+   ImGui::SetItemTooltip("A prefab of one empty entity, to build up in the prefab editor. Create Prefab on an entity's menu in the hierarchy makes one from what is already in the scene.");
    ImGui::EndMenu();
 }
 
@@ -1831,6 +1836,24 @@ AssetBrowserPanel::CreateMask(const std::filesystem::path& folder, const std::st
    try {
       SaveBoneMaskSource(m_Database.GetAssetsDirectory() / path, {.skeleton = skeleton});
       m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = !isOpenWanted, .isOpenWanted = isOpenWanted};
+      m_IsRefreshRequested = true;
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("{}", e.what());
+   }
+}
+
+
+// A prefab is a scene with exactly one root (see Scene/Prefab.h), so the smallest is one empty
+// entity. It is named after the file as made: renaming the file later leaves the entity's name,
+// which is what instances are called, to be changed in the prefab editor.
+void
+AssetBrowserPanel::CreatePrefab(const std::filesystem::path& folder) {
+   const std::filesystem::path path = MakeUniquePath(folder, "New Prefab", PrefabFileExtension);
+   try {
+      Scene prefab;
+      prefab.CreateEntity(Filesystem::ToUtf8(path.stem()));
+      SaveScene(prefab, m_Components, m_Database.GetAssetsDirectory() / path);
+      m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = true};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{}", e.what());

@@ -23,6 +23,7 @@ namespace Pikzel {
 class AssetDatabase;
 class AssetManager;
 class CommandList;
+class ComponentRegistry;
 class GraphicsDevice;
 class ImGuiRenderer;
 class NodeRegistry;
@@ -97,8 +98,9 @@ public:
    struct Item;
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight). graphNodes and
-   // graphKinds are for making new graphs, as the graph panel makes them.
-   AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, std::span<const NewGraphKind> graphKinds, uint32_t framesInFlight, Callbacks callbacks);
+   // graphKinds are for making new graphs, as the graph panel makes them, and components for
+   // writing new prefabs, which are scenes.
+   AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, std::span<const NewGraphKind> graphKinds, const ComponentRegistry& components, uint32_t framesInFlight, Callbacks callbacks);
    ~AssetBrowserPanel() override;
 
    // Forgets what was read from compiled files, and the thumbnails, after a compile changed
@@ -185,6 +187,8 @@ private:
    void CreateMaterial(const std::filesystem::path& folder, std::string_view name, const MaterialAsset& material, bool isOpenWanted);
    void CreateGraph(const std::filesystem::path& folder, const NewGraphKind& kind);
    void CreateMask(const std::filesystem::path& folder, std::string_view name, AssetId skeleton, bool isOpenWanted);
+   // A prefab of one empty root entity, named after the file.
+   void CreatePrefab(const std::filesystem::path& folder);
    // Starts a ragdoll for the skeleton, fitted to every mesh skinned to it, beside the model, and
    // opens it in the ragdoll editor.
    void CreateRagdoll(const AssetSource& source, const AssetInfo& skeleton);
@@ -196,6 +200,7 @@ private:
 
    AssetDatabase& m_Database;
    const NodeRegistry& m_GraphNodes;
+   const ComponentRegistry& m_Components;
    std::span<const NewGraphKind> m_GraphKinds;
    Callbacks m_Callbacks;
    AssetThumbnails m_Thumbnails;

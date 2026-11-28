@@ -411,7 +411,7 @@ PropertiesPanel::DrawPrefabBar(EditorContext& context, const Entity entity) {
    if (ImGui::SmallButton("Open")) {
       context.prefabRequest = {.kind = PrefabRequest::Kind::Open, .entity = m_InstanceRoot};
    }
-   ImGui::SetItemTooltip("Opens the prefab for editing, in place of the scene");
+   ImGui::SetItemTooltip("Opens the prefab in the prefab editor, beside the scene");
    if (isAvailable) {
       ImGui::SameLine();
       if (ImGui::SmallButton("Apply")) {

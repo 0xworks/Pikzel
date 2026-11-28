@@ -285,6 +285,7 @@ Editor::Editor(const EditorSettings& settings)
       m_AssetDatabase,
       m_GraphNodes,
       s_NewGraphKinds,
+      m_Components,
       m_SwapChain.GetFramesInFlight(),
       AssetBrowserPanel::Callbacks{
          .onRefresh = [this] {
