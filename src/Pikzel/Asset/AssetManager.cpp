@@ -40,6 +40,7 @@ template struct Slot<AnimationGraphAsset>;
 template struct Slot<BoneMaskAsset>;
 template struct Slot<RagdollAsset>;
 template struct Slot<SceneAsset>;
+template struct Slot<PrefabAsset>;
 
 }
 

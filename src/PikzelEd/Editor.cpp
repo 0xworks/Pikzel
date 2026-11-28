@@ -14,6 +14,7 @@
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/AssetReferences.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
+#include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
@@ -57,6 +58,7 @@
 #include <cmath>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -314,7 +316,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_ThumbnailCapture(m_Device, m_SceneRenderer, m_AssetDatabase.GetProjectDirectory())
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_World(m_AssetManager, m_FrameJobs, m_ProjectSettings.inputActions)
-, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
+, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .prefabs = m_Prefabs, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
@@ -617,6 +619,18 @@ void
 Editor::SaveScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    const std::filesystem::path absolutePath = ToAbsolute(path);
+   // A prefab is a scene with one root (see Scene/Prefab.h): one that has more or fewer would
+   // fail to compile, so it is not saved.
+   if (absolutePath.extension() == PrefabFileExtension) {
+      try {
+         GetPrefabRoot(m_World.GetScene());
+      } catch (const std::exception& e) {
+         throw std::runtime_error(std::format("Not saved: {}", e.what()));
+      }
+   }
+   // What each instance has changed is found now, against the prefab it follows, so that it is
+   // saved with the scene.
+   RecordAllPrefabOverrides();
    Pikzel::SaveScene(m_World.GetScene(), m_Components, absolutePath);
    m_ScenePath = absolutePath;
    UpdateTitle();
@@ -638,8 +652,9 @@ Editor::SaveScene(const std::filesystem::path& path) {
    CompileAssets({&m_SceneId, 1});
 
    // A project's first scene is almost always the one it should open with. Later scenes
-   // become the startup scene only when the user says so, from the File menu.
-   if (m_ProjectSettings.startupScene.IsNull()) {
+   // become the startup scene only when the user says so, from the File menu. A prefab is not
+   // a scene to open with.
+   if (m_ProjectSettings.startupScene.IsNull() && !IsEditingPrefab()) {
       TryFileAction([&] {
          SetStartupScene(m_SceneId);
       });
@@ -718,6 +733,17 @@ Editor::SetScene(Scene scene, std::filesystem::path path) {
    // can be framed by the bounds of its meshes. The world does the same for its animation
    // assets, and poses the new scene.
    m_SceneRenderer.ReleaseAssets();
+   // The scene's prefab instances are brought up to date with their prefabs as compiled now,
+   // which may have changed since the scene was saved. The prefabs they follow are loaded afresh
+   // for the new scene.
+   m_Prefabs.Clear();
+   m_PendingPrefabUpdates.clear();
+   const auto findPrefab = [&](const AssetId id) {
+      return m_Prefabs.Find(id);
+   };
+   if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
+      scene.UpdateWorldTransforms();
+   }
    // m_Context refers to the world's scene, which stays the same object: only its contents are
    // replaced. Entity handles from the old scene mean nothing in the new one, so the selection
    // goes.
@@ -1042,6 +1068,230 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    m_RagdollEditor->InvalidateAssets(result.changedAssets);
    m_BoneMaskEditor->InvalidateAssets(result.changedAssets);
    m_AssetViewer->InvalidateAssets(result.changedAssets);
+
+   std::vector<AssetId> prefabs;
+   for (const AssetId id : result.changedAssets) {
+      if (const AssetInfo* asset = m_AssetDatabase.FindAsset(id); asset != nullptr && asset->type == AssetType::Prefab) {
+         prefabs.push_back(id);
+      }
+   }
+   if (IsPlaying()) {
+      m_PendingPrefabUpdates.insert(m_PendingPrefabUpdates.end(), prefabs.begin(), prefabs.end());
+   } else if (!prefabs.empty()) {
+      UpdateChangedPrefabs(prefabs);
+   }
+}
+
+
+// The "Prefabs" section of the editor's description (see Editor.h) explains the overall flow; the
+// work itself is in Scene/Prefab.h.
+bool
+Editor::IsEditingPrefab() const {
+   return m_ScenePath.extension() == PrefabFileExtension;
+}
+
+
+// Each instance's overrides are found against the version of the prefab it last followed, which
+// the library still holds, before the new version is loaded: once loaded, there would be nothing
+// left to tell what the instance changed from what the prefab did.
+void
+Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
+   Scene& scene = m_World.GetScene();
+   std::vector<Entity> roots;
+   for (const AssetId prefab : prefabs) {
+      std::ranges::copy(FindPrefabInstances(scene, prefab), std::back_inserter(roots));
+   }
+   if (roots.empty()) {
+      // Nothing follows them, but a version held is out of date now.
+      for (const AssetId prefab : prefabs) {
+         m_Prefabs.Take(prefab);
+      }
+      return;
+   }
+
+   std::vector<EntitySnapshot> before;
+   for (const Entity root : roots) {
+      std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(before));
+   }
+   std::size_t updatedCount = 0;
+   for (const AssetId prefab : prefabs) {
+      const std::vector<Entity> instances = FindPrefabInstances(scene, prefab);
+      if (const std::optional<Scene> old = m_Prefabs.Take(prefab)) {
+         for (const Entity root : instances) {
+            TryFileAction([&] {
+               RecordPrefabOverrides(scene, m_Components, root, *old);
+            });
+         }
+      }
+      const Scene* current = m_Prefabs.Find(prefab);
+      if (current == nullptr) {
+         continue;
+      }
+      for (const Entity root : instances) {
+         try {
+            UpdatePrefabInstance(scene, m_Components, root, *current);
+            ++updatedCount;
+         } catch (const std::exception& e) {
+            PKZL_LOG_WARN("Instance '{}' of a prefab was not updated: {}", GetEntityLabel(scene, root), e.what());
+         }
+      }
+   }
+   scene.UpdateWorldTransforms();
+   std::vector<EntitySnapshot> after;
+   for (const Entity root : roots) {
+      if (scene.IsValid(root)) {
+         std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(after));
+      }
+   }
+   // An undoable step, so that undoing earlier edits does not skip over the update.
+   RecordEntitiesEdit(m_Context, "Update Prefab Instances", std::move(before), std::move(after));
+   if (!scene.IsValid(m_Context.selection)) {
+      m_Context.selection = {};
+   }
+   if (updatedCount > 0) {
+      PKZL_LOG_INFO("Updated {} prefab instance{}", updatedCount, updatedCount == 1 ? "" : "s");
+   }
+}
+
+
+// Instances whose prefab cannot be loaded keep the overrides they were loaded with.
+void
+Editor::RecordAllPrefabOverrides() {
+   Scene& scene = m_World.GetScene();
+   for (const Entity root : FindPrefabInstances(scene)) {
+      if (const Scene* prefab = m_Prefabs.Find(scene.Get<const PrefabInstance>(root).Prefab)) {
+         TryFileAction([&] {
+            RecordPrefabOverrides(scene, m_Components, root, *prefab);
+         });
+      }
+   }
+}
+
+
+void
+Editor::RunPrefabRequest() {
+   const PrefabRequest request = std::exchange(m_Context.prefabRequest, {});
+   if (request.kind == PrefabRequest::Kind::None || !m_World.GetScene().IsValid(request.entity)) {
+      return;
+   }
+   if (IsPlaying() && request.kind != PrefabRequest::Kind::Open) {
+      PKZL_LOG_WARN("Stop playing before making or applying prefabs");
+      return;
+   }
+   TryFileAction([&] {
+      switch (request.kind) {
+         case PrefabRequest::Kind::Create:
+            CreatePrefab(request.entity);
+            break;
+         case PrefabRequest::Kind::Apply:
+            ApplyPrefab(request.entity);
+            break;
+         case PrefabRequest::Kind::Open:
+            OpenPrefab(request.entity);
+            break;
+         case PrefabRequest::Kind::None:
+            break;
+      }
+   });
+}
+
+
+// The prefab is written to Assets/Prefabs, named after the entity, and the entity and its
+// descendants become an instance of it in the same step. The library is given the prefab as made,
+// so the compile that follows finds the new instance already up to date.
+void
+Editor::CreatePrefab(const Entity entity) {
+   if (IsEditingPrefab()) {
+      throw std::runtime_error("Prefabs cannot be made inside a prefab yet: open a scene to make one");
+   }
+   Scene& scene = m_World.GetScene();
+   MadePrefab made = MakePrefab(scene, m_Components, entity);
+
+   // A name that is a valid file name on every platform, and not yet taken.
+   std::string name = GetEntityLabel(scene, entity);
+   const auto isInvalid = [](const char c) {
+      return std::string_view(R"(<>:"/\|?*)").contains(c) || static_cast<unsigned char>(c) < 32;
+   };
+   std::ranges::replace_if(name, isInvalid, '_');
+   const std::filesystem::path directory = m_AssetDatabase.GetAssetsDirectory() / "Prefabs";
+   std::filesystem::create_directories(directory);
+   std::filesystem::path path = directory / Filesystem::FromUtf8(name + std::string(PrefabFileExtension));
+   for (int number = 2; std::filesystem::exists(path); ++number) {
+      path = directory / Filesystem::FromUtf8(std::format("{} {}{}", name, number, PrefabFileExtension));
+   }
+   Pikzel::SaveScene(made.prefab, m_Components, path);
+   const AssetId prefabId = m_AssetDatabase.ReadOrCreateSourceId(path);
+
+   std::vector<EntitySnapshot> before = CaptureSubtree(scene, m_Components, entity);
+   ConvertToPrefabInstance(scene, entity, made, prefabId);
+   RecordEntitiesEdit(m_Context, std::format("Create Prefab {}", name), std::move(before), CaptureSubtree(scene, m_Components, entity));
+   m_Prefabs.Set(prefabId, std::move(made.prefab));
+   PKZL_LOG_INFO("Created prefab '{}'", Filesystem::ToUtf8(path));
+   if (made.unpackedInstanceCount > 0) {
+      PKZL_LOG_WARN("{} prefab instance{} inside '{}' became plain entities: prefabs cannot hold other prefabs yet", made.unpackedInstanceCount, made.unpackedInstanceCount == 1 ? "" : "s", name);
+   }
+   CompileChangedAssets();
+   CompileAssets({&prefabId, 1});
+}
+
+
+// The instance becomes the prefab. Other instances are updated at once, keeping their own
+// overrides, rather than when the prefab has been compiled, so the scene is never left showing
+// some instances from before and the edited one from after. The prefab's file is written, but
+// undoing the step only puts the scene back: the file keeps what was applied.
+void
+Editor::ApplyPrefab(const Entity instanceRoot) {
+   Scene& scene = m_World.GetScene();
+   const AssetId prefabId = scene.Get<const PrefabInstance>(instanceRoot).Prefab;
+   const AssetSource* source = m_AssetDatabase.FindSource(prefabId);
+   const Scene* old = m_Prefabs.Find(prefabId);
+   if (source == nullptr || old == nullptr) {
+      throw std::runtime_error(std::format("Cannot apply '{}': its prefab cannot be found", GetEntityLabel(scene, instanceRoot)));
+   }
+   const std::filesystem::path path = m_AssetDatabase.GetAssetsDirectory() / source->path;
+   const std::vector<Entity> instances = FindPrefabInstances(scene, prefabId);
+
+   std::vector<EntitySnapshot> before;
+   for (const Entity root : instances) {
+      std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(before));
+      if (root != instanceRoot) {
+         RecordPrefabOverrides(scene, m_Components, root, *old);
+      }
+   }
+   Scene applied = ApplyPrefabInstance(scene, m_Components, instanceRoot, *old);
+   // Written before anything else changes, so a file that cannot be written leaves the other
+   // instances as they were.
+   Pikzel::SaveScene(applied, m_Components, path);
+   for (const Entity root : instances) {
+      if (root != instanceRoot) {
+         TryFileAction([&] {
+            UpdatePrefabInstance(scene, m_Components, root, applied);
+         });
+      }
+   }
+   scene.UpdateWorldTransforms();
+   std::vector<EntitySnapshot> after;
+   for (const Entity root : instances) {
+      std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(after));
+   }
+   RecordEntitiesEdit(m_Context, std::format("Apply {} to Prefab", GetEntityLabel(scene, instanceRoot)), std::move(before), std::move(after));
+   m_Prefabs.Set(prefabId, std::move(applied));
+   PKZL_LOG_INFO("Applied '{}' to prefab '{}'", GetEntityLabel(scene, instanceRoot), Filesystem::ToUtf8(source->path.generic_u8string()));
+   CompileChangedAssets();
+   CompileAssets({&prefabId, 1});
+}
+
+
+// A prefab is edited as a document of its own, in place of the scene, as Godot does: opened
+// between frames like any scene the asset browser opens.
+void
+Editor::OpenPrefab(const Entity instanceRoot) {
+   const AssetId prefabId = m_World.GetScene().Get<const PrefabInstance>(instanceRoot).Prefab;
+   const AssetSource* source = m_AssetDatabase.FindSource(prefabId);
+   if (source == nullptr) {
+      throw std::runtime_error("The prefab's file cannot be found");
+   }
+   m_SceneOpenRequest = m_AssetDatabase.GetAssetsDirectory() / source->path;
 }
 
 
@@ -1097,6 +1347,12 @@ Editor::Stop() {
       m_Context.selection = {};
    }
    PKZL_LOG_INFO("Stopped playing");
+   if (std::vector<AssetId> prefabs = std::exchange(m_PendingPrefabUpdates, {}); !prefabs.empty()) {
+      std::ranges::sort(prefabs);
+      const auto [first, last] = std::ranges::unique(prefabs);
+      prefabs.erase(first, last);
+      UpdateChangedPrefabs(prefabs);
+   }
 }
 
 
@@ -1351,6 +1607,7 @@ Editor::DrawUi() {
       DockNewPanel(*panel);
       panel->Draw(m_Context);
    }
+   RunPrefabRequest();
    // Windows appearing for the first time take the focus, so the last panel drawn would
    // otherwise be the tab shown in a node it shares.
    if (m_IsViewportFocusRequested) {
@@ -1442,7 +1699,7 @@ Editor::DrawMenuBar() {
       // Checked when this is the project's startup scene. A scene must have been saved to
       // become it, since the project refers to it by its file's id.
       const bool isStartupScene = IsStartupScene();
-      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_SceneId.IsNull())) {
+      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_SceneId.IsNull() && !IsEditingPrefab())) {
          TryFileAction([&] {
             SetStartupScene(isStartupScene ? AssetId() : m_SceneId);
          });
@@ -1779,7 +2036,9 @@ Editor::RunFileAction() {
    }
    const FileAction action = std::exchange(m_FileAction, FileAction::None);
 
-   static constexpr std::array sceneFilters = {FileFilter{.name = "Pikzel scene", .extensions = "pkscene"}};
+   static constexpr std::array sceneFilters = {FileFilter{.name = "Pikzel scene or prefab", .extensions = "pkscene,pkprefab"}};
+   static constexpr std::array sceneSaveFilters = {FileFilter{.name = "Pikzel scene", .extensions = "pkscene"}};
+   static constexpr std::array prefabFilters = {FileFilter{.name = "Pikzel prefab", .extensions = "pkprefab"}};
    // Scenes are usually kept in the project's Assets folder, alongside what they use.
    const std::filesystem::path sceneDirectory = m_ScenePath.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_ScenePath.parent_path();
 
@@ -1792,10 +2051,12 @@ Editor::RunFileAction() {
             break;
          case FileAction::SaveAs: {
             const std::string name = m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.stem());
-            if (auto path = m_FileDialogs.Save(sceneFilters, sceneDirectory, name)) {
+            // A prefab is saved as a prefab, and a scene as a scene.
+            const bool isPrefab = IsEditingPrefab();
+            if (auto path = isPrefab ? m_FileDialogs.Save(prefabFilters, sceneDirectory, name) : m_FileDialogs.Save(sceneSaveFilters, sceneDirectory, name)) {
                // Not every platform's dialog adds the extension of the chosen filter.
                if (!path->has_extension()) {
-                  *path += SceneFileExtension;
+                  *path += isPrefab ? PrefabFileExtension : SceneFileExtension;
                }
                SaveScene(*path);
             }

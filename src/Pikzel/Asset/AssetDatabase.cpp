@@ -72,6 +72,8 @@ constexpr std::string_view s_TextureImporter = "texture";
 constexpr uint32_t s_TextureImporterVersion = 1;
 constexpr std::string_view s_SceneImporter = "scene";
 constexpr uint32_t s_SceneImporterVersion = 1;
+constexpr std::string_view s_PrefabImporter = "prefab";
+constexpr uint32_t s_PrefabImporterVersion = 1;
 
 constexpr std::array<std::string_view, 2> s_ColorSpaceNames = {"linear", "srgb"};
 
@@ -167,6 +169,9 @@ FindImporter(const std::filesystem::path& path) {
    if (extension == SceneFileExtension) {
       return AssetImporter::Scene;
    }
+   if (extension == PrefabFileExtension) {
+      return AssetImporter::Prefab;
+   }
    // The formats DecodeImage reads.
    if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".tga" || extension == ".dds") {
       return AssetImporter::Texture;
@@ -196,6 +201,8 @@ GetImporterName(const AssetImporter importer) {
          return s_TextureImporter;
       case AssetImporter::Scene:
          return s_SceneImporter;
+      case AssetImporter::Prefab:
+         return s_PrefabImporter;
    }
    return s_GltfImporter;
 }
@@ -222,6 +229,8 @@ GetImporterVersion(const AssetImporter importer) {
          return s_TextureImporterVersion;
       case AssetImporter::Scene:
          return s_SceneImporterVersion;
+      case AssetImporter::Prefab:
+         return s_PrefabImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -614,7 +623,7 @@ WriteRecord(const ImportRecord& record) {
 
 std::optional<AssetType>
 ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene, AssetType::Prefab}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -732,6 +741,17 @@ FindTextureSource(const std::filesystem::path& assetsDirectory, const std::files
       return std::nullopt;
    }
    return meta.id;
+}
+
+
+// The number of entities with no parent in the text of a scene file, which has been read as a
+// scene already, so is known to be well formed.
+std::size_t
+CountRootEntities(const std::string_view sceneText) {
+   const Json document = Json::parse(sceneText);
+   return std::ranges::count_if(document.at("entities"), [](const Json& entity) {
+      return !entity.contains("parent");
+   });
 }
 
 
@@ -1127,6 +1147,21 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
          }
          ImportedAsset<SceneAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .text = ReadTextFile(sourcePath)}};
          imported.asset.dependencies = context.readSceneDependencies(imported.asset.text);
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
+         record.dependencies = imported.asset.dependencies;
+      } else if (source.importer == AssetImporter::Prefab) {
+         // A prefab is a scene with one root (see Scene/Prefab.h), compiled as a scene is. Reading
+         // it checks it as a scene; the database checks the root itself, since it needs only the
+         // file's structure, not its components.
+         if (!context.readSceneDependencies) {
+            throw std::runtime_error("this program cannot compile prefabs: it was not given the game's components to read them with");
+         }
+         ImportedAsset<PrefabAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .text = ReadTextFile(sourcePath)}};
+         imported.asset.dependencies = context.readSceneDependencies(imported.asset.text);
+         if (const std::size_t rootCount = CountRootEntities(imported.asset.text); rootCount != 1) {
+            throw std::runtime_error(std::format("a prefab must have exactly one root entity, but this one has {}", rootCount));
+         }
          WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
          record.dependencies = imported.asset.dependencies;

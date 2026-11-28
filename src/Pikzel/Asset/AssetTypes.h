@@ -44,6 +44,7 @@ enum class AssetType : uint8_t {
    BoneMask,
    Ragdoll,
    Scene,
+   Prefab,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -332,6 +333,24 @@ struct SceneAsset {
    std::vector<AssetId> dependencies;
 };
 
+// The extension prefab files are saved with (see Scene/Prefab.h).
+inline constexpr std::string_view PrefabFileExtension = ".pkprefab";
+
+// A prefab as an asset: an entity hierarchy that scenes hold instances of (see Scene/Prefab.h),
+// compiled from a prefab file (.pkprefab). Its id is its file's.
+//
+// A prefab file is a scene file with exactly one root entity, so the compiled form is the same as
+// a scene's: the file's text, which DeserializeScene reads, and the assets it refers to. It is a
+// type of its own, rather than a SceneAsset, so that tools can tell the two apart: a scene is
+// opened or played, a prefab placed in a scene.
+struct PrefabAsset {
+   std::string name;
+   // The prefab file's text, in the scene format.
+   std::string text;
+   // As for SceneAsset.
+   std::vector<AssetId> dependencies;
+};
+
 // An HDR panorama that surrounds a scene: lights it, and is seen behind it. The renderer
 // prepares it for image-based lighting when it is first used (see EnvironmentMaps), which
 // needs the GPU, so the compiled asset holds the panorama itself rather than the prepared
@@ -400,6 +419,11 @@ struct AssetTraits<RagdollAsset> {
 template<>
 struct AssetTraits<SceneAsset> {
    static constexpr AssetType Type = AssetType::Scene;
+};
+
+template<>
+struct AssetTraits<PrefabAsset> {
+   static constexpr AssetType Type = AssetType::Prefab;
 };
 
 }

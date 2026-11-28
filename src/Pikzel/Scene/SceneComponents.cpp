@@ -7,6 +7,7 @@
 #include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/Prefab.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -116,6 +117,18 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&SkyLight::GroundColor>("groundColor", {.hint = FieldHint::Color})
       .Field<&SkyLight::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})
       .Field<&SkyLight::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"});
-}
 
+   // Prefab instances (see Scene/Prefab.h). Kept up to date by the prefab functions, not edited
+   // by hand: the editor shows them as a prefab bar rather than as sections of fields, and scripts
+   // do not see them. The Ids name entities in the prefab, not in the scene, so they have no
+   // FieldHint::Entity, which would have copies remap them.
+   registry.Register<PrefabInstance>("PrefabInstance")
+      .Field<&PrefabInstance::Prefab>("prefab", {.hint = FieldHint::Asset, .isEditable = false, .isRequired = true, .isScriptVisible = false, .assetType = "prefab"})
+      .ListField<&PrefabInstance::Overrides>("overrides", {MakeField<&PrefabOverride::Entity>("entity"), MakeField<&PrefabOverride::Component>("component"), MakeField<&PrefabOverride::Field>("field")}, {.isEditable = false, .isScriptVisible = false})
+      .ListField<&PrefabInstance::RemovedComponents>("removedComponents", {MakeField<&PrefabComponentRemoval::Entity>("entity"), MakeField<&PrefabComponentRemoval::Component>("component")}, {.isEditable = false, .isScriptVisible = false})
+      .ListField<&PrefabInstance::RemovedEntities>("removedEntities", {MakeField<&PrefabEntityRemoval::Entity>("entity")}, {.isEditable = false, .isScriptVisible = false});
+
+   registry.Register<PrefabSource>("PrefabSource")
+      .Field<&PrefabSource::Entity>("entity", {.isEditable = false, .isRequired = true, .isScriptVisible = false});
+}
 }

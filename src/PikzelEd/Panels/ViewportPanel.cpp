@@ -1,4 +1,5 @@
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
@@ -600,12 +601,18 @@ ViewportPanel::OnImGui(EditorContext& context) {
    }
    m_IsCameraMoving = isActive;
 
-   // A model dragged from the asset browser and dropped on the view is added to the scene as
-   // a root, where its file placed it. Placing it under the mouse, on whatever surface is
+   // A model or prefab dragged from the asset browser and dropped on the view is added to the
+   // scene as a root, where its file placed it. Placing it under the mouse, on whatever surface is
    // there, would need the depth of the pixel under it, which picking could provide.
    if (ImGui::BeginDragDropTarget()) {
-      if (const std::optional<AssetId> model = AcceptAssetDrop(context.assetDatabase, AssetType::Model)) {
-         InstantiateModelAsset(context, *model, {});
+      static constexpr std::array types = {AssetType::Model, AssetType::Prefab};
+      if (const std::optional<AssetId> asset = AcceptAssetDrop(context.assetDatabase, types)) {
+         const AssetInfo* info = context.assetDatabase.FindAsset(*asset);
+         if (info != nullptr && info->type == AssetType::Prefab) {
+            InstantiatePrefabAsset(context, *asset, {});
+         } else {
+            InstantiateModelAsset(context, *asset, {});
+         }
       }
       ImGui::EndDragDropTarget();
    }

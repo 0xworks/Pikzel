@@ -257,7 +257,7 @@ ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetId exp
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Scene, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::Prefab, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -1213,6 +1213,21 @@ ReadData(BinaryReader& reader, SceneAsset& asset) {
 }
 
 
+// A prefab is compiled as a scene is (see PrefabAsset).
+void
+WriteData(BinaryWriter& writer, const PrefabAsset& asset) {
+   WriteData(writer, SceneAsset{.name = asset.name, .text = asset.text, .dependencies = asset.dependencies});
+}
+
+
+void
+ReadData(BinaryReader& reader, PrefabAsset& asset) {
+   SceneAsset scene;
+   ReadData(reader, scene);
+   asset = {.name = std::move(scene.name), .text = std::move(scene.text), .dependencies = std::move(scene.dependencies)};
+}
+
+
 template<typename T>
 std::vector<std::byte>
 Serialize(const AssetId id, const T& asset) {
@@ -1304,6 +1319,12 @@ SerializeAsset(const AssetId id, const SceneAsset& asset) {
 }
 
 
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const PrefabAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T
 DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
@@ -1376,6 +1397,7 @@ template AnimationGraphAsset DeserializeAsset<AnimationGraphAsset>(std::span<con
 template BoneMaskAsset DeserializeAsset<BoneMaskAsset>(std::span<const std::byte>, AssetId);
 template RagdollAsset DeserializeAsset<RagdollAsset>(std::span<const std::byte>, AssetId);
 template SceneAsset DeserializeAsset<SceneAsset>(std::span<const std::byte>, AssetId);
+template PrefabAsset DeserializeAsset<PrefabAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -1388,6 +1410,7 @@ template void WriteAssetFile<AnimationGraphAsset>(const std::filesystem::path&, 
 template void WriteAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetId, const BoneMaskAsset&);
 template void WriteAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId, const RagdollAsset&);
 template void WriteAssetFile<SceneAsset>(const std::filesystem::path&, AssetId, const SceneAsset&);
+template void WriteAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId, const PrefabAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -1400,5 +1423,6 @@ template AnimationGraphAsset ReadAssetFile<AnimationGraphAsset>(const std::files
 template BoneMaskAsset ReadAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetId);
 template RagdollAsset ReadAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId);
 template SceneAsset ReadAssetFile<SceneAsset>(const std::filesystem::path&, AssetId);
+template PrefabAsset ReadAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId);
 
 }

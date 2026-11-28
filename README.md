@@ -324,7 +324,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Third person player character and orbit camera, driven by input and root motion
 - [x] Built-in primitive meshes
 - [x] Scenes as assets, with ids and recorded dependencies
-- [ ] Prefabs
+- [x] Prefabs
 
 ### Asset Pipeline
 

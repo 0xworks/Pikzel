@@ -16,9 +16,12 @@
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/MeshBounds.h"
+#include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/PrefabLibrary.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/Icons.h"
@@ -258,13 +261,15 @@ PropertiesPanel::OnImGui(EditorContext& context) {
    if (isChanged) {
       editDescription = "Rename Entity";
    }
+   UpdatePrefabOverrides(context, entity);
+   DrawPrefabBar(context, entity);
    ImGui::Spacing();
 
    // A component removed from its section's menu is removed after the loop, so that nothing
    // is drawn from a component that no longer exists.
    const ComponentDescription* toRemove = nullptr;
    for (const ComponentDescription& description : context.components.GetComponents()) {
-      if (description.type == typeid(Name)) {
+      if (description.type == typeid(Name) || description.type == typeid(PrefabInstance) || description.type == typeid(PrefabSource)) {
          continue;
       }
       void* component = description.tryGet(scene, entity);
@@ -273,11 +278,34 @@ PropertiesPanel::OnImGui(EditorContext& context) {
       }
 
       const ScopedId id(&description);
-      const bool isOpen = Widgets::Section(description.label.c_str());
+      // A component the instance has changed is marked as the asset browser marks a clip with
+      // settings of its own. The ID stays the label's, so the section stays open or closed as the
+      // mark comes and goes.
+      m_OverriddenFields = FindOverriddenFields(description.name);
+      const std::string header = m_OverriddenFields.empty() ? description.label : std::format("{} *###{}", description.label, description.label);
+      const bool isOpen = Widgets::Section(header.c_str());
+      if (!m_OverriddenFields.empty()) {
+         ImGui::SetItemTooltip("%s", m_OverriddenFields.front().empty() ? "Added in this prefab instance" : "Changed in this prefab instance");
+      }
       // Right-clicking the section's header opens its menu. Core components, which every
       // entity has, cannot be removed.
-      if (!description.isCore && ImGui::BeginPopupContextItem("ComponentMenu")) {
-         if (ImGui::MenuItem(PKZL_ICON_TRASH " Remove Component")) {
+      const bool hasMenu = !description.isCore || !m_OverriddenFields.empty();
+      if (hasMenu && ImGui::BeginPopupContextItem("ComponentMenu")) {
+         if (!m_OverriddenFields.empty()) {
+            if (ImGui::MenuItem(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert to Prefab")) {
+               m_PendingRevert = PendingRevert{.entity = entity, .component = std::string(description.name)};
+            }
+            for (const std::string_view fieldName : m_OverriddenFields) {
+               const FieldDescription* field = fieldName.empty() ? nullptr : description.FindField(fieldName);
+               if (field != nullptr && ImGui::MenuItem(std::format(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert {}", field->label).c_str())) {
+                  m_PendingRevert = PendingRevert{.entity = entity, .component = std::string(description.name), .field = std::string(fieldName)};
+               }
+            }
+            if (!description.isCore) {
+               ImGui::Separator();
+            }
+         }
+         if (!description.isCore && ImGui::MenuItem(PKZL_ICON_TRASH " Remove Component")) {
             toRemove = &description;
          }
          ImGui::EndPopup();
@@ -285,6 +313,7 @@ PropertiesPanel::OnImGui(EditorContext& context) {
       if (isOpen) {
          isChanged |= static_cast<bool>(DrawComponent(description, component, context));
       }
+      m_OverriddenFields.clear();
    }
    if (toRemove != nullptr) {
       toRemove->remove(scene, entity);
@@ -300,6 +329,119 @@ PropertiesPanel::OnImGui(EditorContext& context) {
 
    // A widget held down (a drag, a text field being typed in) is an edit still under way.
    m_EditRecorder.End(context, isChanged, ImGui::IsAnyItemActive(), editDescription);
+
+   // Reverting is a step of its own, made once this frame's edit, if any, has been recorded.
+   if (const std::optional<PendingRevert> revert = std::exchange(m_PendingRevert, std::nullopt); revert && scene.IsValid(revert->entity)) {
+      if (revert->component.empty()) {
+         RevertPrefabChanges(context, revert->entity);
+      } else {
+         RevertPrefabChange(context, revert->entity, revert->component, revert->field);
+      }
+   }
+}
+
+
+// Found against the version of the prefab the instance was last updated from, which the editor's
+// PrefabLibrary holds. While a widget is held, the overrides found before it was are kept: the
+// edit is not finished, and the mark should not flicker as a value is dragged past the prefab's.
+void
+PropertiesPanel::UpdatePrefabOverrides(EditorContext& context, const Entity entity) {
+   const Entity root = FindPrefabInstanceRoot(context.scene, entity);
+   if (root != m_InstanceRoot || !ImGui::IsAnyItemActive()) {
+      m_InstanceRoot = root;
+      m_PrefabOverrides = {};
+      const Scene* prefab = root.IsNull() ? nullptr : context.prefabs.Find(context.scene.Get<const PrefabInstance>(root).Prefab);
+      if (prefab != nullptr) {
+         try {
+            m_PrefabOverrides = FindPrefabOverrides(context.scene, context.components, root, *prefab);
+         } catch (const std::exception&) {
+            // An instance that cannot be compared (see BuildExpected) shows no overrides.
+         }
+      }
+   }
+   const PrefabSource* source = context.scene.TryGet<PrefabSource>(entity);
+   m_PrefabSource = source != nullptr && !root.IsNull() ? source->Entity : Id{};
+}
+
+
+std::vector<std::string_view>
+PropertiesPanel::FindOverriddenFields(const std::string_view component) const {
+   std::vector<std::string_view> fields;
+   if (m_PrefabSource.Value == 0) {
+      return fields;
+   }
+   for (const PrefabOverride& entry : m_PrefabOverrides.Overrides) {
+      if (entry.Entity == m_PrefabSource && entry.Component == component) {
+         fields.push_back(entry.Field);
+      }
+   }
+   return fields;
+}
+
+
+// Under the entity's name: which prefab the entity's instance is of, and what can be done with
+// the instance as a whole. Applying writes the prefab's file, and opening replaces the scene being
+// edited, so both are left to the editor (PrefabRequest); reverting is an edit to the scene.
+void
+PropertiesPanel::DrawPrefabBar(EditorContext& context, const Entity entity) {
+   if (m_InstanceRoot.IsNull()) {
+      return;
+   }
+   const AssetId prefabId = context.scene.Get<const PrefabInstance>(m_InstanceRoot).Prefab;
+   const AssetInfo* asset = context.assetDatabase.FindAsset(prefabId);
+   const bool isAvailable = context.prefabs.Contains(prefabId);
+   ImGui::Spacing();
+   {
+      const ScopedColor color(ImGuiCol_Text, isAvailable ? Theme::BrandIndigoLight : Theme::Warning);
+      const std::string name = asset != nullptr ? asset->name : std::format("{}", prefabId);
+      if (!isAvailable) {
+         ImGui::TextWrapped(PKZL_ICON_WARNING " Prefab %s is missing or broken: the instance is kept as it was.", name.c_str());
+      } else if (m_PrefabSource.Value == 0 && entity != m_InstanceRoot) {
+         ImGui::TextWrapped(PKZL_ICON_CUBE " Added to an instance of %s", name.c_str());
+      } else {
+         ImGui::TextWrapped(PKZL_ICON_CUBE " Instance of %s", name.c_str());
+      }
+   }
+   if (entity != m_InstanceRoot) {
+      if (ImGui::SmallButton("Select Instance")) {
+         context.selection = m_InstanceRoot;
+      }
+      ImGui::SameLine();
+   }
+   if (ImGui::SmallButton("Open")) {
+      context.prefabRequest = {.kind = PrefabRequest::Kind::Open, .entity = m_InstanceRoot};
+   }
+   ImGui::SetItemTooltip("Opens the prefab for editing, in place of the scene");
+   if (isAvailable) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Apply")) {
+         context.prefabRequest = {.kind = PrefabRequest::Kind::Apply, .entity = m_InstanceRoot};
+      }
+      ImGui::SetItemTooltip("Makes this instance, with its changes and added entities, the prefab, which every instance then follows");
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Revert")) {
+         m_PendingRevert = PendingRevert{.entity = m_InstanceRoot};
+      }
+      ImGui::SetItemTooltip("Undoes every change made to this instance, and removes the entities added to it");
+   }
+
+   // Components the instance removed have no section to mark, so they are listed here.
+   if (m_PrefabSource.Value != 0) {
+      for (const PrefabComponentRemoval& removal : m_PrefabOverrides.RemovedComponents) {
+         if (removal.Entity != m_PrefabSource) {
+            continue;
+         }
+         const ScopedId id(removal.Component.c_str());
+         {
+            const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+            ImGui::Text("Removed %s", removal.Component.c_str());
+         }
+         ImGui::SameLine();
+         if (ImGui::SmallButton("Restore")) {
+            m_PendingRevert = PendingRevert{.entity = entity, .component = removal.Component};
+         }
+      }
+   }
 }
 
 
@@ -545,9 +687,15 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
       }
       if (field.type == FieldType::List && field.settings.isEditable) {
          result |= DrawListField(field, component, context);
-         continue;
+      } else {
+         result |= DrawFieldOrJoint(field, component, context);
       }
-      result |= DrawFieldOrJoint(field, component, context);
+      // A field the prefab instance overrides is tinted with the accent (its last row, for a list).
+      if (std::ranges::contains(m_OverriddenFields, field.name)) {
+         ImVec4 tint = Theme::Accent;
+         tint.w = 0.25f;
+         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(tint));
+      }
    }
    return result;
 }
@@ -1659,7 +1807,7 @@ PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const ComponentDescription* added = nullptr;
    bool isAnyListed = false;
    for (const ComponentDescription& description : context.components.GetComponents()) {
-      if (description.isCore || description.type == typeid(Name) || description.has(context.scene, context.selection)) {
+      if (description.isCore || description.type == typeid(Name) || description.type == typeid(PrefabInstance) || description.type == typeid(PrefabSource) || description.has(context.scene, context.selection)) {
          continue;
       }
       isAnyListed = true;

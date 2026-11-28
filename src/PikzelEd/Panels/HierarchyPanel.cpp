@@ -1,4 +1,6 @@
 #include "PikzelEd/Panels/HierarchyPanel.h"
+#include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelImGui/AssetDragDrop.h"
@@ -12,6 +14,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -46,6 +49,18 @@ AcceptEntityDrop(const Scene& scene, const Entity newParent) {
    }
    const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EntityPayloadType);
    return payload != nullptr && payload->IsDelivery() ? entity : Entity();
+}
+
+
+// The assets that can be dropped into the scene: models, as new entities, and prefabs, as
+// instances.
+constexpr std::array SceneAssetTypes = {AssetType::Model, AssetType::Prefab};
+
+
+bool
+IsPrefab(const EditorContext& context, const AssetId asset) {
+   const AssetInfo* info = context.assetDatabase.FindAsset(asset);
+   return info != nullptr && info->type == AssetType::Prefab;
 }
 
 }
@@ -110,9 +125,9 @@ HierarchyPanel::OnImGui(EditorContext& context) {
       if (const Entity dropped = AcceptEntityDrop(scene, {}); !dropped.IsNull()) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped};
       }
-      // A model dragged from the asset browser is added as a root.
-      if (const std::optional<AssetId> model = AcceptAssetDrop(context.assetDatabase, AssetType::Model)) {
-         m_PendingEdit = {.kind = PendingEdit::Kind::AddModel, .model = *model};
+      // A model or prefab dragged from the asset browser is added as a root.
+      if (const std::optional<AssetId> asset = AcceptAssetDrop(context.assetDatabase, SceneAssetTypes)) {
+         m_PendingEdit = {.kind = IsPrefab(context, *asset) ? PendingEdit::Kind::AddPrefab : PendingEdit::Kind::AddModel, .model = *asset};
       }
       ImGui::EndDragDropTarget();
    }
@@ -157,14 +172,18 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
       const ImGuiStyle& style = ImGui::GetStyle();
       const ScopedStyle padding(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.ItemSpacing.y * 0.5f));
       const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, 0.0f));
-      const ScopedColor color(ImGuiCol_Text, isNamed ? Theme::Text : Theme::TextDisabled);
+      // Entities of prefab instances are drawn in the accent's lighter shade, as Unity and Godot
+      // mark theirs, so that what follows a prefab can be told from what does not. Entities added
+      // to an instance are not: they are the instance's own.
+      const ImVec4 textColor = !isNamed ? Theme::TextDisabled : (scene.Has<PrefabSource>(entity) ? Theme::BrandIndigoLight : Theme::Text);
+      const ScopedColor color(ImGuiCol_Text, textColor);
       isOpen = ImGui::TreeNodeEx("##Entity", flags, "%s", isNamed ? name->Value.c_str() : UnnamedEntityLabel);
    }
    // Right-clicking selects too, so the context menu acts on what is selected.
    if ((ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
       context.selection = entity;
    }
-   DrawEntityContextMenu(entity);
+   DrawEntityContextMenu(context, entity);
    DrawEntityDragAndDrop(context, entity);
    // Scrolls only if the node is out of view, and then centres it, so there is context
    // around it. The scroll takes effect next frame, when the window is laid out again.
@@ -183,10 +202,24 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
 
 
 void
-HierarchyPanel::DrawEntityContextMenu(const Entity entity) {
+HierarchyPanel::DrawEntityContextMenu(EditorContext& context, const Entity entity) {
    if (!ImGui::BeginPopupContextItem()) {
       return;
    }
+   // Prefab actions first: on an instance's entity, its prefab; on any entity, making one.
+   if (const Entity instanceRoot = FindPrefabInstanceRoot(context.scene, entity); !instanceRoot.IsNull()) {
+      if (instanceRoot != entity && ImGui::MenuItem(PKZL_ICON_CUBE " Select Prefab Instance")) {
+         context.selection = instanceRoot;
+      }
+      if (ImGui::MenuItem(PKZL_ICON_PENCIL_SIMPLE " Open Prefab")) {
+         context.prefabRequest = {.kind = PrefabRequest::Kind::Open, .entity = instanceRoot};
+      }
+   }
+   if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Create Prefab")) {
+      context.prefabRequest = {.kind = PrefabRequest::Kind::Create, .entity = entity};
+   }
+   ImGui::SetItemTooltip("Saves the entity and its descendants as a prefab in Assets/Prefabs, and makes them an instance of it");
+   ImGui::Separator();
    if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Child Entity")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
    }
@@ -230,9 +263,9 @@ HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity
       if (const Entity dropped = AcceptEntityDrop(scene, entity); !dropped.IsNull()) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped, .parent = entity};
       }
-      // A model dropped on an entity is added as its last child.
-      if (const std::optional<AssetId> model = AcceptAssetDrop(context.assetDatabase, AssetType::Model)) {
-         m_PendingEdit = {.kind = PendingEdit::Kind::AddModel, .parent = entity, .model = *model};
+      // A model or prefab dropped on an entity is added as its last child.
+      if (const std::optional<AssetId> asset = AcceptAssetDrop(context.assetDatabase, SceneAssetTypes)) {
+         m_PendingEdit = {.kind = IsPrefab(context, *asset) ? PendingEdit::Kind::AddPrefab : PendingEdit::Kind::AddModel, .parent = entity, .model = *asset};
       }
       ImGui::EndDragDropTarget();
    }
@@ -275,6 +308,9 @@ HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
          break;
       case PendingEdit::Kind::AddModel:
          InstantiateModelAsset(context, edit.model, edit.parent);
+         break;
+      case PendingEdit::Kind::AddPrefab:
+         InstantiatePrefabAsset(context, edit.model, edit.parent);
          break;
    }
 }

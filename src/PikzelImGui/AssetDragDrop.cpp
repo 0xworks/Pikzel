@@ -3,6 +3,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace Pikzel {
@@ -12,6 +13,16 @@ namespace Pikzel {
 // somewhere it cannot go does in the hierarchy.
 std::optional<AssetId>
 AcceptAssetDrop(const AssetDatabase& database, const std::optional<AssetType> type) {
+   if (type) {
+      return AcceptAssetDrop(database, std::span(&*type, 1));
+   }
+   return AcceptAssetDrop(database, std::span<const AssetType>());
+}
+
+
+// An empty types takes assets of any type.
+std::optional<AssetId>
+AcceptAssetDrop(const AssetDatabase& database, const std::span<const AssetType> types) {
    const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(AssetPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
    if (peek == nullptr) {
       return {};
@@ -19,7 +30,7 @@ AcceptAssetDrop(const AssetDatabase& database, const std::optional<AssetType> ty
    AssetId id;
    std::memcpy(&id, peek->Data, sizeof(id));
    const AssetInfo* asset = database.FindAsset(id);
-   if (asset == nullptr || (type && asset->type != *type)) {
+   if (asset == nullptr || (!types.empty() && !std::ranges::contains(types, asset->type))) {
       ImGui::AcceptDragDropPayload(AssetPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
       ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
       return {};

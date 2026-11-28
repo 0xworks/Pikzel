@@ -38,6 +38,7 @@
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scene/World.h"
@@ -53,6 +54,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -176,6 +178,27 @@ FindCompiledScene(const pk::AssetDatabase& database, const std::filesystem::path
 }
 
 
+// Brings the scene's prefab instances up to date with their compiled prefabs (see Scene/Prefab.h),
+// as the editor does when it opens a scene: a scene saved before its prefabs last changed still
+// plays with the change. An instance whose prefab cannot be loaded plays as it was saved.
+void
+UpdatePrefabInstances(pk::Scene& scene, const pk::ComponentRegistry& components, pk::AssetManager& assets) {
+   std::unordered_map<pk::AssetId, pk::Scene> prefabs;
+   const std::size_t updatedCount = pk::UpdatePrefabInstances(scene, components, [&](const pk::AssetId id) -> const pk::Scene* {
+      try {
+         const pk::AssetHandle<pk::PrefabAsset> prefab = assets.Load<pk::PrefabAsset>(id);
+         return &prefabs.emplace(id, pk::DeserializeScene(prefab.Wait().text, components, {})).first->second;
+      } catch (const std::exception& e) {
+         PKZL_LOG_WARN("Prefab {} could not be loaded, so its instances play as they were saved: {}", id, e.what());
+         return nullptr;
+      }
+   });
+   if (updatedCount > 0) {
+      scene.UpdateWorldTransforms();
+   }
+}
+
+
 // Plays the scene, and returns whether everything it needed loaded.
 bool
 Run(const Arguments& arguments) {
@@ -219,7 +242,9 @@ Run(const Arguments& arguments) {
    // it would be relative to the file, which a compiled asset has no notion of; no component of the
    // engine's holds one.
    const pk::AssetHandle<pk::SceneAsset> sceneAsset = assets.Load<pk::SceneAsset>(FindCompiledScene(database, arguments.scenePath));
-   world.SetScene(pk::DeserializeScene(sceneAsset.Wait().text, components, {}));
+   pk::Scene scene = pk::DeserializeScene(sceneAsset.Wait().text, components, {});
+   UpdatePrefabInstances(scene, components, assets);
+   world.SetScene(std::move(scene));
    world.SetSimulating(true);
    PKZL_LOG_INFO("Playing '{}' for {} frames{}", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount, arguments.isWatching ? ", in real time, reloading the scripts when they change" : "");
    const auto start = std::chrono::steady_clock::now();
