@@ -71,11 +71,24 @@ Entity DuplicateEntity(EditorContext& context, Entity entity);
 // any of them.
 void DeleteEntity(EditorContext& context, Entity entity);
 
+// A prefab has exactly one root entity (see GetPrefabRoot), so while one is being edited
+// (EditorContext::isPrefab) its root cannot be deleted or duplicated (the copy would be a second
+// root), and nothing else can become a root. These say what the panels may offer.
+
+// Whether entity is the root of the prefab being edited. False in a scene.
+bool IsPrefabRoot(const EditorContext& context, Entity entity);
+
+// The parent for something added without one, such as a model dropped on the viewport: none in a
+// scene, where it becomes a root, and the root in a prefab, which must keep its one root. Null in
+// a prefab without exactly one root, which nothing can then be added to this way.
+Entity GetTopLevelParent(const EditorContext& context);
+
 // Whether entity can be moved under newParent (null meaning "make it a root"): not under
 // itself or one of its own descendants, which would make the hierarchy a cycle, not where it
-// already is, and not an entity made from a prefab entity, other than an instance's root, since
-// reparenting within instances is not supported yet (see Scene/Prefab.h).
-bool CanReparent(const Scene& scene, Entity entity, Entity newParent);
+// already is, not to the top of a prefab (see IsPrefabRoot), and not an entity made from a
+// prefab entity, other than an instance's root, since reparenting within instances is not
+// supported yet (see Scene/Prefab.h).
+bool CanReparent(const EditorContext& context, Entity entity, Entity newParent);
 
 // Moves entity, with its descendants, to be the last child of newParent, or a root if
 // newParent is null, and records the step. CanReparent must be true.

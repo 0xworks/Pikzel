@@ -34,15 +34,15 @@ namespace {
 // behind it, the whole window, and dropping an entity onto one of its own descendants would
 // make it a root.
 Entity
-AcceptEntityDrop(const Scene& scene, const Entity newParent) {
+AcceptEntityDrop(const EditorContext& context, const Entity newParent) {
    const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
    if (peek == nullptr) {
       return {};
    }
    Id id;
    std::memcpy(&id, peek->Data, sizeof(id));
-   const Entity entity = scene.FindEntity(id);
-   if (entity.IsNull() || !CanReparent(scene, entity, newParent)) {
+   const Entity entity = context.scene.FindEntity(id);
+   if (entity.IsNull() || !CanReparent(context, entity, newParent)) {
       ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
       ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
       return {};
@@ -108,8 +108,9 @@ HierarchyPanel::OnImGui(EditorContext& context) {
       context.selection = {};
    }
 
-   // Right-clicking empty space offers to create a root entity.
-   if (ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+   // Right-clicking empty space offers to create a root entity, except in a prefab, which keeps
+   // its one root (see IsPrefabRoot).
+   if (!context.isPrefab && ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
       if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Entity")) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Create};
       }
@@ -117,17 +118,18 @@ HierarchyPanel::OnImGui(EditorContext& context) {
       ImGui::EndPopup();
    }
 
-   // The whole window is a drop target that makes the dropped entity a root. Where targets
-   // overlap, ImGui gives the drop to the smallest, so an entity's own node takes precedence
-   // over this one.
+   // The whole window is a drop target that makes the dropped entity a root (refused in a
+   // prefab). Where targets overlap, ImGui gives the drop to the smallest, so an entity's own
+   // node takes precedence over this one.
    ImGuiWindow* window = ImGui::GetCurrentWindow();
    if (ImGui::BeginDragDropTargetCustom(window->InnerRect, window->ID)) {
-      if (const Entity dropped = AcceptEntityDrop(scene, {}); !dropped.IsNull()) {
+      if (const Entity dropped = AcceptEntityDrop(context, {}); !dropped.IsNull()) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped};
       }
-      // A model or prefab dragged from the asset browser is added as a root.
+      // A model or prefab dragged from the asset browser is added as a root, or under a prefab's
+      // root.
       if (const std::optional<AssetId> asset = AcceptAssetDrop(context.assetDatabase, SceneAssetTypes)) {
-         m_PendingEdit = {.kind = IsPrefab(context, *asset) ? PendingEdit::Kind::AddPrefab : PendingEdit::Kind::AddModel, .model = *asset};
+         m_PendingEdit = {.kind = IsPrefab(context, *asset) ? PendingEdit::Kind::AddPrefab : PendingEdit::Kind::AddModel, .parent = GetTopLevelParent(context), .model = *asset};
       }
       ImGui::EndDragDropTarget();
    }
@@ -226,11 +228,15 @@ HierarchyPanel::DrawEntityContextMenu(EditorContext& context, const Entity entit
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
    }
    DrawCreatePrimitiveMenu("Create Child Primitive", entity);
-   if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D")) {
+   const bool isPrefabRoot = IsPrefabRoot(context, entity);
+   if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D", false, !isPrefabRoot)) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Duplicate, .entity = entity};
    }
-   if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del")) {
+   if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, !isPrefabRoot)) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Delete, .entity = entity};
+   }
+   if (isPrefabRoot) {
+      ImGui::SetItemTooltip("A prefab has exactly one root entity, which cannot be deleted or duplicated");
    }
    ImGui::EndPopup();
 }
@@ -262,7 +268,7 @@ HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity
       ImGui::EndDragDropSource();
    }
    if (ImGui::BeginDragDropTarget()) {
-      if (const Entity dropped = AcceptEntityDrop(scene, entity); !dropped.IsNull()) {
+      if (const Entity dropped = AcceptEntityDrop(context, entity); !dropped.IsNull()) {
          m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped, .parent = entity};
       }
       // A model or prefab dropped on an entity is added as its last child.

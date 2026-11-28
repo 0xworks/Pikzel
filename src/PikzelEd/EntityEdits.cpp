@@ -341,8 +341,31 @@ DeleteEntity(EditorContext& context, const Entity entity) {
 
 
 bool
-CanReparent(const Scene& scene, const Entity entity, const Entity newParent) {
+IsPrefabRoot(const EditorContext& context, const Entity entity) {
+   return context.isPrefab && context.scene.GetParent(entity).IsNull();
+}
+
+
+Entity
+GetTopLevelParent(const EditorContext& context) {
+   if (!context.isPrefab) {
+      return {};
+   }
+   try {
+      return GetPrefabRoot(context.scene);
+   } catch (const std::exception&) {
+      return {};
+   }
+}
+
+
+bool
+CanReparent(const EditorContext& context, const Entity entity, const Entity newParent) {
+   const Scene& scene = context.scene;
    if (newParent == entity || scene.GetParent(entity) == newParent) {
+      return false;
+   }
+   if (context.isPrefab && newParent.IsNull()) {
       return false;
    }
    if (IsPrefabEntity(scene, entity) && !scene.Has<PrefabInstance>(entity)) {
@@ -357,7 +380,7 @@ CanReparent(const Scene& scene, const Entity entity, const Entity newParent) {
 void
 ReparentEntity(EditorContext& context, const Entity entity, const Entity newParent) {
    Scene& scene = context.scene;
-   assert(CanReparent(scene, entity, newParent) && "ReparentEntity() needs a move CanReparent allows");
+   assert(CanReparent(context, entity, newParent) && "ReparentEntity() needs a move CanReparent allows");
 
    SceneEdit edit{.description = std::format("Reparent {}", GetEntityLabel(scene, entity))};
    std::optional<EntitySnapshot> before = CaptureEntity(scene, context.components, entity);

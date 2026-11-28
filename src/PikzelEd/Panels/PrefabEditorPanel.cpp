@@ -268,7 +268,8 @@ PrefabEditorPanel::HandleShortcuts() {
       case HistoryAction::None:
          break;
    }
-   const bool hasSelection = context.scene.IsValid(context.selection);
+   // The prefab's root is kept (see IsPrefabRoot), so the shortcuts leave it alone.
+   const bool hasSelection = context.scene.IsValid(context.selection) && !IsPrefabRoot(context, context.selection);
    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) {
       Save();
    }

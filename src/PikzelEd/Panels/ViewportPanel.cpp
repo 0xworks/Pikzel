@@ -602,16 +602,17 @@ ViewportPanel::OnImGui(EditorContext& context) {
    m_IsCameraMoving = isActive;
 
    // A model or prefab dragged from the asset browser and dropped on the view is added to the
-   // scene as a root, where its file placed it. Placing it under the mouse, on whatever surface is
-   // there, would need the depth of the pixel under it, which picking could provide.
+   // scene as a root, or under a prefab's root (see GetTopLevelParent), where its file placed it.
+   // Placing it under the mouse, on whatever surface is there, would need the depth of the pixel
+   // under it, which picking could provide.
    if (ImGui::BeginDragDropTarget()) {
       static constexpr std::array types = {AssetType::Model, AssetType::Prefab};
       if (const std::optional<AssetId> asset = AcceptAssetDrop(context.assetDatabase, types)) {
          const AssetInfo* info = context.assetDatabase.FindAsset(*asset);
          if (info != nullptr && info->type == AssetType::Prefab) {
-            InstantiatePrefabAsset(context, *asset, {});
+            InstantiatePrefabAsset(context, *asset, GetTopLevelParent(context));
          } else {
-            InstantiateModelAsset(context, *asset, {});
+            InstantiateModelAsset(context, *asset, GetTopLevelParent(context));
          }
       }
       ImGui::EndDragDropTarget();
