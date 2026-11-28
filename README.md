@@ -112,12 +112,12 @@ Planned subsystems include:
 
 ### Editor
 
-The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser, a material editor, a clip viewer, a bone mask editor, a ragdoll editor and an animation graph editor, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)).
+The editor, PikzelEd, provides development and authoring tools built using Dear ImGui. It currently has a dockable layout with a scene viewport with transform gizmos, an entity hierarchy, a properties panel, an asset browser with thumbnails, a prefab editor, a material editor, a clip viewer, a bone mask editor, a ragdoll editor and an animation graph editor, with undo and redo throughout, and works on a project of source assets that it compiles as they change (see [docs/Editor.md](docs/Editor.md)). Prefabs are made from entities in the hierarchy, placed by dragging them into the scene, and edited in a panel of their own beside it; their instances keep their own changes as overrides, which can be applied to the prefab or reverted.
 
 Planned functionality includes:
 
 - Physics, animation and AI debug views
-- Asset thumbnails and management
+- Moving assets between folders
 - Performance profiling
 
 ### Asset Compiler
@@ -132,13 +132,13 @@ glTF and FBX models, including skeletons and animation clips with root motion ex
 
 ## Rendering
 
-The renderer is built on NVIDIA NRI, with Vulkan always available and D3D12 optional, and Slang shaders (see [docs/Renderer.md](docs/Renderer.md) and [docs/SceneRenderer.md](docs/SceneRenderer.md)). Materials follow the [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) surface model: base and specular layers with F82-tint metals and multiple-scattering compensation, and optional coat, fuzz, thin film, anisotropy and transmission (see [docs/Lighting.md](docs/Lighting.md) and [docs/OpenPbrPlan.md](docs/OpenPbrPlan.md)). glTF materials are mapped onto OpenPBR on import, and materials of a project's own are edited in the editor and can override a mesh's material per instance. Lighting is in physical units, with image-based lighting from HDR environments, cascaded and local light shadows, and a camera exposure. The scene is drawn into an HDR target and finished by bloom and tone mapping.
+The renderer is built on NVIDIA NRI, with Vulkan always available and D3D12 optional, and Slang shaders (see [docs/Renderer.md](docs/Renderer.md) and [docs/SceneRenderer.md](docs/SceneRenderer.md)). Materials follow the [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) surface model: base and specular layers with F82-tint metals and multiple-scattering compensation, and optional coat, fuzz, thin film, anisotropy and transmission (see [docs/Lighting.md](docs/Lighting.md) and [docs/OpenPbrPlan.md](docs/OpenPbrPlan.md)). glTF materials are mapped onto OpenPBR on import, and materials of a project's own are edited in the editor and can override a mesh's material per instance. Lighting is in physical units, with image-based lighting from HDR environments, cascaded and local light shadows, and a camera exposure. The scene is drawn into an HDR target, optionally multisampled with alpha to coverage for cut-out materials, and finished by bloom and tone mapping.
 
 Still to come: subsurface scattering, automatic exposure, reflection probes, clustered lighting for many lights, GPU-driven rendering, and ray tracing.
 
 ## Animation and IK
 
-Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim, FABRIK, CCD and damped least squares solvers, the last two within swing and twist joint limits shared with ragdolls and DLS with several weighted constraints, usable on their own or as animation graph nodes, and foot placement plants characters' feet on slopes and steps (see [docs/IK.md](docs/IK.md)). Characters are posed in parallel on the engine's job system, with the same results on any number of threads. A character can hand its pose to a ragdoll and blend back to animation afterwards, choosing a get-up clip by which way it lies, or keep animating with a powered ragdoll that reels under hits and recovers (see [Physics](#physics)).
+Animation is a major focus of the engine, and is a custom system rather than a third-party one (see [docs/Animation.md](docs/Animation.md)). It has skeletal animation and GPU skinning, clips with root motion and events, blending, layers and bone masks, blend spaces, state machines and animation graphs authored in the editor, played by characters and debugged live, and sockets that attach objects to joints. Clips made for one skeleton play on another through retargeting, which matches joints by name and corrects for differences in orientation and proportion; graph IK chains, bone masks and sockets follow the same joint map. IK has two-bone, aim, FABRIK, CCD and damped least squares solvers, the last two within swing and twist joint limits shared with ragdolls and DLS with several weighted constraints, usable on their own or as animation graph nodes, and foot placement plants characters' feet on slopes and steps (see [docs/IK.md](docs/IK.md)). Jiggle bones add spring-driven secondary motion to tails, ears and ponytails, kept out of the body by colliders. Characters are posed in parallel on the engine's job system, with the same results on any number of threads. A character can hand its pose to a ragdoll and blend back to animation afterwards, choosing a get-up clip by which way it lies, or keep animating with a powered ragdoll that reels under hits and recovers (see [Physics](#physics)).
 
 Still to come:
 
@@ -324,7 +324,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Third person player character and orbit camera, driven by input and root motion
 - [x] Built-in primitive meshes
 - [x] Scenes as assets, with ids and recorded dependencies
-- [x] Prefabs
+- [x] Prefabs, with overrides and a prefab editor
+- [ ] Nested prefabs and prefab variants
 
 ### Asset Pipeline
 
@@ -359,7 +360,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Asset preview editors, and gizmos for jiggle and ragdoll colliders
 - [ ] Unsaved-change tracking
 - [ ] Viewport icons for lights and other mesh-less entities
-- [ ] Asset thumbnails, moving and renaming assets
+- [x] Asset thumbnails, renaming and deleting assets
+- [ ] Moving assets between folders
 - [ ] Multiple viewports
 - [ ] Physics, animation and AI debug views
 - [ ] Profiler view
