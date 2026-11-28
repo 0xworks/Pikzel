@@ -27,6 +27,8 @@ GetAssetTypeName(const AssetType type) {
          return "ragdoll";
       case AssetType::Scene:
          return "scene";
+      case AssetType::Prefab:
+         return "prefab";
    }
    return "unknown asset type";
 }

@@ -576,3 +576,14 @@ TEST_CASE("Compiled scenes round-trip, and are rejected as another type", "[asse
    CHECK(loaded.dependencies == scene.dependencies);
    CHECK_THROWS_AS(pk::DeserializeAsset<pk::BoneMaskAsset>(data, s_Id), std::runtime_error);
 }
+
+
+TEST_CASE("Compiled prefabs round-trip, and are rejected as scenes", "[asset][file][scene]") {
+   const pk::PrefabAsset prefab{.name = "Crate", .text = R"({"format": "Pikzel Scene", "version": 2, "entities": []})", .dependencies = {s_OtherId}};
+   const std::vector<std::byte> data = pk::SerializeAsset(s_Id, prefab);
+   const pk::PrefabAsset loaded = pk::DeserializeAsset<pk::PrefabAsset>(data, s_Id);
+   CHECK(loaded.name == "Crate");
+   CHECK(loaded.text == prefab.text);
+   CHECK(loaded.dependencies == prefab.dependencies);
+   CHECK_THROWS_AS(pk::DeserializeAsset<pk::SceneAsset>(data, s_Id), std::runtime_error);
+}

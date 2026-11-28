@@ -237,6 +237,7 @@ target_sources(
       Scene/Components/Identity.h
       Scene/Components/Light.h
       Scene/Components/MeshInstance.h
+      Scene/Components/Prefab.h
       Scene/Components/Ragdoll.h
       Scene/Components/SkeletonPose.h
       Scene/Components/Socket.h
@@ -253,6 +254,8 @@ target_sources(
       Scene/MeshBounds.cpp
       Scene/ModelInstantiation.h
       Scene/ModelInstantiation.cpp
+      Scene/Prefab.h
+      Scene/Prefab.cpp
       Scene/PrimitiveInstantiation.h
       Scene/PrimitiveInstantiation.cpp
       Scene/FootPlacementSystem.h

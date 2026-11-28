@@ -1,6 +1,6 @@
 // PikzelEd: the Pikzel editor.
 //
-//    PikzelEd [<project directory> [scene.pkscene]] [--d3d12]
+//    PikzelEd [<project directory> [scene.pkscene | prefab.pkprefab]] [--d3d12]
 //
 // Opens the project, a directory with an Assets folder holding its source files, and the scene file if one is
 // given. Without a project, a launcher window asks for one: a recent project, a new one, or one browsed for.
@@ -9,6 +9,7 @@
 // panoramas light it through the SkyLight component.
 // In the viewport, left drag orbits, middle drag pans, the mouse wheel zooms, and holding the right button flies.
 
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/SceneSerializer.h"
@@ -30,7 +31,7 @@ namespace pk = Pikzel;
 
 namespace {
 
-constexpr std::string_view s_Usage = "Usage: PikzelEd [<project directory> [scene.pkscene]] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: PikzelEd [<project directory> [scene.pkscene | prefab.pkprefab]] [--d3d12]";
 
 
 pk::EditorSettings
@@ -42,7 +43,7 @@ ParseArguments(const std::span<char*> arguments) {
          settings.api = pk::GraphicsApi::D3D12;
       } else if (argument.starts_with("--")) {
          throw std::runtime_error(std::format("Unknown option '{}'. {}", argument, s_Usage));
-      } else if (std::filesystem::path(argument).extension() == pk::SceneFileExtension) {
+      } else if (const std::filesystem::path extension = std::filesystem::path(argument).extension(); extension == pk::SceneFileExtension || extension == pk::PrefabFileExtension) {
          settings.scenePath = argument;
       } else if (settings.projectPath.empty()) {
          settings.projectPath = argument;

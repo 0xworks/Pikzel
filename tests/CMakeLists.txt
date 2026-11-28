@@ -90,6 +90,7 @@ target_sources(
       Scene/EntityReferenceTests.cpp
       Scene/EntitySnapshotTests.cpp
       Scene/MeshBoundsTests.cpp
+      Scene/PrefabTests.cpp
       Scene/FootPlacementTests.cpp
       Scene/JiggleSystemTests.cpp
       Scene/RagdollSystemTests.cpp

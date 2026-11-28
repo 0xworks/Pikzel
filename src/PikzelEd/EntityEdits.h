@@ -3,6 +3,11 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Scene/Entity.h"
+#include "Pikzel/Scene/EntitySnapshot.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
 
 // Edits to the scene's set of entities and their hierarchy, made by the user from the editor's
 // menus and panels, each recorded as one undo step (see UndoHistory.h).
@@ -35,6 +40,28 @@ Entity CreatePrimitive(EditorContext& context, PrimitiveShape shape, Entity pare
 // why, if the model fails to load.
 Entity InstantiateModelAsset(EditorContext& context, AssetId model, Entity parent);
 
+// Creates an instance of the prefab asset with id prefab (see InstantiatePrefab), under parent or
+// as a root if parent is null, selects its root and records the step. The prefab comes from the
+// context's PrefabLibrary, loading it if need be. Returns null, having logged why, if it cannot be
+// loaded.
+Entity InstantiatePrefabAsset(EditorContext& context, AssetId prefab, Entity parent);
+
+// Reverts the change the instance entity is part of has made to one component of entity (see
+// RevertPrefabOverride): just field, or the whole component if field is empty. Records the step.
+void RevertPrefabChange(EditorContext& context, Entity entity, std::string_view component, std::string_view field);
+
+// Reverts every change made to the instance whose root is instanceRoot, its added entities
+// included (see RevertPrefabInstance), and records the step.
+void RevertPrefabChanges(EditorContext& context, Entity instanceRoot);
+
+// Records one step from the states of a set of entities before and after a change that may have
+// created, destroyed or moved any of them, such as updating a prefab instance: an entity in only
+// before was destroyed, one in only after created. The changes are put in an order that restores
+// parents before their children both ways (undoing and redoing), whichever hierarchy each side
+// had. Entities captured more than once on a side (an instance inside another, captured with
+// both) count once.
+void RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after);
+
 // Copies entity and all of its descendants (see InstantiateCopies), as the last child of
 // entity's parent, selects the copy and records the step. References within the copied subtree
 // point at the copies; references to anything else still point where they did.
@@ -45,8 +72,9 @@ Entity DuplicateEntity(EditorContext& context, Entity entity);
 void DeleteEntity(EditorContext& context, Entity entity);
 
 // Whether entity can be moved under newParent (null meaning "make it a root"): not under
-// itself or one of its own descendants, which would make the hierarchy a cycle, and not where
-// it already is.
+// itself or one of its own descendants, which would make the hierarchy a cycle, not where it
+// already is, and not an entity made from a prefab entity, other than an instance's root, since
+// reparenting within instances is not supported yet (see Scene/Prefab.h).
 bool CanReparent(const Scene& scene, Entity entity, Entity newParent);
 
 // Moves entity, with its descendants, to be the last child of newParent, or a root if

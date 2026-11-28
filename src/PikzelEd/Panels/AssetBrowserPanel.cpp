@@ -136,6 +136,8 @@ GetAssetTypeIcon(const AssetType type) {
          return DuotoneIcons::PersonSimple;
       case AssetType::Scene:
          return DuotoneIcons::FilmSlate;
+      case AssetType::Prefab:
+         return DuotoneIcons::Package;
    }
    return DuotoneIcons::File;
 }
@@ -161,6 +163,8 @@ GetImporterIcon(const AssetImporter importer) {
          return DuotoneIcons::Image;
       case AssetImporter::Scene:
          return DuotoneIcons::FilmSlate;
+      case AssetImporter::Prefab:
+         return DuotoneIcons::Package;
    }
    return DuotoneIcons::File;
 }
@@ -210,19 +214,21 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
                return "Texture";
             case AssetImporter::Scene:
                return "Scene";
+            case AssetImporter::Prefab:
+               return "Prefab";
          }
    }
    return "File";
 }
 
 
-// Whether an asset of this type can be dragged anywhere: a model into the scene, an
+// Whether an asset of this type can be dragged anywhere: a model or prefab into the scene, an
 // environment, clip or animation graph onto the component that uses it, a clip or bone mask
 // onto an animation graph's node, a skeleton onto a bone mask, a material onto a mesh's material
 // slot, and a texture onto a material's.
 bool
 IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture || type == AssetType::Ragdoll;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture || type == AssetType::Ragdoll || type == AssetType::Prefab;
 }
 
 
@@ -257,6 +263,8 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
                return "Double-click to look at it in the asset viewer; drag it onto a material's texture slot of the same color space.";
             case AssetImporter::Scene:
                return "Double-click to open the scene, in place of the one being edited.";
+            case AssetImporter::Prefab:
+               return "Double-click to edit the prefab, in place of the scene; drag it into the viewport or the hierarchy to add an instance of it.";
             default:
                return std::nullopt;
          }
@@ -1297,7 +1305,9 @@ AssetBrowserPanel::OpenItem(const Item& item) {
             case AssetImporter::Ragdoll:
                m_Callbacks.onOpenRagdoll(item.source->id);
                break;
+            // A prefab is edited as a scene is, as the document open in the editor.
             case AssetImporter::Scene:
+            case AssetImporter::Prefab:
                m_Callbacks.onOpenScene(assets / item.path);
                break;
             // A panorama or image is looked at as the asset it compiles to.

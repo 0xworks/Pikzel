@@ -20,7 +20,9 @@ namespace Pikzel {
 //  - right-clicking an entity offers to create a child of it (empty, or a primitive shape) or
 //    delete it, and right-clicking empty space offers to create a root entity or primitive;
 //  - dragging an entity onto another makes it that entity's last child, and dragging it onto
-//    empty space makes it a root.
+//    empty space makes it a root;
+//  - an entity's menu makes a prefab of it, and an instance's entities are drawn in another
+//    color, with their menus offering to open the prefab (see Scene/Prefab.h).
 // Siblings cannot be reordered by dragging, because the scene keeps no sibling order of its
 // own yet: an entity moved to a new parent always becomes its last child.
 class HierarchyPanel final : public Panel {
@@ -43,13 +45,14 @@ private:
          Delete,
          Reparent,
          AddModel,
+         AddPrefab,
       };
       Kind kind = Kind::None;
       // The entity to duplicate, delete or move. Unused for Create.
       Entity entity;
       // The parent to create under or move to. Null for a root.
       Entity parent;
-      // The model asset to add, for AddModel.
+      // The model or prefab asset to add, for AddModel and AddPrefab.
       AssetId model;
       // The shape to create, for CreatePrimitive.
       PrimitiveShape shape = PrimitiveShape::Box;
@@ -59,7 +62,7 @@ private:
    void DrawCreatePrimitiveMenu(const char* label, Entity parent);
 
    void DrawEntity(EditorContext& context, Entity entity);
-   void DrawEntityContextMenu(Entity entity);
+   void DrawEntityContextMenu(EditorContext& context, Entity entity);
    void DrawEntityDragAndDrop(const EditorContext& context, Entity entity);
    void ApplyPendingEdit(EditorContext& context);
 

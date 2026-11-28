@@ -84,6 +84,7 @@ Scene files are JSON, with the extension `.pkscene`:
 | `WorldTransform` | Not saved. Derived, and recomputed after loading. |
 | `Light` | `Light` component. `range` is left out when the light has none. |
 | `MeshInstance` | `MeshInstance` component: the mesh's asset id, and any material overrides, by submesh. |
+| `PrefabInstance`, `PrefabSource` | Components like any other: a prefab instance's prefab and overrides, on its root, and the prefab entity each of its entities was made from. The instance's entities are saved whole beside them (see [Scene.md](Scene.md#prefabs)). |
 
 The serializer knows none of these types. It saves every component whose type is in the `ComponentRegistry` it is given, writing each field according to its `FieldType` (see [ComponentReflection.md](ComponentReflection.md)), so a subsystem or game makes its components saveable by registering them, without the serializer depending on it. Components of unregistered types are not saved. Fields are written in the order they were registered, and loading accepts them in any order. A field described with `isSaved = false`, runtime state, is never written, and one described with `isRequired`, such as a `MeshInstance`'s `mesh`, makes loading fail if it is absent.
 
@@ -169,6 +170,6 @@ Before the asset system, a `MeshInstance` recorded a model file path and a mesh 
 
 ## Not yet
 
-- **Prefabs**, and the stable identities for nodes inside imported models that they need (see [Scene.md](Scene.md#instantiating-models)).
+- **Stable identities for nodes inside imported models** (see [Scene.md](Scene.md#instantiating-models)), which prefabs have for their own entities but models do not.
 - **Scene settings**, such as exposure, which belongs to the editor for now and is not saved. (The environment is a component, so it is saved like any other.)
 - **A binary runtime format**, produced by the asset compiler, for fast loading in shipped games. Scenes are compiled as assets already, but the compiled form is the file's text (see [Scenes](AssetSystem.md#scenes) in AssetSystem.md).

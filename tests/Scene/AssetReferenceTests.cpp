@@ -189,3 +189,41 @@ TEST_CASE("A scene saved since the last refresh is given its id at once, and kee
    CHECK_THROWS_AS(database.ReadOrCreateSourceId(project / "Elsewhere.pkscene"), std::runtime_error);
    CHECK_THROWS_AS(database.ReadOrCreateSourceId(project / "Assets" / "Notes.txt"), std::runtime_error);
 }
+
+
+TEST_CASE("Prefab files compile into prefab assets, and must have one root", "[scene][asset][database][prefab]") {
+   pk::JobPool jobs;
+   const TemporaryDirectory directory("DatabasePrefab");
+   const std::filesystem::path project = directory.GetPath();
+   const pk::ComponentRegistry registry = CreateRegistry();
+
+   pk::Scene crate;
+   const pk::Entity root = crate.CreateEntity("Crate");
+   crate.Add<pk::MeshInstance>(crate.CreateEntity("Body", root), pk::MeshInstance{.Mesh = s_Mesh});
+   const std::string text = pk::SerializeScene(crate, registry, {});
+   WriteText(project / "Assets" / "Crate.pkprefab", text);
+   // A scene file of several roots is not a prefab.
+   WriteText(project / "Assets" / "Broken.pkprefab", pk::SerializeScene(CreateScene(), registry, {}));
+
+   pk::AssetDatabase database(project, pk::MakeSceneDependencyReader(registry));
+   database.Refresh();
+   database.CompileStale(jobs);
+   const pk::AssetSource* source = database.FindSource(std::filesystem::path("Crate.pkprefab"));
+   REQUIRE(source != nullptr);
+   CHECK(source->importer == pk::AssetImporter::Prefab);
+   CHECK(source->state == pk::AssetSourceState::Compiled);
+   REQUIRE(source->assets.size() == 1);
+   CHECK(source->assets[0].type == pk::AssetType::Prefab);
+   CHECK(source->dependencies == std::vector<pk::AssetId>{s_Mesh});
+
+   const pk::AssetSource* broken = database.FindSource(std::filesystem::path("Broken.pkprefab"));
+   REQUIRE(broken != nullptr);
+   CHECK(broken->state == pk::AssetSourceState::Failed);
+   CHECK(broken->error.find("exactly one root") != std::string::npos);
+
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
+   const pk::AssetHandle<pk::PrefabAsset> handle = manager.Load<pk::PrefabAsset>(source->id);
+   CHECK(handle.Wait().text == text);
+   CHECK(handle.Wait().name == "Crate");
+}

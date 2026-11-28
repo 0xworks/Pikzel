@@ -12,6 +12,7 @@ namespace Pikzel {
 class AssetDatabase;
 class AssetManager;
 class ComponentRegistry;
+class PrefabLibrary;
 class Scene;
 class ScriptSystem;
 class UndoHistory;
@@ -26,12 +27,29 @@ struct ScriptClassDescription;
 // Panels never talk to each other directly. The hierarchy sets the selection and the
 // properties panel shows it, without either knowing the other exists, so a panel can be added,
 // removed or studied on its own.
+// A prefab action that writes files or compiles (see Editor), which a panel asks for and the
+// editor carries out between frames: making a prefab from an entity, applying an instance to its
+// prefab, or opening an instance's prefab for editing.
+struct PrefabRequest {
+   enum class Kind {
+      None,
+      Create,
+      Apply,
+      Open,
+   };
+   Kind kind = Kind::None;
+   // The entity to make a prefab from, or the root of the instance to apply or open.
+   Entity entity;
+};
+
 struct EditorContext {
    Scene& scene;
    const ComponentRegistry& components;
    UndoHistory& history;
    const AssetDatabase& assetDatabase;
    AssetManager& assetManager;
+   // The prefabs the scene's instances were last updated from (see PrefabLibrary.h).
+   PrefabLibrary& prefabs;
    // The project's collision layers (see Physics/CollisionLayers.h), for showing a layer by name.
    const CollisionLayers& collisionLayers;
    // The full names of the script classes in the project's scripts, sorted, for choosing a Script
@@ -51,6 +69,8 @@ struct EditorContext {
    // Whether the game has the mouse and keyboard (see "Play mode" in Editor.h). Panels leave keys
    // alone while it does, so that W moves the character rather than switching the gizmo.
    bool isInputCaptured = false;
+   // Set by a panel, carried out and cleared by the editor.
+   PrefabRequest prefabRequest;
 };
 
 // The type of the drag and drop payload for an entity dragged from the hierarchy, which other

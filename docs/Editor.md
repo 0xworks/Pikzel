@@ -37,7 +37,8 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | `SnapshotHistory` | `PikzelEd/SnapshotHistory.h` | Undo and redo for an asset editor's edited copy, as whole-value snapshots. |
 | `DrawHistoryButtons`, `ReadHistoryShortcuts` | `PikzelEd/HistoryControls.h` | The undo and redo buttons and shortcuts the asset editors share. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
-| `CreateEntity`, `DuplicateEntity`, `DeleteEntity`, `ReparentEntity` | `PikzelEd/EntityEdits.h` | Creating, duplicating, deleting and reparenting entities, each as one undo step. |
+| `CreateEntity`, `DuplicateEntity`, `DeleteEntity`, `ReparentEntity` | `PikzelEd/EntityEdits.h` | Creating, duplicating, deleting and reparenting entities, each as one undo step; also adding prefab instances and reverting their overrides. |
+| `PrefabLibrary` | `PikzelEd/PrefabLibrary.h` | The prefabs the scene has instances of, as the instances last followed them (see [Prefabs](#prefabs)). |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |
 | `SelectionOutline` | `PikzelEd/SelectionOutline.h` | Draws an outline around the selection in the viewport. |
 | `HierarchyPanel` | `PikzelEd/Panels/HierarchyPanel.h` | The entity tree; sets the selection; creates, deletes and reparents entities. |
@@ -413,7 +414,25 @@ A saved scene refers to its meshes by asset id. After opening one, the editor re
 
 The sky light is saved with the scene, as a component (see [SceneRenderer.md](SceneRenderer.md#sky-light)). The viewport's exposure belongs to the editor, not the scene, so it is not saved.
 
+## Prefabs
+
+Prefabs (see [Scene.md](Scene.md#prefabs)) are made, placed and edited from the hierarchy, the properties panel and the asset browser:
+
+- **Create Prefab**, on any entity's menu in the hierarchy, writes the entity and its descendants to `Assets/Prefabs/<name>.pkprefab` and makes them an instance of it, as one undo step.
+- **Placing.** A prefab dragged from the asset browser into the viewport or onto the hierarchy adds an instance, as a model is added.
+- **Instances** are drawn in the hierarchy in the accent's lighter shade, except entities added to them. The properties panel shows a bar under the entity's name naming the prefab, with **Open**, **Apply** and **Revert**. Components the instance has changed are marked `*`, and the fields changed are tinted; a component header's menu reverts the component, or one field. Components the instance removed are listed in the bar, each with **Restore**.
+- **Open** (also double-clicking a prefab in the asset browser) opens the prefab as the editor's document, in place of the scene, as Godot does. It is edited and saved like a scene, except that it must keep one root to be saved and it cannot be the startup scene. Saving it compiles it, and the instances in any scene follow it when that scene is next open.
+- **Apply** makes the instance, with its changes and added entities, the prefab: it writes the file and updates the scene's other instances at once.
+
+**Following a changed prefab.** When a compile changes a prefab, the editor updates the scene's instances of it, keeping their overrides, as one undo step. Overrides are found by comparing an instance with the prefab as the instance last followed it (see [Scene.md](Scene.md#prefabs)), and by then the asset manager has only the new version, so the editor keeps the versions its instances follow (`PrefabLibrary`). On a change it takes the old version out, records each instance's overrides against it, then loads the new one and updates the instances. Saving the scene records overrides first too, against the version kept, so they are saved with it. Opening a scene brings its instances up to date with the prefabs as compiled. While playing, updates wait until play stops, since Stop would undo them.
+
+**Overrides found each frame.** The properties panel compares the selected entity's instance with its prefab each frame no widget is held (`FindPrefabOverrides`), rather than tracking changes as they are made. That keeps the marks right whatever changed the instance, including undo and scripts, at the cost of a comparison per frame for the one instance selected, which is small. While a widget is held the marks found before it are kept, so they do not flicker as a value is dragged past the prefab's.
+
+**Undo.** Creating, applying, reverting and following a prefab are steps like any other, holding snapshots of every entity of the instances involved (`RecordEntitiesEdit`). Undoing puts the scene back, but not the prefab's file: undoing Apply leaves the prefab as applied, and the instance then shows as overriding it.
+
 ## Not yet
+
+- **Prefabs**: nested prefabs and variants (see [Scene.md](Scene.md#not-yet)); editing a prefab in context, with the scene around it; and applying one override, rather than the whole instance, to the prefab. An entity of an instance cannot be reparented outside it, since the instance would not know where it went.
 
 - **Unsaved changes**: tracking whether the scene has changed since it was saved, and asking before closing it, opening another, or closing the project. Every edit now goes through the undo history, so the scene is unchanged exactly when the history is back at the step it was saved at.
 - **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.

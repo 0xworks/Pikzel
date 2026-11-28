@@ -68,9 +68,10 @@
 //    material .pkmat      a MaterialAsset: the material, checked (see MaterialFile.h)
 //    ragdoll .pkragdoll   a RagdollAsset: the ragdoll, checked (see RagdollFile.h)
 //    scene  .pkscene      a SceneAsset: the scene file's text, and the assets it refers to
+//    prefab .pkprefab     a PrefabAsset: the same, for a scene file with exactly one root entity
 //
-// Model and texture sources have import settings; an HDR, graph, mask, material, ragdoll or
-// scene source's .meta holds only its id.
+// Model and texture sources have import settings; an HDR, graph, mask, material, ragdoll, scene
+// or prefab source's .meta holds only its id.
 //
 // A texture source is an image file, compiled into a texture that materials authored in the
 // editor use. An image file does not say whether its values are colors or data, so its .meta
@@ -92,7 +93,8 @@
 // database without one fails to compile scenes. Dependencies are kept with the source
 // (AssetSource::dependencies, FindDependents), so that tools can ask what uses an asset without
 // reading every scene. A scene is not recompiled when an asset it uses changes: it lists ids,
-// which stay the same.
+// which stay the same. A prefab is compiled as a scene is, with the same reader, and also fails to
+// compile unless it has exactly one root entity, which the database checks itself.
 //
 // Staleness
 // ---------
@@ -158,6 +160,7 @@ enum class AssetImporter : uint8_t {
    Ragdoll,
    Texture,
    Scene,
+   Prefab,
 };
 
 // Reads the text of a scene file and lists the assets it refers to, sorted and without duplicates.

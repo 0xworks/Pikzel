@@ -17,6 +17,7 @@
 #include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/PrefabLibrary.h"
 #include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/ScriptProject.h"
 #include "PikzelEd/UndoHistory.h"
@@ -137,6 +138,19 @@ struct EditorSettings {
 // scripts panel lists them and makes new ones, the Script component's Edit Script opens its
 // class, and a compiler error in the console opens its file at the error.
 //
+// Prefabs
+// -------
+// A prefab (see Scene/Prefab.h) is made from an entity's menu in the hierarchy, which writes it to
+// Assets/Prefabs and makes the entity an instance of it, and is edited by opening it: it then
+// takes the scene's place, as a document of its own, until another scene is opened. Saving it
+// compiles it, and when a compile changes a prefab the scene's instances follow it, keeping what
+// each changed. Apply makes an instance the prefab, and updates the other instances at once.
+//
+// What an instance changed is found against the prefab as the instance last followed it, which
+// m_Prefabs keeps: by the time a new version is compiled, the asset manager has only that one.
+// So each update records the instances' overrides against the old version first, then loads the
+// new one, and saving the scene records them against the version followed.
+//
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
 // before the window.
@@ -225,6 +239,20 @@ private:
    void OnAssetFileRenamed(const std::filesystem::path& from, const std::filesystem::path& to);
    // Has whatever holds a loaded copy of an asset the compile changed reload it.
    void ReloadCompiledAssets(const CompileResult& result);
+
+   // Prefabs (see "Prefabs" above).
+   // Whether the document being edited is a prefab rather than a scene.
+   bool IsEditingPrefab() const;
+   // Brings the scene's instances of the given prefabs, which were compiled again, up to date as
+   // one undoable step, keeping their overrides.
+   void UpdateChangedPrefabs(std::span<const AssetId> prefabs);
+   // Has every instance in the scene record its overrides, before the scene is saved.
+   void RecordAllPrefabOverrides();
+   // Carries out what a panel asked for in m_Context.prefabRequest, after the panels are drawn.
+   void RunPrefabRequest();
+   void CreatePrefab(Entity entity);
+   void ApplyPrefab(Entity instanceRoot);
+   void OpenPrefab(Entity instanceRoot);
 
    // Undo or redo the latest step, and select the entity it changed. Ignored in the middle of
    // an edit, such as a drag, that has not been recorded yet.
@@ -326,6 +354,9 @@ private:
    NodeRegistry m_GraphNodes;
    // Cleared whenever the scene is replaced (see SetScene).
    UndoHistory m_History;
+   // The prefabs the scene has instances of, as the instances last followed them. Cleared
+   // whenever the scene is replaced. Before m_Context, which refers to it.
+   PrefabLibrary m_Prefabs{m_AssetManager, m_Components};
    EditorContext m_Context;
    // The file the scene was opened from or last saved to. Empty for a scene never saved.
    std::filesystem::path m_ScenePath;
@@ -337,6 +368,9 @@ private:
    // editing history, set aside while m_History records edits made during play.
    std::vector<EntitySnapshot> m_EditSnapshot;
    UndoHistory m_EditHistory;
+   // Prefabs compiled again while playing, whose instances are updated once play stops: updating
+   // them in the scene being played would be undone by Stop.
+   std::vector<AssetId> m_PendingPrefabUpdates;
 
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.

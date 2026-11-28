@@ -22,6 +22,8 @@ This document describes the scene layer: how entities and components are stored,
 | `EntitySnapshot`, `CaptureEntity`, `RestoreEntity`, `InstantiateCopies` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo, or made into new entities, for duplicating. |
 | `ForEachEntityReference`, `FindUnresolvedEntityReferences`, `RemapEntityReferences` | `Scene/EntityReferences.h` | References from components to other entities: finding them, finding those whose target is missing, and pointing them at copies (see [Entity references](#entity-references)). |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | Saves scenes to, and loads them from, scene files (see [SceneSerialization.md](SceneSerialization.md)). |
+| `PrefabInstance`, `PrefabSource` | `Scene/Components/Prefab.h` | Mark a prefab instance's root, with its overrides, and each entity made from a prefab (see [Prefabs](#prefabs)). |
+| `InstantiatePrefab`, `UpdatePrefabInstance`, `FindPrefabOverrides`, `MakePrefab`, `ApplyPrefabInstance` | `Scene/Prefab.h` | Creating prefab instances, finding what they changed, bringing them up to date, and making and applying prefabs. |
 
 ## Scene: the boundary around EnTT
 
@@ -174,7 +176,7 @@ World transforms are not updated when a `Transform` changes. Recomputing everyth
 
 ## Instantiating models
 
-`InstantiateModel(scene, model, parent)` creates one entity for the model, named after it, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline and prefabs. Nodes with a mesh get a `MeshInstance` naming the mesh's asset id; nodes with a light get a `Light`, copied from the model's `LightData`. A skeleton's joints become no entities: the skeleton gets a `SkeletonPose` on the entity of the node it hangs from, the skinned meshes bound to it are moved below that entity if they are not already, an `Animator` on the model's root entity plays the skeleton's first clip if it has any, and nodes hanging from joints are attached to them with `Socket`s (see [Animation.md](Animation.md#in-the-scene)).
+`InstantiateModel(scene, model, parent)` creates one entity for the model, named after it, under `parent`, and below it one entity per reachable node of the model, with the same hierarchy, order, names and local transforms. Every entity gets a fresh random `Id`. A saved reference to a node inside an imported model (a sword attached to a hand bone, say) will need an identity that survives re-importing the model, derived from the asset and the node rather than random; that belongs with the asset pipeline. Prefabs (see [Prefabs](#prefabs)) solve the same problem for their own entities by deriving `Id`s, but a model is not a prefab yet. Nodes with a mesh get a `MeshInstance` naming the mesh's asset id; nodes with a light get a `Light`, copied from the model's `LightData`. A skeleton's joints become no entities: the skeleton gets a `SkeletonPose` on the entity of the node it hangs from, the skinned meshes bound to it are moved below that entity if they are not already, an `Animator` on the model's root entity plays the skeleton's first clip if it has any, and nodes hanging from joints are attached to them with `Socket`s (see [Animation.md](Animation.md#in-the-scene)).
 
 `MeshInstance` holds only an `AssetId`, not a reference to loaded or GPU data. Only the model's hierarchy is needed to instantiate it: its meshes need not be loaded, and are loaded by whoever draws the scene (see [SceneRenderer](SceneRenderer.md#assets-on-demand)). The scene stores the id as plain data, so it stays independent of the renderer and of the asset manager, and works headlessly: a scene can be built, saved, copied for undo and simulated with no GPU, and an instance created in any way (loading, pasting, undoing a deletion) needs no extra step before it can be drawn.
 
@@ -189,6 +191,38 @@ The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit sta
 Snapshots refer to entities by `Id`, because a destroyed and recreated entity may get a different `Entity` handle. They live in the runtime rather than the editor because nothing in them is editor-specific: duplicating entities, copy and paste, and prefabs need the same thing, and the runtime can be tested headlessly.
 
 A snapshot does not record unregistered components, which restoring leaves alone, or sibling order, which the scene keeps only in its links. A recreated or reparented entity becomes its parent's last child, so restoring a whole subtree in `CaptureSubtree`'s order rebuilds it in its original order, but a single entity restored among existing siblings goes to the end.
+
+## Prefabs
+
+A prefab is a reusable entity hierarchy saved as an asset: a door, an enemy, a lamp post. A scene holds *instances* of it, which can each change things (a different colour, a light removed, a child added), and which follow the prefab when it changes, keeping their own changes. The code is in `Scene/Prefab.h`, and is all headless: the editor (see [Editor.md](Editor.md#prefabs)) and `PikzelRun` only call it.
+
+**A prefab is a scene with one root.** A `.pkprefab` file is written by the same serializer as a scene, in the same format, and compiles to a `PrefabAsset` that holds its text, as a scene asset does (see [AssetSystem.md](AssetSystem.md#prefabs)). It needs no format of its own, it is edited by opening it as the editor's document, and whatever a scene can hold, a prefab can. The single root is what an instance hangs from.
+
+**Instances are stored flattened.** Each instance is saved in the scene as ordinary entities, every component written out, rather than as "prefab X plus these changes". Two components mark them:
+
+| Component | On | Holds |
+|---|---|---|
+| `PrefabInstance` | the instance's root | the prefab's asset id, and the instance's overrides: fields changed, components removed, entities removed |
+| `PrefabSource` | every entity made from the prefab, the root included | the `Id` of the prefab entity it was made from |
+
+Storing instances whole is the main design decision. The alternative, storing only the differences and rebuilding instances on load (as Unity does), makes the scene file smaller and means an instance always matches its prefab, but a scene then cannot be loaded, drawn or played without every prefab it uses, and a prefab that is missing or broken loses the instances. Stored whole, a scene loads as it was saved even if a prefab is gone, every program that reads scenes (the runtime, the asset compiler, the undo history, copy and paste) needs nothing new, and following the prefab is an extra step that may fail without harm. The cost is that a scene must be brought up to date with its prefabs when loaded, which is cheap, and that the overrides must be worked out rather than recorded as edits are made.
+
+**Overrides are found by comparison.** `FindPrefabOverrides` builds what the instance would be if it changed nothing (the prefab instantiated with the instance's `Id`s, its entity references pointed at the instance's entities, and its root placed where the instance's is) and compares the two, field by field, using each field's saved JSON form from component reflection (see [ComponentReflection.md](ComponentReflection.md)). A field that differs is an override; a component the instance has and the prefab entity lacks is overridden whole; a component or entity the prefab has and the instance lacks is recorded as removed. Comparing, rather than having every edit say what it changed, means overrides are right whatever made the change: the properties panel, a gizmo, a script while playing, undo, or a text editor. The root's `Transform` is always the instance's own, since placing an instance is the point of having one, and it is never an override.
+
+Overrides are recorded against the version of the prefab the instance last followed, so the editor keeps that version (see [Editor.md](Editor.md#prefabs)) and records each instance's overrides before a scene is saved and before the instance follows a new version. `RecordPrefabOverrides` stores what `FindPrefabOverrides` found in the root's `PrefabInstance`.
+
+**Updating an instance.** `UpdatePrefabInstance` makes the instance match the prefab except where it overrides it:
+
+- overridden fields keep the instance's values, written back field by field through the reflection, and whole components the instance added stay;
+- removed components and entities stay removed;
+- entities the prefab gained are created, and entities whose prefab entity is gone are destroyed;
+- entities added to the instance (those with no `PrefabSource`) and their descendants are left as they are, and an instance of another prefab inside one is left to its own prefab.
+
+Entities are matched to the prefab's by their `PrefabSource`, not by name or position, so renaming and reordering in the prefab are followed. A new entity's `Id` is derived from the instance root's and the prefab entity's (`DeriveId`, a SplitMix64 mix of the two), so an entity made for the same prefab entity in the same instance always gets the same `Id`: references to it from elsewhere in the scene hold across an update that destroyed and remade it, and two programs updating the same scene agree. `UpdatePrefabInstances` updates every instance in a scene, given a way to find each prefab; an instance whose prefab cannot be found, or that cannot be updated, is reported and left as it was.
+
+**Making and applying.** `MakePrefab` copies an entity and its descendants into a new one-root scene, with fresh `Id`s and the root at the origin, and `ConvertToPrefabInstance` then makes the original entities an instance of it, without changing anything else about them. `ApplyPrefabInstance` goes the other way: it returns the prefab as the instance now is, overrides and added entities included, and clears the instance's overrides. The prefab entities keep their `Id`s, so every other instance still matches its entities to them. `RevertPrefabOverride` and `RevertPrefabInstance` put one field, component or entity, or the whole instance, back as the prefab has it.
+
+**Duplicates.** Duplicating an entity inside an instance would give two entities the same `PrefabSource`. The editor removes it from copies made inside the instance, making them added entities, and the update treats any second entity claiming a prefab entity as added too, so a file edited by hand cannot confuse it.
 
 ## The world: running a scene
 
@@ -224,6 +258,10 @@ Before `World`, the editor wrote this sequence out itself. A standalone player w
 The steps run one after another on the calling thread. Animation is the first that will spread across a job system, since characters are independent of each other; the order of the steps will not change when it does. Physics advances at a fixed step inside its own step (see [Physics.md](Physics.md#the-fixed-time-step)); gameplay still runs once per frame.
 
 ## Not yet
+
+- **Nested prefabs.** An instance can hold instances of other prefabs as added entities, but a prefab cannot: making one from entities that hold instances turns those into plain entities (and says so).
+- **Prefab variants**, a prefab defined as another prefab with overrides.
+- **Models as prefabs**, so that an instantiated model follows re-imports as a prefab instance follows its prefab.
 
 - **Command buffers** for structural changes made during iteration or from worker threads.
 - **Scene-level events**, such as reacting to components being added or removed.
