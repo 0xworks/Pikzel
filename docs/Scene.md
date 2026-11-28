@@ -196,7 +196,7 @@ A snapshot does not record unregistered components, which restoring leaves alone
 
 A prefab is a reusable entity hierarchy saved as an asset: a door, an enemy, a lamp post. A scene holds *instances* of it, which can each change things (a different colour, a light removed, a child added), and which follow the prefab when it changes, keeping their own changes. The code is in `Scene/Prefab.h`, and is all headless: the editor (see [Editor.md](Editor.md#prefabs)) and `PikzelRun` only call it.
 
-**A prefab is a scene with one root.** A `.pkprefab` file is written by the same serializer as a scene, in the same format, and compiles to a `PrefabAsset` that holds its text, as a scene asset does (see [AssetSystem.md](AssetSystem.md#prefabs)). It needs no format of its own, it is edited by opening it as the editor's document, and whatever a scene can hold, a prefab can. The single root is what an instance hangs from.
+**A prefab is a scene with one root.** A `.pkprefab` file is written by the same serializer as a scene, in the same format, and compiles to a `PrefabAsset` that holds its text, as a scene asset does (see [AssetSystem.md](AssetSystem.md#prefabs)). It needs no format of its own, it is edited by opening it as a document of its own in the editor's prefab editor, and whatever a scene can hold, a prefab can. The single root is what an instance hangs from.
 
 **Instances are stored flattened.** Each instance is saved in the scene as ordinary entities, every component written out, rather than as "prefab X plus these changes". Two components mark them:
 

@@ -11,13 +11,12 @@
 #include "Pikzel/Renderer/SwapChain.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
-#include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "PikzelEd/CodeEditor.h"
 #include "PikzelEd/CustomTitleBar.h"
+#include "PikzelEd/EditorDocument.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Panels/Panel.h"
-#include "PikzelEd/PrefabLibrary.h"
 #include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/ScriptProject.h"
 #include "PikzelEd/UndoHistory.h"
@@ -41,6 +40,7 @@ class AssetViewerPanel;
 class BoneMaskEditorPanel;
 class ClipViewerPanel;
 class MaterialEditorPanel;
+class PrefabEditorPanel;
 class RagdollEditorPanel;
 class ScriptSystem;
 class ScriptsPanel;
@@ -69,8 +69,9 @@ struct EditorSettings {
 // about it. What it adds is the user interface, built with Dear ImGui: a main menu, and
 // dockable panels (see Panel) that view and edit the scene.
 //
-// It works on one project (see Asset/AssetDatabase.h), and edits one scene at a time, which
-// it can save to and open from scene files (see Scene/SceneSerializer.h). Scenes refer to the
+// It works on one project (see Asset/AssetDatabase.h), and edits one scene at a time (and a
+// prefab beside it, see "Documents" below), which it can save to and open from scene files (see
+// Scene/SceneSerializer.h). Scenes refer to the
 // project's assets by id, so only scenes in the project's Assets folder can be opened or
 // saved. The project opens with its startup scene (see Asset/ProjectSettings.h). The editor compiles the project's changed sources when it starts
 // and whenever its window regains focus, so a model re-exported from a modelling tool shows
@@ -138,18 +139,31 @@ struct EditorSettings {
 // scripts panel lists them and makes new ones, the Script component's Edit Script opens its
 // class, and a compiler error in the console opens its file at the error.
 //
+// Documents
+// ---------
+// What is being edited is a document (see EditorDocument.h): a scene with its world, undo history,
+// selection and file. The scene document is always open; the prefab editor has a second, for the
+// prefab open in it (see "Prefabs" below). The hierarchy, properties and viewport panels edit
+// whichever document's context they are given, so the prefab editor reuses them for its own.
+// Only the scene document plays. Each shortcut that edits (undo, redo, delete, duplicate, save)
+// goes to the document whose panels have the focus: the prefab editor claims them for its window,
+// and the editor's global shortcuts get the rest, for the scene.
+//
 // Prefabs
 // -------
 // A prefab (see Scene/Prefab.h) is made from an entity's menu in the hierarchy, which writes it to
-// Assets/Prefabs and makes the entity an instance of it, and is edited by opening it: it then
-// takes the scene's place, as a document of its own, until another scene is opened. Saving it
-// compiles it, and when a compile changes a prefab the scene's instances follow it, keeping what
-// each changed. Apply makes an instance the prefab, and updates the other instances at once.
+// Assets/Prefabs and makes the entity an instance of it, and is edited by opening it, from an
+// instance, the asset browser or File > Open: it opens in the prefab editor, a panel that can be
+// docked beside the viewport, so the scene stays open while the prefab is edited. Saving the
+// prefab compiles it, and when a compile changes a prefab the scene's instances follow it, keeping
+// what each changed. Apply makes an instance the prefab, and updates the other instances at once;
+// the prefab editor, if it has that prefab open, loads it again.
 //
 // What an instance changed is found against the prefab as the instance last followed it, which
-// m_Prefabs keeps: by the time a new version is compiled, the asset manager has only that one.
-// So each update records the instances' overrides against the old version first, then loads the
-// new one, and saving the scene records them against the version followed.
+// the scene document's PrefabLibrary keeps: by the time a new version is compiled, the asset
+// manager has only that one. So each update records the instances' overrides against the old
+// version first, then loads the new one, and saving the scene records them against the version
+// followed.
 //
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
@@ -180,7 +194,7 @@ private:
 
    // These throw std::runtime_error on failure, including for a path outside the project's
    // Assets folder, leaving the current scene as it was. The menu reports failures in the
-   // console.
+   // console. Opening a prefab opens it in the prefab editor, leaving the scene open.
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
 
@@ -194,8 +208,8 @@ private:
    // Whether the scene being edited is the project's startup scene.
    bool IsStartupScene() const;
 
-   // Makes scene the one being edited: clears the selection and the undo history, loads its
-   // assets and frames it in the viewport.
+   // Makes scene the scene document's contents: clears the selection and the undo history,
+   // loads its assets and frames it in the viewport.
    void SetScene(Scene scene, std::filesystem::path path);
 
    // Asks for the project to be looked at again for changed sources, and for them to be
@@ -241,23 +255,17 @@ private:
    void ReloadCompiledAssets(const CompileResult& result);
 
    // Prefabs (see "Prefabs" above).
-   // Whether the document being edited is a prefab rather than a scene.
-   bool IsEditingPrefab() const;
    // Brings the scene's instances of the given prefabs, which were compiled again, up to date as
    // one undoable step, keeping their overrides.
    void UpdateChangedPrefabs(std::span<const AssetId> prefabs);
    // Has every instance in the scene record its overrides, before the scene is saved.
    void RecordAllPrefabOverrides();
-   // Carries out what a panel asked for in m_Context.prefabRequest, after the panels are drawn.
+   // Carries out what a panel asked for in the scene document's prefabRequest, after the panels
+   // are drawn.
    void RunPrefabRequest();
    void CreatePrefab(Entity entity);
    void ApplyPrefab(Entity instanceRoot);
    void OpenPrefab(Entity instanceRoot);
-
-   // Undo or redo the latest step, and select the entity it changed. Ignored in the middle of
-   // an edit, such as a drag, that has not been recorded yet.
-   void Undo();
-   void Redo();
 
    // Start and stop play mode (see above). Stopping restores the scene captured when play
    // started; Discard instead forgets it, for when the scene is being replaced anyway.
@@ -280,8 +288,6 @@ private:
    // asked. Called after the UI is built. escapePressed is whether Escape went down this frame.
    void UpdateInputCapture(bool escapePressed);
 
-   // The scene's file name, or "Untitled", for the window's title.
-   std::string GetSceneName() const;
    void UpdateTitle();
    void DrawUi();
    void DockNewPanel(const Panel& panel);
@@ -317,9 +323,9 @@ private:
    // anything else that runs jobs on them, so that they are destroyed after them.
    JobPool m_FrameJobs;
    JobPool m_BackgroundJobs;
-   // The component types the editor can save, show and add. Declared, like m_History, before
-   // m_Context, which refers to them, and before the asset database, which reads scenes with
-   // them as it compiles them, and must not outlive them.
+   // The component types the editor can save, show and add. Declared before the scene document,
+   // whose context refers to them, and before the asset database, which reads scenes with them as
+   // it compiles them, and must not outlive them.
    ComponentRegistry m_Components;
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.
@@ -333,7 +339,8 @@ private:
    // Null if .NET could not be started. Before the world, whose script system uses it.
    std::unique_ptr<ScriptHost> m_ScriptHost;
    ScriptProject m_ScriptProject;
-   // The script classes of the loaded scripts, for the properties panel. Before m_Context.
+   // The script classes of the loaded scripts, for the properties panel. Before the documents,
+   // whose contexts refer to them.
    std::vector<std::string> m_ScriptClasses;
    std::vector<ScriptClassDescription> m_ScriptClassDescriptions;
    bool m_AreScriptsLoaded = false;
@@ -344,28 +351,22 @@ private:
    // Which program opens source files, as saved in the editor's settings file (see
    // AddCodeEditorSettingsHandler).
    CodeEditorSettings m_CodeEditor;
-   // The scene being edited or played, and the runtime systems that update it: animation,
-   // cameras and the game's input. After the asset manager, whose assets it holds, and before
-   // m_Context and the panels, which refer to its scene and systems.
-   World m_World;
+   // What every document's context shares (see EditorDocument.h). Before the documents.
+   EditorServices m_Services;
+   // The scene being edited or played (see "Documents" above): its world, which runs it with the
+   // runtime systems that update it (animation, cameras, the game's input), its undo history, the
+   // prefabs its instances follow, and its file, whose source id is what the project's startup
+   // scene names. After the asset manager, whose assets its world holds, and before the panels,
+   // which refer to its scene and systems.
+   EditorDocument m_SceneDocument;
 
    // The node types graphs can be made of, for the graph panel. Before the panels, which refer
    // to it.
    NodeRegistry m_GraphNodes;
-   // Cleared whenever the scene is replaced (see SetScene).
-   UndoHistory m_History;
-   // The prefabs the scene has instances of, as the instances last followed them. Cleared
-   // whenever the scene is replaced. Before m_Context, which refers to it.
-   PrefabLibrary m_Prefabs{m_AssetManager, m_Components};
-   EditorContext m_Context;
-   // The file the scene was opened from or last saved to. Empty for a scene never saved.
-   std::filesystem::path m_ScenePath;
-   // That file's id as a source (see AssetDatabase::ReadOrCreateSourceId), which is what the
-   // project's startup scene names. Null for a scene never saved.
-   AssetId m_SceneId;
 
    // While playing: the scene as it was when play started, which Stop restores, and the
-   // editing history, set aside while m_History records edits made during play.
+   // editing history, set aside while the scene document's history records edits made during
+   // play.
    std::vector<EntitySnapshot> m_EditSnapshot;
    UndoHistory m_EditHistory;
    // Prefabs compiled again while playing, whose instances are updated once play stops: updating
@@ -388,6 +389,8 @@ private:
    AssetViewerPanel* m_AssetViewer = nullptr;
    // Also in m_Panels. Refreshed whenever the scripts are built.
    ScriptsPanel* m_ScriptsPanel = nullptr;
+   // Also in m_Panels. Updated and rendered each frame, as its prefab is a document of its own.
+   PrefabEditorPanel* m_PrefabEditor = nullptr;
 
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;

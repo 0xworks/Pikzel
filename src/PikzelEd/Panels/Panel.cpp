@@ -48,6 +48,12 @@ Panel::Draw(EditorContext& context) {
 }
 
 
+void
+Panel::DrawContents(EditorContext& context) {
+   OnImGui(context);
+}
+
+
 const std::string&
 Panel::GetName() const {
    return m_Name;

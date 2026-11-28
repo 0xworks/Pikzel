@@ -59,6 +59,7 @@ UndoHistory::Record(SceneEdit edit) {
       m_Edits.pop_front();
    }
    m_Next = m_Edits.size();
+   ++m_Revision;
 }
 
 
@@ -66,6 +67,7 @@ void
 UndoHistory::Clear() {
    m_Edits.clear();
    m_Next = 0;
+   ++m_Revision;
 }
 
 
@@ -93,12 +95,19 @@ UndoHistory::GetRedoDescription() const {
 }
 
 
+uint64_t
+UndoHistory::GetRevision() const {
+   return m_Revision;
+}
+
+
 Entity
 UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
    if (!CanUndo()) {
       return {};
    }
    --m_Next;
+   ++m_Revision;
    return Apply(scene, registry, m_Edits[m_Next], true);
 }
 
@@ -109,6 +118,7 @@ UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
       return {};
    }
    ++m_Next;
+   ++m_Revision;
    return Apply(scene, registry, m_Edits[m_Next - 1], false);
 }
 

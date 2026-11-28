@@ -7,9 +7,6 @@
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Renderer/Exposure.h"
-#include "Pikzel/Scene/Components/Animator.h"
-#include "Pikzel/Scene/Components/FootPlacement.h"
-#include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/AssetReferences.h"
@@ -29,12 +26,13 @@
 #include "PikzelEd/Panels/InputPanel.h"
 #include "PikzelEd/Panels/AssetViewerPanel.h"
 #include "PikzelEd/Panels/MaterialEditorPanel.h"
+#include "PikzelEd/Panels/PrefabEditorPanel.h"
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "PikzelEd/Panels/RagdollEditorPanel.h"
 #include "PikzelEd/Panels/ScriptsPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
-#include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelEd/TransformGizmo.h"
+#include "PikzelEd/ViewportDebugLines.h"
 #include "PikzelImGui/Branding.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
@@ -59,7 +57,6 @@
 #include <exception>
 #include <format>
 #include <iterator>
-#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -82,120 +79,6 @@ constexpr std::array s_NewGraphKinds = {
 // Direct midday sunlight is around 100,000 lux. The SkyLight component's defaults are a
 // clear sky to go with it.
 constexpr float s_SunIlluminance = 100'000.0f;
-
-
-// The colors the viewport draws IK with (see AddIKLines), linear.
-constexpr std::array<float, 4> s_IKReachedColor = {0.2f, 0.9f, 0.3f, 1.0f};
-constexpr std::array<float, 4> s_IKMissedColor = {1.0f, 0.25f, 0.2f, 1.0f};
-constexpr std::array<float, 4> s_IKTargetColor = {0.1f, 0.85f, 1.0f, 1.0f};
-constexpr std::array<float, 4> s_IKPoleColor = {1.0f, 0.3f, 0.9f, 1.0f};
-// Foot placement rays: grey where they found nothing, and the ground's normal where they hit.
-constexpr std::array<float, 4> s_FootRayColor = {0.6f, 0.6f, 0.6f, 1.0f};
-constexpr std::array<float, 4> s_FootNormalColor = {1.0f, 0.85f, 0.2f, 1.0f};
-// Jiggle chains, and the colliders they are kept out of.
-constexpr std::array<float, 4> s_JiggleChainColor = {1.0f, 0.55f, 0.1f, 1.0f};
-constexpr std::array<float, 4> s_JiggleColliderColor = {0.5f, 0.5f, 1.0f, 1.0f};
-
-
-// Adds a cross of three lines, along the world axes, centred on the point.
-void
-AddCross(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const float size, const std::array<float, 4>& color) {
-   for (const rtm::vector4f axis : {rtm::vector_set(size, 0.0f, 0.0f), rtm::vector_set(0.0f, size, 0.0f), rtm::vector_set(0.0f, 0.0f, size)}) {
-      lines.push_back({.from = rtm::vector_sub(centre, axis), .to = rtm::vector_add(centre, axis), .color = color});
-   }
-}
-
-
-// Adds lines showing what each IK node of every playing graph solved: each chain as posed, joint
-// to joint, in a color saying whether it reached; a cross on its target; and a cross on its pole,
-// with a line to it from the chain's middle joint, the one the pole bends. Crosses are sized
-// by the chain, so they read the same on a character of any size.
-void
-AddIKLines(const Scene& scene, const AnimationSystem& animation, std::vector<DebugLine>& lines) {
-   scene.Each<const Animator>([&](const Entity entity, const Animator&) {
-      for (const IKDebugChain& chain : animation.InspectIK(scene, entity)) {
-         float length = 0.0f;
-         for (std::size_t i = 1; i < chain.joints.size(); ++i) {
-            const std::array<float, 4>& color = chain.isReached ? s_IKReachedColor : s_IKMissedColor;
-            lines.push_back({.from = chain.joints[i - 1], .to = chain.joints[i], .color = color});
-            length += rtm::vector_distance3(chain.joints[i - 1], chain.joints[i]);
-         }
-         // A single joint (an Aim IK of one) has no length to go by: use the distance to its target.
-         if (chain.joints.size() == 1) {
-            length = rtm::vector_distance3(chain.joints[0], chain.target);
-         }
-         const float crossSize = std::max(0.05f * length, 0.005f);
-         AddCross(lines, chain.target, crossSize, s_IKTargetColor);
-         if (chain.pole && !chain.joints.empty()) {
-            AddCross(lines, *chain.pole, crossSize, s_IKPoleColor);
-            lines.push_back({.from = chain.joints[chain.joints.size() / 2], .to = *chain.pole, .color = s_IKPoleColor});
-         }
-      }
-   });
-}
-
-
-// Adds lines showing what each FootPlacement's rays found: each ray, from above the ankle down to
-// where it hit the ground (or as far as it looked), a cross where it hit, and the ground's normal
-// there. In metres, as rays are cast in world space.
-void
-AddFootPlacementLines(const Scene& scene, const FootPlacementSystem& footPlacement, std::vector<DebugLine>& lines) {
-   scene.Each<const FootPlacement>([&](const Entity entity, const FootPlacement&) {
-      for (const FootPlacementRay& ray : footPlacement.Inspect(scene, entity)) {
-         lines.push_back({.from = ray.origin, .to = ray.hit.value_or(ray.end), .color = s_FootRayColor});
-         if (ray.hit) {
-            AddCross(lines, *ray.hit, 0.03f, s_IKTargetColor);
-            lines.push_back({.from = *ray.hit, .to = rtm::vector_add(*ray.hit, rtm::vector_mul(ray.normal, 0.25f)), .color = s_FootNormalColor});
-         }
-      }
-   });
-}
-
-
-// Adds a wireframe sphere: a circle in each plane of the world axes.
-void
-AddWireSphere(std::vector<DebugLine>& lines, const rtm::vector4f& centre, const float radius, const std::array<float, 4>& color) {
-   constexpr int segmentCount = 16;
-   for (int plane = 0; plane < 3; ++plane) {
-      rtm::vector4f previous = centre;
-      for (int segment = 0; segment <= segmentCount; ++segment) {
-         const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(segmentCount);
-         const float a = radius * std::cos(angle);
-         const float b = radius * std::sin(angle);
-         const rtm::vector4f offset = plane == 0 ? rtm::vector_set(a, b, 0.0f) : plane == 1 ? rtm::vector_set(0.0f, a, b)
-                                                                                            : rtm::vector_set(a, 0.0f, b);
-         const rtm::vector4f point = rtm::vector_add(centre, offset);
-         if (segment > 0) {
-            lines.push_back({.from = previous, .to = point, .color = color});
-         }
-         previous = point;
-      }
-   }
-}
-
-
-// Adds lines showing each JiggleBones character's chains as simulated, joint to joint out to the
-// tip, a cross on each joint, and its colliders: a sphere at each end of a capsule, and the line
-// between them.
-void
-AddJiggleLines(const Scene& scene, const JiggleSystem& jiggle, std::vector<DebugLine>& lines) {
-   scene.Each<const JiggleBones>([&](const Entity entity, const JiggleBones&) {
-      const JiggleDebug debug = jiggle.Inspect(scene, entity);
-      for (const std::vector<rtm::vector4f>& chain : debug.chains) {
-         for (std::size_t i = 1; i < chain.size(); ++i) {
-            lines.push_back({.from = chain[i - 1], .to = chain[i], .color = s_JiggleChainColor});
-            AddCross(lines, chain[i], std::max(0.1f * rtm::vector_distance3(chain[i - 1], chain[i]), 0.003f), s_JiggleChainColor);
-         }
-      }
-      for (const JiggleCollider& collider : debug.colliders) {
-         AddWireSphere(lines, collider.start, collider.radius, s_JiggleColliderColor);
-         if (rtm::vector_distance3(collider.start, collider.end) > 1e-4f) {
-            AddWireSphere(lines, collider.end, collider.radius, s_JiggleColliderColor);
-            lines.push_back({.from = collider.start, .to = collider.end, .color = s_JiggleColliderColor});
-         }
-      }
-   });
-}
 
 
 // Adds a sun: a directional light from high in the sky and to one side, slightly warm. It
@@ -233,14 +116,6 @@ TryFileAction(Action&& action) {
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{}", e.what());
    }
-}
-
-
-// Whether a widget is held, or the gizmo dragged: an edit that will be recorded for undo when
-// it ends. Undoing in the middle of one would restore an earlier state underneath it.
-bool
-IsEditUnderWay() {
-   return ImGui::IsAnyItemActive() || TransformGizmo::IsAnyUsing();
 }
 
 
@@ -315,27 +190,26 @@ Editor::Editor(const EditorSettings& settings)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_ThumbnailCapture(m_Device, m_SceneRenderer, m_AssetDatabase.GetProjectDirectory())
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
-, m_World(m_AssetManager, m_FrameJobs, m_ProjectSettings.inputActions)
-, m_Context{.scene = m_World.GetScene(), .components = m_Components, .history = m_History, .assetDatabase = m_AssetDatabase, .assetManager = m_AssetManager, .prefabs = m_Prefabs, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
+, m_Services{.assetManager = m_AssetManager, .frameJobs = m_FrameJobs, .components = m_Components, .assetDatabase = m_AssetDatabase, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
+, m_SceneDocument(m_Services, m_ProjectSettings.inputActions)
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
    RegisterScriptComponents(m_Components);
-   AddGameplaySystems(m_World);
-   m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
-   m_World.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
-   // The graphs edited here are those the engine runs: animation graphs, so far.
+   AddGameplaySystems(m_SceneDocument.world);
+   m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
+   m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
+   // The graphs edited here are those the engine runs: animation graphs, so far. The scene
+   // document previews its scene while it is edited, and simulates it only while playing.
    RegisterAnimationNodes(m_GraphNodes);
-   // The editor previews the scene while it is edited, and simulates it only while playing.
-   m_World.SetSimulating(false);
 
-   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_World.GetCameras(), m_World.GetJiggle(), m_SwapChain.GetFramesInFlight());
+   auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SceneDocument.world.GetCameras(), m_SceneDocument.world.GetJiggle(), m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());
-   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_World.GetAnimation(), [this](const std::string& className) {
+   m_Panels.push_back(std::make_unique<PropertiesPanel>(m_SceneDocument.world.GetAnimation(), [this](const std::string& className) {
       OpenScriptClass(className);
    }));
    // Before compiling and loading, so the console shows what they log.
@@ -348,17 +222,17 @@ Editor::Editor(const EditorSettings& settings)
       m_ScriptHost = std::make_unique<ScriptHost>();
       auto scriptSystem = std::make_unique<ScriptSystem>(*m_ScriptHost, m_Components);
       m_ScriptSystem = scriptSystem.get();
-      m_Context.scriptSystem = m_ScriptSystem;
-      m_World.AddGameplaySystem(std::move(scriptSystem));
+      m_SceneDocument.context.scriptSystem = m_ScriptSystem;
+      m_SceneDocument.world.AddGameplaySystem(std::move(scriptSystem));
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("C# scripting is unavailable: {}", e.what());
    }
-   m_Panels.push_back(std::make_unique<InputPanel>(m_World));
+   m_Panels.push_back(std::make_unique<InputPanel>(m_SceneDocument.world));
    m_Panels.push_back(std::make_unique<CollisionLayersPanel>([this](const CollisionLayers& layers) {
       SetCollisionLayers(layers);
    }));
    // A saved graph is a changed source: compiling it reloads it into the scene.
-   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_World.GetAnimation(), m_FileDialogs, [this] {
+   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_FileDialogs, [this] {
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
@@ -377,7 +251,7 @@ Editor::Editor(const EditorSettings& settings)
       }
    );
    m_MaterialEditor = materialEditor.get();
-   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_World.GetAnimation(), m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
+   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
       CompileAssets({&source, 1});
    });
    m_RagdollEditor = ragdollEditor.get();
@@ -387,6 +261,23 @@ Editor::Editor(const EditorSettings& settings)
    m_BoneMaskEditor = boneMaskEditor.get();
    auto assetViewer = std::make_unique<AssetViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SwapChain.GetFramesInFlight());
    m_AssetViewer = assetViewer.get();
+   // A saved prefab is a changed source: compiling it updates the scene's instances.
+   auto prefabEditor = std::make_unique<PrefabEditorPanel>(
+      m_Device,
+      m_ImGui.GetRenderer(),
+      m_Services,
+      m_SwapChain.GetFramesInFlight(),
+      PrefabEditorPanel::Callbacks{
+         .onSaved = [this](const AssetId source) {
+            CompileChangedAssets();
+            CompileAssets({&source, 1});
+         },
+         .onEditScript = [this](const std::string& className) {
+            OpenScriptClass(className);
+         },
+      }
+   );
+   m_PrefabEditor = prefabEditor.get();
    auto assetBrowser = std::make_unique<AssetBrowserPanel>(
       m_Device,
       m_ImGui.GetRenderer(),
@@ -438,6 +329,7 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::move(ragdollEditor));
    m_Panels.push_back(std::move(boneMaskEditor));
    m_Panels.push_back(std::move(assetViewer));
+   m_Panels.push_back(std::move(prefabEditor));
    auto scriptsPanel = std::make_unique<ScriptsPanel>(
       m_ScriptProject,
       ScriptsPanel::Callbacks{
@@ -479,6 +371,10 @@ Editor::Editor(const EditorSettings& settings)
    // scene that fails to open (moved, renamed or broken) is only reported: ending the program
    // would leave no way to open the project and fix it.
    if (!settings.scenePath.empty()) {
+      // A prefab opens in the prefab editor, beside a new scene.
+      if (settings.scenePath.extension() == PrefabFileExtension) {
+         NewScene();
+      }
       OpenScene(settings.scenePath);
    } else if (!m_ProjectSettings.startupScene.IsNull()) {
       try {
@@ -529,7 +425,7 @@ Editor::Run() {
       UpdateScripts();
 
       if (m_Window.IsMinimized()) {
-         if (m_Context.isInputCaptured) {
+         if (m_SceneDocument.context.isInputCaptured) {
             ReleaseInput();
          }
          Window::WaitEvents();
@@ -542,7 +438,7 @@ Editor::Run() {
 
       const bool isEscapePressed = windowInput.keysPressed[static_cast<size_t>(Key::Escape)];
       // Looking around with the editor camera, a click selects, as it does while editing.
-      m_Viewport->SetCapturesOnClick(IsPlaying() && !m_World.IsPaused() && !m_Context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
+      m_Viewport->SetCapturesOnClick(IsPlaying() && !m_SceneDocument.world.IsPaused() && !m_SceneDocument.context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
       m_ImGui.BeginFrame();
       DrawUi();
       UpdateInputCapture(isEscapePressed);
@@ -558,6 +454,7 @@ Editor::Run() {
       m_LastFrameTime = now;
       // After the UI, which decides who has the input this frame.
       UpdateScene(RouteGameInput(std::move(windowInput)), deltaTime);
+      m_PrefabEditor->Update(std::min(deltaTime, World::MaxDeltaTime));
       m_MaterialEditor->StopEditingIfClosed();
 
       auto frame = m_SwapChain.BeginFrame();
@@ -566,25 +463,14 @@ Editor::Run() {
          continue;
       }
       std::vector<DebugLine> debugLines;
-      if (m_Viewport->IsIKViewEnabled()) {
-         AddIKLines(m_World.GetScene(), m_World.GetAnimation(), debugLines);
-         AddFootPlacementLines(m_World.GetScene(), m_World.GetFootPlacement(), debugLines);
-         AddJiggleLines(m_World.GetScene(), m_World.GetJiggle(), debugLines);
-      }
-      if (m_Viewport->IsPhysicsViewEnabled()) {
-         AddPhysicsLines(m_World.GetScene(), m_World.GetPhysics(), debugLines);
-         AddRagdollLines(m_World.GetScene(), m_World.GetRagdolls(), debugLines);
-      }
-      if (m_Viewport->IsScriptViewEnabled() && m_ScriptSystem) {
-         const std::span<const DebugLine> scriptLines = m_ScriptSystem->GetDebugLines();
-         debugLines.insert(debugLines.end(), scriptLines.begin(), scriptLines.end());
-      }
-      m_Viewport->Render(m_World.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
-      m_ThumbnailCapture.Render(m_World.GetScene(), m_Viewport->GetSceneView(m_World.GetScene()), frame->commandList, frame->inFlightIndex);
+      AddViewportDebugLines(*m_Viewport, m_SceneDocument.world, m_ScriptSystem, debugLines);
+      m_Viewport->Render(m_SceneDocument.world.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
+      m_ThumbnailCapture.Render(m_SceneDocument.world.GetScene(), m_Viewport->GetSceneView(m_SceneDocument.world.GetScene()), frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
       m_AssetViewer->Render(frame->commandList, frame->inFlightIndex);
       m_RagdollEditor->Render(frame->commandList, frame->inFlightIndex);
+      m_PrefabEditor->Render(frame->commandList, frame->inFlightIndex);
       m_AssetBrowser->RenderThumbnails(frame->commandList, frame->inFlightIndex);
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
@@ -605,12 +491,16 @@ Editor::NewScene() {
 void
 Editor::OpenScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
+   if (path.extension() == PrefabFileExtension) {
+      m_PrefabEditor->Open(m_AssetDatabase.ReadOrCreateSourceId(ToAbsolute(path)));
+      return;
+   }
    SetScene(LoadScene(path, m_Components), ToAbsolute(path));
-   PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_ScenePath), m_World.GetScene().GetEntityCount());
+   PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_SceneDocument.path), m_SceneDocument.world.GetScene().GetEntityCount());
    // The scene is open by now, so a .meta that cannot be read only leaves it without an id: it
    // cannot become the startup scene until that is fixed.
    TryFileAction([&] {
-      m_SceneId = m_AssetDatabase.ReadOrCreateSourceId(m_ScenePath);
+      m_SceneDocument.sourceId = m_AssetDatabase.ReadOrCreateSourceId(m_SceneDocument.path);
    });
 }
 
@@ -619,44 +509,38 @@ void
 Editor::SaveScene(const std::filesystem::path& path) {
    CheckSceneIsInProject(m_AssetDatabase, path);
    const std::filesystem::path absolutePath = ToAbsolute(path);
-   // A prefab is a scene with one root (see Scene/Prefab.h): one that has more or fewer would
-   // fail to compile, so it is not saved.
+   // Prefabs are saved by the prefab editor (see PrefabEditorPanel).
    if (absolutePath.extension() == PrefabFileExtension) {
-      try {
-         GetPrefabRoot(m_World.GetScene());
-      } catch (const std::exception& e) {
-         throw std::runtime_error(std::format("Not saved: {}", e.what()));
-      }
+      throw std::runtime_error("A scene cannot be saved as a prefab. To make a prefab, use Create Prefab on an entity's menu in the hierarchy.");
    }
    // What each instance has changed is found now, against the prefab it follows, so that it is
    // saved with the scene.
    RecordAllPrefabOverrides();
-   Pikzel::SaveScene(m_World.GetScene(), m_Components, absolutePath);
-   m_ScenePath = absolutePath;
+   Pikzel::SaveScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath);
+   m_SceneDocument.path = absolutePath;
    UpdateTitle();
-   PKZL_LOG_INFO("Saved scene to '{}'", Filesystem::ToUtf8(m_ScenePath));
+   PKZL_LOG_INFO("Saved scene to '{}'", Filesystem::ToUtf8(m_SceneDocument.path));
 
    // The scene has been saved by now, so failing to give it an id, or to record it as the startup
    // scene, is reported but does not fail the save.
-   m_SceneId = {};
+   m_SceneDocument.sourceId = {};
    TryFileAction([&] {
-      m_SceneId = m_AssetDatabase.ReadOrCreateSourceId(m_ScenePath);
+      m_SceneDocument.sourceId = m_AssetDatabase.ReadOrCreateSourceId(m_SceneDocument.path);
    });
-   if (m_SceneId.IsNull()) {
+   if (m_SceneDocument.sourceId.IsNull()) {
       return;
    }
    // A saved scene is a changed source. Asked for by id as well as by a refresh, so that it is
    // compiled again even if a compile running now read it before it was saved, and stamped it
    // after; a scene saved for the first time is found by the refresh.
    CompileChangedAssets();
-   CompileAssets({&m_SceneId, 1});
+   CompileAssets({&m_SceneDocument.sourceId, 1});
 
    // A project's first scene is almost always the one it should open with. Later scenes
-   // become the startup scene only when the user says so, from the File menu. A prefab is not
-   // a scene to open with.
-   if (m_ProjectSettings.startupScene.IsNull() && !IsEditingPrefab()) {
+   // become the startup scene only when the user says so, from the File menu.
+   if (m_ProjectSettings.startupScene.IsNull()) {
       TryFileAction([&] {
-         SetStartupScene(m_SceneId);
+         SetStartupScene(m_SceneDocument.sourceId);
       });
    }
 }
@@ -676,7 +560,7 @@ Editor::SetStartupScene(const AssetId sceneId) {
       PKZL_LOG_INFO("The project's startup scene is now '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
    } else {
       // A scene saved for the first time, which the database finds at its next refresh.
-      PKZL_LOG_INFO("The project's startup scene is now '{}'", Filesystem::ToUtf8(m_ScenePath.filename()));
+      PKZL_LOG_INFO("The project's startup scene is now '{}'", Filesystem::ToUtf8(m_SceneDocument.path.filename()));
    }
 }
 
@@ -701,7 +585,7 @@ Editor::ConvertFormerStartupScene() {
 
 bool
 Editor::IsStartupScene() const {
-   return !m_SceneId.IsNull() && m_SceneId == m_ProjectSettings.startupScene;
+   return !m_SceneDocument.sourceId.IsNull() && m_SceneDocument.sourceId == m_ProjectSettings.startupScene;
 }
 
 
@@ -716,8 +600,8 @@ Editor::OnAssetFileRenamed(const std::filesystem::path& from, const std::filesys
       return relative == "." ? to : to / relative;
    };
    // The scene keeps its id, which moved with it in its .meta, and so does the startup scene.
-   if (const std::optional<std::filesystem::path> scenePath = m_ScenePath.empty() ? std::nullopt : reparent(m_ScenePath)) {
-      m_ScenePath = *scenePath;
+   if (const std::optional<std::filesystem::path> scenePath = m_SceneDocument.path.empty() ? std::nullopt : reparent(m_SceneDocument.path)) {
+      m_SceneDocument.path = *scenePath;
       UpdateTitle();
    }
 }
@@ -736,24 +620,17 @@ Editor::SetScene(Scene scene, std::filesystem::path path) {
    // The scene's prefab instances are brought up to date with their prefabs as compiled now,
    // which may have changed since the scene was saved. The prefabs they follow are loaded afresh
    // for the new scene.
-   m_Prefabs.Clear();
+   m_SceneDocument.prefabs.Clear();
    m_PendingPrefabUpdates.clear();
    const auto findPrefab = [&](const AssetId id) {
-      return m_Prefabs.Find(id);
+      return m_SceneDocument.prefabs.Find(id);
    };
    if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
       scene.UpdateWorldTransforms();
    }
-   // m_Context refers to the world's scene, which stays the same object: only its contents are
-   // replaced. Entity handles from the old scene mean nothing in the new one, so the selection
-   // goes.
-   m_World.SetScene(std::move(scene));
-   m_ScenePath = std::move(path);
-   m_SceneId = {};
-   m_Context.selection = {};
-   m_History.Clear();
-   m_SceneRenderer.LoadAssets(m_World.GetScene());
-   if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_World.GetScene())) {
+   m_SceneDocument.Replace(std::move(scene), std::move(path));
+   m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
+   if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_SceneDocument.world.GetScene())) {
       m_Viewport->FrameBounds(*bounds);
    }
    UpdateTitle();
@@ -764,9 +641,10 @@ void
 Editor::ReloadProjectSettings() {
    try {
       m_ProjectSettings = LoadProjectSettings(m_AssetDatabase.GetProjectDirectory());
-      m_World.SetInputActions(m_ProjectSettings.inputActions);
-      m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
-      m_World.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
+      m_SceneDocument.world.SetInputActions(m_ProjectSettings.inputActions);
+      m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
+      m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
+      m_PrefabEditor->SetCollisionLayers(m_ProjectSettings.collisionLayers);
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{} The settings loaded before are still in use.", e.what());
    }
@@ -787,7 +665,8 @@ Editor::SetCollisionLayers(const CollisionLayers& layers) {
       return;
    }
    m_ProjectSettings = std::move(settings);
-   m_World.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
+   m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
+   m_PrefabEditor->SetCollisionLayers(m_ProjectSettings.collisionLayers);
 }
 
 
@@ -1060,14 +939,15 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
       m_AssetManager.Invalidate(id);
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
-   m_World.GetAnimation().InvalidateAssets(result.changedAssets);
-   m_World.GetRagdolls().InvalidateAssets(result.changedAssets);
+   m_SceneDocument.world.GetAnimation().InvalidateAssets(result.changedAssets);
+   m_SceneDocument.world.GetRagdolls().InvalidateAssets(result.changedAssets);
    m_AssetBrowser->InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
    m_MaterialEditor->InvalidateAssets(result.changedAssets);
    m_RagdollEditor->InvalidateAssets(result.changedAssets);
    m_BoneMaskEditor->InvalidateAssets(result.changedAssets);
    m_AssetViewer->InvalidateAssets(result.changedAssets);
+   m_PrefabEditor->InvalidateAssets(result.changedAssets);
 
    std::vector<AssetId> prefabs;
    for (const AssetId id : result.changedAssets) {
@@ -1085,18 +965,13 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
 
 // The "Prefabs" section of the editor's description (see Editor.h) explains the overall flow; the
 // work itself is in Scene/Prefab.h.
-bool
-Editor::IsEditingPrefab() const {
-   return m_ScenePath.extension() == PrefabFileExtension;
-}
-
-
+//
 // Each instance's overrides are found against the version of the prefab it last followed, which
 // the library still holds, before the new version is loaded: once loaded, there would be nothing
 // left to tell what the instance changed from what the prefab did.
 void
 Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
-   Scene& scene = m_World.GetScene();
+   Scene& scene = m_SceneDocument.world.GetScene();
    std::vector<Entity> roots;
    for (const AssetId prefab : prefabs) {
       std::ranges::copy(FindPrefabInstances(scene, prefab), std::back_inserter(roots));
@@ -1104,7 +979,7 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
    if (roots.empty()) {
       // Nothing follows them, but a version held is out of date now.
       for (const AssetId prefab : prefabs) {
-         m_Prefabs.Take(prefab);
+         m_SceneDocument.prefabs.Take(prefab);
       }
       return;
    }
@@ -1116,14 +991,14 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
    std::size_t updatedCount = 0;
    for (const AssetId prefab : prefabs) {
       const std::vector<Entity> instances = FindPrefabInstances(scene, prefab);
-      if (const std::optional<Scene> old = m_Prefabs.Take(prefab)) {
+      if (const std::optional<Scene> old = m_SceneDocument.prefabs.Take(prefab)) {
          for (const Entity root : instances) {
             TryFileAction([&] {
                RecordPrefabOverrides(scene, m_Components, root, *old);
             });
          }
       }
-      const Scene* current = m_Prefabs.Find(prefab);
+      const Scene* current = m_SceneDocument.prefabs.Find(prefab);
       if (current == nullptr) {
          continue;
       }
@@ -1144,9 +1019,9 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
       }
    }
    // An undoable step, so that undoing earlier edits does not skip over the update.
-   RecordEntitiesEdit(m_Context, "Update Prefab Instances", std::move(before), std::move(after));
-   if (!scene.IsValid(m_Context.selection)) {
-      m_Context.selection = {};
+   RecordEntitiesEdit(m_SceneDocument.context, "Update Prefab Instances", std::move(before), std::move(after));
+   if (!scene.IsValid(m_SceneDocument.context.selection)) {
+      m_SceneDocument.context.selection = {};
    }
    if (updatedCount > 0) {
       PKZL_LOG_INFO("Updated {} prefab instance{}", updatedCount, updatedCount == 1 ? "" : "s");
@@ -1157,9 +1032,9 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
 // Instances whose prefab cannot be loaded keep the overrides they were loaded with.
 void
 Editor::RecordAllPrefabOverrides() {
-   Scene& scene = m_World.GetScene();
+   Scene& scene = m_SceneDocument.world.GetScene();
    for (const Entity root : FindPrefabInstances(scene)) {
-      if (const Scene* prefab = m_Prefabs.Find(scene.Get<const PrefabInstance>(root).Prefab)) {
+      if (const Scene* prefab = m_SceneDocument.prefabs.Find(scene.Get<const PrefabInstance>(root).Prefab)) {
          TryFileAction([&] {
             RecordPrefabOverrides(scene, m_Components, root, *prefab);
          });
@@ -1170,8 +1045,8 @@ Editor::RecordAllPrefabOverrides() {
 
 void
 Editor::RunPrefabRequest() {
-   const PrefabRequest request = std::exchange(m_Context.prefabRequest, {});
-   if (request.kind == PrefabRequest::Kind::None || !m_World.GetScene().IsValid(request.entity)) {
+   const PrefabRequest request = std::exchange(m_SceneDocument.context.prefabRequest, {});
+   if (request.kind == PrefabRequest::Kind::None || !m_SceneDocument.world.GetScene().IsValid(request.entity)) {
       return;
    }
    if (IsPlaying() && request.kind != PrefabRequest::Kind::Open) {
@@ -1201,10 +1076,7 @@ Editor::RunPrefabRequest() {
 // so the compile that follows finds the new instance already up to date.
 void
 Editor::CreatePrefab(const Entity entity) {
-   if (IsEditingPrefab()) {
-      throw std::runtime_error("Prefabs cannot be made inside a prefab yet: open a scene to make one");
-   }
-   Scene& scene = m_World.GetScene();
+   Scene& scene = m_SceneDocument.world.GetScene();
    MadePrefab made = MakePrefab(scene, m_Components, entity);
 
    // A name that is a valid file name on every platform, and not yet taken.
@@ -1224,8 +1096,8 @@ Editor::CreatePrefab(const Entity entity) {
 
    std::vector<EntitySnapshot> before = CaptureSubtree(scene, m_Components, entity);
    ConvertToPrefabInstance(scene, entity, made, prefabId);
-   RecordEntitiesEdit(m_Context, std::format("Create Prefab {}", name), std::move(before), CaptureSubtree(scene, m_Components, entity));
-   m_Prefabs.Set(prefabId, std::move(made.prefab));
+   RecordEntitiesEdit(m_SceneDocument.context, std::format("Create Prefab {}", name), std::move(before), CaptureSubtree(scene, m_Components, entity));
+   m_SceneDocument.prefabs.Set(prefabId, std::move(made.prefab));
    PKZL_LOG_INFO("Created prefab '{}'", Filesystem::ToUtf8(path));
    if (made.unpackedInstanceCount > 0) {
       PKZL_LOG_WARN("{} prefab instance{} inside '{}' became plain entities: prefabs cannot hold other prefabs yet", made.unpackedInstanceCount, made.unpackedInstanceCount == 1 ? "" : "s", name);
@@ -1239,14 +1111,21 @@ Editor::CreatePrefab(const Entity entity) {
 // overrides, rather than when the prefab has been compiled, so the scene is never left showing
 // some instances from before and the edited one from after. The prefab's file is written, but
 // undoing the step only puts the scene back: the file keeps what was applied.
+//
+// The prefab editor, if it has the prefab open, loads the file again. If it has unsaved edits to
+// it, nothing is applied: one or the other would be lost.
 void
 Editor::ApplyPrefab(const Entity instanceRoot) {
-   Scene& scene = m_World.GetScene();
+   Scene& scene = m_SceneDocument.world.GetScene();
    const AssetId prefabId = scene.Get<const PrefabInstance>(instanceRoot).Prefab;
    const AssetSource* source = m_AssetDatabase.FindSource(prefabId);
-   const Scene* old = m_Prefabs.Find(prefabId);
+   const Scene* old = m_SceneDocument.prefabs.Find(prefabId);
    if (source == nullptr || old == nullptr) {
       throw std::runtime_error(std::format("Cannot apply '{}': its prefab cannot be found", GetEntityLabel(scene, instanceRoot)));
+   }
+   const bool isOpenInPrefabEditor = m_PrefabEditor->GetPrefab() == prefabId;
+   if (isOpenInPrefabEditor && m_PrefabEditor->IsModified()) {
+      throw std::runtime_error(std::format("Cannot apply '{}': the prefab editor has unsaved changes to its prefab. Save or revert them first.", GetEntityLabel(scene, instanceRoot)));
    }
    const std::filesystem::path path = m_AssetDatabase.GetAssetsDirectory() / source->path;
    const std::vector<Entity> instances = FindPrefabInstances(scene, prefabId);
@@ -1274,40 +1153,21 @@ Editor::ApplyPrefab(const Entity instanceRoot) {
    for (const Entity root : instances) {
       std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(after));
    }
-   RecordEntitiesEdit(m_Context, std::format("Apply {} to Prefab", GetEntityLabel(scene, instanceRoot)), std::move(before), std::move(after));
-   m_Prefabs.Set(prefabId, std::move(applied));
+   RecordEntitiesEdit(m_SceneDocument.context, std::format("Apply {} to Prefab", GetEntityLabel(scene, instanceRoot)), std::move(before), std::move(after));
+   m_SceneDocument.prefabs.Set(prefabId, std::move(applied));
    PKZL_LOG_INFO("Applied '{}' to prefab '{}'", GetEntityLabel(scene, instanceRoot), Filesystem::ToUtf8(source->path.generic_u8string()));
+   if (isOpenInPrefabEditor) {
+      m_PrefabEditor->Reload();
+   }
    CompileChangedAssets();
    CompileAssets({&prefabId, 1});
 }
 
 
-// A prefab is edited as a document of its own, in place of the scene, as Godot does: opened
-// between frames like any scene the asset browser opens.
+// A prefab is edited as a document of its own, beside the scene, in the prefab editor.
 void
 Editor::OpenPrefab(const Entity instanceRoot) {
-   const AssetId prefabId = m_World.GetScene().Get<const PrefabInstance>(instanceRoot).Prefab;
-   const AssetSource* source = m_AssetDatabase.FindSource(prefabId);
-   if (source == nullptr) {
-      throw std::runtime_error("The prefab's file cannot be found");
-   }
-   m_SceneOpenRequest = m_AssetDatabase.GetAssetsDirectory() / source->path;
-}
-
-
-void
-Editor::Undo() {
-   if (m_History.CanUndo() && !IsEditUnderWay()) {
-      m_Context.selection = m_History.Undo(m_World.GetScene(), m_Components);
-   }
-}
-
-
-void
-Editor::Redo() {
-   if (m_History.CanRedo() && !IsEditUnderWay()) {
-      m_Context.selection = m_History.Redo(m_World.GetScene(), m_Components);
-   }
+   m_PrefabEditor->Open(m_SceneDocument.world.GetScene().Get<const PrefabInstance>(instanceRoot).Prefab);
 }
 
 
@@ -1320,10 +1180,10 @@ Editor::Play() {
       PKZL_LOG_ERROR("Not playing: the project's scripts failed to build or load. Fix the errors above, then play again.");
       return;
    }
-   m_EditSnapshot = CaptureScene(m_World.GetScene(), m_Components);
-   m_EditHistory = std::exchange(m_History, UndoHistory());
-   m_World.SetSimulating(true);
-   m_Context.isPlaying = true;
+   m_EditSnapshot = CaptureScene(m_SceneDocument.world.GetScene(), m_Components);
+   m_EditHistory = std::exchange(m_SceneDocument.history, UndoHistory());
+   m_SceneDocument.world.SetSimulating(true);
+   m_SceneDocument.context.isPlaying = true;
    // Every play starts out showing what the game shows.
    m_Viewport->SetGameCameraEnabled(true);
    UpdateTitle();
@@ -1340,11 +1200,11 @@ Editor::Stop() {
    // they played in.
    const std::vector<EntitySnapshot> snapshot = std::move(m_EditSnapshot);
    DiscardPlay();
-   RestoreScene(m_World.GetScene(), m_Components, snapshot);
+   RestoreScene(m_SceneDocument.world.GetScene(), m_Components, snapshot);
    // An entity created while playing is gone again. One that survived keeps its handle, and
    // stays selected.
-   if (!m_World.GetScene().IsValid(m_Context.selection)) {
-      m_Context.selection = {};
+   if (!m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection)) {
+      m_SceneDocument.context.selection = {};
    }
    PKZL_LOG_INFO("Stopped playing");
    if (std::vector<AssetId> prefabs = std::exchange(m_PendingPrefabUpdates, {}); !prefabs.empty()) {
@@ -1364,16 +1224,16 @@ Editor::DiscardPlay() {
    m_EditSnapshot.clear();
    // Back to previewing. That also clears the world's runtime state, such as cameras pushed while
    // playing, which restoring the scene's entities does not undo.
-   m_World.SetSimulating(false);
-   m_History = std::exchange(m_EditHistory, UndoHistory());
-   m_Context.isPlaying = false;
+   m_SceneDocument.world.SetSimulating(false);
+   m_SceneDocument.history = std::exchange(m_EditHistory, UndoHistory());
+   m_SceneDocument.context.isPlaying = false;
    UpdateTitle();
 }
 
 
 bool
 Editor::IsPlaying() const {
-   return m_World.IsSimulating();
+   return m_SceneDocument.world.IsSimulating();
 }
 
 
@@ -1383,8 +1243,8 @@ Editor::StepFrame() {
    if (!IsPlaying()) {
       return;
    }
-   m_World.SetPaused(true);
-   m_World.Step();
+   m_SceneDocument.world.SetPaused(true);
+   m_SceneDocument.world.Step();
 }
 
 
@@ -1394,11 +1254,11 @@ Editor::StepFrame() {
 // resumes the world's input (see CaptureInput).
 InputFrame
 Editor::RouteGameInput(InputFrame windowInput) const {
-   if (m_Context.isInputCaptured) {
+   if (m_SceneDocument.context.isInputCaptured) {
       return windowInput;
    }
    InputFrame idle;
-   idle.cursorPosition = m_World.GetInput().GetCursorPosition();
+   idle.cursorPosition = m_SceneDocument.world.GetInput().GetCursorPosition();
    return idle;
 }
 
@@ -1408,7 +1268,7 @@ Editor::RouteGameInput(InputFrame windowInput) const {
 void
 Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
-   m_World.Update(std::move(gameInput), deltaTime);
+   m_SceneDocument.world.Update(std::move(gameInput), deltaTime);
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
    m_ClipViewer->Update(std::min(deltaTime, World::MaxDeltaTime));
 }
@@ -1418,13 +1278,13 @@ void
 Editor::CaptureInput() {
    // The game starts again from what is held now, with nothing pressed and the cursor not moving:
    // the click that gave the viewport the input is the editor's, not a shot fired in the game.
-   m_World.ResumeInput();
+   m_SceneDocument.world.ResumeInput();
    m_Window.SetCursorMode(CursorMode::Captured);
    // The UI must not react to a mouse it cannot show, and keyboard navigation would move ImGui's
    // focus around with the keys meant for the game.
    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
    ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
-   m_Context.isInputCaptured = true;
+   m_SceneDocument.context.isInputCaptured = true;
 }
 
 
@@ -1433,32 +1293,26 @@ Editor::ReleaseInput() {
    m_Window.SetCursorMode(CursorMode::Normal);
    ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-   m_Context.isInputCaptured = false;
+   m_SceneDocument.context.isInputCaptured = false;
 }
 
 
 void
 Editor::UpdateInputCapture(const bool escapePressed) {
-   if (m_Context.isInputCaptured) {
-      if (escapePressed || !IsPlaying() || m_World.IsPaused() || !m_Window.IsFocused()) {
+   if (m_SceneDocument.context.isInputCaptured) {
+      if (escapePressed || !IsPlaying() || m_SceneDocument.world.IsPaused() || !m_Window.IsFocused()) {
          ReleaseInput();
       }
-   } else if (m_Viewport->ConsumeCaptureRequest() && IsPlaying() && !m_World.IsPaused()) {
+   } else if (m_Viewport->ConsumeCaptureRequest() && IsPlaying() && !m_SceneDocument.world.IsPaused()) {
       CaptureInput();
    }
-}
-
-
-std::string
-Editor::GetSceneName() const {
-   return m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.filename());
 }
 
 
 // The title is still set when the editor draws its own title bar: the taskbar and Alt+Tab show it.
 void
 Editor::UpdateTitle() {
-   m_Window.SetTitle(std::format("{}{} - PikzelEd", GetSceneName(), IsPlaying() ? " [Playing]" : ""));
+   m_Window.SetTitle(std::format("{}{} - PikzelEd", m_SceneDocument.GetName(), IsPlaying() ? " [Playing]" : ""));
 }
 
 
@@ -1473,7 +1327,7 @@ Editor::DockNewPanel(const Panel& panel) {
    if (!panel.IsOpen() || ImGui::FindWindowByName(name.c_str()) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name.c_str())) != nullptr) {
       return;
    }
-   const bool isEditor = &panel == m_ClipViewer || &panel == m_MaterialEditor || &panel == m_AssetViewer || &panel == m_RagdollEditor || &panel == m_BoneMaskEditor;
+   const bool isEditor = &panel == m_ClipViewer || &panel == m_MaterialEditor || &panel == m_AssetViewer || &panel == m_RagdollEditor || &panel == m_BoneMaskEditor || &panel == m_PrefabEditor;
    const char* neighbour = isEditor ? "Viewport" : "Console";
    if (const ImGuiWindow* window = ImGui::FindWindowByName(neighbour); window != nullptr && window->DockId != 0) {
       ImGui::SetNextWindowDockID(window->DockId, ImGuiCond_FirstUseEver);
@@ -1605,7 +1459,7 @@ Editor::DrawUi() {
 
    for (const std::unique_ptr<Panel>& panel : m_Panels) {
       DockNewPanel(*panel);
-      panel->Draw(m_Context);
+      panel->Draw(m_SceneDocument.context);
    }
    RunPrefabRequest();
    // Windows appearing for the first time take the focus, so the last panel drawn would
@@ -1648,7 +1502,7 @@ Editor::DrawMenuBar() {
    // because nothing is iterating over the scene at this point: the panels that read it have
    // not been drawn yet this frame.
    // While the game has the keyboard, only play and pause are kept: they are how to stop it.
-   const bool areShortcutsEnabled = !m_Context.isInputCaptured;
+   const bool areShortcutsEnabled = !m_SceneDocument.context.isInputCaptured;
    bool isSaveRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
    // Undo and redo repeat while their keys are held. A text field being typed in takes these
    // keys for its own undo first: global routes only get what no focused item claims.
@@ -1699,9 +1553,9 @@ Editor::DrawMenuBar() {
       // Checked when this is the project's startup scene. A scene must have been saved to
       // become it, since the project refers to it by its file's id.
       const bool isStartupScene = IsStartupScene();
-      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_SceneId.IsNull() && !IsEditingPrefab())) {
+      if (ImGui::MenuItem(PKZL_ICON_FLAG " Startup Scene", nullptr, isStartupScene, !m_SceneDocument.sourceId.IsNull())) {
          TryFileAction([&] {
-            SetStartupScene(isStartupScene ? AssetId() : m_SceneId);
+            SetStartupScene(isStartupScene ? AssetId() : m_SceneDocument.sourceId);
          });
       }
       ImGui::SetItemTooltip("The scene the project opens with");
@@ -1724,11 +1578,11 @@ Editor::DrawMenuBar() {
    if (isSaveRequested && IsPlaying()) {
       PKZL_LOG_WARN("The scene cannot be saved while it is playing. Stop it first (Ctrl+P).");
    } else if (isSaveRequested) {
-      if (m_ScenePath.empty()) {
+      if (m_SceneDocument.path.empty()) {
          m_FileAction = FileAction::SaveAs;
       } else {
          TryFileAction([&] {
-            SaveScene(m_ScenePath);
+            SaveScene(m_SceneDocument.path);
          });
       }
    }
@@ -1736,43 +1590,43 @@ Editor::DrawMenuBar() {
    // The menu items name the step they would undo or redo. The ### keeps each item's ID the
    // same as its label changes.
    if (BeginMenuBarMenu("Edit")) {
-      const std::string undoLabel = std::format(PKZL_ICON_ARROW_U_UP_LEFT " Undo {}###Undo", m_History.GetUndoDescription());
-      if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, m_History.CanUndo())) {
+      const std::string undoLabel = std::format(PKZL_ICON_ARROW_U_UP_LEFT " Undo {}###Undo", m_SceneDocument.history.GetUndoDescription());
+      if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, m_SceneDocument.history.CanUndo())) {
          isUndoRequested = true;
       }
-      const std::string redoLabel = std::format(PKZL_ICON_ARROW_U_UP_RIGHT " Redo {}###Redo", m_History.GetRedoDescription());
-      if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_History.CanRedo())) {
+      const std::string redoLabel = std::format(PKZL_ICON_ARROW_U_UP_RIGHT " Redo {}###Redo", m_SceneDocument.history.GetRedoDescription());
+      if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_SceneDocument.history.CanRedo())) {
          isRedoRequested = true;
       }
       ImGui::Separator();
       if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Entity")) {
-         CreateEntity(m_Context, {});
+         CreateEntity(m_SceneDocument.context, {});
       }
       if (ImGui::BeginMenu(PKZL_ICON_CUBE " Create Primitive")) {
          for (const PrimitiveShape shape : AllPrimitiveShapes) {
             if (ImGui::MenuItem(std::string(GetPrimitiveName(shape)).c_str())) {
-               CreatePrimitive(m_Context, shape, {});
+               CreatePrimitive(m_SceneDocument.context, shape, {});
             }
          }
          ImGui::EndMenu();
       }
-      if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D", false, m_World.GetScene().IsValid(m_Context.selection))) {
+      if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D", false, m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection))) {
          isDuplicateRequested = true;
       }
-      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, m_World.GetScene().IsValid(m_Context.selection))) {
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection))) {
          isDeleteRequested = true;
       }
       ImGui::EndMenu();
    }
 
    if (isUndoRequested) {
-      Undo();
+      m_SceneDocument.Undo();
    } else if (isRedoRequested) {
-      Redo();
-   } else if (isDuplicateRequested && m_World.GetScene().IsValid(m_Context.selection) && !IsEditUnderWay()) {
-      DuplicateEntity(m_Context, m_Context.selection);
-   } else if (isDeleteRequested && m_World.GetScene().IsValid(m_Context.selection) && !IsEditUnderWay()) {
-      DeleteEntity(m_Context, m_Context.selection);
+      m_SceneDocument.Redo();
+   } else if (isDuplicateRequested && m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection) && !IsEditUnderWay()) {
+      DuplicateEntity(m_SceneDocument.context, m_SceneDocument.context.selection);
+   } else if (isDeleteRequested && m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection) && !IsEditUnderWay()) {
+      DeleteEntity(m_SceneDocument.context, m_SceneDocument.context.selection);
    }
 
    if (BeginMenuBarMenu("View")) {
@@ -1798,7 +1652,7 @@ Editor::DrawMenuBar() {
       if (ImGui::MenuItem(IsPlaying() ? PKZL_ICON_STOP " Stop###Play" : PKZL_ICON_PLAY " Play###Play", "Ctrl+P")) {
          isPlayToggleRequested = true;
       }
-      if (ImGui::MenuItem(m_World.IsPaused() ? PKZL_ICON_PLAY " Resume###Pause" : PKZL_ICON_PAUSE " Pause###Pause", "Ctrl+Shift+P", false, IsPlaying())) {
+      if (ImGui::MenuItem(m_SceneDocument.world.IsPaused() ? PKZL_ICON_PLAY " Resume###Pause" : PKZL_ICON_PAUSE " Pause###Pause", "Ctrl+Shift+P", false, IsPlaying())) {
          isPauseToggleRequested = true;
       }
       if (ImGui::MenuItem(PKZL_ICON_SKIP_FORWARD " Step", "Ctrl+Alt+P", false, IsPlaying())) {
@@ -1820,7 +1674,7 @@ Editor::DrawMenuBar() {
    if (isCameraToggleRequested) {
       const bool isGameCamera = !m_Viewport->IsGameCameraEnabled();
       m_Viewport->SetGameCameraEnabled(isGameCamera);
-      if (!isGameCamera && m_Context.isInputCaptured) {
+      if (!isGameCamera && m_SceneDocument.context.isInputCaptured) {
          ReleaseInput();
       }
    }
@@ -1831,7 +1685,7 @@ Editor::DrawMenuBar() {
    // The scene's name, muted, after the menus, as other editors show the open document. Only
    // when it fits before the play controls; the taskbar shows it anyway.
    {
-      const std::string sceneName = GetSceneName();
+      const std::string sceneName = m_SceneDocument.GetName();
       const float spacing = 16_lp;
       const ImVec2 textSize = ImGui::CalcTextSize(sceneName.c_str());
       if (menusRight + spacing + textSize.x + spacing <= playControls.minX) {
@@ -1857,7 +1711,7 @@ Editor::DrawMenuBar() {
             Play();
          }
       } else if (isPauseToggleRequested && IsPlaying()) {
-         m_World.SetPaused(!m_World.IsPaused());
+         m_SceneDocument.world.SetPaused(!m_SceneDocument.world.IsPaused());
       } else if (isStepRequested) {
          StepFrame();
       }
@@ -1952,9 +1806,9 @@ Editor::DrawPlayControls(bool& isPlayToggleRequested, bool& isPauseToggleRequest
    }
 
    const ScopedDisabled disabled(!IsPlaying());
-   const char* pauseTooltip = m_World.IsPaused() ? "Resume the scene (Ctrl+Shift+P)" : "Freeze the scene while it plays (Ctrl+Shift+P)";
+   const char* pauseTooltip = m_SceneDocument.world.IsPaused() ? "Resume the scene (Ctrl+Shift+P)" : "Freeze the scene while it plays (Ctrl+Shift+P)";
    placeNextButton();
-   isPauseToggleRequested |= Widgets::IconButton("##PauseButton", DuotoneIcons::Pause, pauseTooltip, m_World.IsPaused());
+   isPauseToggleRequested |= Widgets::IconButton("##PauseButton", DuotoneIcons::Pause, pauseTooltip, m_SceneDocument.world.IsPaused());
    placeNextButton();
    isStepRequested |= Widgets::IconButton("##StepButton", DuotoneIcons::SkipForward, "Pause, and advance the scene by one frame (Ctrl+Alt+P)");
    return {left, top, left + width, top + buttonSize};
@@ -2023,7 +1877,7 @@ Editor::DrawStatus(const float leftX, const float rightX) {
 void
 Editor::RunFileAction() {
    if (const std::optional<std::filesystem::path> scene = std::exchange(m_SceneOpenRequest, std::nullopt)) {
-      if (IsPlaying()) {
+      if (IsPlaying() && scene->extension() != PrefabFileExtension) {
          PKZL_LOG_WARN("Stop playing before opening another scene");
       } else {
          TryFileAction([&] {
@@ -2038,9 +1892,8 @@ Editor::RunFileAction() {
 
    static constexpr std::array sceneFilters = {FileFilter{.name = "Pikzel scene or prefab", .extensions = "pkscene,pkprefab"}};
    static constexpr std::array sceneSaveFilters = {FileFilter{.name = "Pikzel scene", .extensions = "pkscene"}};
-   static constexpr std::array prefabFilters = {FileFilter{.name = "Pikzel prefab", .extensions = "pkprefab"}};
    // Scenes are usually kept in the project's Assets folder, alongside what they use.
-   const std::filesystem::path sceneDirectory = m_ScenePath.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_ScenePath.parent_path();
+   const std::filesystem::path sceneDirectory = m_SceneDocument.path.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_SceneDocument.path.parent_path();
 
    TryFileAction([&] {
       switch (action) {
@@ -2050,13 +1903,11 @@ Editor::RunFileAction() {
             }
             break;
          case FileAction::SaveAs: {
-            const std::string name = m_ScenePath.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_ScenePath.stem());
-            // A prefab is saved as a prefab, and a scene as a scene.
-            const bool isPrefab = IsEditingPrefab();
-            if (auto path = isPrefab ? m_FileDialogs.Save(prefabFilters, sceneDirectory, name) : m_FileDialogs.Save(sceneSaveFilters, sceneDirectory, name)) {
+            const std::string name = m_SceneDocument.path.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_SceneDocument.path.stem());
+            if (auto path = m_FileDialogs.Save(sceneSaveFilters, sceneDirectory, name)) {
                // Not every platform's dialog adds the extension of the chosen filter.
                if (!path->has_extension()) {
-                  *path += isPrefab ? PrefabFileExtension : SceneFileExtension;
+                  *path += SceneFileExtension;
                }
                SaveScene(*path);
             }
@@ -2116,6 +1967,7 @@ Editor::DrawDockSpace() {
       ImGui::DockBuilderDockWindow("###Clip Viewer", center);
       ImGui::DockBuilderDockWindow("###Material Editor", center);
       ImGui::DockBuilderDockWindow("###Asset Viewer", center);
+      ImGui::DockBuilderDockWindow("###Prefab Editor", center);
       ImGui::DockBuilderDockWindow("###Viewport", center);
 
       // A node holding a single panel does not need a tab bar, so it starts hidden, which
