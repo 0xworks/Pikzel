@@ -170,6 +170,10 @@ InstantiateModelAsset(EditorContext& context, const AssetId model, const Entity 
 // neither the prefab nor its file.
 Entity
 InstantiatePrefabAsset(EditorContext& context, const AssetId prefab, const Entity parent) {
+   if (context.isPrefab) {
+      PKZL_LOG_WARN("Prefabs cannot be added to a prefab yet: add prefab {} to a scene instead", prefab);
+      return {};
+   }
    Scene& scene = context.scene;
    const Scene* prefabScene = context.prefabs.Find(prefab);
    if (prefabScene == nullptr) {

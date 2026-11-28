@@ -18,6 +18,8 @@ target_sources(
       CodeEditor.cpp
       Editor.h
       Editor.cpp
+      EditorDocument.h
+      EditorDocument.cpp
       EditorCamera.h
       EditorCamera.cpp
       EntityEdits.h
@@ -51,6 +53,8 @@ target_sources(
       Trash.cpp
       UndoHistory.h
       UndoHistory.cpp
+      ViewportDebugLines.h
+      ViewportDebugLines.cpp
       ViewportGrid.h
       ViewportGrid.cpp
 
@@ -74,6 +78,8 @@ target_sources(
       Panels/InputPanel.cpp
       Panels/MaterialEditorPanel.h
       Panels/MaterialEditorPanel.cpp
+      Panels/PrefabEditorPanel.h
+      Panels/PrefabEditorPanel.cpp
       Panels/PropertiesPanel.h
       Panels/PropertiesPanel.cpp
       Panels/RagdollEditorPanel.h

@@ -4,6 +4,7 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
@@ -63,6 +64,11 @@ public:
    std::string_view GetUndoDescription() const;
    std::string_view GetRedoDescription() const;
 
+   // A number that changes whenever the history does (a step recorded, undone or redone, or the
+   // history cleared), for telling whether a document has changed since it was saved: compare it
+   // with the revision when it was. Undoing back to the saved step still counts as a change.
+   uint64_t GetRevision() const;
+
    // Reverse or reapply a step, returning the entity it changed for the editor to select: the
    // first entity in the step that exists afterwards, or null if none does.
    Entity Undo(Scene& scene, const ComponentRegistry& registry);
@@ -75,6 +81,7 @@ private:
    // m_Next on have been undone, and Redo reapplies m_Next.
    std::deque<SceneEdit> m_Edits;
    std::size_t m_Next = 0;
+   uint64_t m_Revision = 0;
 };
 
 // Turns edits made in place on one entity, by widgets or the gizmo, into undo steps.

@@ -66,6 +66,10 @@ struct EditorContext {
    // Whether the scene is being played rather than edited (see Editor). Panels may still edit
    // it, but what they change is thrown away when play stops.
    bool isPlaying = false;
+   // Whether the scene is a prefab open in the prefab editor (see PrefabEditorPanel) rather than
+   // the scene being edited. A prefab cannot hold prefab instances yet (see Scene/Prefab.h), so
+   // panels do not offer to make or add them.
+   bool isPrefab = false;
    // Whether the game has the mouse and keyboard (see "Play mode" in Editor.h). Panels leave keys
    // alone while it does, so that W moves the character rather than switching the gizmo.
    bool isInputCaptured = false;
@@ -108,6 +112,11 @@ public:
 
    // Draws the panel's window, if it is open.
    void Draw(EditorContext& context);
+   // Draws the panel's contents alone, into whatever window or child window the caller has begun,
+   // for a panel embedded in another's window: the prefab editor shows its prefab with a
+   // hierarchy, properties and viewport of its own (see PrefabEditorPanel). The panel's own
+   // window, name and open state play no part.
+   void DrawContents(EditorContext& context);
 
    const std::string& GetName() const;
    // The icon, the name and the window's ID (see above).

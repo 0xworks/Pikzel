@@ -43,7 +43,7 @@ Entity InstantiateModelAsset(EditorContext& context, AssetId model, Entity paren
 // Creates an instance of the prefab asset with id prefab (see InstantiatePrefab), under parent or
 // as a root if parent is null, selects its root and records the step. The prefab comes from the
 // context's PrefabLibrary, loading it if need be. Returns null, having logged why, if it cannot be
-// loaded.
+// loaded, or if the context's scene is itself a prefab (EditorContext::isPrefab).
 Entity InstantiatePrefabAsset(EditorContext& context, AssetId prefab, Entity parent);
 
 // Reverts the change the instance entity is part of has made to one component of entity (see

@@ -215,10 +215,12 @@ HierarchyPanel::DrawEntityContextMenu(EditorContext& context, const Entity entit
          context.prefabRequest = {.kind = PrefabRequest::Kind::Open, .entity = instanceRoot};
       }
    }
-   if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Create Prefab")) {
-      context.prefabRequest = {.kind = PrefabRequest::Kind::Create, .entity = entity};
+   if (!context.isPrefab) {
+      if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Create Prefab")) {
+         context.prefabRequest = {.kind = PrefabRequest::Kind::Create, .entity = entity};
+      }
+      ImGui::SetItemTooltip("Saves the entity and its descendants as a prefab in Assets/Prefabs, and makes them an instance of it");
    }
-   ImGui::SetItemTooltip("Saves the entity and its descendants as a prefab in Assets/Prefabs, and makes them an instance of it");
    ImGui::Separator();
    if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Child Entity")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
