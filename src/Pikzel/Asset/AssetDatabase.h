@@ -69,9 +69,11 @@
 //    ragdoll .pkragdoll   a RagdollAsset: the ragdoll, checked (see RagdollFile.h)
 //    scene  .pkscene      a SceneAsset: the scene file's text, and the assets it refers to
 //    prefab .pkprefab     a PrefabAsset: the same, for a scene file with exactly one root entity
+//    audio  .wav, .flac, .mp3
+//                         an AudioClipAsset: the sound, decoded at the mixer's rate
 //
-// Model and texture sources have import settings; an HDR, graph, mask, material, ragdoll, scene
-// or prefab source's .meta holds only its id.
+// Model and texture sources have import settings; an HDR, graph, mask, material, ragdoll, scene,
+// prefab or audio source's .meta holds only its id.
 //
 // A texture source is an image file, compiled into a texture that materials authored in the
 // editor use. An image file does not say whether its values are colors or data, so its .meta
@@ -161,6 +163,7 @@ enum class AssetImporter : uint8_t {
    Texture,
    Scene,
    Prefab,
+   Audio,
 };
 
 // Reads the text of a scene file and lists the assets it refers to, sorted and without duplicates.

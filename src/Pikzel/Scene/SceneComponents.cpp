@@ -2,6 +2,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
+#include "Pikzel/Scene/Components/AudioEmitter.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/JiggleBones.h"
@@ -117,6 +118,13 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&SkyLight::GroundColor>("groundColor", {.hint = FieldHint::Color})
       .Field<&SkyLight::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})
       .Field<&SkyLight::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"});
+
+   registry.Register<AudioEmitter>("AudioEmitter")
+      .Field<&AudioEmitter::Clip>("clip", {.hint = FieldHint::Asset, .assetType = "audio clip"})
+      .Field<&AudioEmitter::Volume>("volume", {.min = 0.0f, .max = 4.0f, .speed = 0.01f})
+      .Field<&AudioEmitter::Pitch>("pitch", {.min = 0.125f, .max = 8.0f, .speed = 0.01f})
+      .Field<&AudioEmitter::IsLooping>("isLooping", {.label = "Loop"})
+      .Field<&AudioEmitter::IsPlayingOnStart>("isPlayingOnStart", {.label = "Play on Start"});
 
    // Prefab instances (see Scene/Prefab.h). Kept up to date by the prefab functions, not edited
    // by hand: the editor shows them as a prefab bar rather than as sections of fields, and scripts

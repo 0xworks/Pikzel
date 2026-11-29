@@ -158,6 +158,10 @@ Characters have ragdolls, fitted automatically to their skeletons and adjusted i
 
 Steps are spread across the engine's job system. Still to come: mesh and convex hull colliders from models, and balance for powered ragdolls.
 
+## Audio
+
+Audio plays through miniaudio's output device and a mixer of the engine's own, which runs on the audio thread without locks or allocation and is fed by the game through lock-free queues (see [docs/Audio.md](docs/Audio.md)). WAV, FLAC and MP3 files compile into clips at the mixer's rate, and Audio Emitter components play them, overlapping, with their volume and pitch, pausing with the game. Still to come: spatial audio, streaming, buses, and sound graphs.
+
 ## Scripting
 
 The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), typed wrappers for the engine's components (`Get<T>()`, `Add<T>()` and so on, generated from its component registry), input actions, cameras and the clock. They drive rigid bodies, joints, characters and ragdolls, run ray, sphere and overlap queries without allocating, and are told of sensor, contact, hit and joint break events in one batched call after the physics step, along with their Animator's clip events and states entered and exited. Scripts are rebuilt and reloaded while the game plays, keeping their fields, and the fields a script exposes are edited in the properties panel and saved with the scene. `PikzelRun` plays a scene headlessly, with scripted key presses:
@@ -275,7 +279,7 @@ ctest --preset windows-x64-debug
 
 <em>Early development / Initial architecture</em>
 
-The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics (now with ragdolls) and scripting are well under way, and AI, audio, particles and networking are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
+The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics (now with ragdolls) and scripting are well under way, audio has begun, and AI, particles and networking are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
 
 ### Core and Platform
 
@@ -454,8 +458,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 
 ### Audio
 
-- [ ] Audio playback (miniaudio; see [docs/Audio.md](docs/Audio.md) for the design)
-- [ ] Audio assets
+- [x] Audio playback (miniaudio; see [docs/Audio.md](docs/Audio.md))
+- [x] Audio assets
 - [ ] Spatial audio
 
 ### Particles

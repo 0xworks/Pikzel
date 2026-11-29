@@ -38,6 +38,9 @@ target_sources(
       Asset/ProjectSettingsTests.cpp
       Asset/RagdollFileTests.cpp
       Asset/RagdollFittingTests.cpp
+      Audio/AudioImportTests.cpp
+      Audio/MixerTests.cpp
+      Audio/WavFile.h
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp
       Gameplay/GameplayTestUtils.h
@@ -85,6 +88,7 @@ target_sources(
       Renderer/ShaderTypesTests.cpp
       Scene/AnimationThreadingTests.cpp
       Scene/AssetReferenceTests.cpp
+      Scene/AudioSystemTests.cpp
       Scene/CameraSystemTests.cpp
       Scene/ComponentRegistryTests.cpp
       Scene/EntityReferenceTests.cpp

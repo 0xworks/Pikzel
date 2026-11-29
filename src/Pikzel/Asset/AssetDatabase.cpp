@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/AudioImport.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
@@ -9,6 +10,7 @@
 #include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Asset/RagdollFile.h"
+#include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
@@ -74,6 +76,8 @@ constexpr std::string_view s_SceneImporter = "scene";
 constexpr uint32_t s_SceneImporterVersion = 1;
 constexpr std::string_view s_PrefabImporter = "prefab";
 constexpr uint32_t s_PrefabImporterVersion = 1;
+constexpr std::string_view s_AudioImporter = "audio";
+constexpr uint32_t s_AudioImporterVersion = 1;
 
 constexpr std::array<std::string_view, 2> s_ColorSpaceNames = {"linear", "srgb"};
 
@@ -176,6 +180,10 @@ FindImporter(const std::filesystem::path& path) {
    if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".tga" || extension == ".dds") {
       return AssetImporter::Texture;
    }
+   // The formats DecodeAudio reads.
+   if (extension == ".wav" || extension == ".flac" || extension == ".mp3") {
+      return AssetImporter::Audio;
+   }
    return std::nullopt;
 }
 
@@ -203,6 +211,8 @@ GetImporterName(const AssetImporter importer) {
          return s_SceneImporter;
       case AssetImporter::Prefab:
          return s_PrefabImporter;
+      case AssetImporter::Audio:
+         return s_AudioImporter;
    }
    return s_GltfImporter;
 }
@@ -231,6 +241,8 @@ GetImporterVersion(const AssetImporter importer) {
          return s_SceneImporterVersion;
       case AssetImporter::Prefab:
          return s_PrefabImporterVersion;
+      case AssetImporter::Audio:
+         return s_AudioImporterVersion;
    }
    return s_GltfImporterVersion;
 }
@@ -623,7 +635,7 @@ WriteRecord(const ImportRecord& record) {
 
 std::optional<AssetType>
 ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene, AssetType::Prefab}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene, AssetType::Prefab, AssetType::AudioClip}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -1177,6 +1189,11 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
                PKZL_CORE_LOG_WARN("'{}' is block-compressed with no mip levels, so it will alias when drawn small", name);
             }
          }
+         WriteAssetFile(compiledDirectory, imported.id, imported.asset);
+         record.assets.push_back(Describe(imported, source.id));
+      } else if (source.importer == AssetImporter::Audio) {
+         // A sound is a single asset, whose id is the source's own, named after its file.
+         ImportedAsset<AudioClipAsset> imported{.id = source.id, .asset = {.name = Filesystem::ToUtf8(source.path.stem()), .clip = DecodeAudio(Filesystem::ReadBinaryFile(sourcePath), Mixer::SampleRate)}};
          WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
       } else {

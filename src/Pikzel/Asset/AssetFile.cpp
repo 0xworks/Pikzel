@@ -257,7 +257,7 @@ ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetId exp
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Prefab, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::AudioClip, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -1228,6 +1228,29 @@ ReadData(BinaryReader& reader, PrefabAsset& asset) {
 }
 
 
+// The samples are written as they are, 16-bit and interleaved, so loading is one copy.
+void
+WriteData(BinaryWriter& writer, const AudioClipAsset& asset) {
+   writer.WriteString(asset.name);
+   writer.Write(asset.clip.sampleRate);
+   writer.Write(asset.clip.channelCount);
+   writer.WriteVector(asset.clip.samples);
+}
+
+
+void
+ReadData(BinaryReader& reader, AudioClipAsset& asset) {
+   asset.name = reader.ReadString();
+   AudioClip& clip = asset.clip;
+   clip.sampleRate = reader.Read<uint32_t>();
+   clip.channelCount = reader.Read<uint32_t>();
+   clip.samples = reader.ReadVector<int16_t>();
+   if (clip.sampleRate == 0 || clip.channelCount < 1 || clip.channelCount > 2 || clip.samples.size() % clip.channelCount != 0) {
+      throw std::runtime_error(std::format("Corrupt data: {} samples for an audio clip of {} channels at {} Hz", clip.samples.size(), clip.channelCount, clip.sampleRate));
+   }
+}
+
+
 template<typename T>
 std::vector<std::byte>
 Serialize(const AssetId id, const T& asset) {
@@ -1325,6 +1348,12 @@ SerializeAsset(const AssetId id, const PrefabAsset& asset) {
 }
 
 
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const AudioClipAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T
 DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
@@ -1398,6 +1427,7 @@ template BoneMaskAsset DeserializeAsset<BoneMaskAsset>(std::span<const std::byte
 template RagdollAsset DeserializeAsset<RagdollAsset>(std::span<const std::byte>, AssetId);
 template SceneAsset DeserializeAsset<SceneAsset>(std::span<const std::byte>, AssetId);
 template PrefabAsset DeserializeAsset<PrefabAsset>(std::span<const std::byte>, AssetId);
+template AudioClipAsset DeserializeAsset<AudioClipAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -1411,6 +1441,7 @@ template void WriteAssetFile<BoneMaskAsset>(const std::filesystem::path&, AssetI
 template void WriteAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId, const RagdollAsset&);
 template void WriteAssetFile<SceneAsset>(const std::filesystem::path&, AssetId, const SceneAsset&);
 template void WriteAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId, const PrefabAsset&);
+template void WriteAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId, const AudioClipAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -1424,5 +1455,6 @@ template BoneMaskAsset ReadAssetFile<BoneMaskAsset>(const std::filesystem::path&
 template RagdollAsset ReadAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId);
 template SceneAsset ReadAssetFile<SceneAsset>(const std::filesystem::path&, AssetId);
 template PrefabAsset ReadAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId);
+template AudioClipAsset ReadAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId);
 
 }

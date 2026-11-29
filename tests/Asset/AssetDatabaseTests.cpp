@@ -5,10 +5,12 @@
 #include "Pikzel/Asset/BoneMaskFile.h"
 #include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Asset/RagdollFile.h"
+#include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "Audio/WavFile.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -405,6 +407,45 @@ TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]
    std::ifstream file(project.GetModels() / "Triangle.gltf.meta");
    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
    CHECK(text == "{ not json");
+}
+
+
+TEST_CASE("Sound files compile into audio clip assets at the mixer's rate", "[asset][database][audio]") {
+   pk::JobPool jobs;
+   const TestProject project("DatabaseAudio");
+   const std::filesystem::path sounds = project.directory.GetPath() / "Assets" / "Sounds";
+   std::filesystem::create_directories(sounds);
+   const std::vector<int16_t> samples(24000, 1000); // a second at 24 kHz
+   const std::vector<std::byte> wav = MakeWav(24000, 1, samples);
+   std::ofstream(sounds / "Hum.wav", std::ios::binary).write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const pk::AssetSource* source = nullptr;
+   for (const pk::AssetSource& candidate : database.GetSources()) {
+      if (candidate.path.extension() == ".wav") {
+         source = &candidate;
+      }
+   }
+   REQUIRE(source != nullptr);
+   CHECK(source->importer == pk::AssetImporter::Audio);
+   CHECK(ReadText(sounds / "Hum.wav.meta").find(R"("importer": "audio")") != std::string::npos);
+
+   const pk::CompileResult result = database.CompileStale(jobs);
+   CHECK(result.failedCount == 0);
+   REQUIRE(source->assets.size() == 1);
+   CHECK(source->assets[0].id == source->id);
+   CHECK(source->assets[0].type == pk::AssetType::AudioClip);
+   CHECK(source->assets[0].name == "Hum");
+
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 1});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
+   const auto handle = manager.Load<pk::AudioClipAsset>(source->id);
+   const pk::AudioClipAsset& clip = handle.Wait();
+   CHECK(clip.clip.sampleRate == pk::Mixer::SampleRate);
+   CHECK(clip.clip.channelCount == 1);
+   CHECK(clip.clip.GetFrameCount() > 47900);
+   CHECK(clip.clip.GetFrameCount() < 48100);
 }
 
 

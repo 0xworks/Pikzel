@@ -48,6 +48,8 @@ target_sources(
       Asset/AssetManager.cpp
       Asset/AssetTypes.h
       Asset/AssetTypes.cpp
+      Asset/AudioImport.h
+      Asset/AudioImport.cpp
       Asset/BoneMaskFile.h
       Asset/BoneMaskFile.cpp
       Asset/FbxImporter.h
@@ -73,6 +75,13 @@ target_sources(
       Asset/RagdollFitting.cpp
       Asset/Tangents.h
       Asset/Tangents.cpp
+
+      Audio/AudioClip.h
+      Audio/AudioDevice.h
+      Audio/AudioDevice.cpp
+      Audio/Mixer.h
+      Audio/Mixer.cpp
+      Audio/SpscQueue.h
 
       Core/BinaryStream.h
       Core/BinaryStream.cpp
@@ -223,12 +232,15 @@ target_sources(
       Scene/AnimationSystem.cpp
       Scene/AssetReferences.h
       Scene/AssetReferences.cpp
+      Scene/AudioSystem.h
+      Scene/AudioSystem.cpp
       Scene/CameraSystem.h
       Scene/CameraSystem.cpp
       Scene/ComponentRegistry.h
       Scene/ComponentRegistry.cpp
       Scene/Components/Animator.h
       Scene/Components/Animator.cpp
+      Scene/Components/AudioEmitter.h
       Scene/Components/Camera.h
       Scene/Components/FootPlacement.h
       Scene/Components/JiggleBones.h
@@ -322,7 +334,8 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # engine types, nlohmann/json is a detail of the serializers (see
 # Core/FieldSerialization.h), and Box3D is a detail of the physics subsystem (see
 # Physics/PhysicsWorld.h). nethost, which finds the .NET runtime, is a detail of the script host
-# (see Scripting/ScriptHost.h).
+# (see Scripting/ScriptHost.h). miniaudio is a detail of the audio device and the audio importer
+# (see Audio/AudioDevice.h).
 target_link_libraries(
    Pikzel
    PUBLIC
@@ -340,6 +353,7 @@ target_link_libraries(
       nlohmann_json::nlohmann_json
       box3d::box3d
       Dotnet::nethost
+      miniaudio::miniaudio
 )
 
 # The Vulkan binding offsets are defined once, in cmake/Shaders.cmake, and shared with

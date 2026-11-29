@@ -4,6 +4,7 @@
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/AnimationSystem.h"
+#include "Pikzel/Scene/AudioSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/FootPlacementSystem.h"
 #include "Pikzel/Scene/GameplaySystem.h"
@@ -67,6 +68,10 @@ class JobPool;
 //     ended up this frame, such as a camera following one.
 //  8. Transforms. Every entity's world transform is worked out (Scene::UpdateWorldTransforms), for
 //     the renderer and for the next frame's gameplay.
+//  9. Audio. Emitters start, and the sounds asked for this frame start playing (see
+//     AudioSystem.h). Last, so that every sound gameplay asked for this frame is heard, and, with
+//     spatial audio, from where its entity is drawn. Only while simulating: previewing plays no
+//     sound.
 //
 // Which camera the scene is seen from is not a step: the renderer asks the camera system for the
 // active camera when it draws (see CameraSystem). Gameplay that switches cameras does it through
@@ -87,7 +92,7 @@ class JobPool;
 // stay written in one place.
 //
 // Runtime state is what the world keeps outside the scene's entities: the camera stack, the
-// physics simulation and its ragdolls, the clock's pause, and anything gameplay systems keep (see
+// physics simulation and its ragdolls, the sounds playing, the clock's pause, and anything gameplay systems keep (see
 // GameplaySystem::Reset). It is not saved with the scene. Stopping the simulation clears it, so that an editor that restores a played
 // scene's entities gets back a world that matches them. State that gameplay keeps in components
 // (a camera's orbit, say) is part of the entities, and comes back with them.
@@ -243,6 +248,10 @@ public:
    const FootPlacementSystem& GetFootPlacement() const;
    JiggleSystem& GetJiggle();
    const JiggleSystem& GetJiggle() const;
+   // The audio system plays through no mixer until it is given one (AudioSystem::SetMixer), so a
+   // world is silent unless its program has an audio device.
+   AudioSystem& GetAudio();
+   const AudioSystem& GetAudio() const;
    PhysicsWorld& GetPhysics();
    const PhysicsWorld& GetPhysics() const;
    const InputState& GetInput() const;
@@ -259,6 +268,7 @@ private:
    JiggleSystem m_Jiggle;
    CameraSystem m_Cameras;
    PhysicsWorld m_Physics;
+   AudioSystem m_Audio;
    InputState m_Input;
    InputMap m_InputMap;
 

@@ -3,6 +3,8 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ProjectSettings.h"
+#include "Pikzel/Audio/AudioDevice.h"
+#include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 #include "Pikzel/Platform/Window.h"
@@ -323,6 +325,11 @@ private:
    // anything else that runs jobs on them, so that they are destroyed after them.
    JobPool m_FrameJobs;
    JobPool m_BackgroundJobs;
+   // Sound: the mixer, and the device that renders it, which is destroyed first, as it must be
+   // (see Audio/AudioDevice.h). Before the world, which plays through the mixer. The device is
+   // null on a machine with no audio output, and the editor carries on silent.
+   Mixer m_Mixer;
+   std::unique_ptr<AudioDevice> m_AudioDevice;
    // The component types the editor can save, show and add. Declared before the scene document,
    // whose context refers to them, and before the asset database, which reads scenes with them as
    // it compiles them, and must not outlive them.

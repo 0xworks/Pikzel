@@ -7,6 +7,7 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Audio/AudioClip.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
 
 #include <rtm/types.h>
@@ -45,6 +46,7 @@ enum class AssetType : uint8_t {
    Ragdoll,
    Scene,
    Prefab,
+   AudioClip,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -360,6 +362,14 @@ struct EnvironmentAsset {
    HdrImageData panorama;
 };
 
+// A recorded sound (see Audio/AudioClip.h) as an asset: decoded from a sound file (WAV, FLAC or
+// MP3) by the asset compiler, at the mixer's rate, and played by AudioEmitter components. Its id is
+// its file's. Called an audio clip, not a clip, to tell it from an animation clip (ClipAsset).
+struct AudioClipAsset {
+   std::string name;
+   AudioClip clip;
+};
+
 // The AssetType of each asset type, for code that is written once for all of them, such as
 // AssetManager::Load<T>. Only the asset types have one, so using any other type with such
 // code fails to compile.
@@ -424,6 +434,11 @@ struct AssetTraits<SceneAsset> {
 template<>
 struct AssetTraits<PrefabAsset> {
    static constexpr AssetType Type = AssetType::Prefab;
+};
+
+template<>
+struct AssetTraits<AudioClipAsset> {
+   static constexpr AssetType Type = AssetType::AudioClip;
 };
 
 }

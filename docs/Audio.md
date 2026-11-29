@@ -1,6 +1,6 @@
 # Audio
 
-This is the design for the audio subsystem, which does not exist yet. It says what the subsystem will do, how it is divided, and why, so that it can be built in steps (see [Build order](#build-order)) without each step deciding the shape of the next. Parts of it will change as it is built; this document should change with them, and become a description of the code rather than a plan.
+This is the design for the audio subsystem, and a description of the part built so far. It says what the subsystem will do, how it is divided, and why, so that it can be built in steps (see [Build order](#build-order)) without each step deciding the shape of the next. The first step, playback, is built: clips are compiled from sound files, and emitters play them, unpositioned, through the engine's mixer. Everything else here is still the plan, and will change as it is built; this document should change with it, and become a description of the code rather than a plan.
 
 Audio plays sounds for a scene: an ambience looping in a room, footsteps, impacts, music. Sounds come from **emitters**, components on entities, and are heard by a **listener**, usually on the camera. An emitter plays a **clip** (a sound file, compiled into an asset) or a **sound graph** (an asset that decides what to play: a random footstep from a set, an engine whose pitch follows its speed), in the same way that an Animator plays an animation clip or an animation graph.
 
@@ -58,13 +58,15 @@ The device calls the mixer from a thread the platform owns, every few millisecon
 
 The game thread talks to it through two **lock-free single-producer single-consumer queues**: commands one way (start a voice, stop one, set a parameter, the listener's and emitters' transforms for this frame), notifications the other (a voice finished, a stream ran dry). Each side owns its end, and nothing else is shared. A single producer and consumer is the simplest lock-free queue there is, a ring buffer with two atomic indices, and is all this needs.
 
-**Asset lifetimes.** A voice reads a clip's samples on the audio thread, which must not be the one to free them. The game thread holds a reference to every clip a voice is playing, and releases it only once the mixer reports the voice finished.
+**Asset lifetimes.** A voice reads a clip's samples on the audio thread, which must not be the one to free them. So the mixer itself holds each playing clip's `shared_ptr`, on the game thread, and lets it go only once the audio thread has reported the voice finished (`Mixer::CollectFinishedVoices`); the audio thread sees a plain pointer. The `AudioSystem` hands the mixer a `shared_ptr` that owns a copy of the clip's asset handle and points at the samples inside it (`shared_ptr`'s aliasing constructor), so the mixer keeps the asset loaded without knowing what an asset is. Because the mixer, not the world, holds the clips, a world can stop or be destroyed while its last sounds fade out.
 
 **Parameters are ramped.** Values from the game thread arrive once a frame, and the audio thread renders in blocks between. A gain or pan that jumped at a block's start would click ("zipper noise"), so each one moves linearly from its old value to its new across the block.
 
 ## In the scene
 
 ### Emitters
+
+The component as planned. Built so far: `Clip`, `Volume`, `Pitch`, `IsLooping` and `IsPlayingOnStart` (`Scene/Components/AudioEmitter.h`).
 
 ```cpp
 struct AudioEmitter {
@@ -171,7 +173,7 @@ Spatial clips should be mono. A stereo clip played as spatial is mixed down to m
 
 ## Assets
 
-Audio clips are an asset type like the others: a source file in the project (WAV, FLAC, MP3 or Ogg Vorbis), with import settings in its `.meta`, compiled into a runtime asset. The compiler decodes the source with `ma_decoder`, converts it to the mixer's rate, and then, by an import setting:
+Audio clips are an asset type like the others (`AudioClipAsset`, "audio clip", to tell it from an animation clip): a source file in the project, with import settings in its `.meta`, compiled into a runtime asset. The compiler decodes the source with `ma_decoder` (`DecodeAudio`, in `Asset/AudioImport.h`), converts it to the mixer's rate, keeps a mono file mono and mixes more than two channels down to stereo. So far every clip is resident, from WAV, FLAC or MP3, and the `.meta` holds only the id. Planned is a choice, by an import setting:
 
 - **Resident** (the default, for short sounds): stored as 16-bit PCM, and loaded whole. Playing it is reading memory, and many voices can play it at once.
 - **Streamed** (for music and long ambiences): stored as Ogg Vorbis, and decoded as it plays, a few hundred milliseconds ahead of the voice, on the job system, into a ring buffer the voice reads. A stream that falls behind plays silence rather than stalling the audio thread, and is reported.
@@ -213,10 +215,10 @@ Auditioning in these plays through the mixer directly, on the Interface bus, not
 
 ## Build order
 
-1. **Playback**: `AudioDevice`, `Mixer` with resident clips and voices, clip assets and their import, `AudioEmitter` playing a clip, `AudioSystem` in the world, and mixer tests.
+1. **Playback** (built): `AudioDevice`, `Mixer` with resident clips and voices, audio clip assets and their import, `AudioEmitter` playing a clip, `AudioSystem` in the world (step 9 of its frame) and given to gameplay (`GameplayContext::audio`), pausing with the world, the editor playing through its own device, and tests of the mixer, the import and the system.
 2. **Spatial**: `AudioListener`, attenuation, panning, doppler, virtual voices and stealing.
-3. **Streaming**: streamed clips, decoded on the job system.
-4. **Buses**, the mixer panel, and pause.
+3. **Streaming**: streamed clips, from Ogg Vorbis, decoded on the job system.
+4. **Buses**, and the mixer panel.
 5. **Sound graphs**: the compiler, the game-thread instantiation, the audio-thread program, and the editor.
 6. **Scripting**: the emitter API and one-shots.
 

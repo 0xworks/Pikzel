@@ -5,6 +5,7 @@
 namespace Pikzel {
 
 class AnimationSystem;
+class AudioSystem;
 class CameraSystem;
 class InputMap;
 class InputState;
@@ -37,6 +38,8 @@ struct GameplayContext {
    // written through SkeletonPose::JointOverrides, which the animation system applies after it
    // has posed the skeleton (see Scene/Components/SkeletonPose.h).
    AnimationSystem& animation;
+   // For playing sounds from AudioEmitters (Play, Stop; see Scene/AudioSystem.h).
+   AudioSystem& audio;
    // The world's time scale (see "Time scale" in World.h). Gameplay may set it, to slow the game
    // down or speed it up; the change takes effect from the next frame's clock, as this frame's
    // times have already been worked out. Not negative, and finite: World::SetTimeScale checks.
