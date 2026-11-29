@@ -201,6 +201,12 @@ Editor::Editor(const EditorSettings& settings)
    AddGameplaySystems(m_SceneDocument.world);
    m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
+   try {
+      m_AudioDevice = std::make_unique<AudioDevice>(m_Mixer);
+      m_SceneDocument.world.GetAudio().SetMixer(&m_Mixer);
+   } catch (const std::exception& e) {
+      PKZL_LOG_WARN("Sound is unavailable: {}", e.what());
+   }
    // The graphs edited here are those the engine runs: animation graphs, so far. The scene
    // document previews its scene while it is edited, and simulates it only while playing.
    RegisterAnimationNodes(m_GraphNodes);

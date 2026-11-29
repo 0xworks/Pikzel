@@ -8,7 +8,7 @@ This document describes how a project's source files become assets that the engi
 |---|---|---|
 | `Guid`, `GenerateGuid`, `DeriveGuid` | `Core/Guid.h` | A 128-bit globally unique id, random or derived from another and a name. |
 | `AssetId` | `Asset/AssetId.h` | An asset's identity: an alias of `Guid`. |
-| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `RagdollAsset`, `SceneAsset`, `PrefabAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `RagdollAsset`, `SceneAsset`, `PrefabAsset`, `AudioClipAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
 | `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture, skeleton and clip asset per part. |
 | `WriteMaterialSource`, `ParseMaterialSource`, `CreateNewMaterial` | `Asset/MaterialFile.h` | Material files (`.pkmat`): materials authored in the editor rather than imported with a model. |
 | `WriteRagdollSource`, `ParseRagdollSource` | `Asset/RagdollFile.h` | Ragdoll files (`.pkragdoll`): a skeleton's ragdoll, its bodies, shapes, joint limits, relaxed pose and soft limits (see `Physics/RagdollDefinition.h`). |
@@ -129,6 +129,7 @@ Compiling a source runs its importer, chosen by the file's extension and named i
 - **fbx** (`.fbx`) runs `ImportFbx` and splits the result in the same way, with the same settings. FBX files are converted to metres on import, so the import scale is only needed for a file whose declared unit is wrong.
 - **texture** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) decodes an image into one `TextureAsset`, whose id is the source's own, in the color space its settings give, and makes its mip levels unless told not to (see [Textures](#textures)).
 - **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).
+- **audio** (`.wav`, `.flac`, `.mp3`) decodes a sound file with miniaudio into one `AudioClipAsset`, whose id is the source's own: 16-bit samples at the mixer's rate, mono kept mono and anything wider than stereo mixed down (`DecodeAudio`, `Asset/AudioImport.h`; see [Audio.md](Audio.md#assets)).
 - **graph** (`.pkgraph`) compiles an animation graph (see [Animation.md](Animation.md#animation-graphs)) into one `AnimationGraphAsset`, whose id is the source's own. A graph with errors, or of a kind the engine does not run, fails to compile, with every error in the failure. It has no import settings. Its clips are referred to by id, not read, so a graph is not recompiled when they change.
 - **scene** (`.pkscene`) compiles a scene file into one `SceneAsset`, whose id is the source's own, holding the file's text and the assets the scene refers to (see [Scenes](#scenes)). It has no import settings.
 - **prefab** (`.pkprefab`) compiles a prefab file, a scene with one root, into one `PrefabAsset` in the same way, failing if the file has more or fewer roots (see [Prefabs](#prefabs)). It has no import settings.
@@ -377,7 +378,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 ## Not yet
 
 - **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
-- **More asset types**: audio.
+- **More asset types**: streamed audio (see [Audio.md](Audio.md#assets)).
 - **More dependencies**: recorded for scenes only so far (see [Scenes](#scenes)). A binary form for compiled scenes, and data baked from them, are what compiling a scene would add next.
 - **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.

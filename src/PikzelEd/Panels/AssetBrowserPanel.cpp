@@ -138,6 +138,8 @@ GetAssetTypeIcon(const AssetType type) {
          return DuotoneIcons::FilmSlate;
       case AssetType::Prefab:
          return DuotoneIcons::Package;
+      case AssetType::AudioClip:
+         return DuotoneIcons::Waveform;
    }
    return DuotoneIcons::File;
 }
@@ -165,6 +167,8 @@ GetImporterIcon(const AssetImporter importer) {
          return DuotoneIcons::FilmSlate;
       case AssetImporter::Prefab:
          return DuotoneIcons::Package;
+      case AssetImporter::Audio:
+         return DuotoneIcons::Waveform;
    }
    return DuotoneIcons::File;
 }
@@ -216,6 +220,8 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
                return "Scene";
             case AssetImporter::Prefab:
                return "Prefab";
+            case AssetImporter::Audio:
+               return "Audio Clip";
          }
    }
    return "File";
@@ -223,12 +229,12 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
 
 
 // Whether an asset of this type can be dragged anywhere: a model or prefab into the scene, an
-// environment, clip or animation graph onto the component that uses it, a clip or bone mask
+// environment, clip, animation graph or audio clip onto the component that uses it, a clip or bone mask
 // onto an animation graph's node, a skeleton onto a bone mask, a material onto a mesh's material
 // slot, and a texture onto a material's.
 bool
 IsDraggable(const AssetType type) {
-   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture || type == AssetType::Ragdoll || type == AssetType::Prefab;
+   return type == AssetType::Model || type == AssetType::Environment || type == AssetType::Clip || type == AssetType::AnimationGraph || type == AssetType::BoneMask || type == AssetType::Skeleton || type == AssetType::Material || type == AssetType::Texture || type == AssetType::Ragdoll || type == AssetType::Prefab || type == AssetType::AudioClip;
 }
 
 
@@ -265,6 +271,8 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
                return "Double-click to open the scene, in place of the one being edited.";
             case AssetImporter::Prefab:
                return "Double-click to edit the prefab in the prefab editor, beside the scene; drag it into the viewport or the hierarchy to add an instance of it.";
+            case AssetImporter::Audio:
+               return "Drag it onto an Audio Emitter's Clip to play it.";
             default:
                return std::nullopt;
          }

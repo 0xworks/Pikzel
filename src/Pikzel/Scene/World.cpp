@@ -14,6 +14,7 @@ World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actio
 , m_FootPlacement(jobs)
 , m_Jiggle(jobs)
 , m_Physics(jobs)
+, m_Audio(assets)
 , m_InputMap(std::move(actions)) {}
 
 
@@ -27,9 +28,11 @@ World::SetScene(Scene scene) {
    // loaded alongside the new scene's while it loads.
    m_Animation.ReleaseAssets();
    m_Ragdolls.ReleaseAssets();
+   m_Audio.ReleaseAssets();
    m_Scene = std::move(scene);
    m_Animation.LoadAssets(m_Scene);
    m_Ragdolls.LoadAssets(m_Scene);
+   m_Audio.LoadAssets(m_Scene);
    m_Animation.Update(m_Scene, 0.0f, false);
    m_Scene.UpdateWorldTransforms();
 }
@@ -88,6 +91,7 @@ World::Update(InputFrame input, const float deltaTime) {
       .physics = m_Physics,
       .ragdolls = m_Ragdolls,
       .animation = m_Animation,
+      .audio = m_Audio,
       .timeScale = m_TimeScale,
       .deltaTime = m_DeltaTime,
       .unscaledDeltaTime = m_UnscaledDeltaTime,
@@ -141,6 +145,11 @@ World::Update(InputFrame input, const float deltaTime) {
 
    // 8. Transforms.
    m_Scene.UpdateWorldTransforms();
+
+   // 9. Audio.
+   if (m_IsSimulating) {
+      m_Audio.Update(m_Scene, isRunningGame);
+   }
 }
 
 
@@ -301,6 +310,18 @@ World::GetJiggle() const {
 }
 
 
+AudioSystem&
+World::GetAudio() {
+   return m_Audio;
+}
+
+
+const AudioSystem&
+World::GetAudio() const {
+   return m_Audio;
+}
+
+
 RagdollSystem&
 World::GetRagdolls() {
    return m_Ragdolls;
@@ -344,6 +365,7 @@ World::ClearRuntimeState() {
    m_FootPlacement.Clear();
    m_Jiggle.Clear();
    m_Physics.Clear();
+   m_Audio.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();
    }

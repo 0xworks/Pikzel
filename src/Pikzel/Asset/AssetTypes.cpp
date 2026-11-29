@@ -29,6 +29,8 @@ GetAssetTypeName(const AssetType type) {
          return "scene";
       case AssetType::Prefab:
          return "prefab";
+      case AssetType::AudioClip:
+         return "audio clip";
    }
    return "unknown asset type";
 }

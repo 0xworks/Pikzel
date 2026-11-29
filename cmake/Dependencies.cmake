@@ -161,6 +161,37 @@ add_library(ufbx STATIC "${ufbx_SOURCE_DIR}/ufbx.c")
 add_library(ufbx::ufbx ALIAS ufbx)
 target_include_directories(ufbx SYSTEM PUBLIC "${ufbx_SOURCE_DIR}")
 
+# miniaudio: audio output and decoding.
+#
+# miniaudio is a single C library, in the public domain (or MIT-0), with output backends for
+# every desktop platform (WASAPI, CoreAudio, ALSA, PulseAudio, and a null backend), decoders
+# for WAV, FLAC and MP3, and sample rate converters and filters that work on their own. FMOD and
+# Wwise are proprietary complete audio engines that would replace the subsystem rather than
+# support it; OpenAL Soft is LGPL with a dated API; SoLoud is barely maintained (see
+# docs/Audio.md).
+#
+# Only its low level is used: the device, which calls back for samples, and the decoders. The
+# mixer is the engine's own. So its high-level engine, node graph and resource manager are
+# compiled out (MA_NO_ENGINE, MA_NO_NODE_GRAPH, MA_NO_RESOURCE_MANAGER), which also makes that
+# choice visible here. The definitions are PUBLIC so that every file including miniaudio.h agrees
+# with how the library was built.
+#
+# The release archive carries test data and tools the build does not use; only miniaudio.c is
+# compiled, as a small static library of its own because it is C, like ufbx.
+FetchContent_Declare(
+   miniaudio
+   URL "https://github.com/mackron/miniaudio/archive/refs/tags/0.11.25.zip"
+   URL_HASH SHA256=580b1635c99621971c8053cd487fbc905d1c24d4395bb09214ff77026e5608e1
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
+)
+FetchContent_MakeAvailable(miniaudio)
+
+add_library(miniaudio STATIC "${miniaudio_SOURCE_DIR}/miniaudio.c")
+add_library(miniaudio::miniaudio ALIAS miniaudio)
+target_include_directories(miniaudio SYSTEM PUBLIC "${miniaudio_SOURCE_DIR}")
+target_compile_definitions(miniaudio PUBLIC MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_RESOURCE_MANAGER)
+
 # stb_image: PNG, JPEG and TGA decoding.
 #
 # glTF textures are PNG or JPEG files, which fastgltf hands over undecoded, and FBX files
@@ -602,7 +633,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain TracyClient)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx miniaudio mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain TracyClient)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()
