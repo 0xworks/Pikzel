@@ -81,6 +81,8 @@ target_sources(
       Audio/AudioDevice.cpp
       Audio/Mixer.h
       Audio/Mixer.cpp
+      Audio/Spatialisation.h
+      Audio/Spatialisation.cpp
       Audio/SpscQueue.h
 
       Core/BinaryStream.h
@@ -241,6 +243,7 @@ target_sources(
       Scene/Components/Animator.h
       Scene/Components/Animator.cpp
       Scene/Components/AudioEmitter.h
+      Scene/Components/AudioListener.h
       Scene/Components/Camera.h
       Scene/Components/FootPlacement.h
       Scene/Components/JiggleBones.h

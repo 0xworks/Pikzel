@@ -25,6 +25,7 @@ class AssetDatabase;
 class Scene;
 struct ComponentDescription;
 struct Animator;
+struct AudioEmitter;
 struct CharacterController;
 struct Collider;
 struct SkyLight;
@@ -101,6 +102,7 @@ private:
    EditResult DrawScript(Script& script, const EditorContext& context);
    EditResult DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context);
    static void DrawPrimaryCameraWarning(const Scene& scene);
+   static void DrawAudioListenerWarning(const Scene& scene, const AudioEmitter& emitter);
    // Returns the component added, if one was.
    const ComponentDescription* DrawAddComponent(const EditorContext& context);
    // Finds the overrides of the instance entity is part of, if it is part of one.

@@ -148,7 +148,7 @@ World::Update(InputFrame input, const float deltaTime) {
 
    // 9. Audio.
    if (m_IsSimulating) {
-      m_Audio.Update(m_Scene, isRunningGame);
+      m_Audio.Update(m_Scene, m_Cameras, m_DeltaTime, isRunningGame);
    }
 }
 

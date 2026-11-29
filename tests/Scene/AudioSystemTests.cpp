@@ -4,6 +4,9 @@
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Scene/AudioSystem.h"
 #include "Pikzel/Scene/Components/AudioEmitter.h"
+#include "Pikzel/Scene/Components/AudioListener.h"
+#include "Pikzel/Scene/Components/Camera.h"
+#include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
 
 #include "TemporaryDirectory.h"
@@ -11,6 +14,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <rtm/vector4f.h>
+
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -22,6 +29,9 @@ namespace {
 
 constexpr float s_FrameTime = 1.0f / 60.0f;
 const pk::AssetId s_ClipId{.High = 0xa0d10, .Low = 1};
+// A clip whose frames count up from 0, so a sample says where in the clip a voice is.
+const pk::AssetId s_RampClipId{.High = 0xa0d10, .Low = 2};
+constexpr float s_Unit = 1.0f / 32768.0f;
 
 // A world playing through a mixer that the test renders itself, in place of an audio device, so
 // it can check what would be heard.
@@ -30,7 +40,33 @@ struct AudioFixture {
       pk::AudioClipAsset clip{.name = "Tone", .clip = {.channelCount = 1}};
       clip.clip.samples.assign(pk::Mixer::SampleRate, 16384); // a second at half scale
       assets.Add(s_ClipId, std::move(clip));
+      pk::AudioClipAsset ramp{.name = "Ramp", .clip = {.channelCount = 1}};
+      for (int16_t i = 0; i < 32000; ++i) {
+         ramp.clip.samples.push_back(i);
+      }
+      assets.Add(s_RampClipId, std::move(ramp));
       world.GetAudio().SetMixer(&mixer);
+   }
+
+   // The first frame the mixer would play after this one, both channels.
+   std::array<float, 2> RenderFirstFrame() {
+      std::vector<float> output(64 * pk::Mixer::ChannelCount);
+      mixer.Render(output);
+      return {output[0], output[1]};
+   }
+
+   pk::Entity AddListener(const float x, const float y, const float z) {
+      pk::Scene& scene = world.GetScene();
+      const pk::Entity entity = scene.CreateEntity("Listener");
+      scene.Get<pk::Transform>(entity).Translation = rtm::vector_set(x, y, z);
+      scene.Add<pk::AudioListener>(entity);
+      return entity;
+   }
+
+   pk::Entity AddEmitterAt(const pk::AudioEmitter& emitter, const float x, const float y, const float z) {
+      const pk::Entity entity = AddEmitter(emitter);
+      world.GetScene().Get<pk::Transform>(entity).Translation = rtm::vector_set(x, y, z);
+      return entity;
    }
 
    // The first frame the mixer would play after this one.
@@ -172,4 +208,115 @@ TEST_CASE("Previewing, and a world without a mixer, play nothing", "[audio][scen
       CHECK(fixture.mixer.GetPlayingVoiceCount() == 0);
       CHECK_FALSE(fixture.world.GetAudio().IsPlaying(emitter));
    }
+}
+
+
+TEST_CASE("Spatial emitters are attenuated by their distance from the listener", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   fixture.AddListener(0.0f, 0.0f, 0.0f);
+   // Straight ahead, at twice the minimum distance: the inverse law, shifted to reach zero at the
+   // maximum.
+   fixture.AddEmitterAt({.Clip = s_ClipId, .IsLooping = true, .MinDistance = 1.0f, .MaxDistance = 100.0f}, 0.0f, 0.0f, -2.0f);
+   fixture.world.Update({}, s_FrameTime);
+   const float gain = pk::ComputeDistanceAttenuation(2.0f, 1.0f, 100.0f);
+   const std::array<float, 2> frame = fixture.RenderFirstFrame();
+   CHECK_THAT(frame[0], WithinAbs(0.5f * gain, 1e-4f));
+   CHECK_THAT(frame[1], WithinAbs(0.5f * gain, 1e-4f));
+}
+
+
+TEST_CASE("A spatial emitter to one side is heard on that side", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   fixture.AddListener(0.0f, 0.0f, 0.0f);
+   fixture.AddEmitterAt({.Clip = s_ClipId, .IsLooping = true, .MinDistance = 10.0f}, 3.0f, 0.0f, 0.0f);
+   fixture.world.Update({}, s_FrameTime);
+   const std::array<float, 2> frame = fixture.RenderFirstFrame();
+   CHECK_THAT(frame[0], WithinAbs(0.0f, 1e-4f));
+   CHECK(frame[1] > 0.5f);
+}
+
+
+TEST_CASE("An emitter that is not spatial plays as recorded wherever it is", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   fixture.AddListener(0.0f, 0.0f, 0.0f);
+   fixture.AddEmitterAt({.Clip = s_ClipId, .IsLooping = true, .IsSpatial = false}, 500.0f, 0.0f, 0.0f);
+   fixture.world.Update({}, s_FrameTime);
+   const std::array<float, 2> frame = fixture.RenderFirstFrame();
+   CHECK_THAT(frame[0], WithinAbs(0.5f, 1e-4f));
+   CHECK_THAT(frame[1], WithinAbs(0.5f, 1e-4f));
+}
+
+
+TEST_CASE("The listener's volume scales everything the world plays", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   const pk::Entity listener = fixture.AddListener(0.0f, 0.0f, 0.0f);
+   fixture.world.GetScene().Get<pk::AudioListener>(listener).Volume = 0.5f;
+   fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true, .IsSpatial = false});
+   fixture.world.Update({}, s_FrameTime);
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.25f, 1e-4f));
+}
+
+
+TEST_CASE("The listener is the active camera's, or else the first", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   CHECK(pk::AudioSystem::FindListener(scene, fixture.world.GetCameras()).IsNull());
+
+   const pk::Entity other = fixture.AddListener(0.0f, 0.0f, 0.0f);
+   CHECK(pk::AudioSystem::FindListener(scene, fixture.world.GetCameras()) == other);
+
+   const pk::Entity camera = fixture.AddListener(10.0f, 0.0f, 0.0f);
+   scene.Add<pk::Camera>(camera, pk::Camera{.IsPrimary = true});
+   CHECK(pk::AudioSystem::FindListener(scene, fixture.world.GetCameras()) == camera);
+
+   // Heard from the camera: an emitter at the origin is to its left.
+   fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true, .MinDistance = 20.0f});
+   fixture.world.Update({}, s_FrameTime);
+   const std::array<float, 2> frame = fixture.RenderFirstFrame();
+   CHECK(frame[0] > 0.5f);
+   CHECK_THAT(frame[1], WithinAbs(0.0f, 1e-4f));
+}
+
+
+TEST_CASE("Beyond its maximum distance a looping emitter goes virtual, and carries on when it comes back", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   fixture.AddListener(0.0f, 0.0f, 0.0f);
+   const pk::Entity emitter = fixture.AddEmitterAt({.Clip = s_RampClipId, .IsLooping = true, .MaxDistance = 50.0f}, 0.0f, 0.0f, -100.0f);
+   fixture.world.Update({}, s_FrameTime);
+   CHECK(fixture.world.GetAudio().IsPlaying(emitter));
+   std::vector<float> output(1000 * pk::Mixer::ChannelCount);
+   fixture.mixer.Render(output);
+   CHECK(std::ranges::all_of(output, [](const float sample) {
+      return sample == 0.0f;
+   }));
+
+   // Brought within range, it is where it would have been: 1000 frames in, then 64 more across
+   // the block that ramps it up.
+   fixture.world.GetScene().Get<pk::Transform>(emitter).Translation = rtm::vector_set(0.0f, 0.0f, -0.5f);
+   fixture.world.Update({}, s_FrameTime);
+   fixture.RenderFirstSample();
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(1064.0f * s_Unit, 1e-6f));
+}
+
+
+TEST_CASE("An emitter moving towards the listener is doppler-shifted up", "[audio][scene][spatial]") {
+   AudioFixture fixture;
+   fixture.AddListener(0.0f, 0.0f, 0.0f);
+   const float speed = pk::SpeedOfSound * 0.1f;
+   float z = -100.0f;
+   const pk::Entity emitter = fixture.AddEmitterAt({.Clip = s_RampClipId, .MinDistance = 1000.0f, .MaxDistance = 2000.0f}, 0.0f, 0.0f, z);
+   // Long enough for the velocity estimate to settle, rendering a little each frame.
+   for (int frame = 0; frame < 60; ++frame) {
+      fixture.world.Update({}, s_FrameTime);
+      std::vector<float> output(16 * pk::Mixer::ChannelCount);
+      fixture.mixer.Render(output);
+      z += speed * s_FrameTime;
+      fixture.world.GetScene().Get<pk::Transform>(emitter).Translation = rtm::vector_set(0.0f, 0.0f, z);
+   }
+   fixture.world.Update({}, s_FrameTime);
+
+   // A block of 64 frames moves through 64 times the pitch of the clip's frames: c / (c - v).
+   const float before = fixture.RenderFirstSample();
+   const float after = fixture.RenderFirstSample();
+   CHECK_THAT((after - before) / s_Unit / 64.0f, WithinAbs(1.0f / 0.9f, 0.01f));
 }

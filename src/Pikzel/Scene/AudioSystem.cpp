@@ -1,8 +1,14 @@
 #include "Pikzel/Scene/AudioSystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/Components/AudioEmitter.h"
+#include "Pikzel/Scene/Components/AudioListener.h"
+#include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Scene.h"
+
+#include <rtm/matrix3x4f.h>
+#include <rtm/vector4f.h>
 
 #include <algorithm>
 #include <memory>
@@ -79,7 +85,7 @@ AudioSystem::IsPlaying(const Entity emitter) const {
 
 
 void
-AudioSystem::Update(Scene& scene, const bool isRunning) {
+AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float deltaTime, const bool isRunning) {
    PKZL_PROFILE_SCOPE("AudioSystem::Update");
    if (m_Mixer == nullptr) {
       m_Pending.clear();
@@ -94,6 +100,8 @@ AudioSystem::Update(Scene& scene, const bool isRunning) {
          return std::ranges::contains(m_Finished, voice);
       });
    }
+
+   UpdateListener(scene, cameras, deltaTime);
 
    if (isRunning) {
       // An emitter that has not started yet starts now: when play starts for those in the scene,
@@ -118,11 +126,15 @@ AudioSystem::Update(Scene& scene, const bool isRunning) {
             m_Mixer->StopVoice(voice);
          }
          state.voices.clear();
-      } else if (emitter->Volume != state.volume || emitter->Pitch != state.pitch) {
-         state.volume = emitter->Volume;
-         state.pitch = emitter->Pitch;
-         for (const VoiceId voice : state.voices) {
-            m_Mixer->SetVoiceParameters(voice, state.volume, state.pitch);
+      } else {
+         const rtm::vector4f position = scene.Get<WorldTransform>(entity).Matrix.w_axis;
+         state.velocity = EstimateVelocity(state.velocity, state.position, position, deltaTime);
+         state.position = position;
+         if (const VoiceParameters parameters = ComputeParameters(*emitter, state); parameters != state.parameters) {
+            state.parameters = parameters;
+            for (const VoiceId voice : state.voices) {
+               m_Mixer->SetVoiceParameters(voice, parameters);
+            }
          }
       }
       // Stopped voices finish within a block or two; the entry goes once they have.
@@ -146,9 +158,28 @@ AudioSystem::Clear() {
    StopAll();
    m_Pending.clear();
    m_IsPaused = false;
+   m_ListenerEntity = {};
+   m_Listener = {};
+   m_ListenerVolume = 1.0f;
+   m_IsListenerWarned = false;
    // Let go of the clips too, so that the next play loads them afresh, picking up any compiled
    // again since (the editor recompiles sources as they change).
    ReleaseAssets();
+}
+
+
+Entity
+AudioSystem::FindListener(const Scene& scene, const CameraSystem& cameras) {
+   if (const Entity camera = cameras.GetActiveCamera(scene); !camera.IsNull() && scene.Has<AudioListener>(camera)) {
+      return camera;
+   }
+   Entity first;
+   scene.Each<const AudioListener>([&](const Entity entity, const AudioListener&) {
+      if (first.IsNull()) {
+         first = entity;
+      }
+   });
+   return first;
 }
 
 
@@ -160,6 +191,38 @@ AudioSystem::FindClip(const AssetId id, bool& isFailed) {
    }
    isFailed = found->second.IsFailed();
    return found->second.Get();
+}
+
+
+void
+AudioSystem::UpdateListener(const Scene& scene, const CameraSystem& cameras, const float deltaTime) {
+   const Entity entity = FindListener(scene, cameras);
+   if (entity.IsNull()) {
+      m_ListenerEntity = {};
+      m_Listener = {};
+      m_ListenerVolume = 1.0f;
+      return;
+   }
+   const rtm::matrix3x4f& transform = scene.Get<WorldTransform>(entity).Matrix;
+   // A listener that has just become the listener has no previous position to measure from, and
+   // starts out still: switching cameras is a cut, not a movement.
+   m_Listener.velocity = entity == m_ListenerEntity ? EstimateVelocity(m_Listener.velocity, m_Listener.transform.w_axis, transform.w_axis, deltaTime) : rtm::vector_zero();
+   m_Listener.transform = transform;
+   m_ListenerEntity = entity;
+   m_ListenerVolume = scene.Get<AudioListener>(entity).Volume;
+}
+
+
+VoiceParameters
+AudioSystem::ComputeParameters(const AudioEmitter& emitter, const EmitterVoices& state) const {
+   VoiceParameters parameters{.gain = emitter.Volume * m_ListenerVolume, .pitch = emitter.Pitch};
+   if (emitter.IsSpatial) {
+      const Spatialisation spatial = Spatialise(m_Listener, {.position = state.position, .velocity = state.velocity, .minDistance = emitter.MinDistance, .maxDistance = emitter.MaxDistance, .dopplerFactor = emitter.DopplerFactor});
+      parameters.gain *= spatial.attenuation;
+      parameters.pan = spatial.pan;
+      parameters.pitch *= spatial.pitch;
+   }
+   return parameters;
 }
 
 
@@ -183,15 +246,30 @@ AudioSystem::StartPending(Scene& scene) {
       // mixer holds the asset without knowing about assets.
       const auto owner = std::make_shared<const AssetHandle<AudioClipAsset>>(m_Clips.at(emitter->Clip));
       std::shared_ptr<const AudioClip> samples(owner, &clip->clip);
-      const std::optional<VoiceId> voice = m_Mixer->StartVoice({.clip = std::move(samples), .gain = emitter->Volume, .pitch = emitter->Pitch, .isLooping = emitter->IsLooping});
-      if (!voice) {
-         PKZL_CORE_LOG_WARN("Every voice is in use ({}), so '{}' was not played", Mixer::MaxVoices, clip->name);
-         return true;
+
+      // An emitter starting its first voice starts out still, as it has no previous position to
+      // measure a velocity from. The voice starts with the emitter's parameters as they are now,
+      // so that a distant sound does not begin at full volume and ramp down.
+      const auto [found, isNew] = m_Emitters.try_emplace(entity);
+      EmitterVoices& state = found->second;
+      if (isNew) {
+         state.position = scene.Get<WorldTransform>(entity).Matrix.w_axis;
+         state.velocity = rtm::vector_zero();
+         state.parameters = ComputeParameters(*emitter, state);
       }
-      EmitterVoices& state = m_Emitters[entity];
-      if (state.voices.empty()) {
-         state.volume = emitter->Volume;
-         state.pitch = emitter->Pitch;
+      if (emitter->IsSpatial && m_ListenerEntity.IsNull() && !m_IsListenerWarned) {
+         PKZL_CORE_LOG_WARN("The scene has no AudioListener, so spatial sounds are heard from its origin. Add one to the camera's entity.");
+         m_IsListenerWarned = true;
+      }
+      const VoiceParameters& parameters = state.parameters;
+      const std::optional<VoiceId> voice = m_Mixer->StartVoice({.clip = std::move(samples), .gain = parameters.gain, .pan = parameters.pan, .pitch = parameters.pitch, .priority = emitter->Priority, .isLooping = emitter->IsLooping, .isSpatial = emitter->IsSpatial});
+      if (!voice) {
+         // Outranked by every voice playing (see "Stealing" in Mixer.h): with too many sounds, the
+         // least important are not heard, which is the point, so this is not worth a warning.
+         if (state.voices.empty()) {
+            m_Emitters.erase(found);
+         }
+         return true;
       }
       state.voices.push_back(*voice);
       return true;
