@@ -12,19 +12,24 @@ namespace Pikzel {
 class AssetManager;
 class ComponentRegistry;
 
-// The prefabs the editor's scene has instances of, loaded as Scenes (see Scene/Prefab.h).
+// Prefabs loaded as Scenes (see Prefab.h), by asset id, for making instances of them: the editor,
+// placing them and keeping its scene's instances up to date, and gameplay, spawning them while the
+// game runs (see ScriptSystem). A compiled prefab is the text of its file (PrefabAsset), so each is
+// read into a Scene once, when it is first wanted, and kept, rather than read again for every
+// instance.
 //
-// The library holds the version of each prefab that the scene's instances were last updated
-// from, which is what their overrides are found against (RecordPrefabOverrides). So when a prefab
-// is compiled again the editor takes the old version out (Take), records each instance's overrides
-// against it, and only then has the new version loaded and applied. Keeping the old version
-// rather than asking the asset manager for it again is what makes that possible: the manager has
-// only the new file by then.
+// The editor relies on what is kept being the version of each prefab its scene's instances were
+// last updated from, which is what their overrides are found against (RecordPrefabOverrides). So
+// when a prefab is compiled again the editor takes the old version out (Take), records each
+// instance's overrides against it, and only then has the new version loaded and applied. Keeping
+// the old version rather than asking the asset manager for it again is what makes that possible:
+// the manager has only the new file by then.
 //
-// A prefab that fails to load is reported once, and its instances are left as they are, until the
-// prefab is compiled again (Take forgets the failure too).
+// A prefab that fails to load is reported once, and not tried again until it is taken (as when it
+// is compiled again) or the library is cleared.
 class PrefabLibrary {
 public:
+   // assets and components must outlive the library.
    PrefabLibrary(AssetManager& assets, const ComponentRegistry& components);
 
    // The prefab with id prefab, loading it (and waiting for it) the first time; null if it cannot

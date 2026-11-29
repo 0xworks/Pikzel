@@ -52,6 +52,7 @@ constexpr std::array s_TypeTags = {
    TypeTag{ScriptFieldType::FixedJoint, "FixedJoint", "FixedJoint"},
    TypeTag{ScriptFieldType::DistanceJoint, "DistanceJoint", "DistanceJoint"},
    TypeTag{ScriptFieldType::WheelJoint, "WheelJoint", "WheelJoint"},
+   TypeTag{ScriptFieldType::Prefab, "Prefab", ""},
 };
 
 
@@ -209,6 +210,18 @@ ReadValue(const ScriptFieldType type, const Json& value) {
             return ScriptValue(*id);
          }
          return std::nullopt;
+      case ScriptFieldType::Prefab:
+         // An asset id as scene files write them: 32 hexadecimal digits, or "" for none.
+         if (!value.is_string()) {
+            return std::nullopt;
+         }
+         if (value.get_ref<const std::string&>().empty()) {
+            return ScriptValue(Guid{});
+         }
+         if (const std::optional<Guid> id = ParseGuid(value.get_ref<const std::string&>())) {
+            return ScriptValue(*id);
+         }
+         return std::nullopt;
    }
    return std::nullopt;
 }
@@ -293,6 +306,10 @@ WriteValue(const ScriptFieldValue& field) {
       case ScriptFieldType::WheelJoint: {
          const Id id = std::get<Id>(value);
          return id.Value == 0 ? std::string() : std::format("{}", id);
+      }
+      case ScriptFieldType::Prefab: {
+         const Guid id = std::get<Guid>(value);
+         return id.IsNull() ? std::string() : std::format("{}", id);
       }
    }
    return nullptr;
@@ -404,6 +421,9 @@ MakeDefaultScriptFieldValue(const ScriptFieldType type) {
          break;
       case ScriptFieldType::Quaternion:
          field.value = std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
+         break;
+      case ScriptFieldType::Prefab:
+         field.value = Guid{};
          break;
       default:
          field.value = Id{};

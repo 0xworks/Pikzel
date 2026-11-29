@@ -85,7 +85,7 @@ struct ScriptFixture {
 
    ScriptFixture() {
       REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
-      world.AddGameplaySystem(std::make_unique<ScriptSystem>(host, GetScriptTestComponents()));
+      world.AddGameplaySystem(std::make_unique<ScriptSystem>(host, GetScriptTestComponents(), assets));
    }
 
    Scene& GetScene() {
@@ -270,7 +270,10 @@ TEST_CASE("A table from other components is refused", "[Scripting]") {
       ComponentRegistry registry;
       registry.Register<OtherLight>("Light").Field<&OtherLight::Brightness>("brightness").Field<&OtherLight::Type>("type").Field<&OtherLight::Intensity>("intensity", {.isScriptVisible = false});
       ScriptHost host;
-      CHECK_THROWS_WITH(ScriptSystem(host, registry), ContainsSubstring("Light.type: the scripts have it as Enum(Directional=0,Point=1,Spot=2), the engine as Uint32") && ContainsSubstring("Light.intensity: the scripts have it as Float, the engine as a field scripts do not see"));
+      const TemporaryDirectory directory("ScriptComponentRefusal");
+      JobPool backgroundJobs({.name = "Background worker", .threadCount = 1});
+      AssetManager assets({.directory = directory.GetPath()}, backgroundJobs);
+      CHECK_THROWS_WITH(ScriptSystem(host, registry, assets), ContainsSubstring("Light.type: the scripts have it as Enum(Directional=0,Point=1,Spot=2), the engine as Uint32") && ContainsSubstring("Light.intensity: the scripts have it as Float, the engine as a field scripts do not see"));
    }
 }
 

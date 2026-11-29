@@ -134,6 +134,14 @@ struct JointPose {
 // a parent that moves is still simulated in world space: the parent's movement does not carry
 // it along.
 //
+// Bodies made this frame. An entity given a Collider during gameplay (a bullet spawned from a
+// prefab, say) has no body until the next Update builds one. A velocity set before then
+// (SetLinearVelocity, SetAngularVelocity) is kept, and given to the body as it is built, so that
+// gameplay can spawn something and fire it in the same frame; if the body is built static or
+// kinematic, or not at all, the velocity is dropped, as it would have been for a body already
+// there. Only velocities are kept this way: forces and impulses are applied during a step, and a
+// body that does not exist yet has had no step to apply them in.
+//
 // The fixed time step
 // -------------------
 // The simulation always advances by FixedDeltaTime, however long the frame was. A physics solver
@@ -386,7 +394,8 @@ public:
 
    // Sets a dynamic body's velocity, as for a body thrown or launched. Does nothing to other
    // bodies: a kinematic body moves by its Transform. A dynamic character sent upwards is
-   // launched: it leaves the ground rather than being held to it.
+   // launched: it leaves the ground rather than being held to it. For an entity with no body yet,
+   // the velocity is kept until its body is built (see "Bodies made this frame" above).
    void SetLinearVelocity(Entity entity, rtm::vector4f velocity);
 
    // A body's angular velocity, in world space: its direction is the axis it turns about
@@ -395,7 +404,8 @@ public:
    rtm::vector4f GetAngularVelocity(Entity entity) const;
 
    // Sets a dynamic body's angular velocity. Does nothing to other bodies, or to a dynamic
-   // character, whose body cannot turn.
+   // character, whose body cannot turn. Kept for an entity with no body yet, as for
+   // SetLinearVelocity.
    void SetAngularVelocity(Entity entity, rtm::vector4f velocity);
 
    // Puts the entity at position, in world space, at once, as for a respawn: its Transform is set

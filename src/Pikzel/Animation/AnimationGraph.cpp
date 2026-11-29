@@ -212,7 +212,7 @@ AnimationVectorInput::GetSlotCount() const {
 }
 
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines, std::vector<AnimationIK> iks, std::vector<std::string> targetInputs, std::vector<AnimationVectorInput> vectorInputs, std::vector<AnimationTargetTransform> targetTransforms)
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines, std::vector<AnimationIK> iks, std::vector<std::string> targetInputs, std::vector<AnimationVectorInput> vectorInputs, std::vector<AnimationTargetTransform> targetTransforms, std::vector<AnimationOneShot> oneShots)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
@@ -225,7 +225,8 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
 , m_IKs(std::move(iks))
 , m_TargetInputs(std::move(targetInputs))
 , m_VectorInputs(std::move(vectorInputs))
-, m_TargetTransforms(std::move(targetTransforms)) {
+, m_TargetTransforms(std::move(targetTransforms))
+, m_OneShots(std::move(oneShots)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
@@ -309,6 +310,7 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
    std::vector<bool> isBlendSpaceUsed(m_BlendSpaces.size(), false);
    std::vector<bool> isStateMachineUsed(m_StateMachines.size(), false);
    std::vector<bool> isIKUsed(m_IKs.size(), false);
+   std::vector<bool> isOneShotUsed(m_OneShots.size(), false);
    for (uint32_t i = 0; i < m_Nodes.size(); ++i) {
       const AnimationGraphNode& node = m_Nodes[i];
       // A State Machine reads no value of its own: its transitions test graph inputs.
@@ -325,6 +327,27 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
                m_StateCount = std::max(m_StateCount, node.state + 1);
             }
             break;
+         case AnimationNodeKind::OneShot: {
+            if (node.oneShot >= m_OneShots.size()) {
+               throw std::invalid_argument(std::format("Node {} of an animation graph uses One Shot {}, but there are only {}", i, node.oneShot, m_OneShots.size()));
+            }
+            if (isOneShotUsed[node.oneShot]) {
+               throw std::invalid_argument(std::format("One Shot {} of an animation graph is used by more than one node", node.oneShot));
+            }
+            isOneShotUsed[node.oneShot] = true;
+            const AnimationOneShot& oneShot = m_OneShots[node.oneShot];
+            if (oneShot.trigger >= m_Inputs.size() || m_Inputs[oneShot.trigger].type != AnimationValueType::Trigger) {
+               throw std::invalid_argument(std::format("One Shot {} of an animation graph is started by value {}, which is not a trigger graph input", node.oneShot, oneShot.trigger));
+            }
+            const auto isDuration = [](const float seconds) {
+               return std::isfinite(seconds) && seconds >= 0.0f;
+            };
+            if (!isDuration(oneShot.blendInDuration) || !isDuration(oneShot.blendOutDuration)) {
+               throw std::invalid_argument(std::format("One Shot {} of an animation graph has a blend duration that is not a finite number of seconds, 0 or more", node.oneShot));
+            }
+            // Its mask, inputs and pose buffers are those of a Layered Blend.
+            [[fallthrough]];
+         }
          case AnimationNodeKind::LayeredBlend:
          case AnimationNodeKind::Additive:
             if (node.mask != NoBoneMask && node.mask >= m_Masks.size()) {
@@ -490,6 +513,12 @@ CompiledAnimationGraph::GetTargetTransforms() const {
 }
 
 
+std::span<const AnimationOneShot>
+CompiledAnimationGraph::GetOneShots() const {
+   return m_OneShots;
+}
+
+
 std::optional<uint32_t>
 CompiledAnimationGraph::FindInput(const std::string_view name) const {
    const auto input = std::ranges::find(m_Inputs, name, &AnimationGraphInput::name);
@@ -642,7 +671,7 @@ public:
          return std::nullopt;
       }
       WarnAboutUnusedNodes(root, "Not connected to the output pose, so it does nothing");
-      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines), std::move(m_IKs), std::move(m_TargetInputs), std::move(m_VectorInputs), std::move(m_TargetTransforms));
+      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines), std::move(m_IKs), std::move(m_TargetInputs), std::move(m_VectorInputs), std::move(m_TargetTransforms), std::move(m_OneShots));
    }
 
 private:
@@ -730,6 +759,9 @@ private:
          compiled.mask = CompileMask(node, description);
          return AddNode(std::move(compiled));
       }
+      if (node.type == OneShotNodeType) {
+         return CompileOneShot(scope, node, description, std::move(compiled));
+      }
 
       std::string_view valuePin;
       if (node.type == PlayClipNodeType) {
@@ -748,6 +780,37 @@ private:
 
       compiled.clip = CompileClip(scope, node, description);
       compiled.value = CompileValue(scope, node, description, valuePin);
+      return AddNode(std::move(compiled));
+   }
+
+   // A One Shot: its base compiled as a Layered Blend's is, its action as an Additive's additive
+   // input when it is additive and as a layer otherwise, and its trigger resolved to the trigger
+   // graph input's slot.
+   uint32_t CompileOneShot(Scope& scope, const Node& node, const NodeDescription& description, AnimationGraphNode compiled) {
+      const auto& properties = std::any_cast<const OneShotNode&>(node.properties);
+      const auto checkDuration = [&](const float seconds, const std::string_view field) {
+         if (!std::isfinite(seconds) || seconds < 0.0f) {
+            Error(scope, node.id, {}, std::format("The {} needs to be 0 seconds or more", MakeDisplayLabel(field)));
+         }
+         return std::max(seconds, 0.0f);
+      };
+      const AnimationOneShot oneShot{
+         // Validation has checked that the trigger is linked, since it is required, and that what
+         // is linked is a trigger graph input, as nothing else has the pin's type.
+         .trigger = CompileValue(scope, node, description, "trigger"),
+         .blendInDuration = checkDuration(properties.BlendInDuration, "blendInDuration"),
+         .blendOutDuration = checkDuration(properties.BlendOutDuration, "blendOutDuration"),
+         .isAdditive = properties.IsAdditive,
+      };
+      compiled.kind = AnimationNodeKind::OneShot;
+      // Validation has checked that both poses are linked, since they are required.
+      const uint32_t base = CompilePose(scope, *FindLinkedNode(scope, node.id, "base"), compiled.isAdditive);
+      const uint32_t action = CompilePose(scope, *FindLinkedNode(scope, node.id, "action"), properties.IsAdditive || compiled.isAdditive);
+      compiled.inputs = {base, action};
+      compiled.value = CompileValue(scope, node, description, "weight");
+      compiled.mask = CompileMask(node, description);
+      compiled.oneShot = static_cast<uint32_t>(m_OneShots.size());
+      m_OneShots.push_back(oneShot);
       return AddNode(std::move(compiled));
    }
 
@@ -1283,8 +1346,8 @@ private:
 
    // Whether every Play Clip that would share a sync group's time below a compiled node loops:
    // those beneath a Blend Space's synchronised samples, but only the base's beneath a Layered
-   // Blend or Additive, whose second input keeps its own time (see AnimationNodes.h). A State
-   // Machine keeps time of its own, so none beneath it shares the group's.
+   // Blend, Additive or One Shot, whose second input keeps its own time (see AnimationNodes.h). A
+   // State Machine keeps time of its own, so none beneath it shares the group's.
    bool AllPlayClipsLoop(const uint32_t index) const {
       const AnimationGraphNode& node = m_Nodes[index];
       switch (node.kind) {
@@ -1294,6 +1357,7 @@ private:
             return AllSynchronisedPlayClipsLoop(node);
          case AnimationNodeKind::LayeredBlend:
          case AnimationNodeKind::Additive:
+         case AnimationNodeKind::OneShot:
          case AnimationNodeKind::IK:
             return AllPlayClipsLoop(node.inputs[0]);
          default:
@@ -1429,6 +1493,7 @@ private:
    std::vector<std::string> m_TargetInputs;
    std::vector<AnimationVectorInput> m_VectorInputs;
    std::vector<AnimationTargetTransform> m_TargetTransforms;
+   std::vector<AnimationOneShot> m_OneShots;
    // The Target Transform nodes compiled so far, by the graph they are in and their id there.
    std::map<std::pair<const Graph*, NodeId>, uint32_t> m_TargetTransformIndices;
    // The first constant's slot, after the graph inputs'.

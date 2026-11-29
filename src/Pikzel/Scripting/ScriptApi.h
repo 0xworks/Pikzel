@@ -17,15 +17,18 @@
 
 // The engine API that C# scripts call (the functions of NativeApi), and the context it works in.
 // Internal to src/Pikzel/Scripting: the script system makes the context, and the script host puts
-// the functions in the table it gives managed code. ScriptApi.cpp has the entity, transform,
-// input, camera, debug drawing and time functions; ScriptPhysicsApi.cpp the physics ones;
+// the functions in the table it gives managed code. ScriptApi.cpp has the entity, hierarchy,
+// prefab, transform, input, camera, audio, debug drawing and time functions; ScriptPhysicsApi.cpp the physics ones;
 // ScriptComponentApi.cpp the component ones; ScriptSkeletonApi.cpp the skeleton ones.
 namespace Pikzel {
 
 class AnimationSystem;
+class AudioSystem;
 class CameraSystem;
+class ComponentRegistry;
 class InputMap;
 class PhysicsWorld;
+class PrefabLibrary;
 class RagdollSystem;
 class Scene;
 
@@ -77,6 +80,13 @@ struct ScriptContext {
    // The world's time scale, which setTimeScale sets (see GameplayContext::timeScale). Null where
    // there is none (a context made outside a World), which setTimeScale reports.
    float* timeScale = nullptr;
+   // The world's sounds, which the audio functions play AudioEmitters through. Null where there
+   // is none (a context made outside a World), which they report.
+   AudioSystem* audio = nullptr;
+   // What instantiatePrefab loads prefabs into, and the registry it copies their entities with.
+   // Null where there are none (a context made outside a script system), which it reports.
+   PrefabLibrary* prefabs = nullptr;
+   const ComponentRegistry* registry = nullptr;
 };
 
 // A script handle for entity in the given session, and back. FromScriptHandle returns null for a
@@ -84,7 +94,8 @@ struct ScriptContext {
 uint64_t ToScriptHandle(Entity entity, uint32_t session);
 Entity FromScriptHandle(const ScriptContext& context, uint64_t handle);
 
-// Fills in the entity, transform, input, camera and debug drawing functions of api.
+// Fills in the entity, hierarchy, prefab, transform, input, camera, audio, debug drawing and time
+// functions of api.
 void SetScriptApiFunctions(NativeApi& api);
 
 // Fills in the physics functions of api: bodies, queries and characters.

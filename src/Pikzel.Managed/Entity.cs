@@ -33,6 +33,15 @@ namespace Pikzel {
 // Every property reads or writes the engine's scene at once, so reading the same property twice
 // in a frame asks the engine twice. Keep a value in a local while working with it.
 //
+// Hierarchy
+// ---------
+// Parent is the entity's parent, or Null for a root. SetParent moves the entity, and everything
+// below it, under another entity (or to the root, with Entity.Null), as the last child: by default
+// it stays where it is in the world, its local transform worked out again for the new parent, as
+// when an item is picked up and should not jump; with keepWorldTransform false, it keeps its
+// local transform, and so moves with the new parent, as when the item is then placed in a hand by
+// setting Translation and Rotation. GetChildren lists the children, in order, in a new array.
+//
 // Scripts
 // -------
 // GetScript<T>() finds the script running on another entity, to call it: a coin telling the game
@@ -112,6 +121,49 @@ public readonly partial struct Entity : IEquatable<Entity> {
    }
 
    public bool HasScript<T>() where T : class => GetScript<T>() != null;
+
+   // The entity's parent, or Null if it is a root (or the handle is stale).
+   public unsafe Entity Parent => Handle == 0 ? Null : new Entity(Bootstrap.Native.GetParent(ScriptRuntime.RequireContext(), Handle));
+
+   // Makes the entity the last child of parent, or a root if parent is Null. Moving an entity
+   // under itself, or under one of its own children, is refused, and logged.
+   public unsafe void SetParent(Entity parent, bool keepWorldTransform = true) {
+      if (Handle != 0) {
+         Bootstrap.Native.SetParent(ScriptRuntime.RequireContext(), Handle, parent.Handle, keepWorldTransform ? 1 : 0);
+      }
+   }
+
+   // The entity's children, in order. Empty for an entity with none, or a stale handle.
+   public unsafe Entity[] GetChildren() {
+      if (Handle == 0) {
+         return [];
+      }
+      // Most entities have few children: ask with room for some, and again with room for all if
+      // there are more. An Entity is exactly its handle, so the engine writes into the array.
+      Span<Entity> some = stackalloc Entity[16];
+      int count;
+      fixed (Entity* children = some) {
+         count = Bootstrap.Native.GetChildren(ScriptRuntime.RequireContext(), Handle, (ulong*)children, some.Length);
+      }
+      if (count <= some.Length) {
+         return some[..count].ToArray();
+      }
+      var all = new Entity[count];
+      fixed (Entity* children = all) {
+         count = Bootstrap.Native.GetChildren(ScriptRuntime.RequireContext(), Handle, (ulong*)children, all.Length);
+      }
+      return count == all.Length ? all : all[..Math.Min(count, all.Length)];
+   }
+
+   // The first child named name, or Null. Only the entity's own children are searched.
+   public Entity FindChild(string name) {
+      foreach (Entity child in GetChildren()) {
+         if (child.Name == name) {
+            return child;
+         }
+      }
+      return Null;
+   }
 
    public Vector3 Translation {
       get => GetTransform(ScriptSpace.Local).Translation;

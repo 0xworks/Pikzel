@@ -482,6 +482,37 @@ TEST_CASE("Compiled animation graphs round-trip with their layers and masks", "[
 }
 
 
+TEST_CASE("Compiled animation graphs round-trip with their One Shots", "[asset][file][animation]") {
+   const pk::AnimationGraphAsset graph{
+      .name = "Pickup",
+      .graph = pk::CompiledAnimationGraph(
+         {
+            {.kind = pk::AnimationNodeKind::PlayClip, .clip = 0, .value = 1, .state = 0, .source = {pk::NodeId{1}}},
+            {.kind = pk::AnimationNodeKind::PlayClip, .clip = 1, .value = 1, .state = 1, .isLooping = false, .isAdditive = true, .source = {pk::NodeId{2}}},
+            {.kind = pk::AnimationNodeKind::OneShot, .value = 2, .inputs = {0, 1}, .mask = 0, .oneShot = 0, .source = {pk::NodeId{3}}},
+         },
+         2,
+         {s_OtherId, s_Id},
+         {{.name = "pickUp", .type = pk::AnimationValueType::Trigger}},
+         {1.0f, 0.75f},
+         {},
+         {s_Id},
+         {},
+         {},
+         {},
+         {},
+         {},
+         {},
+         {{.trigger = 0, .blendInDuration = 0.15f, .blendOutDuration = 0.25f, .isAdditive = true}}
+      ),
+   };
+   const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
+   CHECK(loaded.graph == graph.graph);
+   CHECK(loaded.graph.GetOneShots().size() == 1);
+   CHECK(loaded.graph.GetPoseBufferCount() == 1);
+}
+
+
 TEST_CASE("Compiled animation graphs round-trip with their blend spaces, triangulated again", "[asset][file][animation]") {
    const pk::AnimationGraphAsset graph{
       .name = "Locomotion",

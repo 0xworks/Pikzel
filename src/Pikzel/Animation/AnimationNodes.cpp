@@ -224,6 +224,18 @@ RegisterAnimationNodes(NodeRegistry& registry) {
       .Field<&AdditiveNode::Mask>("mask", {.hint = FieldHint::Asset})
       .Output("pose", PosePinType);
 
+   // The trigger has no field: a trigger is only ever a graph input that gameplay fires.
+   registry.RegisterNode<OneShotNode>(OneShotNodeType, {.label = "One Shot", .category = "Blend", .description = "Plays the Action pose over the Base pose once each time the trigger fires, fading it in and out over the blend durations, through an optional bone mask. A looping clip plays one cycle. The trigger is ignored while the action plays. With Additive ticked, the action must come from additive clips and is added to the base. The root motion is the base's; the action's clip events are reported.", .graphKinds = clips.graphKinds, .color = s_BlendColor})
+      .Input("base", PosePinType, {.isRequired = true})
+      .Input("action", PosePinType, {.isRequired = true})
+      .Input("trigger", TriggerPinType, {.isRequired = true})
+      .Input<&OneShotNode::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
+      .Field<&OneShotNode::BlendInDuration>("blendInDuration", {.label = "Blend In", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&OneShotNode::BlendOutDuration>("blendOutDuration", {.label = "Blend Out", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&OneShotNode::IsAdditive>("isAdditive", {.label = "Additive"})
+      .Field<&OneShotNode::Mask>("mask", {.hint = FieldHint::Asset})
+      .Output("pose", PosePinType);
+
    registry.RegisterNode<BlendSpace1DNode>(BlendSpace1DNodeType, {.label = "Blend Space 1D", .category = "Blend", .description = "Mixes any number of poses, each placed at a position along one parameter, by where X falls among them: the two either side of X are blended, or the end one beyond either end. Samples at 0 and 1 blend two poses by a weight. A sample at no weight is not played, and keeps its time. Synchronised, every clip beneath plays at one shared normalized time, except beneath samples whose own Synchronise is unticked, such as an idle among walks.", .graphKinds = clips.graphKinds, .color = s_BlendColor})
       .InputList<&BlendSpace1DNode::Samples>("samples", PosePinType, {MakeField<&BlendSpace1DSample::X>("x", {.speed = 0.01f}), MakeField<&BlendSpace1DSample::IsSynchronised>("isSynchronised", {.label = "Synchronise"})}, {.label = "Sample", .isRequired = true})
       .Input<&BlendSpace1DNode::X>("x", {.label = "X", .speed = 0.01f})

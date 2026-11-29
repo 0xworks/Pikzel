@@ -403,6 +403,31 @@ struct NativeApi {
    int32_t (*getSkeletonJointTransforms)(ScriptContext* context, uint64_t entity, int32_t first, int32_t count, ScriptTransform* transforms);
    int32_t (*setSkeletonJointTransforms)(ScriptContext* context, uint64_t entity, const int32_t* joints, const ScriptTransform* transforms, int32_t count);
    int32_t (*clearSkeletonJointOverrides)(ScriptContext* context, uint64_t entity, const int32_t* joints, int32_t count);
+
+   // The hierarchy (see Scene::SetParent). getParent returns the entity's parent, or 0 for a root.
+   // setParent makes entity the last child of parent (0 for a root), keeping its place in the world
+   // if keepWorldTransform is 1, or else its Transform, which is then relative to the new parent;
+   // a parent that is the entity itself, or below it, is refused, as the hierarchy would become a
+   // cycle. getChildren writes up to capacity children, in order, and returns how many there are,
+   // which may be more.
+   uint64_t (*getParent)(ScriptContext* context, uint64_t entity);
+   int32_t (*setParent)(ScriptContext* context, uint64_t entity, uint64_t parent, int32_t keepWorldTransform);
+   int32_t (*getChildren)(ScriptContext* context, uint64_t entity, uint64_t* children, int32_t capacity);
+
+   // Prefabs (Pikzel.Prefab, see Scene/Prefab.h). Makes an instance of the prefab under parent (0
+   // for a root) and returns its root, or 0 if the prefab cannot be loaded, which is logged. With a
+   // position and rotation, the root is placed there, in world space; with neither (both null), it
+   // keeps the prefab root's Transform, relative to parent. Its scale is the prefab root's either
+   // way. The prefab is loaded, and waited for, the first time it is instantiated in a play.
+   uint64_t (*instantiatePrefab)(ScriptContext* context, const ScriptGuid* prefab, uint64_t parent, const ScriptVector3* position, const ScriptQuaternion* rotation);
+
+   // Sounds (Pikzel.AudioEmitter, see Scene/AudioSystem.h). playAudio starts a new voice of the
+   // emitter's clip, overlapping any it is playing; stopAudio fades its voices out; isAudioPlaying
+   // says whether it has a voice playing, or asked for. An entity without an AudioEmitter is
+   // reported (once) and refused.
+   int32_t (*playAudio)(ScriptContext* context, uint64_t entity);
+   int32_t (*stopAudio)(ScriptContext* context, uint64_t entity);
+   int32_t (*isAudioPlaying)(ScriptContext* context, uint64_t entity, int32_t* isPlaying);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),

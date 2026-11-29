@@ -56,6 +56,7 @@ enum class AnimationNodeKind : uint8_t {
    BlendSpace,
    StateMachine,
    IK,
+   OneShot,
 };
 
 // Whether a node of the kind takes the poses of other nodes, rather than making one from a clip.
@@ -66,8 +67,8 @@ TakesPoses(const AnimationNodeKind kind) {
 
 // One node of a compiled graph.
 //
-// Play Clip and Sample Clip are leaves, making a pose from a clip. Layered Blend and Additive
-// take the poses of two other nodes as their inputs. A Blend Space takes the poses of
+// Play Clip and Sample Clip are leaves, making a pose from a clip. Layered Blend, Additive and
+// One Shot take the poses of two other nodes as their inputs. A Blend Space takes the poses of
 // any number, held in its blend space (see AnimationBlendSpace) rather than in the node, and a
 // State Machine the poses of its states, held in its state machine (see AnimationStateMachine). An
 // IK node takes one pose, and corrects a chain of it (see AnimationIK.h).
@@ -77,20 +78,21 @@ struct AnimationGraphNode {
    // the others.
    uint32_t clip = 0;
    // The value slot (see CompiledAnimationGraph) of its one number: a Play Clip's speed, a
-   // Sample Clip's normalized time, the weight of a Layered Blend, Additive or IK node, or the X of
-   // a Blend Space's point.
+   // Sample Clip's normalized time, the weight of a Layered Blend, Additive, One Shot or IK node, or
+   // the X of a Blend Space's point.
    uint32_t value = 0;
    // The value slot of a Blend Space's Synchronise flag, which is on while the slot is
    // not zero. A slot rather than a flag, so that gameplay can turn synchronisation on and off
    // through a Bool graph input. Unused by the others.
    uint32_t sync = 0;
    // The two input poses of a node that takes poses, as indices of nodes, which always come
-   // before it: a Layered Blend's base and layer, an Additive's base and additive pose. The
-   // first is always the one a weight of 0 gives. An IK node has only the first, the pose it
-   // corrects. Unused by the others.
+   // before it: a Layered Blend's base and layer, an Additive's base and additive pose, a One
+   // Shot's base and action. The first is always the one a weight of 0 gives. An IK node has only
+   // the first, the pose it corrects. Unused by the others.
    std::array<uint32_t, 2> inputs = {NoAnimationNode, NoAnimationNode};
-   // A Layered Blend's or Additive's bone mask: its mask slot (see CompiledAnimationGraph), or
-   // NoBoneMask for none, which applies to every joint. Unused by the others.
+   // A Layered Blend's, Additive's or One Shot's bone mask: its mask slot (see
+   // CompiledAnimationGraph), or NoBoneMask for none, which applies to every joint. Unused by the
+   // others.
    uint32_t mask = NoBoneMask;
    // A Blend Space's blend space: an index into the compiled graph's (see GetBlendSpaces).
    // Unused by the others.
@@ -101,6 +103,9 @@ struct AnimationGraphNode {
    uint32_t stateMachine = 0;
    // An IK node's IK: an index into the compiled graph's (see GetIKs). Unused by the others.
    uint32_t ik = 0;
+   // A One Shot's settings: an index into the compiled graph's (see GetOneShots), which is also
+   // where the instance keeps whether its action is playing. Unused by the others.
+   uint32_t oneShot = 0;
    // A Play Clip's playback time, or a Blend Space's shared time (used while it is
    // synchronised), is kept in the instance, at this index. Unused by the others.
    uint32_t state = 0;
@@ -236,6 +241,20 @@ struct AnimationStateMachine {
    bool operator==(const AnimationStateMachine&) const = default;
 };
 
+// What a One Shot node needs beyond its inputs, weight and mask (see OneShotNode in
+// AnimationNodes.h).
+struct AnimationOneShot {
+   // The value slot of the trigger graph input that starts it.
+   uint32_t trigger = 0;
+   // Seconds, 0 or more. 0 snaps the action in (or out).
+   float blendInDuration = 0.0f;
+   float blendOutDuration = 0.0f;
+   // Whether the action is added to the base, as by an Additive node, rather than laid over it.
+   bool isAdditive = false;
+
+   bool operator==(const AnimationOneShot&) const = default;
+};
+
 // The types of value an animation graph input can have.
 //
 // All are held as floats, in the one array of value slots (see CompiledAnimationGraph): a Bool
@@ -247,7 +266,7 @@ struct AnimationStateMachine {
 //
 // A Trigger is a Bool that the instance turns off again after each update (see
 // AnimationGraphInstance::Update): a signal that something should happen once, such as a jump.
-// Only transitions can test one.
+// Only transitions can test one, and only One Shots read one.
 enum class AnimationValueType : uint8_t {
    Float,
    Bool,
@@ -341,7 +360,8 @@ struct AnimationTargetTransform {
 //
 // The targets Target Transform nodes read are a seventh array, of the names of the target graph
 // inputs, given their transforms by whoever plays the graph before each evaluation (see
-// AnimationIK.h), and the Target Transform nodes themselves an eighth.
+// AnimationIK.h), and the Target Transform nodes themselves an eighth. One Shot nodes have their
+// triggers and blend durations in a ninth, of AnimationOneShots.
 //
 // The nodes are in the order the compiler finished them, inputs before the nodes that take them,
 // as a skeleton's joints come parents first. The constructor checks this, and that each node is
@@ -368,10 +388,12 @@ public:
    // that is not one, or tests it in a way its type cannot be. For an IK node, if its IK is not one,
    // is another node's too, has the wrong number of joints for its solver, a target position that
    // is not in slots, or a position, rotation or pole whose slots are not slots, or that names a
-   // Target Transform that is not one. Also if a Vector3 or Quaternion input's slots do not follow
-   // the graph inputs' and the last one's, or a Target Transform's target is not a target input or
-   // its slots are not constants.
-   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {}, std::vector<AnimationIK> iks = {}, std::vector<std::string> targetInputs = {}, std::vector<AnimationVectorInput> vectorInputs = {}, std::vector<AnimationTargetTransform> targetTransforms = {});
+   // Target Transform that is not one. For a One Shot, if its settings are not one, are another
+   // node's too, have a trigger that is not a trigger graph input, or a blend duration that is not
+   // a finite number of seconds, 0 or more. Also if a Vector3 or Quaternion input's slots do not
+   // follow the graph inputs' and the last one's, or a Target Transform's target is not a target
+   // input or its slots are not constants.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {}, std::vector<AnimationIK> iks = {}, std::vector<std::string> targetInputs = {}, std::vector<AnimationVectorInput> vectorInputs = {}, std::vector<AnimationTargetTransform> targetTransforms = {}, std::vector<AnimationOneShot> oneShots = {});
 
    std::span<const AnimationGraphNode> GetNodes() const;
    uint32_t GetRoot() const;
@@ -394,6 +416,8 @@ public:
    std::span<const std::string> GetTargetInputs() const;
    std::span<const AnimationVectorInput> GetVectorInputs() const;
    std::span<const AnimationTargetTransform> GetTargetTransforms() const;
+   // The settings of each One Shot node, by its oneShot.
+   std::span<const AnimationOneShot> GetOneShots() const;
 
    // The index of the Float or Bool graph input with the name, which is also its value slot.
    std::optional<uint32_t> FindInput(std::string_view name) const;
@@ -429,6 +453,7 @@ private:
    std::vector<std::string> m_TargetInputs;
    std::vector<AnimationVectorInput> m_VectorInputs;
    std::vector<AnimationTargetTransform> m_TargetTransforms;
+   std::vector<AnimationOneShot> m_OneShots;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
    uint32_t m_PoseBufferCount = 0;

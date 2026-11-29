@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <limits>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -193,6 +194,26 @@ struct AnimationGraphFixture {
       std::any_cast<pk::LayeredBlendNode&>(graph.FindNode(node)->properties) = {.Weight = weight, .Mask = mask};
       REQUIRE(pk::CreateLink(graph, registry, {base, "pose"}, {node, "base"}));
       REQUIRE(pk::CreateLink(graph, registry, {layer, "pose"}, {node, "layer"}));
+      return node;
+   }
+
+   pk::NodeId AddTriggerInput(const std::string& name) {
+      graph.AddInput(pk::CreateGraphInput(registry, name, pk::TriggerPinType));
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::GraphInputNodeType);
+      std::any_cast<pk::GraphInputNode&>(graph.FindNode(node)->properties).Input = name;
+      return node;
+   }
+
+   // A One Shot of action over base, started by the trigger graph input node trigger, if one is
+   // given.
+   pk::NodeId AddOneShot(const pk::NodeId base, const pk::NodeId action, const pk::NodeId trigger, const pk::OneShotNode& properties = {}) {
+      const pk::NodeId node = pk::CreateNode(graph, registry, pk::OneShotNodeType);
+      std::any_cast<pk::OneShotNode&>(graph.FindNode(node)->properties) = properties;
+      REQUIRE(pk::CreateLink(graph, registry, {base, "pose"}, {node, "base"}));
+      REQUIRE(pk::CreateLink(graph, registry, {action, "pose"}, {node, "action"}));
+      if (trigger != pk::NodeId::Invalid) {
+         REQUIRE(pk::CreateLink(graph, registry, {trigger, std::string(pk::GraphInputNodePin)}, {node, "trigger"}));
+      }
       return node;
    }
 
@@ -1196,6 +1217,261 @@ TEST_CASE("Compiled animation graphs check their masks", "[animation][graph][lay
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, leaf, layer(1)}, 2, {s_WalkId}, {}, {1.0f}, {}, {s_MaskId}), std::invalid_argument);
    // Its inputs are checked as any node's are.
    CHECK_THROWS_AS(pk::CompiledAnimationGraph({leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::Additive, .value = 0, .inputs = {0, 0}}}, 1, {s_WalkId}, {}, {1.0f}), std::invalid_argument);
+}
+
+
+TEST_CASE("A One Shot compiles its base, then its action, with its trigger, blend durations and mask", "[animation][graph][oneshot]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId trigger = fixture.AddTriggerInput("fire");
+   const pk::NodeId oneShot = fixture.AddOneShot(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_ArmsId, 1.0f, false), trigger, {.Weight = 0.75f, .BlendInDuration = 0.2f, .BlendOutDuration = 0.3f, .Mask = s_MaskId});
+   fixture.LinkToOutput(oneShot);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const std::span<const pk::AnimationGraphNode> nodes = compiled->GetNodes();
+   REQUIRE(nodes.size() == 3);
+   const pk::AnimationGraphNode& root = nodes[compiled->GetRoot()];
+   CHECK(root.kind == pk::AnimationNodeKind::OneShot);
+   CHECK(compiled->GetClips()[nodes[root.inputs[0]].clip] == s_BodyId);
+   CHECK(compiled->GetClips()[nodes[root.inputs[1]].clip] == s_ArmsId);
+   CHECK_FALSE(nodes[root.inputs[1]].isAdditive);
+   CHECK(compiled->GetValueCount() > root.value);
+   CHECK(compiled->GetConstants()[root.value - compiled->GetInputs().size()] == 0.75f);
+   REQUIRE(compiled->GetMasks().size() == 1);
+   CHECK(root.mask == 0);
+   REQUIRE(compiled->GetOneShots().size() == 1);
+   const pk::AnimationOneShot& settings = compiled->GetOneShots()[root.oneShot];
+   CHECK(settings.trigger == *compiled->FindInput("fire"));
+   CHECK(settings.blendInDuration == 0.2f);
+   CHECK(settings.blendOutDuration == 0.3f);
+   CHECK_FALSE(settings.isAdditive);
+   // The action is evaluated into a buffer of its own, as a layer is.
+   CHECK(compiled->GetPoseBufferCount() == 1);
+}
+
+
+TEST_CASE("An additive One Shot's action is compiled as an additive pose", "[animation][graph][oneshot]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddOneShot(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_ArmsId, 1.0f, false), fixture.AddTriggerInput("flinch"), {.IsAdditive = true}));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   const pk::AnimationGraphNode& root = compiled->GetNodes()[compiled->GetRoot()];
+   CHECK(compiled->GetOneShots()[root.oneShot].isAdditive);
+   CHECK_FALSE(compiled->GetNodes()[root.inputs[0]].isAdditive);
+   CHECK(compiled->GetNodes()[root.inputs[1]].isAdditive);
+}
+
+
+TEST_CASE("A One Shot with no trigger linked, or a negative blend duration, does not compile", "[animation][graph][oneshot]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId base = fixture.AddPlayClip(s_BodyId);
+   const pk::NodeId action = fixture.AddPlayClip(s_ArmsId, 1.0f, false);
+
+   SECTION("No trigger") {
+      const pk::NodeId oneShot = fixture.AddOneShot(base, action, pk::NodeId::Invalid);
+      fixture.LinkToOutput(oneShot);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, oneShot));
+   }
+
+   SECTION("A Bool where the trigger goes") {
+      const pk::NodeId oneShot = fixture.AddOneShot(base, action, pk::NodeId::Invalid);
+      const pk::NodeId isFiring = fixture.AddBoolInput("isFiring", false);
+      // The editor refuses the link; a file may still hold it.
+      fixture.graph.AddLink({.from = {isFiring, std::string(pk::GraphInputNodePin)}, .to = {oneShot, "trigger"}});
+      fixture.LinkToOutput(oneShot);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+   }
+
+   SECTION("A negative blend duration") {
+      const pk::NodeId oneShot = fixture.AddOneShot(base, action, fixture.AddTriggerInput("fire"), {.BlendOutDuration = -1.0f});
+      fixture.LinkToOutput(oneShot);
+      std::vector<pk::Diagnostic> diagnostics;
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasDiagnosticAt(diagnostics, pk::DiagnosticSeverity::Error, oneShot));
+   }
+}
+
+
+TEST_CASE("A One Shot plays its action over its base once when triggered, fading it in and out", "[animation][graph][oneshot]") {
+   AnimationGraphFixture fixture;
+   // The body walks on underneath (root from x = 0 to x = 4 over 2 s, root motion along z); the
+   // arms clip (1 s, root at x = 10, arm at x = 20, sideways root motion) is the action, fading in
+   // and out over a quarter of a second each.
+   const pk::NodeId oneShot = fixture.AddOneShot(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_ArmsId, 1.0f, false), fixture.AddTriggerInput("fire"), {.BlendInDuration = 0.25f, .BlendOutDuration = 0.25f});
+   fixture.LinkToOutput(oneShot);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const pk::Clip body = MakeBodyClip();
+   const pk::Clip arms = MakeArmsClip();
+   const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+   std::array<rtm::vqvf, 2> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+   const auto getActionWeight = [&] {
+      return *instance.InspectNodes()[compiled->GetRoot()].blendWeight;
+   };
+   const auto getActionShare = [&] {
+      return instance.InspectNodes()[compiled->GetNodes()[compiled->GetRoot()].inputs[1]].weight;
+   };
+
+   // Untriggered, it is its base alone, and the action is not in use.
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(1.0f, s_Tolerance));
+   CHECK(getActionWeight() == 0.0f);
+   CHECK(getActionShare() == 0.0f);
+
+   // Triggered, the action starts. An eighth of a second in, it is halfway through its blend in:
+   // the body's root at x = 1.25 halfway to the arms' x = 10, and the arm halfway from 1 to 20.
+   CHECK(instance.SetInput("fire", true));
+   instance.Update(clips, 0.125f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(getActionWeight(), WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(GetX(pose[0]), WithinAbs(5.625f, s_Tolerance));
+   CHECK_THAT(GetX(pose[1]), WithinAbs(10.5f, s_Tolerance));
+   // The trigger was turned off by the update.
+   CHECK(instance.GetInputValues()[*compiled->FindInput("fire")] == 0.0f);
+
+   // Fired again while playing, the trigger is ignored: the shot plays on, at full weight. The root
+   // motion is the body's alone, along z, never the arms' sideways motion.
+   CHECK(instance.SetInput("fire", true));
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(getActionWeight(), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(GetX(pose[0]), WithinAbs(10.0f, s_Tolerance));
+   CHECK_THAT(GetX(pose[1]), WithinAbs(20.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_z(instance.GetRootMotion().translation), WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.0f, s_Tolerance));
+
+   // With an eighth of a second to go, it is halfway through its blend out.
+   instance.Update(clips, 0.25f);
+   CHECK_THAT(getActionWeight(), WithinAbs(0.5f, s_Tolerance));
+
+   // The update that reaches the action's end finishes the shot: the body alone again, which has
+   // played on throughout, 1.625 s in.
+   instance.Update(clips, 0.25f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK(getActionWeight() == 0.0f);
+   CHECK(getActionShare() == 0.0f);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(3.25f, s_Tolerance));
+
+   // Triggered again, the action starts over from its beginning.
+   CHECK(instance.SetInput("fire", true));
+   instance.Update(clips, 0.125f);
+   CHECK_THAT(getActionWeight(), WithinAbs(0.5f, s_Tolerance));
+   CHECK_THAT(instance.InspectNodes()[compiled->GetNodes()[compiled->GetRoot()].inputs[1]].time.value_or(-1.0f), WithinAbs(0.125f, s_Tolerance));
+}
+
+
+TEST_CASE("A One Shot reports its action's events, and plays a looping action once", "[animation][graph][oneshot]") {
+   AnimationGraphFixture fixture;
+   // The walk (2 s, with a Step event at 1 s) as a looping action over a still base.
+   fixture.LinkToOutput(fixture.AddOneShot(fixture.AddSampleClip(s_BodyId, 0.0f), fixture.AddPlayClip(s_WalkId), fixture.AddTriggerInput("fire"), {.BlendInDuration = 0.0f, .BlendOutDuration = 0.0f}));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Clip walk = MakeClip();
+   // The base's clip is left out: it shows the rest pose, and has no events.
+   std::vector<const pk::Clip*> clips(compiled->GetClips().size(), nullptr);
+   for (std::size_t i = 0; i < clips.size(); ++i) {
+      if (compiled->GetClips()[i] == s_WalkId) {
+         clips[i] = &walk;
+      }
+   }
+   pk::AnimationGraphInstance instance(*compiled);
+
+   CHECK(instance.SetInput("fire", true));
+   instance.Update(clips, 1.5f);
+   REQUIRE(instance.GetEvents().size() == 1);
+   CHECK(instance.GetEvents()[0].kind == pk::AnimationGraphEventKind::Clip);
+   CHECK(instance.GetEvents()[0].event == 0);
+   CHECK(*instance.InspectNodes()[compiled->GetRoot()].blendWeight == 1.0f);
+
+   // Two seconds more would take the looping walk round, past its Step again, but the shot stops
+   // at the end of the cycle it started.
+   instance.Update(clips, 2.0f);
+   CHECK(instance.GetEvents().empty());
+   CHECK(*instance.InspectNodes()[compiled->GetRoot()].blendWeight == 0.0f);
+   instance.Update(clips, 2.0f);
+   CHECK(instance.GetEvents().empty());
+}
+
+
+TEST_CASE("An additive One Shot adds its action to its base", "[animation][graph][oneshot][additive]") {
+   AnimationGraphFixture fixture;
+   // The body halfway (root at x = 2, arm at x = 1), and the arms' difference from rest (root
+   // +10 along x, arm +19), with no blending in or out.
+   fixture.LinkToOutput(fixture.AddOneShot(fixture.AddSampleClip(s_BodyId, 0.5f), fixture.AddPlayClip(s_ArmsId, 1.0f, false), fixture.AddTriggerInput("flinch"), {.BlendInDuration = 0.0f, .BlendOutDuration = 0.0f, .IsAdditive = true}));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const pk::Clip body = MakeBodyClip();
+   const pk::Clip arms = pk::MakeAdditiveClip(MakeArmsClip(), skeleton.GetRestPose());
+   const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+   std::array<rtm::vqvf, 2> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+
+   CHECK(instance.SetInput("flinch", true));
+   instance.Update(clips, 0.5f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(12.0f, s_Tolerance));
+   CHECK_THAT(GetX(pose[1]), WithinAbs(20.0f, s_Tolerance));
+}
+
+
+TEST_CASE("A One Shot whose action has no clip to keep time stops as soon as it starts", "[animation][graph][oneshot]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddOneShot(fixture.AddPlayClip(s_BodyId), fixture.AddSampleClip(s_ArmsId, 0.5f), fixture.AddTriggerInput("fire")));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   const pk::Clip body = MakeBodyClip();
+   const pk::Clip arms = MakeArmsClip();
+   const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+   pk::AnimationGraphInstance instance(*compiled);
+   CHECK(instance.SetInput("fire", true));
+   instance.Update(clips, 0.1f);
+   CHECK(*instance.InspectNodes()[compiled->GetRoot()].blendWeight == 0.0f);
+}
+
+
+TEST_CASE("Compiled animation graphs check their One Shots", "[animation][graph][oneshot]") {
+   const pk::AnimationGraphNode leaf{.clip = 0, .value = 1};
+   const auto oneShotNode = [](const uint32_t oneShot) {
+      return pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::OneShot, .value = 1, .inputs = {0, 1}, .oneShot = oneShot};
+   };
+   // Value 0 is a trigger graph input, value 1 a Float one.
+   const std::vector<pk::AnimationGraphInput> inputs = {{.name = "fire", .type = pk::AnimationValueType::Trigger}, {.name = "speed", .defaultValue = 1.0f}};
+   const pk::AnimationOneShot valid{.trigger = 0, .blendInDuration = 0.1f, .blendOutDuration = 0.2f};
+   const auto make = [&](std::vector<pk::AnimationGraphNode> nodes, std::vector<pk::AnimationOneShot> oneShots) {
+      const uint32_t root = static_cast<uint32_t>(nodes.size() - 1);
+      return pk::CompiledAnimationGraph(std::move(nodes), root, {s_WalkId}, inputs, {}, {}, {}, {}, {}, {}, {}, {}, {}, std::move(oneShots));
+   };
+   CHECK_NOTHROW(make({leaf, leaf, oneShotNode(0)}, {valid}));
+   CHECK(make({leaf, leaf, oneShotNode(0)}, {valid}).GetPoseBufferCount() == 1);
+   // Settings that are not one.
+   CHECK_THROWS_AS(make({leaf, leaf, oneShotNode(1)}, {valid}), std::invalid_argument);
+   // A trigger that is a Float input, or not an input at all.
+   CHECK_THROWS_AS(make({leaf, leaf, oneShotNode(0)}, {{.trigger = 1}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({leaf, leaf, oneShotNode(0)}, {{.trigger = 2}}), std::invalid_argument);
+   // A blend duration that is negative, or not finite.
+   CHECK_THROWS_AS(make({leaf, leaf, oneShotNode(0)}, {{.trigger = 0, .blendInDuration = -0.1f}}), std::invalid_argument);
+   CHECK_THROWS_AS(make({leaf, leaf, oneShotNode(0)}, {{.trigger = 0, .blendOutDuration = std::numeric_limits<float>::infinity()}}), std::invalid_argument);
+   // Settings shared by two nodes.
+   CHECK_THROWS_AS(make({leaf, leaf, oneShotNode(0), leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::OneShot, .value = 1, .inputs = {2, 3}, .oneShot = 0}}, {valid}), std::invalid_argument);
+   // Its inputs are checked as any node's are.
+   CHECK_THROWS_AS(make({leaf, pk::AnimationGraphNode{.kind = pk::AnimationNodeKind::OneShot, .value = 1, .inputs = {0, 0}}}, {valid}), std::invalid_argument);
 }
 
 

@@ -23,7 +23,7 @@
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
 #include "PikzelEd/EntityEdits.h"
-#include "PikzelEd/PrefabLibrary.h"
+#include "Pikzel/Scene/PrefabLibrary.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/Icons.h"
@@ -656,6 +656,8 @@ DescribeScriptFieldDefault(const ScriptFieldValue& value) {
       case ScriptFieldType::Vector4:
       case ScriptFieldType::Quaternion:
          return {};
+      case ScriptFieldType::Prefab:
+         return "none";
       default:
          // The defaults of entities and views of them are always none: a class cannot know the
          // scene's entities.
@@ -921,8 +923,8 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
 
 // The value column of a script field's row (see DrawScript), with the widget its type
 // takes: the same ones as component fields, for numbers, vectors, rotations (as Euler angles),
-// choices of enum values, and entities, chosen by name, and for a physics view, only from those
-// with the component it needs.
+// choices of enum values, prefabs, chosen from the project's, and entities, chosen by name, and
+// for a physics view, only from those with the component it needs.
 EditResult
 PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context) {
    const bool hasRange = field.min < field.max;
@@ -1045,6 +1047,8 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          rtm::quat_store(rotation->second, components.data());
          return edit;
       }
+      case ScriptFieldType::Prefab:
+         return AssetComboValue(std::get<Guid>(value.value), GetAssetTypeName(AssetType::Prefab), context.assetDatabase);
       default: {
          // An Entity, or a view of one, chosen from the scene's entities.
          Id& id = std::get<Id>(value.value);

@@ -11,7 +11,7 @@
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/Panels/Panel.h"
-#include "PikzelEd/PrefabLibrary.h"
+#include "Pikzel/Scene/PrefabLibrary.h"
 #include "PikzelEd/UndoHistory.h"
 
 #include <rtm/vqvf.h>

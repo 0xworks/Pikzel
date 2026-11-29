@@ -226,7 +226,7 @@ Editor::Editor(const EditorSettings& settings)
    // engine's own gameplay, as a game's systems do.
    try {
       m_ScriptHost = std::make_unique<ScriptHost>();
-      auto scriptSystem = std::make_unique<ScriptSystem>(*m_ScriptHost, m_Components);
+      auto scriptSystem = std::make_unique<ScriptSystem>(*m_ScriptHost, m_Components, m_AssetManager);
       m_ScriptSystem = scriptSystem.get();
       m_SceneDocument.context.scriptSystem = m_ScriptSystem;
       m_SceneDocument.world.AddGameplaySystem(std::move(scriptSystem));

@@ -24,8 +24,6 @@ target_sources(
       EditorCamera.cpp
       EntityEdits.h
       EntityEdits.cpp
-      PrefabLibrary.h
-      PrefabLibrary.cpp
       FileDialogs.h
       FileDialogs.cpp
       PhysicsDebugLines.h
