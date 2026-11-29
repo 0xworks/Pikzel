@@ -4,14 +4,19 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Audio/Mixer.h"
+#include "Pikzel/Audio/Spatialisation.h"
 #include "Pikzel/Scene/Entity.h"
+
+#include <rtm/types.h>
 
 #include <unordered_map>
 #include <vector>
 
 namespace Pikzel {
 
+class CameraSystem;
 class Scene;
+struct AudioEmitter;
 
 // Plays a scene's AudioEmitters through a mixer: the bridge between the scene, on the game thread,
 // and the mixer, whose voices play on the audio thread (see Audio/Mixer.h and docs/Audio.md).
@@ -19,11 +24,25 @@ class Scene;
 // Each frame, once the world's transforms are final, Update
 //
 //  - collects the voices the mixer has finished, and forgets them;
+//  - finds the listener, and where it is and how fast it is moving;
 //  - starts the voices asked for (Play, and emitters playing on start) whose clips have loaded;
 //  - stops the voices of emitters that have gone, whether the entity was destroyed or the
 //    component removed;
-//  - sends each emitter's Volume and Pitch to its voices when they change;
+//  - works out each emitter's gain, pan and pitch, from its Volume and Pitch and, if it is
+//    spatial, from where it is relative to the listener and how the two are moving (see
+//    Audio/Spatialisation.h), and sends them to its voices when they change;
 //  - pauses or resumes every voice with the world.
+//
+// Spatialisation is worked out here, once a frame per emitter, rather than on the audio thread:
+// it needs the scene's transforms, which belong to the game thread, and once a frame is often
+// enough, as the mixer ramps gain and pan across each block. All of an emitter's voices share its
+// position, so they share the result.
+//
+// The listener is the AudioListener on the active camera's entity, if it has one, or else the
+// first in the scene (see FindListener). Without one, spatial sounds are heard from the origin,
+// facing down -Z, and a warning is logged once. Velocities, of the listener and of each emitter
+// playing, come from their positions differenced between frames, so anything that moves, by
+// physics, animation or a script, is doppler-shifted without saying how fast it goes.
 //
 // The audio system knows nothing of animation. A footstep plays because a script, told of the
 // animation event, decides it should and calls Play (see "Animation events" in docs/Scripting.md).
@@ -65,23 +84,33 @@ public:
    // Whether the emitter has a voice playing, or asked for and not yet started.
    bool IsPlaying(Entity emitter) const;
 
-   // See above. isRunning is whether the game is running (simulating, and not paused); emitters
-   // start, and voices play, only while it is. While paused, voices hold where they are.
-   void Update(Scene& scene, bool isRunning);
+   // See above. deltaTime is the frame's scaled time, which velocities are measured in, so that
+   // slow motion does not change pitch. isRunning is whether the game is running (simulating, and
+   // not paused); emitters start, and voices play, only while it is. While paused, voices hold
+   // where they are.
+   void Update(Scene& scene, const CameraSystem& cameras, float deltaTime, bool isRunning);
 
    // Stops every voice, forgets every request and lets go of the clips: what playing a scene
    // started is over.
    void Clear();
 
+   // The entity whose AudioListener hears the scene: the active camera's, if it has one, or else
+   // the first found. Null if there is none.
+   static Entity FindListener(const Scene& scene, const CameraSystem& cameras);
+
 private:
    struct EmitterVoices {
+      // In world space, as of the last Update. First, so that their alignment pads only the end.
+      rtm::vector4f position;
+      rtm::vector4f velocity;
       std::vector<VoiceId> voices;
-      // The last values sent to the voices, to send only changes.
-      float volume = 1.0f;
-      float pitch = 1.0f;
+      // The last parameters sent to the voices, to send only changes.
+      VoiceParameters parameters;
    };
 
    const AudioClipAsset* FindClip(AssetId id, bool& isFailed);
+   void UpdateListener(const Scene& scene, const CameraSystem& cameras, float deltaTime);
+   VoiceParameters ComputeParameters(const AudioEmitter& emitter, const EmitterVoices& state) const;
    void StartPending(Scene& scene);
    void StopAll();
 
@@ -92,6 +121,12 @@ private:
    // Emitters asked to play, in the order asked, one entry per voice.
    std::vector<Entity> m_Pending;
    std::vector<VoiceId> m_Finished;
+   // The listener as of the last Update: its entity (null for none), where it is and how fast it
+   // is moving, and its volume.
+   Entity m_ListenerEntity;
+   SpatialListener m_Listener;
+   float m_ListenerVolume = 1.0f;
+   bool m_IsListenerWarned = false;
    bool m_IsPaused = false;
 };
 

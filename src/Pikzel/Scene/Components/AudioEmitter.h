@@ -2,6 +2,8 @@
 
 #include "Pikzel/Asset/AssetId.h"
 
+#include <cstdint>
+
 namespace Pikzel {
 
 // Plays sounds from an entity: a looping ambience, a prop's hum, a character's footsteps (see
@@ -13,8 +15,13 @@ namespace Pikzel {
 // and the voices overlap. IsPlayingOnStart plays once when the emitter starts running, which with
 // IsLooping is an ambience.
 //
-// Volume and Pitch apply to every voice the emitter is playing, as they change. IsLooping applies
-// to voices started after it changes.
+// A spatial emitter is heard from where it is, by the scene's AudioListener: quieter with
+// distance, from the side it is on, and higher or lower in pitch as it moves towards or away from
+// the listener (see Audio/Spatialisation.h). One that is not spatial, for music or an interface
+// sound, plays as recorded wherever it is.
+//
+// Volume, Pitch and the spatial settings apply to every voice the emitter is playing, as they
+// change. IsLooping, IsSpatial and Priority apply to voices started after they change.
 struct AudioEmitter {
    // The sound to play (an AudioClipAsset). Null for none.
    AssetId Clip;
@@ -25,6 +32,19 @@ struct AudioEmitter {
    float Pitch = 1.0f;
    bool IsLooping = false;
    bool IsPlayingOnStart = true;
+   // Positioned in the world: attenuated, panned and doppler-shifted by where it is relative to
+   // the listener. Off for music and interface sounds.
+   bool IsSpatial = true;
+   // Full volume within this distance, in metres.
+   float MinDistance = 1.0f;
+   // Silent beyond this distance, in metres, where its voices go virtual (see Audio/Mixer.h).
+   float MaxDistance = 50.0f;
+   // Scales the doppler shift: 0 for none, 1 for what physics says. A shift can be distracting on
+   // sounds that move fast but are not meant to sound it, such as a camera-mounted ambience.
+   float DopplerFactor = 1.0f;
+   // When too many voices play, those of higher-priority emitters are kept and lower ones stolen
+   // (see "Stealing" in Audio/Mixer.h).
+   uint32_t Priority = 0;
 
    // Runtime state, written by AudioSystem::Update and not saved.
 

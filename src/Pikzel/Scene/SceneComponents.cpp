@@ -3,6 +3,7 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/AudioEmitter.h"
+#include "Pikzel/Scene/Components/AudioListener.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/JiggleBones.h"
@@ -124,7 +125,15 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&AudioEmitter::Volume>("volume", {.min = 0.0f, .max = 4.0f, .speed = 0.01f})
       .Field<&AudioEmitter::Pitch>("pitch", {.min = 0.125f, .max = 8.0f, .speed = 0.01f})
       .Field<&AudioEmitter::IsLooping>("isLooping", {.label = "Loop"})
-      .Field<&AudioEmitter::IsPlayingOnStart>("isPlayingOnStart", {.label = "Play on Start"});
+      .Field<&AudioEmitter::IsPlayingOnStart>("isPlayingOnStart", {.label = "Play on Start"})
+      .Field<&AudioEmitter::IsSpatial>("isSpatial", {.label = "Spatial"})
+      .Field<&AudioEmitter::MinDistance>("minDistance", {.min = 0.01f, .max = 1e4f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
+      .Field<&AudioEmitter::MaxDistance>("maxDistance", {.min = 0.01f, .max = 1e4f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
+      .Field<&AudioEmitter::DopplerFactor>("dopplerFactor", {.min = 0.0f, .max = 4.0f, .speed = 0.01f})
+      .Field<&AudioEmitter::Priority>("priority");
+
+   registry.Register<AudioListener>("AudioListener")
+      .Field<&AudioListener::Volume>("volume", {.min = 0.0f, .max = 4.0f, .speed = 0.01f});
 
    // Prefab instances (see Scene/Prefab.h). Kept up to date by the prefab functions, not edited
    // by hand: the editor shows them as a prefab bar rather than as sections of fields, and scripts

@@ -1,6 +1,6 @@
 # Audio
 
-This is the design for the audio subsystem, and a description of the part built so far. It says what the subsystem will do, how it is divided, and why, so that it can be built in steps (see [Build order](#build-order)) without each step deciding the shape of the next. The first step, playback, is built: clips are compiled from sound files, and emitters play them, unpositioned, through the engine's mixer. Everything else here is still the plan, and will change as it is built; this document should change with it, and become a description of the code rather than a plan.
+This is the design for the audio subsystem, and a description of the part built so far. It says what the subsystem will do, how it is divided, and why, so that it can be built in steps (see [Build order](#build-order)) without each step deciding the shape of the next. The first two steps are built: playback, where clips are compiled from sound files and emitters play them through the engine's mixer, and spatial audio, where a listener hears emitters attenuated, panned and doppler-shifted by where they are, and voices out of earshot or past the limit go virtual or are stolen. Everything else here is still the plan, and will change as it is built; this document should change with it, and become a description of the code rather than a plan.
 
 Audio plays sounds for a scene: an ambience looping in a room, footsteps, impacts, music. Sounds come from **emitters**, components on entities, and are heard by a **listener**, usually on the camera. An emitter plays a **clip** (a sound file, compiled into an asset) or a **sound graph** (an asset that decides what to play: a random footstep from a set, an engine whose pitch follows its speed), in the same way that an Animator plays an animation clip or an animation graph.
 
@@ -38,13 +38,15 @@ From miniaudio the engine takes `ma_device` for output, `ma_decoder` in the asse
  ───────────                                   ────────────────────────────────────
  AudioSystem ──── commands (lock-free queue) ───▶ Mixer
    reads AudioEmitter, AudioListener               voices ─▶ buses ─▶ master ─▶ device
-   instantiates sound graphs                       reads parameters, spatialises
+   spatialises: gain, pan, pitch per emitter       ramps parameters, pans, virtualises
+   instantiates sound graphs
    ◀── notifications (lock-free queue) ─────────   reports voices finished
 ```
 
 - **`Mixer`** (in `Audio/`) owns a fixed pool of voices and the buses, and fills a buffer when asked: `Render(std::span<float> output)`. It knows nothing of devices, so tests render it directly, and a headless run needs no device at all (see [Headless and tests](#headless-and-tests)).
 - **`AudioDevice`** (in `Audio/`) owns the `ma_device`, and its callback calls `Mixer::Render`. It is the only part that talks to the platform, and the only one that is optional.
-- **`AudioSystem`** (in `Scene/`) is the bridge to scenes: each frame it reads emitters and the listener, turns gameplay's requests into commands, and hands them to the mixer.
+- **`AudioSystem`** (in `Scene/`) is the bridge to scenes: each frame it reads emitters and the listener, works out each emitter's gain, pan and pitch, turns gameplay's requests into commands, and hands them to the mixer.
+- **`Spatialisation.h`** (in `Audio/`) is the arithmetic of spatial audio, as plain functions of positions and velocities: attenuation, pan, doppler and velocity estimation. The system calls it, and tests call it directly.
 
 The mixer works in 32-bit float, at a fixed internal rate (48 kHz), in stereo to begin with. Clips at other rates are converted when compiled, so the audio thread resamples only for pitch.
 
@@ -56,17 +58,17 @@ The device calls the mixer from a thread the platform owns, every few millisecon
 - **No locks**, for the same reason, and no waiting on anything: no file I/O, no logging that might block.
 - **Bounded work.** The number of voices mixed is capped (see [Voices](#voices)).
 
-The game thread talks to it through two **lock-free single-producer single-consumer queues**: commands one way (start a voice, stop one, set a parameter, the listener's and emitters' transforms for this frame), notifications the other (a voice finished, a stream ran dry). Each side owns its end, and nothing else is shared. A single producer and consumer is the simplest lock-free queue there is, a ring buffer with two atomic indices, and is all this needs.
+The game thread talks to it through two **lock-free single-producer single-consumer queues**: commands one way (start a voice, stop one, set its gain, pan and pitch, pause it), notifications the other (a voice finished, a stream ran dry). Each side owns its end, and nothing else is shared. A single producer and consumer is the simplest lock-free queue there is, a ring buffer with two atomic indices, and is all this needs.
 
 **Asset lifetimes.** A voice reads a clip's samples on the audio thread, which must not be the one to free them. So the mixer itself holds each playing clip's `shared_ptr`, on the game thread, and lets it go only once the audio thread has reported the voice finished (`Mixer::CollectFinishedVoices`); the audio thread sees a plain pointer. The `AudioSystem` hands the mixer a `shared_ptr` that owns a copy of the clip's asset handle and points at the samples inside it (`shared_ptr`'s aliasing constructor), so the mixer keeps the asset loaded without knowing what an asset is. Because the mixer, not the world, holds the clips, a world can stop or be destroyed while its last sounds fade out.
 
-**Parameters are ramped.** Values from the game thread arrive once a frame, and the audio thread renders in blocks between. A gain or pan that jumped at a block's start would click ("zipper noise"), so each one moves linearly from its old value to its new across the block.
+**Parameters are ramped.** Values from the game thread arrive once a frame, and the audio thread renders in blocks between. A gain or pan that jumped at a block's start would click ("zipper noise"), so each one moves linearly from its old value to its new across the block: the gain, and the pan's left and right channel gains. Pitch is not ramped, as a change of playback rate leaves the waveform continuous and cannot click.
 
 ## In the scene
 
 ### Emitters
 
-The component as planned. Built so far: `Clip`, `Volume`, `Pitch`, `IsLooping` and `IsPlayingOnStart` (`Scene/Components/AudioEmitter.h`).
+The component as planned. Built so far: `Clip`, `Volume`, `Pitch`, `IsLooping`, `IsPlayingOnStart`, and the spatial fields `IsSpatial`, `MinDistance`, `MaxDistance`, `DopplerFactor` and `Priority` (`Scene/Components/AudioEmitter.h`).
 
 ```cpp
 struct AudioEmitter {
@@ -84,9 +86,11 @@ struct AudioEmitter {
    bool IsSpatial = true;
    float MinDistance = 1.0f;   // full volume within this distance
    float MaxDistance = 50.0f;  // silent beyond it
+   // Scales the doppler shift: 0 for none, 1 for what physics says.
+   float DopplerFactor = 1.0f;
    AudioBus Bus = AudioBus::Effects;
    // Higher-priority voices are kept when there are too many (see Voices).
-   int Priority = 0;
+   uint32_t Priority = 0;
    // Graph inputs by name, saved, as on Animator.
    std::map<std::string, float> Inputs;
    std::map<std::string, AssetId> ClipInputs;
@@ -105,7 +109,9 @@ Each voice follows its emitter: an emitter that moves takes its sounds with it, 
 
 ### The listener
 
-`AudioListener` goes on the entity that hears, usually the camera. There is one active listener; if a scene has several, the one on the active camera's entity, or else the first. Without one, spatial sounds are heard from the origin, and the editor warns.
+`AudioListener` (`Scene/Components/AudioListener.h`) goes on the entity that hears, usually the camera. There is one active listener; if a scene has several, the one on the active camera's entity (see `CameraSystem`), or else the first found (`AudioSystem::FindListener`). Without one, spatial sounds are heard from the origin, facing down -Z: the system logs a warning when the first spatial voice starts, and the editor warns above a spatial emitter's fields.
+
+The listener has one field, `Volume`, applied to everything the world plays, to fade a scene out and in without touching every emitter. (It needs a field in any case: EnTT stores a component with no data as a tag, which cannot be fetched or edited as the others are.) Volumes per kind of sound will be the buses' job.
 
 ### Events reach audio through gameplay
 
@@ -115,10 +121,10 @@ A component that plays a sound for an event by name, so that every character doe
 
 ### In the frame
 
-`AudioSystem::Update` runs after the world's last step, once world transforms are final (see [Scene.md](Scene.md#the-world-running-a-scene)), so that each sound plays from where its entity is drawn. It sends the listener's and each playing emitter's world transform and velocity, and the frame's commands.
+`AudioSystem::Update` runs after the world's last step, once world transforms are final (see [Scene.md](Scene.md#the-world-running-a-scene)), so that each sound plays from where its entity is drawn. It finds the listener, measures its velocity and each playing emitter's, works out each emitter's gain, pan and pitch (see [Spatial audio](#spatial-audio)), and sends them to the emitter's voices when they change, with the frame's other commands. A voice starts with its emitter's parameters as they are, so a distant sound does not begin at full volume and ramp down.
 
 - **Paused**, the world pauses every voice on the game's buses, and resumes them after. Interface sounds play on.
-- **Time scale** does not change pitch by default: slow motion with everything an octave down is a choice, not a consequence. A bus can opt in.
+- **Time scale** does not change pitch by default: slow motion with everything an octave down is a choice, not a consequence. A bus can opt in. Velocities for doppler are measured in the world's scaled time, so slow motion does not change doppler shifts either: a car passing at 30 m/s of game time sounds the same at any time scale.
 - **Previewing** in the editor (a world that is not simulating) plays nothing: there is no gameplay to play anything. Sounds are auditioned in their own editors (see [Editor](#editor)).
 
 ## Sound graphs
@@ -156,20 +162,33 @@ So everything that might allocate, or needs per-emitter memory (a sequence's pos
 
 ## Voices
 
-A voice is one playing sound: its program, its clips' read positions, its filter states and its spatialisation. The mixer has a fixed pool of them, 64 to begin with. When more are asked for than there are, or more than the mixer can afford to mix:
+A voice is one playing sound: its program, its clips' read positions, its filter states and its spatialisation. The mixer allows 64 to play at once (`Mixer::MaxVoices`). When more are asked for than there are:
 
-- **Inaudible voices go virtual.** A voice beyond its `MaxDistance`, or on a muted bus, keeps its place in time but is not mixed. When it comes back into range it carries on from where it would be, rather than restarting.
-- **The rest are ranked** by priority, then by loudness at the listener. The lowest go virtual, and when the pool is full a new voice takes the place of the lowest-ranked one (it is "stolen"), with a short fade.
+- **Inaudible voices go virtual.** A voice whose gain is below -80 dB (`Mixer::InaudibleGain`), as one beyond its `MaxDistance` is, or on a muted bus, is not mixed, but its position moves on with time. When it comes back into range it carries on from where it would be, rather than restarting or resuming where it fell silent. A virtual voice costs a few additions a block, so a scene can have many distant loops and pay only for those within earshot. The mixer decides this itself, from the gain it is given, so a voice at a `Volume` of zero is virtual too.
+- **Past the limit, a voice is stolen.** Voices are ranked by priority, then by the gain they were last given (which for a spatial voice includes its attenuation, so the first to go is one out of earshot), and among equals the oldest goes. A new voice takes the place of the lowest-ranked voice if it ranks at least as high, so of two footsteps at once the newer is heard; one that ranks below every voice playing is not played. The stolen voice fades out over 10 ms rather than stopping dead.
+
+A stolen voice keeps its slot while it fades, until its end has been collected on the game thread, so the mixer has twice as many slots as voices (`Mixer::SlotCount`): the spare ones hold voices fading out. Only if more voices are stopped in one frame than there are spares does a start fail.
+
+The ranking is on the game thread's side of the mixer, which knows every voice's priority and last gain, rather than in `AudioSystem`, so it covers every voice, including those the editor plays to audition a sound.
+
+The design also allowed for a budget of voices mixed smaller than the pool, with the lowest-ranked of the rest made virtual. That is not built: the pool's limit already bounds the audio thread's work, and inaudible voices are already virtual. If profiling shows the mixing of audible voices to be too costly, ranking can make the excess virtual in the same way.
 
 ## Spatial audio
 
-For each spatial voice, each block, the mixer works out from the emitter's and listener's transforms:
+For each spatial emitter, each frame, `AudioSystem` works out from the emitter's and listener's world transforms and velocities a gain, a pan and a pitch, using the functions in `Audio/Spatialisation.h`, and sends them to the emitter's voices, which share them. The design first had the mixer do this each block, from transforms sent to it. Doing it on the game thread instead keeps the audio thread to mixing: the transforms belong to the game thread, once a frame is often enough when the mixer ramps gain and pan across each block, and the arithmetic can be tested without rendering a sample.
 
-- **Attenuation**: full volume within `MinDistance`, falling to silence at `MaxDistance`. The curve is an inverse distance law, which is how loudness falls in reality, rolled off to reach zero at `MaxDistance` rather than approaching it forever, so that a voice can go virtual.
-- **Panning**: the direction to the emitter in the listener's space, as an angle, sets the left and right gains by an equal-power law (cosine and sine of the angle), which keeps loudness steady as a sound moves across, where a linear pan dips in the middle.
-- **Doppler**: the rate at which the distance changes shifts the pitch, by the speed of sound. Velocities come from transforms differenced between frames, and the shift is clamped and smoothed, since a teleported entity would otherwise shriek.
+- **Attenuation**: full volume within `MinDistance`, falling to silence at `MaxDistance`. Sound from a point falls with the inverse of distance, `min / d`, but that never reaches zero, so a voice could never go virtual. The curve is shifted down by its value at the maximum and scaled back to 1 at the minimum:
 
-Spatial clips should be mono. A stereo clip played as spatial is mixed down to mono first, and the editor's clip settings say so.
+  ```
+  gain = (min / d - min / max) / (1 - min / max)
+  ```
+
+  which keeps the inverse law's shape (steep near the source, a long quiet tail) and reaches zero at `MaxDistance`. Other engines offer linear and logarithmic curves, and curves drawn by hand; one that behaves as sound does is enough until a game needs another.
+- **Panning**: the direction to the emitter, as a unit vector, dotted with the listener's right (+X) axis, which is the sine of its angle from straight ahead: -1 hard left, 1 hard right, 0 ahead, behind or above. The mixer turns a pan into left and right gains by an equal-power law, the cosine and sine of an angle from 0 to a quarter turn, which keeps loudness steady as a sound moves across, where a linear pan dips by 3 dB in the middle. The gains are scaled by √2 so that the centre is unity in both channels: an unpanned voice plays as recorded, as before spatial audio, and a sound fully to one side is 3 dB louder in that channel, with the same total power. Stereo cannot tell in front from behind; that needs HRTF (see [Not yet](#not-yet)).
+- **Doppler**: the classic equation, `pitch = (c + l) / (c - s)`, where `c` is the speed of sound (343 m/s), `s` the source's speed towards the listener and `l` the listener's towards the source, each scaled by the emitter's `DopplerFactor`. The speeds are clamped to half the speed of sound, which keeps the denominator away from zero, and the result to an octave either way (`MaxDopplerShift`).
+- **Velocities** come from world positions differenced between frames, so anything that moves, by physics, animation or a script, is shifted without saying how fast it goes. Frame times vary and positions are often quantised, so the raw velocity jitters, which doppler would turn into a warble; an exponential moving average with a time constant of 0.1 s smooths it, weighted by the frame's length so that it behaves the same at any frame rate. A jump faster than sound is taken to be a teleport, and resets the velocity to zero, rather than shrieking. An emitter starting its first voice, and a listener that has just become the listener, start out still.
+
+Spatial clips should be mono. A spatial voice mixes a stereo clip down to mono before panning it, since a point has no width; a voice that is not spatial plays a stereo clip's channels as they are, and its pan (always centre, from an emitter) balances them. The editor's clip settings will say so.
 
 ## Assets
 
@@ -193,8 +212,9 @@ The runtime must run headless (see [AGENTS.md](../AGENTS.md)), and so must audio
 Because the mixer renders into any buffer, tests drive it directly, block by block, and check the samples:
 
 - a clip comes out as it went in, at unit gain and centre pan;
-- a sound to the right is louder on the right, by the equal-power law;
-- attenuation is full within `MinDistance` and silent beyond `MaxDistance`;
+- a sound to the right is louder on the right, by the equal-power law, and a pan change is ramped;
+- attenuation is full within `MinDistance` and silent beyond `MaxDistance`, and falls as the inverse law between;
+- doppler raises an approaching sound and lowers a receding one, and a teleport is not a velocity;
 - a loop has no seam, and a loop with an intro plays the intro once;
 - a gain change is ramped, never a step;
 - voices are stolen and made virtual in the order described above;
@@ -216,7 +236,7 @@ Auditioning in these plays through the mixer directly, on the Interface bus, not
 ## Build order
 
 1. **Playback** (built): `AudioDevice`, `Mixer` with resident clips and voices, audio clip assets and their import, `AudioEmitter` playing a clip, `AudioSystem` in the world (step 9 of its frame) and given to gameplay (`GameplayContext::audio`), pausing with the world, the editor playing through its own device, and tests of the mixer, the import and the system.
-2. **Spatial**: `AudioListener`, attenuation, panning, doppler, virtual voices and stealing.
+2. **Spatial** (built): `AudioListener`, the emitter's spatial fields, attenuation, panning and doppler worked out by `AudioSystem` (`Audio/Spatialisation.h`), pan ramped in the mixer, virtual voices and stealing by priority and loudness, the editor's warning for a scene with no listener, and tests of each.
 3. **Streaming**: streamed clips, from Ogg Vorbis, decoded on the job system.
 4. **Buses**, and the mixer panel.
 5. **Sound graphs**: the compiler, the game-thread instantiation, the audio-thread program, and the editor.

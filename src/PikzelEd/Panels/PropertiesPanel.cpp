@@ -9,6 +9,8 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/AudioEmitter.h"
+#include "Pikzel/Scene/Components/AudioListener.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
@@ -466,6 +468,24 @@ PropertiesPanel::DrawPrimaryCameraWarning(const Scene& scene) {
 }
 
 
+// Over an AudioEmitter's fields: a warning when it is spatial and the scene has nothing to hear it
+// from, so that it would be heard from the origin (see AudioSystem::FindListener).
+void
+PropertiesPanel::DrawAudioListenerWarning(const Scene& scene, const AudioEmitter& emitter) {
+   if (!emitter.IsSpatial) {
+      return;
+   }
+   bool hasListener = false;
+   scene.Each<const AudioListener>([&](Entity, const AudioListener&) {
+      hasListener = true;
+   });
+   if (!hasListener) {
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextWrapped("The scene has no Audio Listener, so this emitter will be heard from the scene's origin. Add one to the camera's entity.");
+   }
+}
+
+
 // Chooses how to draw a component: a hand-written section for components that need one, and
 // one generated from its fields for everything else.
 EditResult
@@ -484,6 +504,10 @@ PropertiesPanel::DrawComponent(const ComponentDescription& description, void* co
    }
    if (description.type == typeid(MeshInstance)) {
       return DrawMeshInstance(*static_cast<MeshInstance*>(component), context);
+   }
+   if (description.type == typeid(AudioEmitter)) {
+      DrawAudioListenerWarning(context.scene, *static_cast<const AudioEmitter*>(component));
+      return DrawFields(description, component, context);
    }
    if (description.type == typeid(Camera)) {
       DrawPrimaryCameraWarning(context.scene);

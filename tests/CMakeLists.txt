@@ -40,6 +40,7 @@ target_sources(
       Asset/RagdollFittingTests.cpp
       Audio/AudioImportTests.cpp
       Audio/MixerTests.cpp
+      Audio/SpatialisationTests.cpp
       Audio/WavFile.h
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp

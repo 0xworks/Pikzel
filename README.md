@@ -160,7 +160,7 @@ Steps are spread across the engine's job system. Still to come: mesh and convex 
 
 ## Audio
 
-Audio plays through miniaudio's output device and a mixer of the engine's own, which runs on the audio thread without locks or allocation and is fed by the game through lock-free queues (see [docs/Audio.md](docs/Audio.md)). WAV, FLAC and MP3 files compile into clips at the mixer's rate, and Audio Emitter components play them, overlapping, with their volume and pitch, pausing with the game. Still to come: spatial audio, streaming, buses, and sound graphs.
+Audio plays through miniaudio's output device and a mixer of the engine's own, which runs on the audio thread without locks or allocation and is fed by the game through lock-free queues (see [docs/Audio.md](docs/Audio.md)). WAV, FLAC and MP3 files compile into clips at the mixer's rate, and Audio Emitter components play them, overlapping, with their volume and pitch, pausing with the game. Spatial emitters are heard by the scene's Audio Listener: attenuated by an inverse distance law that reaches silence at their maximum distance, panned by an equal-power law, and doppler-shifted by velocities measured from their movement. Voices out of earshot go virtual, keeping time without being mixed, and past the voice limit the lowest-priority, quietest voice is stolen. Still to come: streaming, buses, and sound graphs.
 
 ## Scripting
 
@@ -460,7 +460,11 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 
 - [x] Audio playback (miniaudio; see [docs/Audio.md](docs/Audio.md))
 - [x] Audio assets
-- [ ] Spatial audio
+- [x] Spatial audio (attenuation, panning, doppler)
+- [x] Virtual voices and voice stealing
+- [ ] Streaming
+- [ ] Buses and the mixer panel
+- [ ] Sound graphs
 
 ### Particles
 

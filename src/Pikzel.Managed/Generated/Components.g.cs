@@ -342,6 +342,56 @@ public readonly partial struct AudioEmitter : IComponent<AudioEmitter> {
       get => ComponentAccess.GetBool(Entity, ComponentIndex, 4);
       set => ComponentAccess.SetBool(Entity, ComponentIndex, 4, value);
    }
+
+   public bool IsSpatial {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 5, value);
+   }
+
+   // In m. Edited from 0.01 to 10000.
+   public float MinDistance {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
+   }
+
+   // In m. Edited from 0.01 to 10000.
+   public float MaxDistance {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
+   }
+
+   // Edited from 0 to 4.
+   public float DopplerFactor {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
+   }
+
+   public uint Priority {
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 9, value);
+   }
+}
+
+// The AudioListener component.
+public readonly partial struct AudioListener : IComponent<AudioListener> {
+   private const int ComponentIndex = 9;
+
+   internal AudioListener(Entity entity) {
+      Entity = entity;
+   }
+
+   // The entity whose component this is.
+   public Entity Entity { get; }
+
+   static int IComponent<AudioListener>.ComponentIndex => ComponentIndex;
+
+   static AudioListener IComponent<AudioListener>.Create(Entity entity) => new(entity);
+
+   // Edited from 0 to 4.
+   public float Volume {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 0);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 0, value);
+   }
 }
 
 // The values of Collider.shape.
@@ -357,7 +407,7 @@ public enum ColliderShape {
 
 // The Collider component.
 public readonly partial struct Collider : IComponent<Collider> {
-   private const int ComponentIndex = 9;
+   private const int ComponentIndex = 10;
 
    internal Collider(Entity entity) {
       Entity = entity;
@@ -444,7 +494,7 @@ public enum RigidBodyType {
 
 // The RigidBody component.
 public readonly partial struct RigidBody : IComponent<RigidBody> {
-   private const int ComponentIndex = 10;
+   private const int ComponentIndex = 11;
 
    internal RigidBody(Entity entity) {
       Entity = entity;
@@ -494,7 +544,7 @@ public enum CharacterControllerMovement {
 
 // The CharacterController component.
 public readonly partial struct CharacterController : IComponent<CharacterController> {
-   private const int ComponentIndex = 11;
+   private const int ComponentIndex = 12;
 
    internal CharacterController(Entity entity) {
       Entity = entity;
@@ -605,7 +655,7 @@ public readonly partial struct CharacterController : IComponent<CharacterControl
 
 // The Ragdoll component.
 public readonly partial struct Ragdoll : IComponent<Ragdoll> {
-   private const int ComponentIndex = 12;
+   private const int ComponentIndex = 13;
 
    internal Ragdoll(Entity entity) {
       Entity = entity;
@@ -705,7 +755,7 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
 
 // The FootPlacement component.
 public readonly partial struct FootPlacement : IComponent<FootPlacement> {
-   private const int ComponentIndex = 13;
+   private const int ComponentIndex = 14;
 
    internal FootPlacement(Entity entity) {
       Entity = entity;
@@ -801,7 +851,7 @@ public readonly partial struct FootPlacement : IComponent<FootPlacement> {
 
 // The HingeJoint component.
 public readonly partial struct HingeJoint : IComponent<HingeJoint> {
-   private const int ComponentIndex = 14;
+   private const int ComponentIndex = 15;
 
    internal HingeJoint(Entity entity) {
       Entity = entity;
@@ -917,7 +967,7 @@ public readonly partial struct HingeJoint : IComponent<HingeJoint> {
 
 // The SliderJoint component.
 public readonly partial struct SliderJoint : IComponent<SliderJoint> {
-   private const int ComponentIndex = 15;
+   private const int ComponentIndex = 16;
 
    internal SliderJoint(Entity entity) {
       Entity = entity;
@@ -1033,7 +1083,7 @@ public readonly partial struct SliderJoint : IComponent<SliderJoint> {
 
 // The BallJoint component.
 public readonly partial struct BallJoint : IComponent<BallJoint> {
-   private const int ComponentIndex = 16;
+   private const int ComponentIndex = 17;
 
    internal BallJoint(Entity entity) {
       Entity = entity;
@@ -1164,7 +1214,7 @@ public readonly partial struct BallJoint : IComponent<BallJoint> {
 
 // The FixedJoint component.
 public readonly partial struct FixedJoint : IComponent<FixedJoint> {
-   private const int ComponentIndex = 17;
+   private const int ComponentIndex = 18;
 
    internal FixedJoint(Entity entity) {
       Entity = entity;
@@ -1237,7 +1287,7 @@ public readonly partial struct FixedJoint : IComponent<FixedJoint> {
 
 // The DistanceJoint component.
 public readonly partial struct DistanceJoint : IComponent<DistanceJoint> {
-   private const int ComponentIndex = 18;
+   private const int ComponentIndex = 19;
 
    internal DistanceJoint(Entity entity) {
       Entity = entity;
@@ -1354,7 +1404,7 @@ public readonly partial struct DistanceJoint : IComponent<DistanceJoint> {
 
 // The WheelJoint component.
 public readonly partial struct WheelJoint : IComponent<WheelJoint> {
-   private const int ComponentIndex = 19;
+   private const int ComponentIndex = 20;
 
    internal WheelJoint(Entity entity) {
       Entity = entity;
@@ -1526,7 +1576,7 @@ public enum PlayerCharacterSpeedInputSource {
 
 // The PlayerCharacter component.
 public readonly partial struct PlayerCharacter : IComponent<PlayerCharacter> {
-   private const int ComponentIndex = 20;
+   private const int ComponentIndex = 21;
 
    internal PlayerCharacter(Entity entity) {
       Entity = entity;
@@ -1577,7 +1627,7 @@ public readonly partial struct PlayerCharacter : IComponent<PlayerCharacter> {
 
 // The ThirdPersonCamera component.
 public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera> {
-   private const int ComponentIndex = 21;
+   private const int ComponentIndex = 22;
 
    internal ThirdPersonCamera(Entity entity) {
       Entity = entity;
@@ -1627,7 +1677,7 @@ public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera>
 
 // The Pickup component.
 public readonly partial struct Pickup : IComponent<Pickup> {
-   private const int ComponentIndex = 22;
+   private const int ComponentIndex = 23;
 
    internal Pickup(Entity entity) {
       Entity = entity;
@@ -1648,7 +1698,7 @@ public readonly partial struct Pickup : IComponent<Pickup> {
 
 // The KillZone component.
 public readonly partial struct KillZone : IComponent<KillZone> {
-   private const int ComponentIndex = 23;
+   private const int ComponentIndex = 24;
 
    internal KillZone(Entity entity) {
       Entity = entity;
@@ -1720,7 +1770,15 @@ internal static class ComponentTable {
             {"name":"volume","type":"Float","isEditable":true},
             {"name":"pitch","type":"Float","isEditable":true},
             {"name":"isLooping","type":"Bool","isEditable":true},
-            {"name":"isPlayingOnStart","type":"Bool","isEditable":true}
+            {"name":"isPlayingOnStart","type":"Bool","isEditable":true},
+            {"name":"isSpatial","type":"Bool","isEditable":true},
+            {"name":"minDistance","type":"Float","isEditable":true},
+            {"name":"maxDistance","type":"Float","isEditable":true},
+            {"name":"dopplerFactor","type":"Float","isEditable":true},
+            {"name":"priority","type":"Uint32","isEditable":true}
+         ]},
+         {"name": "AudioListener", "fields": [
+            {"name":"volume","type":"Float","isEditable":true}
          ]},
          {"name": "Collider", "fields": [
             {"name":"shape","type":"Enum(Box=0,Sphere=1,Capsule=2,Cylinder=3,Cone=4,Torus=5,Ramp=6)","isEditable":true},
