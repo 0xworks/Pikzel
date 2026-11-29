@@ -255,7 +255,7 @@ Two kinds of events leave the animation system:
 - **Clip events**, authored as named markers at times in a clip (footstep, weapon release), stored with the clip at import.
 - **Graph events**: loop and finish of players, state entered and exited.
 
-An update collects the events it crosses into a list on the instance: crossing detection follows the same loop-and-reverse logic as playback, and events from states blended at low weight can be filtered by a threshold so that a fading-out walk does not fire footsteps. The scene system reads the list after the update and dispatches it to scripts and audio.
+An update collects the events it crosses into a list on the instance: crossing detection follows the same loop-and-reverse logic as playback, and events from states blended at low weight can be filtered by a threshold so that a fading-out walk does not fire footsteps. The scene system reads the list after the update and dispatches it to scripts.
 
 Hazel pushed graph events into a fixed-size lock-free queue that had to be flushed regularly or it would overflow. A list owned by the instance and cleared each update is simpler and cannot overflow, and is enough while each character is updated by one thread at a time.
 
