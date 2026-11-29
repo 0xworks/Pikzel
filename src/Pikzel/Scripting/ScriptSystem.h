@@ -64,7 +64,8 @@ void RegisterScriptComponents(ComponentRegistry& registry);
 // What the script system did in the last frame, and in all, for tests and tools.
 struct ScriptStatistics {
    // Calls into managed code, since the system was made: at most two a frame, one to run the
-   // scripts and one to deliver physics events, each made only if there is something to do.
+   // scripts and one to deliver animation and physics events, each made only if there is
+   // something to do.
    uint64_t managedCallCount = 0;
    // In the last frame that ran scripts.
    uint32_t createdCount = 0;
@@ -73,9 +74,11 @@ struct ScriptStatistics {
    // The fixed steps the scripts were given in the last frame that ran them (see "Fixed steps"
    // below).
    int32_t fixedStepCount = 0;
+   // Animation events delivered to scripts in the last frame (see ScriptAnimationEvent).
+   uint32_t animationEventCount = 0;
    // Physics events delivered to scripts in the last frame, one per script told (see
    // ScriptPhysicsEvent).
-   uint32_t eventCount = 0;
+   uint32_t physicsEventCount = 0;
 };
 
 // Runs the C# scripts of every entity with a Script component, as a gameplay system (see
@@ -104,15 +107,24 @@ struct ScriptStatistics {
 // simulations may read one another. Then OnUpdate, once. A frame with no step due calls no
 // OnFixedUpdate at all; one with two calls each script's twice.
 //
-// Physics events
-// --------------
-// In LateUpdate, after the frame's physics steps, the system turns the physics world's events
-// (see Physics/PhysicsEvents.h) into calls on scripts, and hands them all to the managed side in
-// a second call (ScriptHost::DeliverPhysicsEvents). An event goes to the script of each entity
+// Animation and physics events
+// ----------------------------
+// In LateUpdate, after the frame's animation and physics steps, the system turns what they
+// reported into calls on scripts, and hands them all to the managed side in a second call
+// (ScriptHost::DeliverEvents).
+//
+// Animation events come first, as animation ran first: the clip events, and states entered and
+// exited, that each Animator's update passed (Animator::Events), for the script on the Animator's
+// own entity, in the scene's order of Animators and each Animator's order of events. The
+// Animator's entity is the character, which is where a script that reacts to its animation (a
+// footstep's sound, a weapon released) belongs.
+//
+// Then physics events (see Physics/PhysicsEvents.h). An event goes to the script of each entity
 // it is about: a sensor event to the sensor's and the visitor's, a contact or hit to both
 // entities', a joint break to the joint's entity's and the connected entity's. One whose other
-// entity has been destroyed is dropped, as is one for an entity with no instance. See "Physics
-// events" in docs/Scripting.md for the order, and why the events are delivered when they are.
+// entity has been destroyed is dropped, as is one for an entity with no instance. See "Animation
+// events" and "Physics events" in docs/Scripting.md for the order, and why the events are
+// delivered when they are.
 //
 // Entities a script destroys (Entity.Destroy) go once the call they were destroyed in returns,
 // so that nothing disappears from under a batch half way through.
@@ -194,9 +206,13 @@ private:
    // context (or, from Reset, a clock that has not moved).
    void RunScripts(const GameplayContext* context);
 
+   // Adds an event for each of the frame's animation events of every Animator whose entity has an
+   // instance (see "Animation and physics events" above).
+   void AddAnimationEvents(const Scene& scene);
+
    // Adds an event for receiver's script about other, if receiver has an instance, and other is
-   // null or alive (see "Physics events" above).
-   void AddEvent(uint64_t receiverHandle, Entity receiver, Entity other, ScriptPhysicsEvent event);
+   // null or alive (see "Animation and physics events" above).
+   void AddPhysicsEvent(uint64_t receiverHandle, Entity receiver, Entity other, ScriptPhysicsEvent event);
 
    // What the native API works against during a call into managed code.
    ScriptContext MakeContext();
@@ -232,7 +248,10 @@ private:
    // The Fields of the entities in m_Created, copied, for the call to point at.
    std::vector<std::string> m_CreatedFields;
    std::vector<uint64_t> m_Updated;
-   std::vector<ScriptPhysicsEvent> m_Events;
+   std::vector<ScriptAnimationEvent> m_AnimationEvents;
+   std::vector<ScriptPhysicsEvent> m_PhysicsEvents;
+   // The animation events' names, which they point into by offset.
+   std::string m_EventText;
    std::vector<Entity> m_PendingDestroys;
    std::vector<Entity> m_QueryResults;
    ScriptDebugLines m_DebugLines;

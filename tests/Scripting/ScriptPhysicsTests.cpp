@@ -205,7 +205,7 @@ TEST_CASE("Sensor and contact events reach both entities' scripts, after OnUpdat
       const uint64_t calls = statistics.managedCallCount;
       fixture.Frame();
       mostCallsInAFrame = std::max(mostCallsInAFrame, statistics.managedCallCount - calls);
-      mostEvents = std::max(mostEvents, statistics.eventCount);
+      mostEvents = std::max(mostEvents, statistics.physicsEventCount);
    }
    // However many events, a frame makes two calls into managed code at most: one to update, one
    // to deliver.

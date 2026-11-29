@@ -160,13 +160,13 @@ Steps are spread across the engine's job system. Still to come: mesh and convex 
 
 ## Scripting
 
-The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), typed wrappers for the engine's components (`Get<T>()`, `Add<T>()` and so on, generated from its component registry), input actions, cameras and the clock. They drive rigid bodies, joints, characters and ragdolls, run ray, sphere and overlap queries without allocating, and are told of sensor, contact, hit and joint break events in one batched call after the physics step. Scripts are rebuilt and reloaded while the game plays, keeping their fields, and the fields a script exposes are edited in the properties panel and saved with the scene. `PikzelRun` plays a scene headlessly, with scripted key presses:
+The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting APIs (nethost and hostfxr) and a small native/managed layer of its own (see [docs/Scripting.md](docs/Scripting.md)). The engine and its managed assembly exchange tables of typed function pointers; only plain data crosses between them, and exceptions never do. A project keeps its C# scripts in a `Scripts` folder, which the editor builds with `dotnet build` and loads into a collectible `AssemblyLoadContext`. A `Script` component names a script class; while the game plays, each such entity gets an instance with `OnCreate`, `OnUpdate` and `OnDestroy`, run by one gameplay system in a single batched call per frame, and scripts reach the engine through `Entity` (stable, versioned handles), typed wrappers for the engine's components (`Get<T>()`, `Add<T>()` and so on, generated from its component registry), input actions, cameras and the clock. They drive rigid bodies, joints, characters and ragdolls, run ray, sphere and overlap queries without allocating, and are told of sensor, contact, hit and joint break events in one batched call after the physics step, along with their Animator's clip events and states entered and exited. Scripts are rebuilt and reloaded while the game plays, keeping their fields, and the fields a script exposes are edited in the properties panel and saved with the scene. `PikzelRun` plays a scene headlessly, with scripted key presses:
 
 ```bash
 build/windows-x64-debug/bin/PikzelRun path/to/MyGame Level.pkscene --frames 600 --hold W:0-600
 ```
 
-Still to come: animation events in scripts, and components defined by a game's own scripts.
+Still to come: components defined by a game's own scripts.
 
 ## Development Philosophy
 
@@ -440,7 +440,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Typed component access
 - [x] Fixed update, time scaling and joint overrides for procedural animation
 - [x] Debug drawing
-- [ ] Animation events
+- [x] Animation events
 - [ ] Game-defined components
 
 ### AI

@@ -30,9 +30,11 @@ namespace Pikzel {
 //  - OnDestroy, once, when the entity or its Script goes, or play stops. If the entity was
 //    destroyed during the last frame, it is already gone, and Entity.IsValid is false.
 //
-// and, after the frame's physics step, for what happened in it (see "Physics events" in
-// docs/Scripting.md):
+// and, after the frame's animation and physics steps, for what happened in them (see "Animation
+// events" and "Physics events" in docs/Scripting.md):
 //
+//  - OnAnimationEvent, when the Animator on the script's entity passes a clip event (a footstep,
+//    say), or its graph enters or leaves a state.
 //  - OnSensorEnter and OnSensorExit, when something enters or leaves a sensor (a Collider marked
 //    as one). Both sides are told: the sensor's script, with the visitor as other, and the
 //    visitor's, with the sensor.
@@ -41,10 +43,11 @@ namespace Pikzel {
 //  - OnJointBreak, when a joint breaks: the script of the entity with the joint, and of the
 //    entity it was tied to.
 //
-// Events come in one batch a frame, after every OnUpdate of that frame and the physics step, in
-// the order physics reported them within each kind (sensors, then contacts, then hits, then
-// joint breaks). An event about an entity that has since been destroyed is not delivered, so
-// other is always valid when a handler is called.
+// Events come in one batch a frame, after every OnUpdate of that frame and the physics step:
+// animation events first, in the order the Animator passed them, then physics events, in the
+// order physics reported them within each kind (sensors, then contacts, then hits, then joint
+// breaks). An event about an entity that has since been destroyed is not delivered, so other is
+// always valid when a handler is called.
 //
 // When the game's scripts are rebuilt while it plays, hot reload replaces every instance with one
 // of the rebuilt class (see "Hot reload" in docs/Scripting.md). That is neither a destroy nor a
@@ -95,6 +98,8 @@ public abstract class Script {
    protected internal virtual void OnBeforeReload() {}
 
    protected internal virtual void OnAfterReload() {}
+
+   protected internal virtual void OnAnimationEvent(AnimationEvent animationEvent) {}
 
    protected internal virtual void OnSensorEnter(Entity other) {}
 

@@ -5,6 +5,7 @@
 #include "Pikzel/Physics/PhysicsEvents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/GameplaySystem.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scripting/ScriptApi.h"
@@ -158,26 +159,33 @@ ScriptSystem::Update(GameplayContext& context) {
 }
 
 
-// The physics world's events of this frame, turned into calls on scripts, in one batch. The
-// events are read here, in LateUpdate, right after the physics step that produced them, so a
-// script reacts to a collision in the frame it happened, before the frame is drawn: a collected
-// pickup is gone, and a respawned player is at the start, in the frame they touched.
+// The frame's animation and physics events, turned into calls on scripts, in one batch. The
+// events are read here, in LateUpdate, right after the animation and physics steps that produced
+// them, so a script reacts to a footstep or a collision in the frame it happened, before the
+// frame is drawn: a collected pickup is gone, and a respawned player is at the start, in the
+// frame they touched.
 //
-// The order is the physics world's within each kind of event, and the kinds in turn: sensor
-// events, then contacts, then hits, then joint breaks (see "Physics events" in
-// docs/Scripting.md). Each event is told to the first entity's script, then the second's.
+// Animation events come first, in the scene's order of Animators, then physics events, in the
+// physics world's order within each kind of event, and the kinds in turn: sensor events, then
+// contacts, then hits, then joint breaks (see "Physics events" in docs/Scripting.md). Each
+// physics event is told to the first entity's script, then the second's.
 void
 ScriptSystem::LateUpdate(GameplayContext& context) {
    PKZL_PROFILE_FUNCTION();
-   m_Events.clear();
-   m_Statistics.eventCount = 0;
+   m_AnimationEvents.clear();
+   m_PhysicsEvents.clear();
+   m_EventText.clear();
+   m_Statistics.animationEventCount = 0;
+   m_Statistics.physicsEventCount = 0;
    if (m_Instances.empty() || m_Scene == nullptr) {
       return;
    }
 
+   AddAnimationEvents(context.scene);
+
    const PhysicsEvents& events = context.physics.GetEvents();
    const auto tell = [&](const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
-      AddEvent(ToScriptHandle(receiver, m_Session), receiver, other, event);
+      AddPhysicsEvent(ToScriptHandle(receiver, m_Session), receiver, other, event);
    };
    for (const SensorEvent& event : events.sensors) {
       const ScriptPhysicsEventKind kind = ToSensorKind(event.phase);
@@ -208,23 +216,56 @@ ScriptSystem::LateUpdate(GameplayContext& context) {
          tell(event.connectedBody, event.entity, toConnected);
       }
    }
-   if (m_Events.empty()) {
+   if (m_AnimationEvents.empty() && m_PhysicsEvents.empty()) {
       return;
    }
 
    ScriptContext scriptContext = MakeContext();
-   const ScriptEvents delivery{.context = &scriptContext, .events = m_Events.data(), .eventCount = ToCount(m_Events.size())};
-   if (!m_Host.DeliverPhysicsEvents(delivery)) {
-      PKZL_CORE_LOG_ERROR("Delivering physics events to scripts failed (see the exception above)");
+   const ScriptEvents delivery{
+      .context = &scriptContext,
+      .animationEvents = m_AnimationEvents.data(),
+      .physicsEvents = m_PhysicsEvents.data(),
+      .text = m_EventText.data(),
+      .animationEventCount = ToCount(m_AnimationEvents.size()),
+      .physicsEventCount = ToCount(m_PhysicsEvents.size()),
+      .textLength = ToCount(m_EventText.size()),
+   };
+   if (!m_Host.DeliverEvents(delivery)) {
+      PKZL_CORE_LOG_ERROR("Delivering events to scripts failed (see the exception above)");
    }
    ++m_Statistics.managedCallCount;
-   m_Statistics.eventCount = static_cast<uint32_t>(m_Events.size());
+   m_Statistics.animationEventCount = static_cast<uint32_t>(m_AnimationEvents.size());
+   m_Statistics.physicsEventCount = static_cast<uint32_t>(m_PhysicsEvents.size());
    DestroyPending();
 }
 
 
+// The names are copied into one buffer, rather than pointed at in the Animators, so that the call
+// does not depend on the Animators staying put while handlers run: a handler may remove an
+// Animator, or add a component that moves every Animator in the scene's storage.
 void
-ScriptSystem::AddEvent(const uint64_t receiverHandle, const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
+ScriptSystem::AddAnimationEvents(const Scene& scene) {
+   scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
+      if (animator.Events.empty() || !m_Instances.contains(entity)) {
+         return;
+      }
+      const uint64_t receiver = ToScriptHandle(entity, m_Session);
+      for (const AnimationEvent& event : animator.Events) {
+         m_AnimationEvents.push_back({
+            .receiver = receiver,
+            .clip = {.high = event.clip.High, .low = event.clip.Low},
+            .nameOffset = ToCount(m_EventText.size()),
+            .nameLength = ToCount(event.name.size()),
+            .kind = static_cast<ScriptAnimationEventKind>(event.kind),
+         });
+         m_EventText += event.name;
+      }
+   });
+}
+
+
+void
+ScriptSystem::AddPhysicsEvent(const uint64_t receiverHandle, const Entity receiver, const Entity other, ScriptPhysicsEvent event) {
    // An event goes only to an entity with a script instance, and only while both entities live:
    // an event about an entity destroyed since the physics step (by a C++ system, or a script) is
    // stale, and a script must never be handed an Entity that is already gone. The same check also
@@ -234,7 +275,7 @@ ScriptSystem::AddEvent(const uint64_t receiverHandle, const Entity receiver, con
       return;
    }
    event.receiver = receiverHandle;
-   m_Events.push_back(event);
+   m_PhysicsEvents.push_back(event);
 }
 
 
