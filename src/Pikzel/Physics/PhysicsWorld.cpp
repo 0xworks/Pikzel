@@ -695,6 +695,14 @@ struct PhysicsWorld::Impl {
    std::vector<uint64_t> retiredShapes;
    // This frame's events (see PhysicsEvents.h).
    PhysicsEvents events;
+   // Velocities set for entities that have no body yet (see "Bodies made this frame" in
+   // PhysicsWorld.h), given to their bodies when SyncBodies builds them, and forgotten at the end
+   // of it for any that did not get one.
+   struct PendingVelocity {
+      std::optional<b3Vec3> linear;
+      std::optional<b3Vec3> angular;
+   };
+   std::unordered_map<Entity, PendingVelocity> pendingVelocities;
    // Where Box3D's tasks run. Box3D refers to it, so the world is destroyed first (see Destroy).
    PhysicsTasks tasks;
 
@@ -743,6 +751,7 @@ struct PhysicsWorld::Impl {
       shapeEntities.clear();
       retiredShapes.clear();
       events.Clear();
+      pendingVelocities.clear();
    }
 
    static std::vector<b3ShapeId> GetShapes(const b3BodyId body) {
@@ -828,6 +837,14 @@ struct PhysicsWorld::Impl {
             body.lastTransform = transform;
             body.lastWorld = world;
             CreateBody(body, world);
+            if (const auto pending = pendingVelocities.find(entity); pending != pendingVelocities.end() && body.type == BodyType::Dynamic) {
+               if (pending->second.linear) {
+                  b3Body_SetLinearVelocity(body.id, *pending->second.linear);
+               }
+               if (pending->second.angular) {
+                  b3Body_SetAngularVelocity(body.id, *pending->second.angular);
+               }
+            }
             return;
          }
 
@@ -848,6 +865,8 @@ struct PhysicsWorld::Impl {
          body.currentPose = b3Body_GetTransform(body.id);
          body.previousPose = body.currentPose;
       });
+      // Any left were for entities that did not get a body: nothing to give them to.
+      pendingVelocities.clear();
    }
 
    // Builds, rebuilds and removes dynamic characters' bodies to match the scene, and takes from
@@ -1913,6 +1932,8 @@ PhysicsWorld::SetAngularVelocity(const Entity entity, const rtm::vector4f veloci
    if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       b3Body_SetAngularVelocity(body->id, ToB3Vector(velocity));
       b3Body_SetAwake(body->id, true);
+   } else if (m_Impl->FindBody(entity) == nullptr && !m_Impl->characters.contains(entity)) {
+      m_Impl->pendingVelocities[entity].angular = ToB3Vector(velocity);
    }
 }
 
@@ -1929,6 +1950,8 @@ PhysicsWorld::SetLinearVelocity(const Entity entity, const rtm::vector4f velocit
    if (const PhysicsBody* body = m_Impl->FindDynamicBody(entity)) {
       b3Body_SetLinearVelocity(body->id, ToB3Vector(velocity));
       b3Body_SetAwake(body->id, true);
+   } else if (m_Impl->FindBody(entity) == nullptr && !m_Impl->characters.contains(entity)) {
+      m_Impl->pendingVelocities[entity].linear = ToB3Vector(velocity);
    }
    // A dynamic character sent upwards leaves the ground, rather than its pogo pulling it back.
    if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity); character != nullptr && rtm::vector_get_y(velocity) > 0.0f) {
@@ -2103,7 +2126,9 @@ PhysicsWorld::SetRagdollKinematic(const Entity entity, const bool isKinematic) {
 bool
 PhysicsWorld::IsRagdollKinematic(const Entity entity) const {
    const Ragdoll* ragdoll = m_Impl->FindRagdoll(entity);
-   return ragdoll != nullptr && std::ranges::all_of(ragdoll->bones, [](const PhysicsBody& bone) { return bone.type == BodyType::Kinematic; });
+   return ragdoll != nullptr && std::ranges::all_of(ragdoll->bones, [](const PhysicsBody& bone) {
+             return bone.type == BodyType::Kinematic;
+          });
 }
 
 

@@ -75,6 +75,22 @@ VisitScriptEntityReferences(Script& script, const EntityReferenceVisitor& visit)
    }
 }
 
+
+// The prefabs a Script's Prefab fields name, for the scene's dependencies (see AssetReferences.h),
+// so that a scene is compiled, and a game packaged, with the prefabs its scripts spawn.
+void
+VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& visit) {
+   const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(script.Fields);
+   if (!entries) {
+      return;
+   }
+   for (const ScriptFieldEntry& entry : *entries) {
+      if (entry.value && entry.value->type == ScriptFieldType::Prefab) {
+         visit(std::get<Guid>(entry.value->value));
+      }
+   }
+}
+
 }
 
 
@@ -83,12 +99,15 @@ RegisterScriptComponents(ComponentRegistry& registry) {
    registry.Register<Script>("Script")
       .Field<&Script::ClassName>("className", {.label = "Class", .hint = FieldHint::ScriptClass})
       .JsonObjectField<&Script::Fields>("fields")
-      .EntityReferences<&VisitScriptEntityReferences>();
+      .EntityReferences<&VisitScriptEntityReferences>()
+      .AssetReferences<&VisitScriptAssetReferences>();
 }
 
 
-ScriptSystem::ScriptSystem(ScriptHost& host, const ComponentRegistry& components)
-: m_Host(host) {
+ScriptSystem::ScriptSystem(ScriptHost& host, const ComponentRegistry& components, AssetManager& assets)
+: m_Host(host)
+, m_Registry(components)
+, m_Prefabs(assets, components) {
    std::expected<std::vector<ScriptComponentBinding>, std::string> bindings = ResolveScriptComponents(components, host.GetComponentTable());
    if (!bindings) {
       throw std::runtime_error(bindings.error());
@@ -111,6 +130,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Cameras = &context.cameras;
    m_Ragdolls = &context.ragdolls;
    m_Animation = &context.animation;
+   m_Audio = &context.audio;
    m_TimeScale = &context.timeScale;
    m_ElapsedTime += context.deltaTime;
 
@@ -296,6 +316,7 @@ ScriptSystem::Reset() {
    m_PendingDestroys.clear();
    // After OnDestroy, which may draw: nothing scripts drew should outlive play.
    m_DebugLines = {};
+   m_Prefabs.Clear();
    m_ElapsedTime = 0.0f;
    // Session 0 is never used, so that no live entity's script handle is ever 0, the null handle.
    m_Session = m_Session == std::numeric_limits<uint32_t>::max() ? 1 : m_Session + 1;
@@ -434,6 +455,9 @@ ScriptSystem::MakeContext() {
       .debugLines = &m_DebugLines,
       .animation = m_Animation,
       .timeScale = m_TimeScale,
+      .audio = m_Audio,
+      .prefabs = &m_Prefabs,
+      .registry = &m_Registry,
    };
 }
 

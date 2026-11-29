@@ -3,6 +3,7 @@
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Scene/GameplaySystem.h"
+#include "Pikzel/Scene/PrefabLibrary.h"
 #include "Pikzel/Scripting/ScriptApi.h"
 #include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptFields.h"
@@ -25,6 +26,8 @@
 namespace Pikzel {
 
 class AnimationSystem;
+class AssetManager;
+class AudioSystem;
 class CameraSystem;
 class ComponentRegistry;
 class InputMap;
@@ -129,6 +132,16 @@ struct ScriptStatistics {
 // Entities a script destroys (Entity.Destroy) go once the call they were destroyed in returns,
 // so that nothing disappears from under a batch half way through.
 //
+// Prefabs
+// -------
+// Scripts spawn entities by instantiating prefabs (Pikzel.Prefab). The system loads each prefab
+// through the asset manager the first time a script instantiates it, waits for it, reads it into
+// a Scene, and keeps it for the rest of the play (see PrefabLibrary), so the second bullet costs
+// only the copy. Reset lets them go, so that a prefab compiled again between plays is loaded
+// afresh. The instance is made at once, and is whole when Instantiate returns, so the script can
+// set its velocity or parent it straight away; its own scripts start next frame, with the other
+// new instances, as scripts added any other way do.
+//
 // Each Reset starts a new session. Script handles carry the session they were made in (see
 // NativeApi in ScriptInterop.h), so an Entity a script kept from an earlier play is stale, even
 // if an entity now has the same handle.
@@ -162,12 +175,12 @@ struct ScriptStatistics {
 // generated from components that differ from the registry's: scripts would otherwise read and
 // write the wrong fields. A component the registry lacks is left out, and no entity has it.
 //
-// The host and the registry must outlive the system. One system runs scripts per host: the
+// The host, the registry and the asset manager must outlive the system. One system runs scripts per host: the
 // managed instance table is the host's, keyed by entity handle, so two worlds sharing a host would
 // mix up their entities.
 class ScriptSystem final : public GameplaySystem {
 public:
-   ScriptSystem(ScriptHost& host, const ComponentRegistry& components);
+   ScriptSystem(ScriptHost& host, const ComponentRegistry& components, AssetManager& assets);
    ~ScriptSystem() override;
 
    ScriptSystem(const ScriptSystem&) = delete;
@@ -223,6 +236,10 @@ private:
    ScriptHost& m_Host;
    // The host's component table, resolved against the registry the system was made with.
    std::vector<ScriptComponentBinding> m_Components;
+   // The registry itself, which prefab instances are copied with.
+   const ComponentRegistry& m_Registry;
+   // The prefabs scripts have instantiated during this play (see "Prefabs" above).
+   PrefabLibrary m_Prefabs;
 
    // The scene and actions of the last Update: what Reset runs OnDestroy against. A World's scene
    // and input map are the same objects for its whole life, and it resets its systems before it
@@ -233,6 +250,7 @@ private:
    CameraSystem* m_Cameras = nullptr;
    RagdollSystem* m_Ragdolls = nullptr;
    AnimationSystem* m_Animation = nullptr;
+   AudioSystem* m_Audio = nullptr;
    float* m_TimeScale = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.

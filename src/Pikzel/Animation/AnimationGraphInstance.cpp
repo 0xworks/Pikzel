@@ -35,6 +35,7 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 , m_Clips(graph.GetClips().begin(), graph.GetClips().end())
 , m_Times(graph.GetStateCount(), 0.0f)
 , m_Machines(graph.GetStateMachines().size())
+, m_OneShots(graph.GetOneShots().size())
 , m_IsTargetSet(graph.GetTargetTransforms().size(), false)
 , m_IKStates(graph.GetIKs().size())
 , m_RootMotion(rtm::vqv_identity()) {
@@ -257,7 +258,7 @@ AnimationGraphInstance::InspectNodes() const {
             state.transitionProgress = GetTransitionWeight(node);
          }
       } else {
-         state.blendWeight = GetBlendWeight(node);
+         state.blendWeight = node.kind == AnimationNodeKind::IK ? GetBlendWeight(node) : GetOverlayWeight(node);
          if (node.kind == AnimationNodeKind::IK) {
             state.ik = m_IKStates[node.ik];
          }
@@ -303,7 +304,7 @@ AnimationGraphInstance::InspectNode(const uint32_t index, const float weight, co
       InspectNode(node.inputs[0], weight, states);
       return;
    }
-   const float blendWeight = GetBlendWeight(node);
+   const float blendWeight = GetOverlayWeight(node);
    InspectNode(node.inputs[0], weight, states);
    if (blendWeight > NegligibleBlendWeight) {
       InspectNode(node.inputs[1], weight * blendWeight, states);
@@ -355,6 +356,12 @@ AnimationGraphInstance::GetBlendWeight(const AnimationGraphNode& node) const {
    // Written out rather than std::clamp, which would let a NaN through: here it becomes 0.
    const float weight = m_Values[node.value];
    return weight > 0.0f ? std::min(weight, 1.0f) : 0.0f;
+}
+
+
+float
+AnimationGraphInstance::GetOverlayWeight(const AnimationGraphNode& node) const {
+   return node.kind == AnimationNodeKind::OneShot ? m_OneShots[node.oneShot].weight : GetBlendWeight(node);
 }
 
 
@@ -412,6 +419,7 @@ AnimationGraphInstance::GetLeaderTime(const uint32_t index) const {
       }
       case AnimationNodeKind::LayeredBlend:
       case AnimationNodeKind::Additive:
+      case AnimationNodeKind::OneShot:
       case AnimationNodeKind::IK:
          return GetLeaderTime(node.inputs[0]);
       case AnimationNodeKind::StateMachine: {
@@ -455,7 +463,8 @@ AnimationGraphInstance::GetLeaderTime(const uint32_t index) const {
 //
 // A Layered Blend or Additive has the root motion of its base, which shares any sync group it
 // is in. Its second input is laid over the base rather than mixed with it, so it keeps time of
-// its own (or of a sync group within it), and its root motion is not used. Its events are.
+// its own (or of a sync group within it), and its root motion is not used. Its events are. A One
+// Shot is the same, except that its action plays only while the shot does (see UpdateOneShot).
 rtm::vqvf
 AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const Clip* const> clips, const float deltaTime, const PlaybackSpan* sync) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
@@ -472,6 +481,11 @@ AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const C
       if (GetBlendWeight(node) > NegligibleBlendWeight) {
          UpdateNode(node.inputs[1], clips, deltaTime, nullptr);
       }
+      return rootMotion;
+   }
+   if (node.kind == AnimationNodeKind::OneShot) {
+      const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+      UpdateOneShot(node, clips, deltaTime);
       return rootMotion;
    }
    if (node.kind == AnimationNodeKind::BlendSpace) {
@@ -564,7 +578,7 @@ AnimationGraphInstance::GetRate(const uint32_t index, const std::span<const Clip
       }
       return rate / weight;
    }
-   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::IK) {
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::OneShot || node.kind == AnimationNodeKind::IK) {
       return GetRate(node.inputs[0], clips);
    }
    if (node.kind == AnimationNodeKind::StateMachine) {
@@ -606,20 +620,21 @@ AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const
       ApplyIKNode(node, ik, skeleton, pose);
       return;
    }
-   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::OneShot) {
       EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, poseBuffer);
       // The same choice as UpdateNode makes. A mask that cannot be used leaves the layer out.
-      const float weight = GetBlendWeight(node);
+      const float weight = GetOverlayWeight(node);
       const std::span<const float> mask = node.mask == NoBoneMask ? std::span<const float>() : masks[node.mask];
       if (weight <= NegligibleBlendWeight || (node.mask != NoBoneMask && mask.empty())) {
          return;
       }
       const std::span<rtm::vqvf> over = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
       EvaluateNode(node.inputs[1], clips, masks, ik, skeleton, over, poseBuffer + 1);
-      if (node.kind == AnimationNodeKind::LayeredBlend) {
-         BlendPoses(pose, over, weight, mask, pose);
-      } else {
+      const bool isAdditive = node.kind == AnimationNodeKind::Additive || (node.kind == AnimationNodeKind::OneShot && m_Graph->GetOneShots()[node.oneShot].isAdditive);
+      if (isAdditive) {
          ApplyAdditive(pose, over, weight, mask, pose);
+      } else {
+         BlendPoses(pose, over, weight, mask, pose);
       }
       return;
    }
@@ -726,6 +741,48 @@ AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const Animat
       .target = toArray(goal.position),
       .pole = goal.pole ? std::optional(toArray(*goal.pole)) : std::nullopt,
    };
+}
+
+
+// The action's weight is the node's weight times an envelope that rises over the blend-in, from
+// when the shot started, and falls over the blend-out, to when it ends: the smaller of the two
+// ramps, so a shot shorter than both blends together peaks below full weight rather than jumping.
+void
+AnimationGraphInstance::UpdateOneShot(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) {
+   const AnimationOneShot& settings = m_Graph->GetOneShots()[node.oneShot];
+   OneShotState& state = m_OneShots[node.oneShot];
+   const uint32_t action = node.inputs[1];
+   if (!state.isPlaying && m_Values[settings.trigger] != 0.0f) {
+      Restart(action, std::nullopt);
+      state = {.isPlaying = true};
+   }
+   if (!state.isPlaying) {
+      return;
+   }
+
+   // Asked before the action moves on, as an At End transition asks (see FindTransition).
+   const float step = std::abs(deltaTime);
+   const float direction = deltaTime < 0.0f ? -1.0f : 1.0f;
+   const std::optional<float> remaining = GetRemainingTime(action, clips, direction);
+   if (!remaining || *remaining <= step) {
+      // Plays out what is left, so its last events fire, but no further: a looping clip would go
+      // round into its next cycle.
+      if (remaining && *remaining > 0.0f) {
+         UpdateNode(action, clips, *remaining * direction, nullptr);
+      }
+      state = {};
+      return;
+   }
+   UpdateNode(action, clips, deltaTime, nullptr);
+   state.elapsed += step;
+   float envelope = 1.0f;
+   if (settings.blendInDuration > 0.0f) {
+      envelope = std::min(envelope, state.elapsed / settings.blendInDuration);
+   }
+   if (settings.blendOutDuration > 0.0f) {
+      envelope = std::min(envelope, (*remaining - step) / settings.blendOutDuration);
+   }
+   state.weight = GetBlendWeight(node) * envelope;
 }
 
 
@@ -874,11 +931,11 @@ AnimationGraphInstance::IsConditionTrue(const AnimationTransitionCondition& cond
 // the end of whichever cycle it is in when its conditions hold. A State Machine's pose is led by
 // its current state, or by the state it is going to, unless it has an Exit: then its end is
 // when it finishes, rather than wherever the clip of the state it happens to be in ends. A
-// layer, an additive or an IK node is led by its base, as for GetLeaderTime.
+// layer, an additive, a One Shot or an IK node is led by its base, as for GetLeaderTime.
 std::optional<float>
 AnimationGraphInstance::GetRemainingTime(const uint32_t index, const std::span<const Clip* const> clips, const float direction) const {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
-   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::IK) {
+   if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::OneShot || node.kind == AnimationNodeKind::IK) {
       return GetRemainingTime(node.inputs[0], clips, direction);
    }
    if (node.kind == AnimationNodeKind::StateMachine) {
@@ -917,6 +974,12 @@ AnimationGraphInstance::Restart(const uint32_t index, const std::optional<float>
          }
          return;
       case AnimationNodeKind::IK:
+         Restart(node.inputs[0], time);
+         return;
+      case AnimationNodeKind::OneShot:
+         // A shot playing when its state is left does not carry on when the state is entered
+         // again: the action restarts only when the trigger fires.
+         m_OneShots[node.oneShot] = {};
          Restart(node.inputs[0], time);
          return;
       case AnimationNodeKind::BlendSpace:
@@ -976,6 +1039,9 @@ AnimationGraphInstance::CarryOver(const AnimationGraphInstance& previous) {
       }
       if (node.kind == AnimationNodeKind::PlayClip || node.kind == AnimationNodeKind::BlendSpace) {
          m_Times[node.state] = previous.m_Times[oldNode.state];
+      } else if (node.kind == AnimationNodeKind::OneShot) {
+         // The action's clips carry over their times by their own source paths.
+         m_OneShots[node.oneShot] = previous.m_OneShots[oldNode.oneShot];
       } else if (node.kind == AnimationNodeKind::StateMachine) {
          // The state it was in, or going to, found among the new states by its authored node.
          const AnimationStateMachine& oldMachine = old.GetStateMachines()[oldNode.stateMachine];

@@ -346,6 +346,9 @@ All in namespace `Pikzel`:
 - **`DebugDraw`**: `Line`, `Ray`, `Cross`, `Circle`, `Sphere` and `Box`, lines over the scene for one frame, in a `Color`. See [Debug drawing](#debug-drawing).
 - **Components**: `Entity.Has<T>()`, `Get<T>()`, `TryGet<T>(out T)`, `Add<T>()` and `Remove<T>()`, with a generated struct for each engine component (`Light`, `Animator`, `Collider` and the rest) whose properties are its fields, and the Animator's graph inputs and triggers. See [Component access](#component-access).
 - **Physics**: `Entity.RigidBody`, `Entity.CharacterController`, the joints (`Entity.HingeJoint` and the rest), `Entity.Teleport`, and the static `Physics` queries. See [Physics from scripts](#physics-from-scripts).
+- **Hierarchy**, on `Entity`: `Parent`, `SetParent(parent, keepWorldTransform)`, `GetChildren()` and `FindChild(name)`. See [Hierarchy, prefabs and sound](#hierarchy-prefabs-and-sound).
+- **`Prefab`**: a script field naming a prefab asset, and `Instantiate`, which spawns it. See [Hierarchy, prefabs and sound](#hierarchy-prefabs-and-sound).
+- **Sound**: on the `AudioEmitter` component, `Play()`, `Stop()` and `IsPlaying`, the engine's `AudioSystem` requests (see [Audio.md](Audio.md)).
 - **Skeletons**: on the `SkeletonPose` component, `JointCount`, `FindJoint(name)`, `GetJointName(joint)`, and each joint's model space `JointTransform`, read and overridden one at a time or in a batch. See [Procedural animation](#procedural-animation).
 
 ### Math across the boundary
@@ -449,6 +452,24 @@ A line lasts one frame. The script system clears the list as each frame's script
 The script system only collects the lines (`ScriptSystem::GetDebugLines`); whoever shows the scene decides whether to draw them, by passing them to the renderer in `SceneView::debugLines`. The editor adds them to its viewport's other debug lines when the toolbar's *Scripts* view is on, which it is by default: a script only draws lines someone asked for. A game running headlessly never draws them, and pays only for the list.
 
 A line with a coordinate or color that is not finite is refused, since the renderer would draw it as a streak across the screen, or not at all, with nothing to say why. A frame's lines are limited (`ScriptDebugLines::MaxLines`, 100,000), so a script drawing in a runaway loop logs a warning, once, rather than filling memory. Colors are linear, as the renderer's are, with alpha.
+
+### Hierarchy, prefabs and sound
+
+These are what a game needs to change its scene while it runs: pick an item up into a hand, fire a bullet, play a shot's sound at the muzzle.
+
+**The hierarchy.** `Entity.Parent` is the entity's parent, or `Entity.Null` at the root. `SetParent(parent, keepWorldTransform = true)` moves the entity under another, or to the root when given `Entity.Null`. Keeping the world transform is the default, because the usual reason to reparent at run time is to attach something where it already is (an item into a hand, a passenger onto a platform), and that needs its local transform worked out again relative to the new parent (`RelativeTransform`), as the editor does when an entity is dragged in the hierarchy. With `false` the local transform is kept, so the entity jumps to the same offset from its new parent: what a script that places the entity itself straight afterwards wants. A move that would make the entity its own ancestor is refused and logged; the hierarchy stays a tree (see [Scene.md](Scene.md)). `GetChildren()` returns the direct children in the scene's order, and `FindChild(name)` the first direct child with that name, the way to reach a socket such as a gun's `Muzzle` without searching the whole scene.
+
+`GetChildren` asks the engine to fill an array on the stack, 16 entries, and asks again with one big enough when there are more, so the common case allocates only the returned array.
+
+**Spawning prefabs.** A script field of type `Prefab` names a prefab asset, picked in the properties panel from the project's prefabs and saved as the asset's id (see [Script fields](#script-fields)). `Instantiate(position, rotation, parent)` makes a copy of it in the running scene, its root placed at that world position and rotation and under the parent if one is given, and returns the root; `Instantiate(parent)` keeps the prefab's own transform, relative to the parent. The copy is an ordinary prefab instance, made by the same `InstantiatePrefab` the editor uses (see [Scene.md](Scene.md#prefabs)), so its scripts get `OnCreate` in the next frame, as any new entity's do, and its colliders and bodies are built by the next physics step.
+
+Prefabs are loaded through a `PrefabLibrary` (`Scene/PrefabLibrary.h`) that the `ScriptSystem` owns: the first instantiation of a prefab loads it from the asset manager, and later ones reuse the parsed scene. The library is the one the editor uses to keep the versions its instances follow; it moved from the editor into the runtime when scripts needed it, rather than scripts having a second cache. It is cleared when play stops, so a prefab recompiled between plays is loaded again. Loading is synchronous, on the main thread, the first time: a game that spawns something large mid-play would want to load it earlier, which a script can do by spawning one copy in `OnCreate`. A prefab that cannot be loaded is logged once, and `Instantiate` returns `Entity.Null`, as it does for `Prefab.Null`.
+
+A bullet is fired in the frame it is spawned: `Instantiate`, then set its `RigidBody.LinearVelocity`. Its body does not exist until the next physics step, so the physics world keeps velocities given to an entity with no body yet and gives them to the body when it is made (see "Moving dynamic bodies" in [Physics.md](Physics.md)).
+
+Because a scene refers to the prefabs its scripts' fields name, they are among the scene's dependencies: the Script component lists its `Prefab` fields' ids through the component registry's asset reference visitor (`ComponentDescription::visitAssetReferences`), beside fields marked `FieldHint::Asset`. A prefab a scene's scripts use is therefore compiled with the scene, and a scene is recompiled when it changes (see [AssetSystem.md](AssetSystem.md)).
+
+**Sound.** `AudioEmitter.Play()` starts the emitter's clip, overlapping any voice it is already playing, `Stop()` fades out every voice it plays, and `IsPlaying` is whether one plays or has been asked for. They are the `AudioSystem`'s own requests (see [Audio.md](Audio.md)), carried out at the end of the frame, so a sound played from a script is placed and attenuated like any other emitter. A one-shot sound at a point, such as a shot at a gun's muzzle, is an emitter on an entity there: a child of the gun, which follows it. Calling them on an entity with no AudioEmitter is logged once per entity, like other missing components, and where there is no audio device the requests are dropped.
 
 ### Threading
 
@@ -729,7 +750,7 @@ public class Coin : Script {
 
 ### Which fields
 
-Public instance fields, and private or protected ones marked `[SerializeField]` (an auto-property's hidden field is marked with `[field: SerializeField]`), of the class and the classes between it and `Script`, base classes first, each in the order it declares them. Not readonly or `const` fields, not static ones, not those marked `[NonSerialized]`. The types are hot reload's closed set (see [Carrying state over](#carrying-state-over)): numbers, `bool`, `string`, the vectors and `Quaternion`, enums, `Entity`, and the physics views (`RigidBody`, `CharacterController` and the joints). A public field of another type, a `List<int>` say, is not shown.
+Public instance fields, and private or protected ones marked `[SerializeField]` (an auto-property's hidden field is marked with `[field: SerializeField]`), of the class and the classes between it and `Script`, base classes first, each in the order it declares them. Not readonly or `const` fields, not static ones, not those marked `[NonSerialized]`. The types are hot reload's closed set (see [Carrying state over](#carrying-state-over)): numbers, `bool`, `string`, the vectors and `Quaternion`, enums, `Entity`, the physics views (`RigidBody`, `CharacterController` and the joints), and `Prefab`, saved as the prefab asset's id, or `""` for none. A public field of another type, a `List<int>` say, is not shown.
 
 That is a narrower set than hot reload carries, on purpose. A reload keeps everything it can because it replaces a running instance. Fields in the editor are the script's settings, which its author chooses to expose, while its working state (an entity found in `OnCreate`, a timer) stays private and out of the scene file.
 

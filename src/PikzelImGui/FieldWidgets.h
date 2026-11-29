@@ -2,6 +2,8 @@
 
 #include "PikzelImGui/Widgets.h"
 
+#include "Pikzel/Core/Guid.h"
+
 #include <rtm/quatf.h>
 
 #include <array>
@@ -60,5 +62,11 @@ private:
 // field takes an asset dragged onto it (see AssetDragDrop.h), and is cleared from its context
 // menu.
 EditResult DrawField(const FieldDescription& field, void* object, RotationEditor& rotations, const AssetDatabase* assets = nullptr);
+
+// The value of an asset reference, for a row the caller started (see Widgets::Row), as DrawField
+// draws a field that names the type of asset it wants: a combo box of the project's assets of
+// assetType (as GetAssetTypeName names it), by name, which also takes one of them dropped on it.
+// For asset references that are not fields of a component, such as a script's Prefab fields.
+EditResult AssetComboValue(Guid& id, std::string_view assetType, const AssetDatabase& assets);
 
 }

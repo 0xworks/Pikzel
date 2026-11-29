@@ -246,6 +246,35 @@ TEST_CASE("Gameplay can launch dynamic bodies", "[physics]") {
 }
 
 
+TEST_CASE("A body made this frame starts with the velocity gameplay gave it before it was built", "[physics]") {
+   PhysicsFixture fixture;
+   fixture.AddGround();
+   fixture.Simulate(0.1f);
+
+   // As a spawned bullet is: added and fired before physics has seen it.
+   const pk::Entity bullet = fixture.AddDynamicBox(rtm::vector_set(0.0f, 5.0f, 0.0f), 0.1f);
+   fixture.scene.Get<pk::RigidBody>(bullet).GravityScale = 0.0f;
+   fixture.physics.SetLinearVelocity(bullet, rtm::vector_set(10.0f, 0.0f, 0.0f));
+   fixture.physics.SetAngularVelocity(bullet, rtm::vector_set(0.0f, 2.0f, 0.0f));
+   fixture.Simulate(0.5f);
+   CHECK_THAT(rtm::vector_get_x(fixture.GetPosition(bullet)), WithinAbs(5.0f, 0.2f));
+   CHECK_THAT(rtm::vector_get_y(fixture.physics.GetAngularVelocity(bullet)), WithinAbs(2.0f, 0.1f));
+
+   SECTION("A velocity for an entity that gets no body is forgotten") {
+      const pk::Entity marker = fixture.scene.CreateEntity("Marker");
+      // Away from the bullet and anything else, so nothing it touches moves it.
+      fixture.scene.Get<pk::Transform>(marker).Translation = rtm::vector_set(-50.0f, 50.0f, 0.0f);
+      fixture.physics.SetLinearVelocity(marker, rtm::vector_set(10.0f, 0.0f, 0.0f));
+      fixture.Simulate(1.0f / 60.0f);
+      // Given a box later, it starts at rest.
+      fixture.scene.Add<pk::Collider>(marker, pk::Collider{.HalfExtents = rtm::vector_set(0.1f)});
+      fixture.scene.Add<pk::RigidBody>(marker, pk::RigidBody{.GravityScale = 0.0f});
+      fixture.Simulate(0.1f);
+      CHECK(rtm::vector_get_x(fixture.physics.GetLinearVelocity(marker)) == 0.0f);
+   }
+}
+
+
 TEST_CASE("A kinematic body moved by its Transform pushes dynamic bodies", "[physics]") {
    PhysicsFixture fixture;
    fixture.AddGround();

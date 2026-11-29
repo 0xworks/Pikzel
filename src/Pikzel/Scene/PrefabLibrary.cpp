@@ -1,4 +1,4 @@
-#include "PikzelEd/PrefabLibrary.h"
+#include "Pikzel/Scene/PrefabLibrary.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Log.h"
@@ -29,7 +29,7 @@ PrefabLibrary::Find(const AssetId prefab) {
       GetPrefabRoot(scene);
       return &m_Prefabs.emplace(prefab, std::move(scene)).first->second;
    } catch (const std::exception& e) {
-      PKZL_LOG_WARN("Prefab {} cannot be loaded, so its instances are left as they are: {}", prefab, e.what());
+      PKZL_LOG_WARN("Prefab {} cannot be loaded: {}", prefab, e.what());
       m_Failed.insert(prefab);
       return nullptr;
    }

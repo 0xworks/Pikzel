@@ -66,6 +66,20 @@
 // must be given between the passes as they are resolved once root motion is known (see
 // AnimationSystem), are written into the Target Transform nodes' value slots first.
 //
+// One Shots
+// ---------
+// A One Shot keeps, in the instance, whether its action is playing, how long it has played, and
+// the weight its action has after the last update. In the first pass its base is updated as a
+// Layered Blend's is. Then, if the action is not playing and the trigger is on, the action is
+// restarted from its beginning and starts playing. While it plays, the time its leading clip has
+// left (GetRemainingTime) is asked before it moves, as an At End transition asks: if this update
+// reaches the end, the action plays exactly what is left, so that a looping clip does not go
+// round, and stops; otherwise it plays the whole update. The weight is worked out from how long
+// it has played and how long it has left (see OneShotNode in AnimationNodes.h), and kept, so that
+// the second pass, and tools, use the weight the first pass decided on rather than working it out
+// again. An action with nothing to keep time (no clip, or a paused one) has no end to play
+// towards, so it stops as soon as it starts.
+//
 // A clip input given another clip as the graph plays changes what its nodes play, not where
 // they are: a Play Clip keeps its normalized time, so a walk swapped for another walk carries on
 // from the same point in its cycle.
@@ -181,7 +195,8 @@ struct AnimationNodeState {
    // A Play Clip's normalized time, a Sample Clip's (clamped to [0, 1]), or, while it is
    // synchronised, a Blend Space's shared time. Nothing for other nodes.
    std::optional<float> time;
-   // The weight of a Layered Blend, Additive or IK node, clamped to [0, 1] as it is used.
+   // The weight of a Layered Blend, Additive or IK node, clamped to [0, 1] as it is used, or the
+   // weight a One Shot's action has now (0 while it is not playing).
    std::optional<float> blendWeight;
    // A Blend Space's point (Y is 0 for one of one dimension).
    std::optional<std::array<float, 2>> point;
@@ -289,7 +304,8 @@ public:
    // Takes what it can from previous, an instance of another compiled graph, normally an older
    // compile of the same source: the values of graph inputs and clip inputs of the same name and
    // type, the times of Play Clips and Blend Spaces compiled from the same authored node (by
-   // source path), and the state each State Machine is in, by the state's authored node. A
+   // source path), the state each State Machine is in, by the state's authored node, and where
+   // each One Shot is in its action, by the One Shot's authored node. A
    // transition previous was making is taken as finished, in the state it was going to. Anything
    // it cannot match stays as a new instance has it. previous's graph must still be alive.
    void CarryOver(const AnimationGraphInstance& previous);
@@ -303,6 +319,14 @@ private:
       float elapsed = 0.0f;
       // Whether a transition to its Exit has fired since it last started.
       bool isFinished = false;
+   };
+
+   // Where a One Shot node is: whether its action is playing, for how long it has played, and the
+   // weight it is laid over the base at, as of the last update.
+   struct OneShotState {
+      bool isPlaying = false;
+      float elapsed = 0.0f;
+      float weight = 0.0f;
    };
 
    // A sample a Blend Space mixes, its weight, and whether it shares a sync group's time.
@@ -358,10 +382,16 @@ private:
    // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
    rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
    void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   // Starts a One Shot's action if its trigger is on, and moves the action on while it plays (see
+   // "One Shots" above). Its base is updated by the caller.
+   void UpdateOneShot(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime);
    // Corrects the pose an IK node's input left, in place.
    void ApplyIKNode(const AnimationGraphNode& node, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose);
    // A node's weight, clamped to [0, 1].
    float GetBlendWeight(const AnimationGraphNode& node) const;
+   // The weight a Layered Blend, Additive or One Shot lays its second input over its first at: the
+   // node's weight, or, for a One Shot, its action's weight as of the last update.
+   float GetOverlayWeight(const AnimationGraphNode& node) const;
    // A clip node's clip, or null if it has none, or one of the wrong kind (additive or not).
    static const Clip* FindClip(const AnimationGraphNode& node, std::span<const Clip* const> clips);
    bool IsSynchronised(const AnimationGraphNode& node) const;
@@ -383,6 +413,8 @@ private:
    std::vector<float> m_Times;
    // Each State Machine node's state, at its node's stateMachine index.
    std::vector<MachineState> m_Machines;
+   // Each One Shot node's state, at its node's oneShot index.
+   std::vector<OneShotState> m_OneShots;
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
    // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;

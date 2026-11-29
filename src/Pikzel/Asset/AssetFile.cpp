@@ -48,7 +48,8 @@ namespace {
 // 26: materials' grid pattern.
 // 27: animation graph transitions' condition groups.
 // 28: animation graph state machines' Entry choices and Exits.
-constexpr uint32_t s_AssetFileVersion = 28;
+// 29: animation graph One Shot nodes.
+constexpr uint32_t s_AssetFileVersion = 29;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -779,7 +780,7 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
 // state index, whether it loops, its two input nodes, its mask slot, its blend space, its state
-// machine, its IK, whether its pose is additive, and the path of the authored node it came from), then
+// machine, its IK, its One Shot, whether its pose is additive, and the path of the authored node it came from), then
 // its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit),
 // its constants, its clip inputs' names, its mask slots' ids, its blend spaces (input nodes,
 // positions, points, Y slot and unsynchronised samples) and its state machines (states, each its
@@ -787,7 +788,8 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
 // entry and the range of its choices), its IKs
 // (solver, joint names, position, rotation and pole values, axes, offset and settings), its target
 // inputs' names, its Vector3 and Quaternion inputs (name, type, default value and slot) and its
-// Target Transforms (target and slots). A blend
+// Target Transforms (target and slots), and its One Shots (trigger slot, blend durations and
+// whether additive). A blend
 // space's triangulation is not written: the graph works it out again from the points when it is
 // read. The graph checks its own indices when it is read.
 void
@@ -808,6 +810,7 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.blendSpace);
       writer.Write(node.stateMachine);
       writer.Write(node.ik);
+      writer.Write(node.oneShot);
       writer.Write(static_cast<uint8_t>(node.isAdditive));
       writer.WriteVector(node.source);
    }
@@ -916,6 +919,13 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(transform.position);
       writer.Write(transform.rotation);
    }
+   writer.WriteCount(graph.GetOneShots().size());
+   for (const AnimationOneShot& oneShot : graph.GetOneShots()) {
+      writer.Write(oneShot.trigger);
+      writer.Write(oneShot.blendInDuration);
+      writer.Write(oneShot.blendOutDuration);
+      writer.Write(static_cast<uint8_t>(oneShot.isAdditive));
+   }
 }
 
 
@@ -923,10 +933,10 @@ void
 ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
-   // A node is a byte of kind, eleven uint32s, two flags and its source path's count.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 11 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
+   // A node is a byte of kind, twelve uint32s, two flags and its source path's count.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 12 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
    for (AnimationGraphNode& node : nodes) {
-      node.kind = ReadEnum(reader, AnimationNodeKind::IK, "An animation graph node's kind");
+      node.kind = ReadEnum(reader, AnimationNodeKind::OneShot, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.sync = reader.Read<uint32_t>();
@@ -937,6 +947,7 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       node.blendSpace = reader.Read<uint32_t>();
       node.stateMachine = reader.Read<uint32_t>();
       node.ik = reader.Read<uint32_t>();
+      node.oneShot = reader.Read<uint32_t>();
       node.isAdditive = ReadFlag(reader);
       node.source = reader.ReadVector<NodeId>();
    }
@@ -1058,9 +1069,17 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       transform.position = reader.Read<uint32_t>();
       transform.rotation = reader.Read<uint32_t>();
    }
+   // A One Shot is a uint32, two floats and a flag.
+   std::vector<AnimationOneShot> oneShots(reader.ReadCount(sizeof(uint32_t) + 2 * sizeof(float) + 1));
+   for (AnimationOneShot& oneShot : oneShots) {
+      oneShot.trigger = reader.Read<uint32_t>();
+      oneShot.blendInDuration = reader.Read<float>();
+      oneShot.blendOutDuration = reader.Read<float>();
+      oneShot.isAdditive = ReadFlag(reader);
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines), std::move(iks), std::move(targetInputs), std::move(vectorInputs), std::move(targetTransforms));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines), std::move(iks), std::move(targetInputs), std::move(vectorInputs), std::move(targetTransforms), std::move(oneShots));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

@@ -4,7 +4,7 @@
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Scene/World.h"
 #include "PikzelEd/Panels/Panel.h"
-#include "PikzelEd/PrefabLibrary.h"
+#include "Pikzel/Scene/PrefabLibrary.h"
 #include "PikzelEd/UndoHistory.h"
 
 #include <filesystem>

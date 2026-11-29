@@ -48,6 +48,13 @@ ListAssetReferences(const Scene& scene, const ComponentRegistry& registry) {
       for (const ComponentDescription& description : registry.GetComponents()) {
          if (const void* component = description.tryGetConst(scene, entity)) {
             AddFieldReferences(description.fields, component, references);
+            if (description.visitAssetReferences) {
+               description.visitAssetReferences(component, [&](const Guid& id) {
+                  if (!id.IsNull()) {
+                     references.push_back(id);
+                  }
+               });
+            }
          }
       }
    });

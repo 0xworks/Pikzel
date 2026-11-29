@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -44,6 +45,9 @@ namespace Pikzel {
 // EntityReferences.h). It may change the Id, to point the reference at another entity.
 using EntityReferenceVisitor = std::function<void(Id& target)>;
 
+// Called with each asset a component refers to, by its id (see AssetReferences.h).
+using AssetReferenceVisitor = std::function<void(const Guid& asset)>;
+
 struct ComponentDescription {
    // The component's name in scene files, and for looking it up. PascalCase, like the type.
    std::string_view name;
@@ -80,6 +84,11 @@ struct ComponentDescription {
    // them. Null for most components, whose references are all fields with FieldHint::Entity,
    // which ForEachEntityReference finds by itself. Set with ComponentBuilder::EntityReferences.
    void (*visitEntityReferences)(void* component, const EntityReferenceVisitor& visit) = nullptr;
+
+   // The same, for references to assets: a Script's Prefab fields, say. Null for most components,
+   // whose references are all fields with FieldHint::Asset, which ListAssetReferences finds by
+   // itself. Set with ComponentBuilder::AssetReferences.
+   void (*visitAssetReferences)(const void* component, const AssetReferenceVisitor& visit) = nullptr;
 
    // The field with the given name, or null.
    const FieldDescription* FindField(std::string_view fieldName) const;
@@ -154,6 +163,17 @@ public:
    ComponentBuilder& EntityReferences() {
       m_Description.visitEntityReferences = [](void* component, const EntityReferenceVisitor& visit) {
          Visit(*static_cast<T*>(component), visit);
+      };
+      return *this;
+   }
+
+   // As EntityReferences, for the assets the component refers to where its fields cannot say so
+   // (see ComponentDescription::visitAssetReferences).
+   template<auto Visit>
+      requires std::invocable<decltype(Visit), const T&, const AssetReferenceVisitor&>
+   ComponentBuilder& AssetReferences() {
+      m_Description.visitAssetReferences = [](const void* component, const AssetReferenceVisitor& visit) {
+         Visit(*static_cast<const T*>(component), visit);
       };
       return *this;
    }

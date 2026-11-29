@@ -275,6 +275,16 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, int, int, JointTransform*, int> GetSkeletonJointTransforms;
    public delegate* unmanaged<void*, ulong, int*, JointTransform*, int, int> SetSkeletonJointTransforms;
    public delegate* unmanaged<void*, ulong, int*, int, int> ClearSkeletonJointOverrides;
+
+   public delegate* unmanaged<void*, ulong, ulong> GetParent;
+   public delegate* unmanaged<void*, ulong, ulong, int, int> SetParent;
+   public delegate* unmanaged<void*, ulong, ulong*, int, int> GetChildren;
+
+   public delegate* unmanaged<void*, AssetId*, ulong, Vector3*, Quaternion*, ulong> InstantiatePrefab;
+
+   public delegate* unmanaged<void*, ulong, int> PlayAudio;
+   public delegate* unmanaged<void*, ulong, int> StopAudio;
+   public delegate* unmanaged<void*, ulong, int*, int> IsAudioPlaying;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches

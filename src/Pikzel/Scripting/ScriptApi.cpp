@@ -2,10 +2,14 @@
 
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Input/InputMap.h"
+#include "Pikzel/Scene/AudioSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/Components/AudioEmitter.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/Prefab.h"
+#include "Pikzel/Scene/PrefabLibrary.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/quatf.h>
@@ -28,6 +32,11 @@
 namespace Pikzel {
 
 namespace {
+
+// The kind of component the audio functions report missing (see ReportMissingComponent).
+// Skeleton's, 103, is ScriptSkeletonApi.cpp's.
+constexpr int32_t AudioEmitterComponentKind = 104;
+
 
 ScriptVector3
 ToScriptVector3(const rtm::vector4f vector) {
@@ -394,6 +403,189 @@ DrawLine(ScriptContext* context, const ScriptVector3* from, const ScriptVector3*
 }
 
 
+// Hierarchy
+
+uint64_t
+GetParent(ScriptContext* context, const uint64_t entity) {
+   return CallSafely("GetParent", uint64_t{0}, [&]() -> uint64_t {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      const Entity resolved = ResolveScriptEntity(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      return ToScriptHandle(context->scene.GetParent(resolved), context->session);
+   });
+}
+
+
+// Scene::SetParent treats a cycle as a programmer error (an assertion), as engine code should
+// never ask for one; a script asking for one is a mistake in game code, so it is refused here with
+// an error instead. Keeping the world transform is SetParent's own recipe: the Transform that puts
+// the entity where it was, under the new parent.
+int32_t
+SetParent(ScriptContext* context, const uint64_t entity, const uint64_t parent, const int32_t keepWorldTransform) {
+   return CallSafely("SetParent", 0, [&] {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      const Entity child = ResolveScriptEntity(*context, entity);
+      const Entity newParent = parent == 0 ? Entity{} : ResolveScriptEntity(*context, parent);
+      if (child.IsNull() || (parent != 0 && newParent.IsNull())) {
+         return 0;
+      }
+      Scene& scene = context->scene;
+      if (newParent == child || (!newParent.IsNull() && scene.IsAncestorOf(child, newParent))) {
+         const Name* name = scene.TryGet<Name>(child);
+         PKZL_LOG_ERROR("A script tried to parent entity '{}' to itself or to an entity below it, which would make the hierarchy a cycle. It was ignored.", name ? name->Value : std::string());
+         return 0;
+      }
+      const Transform world = scene.ComputeWorldTransform(child);
+      scene.SetParent(child, newParent);
+      if (keepWorldTransform != 0) {
+         Transform& local = scene.Get<Transform>(child);
+         local = RelativeTransform(world, scene.ComputeParentWorldTransform(child), local);
+      }
+      return 1;
+   });
+}
+
+
+int32_t
+GetChildren(ScriptContext* context, const uint64_t entity, uint64_t* children, const int32_t capacity) {
+   return CallSafely("GetChildren", 0, [&] {
+      if (!IsScriptContextValid(context) || capacity < 0 || (!children && capacity > 0)) {
+         return 0;
+      }
+      const Entity resolved = ResolveScriptEntity(*context, entity);
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      int32_t count = 0;
+      context->scene.ForEachChild(resolved, [&](const Entity child) {
+         if (count < capacity) {
+            children[count] = ToScriptHandle(child, context->session);
+         }
+         ++count;
+      });
+      return count;
+   });
+}
+
+
+// Prefabs
+
+uint64_t
+InstantiatePrefabFromScript(ScriptContext* context, const ScriptGuid* prefab, const uint64_t parent, const ScriptVector3* position, const ScriptQuaternion* rotation) {
+   return CallSafely("InstantiatePrefab", uint64_t{0}, [&]() -> uint64_t {
+      if (!IsScriptContextValid(context) || !prefab) {
+         return 0;
+      }
+      if (!context->prefabs || !context->registry) {
+         PKZL_LOG_ERROR("A script instantiated a prefab where there are no prefabs to instantiate (outside a script system). It was ignored.");
+         return 0;
+      }
+      const Entity parentEntity = parent == 0 ? Entity{} : ResolveScriptEntity(*context, parent);
+      if (parent != 0 && parentEntity.IsNull()) {
+         return 0;
+      }
+      if ((position == nullptr) != (rotation == nullptr)) {
+         PKZL_CORE_LOG_ERROR("InstantiatePrefab was given a position without a rotation, or a rotation without a position");
+         return 0;
+      }
+      const AssetId id{.High = prefab->high, .Low = prefab->low};
+      if (id.IsNull()) {
+         PKZL_LOG_ERROR("A script instantiated a Prefab that names no prefab (Prefab.Null): set the script's field in the editor. It was ignored.");
+         return 0;
+      }
+      // Find logs why a prefab cannot be loaded, once.
+      const Scene* source = context->prefabs->Find(id);
+      if (!source) {
+         return 0;
+      }
+      Scene& scene = context->scene;
+      const Entity root = InstantiatePrefab(scene, *context->registry, *source, id, parentEntity);
+      if (position) {
+         ScriptTransform placed = ToScriptTransform(scene.ComputeWorldTransform(root));
+         placed.translation = *position;
+         placed.rotation = *rotation;
+         if (!IsFinite(placed)) {
+            PKZL_LOG_ERROR("A script instantiated a prefab at a position or rotation that is not finite (NaN or infinity). It was left where the prefab puts it.");
+         } else {
+            Transform& local = scene.Get<Transform>(root);
+            local = RelativeTransform(FromScriptTransform(placed), scene.ComputeParentWorldTransform(root), local);
+         }
+      }
+      return ToScriptHandle(root, context->session);
+   });
+}
+
+
+// Audio
+
+// The entity, if it is live and has an AudioEmitter and there is an AudioSystem to play it
+// through, having reported whichever is missing.
+Entity
+ResolveEmitter(ScriptContext* context, const uint64_t handle, const std::string_view function) {
+   if (!IsScriptContextValid(context)) {
+      return {};
+   }
+   if (!context->audio) {
+      PKZL_LOG_ERROR("A script called {} where there is no sound (outside a world). It was ignored.", function);
+      return {};
+   }
+   const Entity entity = ResolveScriptEntity(*context, handle);
+   if (entity.IsNull()) {
+      return {};
+   }
+   if (!context->scene.Has<AudioEmitter>(entity)) {
+      ReportMissingComponent(*context, handle, AudioEmitterComponentKind, "AudioEmitter");
+      return {};
+   }
+   return entity;
+}
+
+
+int32_t
+PlayAudio(ScriptContext* context, const uint64_t entity) {
+   return CallSafely("PlayAudio", 0, [&] {
+      const Entity emitter = ResolveEmitter(context, entity, "AudioEmitter.Play");
+      if (emitter.IsNull()) {
+         return 0;
+      }
+      context->audio->Play(emitter);
+      return 1;
+   });
+}
+
+
+int32_t
+StopAudio(ScriptContext* context, const uint64_t entity) {
+   return CallSafely("StopAudio", 0, [&] {
+      const Entity emitter = ResolveEmitter(context, entity, "AudioEmitter.Stop");
+      if (emitter.IsNull()) {
+         return 0;
+      }
+      context->audio->Stop(emitter);
+      return 1;
+   });
+}
+
+
+int32_t
+IsAudioPlaying(ScriptContext* context, const uint64_t entity, int32_t* isPlaying) {
+   return CallSafely("IsAudioPlaying", 0, [&] {
+      const Entity emitter = isPlaying ? ResolveEmitter(context, entity, "AudioEmitter.IsPlaying") : Entity{};
+      if (emitter.IsNull()) {
+         return 0;
+      }
+      *isPlaying = context->audio->IsPlaying(emitter) ? 1 : 0;
+      return 1;
+   });
+}
+
+
 // Time
 
 int32_t
@@ -519,6 +711,13 @@ SetScriptApiFunctions(NativeApi& api) {
    api.removeCamera = &RemoveCamera;
    api.drawLine = &DrawLine;
    api.setTimeScale = &SetTimeScale;
+   api.getParent = &GetParent;
+   api.setParent = &SetParent;
+   api.getChildren = &GetChildren;
+   api.instantiatePrefab = &InstantiatePrefabFromScript;
+   api.playAudio = &PlayAudio;
+   api.stopAudio = &StopAudio;
+   api.isAudioPlaying = &IsAudioPlaying;
 }
 
 }

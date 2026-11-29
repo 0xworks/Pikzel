@@ -150,6 +150,14 @@ EditResult
 DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase& assets) {
    const ScopedId rowId(label);
    Widgets::Row(label);
+   return AssetComboValue(id, settings.assetType, assets);
+}
+
+}
+
+
+EditResult
+AssetComboValue(Guid& id, const std::string_view assetType, const AssetDatabase& assets) {
    ImGui::SetNextItemWidth(-FLT_MIN);
    const AssetInfo* current = id.IsNull() ? nullptr : assets.FindAsset(id);
    const std::string preview = id.IsNull() ? std::string("None") : (current != nullptr ? current->name : std::format("Missing {}", id));
@@ -162,7 +170,7 @@ DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const
       std::vector<const AssetInfo*> choices;
       for (const AssetSource& source : assets.GetSources()) {
          for (const AssetInfo& asset : source.assets) {
-            if (GetAssetTypeName(asset.type) == settings.assetType) {
+            if (GetAssetTypeName(asset.type) == assetType) {
                choices.push_back(&asset);
             }
          }
@@ -183,7 +191,7 @@ DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const
    if (ImGui::BeginDragDropTarget()) {
       if (const std::optional<AssetId> dropped = AcceptAssetDrop(assets, std::nullopt)) {
          const AssetInfo* asset = assets.FindAsset(*dropped);
-         if (asset != nullptr && GetAssetTypeName(asset->type) == settings.assetType) {
+         if (asset != nullptr && GetAssetTypeName(asset->type) == assetType) {
             id = *dropped;
             isChanged = true;
          }
@@ -193,6 +201,9 @@ DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const
    // A choice or a drop is a whole edit at once.
    return {.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
 }
+
+
+namespace {
 
 
 EditResult

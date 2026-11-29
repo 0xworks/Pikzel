@@ -38,7 +38,7 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | `DrawHistoryButtons`, `ReadHistoryShortcuts` | `PikzelEd/HistoryControls.h` | The undo and redo buttons and shortcuts the asset editors share. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
 | `CreateEntity`, `DuplicateEntity`, `DeleteEntity`, `ReparentEntity` | `PikzelEd/EntityEdits.h` | Creating, duplicating, deleting and reparenting entities, each as one undo step; also adding prefab instances and reverting their overrides. |
-| `PrefabLibrary` | `PikzelEd/PrefabLibrary.h` | The prefabs the scene has instances of, as the instances last followed them (see [Prefabs](#prefabs)). |
+| `PrefabLibrary` | `Scene/PrefabLibrary.h` | The prefabs the scene has instances of, as the instances last followed them (see [Prefabs](#prefabs)). In the runtime, since scripts spawn prefabs through one too. |
 | `EditorDocument` | `PikzelEd/EditorDocument.h` | A scene being edited, with its world, undo history, prefab library, selection and file: the scene's, and the prefab editor's (see [Prefabs](#prefabs)). |
 | `PrefabEditorPanel` | `PikzelEd/Panels/PrefabEditorPanel.h` | Edits a prefab beside the scene, with a hierarchy, properties and viewport of its own. |
 | `ViewportPanel` | `PikzelEd/Panels/ViewportPanel.h` | Renders the scene off screen and shows it; drives the camera. |

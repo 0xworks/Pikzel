@@ -33,14 +33,15 @@ namespace Pikzel.Interop {
 // A reload is within one play, and writes the script handle, a number. A scene outlives the play
 // session, and handles with it, so the scene form writes the entity's Id instead, as 16
 // hexadecimal digits, as a scene file writes Ids everywhere else, or "" for none (FieldForm).
+// A Prefab is written as its asset id in both: 32 hexadecimal digits, or "" for none.
 //
 // The state is captured as text, not kept as objects: nothing in it can refer to the old
 // assembly's types (a boxed enum would), which would stop the old assembly unloading.
 //
 // The types are a closed set, as the engine's component fields are (see ComponentReflection.md):
 // bool, int, uint, long, ulong, float, double, string, Vector2, Vector3, Vector4, Quaternion,
-// Entity, any enum, stored by name, and the engine's views of an entity's physics (RigidBody,
-// CharacterController and the joints), which are an Entity and nothing else. Fields of other types
+// Entity, any enum, stored by name, the engine's views of an entity's physics (RigidBody,
+// CharacterController and the joints), which are an Entity and nothing else, and Prefab. Fields of other types
 // (arrays, lists, classes, other scripts) are neither carried nor exposed.
 internal static class ScriptFields {
    // How entities are written: as script handles, for a reload, or as Ids, for a scene.
@@ -279,6 +280,7 @@ internal static class ScriptFields {
          _ when type == typeof(Quaternion) => "Quaternion",
          _ when type == typeof(Entity) => "Entity",
          _ when IsEntityView(type) => type.Name,
+         _ when type == typeof(Prefab) => "Prefab",
          _ => null,
       };
    }
@@ -344,6 +346,7 @@ internal static class ScriptFields {
          Vector3 v => new JsonArray(FloatToJson(v.X), FloatToJson(v.Y), FloatToJson(v.Z)),
          Vector4 v => new JsonArray(FloatToJson(v.X), FloatToJson(v.Y), FloatToJson(v.Z), FloatToJson(v.W)),
          Quaternion q => new JsonArray(FloatToJson(q.X), FloatToJson(q.Y), FloatToJson(q.Z), FloatToJson(q.W)),
+         Prefab prefab => JsonValue.Create(prefab.IsNull ? "" : prefab.Id.ToString()),
          _ => throw new ArgumentException($"{type} cannot be saved as a script field"),
       };
    }
@@ -365,6 +368,12 @@ internal static class ScriptFields {
          var entity = new Entity(form == FieldForm.Reload ? (ulong)node : IdToEntity((string)node!));
          value = FromEntity(entity, type);
          return true;
+      }
+      if (type == typeof(Prefab)) {
+         string text = (string)node!;
+         var prefab = new Prefab(AssetId.Parse(text));
+         value = prefab;
+         return text.Length == 0 || !prefab.IsNull;
       }
       value = type switch {
          _ when type == typeof(bool) => (bool)node,

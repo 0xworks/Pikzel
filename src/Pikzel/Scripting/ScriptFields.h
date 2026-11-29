@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Id.h"
 
 #include <array>
@@ -22,7 +23,7 @@
 //
 // Each value is tagged with its type ("float", "Vector3", "enum", "Entity", "RigidBody", and so
 // on: ScriptFieldType). An entity is written as its Id, as scene files write Ids everywhere else,
-// or "" for none. These functions read and change that text for the editor without disturbing
+// or "" for none, and a prefab as its asset id, likewise. These functions read and change that text for the editor without disturbing
 // entries they cannot read: a value for a field the class no longer has, or has with another
 // type, stays in the component, and the editor shows it as stale, until someone removes it.
 namespace Pikzel {
@@ -51,6 +52,7 @@ enum class ScriptFieldType {
    FixedJoint,
    DistanceJoint,
    WheelJoint,
+   Prefab, // "Prefab": a prefab asset (Pikzel.Prefab), by its asset id
 };
 
 std::string_view GetScriptFieldTag(ScriptFieldType type);
@@ -66,8 +68,8 @@ std::string_view GetScriptViewComponent(ScriptFieldType type);
 // A field's value. Which alternative it holds follows from the type: bool for Bool; int64_t for
 // Int and Long; uint64_t for Uint and Ulong; double for Float and Double; std::string for String
 // and Enum; four floats for the vectors and Quaternion (unused ones zero); an Id for Entity and
-// the physics views.
-using ScriptValue = std::variant<bool, int64_t, uint64_t, double, std::string, std::array<float, 4>, Id>;
+// the physics views; a Guid, the asset's id, for Prefab.
+using ScriptValue = std::variant<bool, int64_t, uint64_t, double, std::string, std::array<float, 4>, Id, Guid>;
 
 struct ScriptFieldValue {
    ScriptFieldType type = ScriptFieldType::Float;
@@ -77,7 +79,7 @@ struct ScriptFieldValue {
 };
 
 // The value a field of the type has with nothing set: zero, false, empty, the identity rotation,
-// no entity.
+// no entity, no prefab.
 ScriptFieldValue MakeDefaultScriptFieldValue(ScriptFieldType type);
 
 // One entry of a Script component's Fields: a field's name, and its value as saved.

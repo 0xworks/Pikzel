@@ -271,6 +271,8 @@ target_sources(
       Scene/ModelInstantiation.cpp
       Scene/Prefab.h
       Scene/Prefab.cpp
+      Scene/PrefabLibrary.h
+      Scene/PrefabLibrary.cpp
       Scene/PrimitiveInstantiation.h
       Scene/PrimitiveInstantiation.cpp
       Scene/FootPlacementSystem.h

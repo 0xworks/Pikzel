@@ -15,17 +15,17 @@
 // compiles one (see SceneDependencyReader in Asset/AssetDatabase.h), and anything else that wants
 // to know what a scene needs without loading it.
 //
-// Fields are the only place looked: no component holds an asset id anywhere a field cannot
-// describe it (a Script's fields hold entities, but not assets, so far). One that did would need
-// a visitor of its own, as ComponentDescription::visitEntityReferences is for entities.
+// A component that holds asset ids where its fields cannot describe them names a visitor of its
+// own (ComponentDescription::visitAssetReferences), as one does for entities: a Script, whose
+// Prefab fields are inside its JSON object of field values.
 namespace Pikzel {
 
 class ComponentRegistry;
 class Scene;
 
 // Every asset the scene's registered components refer to: each non-null Guid field with
-// FieldHint::Asset, each Guid of a GuidMap field with it, and those in the elements of List
-// fields. Sorted, without duplicates.
+// FieldHint::Asset, each Guid of a GuidMap field with it, those in the elements of List fields,
+// and those components' visitors find. Sorted, without duplicates.
 std::vector<AssetId> ListAssetReferences(const Scene& scene, const ComponentRegistry& registry);
 
 // A SceneDependencyReader for the asset database: reads a scene file's text with registry

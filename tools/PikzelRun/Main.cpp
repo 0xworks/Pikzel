@@ -234,7 +234,7 @@ Run(const Arguments& arguments) {
          return false;
       }
    }
-   auto scriptSystem = std::make_unique<pk::ScriptSystem>(scripts, components);
+   auto scriptSystem = std::make_unique<pk::ScriptSystem>(scripts, components, assets);
    pk::ScriptSystem& scriptRunner = *scriptSystem;
    world.AddGameplaySystem(std::move(scriptSystem));
 

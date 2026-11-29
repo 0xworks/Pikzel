@@ -31,6 +31,8 @@
 //    legs that walk.
 //  - Additive adds an additive pose (a difference, such as a lean or a breath) to another pose,
 //    optionally through a bone mask.
+//  - One Shot plays an action (a pickup, a reload, a flinch) over another pose once each time a
+//    trigger fires, fading it in and out again, while the pose beneath carries on.
 //  - Two-Bone IK, Aim IK and FABRIK correct a pose so that a chain of it reaches for, or
 //    points at, a target (see "IK" below). Target Transform gives them the position and rotation
 //    of an entity the Animator names.
@@ -72,6 +74,7 @@ inline constexpr std::string_view PlayClipNodeType = "anim.playClip";
 inline constexpr std::string_view SampleClipNodeType = "anim.sampleClip";
 inline constexpr std::string_view LayeredBlendNodeType = "anim.layeredBlend";
 inline constexpr std::string_view AdditiveNodeType = "anim.additive";
+inline constexpr std::string_view OneShotNodeType = "anim.oneShot";
 inline constexpr std::string_view BlendSpace1DNodeType = "anim.blendSpace1D";
 inline constexpr std::string_view BlendSpace2DNodeType = "anim.blendSpace2D";
 inline constexpr std::string_view OutputPoseNodeType = "anim.output";
@@ -126,6 +129,42 @@ struct LayeredBlendNode {
 // its time with the base only, and the additive pose at a negligible weight is not played.
 struct AdditiveNode {
    float Weight = 1.0f;
+   // A bone mask asset; none for every joint.
+   AssetId Mask;
+};
+
+// Plays its "action" pose over its "base" pose once each time its trigger fires: an action that
+// interrupts part of what the character is doing without leaving it, such as picking something up
+// or firing a weapon while walking. Unreal calls this playing a montage in a slot; Hazel had a One
+// Shot node much like this one.
+//
+// When the trigger fires, the action starts again from its beginning (see
+// AnimationGraphInstance::Restart) and plays until its leading clip reaches its end, the way an At
+// End transition finds the end of a state. A looping clip plays one cycle. The action's weight
+// rises from 0 to the node's weight over the blend-in duration, holds, and falls back to 0 over
+// the blend-out duration before the end, so the action fades over the base rather than snapping
+// in and out. A shot shorter than its two blends together never reaches full weight. While the
+// action is not playing the node is its base alone, and the action is neither updated nor sampled.
+//
+// The trigger is ignored while the action plays, as in Hazel: a shot always finishes. Restarting
+// a shot already playing, as a rapid-fire weapon might want, is left until a game needs it.
+//
+// Otherwise it is a Layered Blend (or, with Additive ticked, an Additive) whose weight moves by
+// itself: the action goes over the base through an optional bone mask, the root motion is the
+// base's (an upper-body reload should not move the character), and only the base shares a sync
+// group above. The action keeps time of its own, and its clip events are reported, which is how
+// gameplay learns when the hand closes on the item or the muzzle flashes.
+//
+// The blend durations are properties rather than inputs: how an action fades is part of its
+// design. The weight is an input, so gameplay can scale a shot down, as for any layer.
+struct OneShotNode {
+   float Weight = 1.0f;
+   // Seconds.
+   float BlendInDuration = 0.1f;
+   float BlendOutDuration = 0.1f;
+   // Whether the action is a difference added to the base (from additive clips) rather than a
+   // pose laid over it.
+   bool IsAdditive = false;
    // A bone mask asset; none for every joint.
    AssetId Mask;
 };
@@ -383,8 +422,8 @@ inline constexpr std::string_view TransitionPinType = "anim.Transition";
 // The pin type of a trigger graph input: a Bool that gameplay sets to fire something once, such
 // as a jump, and that is cleared again after the update that reads it (see
 // AnimationGraphInstance::Update). A pin type of its own, rather than a Bool, so that a trigger
-// can only be tested by a transition, and not linked to a node's Bool input, which would see it
-// on for only one update.
+// can only be tested by a transition or start a One Shot, and not linked to a node's Bool input,
+// which would see it on for only one update.
 inline constexpr std::string_view TriggerPinType = "anim.Trigger";
 
 inline constexpr std::string_view StateMachineNodeType = "anim.stateMachine";
