@@ -193,6 +193,29 @@ struct ScriptPhysicsEvent {
 
 static_assert(offsetof(ScriptPhysicsEvent, point) == 24 && offsetof(ScriptPhysicsEvent, kind) == 52 && sizeof(ScriptPhysicsEvent) == 64, "ScriptPhysicsEvent must have no hidden padding");
 
+// What an Animator's animation did (see ScriptAnimationEvent). Matches Pikzel::AnimationEventKind.
+enum class ScriptAnimationEventKind : int32_t {
+   Clip = 0,
+   StateEntered = 1,
+   StateExited = 2,
+};
+
+// One animation event for one script: the script on the entity with the Animator whose clip, or
+// graph, passed the event in this frame's update (see Animator::Events). The name, a clip event's
+// or a state's, is nameLength bytes of UTF-8 at nameOffset in ScriptEvents::text, rather than a
+// pointer into the Animator, so that a handler removing the Animator cannot leave later events
+// pointing at freed memory. clip is the clip a clip event came from, and null for a state's.
+struct ScriptAnimationEvent {
+   uint64_t receiver = 0;
+   ScriptGuid clip;
+   int32_t nameOffset = 0;
+   int32_t nameLength = 0;
+   ScriptAnimationEventKind kind = ScriptAnimationEventKind::Clip;
+   int32_t reserved = 0;
+};
+
+static_assert(offsetof(ScriptAnimationEvent, nameOffset) == 24 && offsetof(ScriptAnimationEvent, kind) == 32 && sizeof(ScriptAnimationEvent) == 40, "ScriptAnimationEvent must have no hidden padding");
+
 // What a native API function is called with, as its first argument: the scene and input the
 // script system is running scripts against (see ScriptApi.h). Managed code never looks inside it.
 // It holds it only while the engine is inside UpdateScripts, so a script cannot call the engine
@@ -420,15 +443,23 @@ struct ScriptUpdate {
 
 static_assert(offsetof(ScriptUpdate, deltaTime) == 44 && offsetof(ScriptUpdate, fixedStepCount) == 64 && sizeof(ScriptUpdate) == 72, "ScriptUpdate must have no hidden padding");
 
-// One frame's physics events for the managed side, given to DeliverPhysicsEvents in a single call,
-// after the frame's physics steps (see "Physics events" in docs/Scripting.md). Only events whose
-// receiver has a script instance, and whose entities are all still alive, are included.
+// One frame's animation and physics events for the managed side, given to DeliverEvents in a
+// single call, after the frame's physics steps (see "Animation events" and "Physics events" in
+// docs/Scripting.md). The animation events are delivered first, as animation ran before physics.
+// Only events whose receiver has a script instance, and whose entities are all still alive, are
+// included. text holds the animation events' names, one after another.
 struct ScriptEvents {
    ScriptContext* context = nullptr;
-   const ScriptPhysicsEvent* events = nullptr;
-   int32_t eventCount = 0;
+   const ScriptAnimationEvent* animationEvents = nullptr;
+   const ScriptPhysicsEvent* physicsEvents = nullptr;
+   const char* text = nullptr;
+   int32_t animationEventCount = 0;
+   int32_t physicsEventCount = 0;
+   int32_t textLength = 0;
    int32_t reserved = 0;
 };
+
+static_assert(offsetof(ScriptEvents, animationEventCount) == 32 && sizeof(ScriptEvents) == 48, "ScriptEvents must have no hidden padding");
 
 // A game script assembly to load (see ManagedApi::loadGameAssembly), and, when it replaces one
 // during play, every script instance the engine has asked for: the managed side recreates them
@@ -498,9 +529,10 @@ struct ManagedApi {
    // Runs one frame of scripts (see ScriptUpdate). An exception in a script does not fail the
    // call: the instance is disabled and the rest carry on.
    ScriptResult (*updateScripts)(const ScriptUpdate* update);
-   // Calls each event's handler on its receiver's script, in order (see ScriptEvents). As with
-   // updateScripts, an exception in a handler disables only that script.
-   ScriptResult (*deliverPhysicsEvents)(const ScriptEvents* events);
+   // Calls each event's handler on its receiver's script, in order, the animation events first
+   // (see ScriptEvents). As with updateScripts, an exception in a handler disables only that
+   // script.
+   ScriptResult (*deliverEvents)(const ScriptEvents* events);
 
    // Script fields, for the editor while the game plays (see "Script fields" in
    // docs/Scripting.md). getScriptFields calls receive once, with the current values of the
@@ -537,9 +569,12 @@ struct InteropLayout {
    int32_t hitDistanceOffset = offsetof(ScriptHit, distance);
    int32_t blastSize = sizeof(ScriptBlast);
    int32_t characterStateSize = sizeof(ScriptCharacterState);
+   int32_t animationEventSize = sizeof(ScriptAnimationEvent);
+   int32_t animationEventKindOffset = offsetof(ScriptAnimationEvent, kind);
    int32_t physicsEventSize = sizeof(ScriptPhysicsEvent);
    int32_t physicsEventKindOffset = offsetof(ScriptPhysicsEvent, kind);
    int32_t eventsSize = sizeof(ScriptEvents);
+   int32_t eventsAnimationEventCountOffset = offsetof(ScriptEvents, animationEventCount);
    int32_t loadSize = sizeof(ScriptLoad);
    int32_t loadResultSize = sizeof(ScriptLoadResult);
    int32_t guidSize = sizeof(ScriptGuid);

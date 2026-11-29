@@ -67,6 +67,18 @@ internal struct CharacterStateData {
    public int Movement;
 }
 
+// One animation event for one script. Matches Pikzel::ScriptAnimationEvent: the name is
+// NameLength bytes of UTF-8 at NameOffset in ScriptEvents.Text.
+[StructLayout(LayoutKind.Sequential)]
+internal struct AnimationEventData {
+   public ulong Receiver;
+   public AssetId Clip;
+   public int NameOffset;
+   public int NameLength;
+   public AnimationEventKind Kind;
+   public int Reserved;
+}
+
 // Matches Pikzel::ScriptPhysicsEventKind.
 internal enum PhysicsEventKind : int {
    SensorEnter = 0,
@@ -96,8 +108,12 @@ internal struct PhysicsEventData {
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ScriptEvents {
    public void* Context;
-   public PhysicsEventData* Events;
-   public int EventCount;
+   public AnimationEventData* AnimationEvents;
+   public PhysicsEventData* PhysicsEvents;
+   public byte* Text;
+   public int AnimationEventCount;
+   public int PhysicsEventCount;
+   public int TextLength;
    public int Reserved;
 }
 
@@ -275,7 +291,7 @@ internal unsafe struct ManagedApi {
    public delegate* unmanaged<ScriptLoad*, ScriptLoadResult*, ScriptResult> LoadGameAssembly;
    public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, byte*, int, void>, ScriptResult> GetScriptClasses;
    public delegate* unmanaged<ScriptUpdate*, ScriptResult> UpdateScripts;
-   public delegate* unmanaged<ScriptEvents*, ScriptResult> DeliverPhysicsEvents;
+   public delegate* unmanaged<ScriptEvents*, ScriptResult> DeliverEvents;
 
    public delegate* unmanaged<void*, ulong, void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetScriptFields;
    public delegate* unmanaged<void*, ulong, byte*, int, byte*, int, int*, ScriptResult> SetScriptField;
@@ -303,9 +319,12 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int HitDistanceOffset;
    public int BlastSize;
    public int CharacterStateSize;
+   public int AnimationEventSize;
+   public int AnimationEventKindOffset;
    public int PhysicsEventSize;
    public int PhysicsEventKindOffset;
    public int EventsSize;
+   public int EventsAnimationEventCountOffset;
    public int LoadSize;
    public int LoadResultSize;
    public int GuidSize;
@@ -316,7 +335,9 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          TransformData transform = default;
          ScriptUpdate update = default;
          HitData hit = default;
+         AnimationEventData animationEvent = default;
          PhysicsEventData physicsEvent = default;
+         ScriptEvents events = default;
          return new InteropLayout {
             NativeApiSize = sizeof(NativeApi),
             ManagedApiSize = sizeof(ManagedApi),
@@ -334,9 +355,12 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             HitDistanceOffset = (int)((byte*)&hit.Distance - (byte*)&hit),
             BlastSize = sizeof(BlastData),
             CharacterStateSize = sizeof(CharacterStateData),
+            AnimationEventSize = sizeof(AnimationEventData),
+            AnimationEventKindOffset = (int)((byte*)&animationEvent.Kind - (byte*)&animationEvent),
             PhysicsEventSize = sizeof(PhysicsEventData),
             PhysicsEventKindOffset = (int)((byte*)&physicsEvent.Kind - (byte*)&physicsEvent),
             EventsSize = sizeof(ScriptEvents),
+            EventsAnimationEventCountOffset = (int)((byte*)&events.AnimationEventCount - (byte*)&events),
             LoadSize = sizeof(ScriptLoad),
             LoadResultSize = sizeof(ScriptLoadResult),
             GuidSize = sizeof(AssetId),
@@ -363,7 +387,8 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && TransformRotationOffset == other.TransformRotationOffset && TransformScaleOffset == other.TransformScaleOffset
          && CreateSize == other.CreateSize && UpdateSize == other.UpdateSize && UpdateDeltaTimeOffset == other.UpdateDeltaTimeOffset && UpdateFixedStepCountOffset == other.UpdateFixedStepCountOffset
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && BlastSize == other.BlastSize && CharacterStateSize == other.CharacterStateSize
-         && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize
+         && AnimationEventSize == other.AnimationEventSize && AnimationEventKindOffset == other.AnimationEventKindOffset
+         && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize && EventsAnimationEventCountOffset == other.EventsAnimationEventCountOffset
          && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize;
    }
 

@@ -1,3 +1,4 @@
+#include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -6,6 +7,7 @@
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -643,4 +645,46 @@ TEST_CASE("Scripts find a skeleton's joints, read them, and override them", "[Sc
    fixture.Frame();
    CHECK(scene.Get<SkeletonPose>(entity).JointOverrides.empty());
    CHECK(rtm::vector_all_near_equal3(tip(), rtm::vector_set(0.0f, 2.0f, 0.0f), 1e-5f));
+}
+
+
+TEST_CASE("Scripts are told of their Animator's events, in the frame it passes them", "[Scripting][Animation]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   const AssetId skeletonId{.High = 9, .Low = 2};
+   const AssetId clipId{.High = 9, .Low = 3};
+   fixture.assets.Add(skeletonId, SkeletonAsset{.name = "Single", .skeleton = Skeleton({"Root"}, {NoParent}, {rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f))})});
+   // Half a second of standing still, looping, with a step a fifth of the way in and a plant three
+   // fifths of the way.
+   fixture.assets.Add(clipId, ClipAsset{.name = "Walk", .skeleton = skeletonId, .clip = Clip(0.5f, 2, {ClipJoint{}}, {}, {}, {}, {}, {{.name = "Step", .time = 0.1f}, {.name = "Plant", .time = 0.3f}})});
+   Scene& scene = fixture.GetScene();
+   const auto addCharacter = [&](const std::string& name) {
+      const Entity character = scene.CreateEntity(name);
+      scene.Add<SkeletonPose>(character, SkeletonPose{.Skeleton = skeletonId});
+      scene.Add<Animator>(character, Animator{.Clip = clipId});
+      return character;
+   };
+   const Entity walker = addCharacter("Walker");
+   scene.Add<Script>(walker, Script{.ClassName = "Tests.AnimationEventScript"});
+   // Passes the same events, but has no script to tell.
+   addCharacter("Bystander");
+
+   // Each event is told in the frame the Animator passed it, so the number told each frame is
+   // the number the Animator lists after it.
+   std::size_t told = 0;
+   for (int frame = 0; frame < 120 && told < 4; ++frame) {
+      fixture.Frame();
+      const std::size_t passed = scene.Get<Animator>(walker).Events.size();
+      const std::size_t nowTold = capture.GetMessages("AnimationEvent ").size();
+      CHECK(nowTold - told == passed);
+      CHECK(fixture.scripts->GetStatistics().animationEventCount == passed);
+      told = nowTold;
+   }
+   const std::string clip = "00000000000000090000000000000003";
+   CHECK_THAT(capture.GetMessages("AnimationEvent "), Equals(std::vector<std::string>{
+                                                         "AnimationEvent Walker Clip Step clip=" + clip,
+                                                         "AnimationEvent Walker Clip Plant clip=" + clip,
+                                                         "AnimationEvent Walker Clip Step clip=" + clip,
+                                                         "AnimationEvent Walker Clip Plant clip=" + clip,
+                                                      }));
 }

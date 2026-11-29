@@ -51,7 +51,7 @@ internal static unsafe class Bootstrap {
             LoadGameAssembly = &ScriptRuntime.LoadGameAssembly,
             GetScriptClasses = &ScriptRuntime.GetScriptClasses,
             UpdateScripts = &ScriptRuntime.UpdateScripts,
-            DeliverPhysicsEvents = &ScriptRuntime.DeliverPhysicsEvents,
+            DeliverEvents = &ScriptRuntime.DeliverEvents,
             GetScriptFields = &ScriptRuntime.GetScriptFields,
             SetScriptField = &ScriptRuntime.SetScriptField,
             GetComponentTable = &ComponentAccess.GetComponentTable,

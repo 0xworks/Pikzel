@@ -39,6 +39,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Script.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/ScriptAttributes.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Time.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Components/AnimationEvent.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/Animator.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/AssetId.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/Component.cs"

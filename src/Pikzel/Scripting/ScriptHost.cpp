@@ -549,9 +549,9 @@ ScriptHost::UpdateScripts(const ScriptUpdate& update) {
 
 
 bool
-ScriptHost::DeliverPhysicsEvents(const ScriptEvents& events) {
+ScriptHost::DeliverEvents(const ScriptEvents& events) {
    AssertOwnerThread();
-   return m_ManagedApi.deliverPhysicsEvents(&events) == ScriptResult::Success;
+   return m_ManagedApi.deliverEvents(&events) == ScriptResult::Success;
 }
 
 

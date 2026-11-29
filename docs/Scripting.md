@@ -210,7 +210,7 @@ If games turn out to need several, it can change later; going from one to many i
 
 ### The lifecycle
 
-The managed base class, `Pikzel.Script` (`src/Pikzel.Managed/Script.cs`), has three lifecycle methods and an `Entity` (and physics event handlers, described in [Physics events](#physics-events)):
+The managed base class, `Pikzel.Script` (`src/Pikzel.Managed/Script.cs`), has three lifecycle methods and an `Entity` (and event handlers, described in [Physics events](#physics-events) and [Animation events](#animation-events)):
 
 ```csharp
 public class Spinner : Script {
@@ -329,7 +329,7 @@ Every engine function that takes an entity resolves the handle first (`FromScrip
 
 ### Calling the engine
 
-Every native API function takes a `ScriptContext*` first: the scene, input actions and physics world the scripts are running against, the session, and the script system's per-frame bookkeeping (handles already reported stale, entities waiting to be destroyed), made on the stack by the script system for the duration of one call into managed code, `updateScripts` or `deliverPhysicsEvents` (`Scripting/ScriptApi.h`). Managed code keeps the pointer only while it is inside that call, and passes it back with every call to the engine. The functions therefore need no global state to find the scene, and the engine API simply cannot be used at any other time: called from a static constructor, a timer or another thread, it throws an `InvalidOperationException` in the script, rather than reaching a scene that may be mid-update or gone.
+Every native API function takes a `ScriptContext*` first: the scene, input actions and physics world the scripts are running against, the session, and the script system's per-frame bookkeeping (handles already reported stale, entities waiting to be destroyed), made on the stack by the script system for the duration of one call into managed code, `updateScripts` or `deliverEvents` (`Scripting/ScriptApi.h`). Managed code keeps the pointer only while it is inside that call, and passes it back with every call to the engine. The functions therefore need no global state to find the scene, and the engine API simply cannot be used at any other time: called from a static constructor, a timer or another thread, it throws an `InvalidOperationException` in the script, rather than reaching a scene that may be mid-update or gone.
 
 The table stays flat and explicit: each function does one thing, takes plain values and returns a result code, and the C# API in `Pikzel.Managed` (`Entity`, `Input`, `Time`, `Cameras`) is a thin layer over it, written by hand. Component wrappers are the exception: generated, over a few generic native functions (see [Component access](#component-access)).
 
@@ -510,7 +510,7 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 
 **When.** Events are delivered once a frame, after the physics step, in the gameplay systems' late update (see [Scene.md](Scene.md#the-world-running-a-scene)). So a frame runs every script's `OnUpdate`, then animation and physics, then the frame's events, and the next frame's `OnUpdate` sees what the handlers did. A handler sees the bodies where the step left them, and a change it makes (a velocity, a teleport, a destroyed coin) takes effect at the next step. Within a frame, events come by kind, sensor events first, then contact begins and ends, then hits, then joint breaks, and within each kind in the order physics reported them; each event goes to its first entity's script, then the second's. Physics reports every fixed step's events together, so a frame that took two steps delivers both steps' events.
 
-**One call.** All of a frame's events go to managed code in one call, `ManagedApi::deliverPhysicsEvents`, with an array of plain `ScriptPhysicsEvent` records, each naming its receiver; the managed side looks up the receiver's instance and calls the handler. That keeps the reasoning of [Batching](#batching): a frame costs at most two transitions into managed code, one for the lifecycle and `OnUpdate` and one for events, however many scripts and events there are. A frame with no events makes no second call. The events cannot ride in the first call, as phase 3 was first planned, because they do not exist yet when it is made: `OnUpdate` runs before physics steps. Delivering them in the next frame's call instead would save a transition, but would make every handler a frame late, and would have scripts react to a contact after their own `OnUpdate` had already acted as if it had not happened.
+**One call.** All of a frame's events, animation events too (see [Animation events](#animation-events)), go to managed code in one call, `ManagedApi::deliverEvents`, with arrays of plain `ScriptAnimationEvent` and `ScriptPhysicsEvent` records, each naming its receiver; the managed side looks up the receiver's instance and calls the handler. That keeps the reasoning of [Batching](#batching): a frame costs at most two transitions into managed code, one for the lifecycle and `OnUpdate` and one for events, however many scripts and events there are. A frame with no events makes no second call. The events cannot ride in the first call, as phase 3 was first planned, because they do not exist yet when it is made: `OnUpdate` runs before physics steps. Delivering them in the next frame's call instead would save a transition, but would make every handler a frame late, and would have scripts react to a contact after their own `OnUpdate` had already acted as if it had not happened.
 
 **Stale entities.** An event is built only for an entity with a script instance, and only while both its entities are alive. One whose entity was destroyed after the step (by a gameplay system, or a script) is dropped on the native side, so `other` is always a valid entity when a handler runs. A `JointBreak` with the world as its other side has a null `ConnectedBody`.
 
@@ -544,7 +544,7 @@ Found while writing test scenes in C# (a small game like the one above, and a pl
 
 - **Kinematic characters pushed without limit.** A kinematic character pushed any dynamic body in its way as if infinitely heavy, so a hinged door held shut by its motor needed 200 kN m to resist a character walking into it. `CharacterController.MaxPushForce` now limits how hard it shoves (see "Pushing" in [Physics.md](Physics.md)), and such a door holds with 5 kN m.
 - **A teleported body stayed asleep.** `Entity.Teleport` moved a dynamic body that had come to rest without waking it, so a ball teleported above the player hung in the air. Teleporting now wakes it (see "Teleporting" in [Physics.md](Physics.md)).
-- **No clip time or length for scripts.** A script cannot read an Animator's `Time` or a clip's length, so a ragdoll player's get-up is a state machine whose clip states return to locomotion at their end, rather than a script switching the Animator's clip and waiting for it; the script only locks movement for a fixed `GetUpTime`. Animation events in scripts would let it wait for the clip itself.
+- **No clip time or length for scripts.** A script cannot read an Animator's `Time` or a clip's length, so a ragdoll player's get-up is a state machine whose clip states return to locomotion at their end, rather than a script switching the Animator's clip and waiting for it; the script only locks movement for a fixed `GetUpTime`. Scripts are now told of animation events (see [Animation events](#animation-events)), so a script can wait for an event placed at a clip's end, or for a state to be exited, instead; reading the time itself is still missing.
 - **Thin floor sensors missed characters.** A character's capsule rides its step height above the ground, so a sensor lying flat on the floor never saw it. Sensors now see a capsule that reaches the character's feet (see "Sensors at floor level" in [Physics.md](Physics.md)), so a thin plate or kill plane works.
 
 ## Procedural animation
@@ -582,6 +582,32 @@ public class Nod : Script {
 A joint that is not overridden keeps its place *relative to its parent* in the animated pose, so it follows an overridden parent: override the upper arm and the forearm and hand come with it. That costs a pass over the skeleton in joint order, carrying along only the joints below an overridden one; the rest keep their model space transforms untouched. A model space override that left children where the clip put them would tear the mesh apart at every joint a script turned.
 
 Overrides **last until cleared**, rather than for one frame. While the game is paused, scripts do not run but skeletons are still posed every frame, so an override that lasted one frame would snap a procedurally posed character back to its rest pose the moment the game paused. A script that drives a skeleton every frame simply sets it every frame; one that hands it back to its Animator clears it. Overrides are runtime state, not saved: the world clears them when play stops, and the animation system drops them if the skeleton changes under them (their count no longer matches its joints).
+
+## Animation events
+
+A clip's events (a footstep, a weapon released) and a graph's states entered and exited are listed on the Animator after each animation update (`Animator::Events`, see [Animation.md](Animation.md#events)). Scripts are told of them through one handler on `Script`:
+
+```csharp
+public class Footsteps : Script {
+   protected override void OnAnimationEvent(AnimationEvent animationEvent) {
+      if (animationEvent.Kind == AnimationEventKind.Clip && animationEvent.Name == "Footstep") {
+         // Find the ground under the foot, choose a sound for it, kick up dust...
+      }
+   }
+}
+```
+
+`AnimationEvent` has the `Kind` (`Clip`, `StateEntered` or `StateExited`), the `Name` (the clip event's, as authored in the clip viewer, or the state's, as named in the graph) and, for a clip event, the `Clip` it came from, which tells apart the same event in two clips a graph is blending.
+
+**Why scripts, and not audio or effects directly.** An event says only what happened. What it means is the game's to decide: a footstep's sound depends on the ground under the foot, which only a physics query can tell, and on whether the character is sneaking; the same footstep may also raise dust and be heard by enemies. Handing events to gameplay keeps the audio system knowing nothing of animation, and gives one place where an event fans out to everything that reacts to it. Engines often add a shortcut for the commonest case, a component that plays a sound cue for an event by name, so that every character does not need a script for its footsteps. If Pikzel gets one, it belongs in gameplay, between animation and audio, not inside either.
+
+**Who is told.** The script on the entity with the Animator. That entity is the character, the one root motion moves and tools and scripts look for (see [Animation.md](Animation.md#in-the-scene)), so it is where a script that reacts to the character's own animation belongs. An event is not sent anywhere else: a script elsewhere that wants a character's events reads them from a script on the character, as it would any other state of it.
+
+**When.** With the frame's physics events, in the same call after the physics step (see [Physics events](#physics-events)), and before them, as animation ran first. A handler runs in the frame its Animator passed the event, after the pose is final, so a dust puff placed at the foot's joint lands where the foot is drawn. Events in the call come in the scene's order of Animators, and each Animator's in the order its update passed them. A clip that loops several times in a long frame passes its events once for each loop, as `Animator::Events` lists them, and a time set directly (scrubbing in the clip viewer) passes none.
+
+**Names cross as text.** Each event's name is copied into one buffer for the call, and the records point into it by offset, not into the Animators: a handler may remove an Animator, or add a component that moves every Animator in the scene's storage, and the events still to be delivered must not point into memory that has moved. The managed side makes a `string` of each name, an allocation per event. A character passes a few events a second, so this costs nothing measurable; a cache of names already seen would remove it if profiling ever said otherwise.
+
+**Exceptions** in the handler disable the script, as in `OnUpdate`, and the rest of the frame's events still go to every other script.
 
 ## Hot reload
 
@@ -792,3 +818,4 @@ Scripting was built in six phases, all done.
 5. **Editor integration** (done): a script's exposed fields (public, or `[SerializeField]`) described with their defaults when the scripts load, shown in the properties panel with a widget per type, `[Range]` and `[Tooltip]`, and saved with the scene as overrides only, in hot reload's field format; overrides set before `OnCreate`, stale values kept and shown, and live values read and set while playing. See [Script fields](#script-fields).
 6. **Component access** (done): typed C# wrappers for the engine's components, generated from the `ComponentRegistry` by a build step and checked in, over one generic native get and set per kind of value; `Entity.Has<T>()`, `Get<T>()`, `TryGet<T>()`, `Add<T>()` and `Remove<T>()`; the table of names verified against the registry when scripting starts; the Animator's inputs, triggers and targets written by hand; the physics wrappers folded into the generated structs. Tested with a C# third-person character. A game's own components are not generated yet. See [Component access](#component-access).
 7. **Time and procedural animation** (done, after the six phases): `OnFixedUpdate` at the project's fixed rate, stepped by the world and taken in the frame's one call; `Time.TimeScale`, scaling gameplay, fixed steps, animation and physics alike, apart from pause; and `SkeletonPose` joints read and overridden from scripts, applied after animation and before physics. See [Fixed steps](#fixed-steps), [Time scale](#time-scale) and [Procedural animation](#procedural-animation).
+8. **Animation events** (done): clip events and states entered and exited, told to the script on the Animator's entity through `OnAnimationEvent`, in the same call as the frame's physics events. See [Animation events](#animation-events).

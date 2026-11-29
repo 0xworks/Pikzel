@@ -4,7 +4,7 @@ using System.Numerics;
 
 using Pikzel;
 
-// Scripts for the tests of fixed steps, the time scale and skeleton poses
+// Scripts for the tests of fixed steps, the time scale, skeleton poses and animation events
 // (tests/Scripting/ScriptSystemTests.cpp). As in TestScripts.cs, they report what they see
 // through Log, in lines the tests look for.
 namespace Tests {
@@ -89,6 +89,15 @@ public class SkeletonScript : Script {
          pose[i] = new JointTransform(new Vector3(0.0f, 0.0f, i), Quaternion.Identity);
       }
       skeleton.SetJointTransforms(pose);
+   }
+}
+
+
+// Logs every animation event it is told of, so that a test can check their order, names and
+// clips, and that each comes in the frame its Animator passed it.
+public class AnimationEventScript : Script {
+   protected override void OnAnimationEvent(AnimationEvent animationEvent) {
+      Log.Info($"AnimationEvent {Entity.Name} {animationEvent.Kind} {animationEvent.Name} clip={animationEvent.Clip}");
    }
 }
 

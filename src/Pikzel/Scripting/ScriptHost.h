@@ -100,9 +100,10 @@ public:
    // whole, which is logged; an exception in one script does not fail it.
    bool UpdateScripts(const ScriptUpdate& update);
 
-   // Calls the scripts' handlers for one frame's physics events (see ScriptSystem). Returns false
-   // if the managed side failed as a whole; an exception in one handler does not fail it.
-   bool DeliverPhysicsEvents(const ScriptEvents& events);
+   // Calls the scripts' handlers for one frame's animation and physics events (see ScriptSystem).
+   // Returns false if the managed side failed as a whole; an exception in one handler does not
+   // fail it.
+   bool DeliverEvents(const ScriptEvents& events);
 
    // The current values of the exposed fields of the entity's script instance, as a JSON object
    // in the Script component's format, or nothing if it has no instance (see ScriptSystem).

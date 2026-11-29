@@ -230,22 +230,30 @@ internal static unsafe class ScriptRuntime {
    }
 
 
-   // Calls each event's handler on its receiver's script, in the order given. The engine has
-   // already left out events for entities without an instance and events naming destroyed
-   // entities (see ScriptSystem::LateUpdate); a disabled instance is skipped here.
+   // Calls each event's handler on its receiver's script, in the order given: the animation
+   // events, then the physics events. The engine has already left out events for entities without
+   // an instance and events naming destroyed entities (see ScriptSystem::LateUpdate); a disabled
+   // instance is skipped here, including one disabled by an earlier handler in the same call.
    [UnmanagedCallersOnly]
-   internal static ScriptResult DeliverPhysicsEvents(ScriptEvents* events) {
+   internal static ScriptResult DeliverEvents(ScriptEvents* events) {
       try {
          s_context = events->Context;
-         for (int i = 0; i < events->EventCount; ++i) {
-            PhysicsEventData* physicsEvent = &events->Events[i];
+         for (int i = 0; i < events->AnimationEventCount; ++i) {
+            AnimationEventData* animationEvent = &events->AnimationEvents[i];
+            if (s_instances.TryGetValue(animationEvent->Receiver, out Instance? instance) && !instance.IsDisabled) {
+               string name = Encoding.UTF8.GetString(events->Text + animationEvent->NameOffset, animationEvent->NameLength);
+               RunAnimationEvent(instance, new AnimationEvent(animationEvent->Kind, name, animationEvent->Clip));
+            }
+         }
+         for (int i = 0; i < events->PhysicsEventCount; ++i) {
+            PhysicsEventData* physicsEvent = &events->PhysicsEvents[i];
             if (s_instances.TryGetValue(physicsEvent->Receiver, out Instance? instance) && !instance.IsDisabled) {
-               RunEvent(instance, *physicsEvent);
+               RunPhysicsEvent(instance, *physicsEvent);
             }
          }
          return ScriptResult.Success;
       } catch (Exception exception) {
-         return Bootstrap.ReportException(nameof(DeliverPhysicsEvents), exception);
+         return Bootstrap.ReportException(nameof(DeliverEvents), exception);
       } finally {
          s_context = null;
       }
@@ -498,8 +506,19 @@ internal static unsafe class ScriptRuntime {
    }
 
 
+   // Calls OnAnimationEvent. An exception it throws disables the instance, as in Run.
+   private static void RunAnimationEvent(Instance instance, AnimationEvent animationEvent) {
+      try {
+         instance.Script.OnAnimationEvent(animationEvent);
+      } catch (Exception exception) {
+         instance.IsDisabled = true;
+         Log.Error($"Script {instance.ClassName} on entity '{SafeName(instance.Script.Entity)}' threw in OnAnimationEvent, and has been disabled: {exception}");
+      }
+   }
+
+
    // Calls one physics event's handler. An exception it throws disables the instance, as in Run.
-   private static void RunEvent(Instance instance, in PhysicsEventData physicsEvent) {
+   private static void RunPhysicsEvent(Instance instance, in PhysicsEventData physicsEvent) {
       var other = new Entity(physicsEvent.Other);
       try {
          switch (physicsEvent.Kind) {
