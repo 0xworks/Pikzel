@@ -77,6 +77,7 @@ target_sources(
       Physics/PhysicsWorldTests.cpp
       Physics/PrimitiveColliderTests.cpp
       Physics/RagdollPhysicsTests.cpp
+      Renderer/AtmosphereTests.cpp
       Renderer/CameraTests.cpp
       Renderer/DescriptorSetRecyclerTests.cpp
       Renderer/FrustumTests.cpp

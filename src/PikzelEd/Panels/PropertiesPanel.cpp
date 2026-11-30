@@ -1190,9 +1190,9 @@ PropertiesPanel::DrawLight(Light& light) {
 }
 
 
-// The panorama is chosen from a list of the project's skyLight assets, or dropped on the
-// list from the asset browser. The sky colors only matter without one, so they are only shown
-// then. A scene uses one skyLight, so a second is pointed out.
+// The panorama is chosen from a list of the project's environment assets, or dropped on the
+// list from the asset browser. Without one, the sky's type is chosen, and only the fields that
+// type uses are shown. A scene uses one sky light, so a second is pointed out.
 EditResult
 PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) {
    EditResult result;
@@ -1212,7 +1212,7 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
    }
 
    const AssetDatabase& assets = context.assetDatabase;
-   std::string preview = "None (simple sky)";
+   std::string preview = "None";
    if (!skyLight.Panorama.IsNull()) {
       const AssetInfo* asset = assets.FindAsset(skyLight.Panorama);
       preview = asset ? asset->name : std::format("Missing {}", skyLight.Panorama);
@@ -1222,7 +1222,7 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
       Widgets::Row("Panorama");
       bool isChanged = false;
       if (ImGui::BeginCombo("##Value", preview.c_str())) {
-         if (ImGui::Selectable("None (simple sky)", skyLight.Panorama.IsNull())) {
+         if (ImGui::Selectable("None", skyLight.Panorama.IsNull())) {
             skyLight.Panorama = {};
             isChanged = true;
          }
@@ -1248,20 +1248,52 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
          }
          ImGui::EndDragDropTarget();
       }
-      ImGui::SetItemTooltip("An HDR panorama from the project, or none for a simple sky. Drag one here from the asset browser.");
+      ImGui::SetItemTooltip("An HDR panorama from the project, or none for a sky of the type below. Drag one here from the asset browser.");
       // Choosing is a single click, so it is a whole edit at once.
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
    }
 
+   const bool isAtmosphere = skyLight.Panorama.IsNull() && skyLight.Type == SkyType::Atmosphere;
    if (skyLight.Panorama.IsNull()) {
-      result |= Widgets::LinearColor("Sky Color", skyLight.SkyColor);
+      static constexpr std::array s_SkyTypeNames = {"Gradient", "Atmosphere"};
+      int type = static_cast<int>(skyLight.Type);
+      const EditResult typeResult = Widgets::Combo("Sky", type, s_SkyTypeNames);
+      ImGui::SetItemTooltip("Gradient: the sky color above the horizon and the ground color below.\nAtmosphere: sunlight from the brightest directional light, scattered by air and haze.");
+      if (typeResult.isChanged) {
+         skyLight.Type = static_cast<SkyType>(type);
+      }
+      result |= typeResult;
+
+      if (!isAtmosphere) {
+         result |= Widgets::LinearColor("Sky Color", skyLight.SkyColor);
+      }
       result |= Widgets::LinearColor("Ground Color", skyLight.GroundColor);
+      if (isAtmosphere) {
+         ImGui::SetItemTooltip("The ground's albedo: the fraction of light it reflects, seen below the horizon and lighting the sky from below.");
+         result |= Widgets::Float("Air Density", skyLight.AirDensity, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
+         ImGui::SetItemTooltip("Air molecules, as a multiple of Earth's. They scatter blue light more than red: the blue sky and red sunsets.");
+         result |= Widgets::Float("Haze", skyLight.Haze, {.speed = 0.01f, .min = 0.0f, .max = 50.0f, .format = "%.2f"});
+         ImGui::SetItemTooltip("Dust and droplets, as a multiple of a clear day's. They whiten the sky and make the glow around the sun.");
+
+         bool hasSun = false;
+         context.scene.Each<const Light>([&](Entity, const Light& light) {
+            hasSun = hasSun || light.Type == LightType::Directional;
+         });
+         if (!hasSun) {
+            const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+            Widgets::Text("Sun", "None: a default sun");
+            ImGui::SetItemTooltip("The brightest directional light is the atmosphere's sun. Without one, the sky is lit by a 100,000 lux sun 30 degrees above the horizon, which lights nothing else.");
+         }
+      }
    }
 
    // Like a light's intensity, this spans orders of magnitude (a dim interior's surroundings
-   // are tens of cd/m^2, a clear sky thousands), so it drags on a logarithmic scale.
-   result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
-   ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
+   // are tens of cd/m^2, a clear sky thousands), so it drags on a logarithmic scale. The
+   // atmosphere's brightness comes from its sun, so it has none.
+   if (!isAtmosphere) {
+      result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
+      ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
+   }
    result |= Widgets::Checkbox("Show Background", skyLight.IsBackgroundVisible);
    return result;
 }

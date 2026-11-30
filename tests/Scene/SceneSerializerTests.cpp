@@ -185,13 +185,16 @@ TEST_CASE("Saving and loading a scene preserves its entities and components", "[
 
 TEST_CASE("Sky lights are saved with their panorama and sky", "[Scene][Serialization]") {
    pk::Scene original;
-   const pk::SkyLight skyLight{.Panorama = s_RobotMesh, .SkyColor = {0.1f, 0.2f, 0.3f}, .GroundColor = {0.4f, 0.5f, 0.6f}, .Intensity = 1234.0f, .IsBackgroundVisible = false};
+   const pk::SkyLight skyLight{.Panorama = s_RobotMesh, .Type = pk::SkyType::Atmosphere, .SkyColor = {0.1f, 0.2f, 0.3f}, .GroundColor = {0.4f, 0.5f, 0.6f}, .Intensity = 1234.0f, .IsBackgroundVisible = false, .AirDensity = 1.5f, .Haze = 3.0f};
    original.Add<pk::SkyLight>(original.CreateEntity("Sky"), skyLight);
    original.Add<pk::SkyLight>(original.CreateEntity("Default"));
 
    const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
    const pk::SkyLight& sky = loaded.Get<pk::SkyLight>(FindByName(loaded, "Sky"));
    CHECK(sky.Panorama == skyLight.Panorama);
+   CHECK(sky.Type == pk::SkyType::Atmosphere);
+   CHECK(sky.AirDensity == skyLight.AirDensity);
+   CHECK(sky.Haze == skyLight.Haze);
    CHECK(sky.SkyColor == skyLight.SkyColor);
    CHECK(sky.GroundColor == skyLight.GroundColor);
    CHECK(sky.Intensity == skyLight.Intensity);
@@ -357,6 +360,8 @@ TEST_CASE("Components saved under a former name load, and are saved under the cu
 
    const pk::SkyLight& skyLight = scene.Get<pk::SkyLight>(scene.FindEntity({0xa}));
    CHECK(skyLight.Intensity == 250.0f);
+   // Saved before there was a sky type: a gradient, as every sky without a panorama was then.
+   CHECK(skyLight.Type == pk::SkyType::Gradient);
    CHECK_FALSE(skyLight.IsBackgroundVisible);
 
    const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);

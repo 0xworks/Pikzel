@@ -27,6 +27,11 @@ constexpr std::array s_LightTypeValues = {
    EnumValue{"Spot", static_cast<int64_t>(LightType::Spot)},
 };
 
+constexpr std::array s_SkyTypeValues = {
+   EnumValue{"Gradient", static_cast<int64_t>(SkyType::Gradient)},
+   EnumValue{"Atmosphere", static_cast<int64_t>(SkyType::Atmosphere)},
+};
+
 }
 
 
@@ -109,16 +114,20 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&JiggleBones::ResetDistance>("resetDistance", {.min = 0.0f, .max = 100.0f, .speed = 0.01f, .unit = "m"})
       .Field<&JiggleBones::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.01f});
 
-   // The sky colors are saved even with a panorama, so that removing the panorama brings the
-   // same sky back. The component was called Environment until 2026-11, and scenes saved
-   // under that name still load.
+   // The sky's type and colors are saved even with a panorama, so that removing the panorama
+   // brings the same sky back. Scenes saved before there was a type have a gradient. The
+   // component was called Environment until 2026-11, and scenes saved under that name still
+   // load.
    registry.Register<SkyLight>("SkyLight")
       .FormerName("Environment")
       .Field<&SkyLight::Panorama>("panorama", {.hint = FieldHint::Asset})
+      .Field<&SkyLight::Type>("type", {.enumValues = s_SkyTypeValues})
       .Field<&SkyLight::SkyColor>("skyColor", {.hint = FieldHint::Color})
       .Field<&SkyLight::GroundColor>("groundColor", {.hint = FieldHint::Color})
       .Field<&SkyLight::Intensity>("intensity", {.min = 0.0f, .max = 1e6f, .unit = "cd/m\xC2\xB2"})
-      .Field<&SkyLight::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"});
+      .Field<&SkyLight::IsBackgroundVisible>("isBackgroundVisible", {.label = "Show Background"})
+      .Field<&SkyLight::AirDensity>("airDensity", {.min = 0.0f, .max = 10.0f, .speed = 0.01f})
+      .Field<&SkyLight::Haze>("haze", {.min = 0.0f, .max = 50.0f, .speed = 0.01f});
 
    registry.Register<AudioEmitter>("AudioEmitter")
       .Field<&AudioEmitter::Clip>("clip", {.hint = FieldHint::Asset, .assetType = "audio clip"})

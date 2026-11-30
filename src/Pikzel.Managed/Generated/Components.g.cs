@@ -255,6 +255,12 @@ public readonly partial struct JiggleBones : IComponent<JiggleBones> {
    }
 }
 
+// The values of SkyLight.type.
+public enum SkyLightType {
+   Gradient = 0,
+   Atmosphere = 1,
+}
+
 // The SkyLight component.
 public readonly partial struct SkyLight : IComponent<SkyLight> {
    private const int ComponentIndex = 7;
@@ -276,27 +282,44 @@ public readonly partial struct SkyLight : IComponent<SkyLight> {
       set => ComponentAccess.SetAsset(Entity, ComponentIndex, 0, value);
    }
 
-   // A linear RGB color.
-   public Vector3 SkyColor {
-      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 1);
-      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 1, value);
+   public SkyLightType Type {
+      get => (SkyLightType)ComponentAccess.GetEnum(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetEnum(Entity, ComponentIndex, 1, (long)value);
    }
 
    // A linear RGB color.
-   public Vector3 GroundColor {
+   public Vector3 SkyColor {
       get => ComponentAccess.GetVector3(Entity, ComponentIndex, 2);
       set => ComponentAccess.SetVector3(Entity, ComponentIndex, 2, value);
    }
 
+   // A linear RGB color.
+   public Vector3 GroundColor {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 3);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 3, value);
+   }
+
    // In cd/m². Edited from 0 to 1e+06.
    public float Intensity {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 3);
-      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 3, value);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
    }
 
    public bool IsBackgroundVisible {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 4);
-      set => ComponentAccess.SetBool(Entity, ComponentIndex, 4, value);
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 5, value);
+   }
+
+   // Edited from 0 to 10.
+   public float AirDensity {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
+   }
+
+   // Edited from 0 to 50.
+   public float Haze {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
    }
 }
 
@@ -1760,10 +1783,13 @@ internal static class ComponentTable {
          ]},
          {"name": "SkyLight", "fields": [
             {"name":"panorama","type":"Guid(Asset)","isEditable":true},
+            {"name":"type","type":"Enum(Gradient=0,Atmosphere=1)","isEditable":true},
             {"name":"skyColor","type":"Float3","isEditable":true},
             {"name":"groundColor","type":"Float3","isEditable":true},
             {"name":"intensity","type":"Float","isEditable":true},
-            {"name":"isBackgroundVisible","type":"Bool","isEditable":true}
+            {"name":"isBackgroundVisible","type":"Bool","isEditable":true},
+            {"name":"airDensity","type":"Float","isEditable":true},
+            {"name":"haze","type":"Float","isEditable":true}
          ]},
          {"name": "AudioEmitter", "fields": [
             {"name":"clip","type":"Guid(Asset)","isEditable":true},
