@@ -10,6 +10,7 @@
 #include "Pikzel/Scene/JiggleSystem.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/Toasts.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
@@ -471,6 +472,12 @@ ViewportPanel::SetCapturesOnClick(const bool isCapturing) {
 }
 
 
+void
+ViewportPanel::SetToasts(Toasts* toasts) {
+   m_Toasts = toasts;
+}
+
+
 bool
 ViewportPanel::ConsumeCaptureRequest() {
    return std::exchange(m_IsCaptureRequested, false);
@@ -677,6 +684,10 @@ ViewportPanel::OnImGui(EditorContext& context) {
 
    ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
    DrawOverlay(context.scene);
+   if (m_Toasts) {
+      // Under the toolbar, which is the last item drawn.
+      m_Toasts->Draw({position.x + 8_lp, ImGui::GetItemRectMax().y + 8_lp}, std::min(420_lp, size.x - 16_lp));
+   }
 
    // How to give the game the mouse and keyboard, and how to get them back, along the bottom.
    const char* hint = nullptr;

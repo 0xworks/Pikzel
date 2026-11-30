@@ -14,6 +14,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scripting/ScriptHost.h"
+#include "PikzelEd/Autosave.h"
 #include "PikzelEd/CodeEditor.h"
 #include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/EditorDocument.h"
@@ -21,6 +22,7 @@
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/ScriptProject.h"
+#include "PikzelEd/Toasts.h"
 #include "PikzelEd/UndoHistory.h"
 #include "PikzelImGui/ImGuiLayer.h"
 
@@ -168,6 +170,19 @@ struct EditorSettings {
 // version first, then loads the new one, and saving the scene records them against the version
 // followed.
 //
+// Auto-save
+// ---------
+// Every couple of minutes, each document with unsaved changes (the scene, the prefab editor's
+// prefab, and open graphs) is copied to a recovery file in the project's Library (see
+// Autosave.h), never to its own file. A clean exit, saving, and discarding the changes all remove
+// the copy, so one that is left means the editor stopped without closing normally. Opening a
+// document that has a recovery file newer than its own file recovers it, as an undoable step on
+// top of the file's contents, so Ctrl+Z (or, for the scene, File > Revert Scene) goes back to what
+// was saved, and redoing brings the recovered changes back. When the project opens, the documents
+// with recovery files open with it: with nothing asked for, the scene whose copy is newest, as
+// that is what was being worked on, the prefab whose copy is newest, and every graph with one. A
+// toast over the viewport (see Toasts.h) says what was recovered.
+//
 // Ownership follows declaration order: members are destroyed in reverse, so panels (which own
 // GPU textures) go before the renderers, the renderers before the device, and the device
 // before the window.
@@ -239,6 +254,32 @@ private:
    // Runs the leave request, if the user has answered. If they said to save and something was
    // not saved (a dialog was cancelled, or saving failed), everything stays as it is.
    void RunLeaveSceneRequest();
+
+   // Auto-save (see "Auto-save" above).
+   // Called once a frame, between frames: every s_AutosaveInterval, has each document with unsaved
+   // changes write its recovery file, and each without remove it. Waits while an edit is under way.
+   void UpdateAutosave();
+   // The scene's part of that, which waits while playing.
+   void AutosaveScene();
+   // Removes the scene's recovery file, if it wrote or recovered one: once it is saved, or its
+   // changes are discarded, or the editor closes normally.
+   void RemoveAutosave();
+   // Recovers the scene being edited from its recovery file, if it has one newer than its file,
+   // as an undoable step, and says so in a toast. Failures are reported, leaving the scene as it
+   // was and its recovery file where it is.
+   void RecoverAutosave();
+   // When the project opens: opens the prefab and graphs that have recovery files, which recovers
+   // them (see PrefabEditorPanel and GraphPanel).
+   void RecoverOtherDocuments();
+   // Makes the scene match contents as one undoable step (see EditorDocument::ReplaceContents),
+   // and loads the assets it uses.
+   void ReplaceSceneContents(const Scene& contents, std::string description);
+   // Loads the scene's file again, as an undoable step (see ReplaceSceneContents), and counts it
+   // as saved. Throws std::runtime_error if the file cannot be read.
+   void RevertScene();
+   // The base directory paths in the scene are written relative to: its file's, or for a scene
+   // never saved, the Assets folder.
+   std::filesystem::path GetSceneBaseDirectory() const;
 
    // Makes the scene source with id sceneId the one the project opens with, or leaves the
    // project with none if sceneId is null, and saves the project's settings. Throws
@@ -410,6 +451,17 @@ private:
    // The node types graphs can be made of, for the graph panel. Before the panels, which refer
    // to it.
    NodeRegistry m_GraphNodes;
+   // Messages over the scene's viewport. Before the panels, as the viewport refers to them.
+   Toasts m_Toasts;
+
+   // The recovery files (see "Auto-save" above), and the scene's. The prefab editor and the graph
+   // panel keep track of their documents' own.
+   Autosave m_Autosave;
+   AutosaveCopy m_SceneAutosave;
+   std::chrono::steady_clock::time_point m_LastAutosave = std::chrono::steady_clock::now();
+   // A couple of minutes, as Blender does by default: little enough work to lose, and writing a
+   // scene that often costs nothing noticeable.
+   static constexpr std::chrono::seconds s_AutosaveInterval{120};
 
    // While playing: the scene as it was when play started, which Stop restores, and the
    // editing history, set aside while the scene document's history records edits made during

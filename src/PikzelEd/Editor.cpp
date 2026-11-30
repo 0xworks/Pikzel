@@ -5,6 +5,7 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
+#include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
@@ -192,6 +193,8 @@ Editor::Editor(const EditorSettings& settings)
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_Services{.assetManager = m_AssetManager, .frameJobs = m_FrameJobs, .components = m_Components, .assetDatabase = m_AssetDatabase, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
 , m_SceneDocument(m_Services, m_ProjectSettings.inputActions)
+, m_Autosave(m_AssetDatabase.GetProjectDirectory())
+, m_SceneAutosave(m_Autosave, SceneFileExtension)
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
    RegisterSceneComponents(m_Components);
@@ -213,6 +216,7 @@ Editor::Editor(const EditorSettings& settings)
 
    auto viewport = std::make_unique<ViewportPanel>(m_Device, m_ImGui.GetRenderer(), m_SceneRenderer, m_SceneDocument.world.GetCameras(), m_SceneDocument.world.GetJiggle(), m_SwapChain.GetFramesInFlight());
    m_Viewport = viewport.get();
+   m_Viewport->SetToasts(&m_Toasts);
    m_Panels.push_back(std::move(viewport));
    m_Panels.push_back(std::make_unique<HierarchyPanel>());
    m_Panels.push_back(std::make_unique<PropertiesPanel>(m_SceneDocument.world.GetAnimation(), [this](const std::string& className) {
@@ -238,7 +242,7 @@ Editor::Editor(const EditorSettings& settings)
       SetCollisionLayers(layers);
    }));
    // A saved graph is a changed source: compiling it reloads it into the scene.
-   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_FileDialogs, [this] {
+   auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_FileDialogs, m_Autosave, m_Toasts, [this] {
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
@@ -274,6 +278,8 @@ Editor::Editor(const EditorSettings& settings)
       m_ImGui.GetRenderer(),
       m_Services,
       m_SwapChain.GetFramesInFlight(),
+      m_Autosave,
+      m_Toasts,
       PrefabEditorPanel::Callbacks{
          .onSaved = [this](const AssetId source) {
             CompileChangedAssets();
@@ -378,12 +384,29 @@ Editor::Editor(const EditorSettings& settings)
    // leaving the user looking at an empty scene they might mistake for theirs. A startup
    // scene that fails to open (moved, renamed or broken) is only reported: ending the program
    // would leave no way to open the project and fix it.
+   //
+   // With no scene asked for, the scene being worked on when the editor last stopped without
+   // closing normally comes first: it has the newest recovery file, and opening it recovers it
+   // (see "Auto-save" in Editor.h). A scene since deleted is passed over.
+   const std::vector<AssetId> sceneAutosaves = m_Autosave.Find(SceneFileExtension);
+   const std::optional<AssetId> latestAutosave = settings.scenePath.empty() && !sceneAutosaves.empty() ? std::optional(sceneAutosaves.front()) : std::nullopt;
+   const AssetSource* autosavedScene = latestAutosave && !latestAutosave->IsNull() ? m_AssetDatabase.FindSource(*latestAutosave) : nullptr;
    if (!settings.scenePath.empty()) {
       // A prefab opens in the prefab editor, beside a new scene.
       if (settings.scenePath.extension() == PrefabFileExtension) {
          NewScene();
       }
       OpenScene(settings.scenePath);
+   } else if (latestAutosave && latestAutosave->IsNull()) {
+      NewScene();
+      RecoverAutosave();
+   } else if (autosavedScene != nullptr) {
+      try {
+         OpenScene(m_AssetDatabase.GetAssetsDirectory() / autosavedScene->path);
+      } catch (const std::exception& e) {
+         PKZL_LOG_ERROR("The scene with unsaved changes could not be opened. {}", e.what());
+         NewScene();
+      }
    } else if (!m_ProjectSettings.startupScene.IsNull()) {
       try {
          const AssetSource* startupScene = m_AssetDatabase.FindSource(m_ProjectSettings.startupScene);
@@ -398,6 +421,7 @@ Editor::Editor(const EditorSettings& settings)
    } else {
       NewScene();
    }
+   RecoverOtherDocuments();
 
    // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
    // their own lights may need the exposure adjusting in the viewport.
@@ -444,6 +468,7 @@ Editor::Run() {
       // and no script is running.
       UpdateAssetCompile();
       UpdateScripts();
+      UpdateAutosave();
 
       if (m_Window.IsMinimized()) {
          if (m_SceneDocument.context.isInputCaptured) {
@@ -497,6 +522,11 @@ Editor::Run() {
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
    }
+   // Leaving normally: whatever was unsaved has been saved or discarded by now, as the user chose.
+   // Only leaving by an exception, or a crash, keeps the recovery files.
+   RemoveAutosave();
+   m_PrefabEditor->RemoveAutosave();
+   m_GraphPanel->RemoveAutosaves();
    return m_ExitRequest.value_or(EditorExit::Quit);
 }
 
@@ -524,6 +554,7 @@ Editor::OpenScene(const std::filesystem::path& path) {
    TryFileAction([&] {
       m_SceneDocument.sourceId = m_AssetDatabase.ReadOrCreateSourceId(m_SceneDocument.path);
    });
+   RecoverAutosave();
 }
 
 
@@ -541,6 +572,7 @@ Editor::SaveScene(const std::filesystem::path& path) {
    Pikzel::SaveScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath);
    m_SceneDocument.path = absolutePath;
    m_SceneDocument.history.MarkSaved();
+   RemoveAutosave();
    UpdateTitle();
    PKZL_LOG_INFO("Saved scene to '{}'", Filesystem::ToUtf8(m_SceneDocument.path));
 
@@ -720,6 +752,143 @@ Editor::RunLeaveSceneRequest() {
 }
 
 
+// Checked on a timer rather than after every edit: a drag of the gizmo is many changes a second,
+// and the recovery files only have to be recent, not current. Each document writes its own (see
+// AutosaveCopy), only if it changed since the last one.
+void
+Editor::UpdateAutosave() {
+   const auto now = std::chrono::steady_clock::now();
+   if (now - m_LastAutosave < s_AutosaveInterval || IsEditUnderWay()) {
+      return;
+   }
+   m_LastAutosave = now;
+   // While playing, the scene is not the one being edited; Stop restores it, and the next check
+   // after that writes it. The prefab editor and graphs are edited as usual meanwhile.
+   if (!IsPlaying()) {
+      AutosaveScene();
+   }
+   m_PrefabEditor->UpdateAutosave();
+   m_GraphPanel->UpdateAutosave();
+}
+
+
+void
+Editor::AutosaveScene() {
+   if (!IsSceneModified()) {
+      // Undone back to what was saved: there is nothing to recover.
+      RemoveAutosave();
+      return;
+   }
+   // A saved scene whose .meta could not be read has no id to name its copy by.
+   const AssetId sceneId = m_SceneDocument.sourceId;
+   if (!m_SceneDocument.path.empty() && sceneId.IsNull()) {
+      return;
+   }
+   try {
+      // As when saving: what instances have changed is saved with them, or recovering would
+      // update them back to their prefabs.
+      RecordAllPrefabOverrides();
+      m_SceneAutosave.Write(sceneId, SerializeScene(m_SceneDocument.world.GetScene(), m_Components, GetSceneBaseDirectory()));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("The scene could not be auto-saved. {}", e.what()), ToastKind::Warning);
+   }
+}
+
+
+void
+Editor::RemoveAutosave() {
+   m_SceneAutosave.Remove();
+}
+
+
+// Recovered as a step on top of the scene as it was opened, rather than in its place: the step
+// has the file's contents as its before, so undoing it is reverting to the file, without a prompt
+// asking whether to recover. The scene's history is at that step, and saved at the one before, so
+// the scene counts as having unsaved changes, as it does.
+void
+Editor::RecoverAutosave() {
+   const AssetId sceneId = m_SceneDocument.sourceId;
+   if (!m_SceneDocument.path.empty() && sceneId.IsNull()) {
+      return;
+   }
+   const std::string name = m_SceneDocument.GetName();
+   try {
+      std::optional<std::string> text = m_SceneAutosave.Read(sceneId, m_SceneDocument.path);
+      if (!text) {
+         return;
+      }
+      Scene recovered = DeserializeScene(*text, m_Components, GetSceneBaseDirectory());
+      // Instances follow their prefabs as compiled now, as in a scene opened (see SetScene).
+      const auto findPrefab = [&](const AssetId id) {
+         return m_SceneDocument.prefabs.Find(id);
+      };
+      if (UpdatePrefabInstances(recovered, m_Components, findPrefab) > 0) {
+         recovered.UpdateWorldTransforms();
+      }
+      ReplaceSceneContents(recovered, "Recover Unsaved Changes");
+      m_SceneAutosave.Adopt(sceneId, std::move(*text));
+      m_Toasts.Show(std::format("Recovered unsaved changes to '{}'. Undo (Ctrl+Z) goes back to {}.", name, m_SceneDocument.path.empty() ? "a new scene" : "the scene as it was saved"));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("Unsaved changes to '{}' could not be recovered. {} The auto-saved copy is '{}'.", name, e.what(), Filesystem::ToUtf8(m_SceneAutosave.GetPath(sceneId))), ToastKind::Error);
+   }
+}
+
+
+void
+Editor::ReplaceSceneContents(const Scene& contents, std::string description) {
+   m_SceneDocument.ReplaceContents(contents, std::move(description));
+   m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
+   UpdateTitle();
+}
+
+
+// A step rather than reopening the file, so that a revert chosen by mistake can be undone, which
+// is why it needs no prompt.
+void
+Editor::RevertScene() {
+   if (m_SceneDocument.path.empty()) {
+      return;
+   }
+   Scene saved = LoadScene(m_SceneDocument.path, m_Components);
+   const auto findPrefab = [&](const AssetId id) {
+      return m_SceneDocument.prefabs.Find(id);
+   };
+   if (UpdatePrefabInstances(saved, m_Components, findPrefab) > 0) {
+      saved.UpdateWorldTransforms();
+   }
+   ReplaceSceneContents(saved, "Revert Scene");
+   m_SceneDocument.history.MarkSaved();
+   RemoveAutosave();
+   UpdateTitle();
+   m_Toasts.Show(std::format("Reverted '{}' to its file. Undo (Ctrl+Z) brings the changes back.", m_SceneDocument.GetName()));
+}
+
+
+// The prefab editor holds one prefab, so it opens the one changed last; any others are recovered
+// when they are opened. Every graph with changes opens, each in a tab of its own. An untitled
+// graph has no copy (see GraphPanel), and a source since deleted is passed over.
+void
+Editor::RecoverOtherDocuments() {
+   for (const AssetId prefab : m_Autosave.Find(PrefabFileExtension)) {
+      if (!prefab.IsNull() && m_AssetDatabase.FindSource(prefab) != nullptr) {
+         m_PrefabEditor->Open(prefab);
+         break;
+      }
+   }
+   for (const AssetId graph : m_Autosave.Find(GraphFileExtension)) {
+      if (const AssetSource* source = graph.IsNull() ? nullptr : m_AssetDatabase.FindSource(graph)) {
+         m_GraphPanel->Open(m_AssetDatabase.GetAssetsDirectory() / source->path);
+      }
+   }
+}
+
+
+std::filesystem::path
+Editor::GetSceneBaseDirectory() const {
+   return m_SceneDocument.path.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_SceneDocument.path.parent_path();
+}
+
+
 void
 Editor::SetStartupScene(const AssetId sceneId) {
    ProjectSettings settings = m_ProjectSettings;
@@ -785,6 +954,8 @@ void
 Editor::SetScene(Scene scene, std::filesystem::path path) {
    // A scene being played is replaced along with the rest: there is nothing left to stop.
    DiscardPlay();
+   // The user has saved or discarded the old scene's changes by now (see RequestLeaveScene).
+   RemoveAutosave();
 
    // Assets the old scene used and the new one does not are released, rather than kept
    // loaded for the rest of the session. Loading waits for everything the scene uses, so it
@@ -1729,6 +1900,12 @@ Editor::DrawMenuBar() {
       if (ImGui::MenuItem(PKZL_ICON_FLOPPY_DISK_BACK " Save Scene As...", nullptr, false, !IsPlaying())) {
          m_FileAction = FileAction::SaveAs;
       }
+      if (ImGui::MenuItem(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert Scene", nullptr, false, !IsPlaying() && !m_SceneDocument.path.empty() && IsSceneModified())) {
+         TryFileAction([&] {
+            RevertScene();
+         });
+      }
+      ImGui::SetItemTooltip("Back to the scene as it was last saved. Undo brings the changes back.");
       ImGui::Separator();
       // Checked when this is the project's startup scene. A scene must have been saved to
       // become it, since the project refers to it by its file's id.

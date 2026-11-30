@@ -27,6 +27,7 @@ class CommandList;
 class GraphicsDevice;
 class JiggleSystem;
 class SceneRenderer;
+class Toasts;
 struct SceneView;
 
 // Shows the scene, seen through the editor camera, in a panel of its own.
@@ -139,6 +140,11 @@ public:
    // Whether such a click happened this frame. Reading it clears it.
    bool ConsumeCaptureRequest();
 
+   // Toasts to draw over the top-left of the image, below the toolbar, or null for none. The
+   // editor gives the scene's viewport its own; the prefab editor's has none. They must outlive
+   // the panel.
+   void SetToasts(Toasts* toasts);
+
 protected:
    void OnImGui(EditorContext& context) override;
 
@@ -200,6 +206,7 @@ private:
    // See SetCapturesOnClick.
    bool m_CapturesOnClick = false;
    bool m_IsCaptureRequested = false;
+   Toasts* m_Toasts = nullptr;
 
    // The camera preview's textures, made the first time a camera is selected, and the image
    // that shows them. Destroyed in reverse order, so the image goes before the textures it
