@@ -85,10 +85,12 @@ struct ScissorRect;
 //     surfaces;
 //  6. transparent surfaces, back to front: blended ones, and transmissive ones, which refract
 //     the copy;
-//  7. bloom: the HDR target downsampled into a chain of ever smaller, blurrier images, and
+//  7. the HDR target's histogram of luminance, if the view exposes automatically (see
+//     AutoExposure.h), which chooses the exposure of the view's later frames;
+//  8. bloom: the HDR target downsampled into a chain of ever smaller, blurrier images, and
 //     back up again, summing them (see Bloom.slang), unless the view turns it off;
-//  8. tone mapping, from the HDR target, with the bloom mixed in, into the caller's target;
-//  9. skeletons, if the view asks for them, and the view's debug lines.
+//  9. tone mapping, from the HDR target, with the bloom mixed in, into the caller's target;
+// 10. skeletons, if the view asks for them, and the view's debug lines.
 //
 // HDR target
 // ----------
@@ -96,7 +98,7 @@ struct ScissorRect;
 // target. Light is unbounded: a lit white wall, a highlight and an emissive panel can differ
 // by orders of magnitude, and an 8-bit sRGB target can only hold 0 to 1. So the scene is drawn
 // in exposed values (radiance times the camera's exposure, which keeps them near 1, within
-// half precision's range of about 65,000), and step 8 compresses them into the display's range
+// half precision's range of about 65,000), and step 9 compresses them into the display's range
 // once, at the end (ToneMap.slang). Blending then happens on light rather than on tone-mapped
 // values, and the image the tone mapper reads is where bloom and other post-processing go.
 // The debug lines are drawn after tone mapping, so their colors are shown as given.
@@ -314,6 +316,10 @@ private:
       std::vector<DescriptorSet> gtaoDepthSets;
       DescriptorSet gtaoHorizonSearchSet;
       DescriptorSet gtaoDenoiseSet;
+      // Automatic exposure's histogram of the HDR target (see MeasureExposure), and the set its
+      // passes share.
+      Texture exposureHistogram;
+      DescriptorSet exposureHistogramSet;
    };
 
    // The pipelines that draw into a view's HDR target with one sample count: the surfaces'
@@ -430,6 +436,11 @@ private:
    // view's bloom texture, which they leave in the ShaderResource state for tone mapping.
    void RenderBloom(CommandList& commandList, const ViewResources& resources);
 
+   // Records the passes that measure the HDR target (in the ShaderResource state) for automatic
+   // exposure: its histogram of luminance (see ExposureHistogram.slang), copied into
+   // autoExposure's buffer for this frame in flight.
+   void MeasureExposure(CommandList& commandList, const ViewResources& resources, const AutoExposure& autoExposure);
+
    // Records the copy of the HDR target (in the ColorAttachment state, and left in it) into the
    // view's scene colour texture, and the passes that build its mip chain, leaving every level
    // in the ShaderResource state for the transparent surfaces to read.
@@ -494,6 +505,9 @@ private:
    Pipeline m_GtaoDenoisePipeline;
    // From each view's HDR target to the caller's.
    Pipeline m_ToneMapPipeline;
+   // Automatic exposure's histogram passes (see ExposureHistogram.slang), which share a layout.
+   Pipeline m_ExposureHistogramClearPipeline;
+   Pipeline m_ExposureHistogramPipeline;
 
    // The GPU side of assets, by id, and the ids still loading. The maps are node-based, so
    // a resource stays at the same address until it is erased, which only InvalidateAssets

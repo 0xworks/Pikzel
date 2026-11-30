@@ -20,8 +20,9 @@
 //    with calibration constant C = 250. A white diffuse surface under E (luminance E / pi)
 //    then shows at (E / pi) / (1.2 * E * 100 / 250), about 0.66, comfortably below white.
 //
-// The renderer only needs the exposure. Choosing EV100 (from a light meter reading, a fixed
-// value, or one day by measuring the rendered image) is up to the application.
+// The renderer only needs the exposure. Choosing EV100 (from a light meter reading, or a fixed
+// value) is up to the application, or to automatic exposure, which measures the rendered image
+// (see AutoExposure.h).
 namespace Pikzel {
 
 // The scale from scene luminance (candela per square metre) to display values, before tone

@@ -26,6 +26,12 @@ CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world) {
       .verticalFov = camera.VerticalFov,
       .nearDistance = camera.NearDistance,
       .ev100 = camera.Ev100,
+      .isAutoExposureEnabled = camera.IsAutoExposureEnabled,
+      .autoExposureSettings = {
+         .compensation = camera.ExposureCompensation,
+         .minEv100 = camera.MinEv100,
+         .maxEv100 = camera.MaxEv100,
+      },
    };
 }
 

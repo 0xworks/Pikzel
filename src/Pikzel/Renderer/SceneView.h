@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Renderer/AutoExposure.h"
 #include "Pikzel/Renderer/DebugLine.h"
 
 #include <rtm/matrix3x4f.h>
@@ -30,8 +31,15 @@ struct SceneView {
    // With reversed-Z and an infinite far plane, the near plane can be very close without
    // hurting depth precision much.
    float nearDistance = 0.1f;
-   // The camera's exposure value (see Exposure.h).
+   // The camera's exposure value (see Exposure.h). With automatic exposure, only until the
+   // first measurement.
    float ev100 = 15.0f;
+   // Choose the exposure by measuring the rendered image, adapting over time, instead of using
+   // ev100 (see AutoExposure.h). Needs autoExposure, the state that is kept from frame to frame,
+   // which the caller owns; without it, ev100 is used.
+   bool isAutoExposureEnabled = false;
+   AutoExposureSettings autoExposureSettings;
+   AutoExposure* autoExposure = nullptr;
    // How much of the image is spread into a glow around it, as a lens scatters light (see
    // "Bloom" in docs/SceneRenderer.md): the fraction of each pixel's light replaced by the
    // blurred image. It shows only around light much brighter than its surroundings, such as
@@ -66,7 +74,8 @@ struct SceneView {
 
 // The view through a Camera component whose entity has the world transform world (its
 // WorldTransform::Matrix). The camera looks down the transform's -Z axis with its Y axis up;
-// any scale in the transform is ignored. The debug options are left off.
+// any scale in the transform is ignored. The debug options are left off. If the camera exposes
+// automatically, so does the view, but the caller must still give it an AutoExposure.
 //
 // Needs no GPU, so a game's view can be worked out, and tested, without a graphics device.
 SceneView CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world);

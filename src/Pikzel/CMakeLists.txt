@@ -182,6 +182,8 @@ target_sources(
 
       Renderer/Atmosphere.h
       Renderer/Atmosphere.cpp
+      Renderer/AutoExposure.h
+      Renderer/AutoExposure.cpp
       Renderer/Buffer.h
       Renderer/Buffer.cpp
       Renderer/Camera.h
@@ -322,6 +324,7 @@ pikzel_add_shader(Pikzel Renderer/Shaders/Skinning.slang ENTRY_POINTS ComputeMai
 pikzel_add_shader(Pikzel Renderer/Shaders/Lines.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/ToneMap.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Bloom.slang ENTRY_POINTS DownsampleFirst Downsample Upsample)
+pikzel_add_shader(Pikzel Renderer/Shaders/ExposureHistogram.slang ENTRY_POINTS Clear Accumulate)
 pikzel_add_shader(Pikzel Renderer/Shaders/GtaoDepth.slang ENTRY_POINTS LinearizeDepth DownsampleDepth)
 pikzel_add_shader(Pikzel Renderer/Shaders/Gtao.slang ENTRY_POINTS HorizonSearch Denoise)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube AtmosphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)

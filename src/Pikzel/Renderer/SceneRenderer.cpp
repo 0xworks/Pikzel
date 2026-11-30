@@ -309,6 +309,26 @@ struct ToneMapConstants {
 static_assert(offsetof(ToneMapConstants, isAmbientOcclusionViewEnabled) == 8);
 static_assert(sizeof(ToneMapConstants) == 12);
 
+// Positions of the ranges in the exposure histogram passes' descriptor set, as in
+// ExposureHistogram.slang.
+enum ExposureHistogramBinding : uint32_t {
+   ExposureHistogramBindingHistogram,
+   ExposureHistogramBindingScene,
+};
+
+// Mirrors HistogramConstants in ExposureHistogram.slang.
+struct ExposureHistogramConstants {
+   float minLog2 = ExposureHistogramMinLog2;
+   float binsPerLog2 = static_cast<float>(ExposureHistogramBinCount) / (ExposureHistogramMaxLog2 - ExposureHistogramMinLog2);
+};
+
+static_assert(sizeof(ExposureHistogramConstants) == 8);
+
+// ExposureHistogram.slang's Accumulate declares 16x16 thread groups, one thread per bin, and
+// Clear one group of a thread per bin.
+constexpr uint32_t s_ExposureHistogramGroupSize = 16;
+static_assert(s_ExposureHistogramGroupSize * s_ExposureHistogramGroupSize == ExposureHistogramBinCount);
+
 // Ambient occlusion (see Gtao.slang). The view depth has a short mip chain, for distant horizon
 // samples: four levels reach 8 times coarser than the image, which covers the longest steps a
 // search takes at useful radii. Both shaders declare 8x8 thread groups.
@@ -623,6 +643,29 @@ CreateBloomPipeline(GraphicsDevice& device, const char* entryPoint) {
                 {.type = DescriptorType::Sampler, .baseRegister = 0},
              }},
          },
+      }
+   );
+}
+
+
+// One of the exposure histogram passes, the compute shader entryPoint of ExposureHistogram.slang.
+// They share a layout: the histogram written u0 and the HDR image read t0, in space1, in the
+// order of ExposureHistogramBinding, with the histogram's range as push constants.
+Pipeline
+CreateExposureHistogramPipeline(GraphicsDevice& device, const char* entryPoint) {
+   const Shader computeShader(device, "ExposureHistogram", entryPoint);
+   return Pipeline(
+      device,
+      ComputePipelineSettings{
+         .computeShader = &computeShader,
+         .descriptorSets = {
+            {.registerSpace = 1,
+             .ranges = {
+                {.type = DescriptorType::StorageTexture, .baseRegister = 0},
+                {.type = DescriptorType::Texture, .baseRegister = 0},
+             }},
+         },
+         .pushConstantsSize = sizeof(ExposureHistogramConstants),
       }
    );
 }
@@ -1101,6 +1144,8 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_GtaoHorizonSearchPipeline(CreateGtaoPipeline(device, "HorizonSearch", {.type = DescriptorType::Sampler, .baseRegister = 0}))
 , m_GtaoDenoisePipeline(CreateGtaoPipeline(device, "Denoise", {.type = DescriptorType::Texture, .baseRegister = 1}))
 , m_ToneMapPipeline(CreateToneMapPipeline(device, settings.colorFormat))
+, m_ExposureHistogramClearPipeline(CreateExposureHistogramPipeline(device, "Clear"))
+, m_ExposureHistogramPipeline(CreateExposureHistogramPipeline(device, "Accumulate"))
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
 , m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
@@ -1937,7 +1982,10 @@ SceneRenderer::AcquireViewResources() {
          .toneMapSet = DescriptorSet(m_Device, m_ToneMapPipeline, 0),
          .gtaoHorizonSearchSet = DescriptorSet(m_Device, m_GtaoHorizonSearchPipeline, 0),
          .gtaoDenoiseSet = DescriptorSet(m_Device, m_GtaoDenoisePipeline, 0),
+         .exposureHistogram = Texture(m_Device, TextureSettings{.width = ExposureHistogramBinCount, .height = 1, .format = Format::R32Uint, .usage = TextureUsage::Storage}),
+         .exposureHistogramSet = DescriptorSet(m_Device, m_ExposureHistogramPipeline, 0),
       };
+      view.exposureHistogramSet.SetStorageTexture(ExposureHistogramBindingHistogram, view.exposureHistogram, 0);
       view.frameSet.SetConstantBuffer(FrameBindingConstants, view.frameConstants);
       view.frameSet.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
       view.frameSet.SetTexture(FrameBindingSpotShadowMaps, m_SpotShadowMaps);
@@ -2101,7 +2149,11 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       m_HasWarnedAboutLightCount = true;
    }
 
-   frameConstants.exposure = ComputeExposure(view.ev100);
+   // With automatic exposure, the exposure comes from frames already rendered (see
+   // AutoExposure.h), and this one is measured below, once its surfaces are drawn.
+   AutoExposure* autoExposure = view.isAutoExposureEnabled ? view.autoExposure : nullptr;
+   const float ev100 = autoExposure != nullptr ? autoExposure->BeginView(m_InFlightIndex, view.autoExposureSettings, view.ev100) : view.ev100;
+   frameConstants.exposure = ComputeExposure(ev100);
    frameConstants.specularMipCount = environmentMaps.GetSpecularCube().GetMipCount();
    frameConstants.worldToEnvironment = ToFloat3x4(worldToEnvironment);
    frameConstants.environmentIntensity = m_EnvironmentIntensity;
@@ -2386,6 +2438,11 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    commandList.EndRendering();
    commandList.TransitionTexture(hdrTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
 
+   // Measured before bloom, which would blur the sun's light into the pixels around it.
+   if (autoExposure != nullptr) {
+      MeasureExposure(commandList, resources, *autoExposure);
+   }
+
    // Bloom, from the HDR target into the bloom texture. With bloom off, the tone mapper does not
    // read the bloom texture, but its descriptor still refers to it, and both APIs expect a
    // bound texture to be in the layout its view was made for, so it is moved there anyway.
@@ -2474,6 +2531,7 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
    }
 
    resources.toneMapSet.SetTexture(ToneMapBindingScene, *resources.hdrTarget);
+   resources.exposureHistogramSet.SetTexture(ExposureHistogramBindingScene, *resources.hdrTarget);
    // Mip 0 alone, the sum of the whole chain once the upsampling is done.
    resources.toneMapSet.SetTextureMipLevel(ToneMapBindingBloom, bloom, 0);
 
@@ -2628,6 +2686,40 @@ SceneRenderer::RenderBloom(CommandList& commandList, const ViewResources& resour
       dispatch(mip);
    }
    commandList.TransitionTexture(bloom, Storage, ShaderResource, 0, 1);
+}
+
+
+// The histogram is cleared, filled, and copied into the AutoExposure's buffer for this frame in
+// flight, which the CPU reads when the slot next comes round (see AutoExposure.h). It starts
+// Undefined, since every bin is cleared before it is added to; the barrier still orders the
+// clear after last frame's copy. The Storage-to-Storage barrier makes the counts wait for the
+// clear.
+void
+SceneRenderer::MeasureExposure(CommandList& commandList, const ViewResources& resources, const AutoExposure& autoExposure) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "Exposure histogram");
+   using enum TextureState;
+   const Texture& histogram = resources.exposureHistogram;
+   const Texture& hdrTarget = *resources.hdrTarget;
+   const ExposureHistogramConstants constants;
+
+   commandList.TransitionTexture(histogram, Undefined, Storage);
+   commandList.BindPipeline(m_ExposureHistogramClearPipeline);
+   commandList.BindDescriptorSet(0, resources.exposureHistogramSet);
+   commandList.PushConstants(constants);
+   commandList.Dispatch(1);
+
+   commandList.TransitionTexture(histogram, Storage, Storage);
+   commandList.BindPipeline(m_ExposureHistogramPipeline);
+   commandList.BindDescriptorSet(0, resources.exposureHistogramSet);
+   commandList.PushConstants(constants);
+   const auto groupCount = [](const uint32_t size) {
+      return (size + s_ExposureHistogramGroupSize - 1) / s_ExposureHistogramGroupSize;
+   };
+   commandList.Dispatch(groupCount(hdrTarget.GetWidth()), groupCount(hdrTarget.GetHeight()));
+
+   commandList.TransitionTexture(histogram, Storage, CopySource);
+   commandList.CopyTextureToBuffer(histogram, {.width = ExposureHistogramBinCount, .height = 1}, autoExposure.GetHistogramBuffer(m_InFlightIndex), autoExposure.GetHistogramRowPitch());
 }
 
 

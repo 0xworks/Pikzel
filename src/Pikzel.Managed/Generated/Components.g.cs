@@ -129,9 +129,32 @@ public readonly partial struct Camera : IComponent<Camera> {
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 2, value);
    }
 
-   public bool IsPrimary {
+   public bool IsAutoExposureEnabled {
       get => ComponentAccess.GetBool(Entity, ComponentIndex, 3);
       set => ComponentAccess.SetBool(Entity, ComponentIndex, 3, value);
+   }
+
+   // In EV. Edited from -8 to 8.
+   public float ExposureCompensation {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
+   }
+
+   // Edited from -6 to 24.
+   public float MinEv100 {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 5, value);
+   }
+
+   // Edited from -6 to 24.
+   public float MaxEv100 {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
+   }
+
+   public bool IsPrimary {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 7, value);
    }
 }
 
@@ -1761,6 +1784,10 @@ internal static class ComponentTable {
             {"name":"verticalFov","type":"Float","isEditable":true},
             {"name":"nearDistance","type":"Float","isEditable":true},
             {"name":"ev100","type":"Float","isEditable":true},
+            {"name":"isAutoExposureEnabled","type":"Bool","isEditable":true},
+            {"name":"exposureCompensation","type":"Float","isEditable":true},
+            {"name":"minEv100","type":"Float","isEditable":true},
+            {"name":"maxEv100","type":"Float","isEditable":true},
             {"name":"isPrimary","type":"Bool","isEditable":true}
          ]},
          {"name": "MeshInstance", "fields": [
