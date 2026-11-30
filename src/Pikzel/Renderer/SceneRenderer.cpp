@@ -168,14 +168,26 @@ enum FrameBinding : uint32_t {
    FrameBindingAmbientOcclusion,
 };
 
-// Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
+// Mirrors SkyboxConstants in Skybox.slang: the skybox pipelines' push constants.
 struct SkyboxConstants {
    Float4x4 inverseViewProjection;
+   std::array<float, 3> sunDirection = {};
    float scale = 1.0f;
+   std::array<float, 3> sunIlluminance = {};
 };
 
-static_assert(offsetof(SkyboxConstants, scale) == 64);
-static_assert(sizeof(SkyboxConstants) == 68);
+static_assert(offsetof(SkyboxConstants, sunDirection) == 64);
+static_assert(offsetof(SkyboxConstants, scale) == 76);
+static_assert(offsetof(SkyboxConstants, sunIlluminance) == 80);
+static_assert(sizeof(SkyboxConstants) == 92);
+
+// Positions of the skybox descriptor set's ranges (see CreateSkyboxPipeline).
+enum SkyboxBinding : uint32_t {
+   SkyboxBindingEnvironment,
+   SkyboxBindingSampler,
+   SkyboxBindingSkyView,
+   SkyboxBindingTransmittance,
+};
 
 // Mirrors JointMatrix in Skinning.slang: an affine transform (3x4, row-major, 48 bytes),
 // stored as the transpose of RTM's row-vector matrix, so that each row gives one component
@@ -487,18 +499,20 @@ CreateEntityIdPipeline(GraphicsDevice& device, const Format depthFormat, const S
 
 
 // The skybox: a full-screen triangle at the far plane, drawn after opaque geometry where
-// nothing else has been drawn (see Skybox.slang).
+// nothing else has been drawn (see Skybox.slang). fragmentEntryPoint draws an environment cube
+// (FragmentMain) or the atmosphere (AtmosphereFragmentMain); both have the same layout, in the
+// order of SkyboxBinding.
 Pipeline
-CreateSkyboxPipeline(GraphicsDevice& device, const Format colorFormat, const Format depthFormat, const uint32_t sampleCount) {
+CreateSkyboxPipeline(GraphicsDevice& device, const char* fragmentEntryPoint, const Format colorFormat, const Format depthFormat, const uint32_t sampleCount) {
    const Shader vertexShader(device, "Skybox", "VertexMain");
-   const Shader fragmentShader(device, "Skybox", "FragmentMain");
+   const Shader fragmentShader(device, "Skybox", fragmentEntryPoint);
    return Pipeline(
       device,
       {
          .vertexShader = &vertexShader,
          .fragmentShader = &fragmentShader,
          .descriptorSets = {
-            {.registerSpace = 1, .ranges = {{.type = DescriptorType::Texture, .baseRegister = 0}, {.type = DescriptorType::Sampler, .baseRegister = 0}}},
+            {.registerSpace = 1, .ranges = {{.type = DescriptorType::Texture, .baseRegister = 0}, {.type = DescriptorType::Sampler, .baseRegister = 0}, {.type = DescriptorType::Texture, .baseRegister = 1}, {.type = DescriptorType::Texture, .baseRegister = 2}}},
          },
          .pushConstantsSize = sizeof(SkyboxConstants),
          .cullMode = CullMode::None,
@@ -723,6 +737,54 @@ GetLinearPart(const rtm::matrix3x4f& world) {
 rtm::matrix3x3f
 ComputeWorldToEnvironment(const rtm::matrix3x4f& world) {
    return rtm::matrix_transpose(rtm::matrix_remove_scale(GetLinearPart(world)));
+}
+
+
+// The atmosphere's sun.
+struct Sun {
+   // The unit direction towards it, in world space.
+   std::array<float, 3> direction = {};
+   // Its illuminance above the atmosphere, lux in each channel.
+   std::array<float, 3> illuminance = {};
+   // The directional light it is, or null for the default sun.
+   Entity entity;
+};
+
+
+// The sun that lights the atmosphere: the scene's brightest directional light, the one that
+// casts cascaded shadows (see ChooseShadowLight), whose intensity is taken as its illuminance
+// above the atmosphere. A directional light shines along its entity's -Z axis, so the sun lies
+// along +Z.
+//
+// A scene with no directional light still gets a sky: a 100,000 lux sun 30 degrees above the
+// horizon, ahead (-Z). It lights nothing but the sky, as the SkyLight's defaults suit a sun
+// whether or not the scene has one.
+//
+// Render picks the shadow light by the same test on the GPU lights, but after the sun's has been
+// dimmed by the atmosphere (see BeginFrame), so at sunset a second, weaker directional light can
+// take the shadows from it.
+Sun
+FindSun(const Scene& scene) {
+   Sun sun = {.direction = {0.0f, 0.5f, -0.8660254f}, .illuminance = {100000.0f, 100000.0f, 100000.0f}};
+   bool isFound = false;
+   float brightest = 0.0f;
+   scene.Each<const Light, const WorldTransform>([&](const Entity entity, const Light& light, const WorldTransform& world) {
+      if (light.Type != LightType::Directional) {
+         return;
+      }
+      const float brightness = light.Intensity * std::ranges::max(light.Color);
+      if (isFound && brightness <= brightest) {
+         return;
+      }
+      isFound = true;
+      brightest = brightness;
+      sun.entity = entity;
+      rtm::vector_store3(rtm::vector_normalize3(world.Matrix.z_axis), sun.direction.data());
+      for (std::size_t i = 0; i < 3; ++i) {
+         sun.illuminance[i] = light.Color[i] * light.Intensity;
+      }
+   });
+   return sun;
 }
 
 
@@ -1042,6 +1104,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
 , m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
+, m_Atmosphere(device)
 , m_SkyboxSet(device, m_SingleSamplePipelines.skybox, 0) {
    // The largest sample count both the HDR and the depth format support, if multisampled depth
    // can be resolved at all. Devices that support a count support the smaller ones too.
@@ -1086,7 +1149,9 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    // The per-view resources are made as frames need them (see AcquireViewResources).
    m_ViewResources.resize(settings.framesInFlight);
    m_EntityIdResources.resize(settings.framesInFlight);
-   m_SkyboxSet.SetSampler(1, m_EnvironmentSampler);
+   m_SkyboxSet.SetSampler(SkyboxBindingSampler, m_EnvironmentSampler);
+   m_SkyboxSet.SetTexture(SkyboxBindingSkyView, m_Atmosphere.GetSkyViewLut());
+   m_SkyboxSet.SetTexture(SkyboxBindingTransmittance, m_Atmosphere.GetTransmittanceLut());
    m_JointMatrixBuffers.resize(settings.framesInFlight);
    m_SkinnedVertexBuffers.resize(settings.framesInFlight);
    m_IsSkinnedVertexBufferUsed.resize(settings.framesInFlight, false);
@@ -1142,7 +1207,11 @@ SceneRenderer::CreateScenePipelines(GraphicsDevice& device, const Format depthFo
          surfaces.push_back(CreatePipeline(device, s_HdrFormat, depthFormat, sampleCount, vertexShader, fragmentShader, kind, culling));
       }
    }
-   return {.surfaces = std::move(surfaces), .skybox = CreateSkyboxPipeline(device, s_HdrFormat, depthFormat, sampleCount)};
+   return {
+      .surfaces = std::move(surfaces),
+      .skybox = CreateSkyboxPipeline(device, "FragmentMain", s_HdrFormat, depthFormat, sampleCount),
+      .atmosphereSkybox = CreateSkyboxPipeline(device, "AtmosphereFragmentMain", s_HdrFormat, depthFormat, sampleCount),
+   };
 }
 
 
@@ -1453,7 +1522,9 @@ SceneRenderer::ReleaseAssets() {
    m_Textures.clear();
    m_Environments.clear();
    m_Skeletons.clear();
-   if (m_BoundEnvironment != nullptr && (!m_Sky || m_BoundEnvironment != &*m_Sky)) {
+   const bool isBoundToSky = m_Sky && m_BoundEnvironment == &*m_Sky;
+   const bool isBoundToAtmosphere = m_AtmosphereEnvironment && m_BoundEnvironment == &*m_AtmosphereEnvironment;
+   if (m_BoundEnvironment != nullptr && !isBoundToSky && !isBoundToAtmosphere) {
       m_BoundEnvironment = nullptr;
    }
    m_LoadingMeshes.clear();
@@ -1518,6 +1589,12 @@ SceneRenderer::GetSubmeshMaterial(const MeshInstance& instance, const std::size_
 const EnvironmentMaps&
 SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
    PKZL_PROFILE_FUNCTION();
+   if (skyLight.Panorama.IsNull() && skyLight.Type == SkyType::Atmosphere) {
+      if (!m_AtmosphereEnvironment) {
+         m_AtmosphereEnvironment.emplace(m_Device, m_Atmosphere);
+      }
+      return *m_AtmosphereEnvironment;
+   }
    if (!skyLight.Panorama.IsNull()) {
       EnvironmentSlot& slot = RequestEnvironment(skyLight.Panorama);
       if (!slot.resource && !slot.isFailed) {
@@ -1568,7 +1645,7 @@ SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
          view.frameSet.SetTexture(FrameBindingBrdfLookupTable, maps.GetBrdfLookupTable());
       }
    }
-   m_SkyboxSet.SetTexture(0, maps.GetEnvironmentCube());
+   m_SkyboxSet.SetTexture(SkyboxBindingEnvironment, maps.GetEnvironmentCube());
    m_BoundEnvironment = &maps;
 }
 
@@ -1948,9 +2025,31 @@ SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const ui
       PKZL_LOG_WARN("The scene has {} entities with a SkyLight. Only one is used.", skyLightCount);
       m_HasWarnedAboutSkyLightCount = true;
    }
+   m_IsAtmosphere = skyLight->Panorama.IsNull() && skyLight->Type == SkyType::Atmosphere;
    m_EnvironmentIntensity = skyLight->Intensity;
    m_IsBackgroundVisible = skyLight->IsBackgroundVisible;
+   if (m_IsAtmosphere) {
+      // The atmosphere's maps are in cd/m^2 and world space already: it is lit by its sun, and
+      // turns with it rather than with its entity.
+      m_EnvironmentIntensity = 1.0f;
+      m_WorldToEnvironment = rtm::matrix_identity();
+   }
    BindEnvironment(PrepareEnvironment(*skyLight));
+
+   // The atmosphere's sky depends on the sun, which may move at any time. Its tables, and the
+   // environment maps made from them, are made again whenever it has (see Atmosphere), before any
+   // view reads them.
+   if (m_IsAtmosphere) {
+      const Sun sun = FindSun(scene);
+      m_SunDirection = sun.direction;
+      m_SunIlluminance = sun.illuminance;
+      m_SunEntity = sun.entity;
+      const AtmosphereSettings settings = {.groundAlbedo = skyLight->GroundColor, .airDensity = skyLight->AirDensity, .haze = skyLight->Haze};
+      if (m_Atmosphere.Update(commandList, settings, m_SunDirection, m_SunIlluminance)) {
+         m_AtmosphereEnvironment->Update(commandList, m_SunDirection);
+      }
+      m_SunTransmittance = ComputeSunTransmittance(settings, m_SunDirection);
+   }
 
    // Skinned meshes, since every view's passes read their vertices.
    SkinMeshes(scene, commandList);
@@ -1982,9 +2081,18 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    // there are more than the shader can take.
    FrameConstants frameConstants = {};
    std::size_t sceneLightCount = 0;
-   scene.Each<const Light, const WorldTransform>([&](Entity, const Light& light, const WorldTransform& world) {
+   //
+   // The atmosphere's sun is given above the atmosphere, and reaches the scene through it, dimmed
+   // and reddened by the air it crosses (see ComputeSunTransmittance), as its disc in the sky is.
+   scene.Each<const Light, const WorldTransform>([&](const Entity entity, const Light& light, const WorldTransform& world) {
       if (frameConstants.lightCount < s_MaxLights) {
-         frameConstants.lights[frameConstants.lightCount++] = ToGpuLight(light, world.Matrix);
+         GpuLight& gpuLight = frameConstants.lights[frameConstants.lightCount++];
+         gpuLight = ToGpuLight(light, world.Matrix);
+         if (m_IsAtmosphere && entity == m_SunEntity) {
+            for (std::size_t i = 0; i < 3; ++i) {
+               gpuLight.intensity[i] *= m_SunTransmittance[i];
+            }
+         }
       }
       ++sceneLightCount;
    });
@@ -2223,16 +2331,30 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       // left out: the environment is infinitely far away. Clip space goes back to a world
       // direction through the inverse view-projection, then into the environment's space; with
       // row vectors the matrix applied first is on the left.
+      //
+      // The atmosphere is not turned with its entity, so its directions stay in world space. Its
+      // tables are in cd/m^2 already, so only the exposure scales them.
       if (m_IsBackgroundVisible) {
          const rtm::matrix4x4f& viewMatrix = view.viewMatrix;
          const rtm::vector4f noTranslation = rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f);
          const rtm::matrix4x4f viewRotation = rtm::matrix_set(viewMatrix.x_axis, viewMatrix.y_axis, viewMatrix.z_axis, noTranslation);
-         const rtm::matrix4x4f toEnvironment = rtm::matrix_set(rtm::vector_set_w(worldToEnvironment.x_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.y_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.z_axis, 0.0f), noTranslation);
-         const SkyboxConstants skyboxConstants = {
-            .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection)), toEnvironment)),
-            .scale = m_EnvironmentIntensity * frameConstants.exposure,
-         };
-         commandList.BindPipeline(pipelines.skybox);
+         const rtm::matrix4x4f inverseViewProjection = rtm::matrix_inverse(rtm::matrix_mul(viewRotation, projection));
+         SkyboxConstants skyboxConstants;
+         if (m_IsAtmosphere) {
+            skyboxConstants = {
+               .inverseViewProjection = ToFloat4x4(inverseViewProjection),
+               .sunDirection = m_SunDirection,
+               .scale = frameConstants.exposure,
+               .sunIlluminance = m_SunIlluminance,
+            };
+         } else {
+            const rtm::matrix4x4f toEnvironment = rtm::matrix_set(rtm::vector_set_w(worldToEnvironment.x_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.y_axis, 0.0f), rtm::vector_set_w(worldToEnvironment.z_axis, 0.0f), noTranslation);
+            skyboxConstants = {
+               .inverseViewProjection = ToFloat4x4(rtm::matrix_mul(inverseViewProjection, toEnvironment)),
+               .scale = m_EnvironmentIntensity * frameConstants.exposure,
+            };
+         }
+         commandList.BindPipeline(m_IsAtmosphere ? pipelines.atmosphereSkybox : pipelines.skybox);
          commandList.BindDescriptorSet(0, m_SkyboxSet);
          commandList.PushConstants(skyboxConstants);
          commandList.Draw(3);

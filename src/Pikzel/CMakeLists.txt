@@ -180,6 +180,8 @@ target_sources(
       Platform/Window.h
       Platform/Window.cpp
 
+      Renderer/Atmosphere.h
+      Renderer/Atmosphere.cpp
       Renderer/Buffer.h
       Renderer/Buffer.cpp
       Renderer/Camera.h
@@ -314,19 +316,20 @@ target_sources(
 # The renderer's shaders. They are compiled into the shared runtime output directory's
 # Shaders folder, next to every executable, so any program linking the engine finds them.
 pikzel_add_shader(Pikzel Renderer/Shaders/Model.slang ENTRY_POINTS VertexMain FragmentMain ShadowVertexMain ShadowFragmentMain PickFragmentMain)
-pikzel_add_shader(Pikzel Renderer/Shaders/Skybox.slang ENTRY_POINTS VertexMain FragmentMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/Skybox.slang ENTRY_POINTS VertexMain FragmentMain AtmosphereFragmentMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/AtmosphereLuts.slang ENTRY_POINTS TransmittanceLut MultipleScatteringLut SkyViewLut)
 pikzel_add_shader(Pikzel Renderer/Shaders/Skinning.slang ENTRY_POINTS ComputeMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Lines.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/ToneMap.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Bloom.slang ENTRY_POINTS DownsampleFirst Downsample Upsample)
 pikzel_add_shader(Pikzel Renderer/Shaders/GtaoDepth.slang ENTRY_POINTS LinearizeDepth DownsampleDepth)
 pikzel_add_shader(Pikzel Renderer/Shaders/Gtao.slang ENTRY_POINTS HorizonSearch Denoise)
-pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
+pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube AtmosphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
 
 # Imported by the shaders above (slangc finds them next to the importing file, and its
 # depfile rebuilds their outputs when they change). Listed only so that they show in IDEs.
-target_sources(Pikzel PRIVATE Renderer/Shaders/Pbr.slang Renderer/Shaders/GridPattern.slang)
-set_source_files_properties(Renderer/Shaders/Pbr.slang Renderer/Shaders/GridPattern.slang PROPERTIES HEADER_FILE_ONLY ON)
+target_sources(Pikzel PRIVATE Renderer/Shaders/Pbr.slang Renderer/Shaders/GridPattern.slang Renderer/Shaders/Atmosphere.slang)
+set_source_files_properties(Renderer/Shaders/Pbr.slang Renderer/Shaders/GridPattern.slang Renderer/Shaders/Atmosphere.slang PROPERTIES HEADER_FILE_ONLY ON)
 
 # Engine headers are included by their path from src, e.g. "Pikzel/Core/Log.h".
 target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")

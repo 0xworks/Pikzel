@@ -7,6 +7,7 @@
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
+#include "Pikzel/Renderer/Atmosphere.h"
 #include "Pikzel/Renderer/EnvironmentMaps.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/GpuAssets.h"
@@ -63,7 +64,8 @@ struct ScissorRect;
 //
 // A frame has two parts. BeginFrame does the work every view of the frame shares, once:
 //
-//  0. uploads assets that have finished loading, prepares the scene's environment, and skins
+//  0. uploads assets that have finished loading, prepares the scene's environment (and, for an
+//     atmosphere, records the passes that make its sky for the frame; see Atmosphere), and skins
 //     skinned meshes, posed by their skeletons (SkeletonPose), into the frame's skinned vertex
 //     buffer, in a compute pass that every pass below then reads vertices from (see "Skinning"
 //     in docs/Animation.md).
@@ -315,10 +317,12 @@ private:
    };
 
    // The pipelines that draw into a view's HDR target with one sample count: the surfaces'
-   // (by SurfaceKind, then culling; see SceneRenderer.cpp) and the skybox's.
+   // (by SurfaceKind, then culling; see SceneRenderer.cpp) and the skybox's, for an environment
+   // cube and for the atmosphere. The two skyboxes share a layout.
    struct ScenePipelines {
       std::vector<Pipeline> surfaces;
       Pipeline skybox;
+      Pipeline atmosphereSkybox;
    };
 
    static ScenePipelines CreateScenePipelines(GraphicsDevice& device, Format depthFormat, uint32_t sampleCount);
@@ -369,9 +373,9 @@ private:
    MeshSlot& RequestMesh(AssetId id);
    EnvironmentSlot& RequestEnvironment(AssetId id);
 
-   // The maps to light the scene with from the sky light: its panorama's, once loaded and
-   // prepared, or else the simple sky in its colors. Prepares whichever is needed and not
-   // ready yet.
+   // The maps to light the scene with from the sky light: the atmosphere's, its panorama's, once
+   // loaded and prepared, or else the simple sky in its colors. Prepares whichever is needed
+   // and not ready yet, except that the atmosphere's are filled by BeginFrame.
    const EnvironmentMaps& PrepareEnvironment(const SkyLight& skyLight);
    // Points the frame and skybox descriptor sets at maps, if they point elsewhere.
    void BindEnvironment(const EnvironmentMaps& maps);
@@ -520,6 +524,12 @@ private:
    Texture m_SpotShadowMaps;
    Texture m_PointShadowMaps;
 
+   // The atmosphere's lookup tables, and the environment maps made from them, made again
+   // whenever the sun moves while the sky light is an atmosphere. The maps are made the first
+   // time a scene has an atmosphere, and kept.
+   Atmosphere m_Atmosphere;
+   std::optional<EnvironmentMaps> m_AtmosphereEnvironment;
+   // For both skyboxes: the environment cube, and the atmosphere's tables.
    DescriptorSet m_SkyboxSet;
    // Per frame in flight: the pools of per-view and per-entity-id-pass resources (see "Several
    // views per frame" above). A frame's resources are reused once the swap chain has waited for
@@ -537,6 +547,14 @@ private:
    rtm::matrix3x3f m_WorldToEnvironment = rtm::matrix_identity();
    float m_EnvironmentIntensity = 1.0f;
    bool m_IsBackgroundVisible = true;
+   // Whether the sky is the atmosphere, and if so its sun: the unit direction towards it, its
+   // illuminance above the atmosphere, the directional light it is (null for the default sun; see
+   // FindSun in SceneRenderer.cpp), and the fraction of its light that reaches the viewer.
+   bool m_IsAtmosphere = false;
+   std::array<float, 3> m_SunDirection = {};
+   std::array<float, 3> m_SunIlluminance = {};
+   Entity m_SunEntity;
+   std::array<float, 3> m_SunTransmittance = {1.0f, 1.0f, 1.0f};
    // Per frame in flight: the joint matrices of every skinned mesh instance, the skinned
    // vertices made from them, and where each instance's went. The buffers are made when
    // first needed, and replaced by bigger ones when the scene outgrows them. Whether the

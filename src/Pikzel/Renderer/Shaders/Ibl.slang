@@ -4,17 +4,19 @@
 //
 //   EquirectangularToCube   an HDR panorama  ->  environment cube, mip 0
 //   HemisphereToCube        sky and ground colors  ->  environment cube, mip 0
+//   AtmosphereToCube        the atmosphere's sky-view table  ->  environment cube, mip 0
 //   DownsampleCube          environment cube mip N - 1  ->  mip N
 //   PrefilterSpecular       environment cube  ->  specular cube, one mip per roughness
 //   ConvolveIrradiance      environment cube  ->  irradiance cube
 //   IntegrateBrdf           nothing  ->  the split-sum BRDF lookup table
 //
 // Every entry point uses only some of the resources below. Each one's pipeline layout (in
-// Environment.cpp) lists just those, at these registers.
+// EnvironmentMaps.cpp) lists just those, at these registers.
 
+import Atmosphere;
 import Pbr;
 
-// Must match IblConstants in Environment.cpp.
+// Must match IblConstants in EnvironmentMaps.cpp.
 struct IblConstants {
    float3 skyLuminance;
    // PrefilterSpecular: the perceptual roughness this mip level is filtered for.
@@ -22,10 +24,14 @@ struct IblConstants {
    float3 groundLuminance;
    // PrefilterSpecular: how many directions to sample per texel.
    uint sampleCount;
+   // AtmosphereToCube: the unit direction towards the sun, in world space.
+   float3 sunDirection;
+   float padding;
 };
 
 [[vk::push_constant]] ConstantBuffer<IblConstants> g_Constants : register(b0, space0);
 
+// A panorama (EquirectangularToCube) or the atmosphere's sky-view table (AtmosphereToCube).
 Texture2D g_Equirectangular : register(t0, space1);
 TextureCube g_SourceCube : register(t1, space1);
 SamplerState g_Sampler : register(s0, space1);
@@ -127,6 +133,25 @@ void HemisphereToCube(uint3 id : SV_DispatchThreadID) {
    const float3 direction = CubeTexelDirection(id, width);
    const float3 radiance = lerp(g_Constants.groundLuminance, g_Constants.skyLuminance, smoothstep(-0.2, 0.2, direction.y));
    g_OutputCube[id] = float4(radiance, 1.0);
+}
+
+// The atmosphere's sky, read from its sky-view table in each texel's direction, as the skybox
+// reads it, but without the sun's disc (see EnvironmentMaps). The cube is in world space.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void AtmosphereToCube(uint3 id : SV_DispatchThreadID) {
+   uint width, height, layers;
+   g_OutputCube.GetDimensions(width, height, layers);
+   if (id.x >= width || id.y >= height) {
+      return;
+   }
+   const float3 direction = CubeTexelDirection(id, width);
+   uint tableWidth, tableHeight;
+   g_Equirectangular.GetDimensions(tableWidth, tableHeight);
+   bool isGroundHit;
+   const float2 uv = SkyViewLutUvForDirection(direction, g_Constants.sunDirection, float2(tableWidth, tableHeight), isGroundHit);
+   const float3 luminance = g_Equirectangular.SampleLevel(g_Sampler, uv, 0.0).rgb;
+   g_OutputCube[id] = float4(min(luminance, MAX_HALF), 1.0);
 }
 
 // Each texel of mip N is the average of the 2x2 texels of mip N - 1 it covers. Sampling

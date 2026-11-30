@@ -26,6 +26,7 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `SkyLight` | `Scene/Components/SkyLight.h` | Light from the distant surroundings, also shown as the background: which panorama, or a simple sky, and how bright. |
 | `EnvironmentMaps`, `Ibl.slang` | `Renderer/`, `Renderer/Shaders/` | Prepares an environment for image-based lighting with compute shaders. |
 | `Skybox.slang` | `Renderer/Shaders/` | Draws the environment behind the scene. |
+| `Atmosphere`, `Atmosphere.slang` | `Renderer/`, `Renderer/Shaders/` | A physically based sky, from the sun's light scattered by the atmosphere (see [Atmosphere](#atmosphere)). |
 
 Choosing the exposure is left to the application: the renderer takes an EV100, and ModelViewer acts as the light meter (see below).
 
@@ -406,7 +407,8 @@ Without light from the surroundings, everything facing away from the lights is b
 A scene's environment is an entity with a `SkyLight` component (see [SceneRenderer.md](SceneRenderer.md#sky-light)). It is one of:
 
 - **An HDR panorama**, an `.hdr` file in the project compiled into an `EnvironmentAsset` (or, in ModelViewer, given with `--environment <file.hdr>`): a Radiance HDR image in equirectangular projection (longitude across, latitude down, like a world map). Its centre is straight ahead (-Z), its top straight up, and right in the image is to the right, so it is not mirrored. HDR images store linear light without an upper limit, which is what lets a reflected sun be thousands of times brighter than a reflected wall. `DecodeHdrImage()` (`Asset/Image.h`) reads them with stb_image.
-- **A simple sky** when there is no panorama: the sky color above the horizon blending into the ground color below it. The defaults, with the default intensity of 6,000 cd/m², are about right for a clear day under a 100,000 lux sun (the sky is 6% and the ground 2% of the sun's illuminance). ModelViewer, which adds a sun to a model without lights, sets the intensity to 6% of the brightest light's illuminance instead, so a model lit only by small lights of its own is not drowned in a sun-strength sky.
+- **An atmosphere** when there is no panorama and the sky's type is Atmosphere: the sky Earth's atmosphere makes from the scene's sun (see [Atmosphere](#atmosphere)). Its maps are made from the atmosphere's sky-view table, smaller than a panorama's, and made again whenever the sun moves (see [Lighting surfaces](#lighting-surfaces)).
+- **A simple sky** when there is no panorama and the type is Gradient: the sky color above the horizon blending into the ground color below it. The defaults, with the default intensity of 6,000 cd/m², are about right for a clear day under a 100,000 lux sun (the sky is 6% and the ground 2% of the sun's illuminance). ModelViewer, which adds a sun to a model without lights, sets the intensity to 6% of the brightest light's illuminance instead, so a model lit only by small lights of its own is not drowned in a sun-strength sky.
 
 The component's **intensity** is the luminance, in cd/m², of a value of 1, in the panorama or the sky colors. Most downloadable HDRIs, including Poly Haven's, are not calibrated to absolute units, so their scale is arbitrary, and the intensity is how a panorama is made to match the scene's own lights. A panorama whose sky is around 1 suits the default intensity under a sun. ModelViewer instead sets it to 1, taking the texels as luminance, and exposes for the panorama: its light meter measures the illuminance the panorama delivers to an upward-facing surface (integrating *L cos θ* over the upper half of the panorama, weighting each texel by the solid angle it covers) and treats it like any other light.
 
@@ -528,6 +530,93 @@ See [Renderer](Renderer.md) for these. Building a mip chain shows why barriers a
 
 The CPU could do the same work, more slowly, and that is what an asset compiler would do offline: environment maps are assets, and baking them once means loading never pays for it. GPU compute was chosen because it is the faster and more common way to do it at run time, which matters for environments that change, such as reflection probes recaptured as a scene changes.
 
+## Atmosphere
+
+A `SkyLight` with no panorama and the type **Atmosphere** shows the sky Earth's atmosphere makes from the scene's sun: blue overhead, pale and bright towards the horizon, with a white glow around the sun, red at sunset and dark at night, all from one physical model rather than colors chosen by hand. The technique is Sébastien Hillaire's, [*A Scalable and Production Ready Sky and Atmosphere Rendering Technique*](https://sebh.github.io/publications/egsr2020.pdf) (EGSR 2020), which Unreal's SkyAtmosphere uses; the atmosphere itself is the Earth model of Bruneton's [*Precomputed Atmospheric Scattering*](https://ebruneton.github.io/precomputed_atmospheric_scattering/) (2008, revised 2017).
+
+| Piece | Where | What it does |
+|---|---|---|
+| `Atmosphere.slang` | `Renderer/Shaders/` | The model: the medium, phase functions, the tables' mappings, and the ray march. Maths only. |
+| `AtmosphereLuts.slang` | `Renderer/Shaders/` | Compute shaders that make the three lookup tables. |
+| `Atmosphere` | `Renderer/Atmosphere.h` | Owns the tables and records the passes that make them. |
+| `Skybox.slang` (`AtmosphereFragmentMain`) | `Renderer/Shaders/` | Draws the sky from the tables, and the sun's disc. |
+
+### Why it was chosen
+
+The other common choices were analytic fits (Preetham 1999, Hosek and Wilkie 2012, and the Prague model of 2021, which fit formulas or tables to brute-force simulations) and Bruneton's precomputed scattering. The fits are cheap but are black boxes of coefficients, show no twilight (Preetham and Hosek-Wilkie) or need large data (Prague), and teach little about why the sky looks as it does. Bruneton's model is accurate everywhere, including from space, but precomputes 4D tables whose parameterisation is hard to follow, and changing the atmosphere means a slow rebuild. Hillaire's tables are small enough to remake in a fraction of a millisecond, each is one understandable step, it works in physical units that match the engine's lights, and its later parts (aerial perspective, the sun's colour on surfaces, lighting the scene) come from the same model and tables.
+
+### The model
+
+Light is scattered and absorbed by three things in the air, each thinning out with altitude (`SampleMedium`):
+
+- **Air molecules** scatter in proportion to 1 / wavelength⁴ (Rayleigh scattering): blue about five times as much as red. Light scattered towards the eye from all over the sky is blue; sunlight that has crossed a lot of air has lost its blue and is red. Density falls exponentially with a scale height of 8 km.
+- **Haze** (aerosols: dust, droplets, smoke) scatters all wavelengths alike and strongly forwards (Mie scattering, with Cornette and Shanks's phase function, anisotropy 0.8), and absorbs a little. It makes the white glow around the sun. Scale height 1.2 km.
+- **Ozone** absorbs, mostly orange light, in a layer around 25 km. It keeps the sky overhead blue just after sunset, when its light has crossed the layer edgeways; without it twilight skies turn grey-yellow.
+
+The planet is a sphere of radius 6,360 km with the atmosphere 100 km deep. Distances are in kilometres, so coefficients are per kilometre. The viewer stands 10 m above the ground at the top of the planet, with the world's y axis up; the ground curving away beneath long rays near the horizon is why the horizon is so much brighter than the zenith.
+
+`SkyLight::AirDensity` and `Haze` scale the air and haze as multiples of Earth's clear-day values, and its ground color is the ground's albedo. Ozone and the planet are fixed: changing them is rarely wanted, and every exposed setting is a field on the component, in scene files and in C#.
+
+**The sun** is the scene's brightest directional light, the one that casts cascaded shadows. Its intensity is taken as its illuminance *above* the atmosphere, as in Unreal. A scene with no directional light gets a default sun for the sky (100,000 lux, 30° above the horizon, ahead), which lights nothing else; the properties panel says so.
+
+### Three lookup tables
+
+Light reaching the eye from a direction is the sum, along the view ray, of sunlight scattered towards the eye at each point, dimmed on the way. Each point needs the sunlight reaching it, which has itself crossed the atmosphere; and light scattered more than once arrives from every direction. Marching all of that per pixel is far too slow, so it is split into tables (each RGBA16Float, made by `AtmosphereLuts.slang` and owned by `Atmosphere`):
+
+1. **Transmittance** (256 × 64): the fraction of light surviving from a point to the top of the atmosphere, by the point's altitude and the direction's angle from its up. Made by summing extinction along the ray (40 steps) and taking its exponential. Bruneton's mapping spends texels near the ground and the horizon, where it changes fastest.
+2. **Multiple scattering** (32 × 32), by altitude and the sun's angle from the zenith. See below.
+3. **Sky view** (192 × 108): the sky the viewer sees, by direction, including the sun's illuminance. Each texel marches its ray (30 steps), adding single scattering (sunlight from the transmittance table, times the phase functions, shadowed by the planet) and multiple scattering (from its table), and, where the ray meets the ground, the sunlit ground's reflection. The atmosphere is the same all round the vertical, so a direction needs only its angle from the zenith and its azimuth relative to the sun's: the table's rows go from the zenith to the horizon to the nadir, squeezed towards the horizon, and its columns from towards the sun to away from it.
+
+The first two depend only on the atmosphere's settings and are made again only when those change. The sky view depends on the sun too, and is made again in `SceneRenderer::BeginFrame` whenever the sun has moved or changed, for a small fraction of a millisecond; a still sun costs nothing. The tables are shared by the frames in flight, like the shadow maps, with barriers ordering each frame's writes after the last frame's reads.
+
+**Steps.** Along each ray, steps grow with the square of their index: short near the viewer, where a ray from the ground meets the densest air, and long far away, where most rays are high in thin air. Each step's contribution is integrated analytically across it, *S (1 − e^(−σt·d)) / σt* for in-scattered light *S*, extinction *σt* and step length *d*, rather than *S·d*: a long step through dense air can then never add more light than it lets through.
+
+### Multiple scattering
+
+Light scattered twice and more brightens the whole sky, and is most of what lights it at twilight, but tracing each order is too slow. Hillaire makes two simplifications:
+
+- Light scattered more than once has been spread around so much that it arrives nearly equally from all directions, so it is scattered with a uniform phase function.
+- A point's surroundings, the few kilometres light travels between scatterings, are like the point itself, so each order of scattering returns the same fraction *f_ms* of the previous order's light to it.
+
+Then if *L₂* is the light arriving after scattering twice, all orders together are the geometric series *L₂ (1 + f_ms + f_ms² + …) = L₂ / (1 − f_ms)*. Each texel finds *L₂* and *f_ms* by marching 64 rays spread evenly over the sphere (20 steps each): *L₂* is the average sunlight scattered once towards the point with the uniform phase, and *f_ms* the average fraction of uniform light scattered back. The sky-view march multiplies the table's value by each point's scattering coefficient.
+
+### Drawing the sky
+
+The skybox's `AtmosphereFragmentMain` turns each pixel into a world direction, works out the two angles, and reads the sky-view table. The sun's disc is added on top: a disc of the real sun's angular size (0.533°) whose luminance delivers the sun's illuminance (illuminance over the solid angle it covers, about 1.5 billion cd/m² for a 100,000 lux sun), dimmed and reddened by the transmittance along the view ray, with its edge antialiased over a pixel. The output is clamped to 32,768, half the largest half float: the disc overflows the HDR target at all but very bright exposures, and an infinity would spread through bloom's sums. The tables are in cd/m², so only the exposure scales them; `SkyLight::Intensity` does not apply, and neither does the entity's rotation, since the sky turns with its sun.
+
+### Lighting surfaces
+
+The atmosphere lights surfaces as any environment does, through image-based lighting (see [Precomputation](#precomputation)), from environment maps made from its sky-view table: an `EnvironmentMaps` made for the `Atmosphere`. Its first pass (`AtmosphereToCube` in `Ibl.slang`) fills the environment cube's level 0 by reading the table in each texel's direction, exactly as the skybox does (`SkyViewLutUvForDirection`), and the usual passes make the mip chain, the specular cube and the irradiance cube from it.
+
+Three things differ from a panorama's maps:
+
+- **No sun's disc.** The scene's directional light is the sun's direct light already; a disc in the cube would light every surface with it a second time, through the specular and irradiance cubes. The cube holds the sky and the ground only.
+- **Smaller.** Without the disc the sky has no sharp detail, so the environment cube is 128² and the specular cube 64² (still six levels, down to 2²), a sixteenth of a panorama's texels. The 32² level that irradiance and rough reflections are summed over is unchanged, so the summing passes cost the same per output texel, over far fewer texels. Remaking the maps takes a fraction of a millisecond on a fast GPU, against a quarter of a second for a panorama.
+- **Remade, not made once.** A panorama's passes are made, run with `RunCommands`, which waits for the GPU, and thrown away. The atmosphere's are kept, with their descriptor sets, and `EnvironmentMaps::Update` records them into the frame's command list whenever `Atmosphere::Update` reports that the sky changed. The maps are shared by the frames in flight, with the same barriers as the tables. The BRDF lookup table never changes, and is made once.
+
+The maps are in cd/m² and world space, so the renderer reads them with an intensity of 1 and no rotation. Their brightness follows the sun: at sunset the sky's light dims and warms with it, and at night it is gone, leaving only the scene's own lights.
+
+Remaking the maps whenever the sun moves at all, rather than past some threshold, keeps their lighting exactly in step with the sky. A sun dragged in the editor remakes them every frame, which is affordable at their size; a game that moves its sun every frame would want them spread over several frames, a level or a face at a time.
+
+### The sun's light on surfaces
+
+The atmosphere's sun is a directional light whose intensity is its illuminance *above* the atmosphere. The light that reaches the scene has crossed the air on the way, so the renderer multiplies it by the transmittance from the viewer towards the sun, the same that dims and reddens its disc in the sky. Overhead that keeps about 94% of red and 76% of blue; two degrees above the horizon, through some twenty times as much air, a third of red and under 1% of blue, so a low sun lights the scene dim and orange. The renderer applies it only in atmosphere mode, and only to the light chosen as the sun (`FindSun`, the brightest directional light); other lights, and every other kind of sky, are unchanged.
+
+The transmittance is computed on the CPU (`ComputeSunTransmittance` in `Atmosphere.h`), not read from the transmittance table on the GPU. It is one ray, a 40-step march of optical depth exactly like the table's, done once per frame; reading the table back would cost a GPU round trip and arrive a frame or more late, and sampling it in the lighting shader would hide the light's real colour from the CPU, which picks the shadow-casting light by brightness and may need the colour for other things later. The price is that the atmosphere's constants exist twice, in `Atmosphere.slang` and `Atmosphere.cpp`; each points at the other, and a test checks that the CPU's result matches the table read back from the GPU.
+
+The planet's shadow is part of it. The sun's disc is 0.53° across, so the light does not stop the moment its centre reaches the horizon (which, from 10 m up, is about 0.1° below horizontal): the transmittance is scaled by the fraction of the disc still above the horizon, taken as linear in its centre's elevation, and is zero once the disc has set. Without that the scene's light would switch off in one frame as the sun crossed the horizon.
+
+Picking the shadow light comes after the dimming, so at sunset a second, weaker directional light can take the cascaded shadows from a sun that is now dimmer than it; a scene with one sun is not affected, and a sun below the horizon, lighting nothing, casts no shadows.
+
+### Not yet done
+
+These are the next steps, in order:
+
+- **Aerial perspective:** distant geometry hazed and tinted by the air between it and the eye, from a small 3D table of in-scattering and transmittance over the view frustum. It needs the sky-view table per view, at the camera's real altitude, which is when the camera's height starts to count.
+- **Clouds,** volumetric, as a layer of their own.
+- **Flying above the atmosphere.** The viewer is always at the ground; seeing the planet from space needs the sky marched per pixel outside the atmosphere, as Hillaire does.
+- **Limb darkening:** a real sun is darker towards its edge.
+
 ## Emission
 
 OpenPBR's emission is a luminance, `emission_luminance`, in nits (candela per square metre), tinted by `emission_color`. That is the unit of the light surfaces reflect, so emission is added to the reflected light *before* exposure and exposed with it, as a camera sees it: an emitter is brighter on screen in a dark scene, where the camera opens up, than in daylight, and a lamp that glows at night can all but vanish in sunshine. For reference, a phone screen is about 500 nits and a fluorescent tube about 10,000. The material's constants carry the product of luminance and color, which the emission color texture tints.
@@ -576,6 +665,7 @@ These checks were used during development, on both Vulkan and D3D12:
 - **FlightHelmet**, with several normal-mapped materials on one model.
 - **DamagedHelmet and the USD shader ball under a studio HDRI, and Sponza under an outdoor sky** ([Poly Haven](https://polyhaven.com), CC0), for image-based lighting: metals reflect their surroundings, roughness blurs reflections, and the skybox lines up with the reflections in the model. The environment and skybox come out identical on Vulkan and D3D12.
 - **The sphere grid under the default sky**, where the sky's gradient shows in the smooth metals.
+- **The atmosphere**, by a GPU test (`tests/Renderer/AtmosphereTests.cpp`) that makes the sky-view table and reads it back: with the sun 60° up, the zenith is blue at about 1,500 cd/m², the horizon brighter and paler, and the ground below about albedo / π of the sun's illuminance on it; with the sun 2° up, the horizon towards it is red and far brighter than away from it; with the sun 30° below the horizon, the sky is black. A third test makes the atmosphere's environment maps and reads back the irradiance on a wall: a few thousand lux with the sun 30° up, more facing the sun's side of the sky than away from it, and none at night. The skybox's drawing of the sky, and the lighting it gives surfaces, have not yet been checked by eye.
 - **Bloom**, with some of the grid's spheres and its emissive sphere moved among them, under an outdoor sky: at the viewer's chosen exposure the emitter's glow spreads over its neighbours, at EV100 8 it has a soft halo whose brightness falls off smoothly with distance, and at EV100 13 only a faint one. Identical on Vulkan and D3D12, with no validation messages, including after the window is resized.
 
 The OpenPBR change (tier 1 of [OpenPbrPlan](OpenPbrPlan.md)) was checked by unit tests of the material file and import mapping, and by evaluating the new formulas numerically: EON's analytic albedo matches its BRDF integrated over the hemisphere to within 0.05%, F82-tint with a white tint equals Schlick's Fresnel exactly, and the dielectric with the default index of refraction equals the previous `KHR_materials_specular` Fresnel exactly for any specular weight. It has not yet been compared by eye with reference scenes.
