@@ -397,6 +397,7 @@ TEST_CASE("Compiled clips round-trip", "[asset][file][animation]") {
    CHECK(rtm::vector_get_x(loaded.clip.GetRootMotion()[2].scale) == 1.0f);
    // Sorted by time.
    CHECK(std::vector(loaded.clip.GetEvents().begin(), loaded.clip.GetEvents().end()) == std::vector<pk::ClipEvent>{{.name = "Start", .time = 0.0f}, {.name = "FootDown", .time = 0.25f}});
+   CHECK(loaded.clip.GetWarpWindows().empty());
    CHECK_FALSE(loaded.clip.IsAdditive());
 }
 
@@ -410,16 +411,30 @@ TEST_CASE("Compiled additive clips round-trip as additive", "[asset][file][anima
 }
 
 
+TEST_CASE("Compiled clips keep their warp windows", "[asset][file][animation][warping]") {
+   const pk::ClipAsset clip = MakeClipAsset();
+   const std::vector<pk::ClipWarpWindow> windows = {{.name = "Ledge", .startTime = 0.1f, .endTime = 0.4f, .isRotationWarped = false}, {.name = "Land", .startTime = 0.4f, .endTime = 0.5f, .isTranslationWarped = false}};
+   const pk::Clip& source = clip.clip;
+   const pk::ClipAsset warped{
+      .name = clip.name,
+      .skeleton = clip.skeleton,
+      .clip = pk::Clip(source.GetDuration(), source.GetFrameCount(), {source.GetJoints().begin(), source.GetJoints().end()}, {source.GetRotations().begin(), source.GetRotations().end()}, {source.GetTranslations().begin(), source.GetTranslations().end()}, {source.GetScales().begin(), source.GetScales().end()}, {source.GetRootMotion().begin(), source.GetRootMotion().end()}, {}, false, windows),
+   };
+   const pk::ClipAsset loaded = pk::DeserializeAsset<pk::ClipAsset>(pk::SerializeAsset(s_Id, warped), s_Id);
+   CHECK(std::vector(loaded.clip.GetWarpWindows().begin(), loaded.clip.GetWarpWindows().end()) == windows);
+}
+
+
 TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file][animation]") {
    // The clip checks its tracks when it is made, so the bad one is made by hand: three frames
    // of scale starting at the second of three values.
    const std::vector<std::byte> good = pk::SerializeAsset(s_Id, MakeClipAsset());
    std::vector<std::byte> bad = good;
    // The second joint's scale track is the last 8 bytes of the joints. After them come the
-   // rotations, translations and scales, the root track (7 floats a frame) and the events
-   // (each a name's length and characters, and a time).
+   // rotations, translations and scales, the root track (7 floats a frame), the events (each a
+   // name's length and characters, and a time), the additive flag and the warp windows (none).
    const std::size_t events = 4 + (4 + 5 + 4) + (4 + 8 + 4);
-   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - (4 + 3 * 28) - events - 2 * 24;
+   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - (4 + 3 * 28) - events - 1 - 4 - 2 * 24;
    const std::size_t secondScaleFirst = joints + 24 + 16;
    CHECK(std::to_integer<int>(bad[secondScaleFirst]) == 0);
    bad[secondScaleFirst] = std::byte{1};

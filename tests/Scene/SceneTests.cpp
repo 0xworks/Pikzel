@@ -1002,6 +1002,56 @@ TEST_CASE("The animation system reports root motion and events, and can move ent
 }
 
 
+TEST_CASE("The animation system warps root motion to reach an Animator's warp target", "[Scene][animation][warping]") {
+   // The hip rises a metre a second for two seconds, all of it a warp window.
+   pk::ModelImportSettings settings;
+   settings.rootMotion = {.joint = "Hip", .mask = {.translationAxes = {false, true, false}, .rotation = pk::RootMotionRotation::None}};
+   settings.clips["Lift"].warpWindows = {{.name = "Top", .startTime = 0.0f, .endTime = 2.0f}};
+   pk::ImportedModel imported = ImportSkinnedLeg(settings);
+   REQUIRE(imported.clips[0].asset.clip.GetWarpWindows().size() == 1);
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   pk::AssetManager assets({}, backgroundJobs);
+   assets.Add(imported.skeletons[0].id, std::move(imported.skeletons[0].asset));
+   assets.Add(imported.clips[0].id, std::move(imported.clips[0].asset));
+   pk::Scene scene;
+   const pk::Entity modelRoot = pk::InstantiateModel(scene, imported.model.asset);
+   pk::Animator& animator = scene.Get<pk::Animator>(modelRoot);
+   animator.IsLooping = false;
+   // The skeleton's entity is turned and moved within the character, so the target, which is
+   // the character's, must be taken to where the skeleton's entity should then be.
+   const pk::Entity root = pk::FindAnimatedSkeleton(scene, modelRoot);
+   scene.Get<pk::Transform>(root) = {.Translation = rtm::vector_set(0.3f, 0.0f, 0.0f), .Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 1.2f)};
+   pk::JobPool jobs;
+   pk::AnimationSystem animation(assets, jobs);
+   animation.LoadAssets(scene);
+
+   // A ledge 3 m up and a metre to the side, facing a little to the left: the clip rises only 2 m,
+   // and never sideways or turning.
+   const rtm::quatf facing = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.5f);
+   animator.WarpTargets["Top"] = {.Translation = rtm::vector_set(1.0f, 3.0f, 0.0f), .Rotation = facing};
+   for (int step = 0; step < 4; ++step) {
+      animation.Update(scene, 0.5f);
+      animation.ApplyRootMotion(scene);
+   }
+   const pk::Transform& arrived = scene.Get<pk::Transform>(modelRoot);
+   CHECK_THAT(rtm::vector_get_x(arrived.Translation), WithinAbs(1.0f, 1e-4f));
+   CHECK_THAT(rtm::vector_get_y(arrived.Translation), WithinAbs(3.0f, 1e-4f));
+   CHECK_THAT(rtm::vector_get_z(arrived.Translation), WithinAbs(0.0f, 1e-4f));
+   CHECK_THAT(std::abs(rtm::vector_dot(rtm::quat_to_vector(arrived.Rotation), rtm::quat_to_vector(facing))), WithinAbs(1.0f, 1e-5f));
+
+   // Without a target of the window's name, the clip plays as authored.
+   animator.WarpTargets.clear();
+   animator.Time = 0.0f;
+   scene.Get<pk::Transform>(modelRoot) = {};
+   animation.Update(scene, 0.0f);
+   for (int step = 0; step < 4; ++step) {
+      animation.Update(scene, 0.5f);
+      animation.ApplyRootMotion(scene);
+   }
+   CHECK_THAT(rtm::vector_get_y(scene.Get<pk::Transform>(modelRoot).Translation), WithinAbs(2.0f, 1e-4f));
+}
+
+
 TEST_CASE("Root motion is taken from the skeleton's space to the Animator's", "[Scene][animation]") {
    // Character     the Animator
    //  └ Mount      turned 90 degrees about y, 1 m along x

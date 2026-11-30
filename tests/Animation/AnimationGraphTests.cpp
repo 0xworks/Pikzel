@@ -1088,6 +1088,41 @@ TEST_CASE("A Layered Blend lays its layer over its base through its mask, with t
 }
 
 
+TEST_CASE("A graph reports the warp windows of the clips that move the character, not of layers over them", "[animation][graph][layer][warping]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_ArmsId), 1.0f);
+   fixture.LinkToOutput(layered);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+
+   // Two clips of the one-joint skeleton, each moving forwards with a warp window over its
+   // second half.
+   const auto makeWarpedClip = [](const char* name) {
+      std::vector<pk::ClipJoint> joints(1);
+      return pk::Clip(2.0f, 3, std::move(joints), {}, {}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 0.0f, 1.0f), Translation(0.0f, 0.0f, 2.0f)}, {}, false, {pk::ClipWarpWindow{.name = name, .startTime = 1.0f, .endTime = 2.0f}});
+   };
+   const pk::Clip body = makeWarpedClip("Body");
+   const pk::Clip arms = makeWarpedClip("Arms");
+   const std::array<const pk::Clip*, 2> clips = {&body, &arms};
+   REQUIRE(compiled->GetClips()[0] == s_BodyId);
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // Before the windows, nothing.
+   instance.Update(clips, 0.5f);
+   CHECK(instance.GetWarps().empty());
+
+   // In them, only the base's: the layer's root motion is not the character's.
+   instance.Update(clips, 1.0f);
+   REQUIRE(instance.GetWarps().size() == 1);
+   const pk::AnimationGraphWarp& warp = instance.GetWarps()[0];
+   CHECK(warp.clip == 0);
+   CHECK(warp.window == 0);
+   CHECK_THAT(warp.span.startTime, WithinAbs(0.25f, s_Tolerance));
+   CHECK_THAT(warp.span.endTime, WithinAbs(0.75f, s_Tolerance));
+}
+
+
 TEST_CASE("A Layered Blend with no mask blends every joint, and plays its layer only when it shows", "[animation][graph][layer]") {
    AnimationGraphFixture fixture;
    const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_WalkId), 0.0f);

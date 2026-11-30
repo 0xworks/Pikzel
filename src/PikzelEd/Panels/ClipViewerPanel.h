@@ -40,7 +40,8 @@ struct SceneView;
 
 // Plays one clip on its character, away from the scene being edited, with the controls for
 // looking at it closely: playing forwards and backwards, scrubbing, stepping a frame at a time,
-// and authoring the clip's events. Double-clicking a clip in the asset browser opens it here.
+// and authoring the clip's events and warp windows. Double-clicking a clip in the asset browser
+// opens it here.
 //
 // The preview is a scene of its own
 // ---------------------------------
@@ -58,16 +59,18 @@ struct SceneView;
 // that, and will be worth doing once something more than a preview needs it. The renderer is
 // made the first time a clip is opened, so a viewer never used costs nothing.
 //
-// Events
-// ------
-// Clip events are authored in the import settings of the model the clip came from (glTF and
-// FBX cannot carry them), as times in seconds. The viewer edits a copy of the clip's events:
-// they are drawn on the timeline as they are edited, and saved to the model's .meta file and
-// compiled in only when applied, as the asset browser applies its settings. They have an undo
-// history of their own (see SnapshotHistory and RecordEdit), which Ctrl+Z and Ctrl+Y step
-// through while the panel has the focus. Applying asks the
-// editor, through onCompile, to compile the model, which it does in the background, reloading
-// what changed once it is done. While the model is being compiled, its events cannot be applied.
+// Events and warp windows
+// -----------------------
+// Clip events, and warp windows (stretches of the clip whose root motion gameplay may bend, see
+// Animation/MotionWarping.h), are authored in the import settings of the model the clip came
+// from (glTF and FBX cannot carry them), as times in seconds. Together they are the clip's
+// markers. The viewer edits a copy of them: they are drawn on the timeline as they are edited,
+// and saved to the model's .meta file and compiled in only when applied, as the asset browser
+// applies its settings. They share one undo history (see SnapshotHistory and RecordEdit), which
+// Ctrl+Z and Ctrl+Y step through while the panel has the focus, since an edit that moves an
+// event and then a window is one sequence of work on one clip. Applying asks the editor,
+// through onCompile, to compile the model, which it does in the background, reloading what
+// changed once it is done. While the model is being compiled, its markers cannot be applied.
 //
 // Root motion
 // -----------
@@ -92,6 +95,14 @@ struct SceneView;
 class ClipViewerPanel final : public Panel {
 public:
    using CompileCallback = std::function<void(AssetId)>;
+
+   // What the viewer authors on a clip: its events and warp windows, as in its import settings.
+   struct Markers {
+      std::vector<ClipEvent> events;
+      std::vector<ClipWarpWindow> warpWindows;
+
+      bool operator==(const Markers&) const = default;
+   };
 
    // jobs is the pool the preview's character is posed on, which must outlive the panel.
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
@@ -120,13 +131,22 @@ private:
    void DrawToolbar(const Clip& clip);
    void DrawPreview(const Clip& clip, float height);
    void DrawTimeline(const Clip& clip);
-   void DrawEvents(const Clip& clip);
+   // The buttons for adding markers and applying them, and the lists of events and windows.
+   void DrawMarkers(const Clip& clip);
+   void DrawEventTable(const Clip& clip);
+   void DrawWarpWindowTable(const Clip& clip);
    void HandleShortcuts(const Clip& clip);
-   // Keeps the edited events in step with the model's saved settings, which another panel, or
+   // Keeps the edited markers in step with the model's saved settings, which another panel, or
    // an earlier apply, may have changed.
-   void SyncEvents();
-   void ApplyEvents();
-   // Records the edited events as an undo step, if they changed and no edit is under way.
+   void SyncMarkers();
+   void ApplyMarkers();
+   // Adds an event, or a warp window, at seconds, and selects it.
+   void AddEvent(float seconds);
+   void AddWarpWindow(const Clip& clip, float seconds);
+   // Selecting an event deselects any window, and the other way round, and shows its list.
+   void SelectEvent(std::size_t index);
+   void SelectWarpWindow(std::size_t index);
+   // Records the edited markers as an undo step, if they changed and no edit is under way.
    void RecordEdit();
    void Undo();
    void Redo();
@@ -205,17 +225,38 @@ private:
    std::deque<Breadcrumb> m_Trail;
    float m_SinceLastBreadcrumb = 0.0f;
 
-   // The clip's events as being edited, and as last saved, to tell whether there is anything
+   // The clip's markers as being edited, and as last saved, to tell whether there is anything
    // to apply.
-   std::vector<ClipEvent> m_EditedEvents;
-   std::vector<ClipEvent> m_SavedEvents;
-   // The edited events' undo history (see SnapshotHistory), and the name of the step the next
+   Markers m_Edited;
+   Markers m_Saved;
+   // The edited markers' undo history (see SnapshotHistory), and the name of the step the next
    // RecordEdit records, if a button gave it one this frame.
-   SnapshotHistory<std::vector<ClipEvent>> m_History;
+   SnapshotHistory<Markers> m_History;
    std::string m_EditDescription;
-   // The event selected in the list, or dragged on the timeline.
+   // The event, or warp window, selected in its list or on the timeline; at most one of them.
    std::optional<std::size_t> m_SelectedEvent;
+   std::optional<std::size_t> m_SelectedWarpWindow;
+   // The event dragged on the timeline.
    std::optional<std::size_t> m_DraggedEvent;
+   // A warp window dragged on the timeline: by its start, its end, or the whole of it, held
+   // offset seconds after its start.
+   enum class WarpWindowPart : uint8_t {
+      Start,
+      End,
+      Whole,
+   };
+   struct DraggedWarpWindow {
+      std::size_t index = 0;
+      WarpWindowPart part = WarpWindowPart::Whole;
+      float offset = 0.0f;
+   };
+   std::optional<DraggedWarpWindow> m_DraggedWarpWindow;
+   // Which list to bring to the front next frame, once something in it is selected elsewhere.
+   enum class MarkerList : uint8_t {
+      Events,
+      WarpWindows,
+   };
+   std::optional<MarkerList> m_ShownList;
    bool m_IsApplyRequested = false;
    // The name of the last event the clip passed while playing.
    std::string m_LastEvent;

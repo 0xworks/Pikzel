@@ -102,6 +102,13 @@ struct Animator {
    // point that is no entity (a spot on a wall a hand reaches for). They take precedence over
    // Targets, as what gameplay asks for now. Not saved: they are gameplay's to keep.
    std::map<std::string, Transform> TargetTransforms;
+   // Where the character should be when a warp window of each name ends, in world space, set by
+   // gameplay before a move whose clip has warp windows (see Animation/MotionWarping.h): the top
+   // of the wall measured for a climb, say. The transform is the Animator entity's, as it should
+   // be at the window's end: its position, and which way it faces. Its scale is ignored. A
+   // window with no target of its name plays as authored. Not saved, and not cleared by the
+   // animation system: gameplay removes a target once the move is done with it.
+   std::map<std::string, Transform> WarpTargets;
 
    // How far through the clip it is, from 0 (its start) to 1 (its end). Setting it moves the
    // clip there, as scrubbing a timeline does, without counting as playback. Not used with a

@@ -573,6 +573,29 @@ SetAnimatorTarget(ScriptContext* context, const uint64_t entity, const char* nam
    });
 }
 
+
+int32_t
+SetAnimatorWarpTarget(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const ScriptVector3* position, const ScriptQuaternion* rotation) {
+   return CallSafely("SetAnimatorWarpTarget", 0, [&] {
+      std::string_view window;
+      Animator* animator = ResolveAnimator(context, entity, name, length, window);
+      if (animator == nullptr) {
+         return 0;
+      }
+      if (position == nullptr) {
+         animator->WarpTargets.erase(std::string(window));
+         return 1;
+      }
+      if (rotation == nullptr || !IsFinite({position->x, position->y, position->z, rotation->x, rotation->y, rotation->z, rotation->w})) {
+         return 0;
+      }
+      // Normalized by the animation system when it is used, as a Quaternion input is.
+      const Transform target{.Translation = rtm::vector_set(position->x, position->y, position->z), .Rotation = rtm::quat_set(rotation->x, rotation->y, rotation->z, rotation->w)};
+      animator->WarpTargets.insert_or_assign(std::string(window), target);
+      return 1;
+   });
+}
+
 }
 
 
@@ -607,6 +630,7 @@ SetScriptComponentApiFunctions(NativeApi& api) {
    api.setAnimatorQuaternion = &SetAnimatorQuaternion;
    api.fireAnimatorTrigger = &FireAnimatorTrigger;
    api.setAnimatorTarget = &SetAnimatorTarget;
+   api.setAnimatorWarpTarget = &SetAnimatorWarpTarget;
 }
 
 }

@@ -3,6 +3,7 @@
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/RootMotion.h"
@@ -104,6 +105,26 @@ FindTargetTransform(const Scene& scene, const Animator& animator, const std::str
       return std::nullopt;
    }
    return scene.ComputeWorldTransform(entity);
+}
+
+
+// The target of the warp window named name (see "Motion warping" in AnimationSystem.h), as the
+// root motion of the skeleton's entity should leave it: in the skeleton's model space as it
+// stands now. Nothing if gameplay has set no target of that name.
+//
+// The target T is a world transform for the Animator's entity. The skeleton's entity hangs below
+// it by S (the Transforms between them combined), so it should end at S then T, and relative to
+// its world transform now, W, that is (S then T) then inverse(W).
+std::optional<rtm::vqvf>
+FindWarpTarget(const Scene& scene, const Animator& animator, const Entity animatorEntity, const Entity skeletonEntity, const std::string& name) {
+   const auto target = animator.WarpTargets.find(name);
+   if (target == animator.WarpTargets.end()) {
+      return std::nullopt;
+   }
+   const Transform toAnimator = skeletonEntity == animatorEntity ? Transform{} : FindTransformToAncestor(scene, skeletonEntity, animatorEntity);
+   const Transform world{.Translation = target->second.Translation, .Rotation = rtm::quat_normalize(target->second.Rotation)};
+   const Transform model = RelativeTransform(CombineTransforms(toAnimator, world), scene.ComputeWorldTransform(skeletonEntity), Transform{});
+   return rtm::vqv_set(model.Rotation, model.Translation, rtm::vector_set(1.0f));
 }
 
 }
@@ -587,6 +608,14 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
       const PlaybackSpan span{.startTime = startTime, .endTime = animator.Time, .loopCount = step.loopCount, .isBackwards = speed * deltaTime < 0.0f};
 
       animator.RootMotion = GetRootMotion(clip, span);
+      if (!animator.WarpTargets.empty()) {
+         if (const std::optional<uint32_t> window = FindWarpWindow(clip, span)) {
+            const ClipWarpWindow& warp = clip.GetWarpWindows()[*window];
+            if (const std::optional<rtm::vqvf> target = FindWarpTarget(scene, animator, character.entity, character.skeletonEntity, warp.name)) {
+               animator.RootMotion = WarpRootMotion(clip, warp, span, animator.RootMotion, *target);
+            }
+         }
+      }
       scratch.crossedEvents.clear();
       FindCrossedEvents(clip, span, scratch.crossedEvents);
       for (const uint32_t event : scratch.crossedEvents) {
@@ -637,6 +666,16 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
       // The Animator's speed scales the graph's time, as it scales its clip's.
       instance.Update(player.clips, deltaTime * animator.Speed * animator.PlaybackRate);
       animator.RootMotion = instance.GetRootMotion();
+      if (!animator.WarpTargets.empty()) {
+         for (const AnimationGraphWarp& warp : instance.GetWarps()) {
+            const Clip& clip = *player.clips[warp.clip];
+            const ClipWarpWindow& window = clip.GetWarpWindows()[warp.window];
+            if (const std::optional<rtm::vqvf> target = FindWarpTarget(scene, animator, character.entity, character.skeletonEntity, window.name)) {
+               animator.RootMotion = WarpRootMotion(clip, window, warp.span, animator.RootMotion, *target);
+               break;
+            }
+         }
+      }
       for (const AnimationGraphEvent& event : instance.GetEvents()) {
          if (event.kind == AnimationGraphEventKind::Clip) {
             animator.Events.push_back({.name = player.clips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
@@ -721,7 +760,7 @@ AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willAppl
          if (pose.ModelPose.empty()) {
             return;
          }
-         Character character{.animator = &animator, .pose = &pose, .skeletonEntity = skeletonEntity, .skeleton = RequestSkeleton(pose.Skeleton).Get()};
+         Character character{.animator = &animator, .entity = entity, .pose = &pose, .skeletonEntity = skeletonEntity, .skeleton = RequestSkeleton(pose.Skeleton).Get()};
          // With nothing to play yet, the skeleton stays at rest.
          const bool isPlaying = animator.Graph.IsNull() ? GatherClip(animator, pose.Skeleton, *character.skeleton, character) : GatherGraph(scene, entity, animator, pose.Skeleton, *character.skeleton, character);
          if (isPlaying) {

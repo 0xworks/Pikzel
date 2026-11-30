@@ -49,7 +49,7 @@ namespace {
 // 27: animation graph transitions' condition groups.
 // 28: animation graph state machines' Entry choices and Exits.
 // 29: animation graph One Shot nodes.
-constexpr uint32_t s_AssetFileVersion = 29;
+constexpr uint32_t s_AssetFileVersion = 30;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -731,6 +731,15 @@ WriteData(BinaryWriter& writer, const ClipAsset& asset) {
       writer.Write(event.time);
    }
    writer.Write(static_cast<uint8_t>(clip.IsAdditive()));
+
+   writer.WriteCount(clip.GetWarpWindows().size());
+   for (const ClipWarpWindow& window : clip.GetWarpWindows()) {
+      writer.WriteString(window.name);
+      writer.Write(window.startTime);
+      writer.Write(window.endTime);
+      writer.Write(static_cast<uint8_t>(window.isTranslationWarped));
+      writer.Write(static_cast<uint8_t>(window.isRotationWarped));
+   }
 }
 
 
@@ -769,9 +778,19 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
    }
    const bool isAdditive = ReadFlag(reader);
 
+   // A warp window is at least its name's length, its two times and its two flags.
+   std::vector<ClipWarpWindow> warpWindows(reader.ReadCount(sizeof(uint32_t) + 2 * sizeof(float) + 2));
+   for (ClipWarpWindow& window : warpWindows) {
+      window.name = reader.ReadString();
+      window.startTime = reader.Read<float>();
+      window.endTime = reader.Read<float>();
+      window.isTranslationWarped = ReadFlag(reader);
+      window.isRotationWarped = ReadFlag(reader);
+   }
+
    // The clip checks its own tracks and events.
    try {
-      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), isAdditive);
+      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), isAdditive, std::move(warpWindows));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

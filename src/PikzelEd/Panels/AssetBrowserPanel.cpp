@@ -509,23 +509,31 @@ DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& mod
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::Text("%zu event%s, edited in the clip viewer", settings.events.size(), settings.events.size() == 1 ? "" : "s");
    }
+   if (!settings.warpWindows.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::Text("%zu warp window%s, edited in the clip viewer", settings.warpWindows.size(), settings.warpWindows.size() == 1 ? "" : "s");
+   }
 }
 
 
-// Gives the settings being edited the clips' events as saved. The clip viewer edits and saves
-// events itself, so the copy here follows the saved ones: applying it then neither applies nor
-// undoes changes made there.
+// Gives the settings being edited the clips' events and warp windows as saved. The clip viewer
+// edits and saves them itself, so the copy here follows the saved ones: applying it then neither
+// applies nor undoes changes made there.
 void
 SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
    for (auto clip = edited.clips.begin(); clip != edited.clips.end();) {
       const auto savedClip = saved.clips.find(clip->first);
       clip->second.events = savedClip != saved.clips.end() ? savedClip->second.events : std::vector<ClipEvent>{};
+      clip->second.warpWindows = savedClip != saved.clips.end() ? savedClip->second.warpWindows : std::vector<ClipWarpWindow>{};
       // A clip's settings are kept only while there is something in them.
       clip = clip->second == ClipImportSettings{} ? edited.clips.erase(clip) : std::next(clip);
    }
    for (const auto& [name, clip] : saved.clips) {
       if (!clip.events.empty()) {
          edited.clips[name].events = clip.events;
+      }
+      if (!clip.warpWindows.empty()) {
+         edited.clips[name].warpWindows = clip.warpWindows;
       }
    }
 }

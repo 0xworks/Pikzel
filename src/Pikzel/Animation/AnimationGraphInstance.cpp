@@ -1,6 +1,7 @@
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
@@ -15,6 +16,7 @@
 #include <format>
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace Pikzel {
 
@@ -160,6 +162,8 @@ void
 AnimationGraphInstance::Update(const std::span<const Clip* const> clips, const float deltaTime) {
    CheckClipCount(*m_Graph, clips);
    m_Events.clear();
+   m_Warps.clear();
+   m_IsRootMotionUsed = true;
    m_RootMotion = m_Graph->GetRoot() == NoAnimationNode ? rtm::vqv_identity() : UpdateNode(m_Graph->GetRoot(), clips, deltaTime, nullptr);
    const std::span<const AnimationGraphInput> inputs = m_Graph->GetInputs();
    for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -224,6 +228,12 @@ AnimationGraphInstance::GetRootMotion() const {
 std::span<const AnimationGraphEvent>
 AnimationGraphInstance::GetEvents() const {
    return m_Events;
+}
+
+
+std::span<const AnimationGraphWarp>
+AnimationGraphInstance::GetWarps() const {
+   return m_Warps;
 }
 
 
@@ -479,13 +489,17 @@ AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const C
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
       const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
       if (GetBlendWeight(node) > NegligibleBlendWeight) {
+         const bool wasRootMotionUsed = std::exchange(m_IsRootMotionUsed, false);
          UpdateNode(node.inputs[1], clips, deltaTime, nullptr);
+         m_IsRootMotionUsed = wasRootMotionUsed;
       }
       return rootMotion;
    }
    if (node.kind == AnimationNodeKind::OneShot) {
       const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+      const bool wasRootMotionUsed = std::exchange(m_IsRootMotionUsed, false);
       UpdateOneShot(node, clips, deltaTime);
+      m_IsRootMotionUsed = wasRootMotionUsed;
       return rootMotion;
    }
    if (node.kind == AnimationNodeKind::BlendSpace) {
@@ -599,6 +613,11 @@ AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const Clip& cli
    FindCrossedEvents(clip, span, m_CrossedEvents);
    for (const uint32_t event : m_CrossedEvents) {
       m_Events.push_back({.clip = node.clip, .event = event});
+   }
+   if (m_IsRootMotionUsed) {
+      if (const std::optional<uint32_t> window = FindWarpWindow(clip, span)) {
+         m_Warps.push_back({.clip = node.clip, .window = *window, .span = span});
+      }
    }
    // Qualified, as the member GetRootMotion would otherwise hide the free function.
    return Pikzel::GetRootMotion(clip, span);

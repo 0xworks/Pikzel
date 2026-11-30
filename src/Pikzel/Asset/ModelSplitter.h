@@ -61,6 +61,9 @@ struct ClipImportSettings {
    // Times in seconds from the clip's start. Events outside the clip are moved to its nearest
    // end, and reported.
    std::vector<ClipEvent> events;
+   // Stretches of the clip whose root motion gameplay may warp (see Animation/MotionWarping.h).
+   // Times in seconds; a window reaching outside the clip is cut to it, and reported.
+   std::vector<ClipWarpWindow> warpWindows;
 
    bool operator==(const ClipImportSettings&) const = default;
 };

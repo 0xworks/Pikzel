@@ -733,7 +733,8 @@ RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& source,
       rootMotion.push_back(RetargetRootMotion(retarget, motion));
    }
    std::vector<ClipEvent> events(clip.GetEvents().begin(), clip.GetEvents().end());
-   Clip retargeted(clip.GetDuration(), frameCount, std::move(joints), std::move(rotations), std::move(translations), {}, std::move(rootMotion), std::move(events));
+   std::vector<ClipWarpWindow> warpWindows(clip.GetWarpWindows().begin(), clip.GetWarpWindows().end());
+   Clip retargeted(clip.GetDuration(), frameCount, std::move(joints), std::move(rotations), std::move(translations), {}, std::move(rootMotion), std::move(events), false, std::move(warpWindows));
    return clip.IsAdditive() ? MakeAdditiveClip(retargeted, target.GetRestPose()) : retargeted;
 }
 

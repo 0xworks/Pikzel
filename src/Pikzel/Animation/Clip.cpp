@@ -65,7 +65,7 @@ SampleTrack(const ClipTrack& track, const std::span<const T> values, const Frame
 }
 
 
-Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events, const bool isAdditive)
+Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events, const bool isAdditive, std::vector<ClipWarpWindow> warpWindows)
 : m_Duration(duration)
 , m_FrameCount(frameCount)
 , m_Joints(std::move(joints))
@@ -74,7 +74,8 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
 , m_Scales(std::move(scales))
 , m_RootMotion(std::move(rootMotion))
 , m_Events(std::move(events))
-, m_IsAdditive(isAdditive) {
+, m_IsAdditive(isAdditive)
+, m_WarpWindows(std::move(warpWindows)) {
    if (m_FrameCount == 0) {
       throw std::invalid_argument("A clip must have at least one frame");
    }
@@ -99,6 +100,12 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
    }
    // Stable, so that events at the same time keep the order they were authored in.
    std::ranges::stable_sort(m_Events, {}, &ClipEvent::time);
+   for (const ClipWarpWindow& window : m_WarpWindows) {
+      if (!(window.startTime >= 0.0f && window.startTime <= window.endTime && window.endTime <= m_Duration)) {
+         throw std::invalid_argument(std::format("Warp window '{}' runs from {} to {} seconds, which is not a stretch of a clip of {}", window.name, window.startTime, window.endTime, m_Duration));
+      }
+   }
+   std::ranges::stable_sort(m_WarpWindows, {}, &ClipWarpWindow::startTime);
 }
 
 
@@ -159,6 +166,12 @@ Clip::HasRootMotion() const {
 std::span<const ClipEvent>
 Clip::GetEvents() const {
    return m_Events;
+}
+
+
+std::span<const ClipWarpWindow>
+Clip::GetWarpWindows() const {
+   return m_WarpWindows;
 }
 
 
@@ -250,7 +263,8 @@ MakeAdditiveClip(const Clip& clip, const std::span<const rtm::vqvf> reference) {
 
    std::vector<rtm::vqvf> rootMotion(clip.GetRootMotion().begin(), clip.GetRootMotion().end());
    std::vector<ClipEvent> events(clip.GetEvents().begin(), clip.GetEvents().end());
-   return Clip(clip.GetDuration(), clip.GetFrameCount(), std::vector<ClipJoint>(joints.begin(), joints.end()), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), true);
+   std::vector<ClipWarpWindow> warpWindows(clip.GetWarpWindows().begin(), clip.GetWarpWindows().end());
+   return Clip(clip.GetDuration(), clip.GetFrameCount(), std::vector<ClipJoint>(joints.begin(), joints.end()), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), true, std::move(warpWindows));
 }
 
 }
