@@ -242,6 +242,7 @@ Editor::Editor(const EditorSettings& settings)
       CompileChangedAssets();
    });
    GraphPanel* graphs = graphPanel.get();
+   m_GraphPanel = graphs;
    auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_FrameJobs, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
       CompileAssets({&source, 1});
    });
@@ -413,10 +414,23 @@ Editor::~Editor() {
 
 EditorExit
 Editor::Run() {
-   while (!m_Window.ShouldClose() && !m_ExitRequest) {
+   while (!m_ExitRequest) {
       // Each pass round the loop is a frame, minimised ones included (see docs/Profiling.md).
       PKZL_PROFILE_FRAME();
       Window::PollEvents();
+
+      // Closing the window is File > Exit: with unsaved changes the window stays open, and is
+      // brought back if minimised, to ask about them.
+      if (m_Window.ShouldClose()) {
+         m_Window.CancelClose();
+         if (GetUnsavedDocuments(LeaveSceneRequest::Kind::Quit).empty()) {
+            break;
+         }
+         RequestLeaveScene(LeaveSceneRequest::Kind::Quit);
+         if (m_Window.IsMinimized()) {
+            m_Window.Restore();
+         }
+      }
 
       // Sources may have been changed by other programs while the editor was in the
       // background. Checking only when it comes back keeps the check off every frame.
@@ -448,6 +462,7 @@ Editor::Run() {
       m_Viewport->SetCapturesOnClick(IsPlaying() && !m_SceneDocument.world.IsPaused() && !m_SceneDocument.context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
       m_ImGui.BeginFrame();
       DrawUi();
+      UpdateTitle();
       UpdateInputCapture(isEscapePressed);
       // Escape belongs to the editor while the game has the input: it is how to get it back.
       // F8 too, which switches between the game and editor cameras (see DrawMenuBar).
@@ -525,6 +540,7 @@ Editor::SaveScene(const std::filesystem::path& path) {
    RecordAllPrefabOverrides();
    Pikzel::SaveScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath);
    m_SceneDocument.path = absolutePath;
+   m_SceneDocument.history.MarkSaved();
    UpdateTitle();
    PKZL_LOG_INFO("Saved scene to '{}'", Filesystem::ToUtf8(m_SceneDocument.path));
 
@@ -549,6 +565,157 @@ Editor::SaveScene(const std::filesystem::path& path) {
       TryFileAction([&] {
          SetStartupScene(m_SceneDocument.sourceId);
       });
+   }
+}
+
+
+// Scenes are usually kept in the project's Assets folder, alongside what they use.
+void
+Editor::SaveSceneAs() {
+   static constexpr std::array filters = {FileFilter{.name = "Pikzel scene", .extensions = "pkscene"}};
+   const std::filesystem::path directory = m_SceneDocument.path.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_SceneDocument.path.parent_path();
+   const std::string name = m_SceneDocument.path.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_SceneDocument.path.stem());
+   if (auto path = m_FileDialogs.Save(filters, directory, name)) {
+      // Not every platform's dialog adds the extension of the chosen filter.
+      if (!path->has_extension()) {
+         *path += SceneFileExtension;
+      }
+      SaveScene(*path);
+   }
+}
+
+
+bool
+Editor::IsSceneModified() const {
+   return !(IsPlaying() ? m_EditHistory : m_SceneDocument.history).IsSaved();
+}
+
+
+// Graphs and the prefab editor's prefab are documents of their own, which stay open when the
+// scene is replaced, so only closing the editor would lose them. Other asset editors (the clip
+// viewer, material editor and so on) are not asked about: their edits are applied, not saved.
+std::vector<std::string>
+Editor::GetUnsavedDocuments(const LeaveSceneRequest::Kind kind) const {
+   std::vector<std::string> names;
+   if (IsSceneModified()) {
+      names.push_back(m_SceneDocument.GetName());
+   }
+   if (kind == LeaveSceneRequest::Kind::CloseProject || kind == LeaveSceneRequest::Kind::Quit) {
+      if (m_PrefabEditor->IsModified()) {
+         names.push_back(m_PrefabEditor->GetPrefabName());
+      }
+      std::ranges::move(m_GraphPanel->GetUnsavedNames(), std::back_inserter(names));
+   }
+   return names;
+}
+
+
+void
+Editor::RequestLeaveScene(const LeaveSceneRequest::Kind kind, std::filesystem::path path) {
+   if (m_LeaveSceneRequest) {
+      return;
+   }
+   m_LeaveSceneRequest = LeaveSceneRequest{
+      .kind = kind,
+      .path = std::move(path),
+      .answer = GetUnsavedDocuments(kind).empty() ? LeaveSceneRequest::Answer::Discard : LeaveSceneRequest::Answer::Waiting,
+   };
+}
+
+
+// Shown while a leave request waits for an answer. The answer is acted on with the file actions
+// at the next frame (see RunLeaveSceneRequest), since saving may need a file dialog. One answer
+// covers every document listed: asking about each in turn would be slower, and rarely wanted.
+void
+Editor::DrawUnsavedChangesPopup() {
+   static constexpr const char* popup = "Unsaved Changes";
+   const bool isWaiting = m_LeaveSceneRequest && m_LeaveSceneRequest->answer == LeaveSceneRequest::Answer::Waiting;
+   if (isWaiting && !ImGui::IsPopupOpen(popup)) {
+      ImGui::OpenPopup(popup);
+   }
+   if (!ImGui::BeginPopupModal(popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      return;
+   }
+   const std::vector<std::string> names = m_LeaveSceneRequest ? GetUnsavedDocuments(m_LeaveSceneRequest->kind) : std::vector<std::string>();
+   if (names.size() == 1) {
+      ImGui::TextUnformatted(std::format("'{}' has changes that have not been saved.", names.front()).c_str());
+   } else {
+      ImGui::TextUnformatted("These have changes that have not been saved:");
+      for (const std::string& name : names) {
+         ImGui::BulletText("%s", name.c_str());
+      }
+   }
+   if (IsPlaying() && IsSceneModified()) {
+      ImGui::TextUnformatted("Saving stops play first, and saves the scene as it was before play.");
+   }
+   ImGui::Spacing();
+   const auto answer = [this](const LeaveSceneRequest::Answer answer) {
+      if (m_LeaveSceneRequest) {
+         m_LeaveSceneRequest->answer = answer;
+      }
+      ImGui::CloseCurrentPopup();
+   };
+   if (ImGui::Button("Save")) {
+      answer(LeaveSceneRequest::Answer::Save);
+   }
+   ImGui::SameLine();
+   if (ImGui::Button("Discard")) {
+      answer(LeaveSceneRequest::Answer::Discard);
+   }
+   ImGui::SameLine();
+   if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      m_LeaveSceneRequest.reset();
+      ImGui::CloseCurrentPopup();
+   }
+   ImGui::EndPopup();
+}
+
+
+void
+Editor::RunLeaveSceneRequest() {
+   if (!m_LeaveSceneRequest || m_LeaveSceneRequest->answer == LeaveSceneRequest::Answer::Waiting) {
+      return;
+   }
+   const LeaveSceneRequest request = *std::exchange(m_LeaveSceneRequest, std::nullopt);
+   if (request.answer == LeaveSceneRequest::Answer::Save) {
+      if (IsSceneModified()) {
+         // The scene being played is not the one being edited (see the File menu's Save).
+         Stop();
+         TryFileAction([&] {
+            if (m_SceneDocument.path.empty()) {
+               SaveSceneAs();
+            } else {
+               SaveScene(m_SceneDocument.path);
+            }
+         });
+      }
+      if (request.kind == LeaveSceneRequest::Kind::CloseProject || request.kind == LeaveSceneRequest::Kind::Quit) {
+         if (m_PrefabEditor->IsModified()) {
+            m_PrefabEditor->Save();
+         }
+         m_GraphPanel->SaveAll();
+      }
+      // Failures have been reported. A cancelled dialog has not, as the user knows.
+      if (const std::vector<std::string> unsaved = GetUnsavedDocuments(request.kind); !unsaved.empty()) {
+         PKZL_LOG_WARN("Not saved, so left open: {}", unsaved);
+         return;
+      }
+   }
+   switch (request.kind) {
+      case LeaveSceneRequest::Kind::NewScene:
+         NewScene();
+         break;
+      case LeaveSceneRequest::Kind::OpenScene:
+         TryFileAction([&] {
+            OpenScene(request.path);
+         });
+         break;
+      case LeaveSceneRequest::Kind::CloseProject:
+         m_ExitRequest = EditorExit::CloseProject;
+         break;
+      case LeaveSceneRequest::Kind::Quit:
+         m_ExitRequest = EditorExit::Quit;
+         break;
    }
 }
 
@@ -1319,7 +1486,12 @@ Editor::UpdateInputCapture(const bool escapePressed) {
 // The title is still set when the editor draws its own title bar: the taskbar and Alt+Tab show it.
 void
 Editor::UpdateTitle() {
-   m_Window.SetTitle(std::format("{}{} - PikzelEd", m_SceneDocument.GetName(), IsPlaying() ? " [Playing]" : ""));
+   // A * after the name marks unsaved changes, as in most editors.
+   std::string title = std::format("{}{}{} - PikzelEd", m_SceneDocument.GetName(), IsSceneModified() ? "*" : "", IsPlaying() ? " [Playing]" : "");
+   if (title != m_Title) {
+      m_Window.SetTitle(title);
+      m_Title = std::move(title);
+   }
 }
 
 
@@ -1469,6 +1641,7 @@ Editor::DrawUi() {
       panel->Draw(m_SceneDocument.context);
    }
    RunPrefabRequest();
+   DrawUnsavedChangesPopup();
    // Windows appearing for the first time take the focus, so the last panel drawn would
    // otherwise be the tab shown in a node it shares.
    if (m_IsViewportFocusRequested) {
@@ -1542,7 +1715,7 @@ Editor::DrawMenuBar() {
    const float menusLeft = ImGui::GetCursorScreenPos().x;
    if (BeginMenuBarMenu("File")) {
       if (ImGui::MenuItem(PKZL_ICON_FILE_PLUS " New Scene")) {
-         NewScene();
+         RequestLeaveScene(LeaveSceneRequest::Kind::NewScene);
       }
       if (ImGui::MenuItem(PKZL_ICON_FOLDER_OPEN " Open Scene...")) {
          m_FileAction = FileAction::Open;
@@ -1572,11 +1745,11 @@ Editor::DrawMenuBar() {
       ImGui::SetItemTooltip("Saves the viewport's view as the picture the launcher shows for this project");
       ImGui::Separator();
       if (ImGui::MenuItem(PKZL_ICON_FOLDER_SIMPLE_MINUS " Close Project")) {
-         m_ExitRequest = EditorExit::CloseProject;
+         RequestLeaveScene(LeaveSceneRequest::Kind::CloseProject);
       }
       ImGui::SetItemTooltip("Back to the launcher, to choose another project");
       if (ImGui::MenuItem(PKZL_ICON_SIGN_OUT " Exit")) {
-         m_ExitRequest = EditorExit::Quit;
+         RequestLeaveScene(LeaveSceneRequest::Kind::Quit);
       }
       ImGui::EndMenu();
    }
@@ -1692,7 +1865,7 @@ Editor::DrawMenuBar() {
    // The scene's name, muted, after the menus, as other editors show the open document. Only
    // when it fits before the play controls; the taskbar shows it anyway.
    {
-      const std::string sceneName = m_SceneDocument.GetName();
+      const std::string sceneName = IsSceneModified() ? m_SceneDocument.GetName() + "*" : m_SceneDocument.GetName();
       const float spacing = 16_lp;
       const ImVec2 textSize = ImGui::CalcTextSize(sceneName.c_str());
       if (menusRight + spacing + textSize.x + spacing <= playControls.minX) {
@@ -1881,53 +2054,60 @@ Editor::DrawStatus(const float leftX, const float rightX) {
 // about keys and buttons released over the dialog: the Ctrl of Ctrl+S, or the mouse button that
 // clicked the dialog's OK. ImGui would go on thinking they were held down. Its input state is
 // cleared afterwards so that it starts afresh.
+//
+// Opening a scene replaces the one open, so it is a leave request, asking about unsaved changes
+// first. A prefab opens in the prefab editor, which asks about its own, and leaves the scene be.
 void
 Editor::RunFileAction() {
+   const auto openScene = [this](const std::filesystem::path& path) {
+      if (path.extension() == PrefabFileExtension) {
+         TryFileAction([&] {
+            OpenScene(path);
+         });
+      } else {
+         RequestLeaveScene(LeaveSceneRequest::Kind::OpenScene, path);
+      }
+   };
    if (const std::optional<std::filesystem::path> scene = std::exchange(m_SceneOpenRequest, std::nullopt)) {
       if (IsPlaying() && scene->extension() != PrefabFileExtension) {
          PKZL_LOG_WARN("Stop playing before opening another scene");
       } else {
-         TryFileAction([&] {
-            OpenScene(*scene);
-         });
+         openScene(*scene);
       }
    }
-   if (m_FileAction == FileAction::None) {
-      return;
-   }
-   const FileAction action = std::exchange(m_FileAction, FileAction::None);
 
-   static constexpr std::array sceneFilters = {FileFilter{.name = "Pikzel scene or prefab", .extensions = "pkscene,pkprefab"}};
-   static constexpr std::array sceneSaveFilters = {FileFilter{.name = "Pikzel scene", .extensions = "pkscene"}};
-   // Scenes are usually kept in the project's Assets folder, alongside what they use.
-   const std::filesystem::path sceneDirectory = m_SceneDocument.path.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_SceneDocument.path.parent_path();
-
-   TryFileAction([&] {
-      switch (action) {
-         case FileAction::Open:
-            if (const auto path = m_FileDialogs.Open(sceneFilters, sceneDirectory)) {
-               OpenScene(*path);
-            }
-            break;
-         case FileAction::SaveAs: {
-            const std::string name = m_SceneDocument.path.empty() ? std::string("Untitled") : Filesystem::ToUtf8(m_SceneDocument.path.stem());
-            if (auto path = m_FileDialogs.Save(sceneSaveFilters, sceneDirectory, name)) {
-               // Not every platform's dialog adds the extension of the chosen filter.
-               if (!path->has_extension()) {
-                  *path += SceneFileExtension;
+   // Whether a dialog may have been shown, leaving ImGui's input state stale.
+   bool isInputStale = false;
+   if (const FileAction action = std::exchange(m_FileAction, FileAction::None); action != FileAction::None) {
+      isInputStale = true;
+      static constexpr std::array sceneFilters = {FileFilter{.name = "Pikzel scene or prefab", .extensions = "pkscene,pkprefab"}};
+      const std::filesystem::path sceneDirectory = m_SceneDocument.path.empty() ? m_AssetDatabase.GetAssetsDirectory() : m_SceneDocument.path.parent_path();
+      TryFileAction([&] {
+         switch (action) {
+            case FileAction::Open:
+               if (const auto path = m_FileDialogs.Open(sceneFilters, sceneDirectory)) {
+                  openScene(*path);
                }
-               SaveScene(*path);
-            }
-            break;
+               break;
+            case FileAction::SaveAs:
+               SaveSceneAs();
+               break;
+            case FileAction::None:
+               break;
          }
-         case FileAction::None:
-            break;
-      }
-   });
+      });
+   }
 
-   ImGuiIO& io = ImGui::GetIO();
-   io.ClearInputKeys();
-   io.ClearInputMouse();
+   if (m_LeaveSceneRequest && m_LeaveSceneRequest->answer == LeaveSceneRequest::Answer::Save) {
+      isInputStale = true;
+   }
+   RunLeaveSceneRequest();
+
+   if (isInputStale) {
+      ImGuiIO& io = ImGui::GetIO();
+      io.ClearInputKeys();
+      io.ClearInputMouse();
+   }
 }
 
 

@@ -54,12 +54,17 @@ Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, co
 void
 UndoHistory::Record(SceneEdit edit) {
    m_Edits.erase(m_Edits.begin() + static_cast<std::ptrdiff_t>(m_Next), m_Edits.end());
+   if (m_Saved && *m_Saved > m_Next) {
+      m_Saved.reset();
+   }
    m_Edits.push_back(std::move(edit));
    if (m_Edits.size() > s_MaxEdits) {
       m_Edits.pop_front();
+      if (m_Saved) {
+         m_Saved = *m_Saved > 0 ? std::optional(*m_Saved - 1) : std::nullopt;
+      }
    }
    m_Next = m_Edits.size();
-   ++m_Revision;
 }
 
 
@@ -67,7 +72,7 @@ void
 UndoHistory::Clear() {
    m_Edits.clear();
    m_Next = 0;
-   ++m_Revision;
+   m_Saved = 0;
 }
 
 
@@ -95,9 +100,15 @@ UndoHistory::GetRedoDescription() const {
 }
 
 
-uint64_t
-UndoHistory::GetRevision() const {
-   return m_Revision;
+void
+UndoHistory::MarkSaved() {
+   m_Saved = m_Next;
+}
+
+
+bool
+UndoHistory::IsSaved() const {
+   return m_Saved == m_Next;
 }
 
 
@@ -107,7 +118,6 @@ UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
       return {};
    }
    --m_Next;
-   ++m_Revision;
    return Apply(scene, registry, m_Edits[m_Next], true);
 }
 
@@ -118,7 +128,6 @@ UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
       return {};
    }
    ++m_Next;
-   ++m_Revision;
    return Apply(scene, registry, m_Edits[m_Next - 1], false);
 }
 

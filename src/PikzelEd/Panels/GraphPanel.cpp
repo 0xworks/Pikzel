@@ -793,6 +793,32 @@ GraphPanel::FindSource(const Document& document) const {
 }
 
 
+std::vector<std::string>
+GraphPanel::GetUnsavedNames() const {
+   std::vector<std::string> names;
+   for (const std::unique_ptr<Document>& document : m_Documents) {
+      if (!document->history.IsSaved()) {
+         names.push_back(document->GetName());
+      }
+   }
+   return names;
+}
+
+
+// Every document is tried, even after one fails, so that one failure does not leave the rest
+// unsaved too.
+bool
+GraphPanel::SaveAll() {
+   bool isAllSaved = true;
+   for (const std::unique_ptr<Document>& document : m_Documents) {
+      if (!document->history.IsSaved() && !Save(*document)) {
+         isAllSaved = false;
+      }
+   }
+   return isAllSaved;
+}
+
+
 bool
 GraphPanel::Save(Document& document) {
    if (document.path.empty()) {

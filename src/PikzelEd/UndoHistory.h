@@ -4,7 +4,6 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
@@ -55,6 +54,8 @@ public:
    // is dropped once there are more than s_MaxEdits.
    void Record(SceneEdit edit);
 
+   // Discards every step. The scene as it is now counts as saved, since the history is cleared
+   // when new contents are loaded.
    void Clear();
 
    bool CanUndo() const;
@@ -64,10 +65,12 @@ public:
    std::string_view GetUndoDescription() const;
    std::string_view GetRedoDescription() const;
 
-   // A number that changes whenever the history does (a step recorded, undone or redone, or the
-   // history cleared), for telling whether a document has changed since it was saved: compare it
-   // with the revision when it was. Undoing back to the saved step still counts as a change.
-   uint64_t GetRevision() const;
+   // Remembers the current step as the one the document was saved at. IsSaved is then true
+   // whenever the history is back at that step, including after undoing or redoing to it. Once
+   // the saved step can no longer be reached (it was undone and new steps recorded in its place,
+   // or it was dropped as the oldest), IsSaved stays false until the next MarkSaved.
+   void MarkSaved();
+   bool IsSaved() const;
 
    // Reverse or reapply a step, returning the entity it changed for the editor to select: the
    // first entity in the step that exists afterwards, or null if none does.
@@ -81,7 +84,9 @@ private:
    // m_Next on have been undone, and Redo reapplies m_Next.
    std::deque<SceneEdit> m_Edits;
    std::size_t m_Next = 0;
-   uint64_t m_Revision = 0;
+   // The value m_Next had when the document was saved; empty if that state can no longer be
+   // reached. An index rather than a counter of changes, so that undoing back to it counts.
+   std::optional<std::size_t> m_Saved = 0;
 };
 
 // Turns edits made in place on one entity, by widgets or the gizmo, into undo steps.
