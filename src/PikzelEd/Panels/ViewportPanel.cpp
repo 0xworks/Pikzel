@@ -26,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -234,6 +235,10 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
          view.bloomStrength = 0.0f;
       }
       view.sampleCount = m_SampleCount;
+      view.isAmbientOcclusionEnabled = m_IsAmbientOcclusionEnabled;
+      view.ambientOcclusionRadius = m_AmbientOcclusionRadius;
+      view.ambientOcclusionStrength = m_AmbientOcclusionStrength;
+      view.isAmbientOcclusionViewEnabled = m_IsAmbientOcclusionViewEnabled;
       view.isCascadeViewEnabled = m_IsCascadeViewEnabled;
       view.isSkeletonViewEnabled = m_IsSkeletonViewEnabled;
       return view;
@@ -247,8 +252,12 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .ev100 = m_Ev100,
       .bloomStrength = m_IsBloomEnabled ? SceneView{}.bloomStrength : 0.0f,
       .sampleCount = m_SampleCount,
+      .isAmbientOcclusionEnabled = m_IsAmbientOcclusionEnabled,
+      .ambientOcclusionRadius = m_AmbientOcclusionRadius,
+      .ambientOcclusionStrength = m_AmbientOcclusionStrength,
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
+      .isAmbientOcclusionViewEnabled = m_IsAmbientOcclusionViewEnabled,
    };
 }
 
@@ -822,6 +831,21 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       ImGui::SameLine(0.0f, groupSpacing);
       toggleButton("##Bloom", DuotoneIcons::Sparkle, m_IsBloomEnabled, "Bloom: spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
       ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##AmbientOcclusion", DuotoneIcons::CircleHalf, m_IsAmbientOcclusionEnabled, "Ambient occlusion: darken the light from the surroundings where nearby geometry hides part of them, such as under feet and in corners.");
+      // Its settings, in a drop-down with no preview: just the arrow, beside the toggle.
+      ImGui::SameLine(0.0f, 0.0f);
+      ImGui::SetNextWindowSizeConstraints(ImVec2(220_lp, 0.0f), ImVec2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max()));
+      if (ImGui::BeginCombo("##AmbientOcclusionSettings", nullptr, ImGuiComboFlags_NoPreview)) {
+         if (const PropertyTable table("AmbientOcclusion"); table) {
+            Widgets::Float("Radius", m_AmbientOcclusionRadius, {.speed = 0.01f, .min = 0.05f, .max = 5.0f, .format = "%.2f m"});
+            ImGui::SetItemTooltip("The distance within which geometry occludes. Larger darkens wider areas, such as between objects; smaller keeps it to contact and creases.");
+            Widgets::Float("Strength", m_AmbientOcclusionStrength, {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.2f"});
+            ImGui::SetItemTooltip("How strongly it darkens: 1 as computed, which is physically right; 0 not at all.");
+         }
+         ImGui::EndCombo();
+      }
+      ImGui::SetItemTooltip("Ambient occlusion settings: its radius and strength.");
+      ImGui::SameLine(0.0f, buttonSpacing);
       {
          constexpr std::array<uint32_t, 4> sampleCounts = {1, 2, 4, 8};
          const auto label = [](const uint32_t count) {
@@ -842,6 +866,8 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Cascades", DuotoneIcons::Stack, m_IsCascadeViewEnabled, "Shadow cascades: tint each shadow cascade a different color.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##AmbientOcclusionView", DuotoneIcons::CircleHalfTilt, m_IsAmbientOcclusionViewEnabled, "Ambient occlusion view: show the ambient occlusion alone, as grey, in place of the scene: white is open, darker is more occluded.");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Skeletons", DuotoneIcons::Bone, m_IsSkeletonViewEnabled, "Skeletons: draw every skeleton's bones, and each joint's axes (x red, y green, z blue).");
       ImGui::SameLine(0.0f, buttonSpacing);

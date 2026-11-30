@@ -281,8 +281,14 @@ private:
       DescriptorSet frameSet;
       std::vector<Buffer> shadowPassBuffers;
       std::vector<DescriptorSet> shadowPassSets;
+      // The depth prepass's constants (the camera's view-projection) and frame set.
+      Buffer depthPrepassConstants;
+      DescriptorSet depthPrepassSet;
       std::optional<Buffer> lineVertices;
       std::optional<Texture> hdrTarget;
+      // The depth prepass's single-sampled depth (see "Depth prepass" in
+      // docs/SceneRenderer.md).
+      std::optional<Texture> prepassDepth;
       // With more than one sample (see "Multisampling" above), the main pass draws into these
       // instead, and resolves them into hdrTarget and the caller's depth target.
       std::optional<Texture> multisampledColor;
@@ -297,6 +303,15 @@ private:
       std::optional<Texture> sceneColor;
       std::vector<DescriptorSet> sceneColorDownsampleSets;
       DescriptorSet toneMapSet;
+      // Ambient occlusion (see RenderAmbientOcclusion): the linear view depth with its mip
+      // chain, the horizon search's noisy result, and the denoised result. Depth set i writes
+      // view depth mip i: from the prepass's depth for i = 0, else from mip i - 1.
+      std::optional<Texture> viewDepth;
+      std::optional<Texture> rawAmbientOcclusion;
+      std::optional<Texture> ambientOcclusion;
+      std::vector<DescriptorSet> gtaoDepthSets;
+      DescriptorSet gtaoHorizonSearchSet;
+      DescriptorSet gtaoDenoiseSet;
    };
 
    // The pipelines that draw into a view's HDR target with one sample count: the surfaces'
@@ -402,6 +417,11 @@ private:
    // one sample, makes its multisampled targets too, else releases them.
    void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height, uint32_t sampleCount);
 
+   // Records the ambient occlusion passes (see Gtao.slang), from the depth prepass's depth (in
+   // the ShaderResource state) into the view's ambient occlusion texture, which they leave in
+   // the ShaderResource state.
+   void RenderAmbientOcclusion(CommandList& commandList, const ViewResources& resources, const SceneView& view);
+
    // Records the bloom passes, from the HDR target (in the ShaderResource state) into the
    // view's bloom texture, which they leave in the ShaderResource state for tone mapping.
    void RenderBloom(CommandList& commandList, const ViewResources& resources);
@@ -411,9 +431,10 @@ private:
    // in the ShaderResource state for the transparent surfaces to read.
    void CopySceneColor(CommandList& commandList, const ViewResources& resources);
 
-   // Draws the opaque and alpha-tested surfaces that pass isVisible into one shadow map.
+   // Draws the opaque and alpha-tested surfaces that pass isVisible into a depth target, with
+   // pipelines (by alpha testing, then culling): one shadow map, or the depth prepass.
    template<typename IsVisible>
-   void DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, bool isViewMirrored, const IsVisible& isVisible) const;
+   void DrawDepthOnly(CommandList& commandList, std::span<const Pipeline> pipelines, const RenderTarget& target, const DescriptorSet& passSet, bool isViewMirrored, const IsVisible& isVisible) const;
 
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
@@ -433,6 +454,9 @@ private:
    // as well as texels, since the level comes from a roughness, and clamped so that a
    // refracted ray leaving the screen repeats its edge.
    Sampler m_SceneColorSampler;
+   // Nearest and clamped, for ambient occlusion reading depth: filtering depths across an edge
+   // would make depths no surface has.
+   Sampler m_PointSampler;
 
    Format m_DepthFormat;
    // How the main pass's multisampled depth is resolved into the caller's depth target, and
@@ -443,11 +467,12 @@ private:
    // The pipelines that draw into the HDR target, for each sample count: the single-sampled
    // ones, made up front, which descriptor sets for the main pass and the skybox are made
    // for (sets work with every pipeline of the same layout, whatever its sample count), and
-   // those for 2, 4 and 8 samples, made when first used. Then the shadow pipelines (by alpha
-   // testing and culling).
+   // those for 2, 4 and 8 samples, made when first used. Then the shadow and depth prepass
+   // pipelines (by alpha testing and culling).
    ScenePipelines m_SingleSamplePipelines;
    std::array<std::optional<ScenePipelines>, 3> m_MultisamplePipelines;
    std::vector<Pipeline> m_ShadowPipelines;
+   std::vector<Pipeline> m_DepthPrepassPipelines;
    // The entity id pipelines, by culling.
    std::vector<Pipeline> m_EntityIdPipelines;
    Pipeline m_SkinningPipeline;
@@ -457,6 +482,12 @@ private:
    Pipeline m_BloomDownsampleFirstPipeline;
    Pipeline m_BloomDownsamplePipeline;
    Pipeline m_BloomUpsamplePipeline;
+   // The ambient occlusion passes (see GtaoDepth.slang and Gtao.slang). The two depth passes
+   // share one layout.
+   Pipeline m_GtaoLinearizeDepthPipeline;
+   Pipeline m_GtaoDownsampleDepthPipeline;
+   Pipeline m_GtaoHorizonSearchPipeline;
+   Pipeline m_GtaoDenoisePipeline;
    // From each view's HDR target to the caller's.
    Pipeline m_ToneMapPipeline;
 

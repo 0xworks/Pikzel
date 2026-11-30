@@ -259,6 +259,12 @@ private:
    bool m_IsBloomEnabled = true;
    // Samples per pixel (see SceneView::sampleCount), through either camera.
    uint32_t m_SampleCount = 4;
+   // Off shows the image without ambient occlusion, through either camera.
+   bool m_IsAmbientOcclusionEnabled = true;
+   // SceneView's defaults (see SceneView::ambientOcclusionRadius and ambientOcclusionStrength).
+   float m_AmbientOcclusionRadius = 0.75f;
+   float m_AmbientOcclusionStrength = 1.0f;
+   bool m_IsAmbientOcclusionViewEnabled = false;
    bool m_IsCascadeViewEnabled = false;
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;

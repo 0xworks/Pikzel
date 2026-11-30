@@ -317,7 +317,7 @@ void IntegrateFurnace(uint3 groupId : SV_GroupID, uint threadIndex : SV_GroupInd
       // weight itself.
       const float3 transmission = EvaluateTransmissionWeight(surface, view);
       g_Output[uint2(caseIndex, 0)] = float4(s_Sums[0] / float(THREAD_COUNT) + transmission, 1.0);
-      g_Output[uint2(caseIndex, 1)] = float4(ShadeEnvironment(surface, view, environment, 1.0) + transmission, 1.0);
+      g_Output[uint2(caseIndex, 1)] = float4(ShadeEnvironment(surface, view, environment, float3(1.0), 1.0) + transmission, 1.0);
    }
    if (caseIndex == 0 && threadIndex < ABSORPTION_CASE_COUNT) {
       g_Output[uint2(threadIndex, 2)] = float4(EvaluateAbsorptionCase(threadIndex), 1.0);

@@ -42,11 +42,24 @@ struct SceneView {
    // (cut-out) surfaces, which are drawn with alpha to coverage when this is above 1. A count
    // the device does not support falls back to the largest it does below it.
    uint32_t sampleCount = 4;
+   // Darken the light from the surroundings where nearby geometry hides part of them, such as
+   // under a character's feet and in corners (see "Ambient occlusion" in docs/Lighting.md). Off skips the
+   // depth prepass and the ambient occlusion passes.
+   bool isAmbientOcclusionEnabled = true;
+   // The distance, in metres, within which geometry occludes. About half a character's height
+   // darkens contact areas and creases without darkening whole rooms.
+   float ambientOcclusionRadius = 0.75f;
+   // How strongly ambient occlusion darkens, from 0 (not at all) to 1 (as computed). 1 is
+   // physically right; less is an artistic choice.
+   float ambientOcclusionStrength = 1.0f;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
    // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes
    // (x red, y green, z blue) scaled by its length.
    bool isSkeletonViewEnabled = false;
+   // Show the ambient occlusion alone, as grey, in place of the scene. Shows nothing when
+   // ambient occlusion is off.
+   bool isAmbientOcclusionViewEnabled = false;
    // Lines to draw over the scene (see DebugLine), which must outlive the Render call.
    std::span<const DebugLine> debugLines;
 };

@@ -319,6 +319,8 @@ pikzel_add_shader(Pikzel Renderer/Shaders/Skinning.slang ENTRY_POINTS ComputeMai
 pikzel_add_shader(Pikzel Renderer/Shaders/Lines.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/ToneMap.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Bloom.slang ENTRY_POINTS DownsampleFirst Downsample Upsample)
+pikzel_add_shader(Pikzel Renderer/Shaders/GtaoDepth.slang ENTRY_POINTS LinearizeDepth DownsampleDepth)
+pikzel_add_shader(Pikzel Renderer/Shaders/Gtao.slang ENTRY_POINTS HorizonSearch Denoise)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
 
 # Imported by the shaders above (slangc finds them next to the importing file, and its

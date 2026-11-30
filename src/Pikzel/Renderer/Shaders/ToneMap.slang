@@ -24,6 +24,7 @@
 //   space0  push constants  (b0)   ToneMapConstants
 //   space1  descriptor set  (t0)   the HDR image
 //                           (t1)   the bloom image (mip 0 of the bloom chain)
+//                           (t2)   the ambient occlusion (see Gtao.slang), for its debug view
 //                           (s0)   a bilinear sampler, clamped to the edge
 
 // Must match ToneMapConstants in SceneRenderer.cpp.
@@ -34,12 +35,15 @@ struct ToneMapConstants {
    // What the bloom image is multiplied by: 1 over the number of levels summed into it, which
    // turns the sum into an average (see BloomMix).
    float bloomScale;
+   // Not 0: show the ambient occlusion alone, as grey, in place of the scene.
+   uint isAmbientOcclusionViewEnabled;
 };
 
 [[vk::push_constant]] ConstantBuffer<ToneMapConstants> g_Constants : register(b0, space0);
 
 Texture2D<float4> g_Scene : register(t0, space1);
 Texture2D<float4> g_Bloom : register(t1, space1);
+Texture2D<float> g_AmbientOcclusion : register(t2, space1);
 SamplerState g_Sampler : register(s0, space1);
 
 // The bloom image enlarged to the target's size with the same 3x3 tent filter Bloom.slang's
@@ -127,6 +131,12 @@ float4 VertexMain(uint vertexId : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 FragmentMain(float4 position : SV_Position) : SV_Target {
    // SV_Position holds the pixel's centre, such as (10.5, 3.5); truncating gives its texel.
+   if (g_Constants.isAmbientOcclusionViewEnabled != 0) {
+      // Squared, roughly undoing the target's sRGB encoding (a gamma of about 2.2), so that the
+      // grey shown is the AO's value as it is: 0.5 shows as middle grey on screen.
+      const float ao = g_AmbientOcclusion.Load(int3(int2(position.xy), 0));
+      return float4(float3(ao * ao), 1.0);
+   }
    const float3 scene = g_Scene.Load(int3(int2(position.xy), 0)).rgb;
    uint width, height;
    g_Scene.GetDimensions(width, height);

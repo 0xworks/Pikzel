@@ -168,11 +168,12 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       // DescriptorSets are reused (see DescriptorSetRecycler), so the pool only has to hold
       // the most sets alive at once.
       //
-      // A SceneRenderer view takes about 50 sets, 33 constant buffers and 22 samplers per frame
-      // in flight (one set per shadow pass and per bloom and scene colour mip, each of the latter
-      // with a sampler), and the editor runs several renderers (the scene's, thumbnails and each
-      // asset preview), so sets, constant buffers and samplers are sized for a few thousand.
-      // Descriptors are small, so the generous counts cost little memory.
+      // A SceneRenderer view takes about 60 sets, 34 constant buffers, 23 samplers and 24 storage
+      // textures per frame in flight (one set per shadow pass, per bloom and scene colour mip and
+      // per ambient occlusion pass, most of the latter with a sampler and a storage texture), and
+      // the editor runs several renderers (the scene's, thumbnails and each asset preview), so
+      // sets, constant buffers and samplers are sized for a few thousand, and storage textures
+      // for a dozen or so views. Descriptors are small, so the generous counts cost little memory.
       nri::DescriptorPoolDesc poolDesc = {};
       poolDesc.descriptorSetMaxNum = 4096;
       poolDesc.constantBufferMaxNum = 4096;
@@ -180,7 +181,7 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       // over 900 materials besides the renderer's own sets.
       poolDesc.textureMaxNum = 16384;
       poolDesc.samplerMaxNum = 4096;
-      poolDesc.storageTextureMaxNum = 256;
+      poolDesc.storageTextureMaxNum = 1024;
       poolDesc.structuredBufferMaxNum = 256;
       poolDesc.storageStructuredBufferMaxNum = 256;
       CheckNri(m_Nri->CreateDescriptorPool(*m_Device, poolDesc, m_DescriptorPool), "CreateDescriptorPool");

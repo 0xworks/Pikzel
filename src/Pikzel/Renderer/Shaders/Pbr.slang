@@ -1369,9 +1369,39 @@ float3 GetAnisotropicReflection(Surface surface, float3 v) {
    return reflect(-v, bentNormal);
 }
 
+// Ambient occlusion, A, is the fraction of the environment a point sees, weighted as diffuse
+// light weights it, if the surfaces that hide the rest are black. They are not: light bounces
+// off them onto the point, so a bright surface in a crease is darkened less than A says. The
+// GTAO paper (Jimenez et al. 2016) fits the result of many bounces, worked out by path tracing,
+// with a cubic in A whose coefficients depend on the albedo, here taken to be the surface's own
+// (a crease is mostly made of one material). It never darkens more than A itself.
+float3 GetMultiBounceOcclusion(float ambientOcclusion, float3 albedo) {
+   const float3 a = 2.0404 * albedo - 0.3324;
+   const float3 b = -4.7951 * albedo + 0.6417;
+   const float3 c = 2.7552 * albedo + 0.6903;
+   const float x = ambientOcclusion;
+   return max(float3(x), ((x * a + b) * x + c) * x);
+}
+
+// How much of the environment's reflection ambient occlusion hides. Occlusion is measured over
+// the whole hemisphere, but a reflection gathers light from a lobe around the mirror direction:
+// narrow for a smooth surface, which then mostly sees past the occluders when it faces the eye,
+// and as wide as the diffuse lobe for a rough one. This is Lagarde and de Rousiers' fit
+// ("Moving Frostbite to Physically Based Rendering", 2014), from the ambient occlusion, n.v and
+// roughness alone: rough surfaces get about the ambient occlusion, and smooth ones facing the eye
+// almost none of it. A better estimate needs the direction of the visible cone (bent normals),
+// which GTAO could provide later.
+float GetSpecularOcclusion(float ambientOcclusion, float nDotV, float roughness) {
+   return saturate(pow(nDotV + ambientOcclusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambientOcclusion);
+}
+
 // The environment's light reflected towards the eye, through the same layers as
 // EvaluateReflectance, with each lobe's response to the environment in place of its BRDF.
-float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps, float occlusion) {
+//
+// Ambient occlusion darkens the diffuse lobes (base and fuzz) by diffuseOcclusion, and the
+// reflections (base and coat) by specularOcclusion (see GetMultiBounceOcclusion and
+// GetSpecularOcclusion).
+float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps, float3 diffuseOcclusion, float specularOcclusion) {
    const float3 n = surface.normal;
 
    // Diffuse: the irradiance arriving around the normal, times the diffuse lobe's albedo
@@ -1380,7 +1410,7 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // reciprocity the light a surface reflects towards the eye is its directional albedo times
    // the incoming radiance, and an approximation otherwise: it keeps EON's flatter look towards
    // the silhouette, but not its back-scattering towards a bright part of the environment.
-   const float3 irradiance = SampleIrradiance(maps, n);
+   const float3 irradiance = SampleIrradiance(maps, n) * diffuseOcclusion;
    const float3 diffuse = (1.0 - saturate(view.dielectricAlbedo)) * GetDiffuseFraction(surface) * GetDiffuseAlbedo(surface, view.diffuseSingleScatteringAlbedo) * irradiance;
 
    // Specular, by the split-sum approximation: the environment seen in the mirror direction
@@ -1388,7 +1418,7 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // it for the lobe's Fresnel term. Roughness picks the prefiltered level; levels in between
    // are interpolated, since the sampler filters between mip levels too.
    const float3 r = HasFeature(surface, MATERIAL_FEATURE_ANISOTROPY) ? GetAnisotropicReflection(surface, view.v) : reflect(-view.v, n);
-   const float3 prefiltered = SamplePrefiltered(maps, r, GetBaseRoughness(surface));
+   const float3 prefiltered = SamplePrefiltered(maps, r, GetBaseRoughness(surface)) * specularOcclusion;
    const float3 specular = prefiltered * lerp(surface.specularColor * view.dielectricAlbedo, view.metalAlbedo, surface.baseMetalness);
 
    // Metals have no diffuse reflection, so it is mixed by metalness like the specular lobes
@@ -1399,7 +1429,7 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // darkened. The light reaching the base arrives from every direction; its path through the
    // coat is taken to be the view's, as it is exactly for the base's mirror reflection.
    if (HasFeature(surface, MATERIAL_FEATURE_COAT)) {
-      const float3 coatPrefiltered = SamplePrefiltered(maps, reflect(-view.v, surface.coatNormal), surface.coatRoughness);
+      const float3 coatPrefiltered = SamplePrefiltered(maps, reflect(-view.v, surface.coatNormal), surface.coatRoughness) * specularOcclusion;
       const float3 absorption = GetCoatTransmittance(surface, 2.0 * view.coatPathLengthV);
       const float3 transmission = lerp(float3(1.0), absorption * (1.0 - view.coatAlbedo), surface.coatWeight);
       radiance = surface.coatWeight * view.coatAlbedo * coatPrefiltered + transmission * view.coatDarkening * radiance;
@@ -1410,11 +1440,11 @@ float3 ShadeEnvironment(Surface surface, SurfaceView view, EnvironmentMaps maps,
    // own shape. That loses the brighter rim of a low-roughness sheen against a bright sky
    // behind the surface, but keeps the energy right.
    if (HasFeature(surface, MATERIAL_FEATURE_FUZZ)) {
-      const float3 fuzzIrradiance = SampleIrradiance(maps, view.fuzzNormal);
+      const float3 fuzzIrradiance = SampleIrradiance(maps, view.fuzzNormal) * diffuseOcclusion;
       radiance = surface.fuzzWeight * surface.fuzzColor * view.fuzzAlbedo * fuzzIrradiance + (1.0 - surface.fuzzWeight * view.fuzzAlbedo) * radiance;
    }
 
-   // Ambient occlusion only darkens environment light: it says how much of the environment a
-   // point can see, and says nothing about a punctual light, which shadows will handle.
-   return radiance * (occlusion * maps.intensity);
+   // Ambient occlusion only darkens environment light, above: it says how much of the
+   // environment a point can see, and nothing about a punctual light, which shadows handle.
+   return radiance * maps.intensity;
 }

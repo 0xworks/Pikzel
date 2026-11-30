@@ -52,13 +52,15 @@ struct DrawConstants {
    Float3x4 normalMatrix;
    uint32_t isMirrored;
    uint32_t entityId;
+   uint32_t isTransparent;
 };
 
 static_assert(offsetof(DrawConstants, model) == 0);
 static_assert(offsetof(DrawConstants, normalMatrix) == 64);
 static_assert(offsetof(DrawConstants, isMirrored) == 112);
 static_assert(offsetof(DrawConstants, entityId) == 116);
-static_assert(sizeof(DrawConstants) == 120);
+static_assert(offsetof(DrawConstants, isTransparent) == 120);
+static_assert(sizeof(DrawConstants) == 124);
 
 // The number of shadow cascades. Must match CASCADE_COUNT in Model.slang, which keeps
 // per-cascade values in float4s, so it is at most 4.
@@ -116,7 +118,8 @@ struct FrameConstants {
    Float3x4 worldToEnvironment;
    float environmentIntensity = 1.0f;
    uint32_t isAlphaToCoverageEnabled = 0;
-   std::array<float, 2> padding = {};
+   uint32_t isAmbientOcclusionEnabled = 0;
+   float ambientOcclusionStrength = 0.0f;
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
@@ -136,6 +139,8 @@ static_assert(offsetof(FrameConstants, pointShadowNear) == 668);
 static_assert(offsetof(FrameConstants, worldToEnvironment) == 672);
 static_assert(offsetof(FrameConstants, environmentIntensity) == 720);
 static_assert(offsetof(FrameConstants, isAlphaToCoverageEnabled) == 724);
+static_assert(offsetof(FrameConstants, isAmbientOcclusionEnabled) == 728);
+static_assert(offsetof(FrameConstants, ambientOcclusionStrength) == 732);
 static_assert(offsetof(FrameConstants, lights) == 736);
 static_assert(sizeof(FrameConstants) == 736 + sizeof(GpuLight) * s_MaxLights);
 
@@ -160,6 +165,7 @@ enum FrameBinding : uint32_t {
    FrameBindingShadowSampler,
    FrameBindingSceneColor,
    FrameBindingSceneColorSampler,
+   FrameBindingAmbientOcclusion,
 };
 
 // Mirrors SkyboxConstants in Skybox.slang: the skybox pipeline's push constants.
@@ -277,6 +283,7 @@ enum BloomBinding : uint32_t {
 enum ToneMapBinding : uint32_t {
    ToneMapBindingScene,
    ToneMapBindingBloom,
+   ToneMapBindingAmbientOcclusion,
    ToneMapBindingSampler,
 };
 
@@ -284,9 +291,52 @@ enum ToneMapBinding : uint32_t {
 struct ToneMapConstants {
    float bloomStrength = 0.0f;
    float bloomScale = 0.0f;
+   uint32_t isAmbientOcclusionViewEnabled = 0;
 };
 
-static_assert(sizeof(ToneMapConstants) == 8);
+static_assert(offsetof(ToneMapConstants, isAmbientOcclusionViewEnabled) == 8);
+static_assert(sizeof(ToneMapConstants) == 12);
+
+// Ambient occlusion (see Gtao.slang). The view depth has a short mip chain, for distant horizon
+// samples: four levels reach 8 times coarser than the image, which covers the longest steps a
+// search takes at useful radii. Both shaders declare 8x8 thread groups.
+constexpr uint32_t s_MaxViewDepthMipCount = 4;
+constexpr uint32_t s_GtaoGroupSize = 8;
+
+// Positions of the ranges in the GTAO depth passes' descriptor set, as in GtaoDepth.slang.
+enum GtaoDepthBinding : uint32_t {
+   GtaoDepthBindingOutput,
+   GtaoDepthBindingInput,
+};
+
+// Positions of the ranges in the horizon search's and the denoiser's descriptor sets, as in
+// Gtao.slang. They differ only in the third: the horizon search's point sampler, the
+// denoiser's raw AO.
+enum GtaoBinding : uint32_t {
+   GtaoBindingOutput,
+   GtaoBindingViewDepth,
+   GtaoBindingSampler = 2,
+   GtaoBindingRawAmbientOcclusion = 2,
+};
+
+// Mirrors DepthConstants in GtaoDepth.slang.
+struct GtaoDepthConstants {
+   float nearDistance = 0.0f;
+   float radius = 0.0f;
+};
+
+static_assert(sizeof(GtaoDepthConstants) == 8);
+
+// Mirrors GtaoConstants in Gtao.slang.
+struct GtaoConstants {
+   std::array<float, 2> viewScale = {};
+   float radius = 0.0f;
+   float pixelsPerMetre = 0.0f;
+};
+
+static_assert(offsetof(GtaoConstants, radius) == 8);
+static_assert(offsetof(GtaoConstants, pixelsPerMetre) == 12);
+static_assert(sizeof(GtaoConstants) == 16);
 
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
 // pipelines use the same positions.
@@ -338,9 +388,9 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
          .descriptorSets = {
             // s_FrameSetIndex: per-frame constants b0, the environment maps t0-t2, the shadow
             // maps t3-t5 (cascades, spot lights, point lights), the environment sampler s0,
-            // the shadow maps' comparison sampler s1, and the copy of the opaque scene t6 with
-            // its sampler s2 (see "Scene colour" in SceneRenderer.h), in space1, in the order
-            // of FrameBinding.
+            // the shadow maps' comparison sampler s1, the copy of the opaque scene t6 with its
+            // sampler s2 (see "Scene colour" in SceneRenderer.h), and the ambient occlusion t7,
+            // in space1, in the order of FrameBinding.
             {
                .registerSpace = 1,
                .ranges = {
@@ -355,6 +405,7 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
                   {.type = DescriptorType::Sampler, .baseRegister = 1},
                   {.type = DescriptorType::Texture, .baseRegister = 6},
                   {.type = DescriptorType::Sampler, .baseRegister = 2},
+                  {.type = DescriptorType::Texture, .baseRegister = 7},
                },
             },
             GetMaterialSetLayout(),
@@ -374,15 +425,16 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
 }
 
 
-// A pipeline that renders one shadow map (a cascade, or a local light's map or cube face):
-// depth only, from the light. Alpha-tested materials need a fragment shader to discard
-// their holes; everything else needs none (see the shadow pass in Model.slang).
+// A depth-only pipeline: for one shadow map (a cascade, or a local light's map or cube face),
+// from the light, or for the depth prepass, from the camera. Alpha-tested materials need a
+// fragment shader to discard their holes; everything else needs none (see the shadow pass in
+// Model.slang).
 //
 // Its frame set holds only the pass's ShadowPassConstants (b1), not the frame constants or
 // the shadow maps: a texture cannot be rendered into and read in the same pass. The
 // material set is the main pipelines' own, so materials need no second descriptor set.
 Pipeline
-CreateShadowPipeline(GraphicsDevice& device, const Shader& vertexShader, const Shader* fragmentShader, const Culling culling) {
+CreateDepthOnlyPipeline(GraphicsDevice& device, const Shader& vertexShader, const Shader* fragmentShader, const Culling culling, const DepthBias& depthBias) {
    return Pipeline(
       device,
       {
@@ -402,12 +454,7 @@ CreateShadowPipeline(GraphicsDevice& device, const Shader& vertexShader, const S
          // but it fails for open meshes and moves the acne to the shadowed side.
          .cullMode = s_CullModes[static_cast<std::size_t>(culling)],
          .depthFormat = Format::D32Float,
-         // Push depths away from the light, in proportion to how steeply the surface's depth
-         // changes across a texel, against shadow acne (see DepthBias and Model.slang). The
-         // constant term is left at 0: with a float depth buffer its unit, the smallest
-         // representable step, is far too small to matter at the depths an orthographic
-         // projection produces.
-         .depthBias = {.slope = -2.0f},
+         .depthBias = depthBias,
       }
    );
 }
@@ -532,6 +579,7 @@ CreateToneMapPipeline(GraphicsDevice& device, const Format colorFormat) {
              .ranges = {
                 {.type = DescriptorType::Texture, .baseRegister = 0},
                 {.type = DescriptorType::Texture, .baseRegister = 1},
+                {.type = DescriptorType::Texture, .baseRegister = 2},
                 {.type = DescriptorType::Sampler, .baseRegister = 0},
              }},
          },
@@ -569,6 +617,58 @@ CreateBloomPipeline(GraphicsDevice& device, const char* entryPoint) {
 uint32_t
 BloomGroupCount(const uint32_t size) {
    return (size + s_BloomGroupSize - 1) / s_BloomGroupSize;
+}
+
+
+// One of the GTAO depth passes, the compute shader entryPoint of GtaoDepth.slang: the mip level
+// written u0 and the depth read t0, in space1, in the order of GtaoDepthBinding.
+Pipeline
+CreateGtaoDepthPipeline(GraphicsDevice& device, const char* entryPoint) {
+   const Shader computeShader(device, "GtaoDepth", entryPoint);
+   return Pipeline(
+      device,
+      ComputePipelineSettings{
+         .computeShader = &computeShader,
+         .descriptorSets = {
+            {.registerSpace = 1,
+             .ranges = {
+                {.type = DescriptorType::StorageTexture, .baseRegister = 0},
+                {.type = DescriptorType::Texture, .baseRegister = 0},
+             }},
+         },
+         .pushConstantsSize = sizeof(GtaoDepthConstants),
+      }
+   );
+}
+
+
+// The horizon search or the denoiser, the compute shader entryPoint of Gtao.slang: the AO written
+// u0 and the view depth t0, then third, in space1, in the order of GtaoBinding. The horizon
+// search's third is a sampler (s0), the denoiser's the raw AO (t1).
+Pipeline
+CreateGtaoPipeline(GraphicsDevice& device, const char* entryPoint, const DescriptorRange& third) {
+   const Shader computeShader(device, "Gtao", entryPoint);
+   return Pipeline(
+      device,
+      ComputePipelineSettings{
+         .computeShader = &computeShader,
+         .descriptorSets = {
+            {.registerSpace = 1,
+             .ranges = {
+                {.type = DescriptorType::StorageTexture, .baseRegister = 0},
+                {.type = DescriptorType::Texture, .baseRegister = 0},
+                third,
+             }},
+         },
+         .pushConstantsSize = sizeof(GtaoConstants),
+      }
+   );
+}
+
+
+uint32_t
+GtaoGroupCount(const uint32_t size) {
+   return (size + s_GtaoGroupSize - 1) / s_GtaoGroupSize;
 }
 
 
@@ -925,6 +1025,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
 , m_BloomSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_SceneColorSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
+, m_PointSampler(device, {.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge})
 , m_DepthFormat(settings.depthFormat)
 , m_DepthResolveOp(device.GetDepthResolveOp())
 , m_SingleSamplePipelines(CreateScenePipelines(device, settings.depthFormat, 1))
@@ -933,6 +1034,10 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_BloomDownsampleFirstPipeline(CreateBloomPipeline(device, "DownsampleFirst"))
 , m_BloomDownsamplePipeline(CreateBloomPipeline(device, "Downsample"))
 , m_BloomUpsamplePipeline(CreateBloomPipeline(device, "Upsample"))
+, m_GtaoLinearizeDepthPipeline(CreateGtaoDepthPipeline(device, "LinearizeDepth"))
+, m_GtaoDownsampleDepthPipeline(CreateGtaoDepthPipeline(device, "DownsampleDepth"))
+, m_GtaoHorizonSearchPipeline(CreateGtaoPipeline(device, "HorizonSearch", {.type = DescriptorType::Sampler, .baseRegister = 0}))
+, m_GtaoDenoisePipeline(CreateGtaoPipeline(device, "Denoise", {.type = DescriptorType::Texture, .baseRegister = 1}))
 , m_ToneMapPipeline(CreateToneMapPipeline(device, settings.colorFormat))
 , m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
@@ -955,11 +1060,21 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    // The shadow pipelines, for opaque and alpha-tested materials and each culling mode.
    // Blended surfaces cast no shadow: a partly transparent surface would need to let part
    // of the light through, which a depth map cannot express.
+   //
+   // Shadow maps push depths away from the light, in proportion to how steeply the surface's
+   // depth changes across a texel, against shadow acne (see DepthBias and Model.slang). The
+   // constant term is left at 0: with a float depth buffer its unit, the smallest representable
+   // step, is far too small to matter at the depths an orthographic projection produces.
+   //
+   // The depth prepass draws the same surfaces from the camera, with the same shaders, but
+   // without a bias: its depth must be where the surfaces are.
    const Shader shadowVertexShader(device, "Model", "ShadowVertexMain");
    const Shader shadowFragmentShader(device, "Model", "ShadowFragmentMain");
    for (const bool isAlphaTested : {false, true}) {
       for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
-         m_ShadowPipelines.push_back(CreateShadowPipeline(device, shadowVertexShader, isAlphaTested ? &shadowFragmentShader : nullptr, culling));
+         const Shader* fragmentShader = isAlphaTested ? &shadowFragmentShader : nullptr;
+         m_ShadowPipelines.push_back(CreateDepthOnlyPipeline(device, shadowVertexShader, fragmentShader, culling, {.slope = -2.0f}));
+         m_DepthPrepassPipelines.push_back(CreateDepthOnlyPipeline(device, shadowVertexShader, fragmentShader, culling, {}));
       }
    }
 
@@ -1653,9 +1768,12 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
          const BoundingBox submeshBounds = TransformBounds(skinned != nullptr ? skinned->bounds : submesh.bounds, world);
          GrowBounds(bounds, submeshBounds);
          const GpuMaterial& material = GetSubmeshMaterial(instance, i, submesh);
-         std::vector<DrawItem>& items = material.isBlended || material.isTransmissive ? m_TransparentItems : m_OpaqueItems;
+         const bool isTransparent = material.isBlended || material.isTransmissive;
+         std::vector<DrawItem>& items = isTransparent ? m_TransparentItems : m_OpaqueItems;
+         DrawConstants itemConstants = constants;
+         itemConstants.isTransparent = isTransparent ? 1u : 0u;
          DrawItem& item = items.emplace_back(DrawItem{
-            .constants = constants,
+            .constants = itemConstants,
             .mesh = mesh,
             .vertexBuffer = skinned != nullptr ? &*m_SkinnedVertexBuffers[inFlightIndex] : &mesh->vertexBuffer,
             .firstVertex = skinned != nullptr ? skinned->firstVertex : 0,
@@ -1692,7 +1810,7 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
 
 template<typename IsVisible>
 void
-SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible) const {
+SceneRenderer::DrawDepthOnly(CommandList& commandList, const std::span<const Pipeline> pipelines, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible) const {
    commandList.BeginRendering({.depthTarget = &target, .clearDepth = 0.0f});
    const Pipeline* boundPipeline = nullptr;
    const GpuMesh* boundMesh = nullptr;
@@ -1705,7 +1823,7 @@ SceneRenderer::DrawShadowCasters(CommandList& commandList, const RenderTarget& t
       // Through a mirroring view (a cube face) every triangle's winding is reversed, so the
       // culled side swaps, as it does for mirrored entities.
       const Culling culling = material.isDoubleSided ? Culling::None : (item.isMirrored != isViewMirrored ? Culling::Front : Culling::Back);
-      const Pipeline& pipeline = m_ShadowPipelines[(material.isAlphaTested ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
+      const Pipeline& pipeline = pipelines[(material.isAlphaTested ? s_CullingCount : 0) + static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
          commandList.BindDescriptorSet(s_FrameSetIndex, passSet);
@@ -1737,7 +1855,11 @@ SceneRenderer::AcquireViewResources() {
       ViewResources view = {
          .frameConstants = Buffer(m_Device, BufferSettings{.size = sizeof(FrameConstants), .usage = BufferUsage::Constant, .isHostWritable = true}),
          .frameSet = DescriptorSet(m_Device, m_SingleSamplePipelines.surfaces.front(), s_FrameSetIndex),
+         .depthPrepassConstants = Buffer(m_Device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true}),
+         .depthPrepassSet = DescriptorSet(m_Device, m_DepthPrepassPipelines.front(), s_FrameSetIndex),
          .toneMapSet = DescriptorSet(m_Device, m_ToneMapPipeline, 0),
+         .gtaoHorizonSearchSet = DescriptorSet(m_Device, m_GtaoHorizonSearchPipeline, 0),
+         .gtaoDenoiseSet = DescriptorSet(m_Device, m_GtaoDenoisePipeline, 0),
       };
       view.frameSet.SetConstantBuffer(FrameBindingConstants, view.frameConstants);
       view.frameSet.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
@@ -1752,6 +1874,8 @@ SceneRenderer::AcquireViewResources() {
          view.frameSet.SetTexture(FrameBindingSpecular, m_BoundEnvironment->GetSpecularCube());
          view.frameSet.SetTexture(FrameBindingBrdfLookupTable, m_BoundEnvironment->GetBrdfLookupTable());
       }
+      // The depth prepass uses the shadow passes' layout, with the camera's view-projection.
+      view.depthPrepassSet.SetConstantBuffer(0, view.depthPrepassConstants);
       for (uint32_t pass = 0; pass < s_MaxShadowPasses; ++pass) {
          const Buffer& passBuffer = view.shadowPassBuffers.emplace_back(m_Device, BufferSettings{.size = sizeof(ShadowPassConstants), .usage = BufferUsage::Constant, .isHostWritable = true});
          view.shadowPassSets.emplace_back(m_Device, m_ShadowPipelines.front(), s_FrameSetIndex).SetConstantBuffer(0, passBuffer);
@@ -1769,6 +1893,10 @@ SceneRenderer::AcquireViewResources() {
       }
       view.frameSet.SetSampler(FrameBindingSceneColorSampler, m_SceneColorSampler);
       view.toneMapSet.SetSampler(ToneMapBindingSampler, m_BloomSampler);
+      for (uint32_t mip = 0; mip < s_MaxViewDepthMipCount; ++mip) {
+         view.gtaoDepthSets.emplace_back(m_Device, mip == 0 ? m_GtaoLinearizeDepthPipeline : m_GtaoDownsampleDepthPipeline, 0);
+      }
+      view.gtaoHorizonSearchSet.SetSampler(GtaoBindingSampler, m_PointSampler);
       frameViews.push_back(std::move(view));
    }
    return frameViews[m_ViewCount++];
@@ -1873,6 +2001,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const uint32_t sampleCount = ChooseSampleCount(view.sampleCount);
    const bool isMultisampled = sampleCount > 1;
    frameConstants.isAlphaToCoverageEnabled = isMultisampled ? 1 : 0;
+   frameConstants.isAmbientOcclusionEnabled = view.isAmbientOcclusionEnabled ? 1 : 0;
+   frameConstants.ambientOcclusionStrength = std::clamp(view.ambientOcclusionStrength, 0.0f, 1.0f);
    ChooseShadowLight(frameConstants);
    const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
 
@@ -1918,7 +2048,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       PKZL_PROFILE_GPU_SCOPE(commandList, "Cascade shadows");
       commandList.TransitionTexture(m_CascadeShadowMap, TextureState::ShaderResource, TextureState::DepthAttachment);
       for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
-         DrawShadowCasters(commandList, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, [&](const DrawItem& item) {
+         DrawDepthOnly(commandList, m_ShadowPipelines, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, [&](const DrawItem& item) {
             return IsSphereInShadowCascade(cascades[cascade], item.GetCenter(), item.radius);
          });
       }
@@ -1942,7 +2072,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
          const LocalShadowPassData& pass = localShadows.passes[i];
          const RenderTarget target = (pass.isPointLight ? m_PointShadowMaps : m_SpotShadowMaps).GetRenderTarget(pass.layer);
-         DrawShadowCasters(commandList, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, [&](const DrawItem& item) {
+         DrawDepthOnly(commandList, m_ShadowPipelines, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, [&](const DrawItem& item) {
             const rtm::vector4f center = item.GetCenter();
             return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(pass.viewProjection, center, item.radius);
          });
@@ -1957,6 +2087,39 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 
    const ScenePipelines& pipelines = GetScenePipelines(sampleCount);
    PrepareViewTargets(resources, colorTarget.GetWidth(), colorTarget.GetHeight(), sampleCount);
+
+   // The depth prepass: the opaque surfaces' depth, from the camera, before the main pass, for
+   // the screen-space passes that need the scene's depth before it is shaded (see "Depth
+   // prepass" in docs/SceneRenderer.md). It draws into a single-sampled depth texture of the
+   // view's own; the main pass still clears and tests its own depth, so nothing has to match
+   // exactly between the two. Draws outside the camera's frustum are skipped. Ambient occlusion
+   // is all that reads it so far, so it is skipped with it.
+   //
+   // Undefined: the pass clears it, and its last readers belong to a frame the GPU has
+   // finished (it is one of this frame-in-flight slot's resources).
+   //
+   // With ambient occlusion off, its texture is still bound for tone mapping's debug view and in
+   // the main pass's frame set, and both APIs expect a bound texture to be in the layout its view
+   // was made for, so it is moved there anyway. Neither reads it then (the frame constants say
+   // it is off), so its contents do not matter.
+   const bool isAmbientOcclusionEnabled = view.isAmbientOcclusionEnabled;
+   if (!isAmbientOcclusionEnabled) {
+      commandList.TransitionTexture(*resources.ambientOcclusion, TextureState::Undefined, TextureState::ShaderResource);
+   } else {
+      PKZL_PROFILE_SCOPE("Depth prepass");
+      PKZL_PROFILE_GPU_SCOPE(commandList, "Depth prepass");
+      const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
+      const ShadowPassConstants prepassConstants = {.viewProjection = frameConstants.viewProjection};
+      resources.depthPrepassConstants.Write(std::as_bytes(std::span(&prepassConstants, 1)));
+      const Texture& prepassDepth = *resources.prepassDepth;
+      commandList.TransitionTexture(prepassDepth, TextureState::Undefined, TextureState::DepthAttachment);
+      DrawDepthOnly(commandList, m_DepthPrepassPipelines, prepassDepth.GetRenderTarget(), resources.depthPrepassSet, false, [&](const DrawItem& item) {
+         return IsSphereInFrustum(viewProjection, item.GetCenter(), item.radius);
+      });
+      commandList.TransitionTexture(prepassDepth, TextureState::DepthAttachment, TextureState::ShaderResource);
+      RenderAmbientOcclusion(commandList, resources, view);
+   }
+
    const Texture& hdrTexture = *resources.hdrTarget;
    const RenderTarget hdrTarget = hdrTexture.GetRenderTarget();
 
@@ -2117,6 +2280,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const ToneMapConstants toneMapConstants = {
       .bloomStrength = isBloomEnabled ? std::min(view.bloomStrength, 1.0f) : 0.0f,
       .bloomScale = 1.0f / static_cast<float>(bloomTexture.GetMipCount()),
+      .isAmbientOcclusionViewEnabled = isAmbientOcclusionEnabled && view.isAmbientOcclusionViewEnabled ? 1u : 0u,
    };
    {
       PKZL_PROFILE_SCOPE("Tone map");
@@ -2155,6 +2319,8 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
       return;
    }
    resources.hdrTarget.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
+   // Single-sampled whatever the view's sample count, so that compute passes can read it.
+   resources.prepassDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::D32Float, .usage = TextureUsage::DepthAttachment | TextureUsage::ShaderResource});
 
    // Half the size: the first downsample already blurs over a few pixels, so a full-size level
    // would hold nothing the half-size one does not, at four times the cost.
@@ -2205,6 +2371,98 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
    }
    // Blended surfaces read every level, through one view, choosing the level by roughness.
    resources.frameSet.SetTexture(FrameBindingSceneColor, sceneColor);
+
+   // Ambient occlusion's textures, full size (see RenderAmbientOcclusion). Storage, to be written
+   // by its passes; ShaderResource, to be read by the next.
+   uint32_t viewDepthMipCount = 1;
+   while (viewDepthMipCount < s_MaxViewDepthMipCount && (std::min(width, height) >> viewDepthMipCount) > 0) {
+      ++viewDepthMipCount;
+   }
+   resources.viewDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::R32Float, .usage = TextureUsage::ShaderResource | TextureUsage::Storage, .mipCount = viewDepthMipCount});
+   resources.rawAmbientOcclusion.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::R8Unorm, .usage = TextureUsage::ShaderResource | TextureUsage::Storage});
+   resources.ambientOcclusion.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::R8Unorm, .usage = TextureUsage::ShaderResource | TextureUsage::Storage});
+   const Texture& viewDepth = *resources.viewDepth;
+   // The depth passes read and write single levels, as bloom's do. Sets for levels this chain
+   // does not have are left as they were, and not used.
+   resources.gtaoDepthSets[0].SetTexture(GtaoDepthBindingInput, *resources.prepassDepth);
+   for (uint32_t mip = 0; mip < viewDepthMipCount; ++mip) {
+      resources.gtaoDepthSets[mip].SetStorageTexture(GtaoDepthBindingOutput, viewDepth, mip);
+      if (mip > 0) {
+         resources.gtaoDepthSets[mip].SetTextureMipLevel(GtaoDepthBindingInput, viewDepth, mip - 1);
+      }
+   }
+   // The horizon search and the denoiser read every level, through one view.
+   resources.gtaoHorizonSearchSet.SetStorageTexture(GtaoBindingOutput, *resources.rawAmbientOcclusion, 0);
+   resources.gtaoHorizonSearchSet.SetTexture(GtaoBindingViewDepth, viewDepth);
+   resources.gtaoDenoiseSet.SetStorageTexture(GtaoBindingOutput, *resources.ambientOcclusion, 0);
+   resources.gtaoDenoiseSet.SetTexture(GtaoBindingViewDepth, viewDepth);
+   resources.gtaoDenoiseSet.SetTexture(GtaoBindingRawAmbientOcclusion, *resources.rawAmbientOcclusion);
+   resources.toneMapSet.SetTexture(ToneMapBindingAmbientOcclusion, *resources.ambientOcclusion);
+   resources.frameSet.SetTexture(FrameBindingAmbientOcclusion, *resources.ambientOcclusion);
+}
+
+
+// Three stages, each reading what the one before wrote (see Gtao.slang): the view depth chain,
+// level by level as bloom's is built; the horizon search; the denoiser. Each texture is written
+// in the Storage state and moved to ShaderResource for the next stage, which also makes that
+// stage wait for the writes.
+void
+SceneRenderer::RenderAmbientOcclusion(CommandList& commandList, const ViewResources& resources, const SceneView& view) {
+   PKZL_PROFILE_FUNCTION();
+   PKZL_PROFILE_GPU_SCOPE(commandList, "Ambient occlusion");
+   using enum TextureState;
+   const Texture& viewDepth = *resources.viewDepth;
+   const Texture& rawAmbientOcclusion = *resources.rawAmbientOcclusion;
+   const Texture& ambientOcclusion = *resources.ambientOcclusion;
+   const uint32_t width = viewDepth.GetWidth();
+   const uint32_t height = viewDepth.GetHeight();
+   const auto dispatch = [&](const uint32_t mip) {
+      commandList.Dispatch(GtaoGroupCount(GetMipDimension(width, mip)), GtaoGroupCount(GetMipDimension(height, mip)));
+   };
+
+   // The projection's scale, as CreatePerspectiveMatrix makes it: f = 1 / tan(verticalFov / 2)
+   // takes a view-space height at distance 1 to device coordinates.
+   const float radius = std::max(view.ambientOcclusionRadius, 1e-3f);
+   const float f = 1.0f / std::tan(view.verticalFov * 0.5f);
+   const float aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+   const GtaoDepthConstants depthConstants = {.nearDistance = view.nearDistance, .radius = radius};
+   const GtaoConstants constants = {
+      .viewScale = {aspectRatio / f, 1.0f / f},
+      .radius = radius,
+      .pixelsPerMetre = 0.5f * static_cast<float>(height) * f,
+   };
+
+   // The view depth: level 0 from the prepass's depth, then each level from the one above.
+   // Undefined: every level is written before it is read, and the last reads belong to a frame
+   // the GPU has finished (see PrepareViewTargets). The same holds for the other two textures.
+   const uint32_t mipCount = viewDepth.GetMipCount();
+   commandList.TransitionTexture(viewDepth, Undefined, Storage);
+   commandList.BindPipeline(m_GtaoLinearizeDepthPipeline);
+   commandList.BindDescriptorSet(0, resources.gtaoDepthSets[0]);
+   commandList.PushConstants(depthConstants);
+   dispatch(0);
+   commandList.BindPipeline(m_GtaoDownsampleDepthPipeline);
+   commandList.PushConstants(depthConstants);
+   for (uint32_t mip = 1; mip < mipCount; ++mip) {
+      commandList.TransitionTexture(viewDepth, Storage, ShaderResource, mip - 1, 1);
+      commandList.BindDescriptorSet(0, resources.gtaoDepthSets[mip]);
+      dispatch(mip);
+   }
+   commandList.TransitionTexture(viewDepth, Storage, ShaderResource, mipCount - 1, 1);
+
+   commandList.TransitionTexture(rawAmbientOcclusion, Undefined, Storage);
+   commandList.BindPipeline(m_GtaoHorizonSearchPipeline);
+   commandList.BindDescriptorSet(0, resources.gtaoHorizonSearchSet);
+   commandList.PushConstants(constants);
+   dispatch(0);
+   commandList.TransitionTexture(rawAmbientOcclusion, Storage, ShaderResource);
+
+   commandList.TransitionTexture(ambientOcclusion, Undefined, Storage);
+   commandList.BindPipeline(m_GtaoDenoisePipeline);
+   commandList.BindDescriptorSet(0, resources.gtaoDenoiseSet);
+   commandList.PushConstants(constants);
+   dispatch(0);
+   commandList.TransitionTexture(ambientOcclusion, Storage, ShaderResource);
 }
 
 

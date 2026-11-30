@@ -399,7 +399,7 @@ Materials without a normal map are given the white placeholder texture with a no
 
 ## Image-based lighting
 
-Without light from the surroundings, everything facing away from the lights is black, and a smooth metal, which reflects nothing but its surroundings, looks black too. Real surfaces are lit from every direction: by the sky, and by light bounced off everything around them. **Image-based lighting** (IBL) captures that as an **environment**, the light arriving at a point from every direction, and lights surfaces with it. It is the standard way real-time renderers handle distant surroundings. Nearby bounced light (global illumination) and shadowing of the environment (occlusion beyond the material's ambient occlusion texture) are separate problems.
+Without light from the surroundings, everything facing away from the lights is black, and a smooth metal, which reflects nothing but its surroundings, looks black too. Real surfaces are lit from every direction: by the sky, and by light bounced off everything around them. **Image-based lighting** (IBL) captures that as an **environment**, the light arriving at a point from every direction, and lights surfaces with it. It is the standard way real-time renderers handle distant surroundings. Nearby bounced light (global illumination) is a separate problem; shadowing of the environment is handled, approximately, by ambient occlusion (see [Ambient occlusion](#ambient-occlusion)).
 
 ### Where the environment comes from
 
@@ -459,9 +459,56 @@ Spherical harmonics are the other common way to store irradiance: nine coefficie
 - for an anisotropic material, the specular cube is looked up along the bent reflection vector (see [Anisotropy](#anisotropy));
 - a coat adds its own reflection, the specular cube along the reflection about the coat's normal at the coat's roughness, times its albedo, and absorbs and darkens what is below (see [Coat](#coat));
 - a fuzz adds its albedo times the irradiance around its normal, and scales what is below by one minus its untinted albedo (see [Fuzz](#fuzz));
-- all are multiplied by the environment's intensity, and by the material's ambient occlusion.
+- the diffuse lobes' irradiance is multiplied by the diffuse occlusion, and the reflections by the specular occlusion (see [Ambient occlusion](#ambient-occlusion));
+- all are multiplied by the environment's intensity.
 
-The cube lookups use *n* and the reflection direction turned into the environment's space: multiplied by the transpose of the environment entity's rotation, which for a rotation is its inverse. Occlusion says how much of the environment a point can see, which says nothing about punctual lights: that is what shadows are for.
+The cube lookups use *n* and the reflection direction turned into the environment's space: multiplied by the transpose of the environment entity's rotation, which for a rotation is its inverse.
+
+### Ambient occlusion
+
+The environment is assumed to reach every point from every direction above it, but under a character's feet, in a corner or inside a crease, nearby geometry hides part of it. **Ambient occlusion** (AO) is the fraction of the environment a point can see, weighted by the cosine to the normal as diffuse light weights it. Under a uniform environment it is exactly how much diffuse light falls, which is why environment light is scaled by it. It says nothing about punctual lights: that is what shadows are for.
+
+Two sources are combined in `Model.slang`:
+
+- **The material's occlusion texture**, baked with the mesh, for creases in the mesh itself, scaled towards 1 by the material's occlusion strength.
+- **Screen-space ambient occlusion**, for everything around the point, computed each frame from the depth buffer by GTAO (see [Ambient occlusion](SceneRenderer.md#ambient-occlusion) in SceneRenderer.md for the passes, and `Gtao.slang` for the method), scaled towards 1 by `SceneView::ambientOcclusionStrength`. Opaque surfaces only: a blended or transmissive surface's pixel holds the occlusion of the opaque surface behind it.
+
+They are combined by taking the smaller. Both estimate the same quantity, and a crease is often seen by both, so multiplying them would darken it twice.
+
+**Why GTAO.** The alternatives considered for the screen-space term:
+
+| Method | Verdict |
+|---|---|
+| Classic SSAO (random hemisphere samples tested against depth) | Simple, but its result has no physical meaning: its strength and look are tuned by eye, and it halos and over-darkens. |
+| **GTAO** (ground-truth ambient occlusion, Jimenez et al. 2016: horizon-based, integrated analytically) | Computes the cosine-weighted visibility the environment integral needs, from the depth buffer alone. Cheap, well documented, and widely used. |
+| Ray-traced AO | Best quality, and sees occluders off screen, but needs acceleration structures (rebuilt or refitted every frame for skinned meshes) and a denoiser. A large job for AO alone. |
+| Analytic capsule AO for characters | Good contact darkening for skeletons, but only for characters. A possible supplement later, not a replacement. |
+
+GTAO also leaves the door open: ray-traced AO can later write the same texture, and the shading stays as it is.
+
+**How GTAO computes it.** With *V*(ω) 1 where direction ω escapes and 0 where it hits something, AO at a point with normal *n* is
+
+  A = (1/π) ∫ V(ω) (n · ω) dω
+
+over the hemisphere around *n*. GTAO evaluates the integral in **slices**: planes that contain the view direction *v* = normalize(−*p*) and one direction across the screen. Within a slice, the visible directions form one arc between two **horizons**, one each side, so two angles describe the slice's occlusion completely. For each pixel and each slice (`HorizonSearch` in `Gtao.slang`):
+
+1. Project *n* into the slice plane. Its length |*n*ₚ| weights the slice, and its angle γ from *v* is the surface's tilt within the slice.
+2. **Find the horizons.** Step along the slice's screen direction on both sides, out to the radius projected onto the screen. At each step, rebuild the sample's position *s* from depth, and keep the largest cos θ = normalize(*s* − *p*) · *v* on each side. Samples near the edge of the radius fade towards no occlusion, so distant geometry does not occlude and silhouettes do not halo.
+3. Turn the cosines into angles h₁ ≤ 0 ≤ h₂ from *v*, and clamp them to the hemisphere around the projected normal: h₁ = γ + max(h₁ − γ, −π/2), h₂ = γ + min(h₂ − γ, π/2).
+4. **Integrate analytically.** The cosine-weighted visible arc on one side has a closed form, â(h) = ¼ (−cos(2h − γ) + cos γ + 2h sin γ), and the slice's visibility is |*n*ₚ| (â(h₁) + â(h₂)).
+
+The slices are averaged; an open, flat floor gives exactly 1. The closed form is what makes it "ground truth": given the horizons, nothing is approximated. The errors come from what a depth buffer cannot know (what lies behind the first surface, or off screen) and from finite sampling, which the noise pattern and the denoiser deal with (see [Ambient occlusion](SceneRenderer.md#ambient-occlusion) in SceneRenderer.md).
+
+**Thin occluders.** A depth buffer cannot tell a thin pole from a wall, so a thin object occludes what lies behind it as if it were solid. GTAO implementations often add a heuristic that treats a sample well in front of its surroundings as thin; none is used yet.
+
+**Multiple bounces.** AO treats the hidden part of the environment as black. In reality, the surfaces hiding it reflect light onto the point, so a bright surface in a crease is darkened much less than AO says, and a dark one about as much. `GetMultiBounceOcclusion` (`Pbr.slang`) applies the GTAO paper's fit to path-traced results: a cubic in AO whose coefficients depend on the albedo, taken as the surface's own base color, which never darkens more than AO itself. It gives the diffuse occlusion, a colour, since each channel's albedo differs:
+
+  a = 2.0404 ρ − 0.3324, b = −4.7951 ρ + 0.6417, c = 2.7552 ρ + 0.6903
+  A' = max(A, ((A a + b) A + c) A)
+
+**Specular occlusion.** AO is measured over the hemisphere, but an environment reflection gathers light from a lobe around the mirror direction. A smooth surface facing the eye reflects a narrow cone of directions that mostly passes over the occluders around it; a rough one gathers from as wide a range as diffuse light. `GetSpecularOcclusion` uses Lagarde and de Rousiers' fit from AO, *N·V* and roughness: rough surfaces get about the AO, smooth ones facing the eye almost none of it, and grazing views more. A better estimate needs the direction of the visible cone (bent normals), which GTAO could output later.
+
+Both now also apply to the material's occlusion texture, which used to scale all environment light, reflections included, by the same factor.
 
 ### Skybox
 
@@ -558,4 +605,5 @@ In roughly the order they are likely to come:
 - **Many lights**, culled per tile or cluster.
 - **Reflection probes and local reflections.** One environment, infinitely far away, cannot show the room a surface is in. Local probes (environments captured at points in the scene, with parallax correction) and screen-space or ray-traced reflections handle nearby surroundings.
 - **Baking environments offline** in the asset compiler, rather than at load time.
+- **Better ambient occlusion:** bent normals from GTAO for specular occlusion and for the irradiance lookup, a thin-occluder heuristic, and ray-traced AO when ray tracing arrives (see [Ambient occlusion](#ambient-occlusion)).
 - **Specular anti-aliasing.** Small, shiny details shimmer under motion. Filtering roughness by how fast the normal changes across a pixel (Tokuyoshi and Kaplanyan 2019) reduces this.
