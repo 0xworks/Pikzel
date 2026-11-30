@@ -75,6 +75,8 @@ ToNri(const Format format) {
          return nri::Format::R10_G10_B10_A2_UNORM;
       case Format::RGBA16Float:
          return nri::Format::RGBA16_SFLOAT;
+      case Format::R8Unorm:
+         return nri::Format::R8_UNORM;
       case Format::R32Uint:
          return nri::Format::R32_UINT;
       case Format::D32Float:
@@ -125,6 +127,8 @@ FromNri(const nri::Format format) {
          return Format::RGB10A2Unorm;
       case nri::Format::RGBA16_SFLOAT:
          return Format::RGBA16Float;
+      case nri::Format::R8_UNORM:
+         return Format::R8Unorm;
       case nri::Format::R32_UINT:
          return Format::R32Uint;
       case nri::Format::D32_SFLOAT:

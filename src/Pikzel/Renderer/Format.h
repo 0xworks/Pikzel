@@ -30,6 +30,8 @@ enum class Format : uint8_t {
    BGRA8Srgb,
    RGB10A2Unorm,
    RGBA16Float,
+   // One channel: ambient occlusion.
+   R8Unorm,
 
    // Integer render targets, holding values that are not colors: the editor's entity ids,
    // for picking. Integer targets cannot be blended or filtered.

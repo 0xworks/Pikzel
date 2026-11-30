@@ -47,6 +47,9 @@ struct DrawConstants {
    // Which entity the mesh belongs to, for the entity id pass: its handle plus one, so that 0
    // can mean "no entity". Unused by the other passes.
    uint entityId;
+   // Non-zero for surfaces drawn after the opaque scene, blended or transmissive. They do not
+   // read the screen-space ambient occlusion, which describes the opaque surface behind them.
+   uint isTransparent;
 };
 
 struct FrameConstants {
@@ -89,6 +92,11 @@ struct FrameConstants {
    // Non-zero when the view is multisampled, and cut-out materials are drawn with alpha to
    // coverage rather than discarding their holes (see CoverageAlpha).
    uint isAlphaToCoverageEnabled;
+   // Non-zero when g_AmbientOcclusion holds this view's ambient occlusion, which opaque
+   // surfaces combine with their material's (see FragmentMain).
+   uint isAmbientOcclusionEnabled;
+   // How strongly it darkens: 0 not at all, 1 as computed.
+   float ambientOcclusionStrength;
    Light lights[MAX_LIGHTS];
 };
 
@@ -211,6 +219,9 @@ SamplerComparisonState g_ShadowSampler : register(s1, space1);
 // bound but holds nothing meaningful, since it is copied after that pass.
 Texture2D g_SceneColor : register(t6, space1);
 SamplerState g_SceneColorSampler : register(s2, space1);
+// How much of the environment each pixel of the opaque scene can see, from the depth prepass
+// (see Gtao.slang). The same size as the target, single-sampled whatever the view's samples.
+Texture2D<float> g_AmbientOcclusion : register(t7, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
 // Materials without one of these textures get a white texture in its place, so every
@@ -751,9 +762,22 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
       surface.fuzzRoughness = saturate(g_Material.fuzzRoughness * g_FuzzRoughness.Sample(g_Sampler, input.uv).a);
    }
 
-   const float occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
-
    const float3 v = normalize(g_Frame.cameraPosition - input.worldPosition);
+
+   // Ambient occlusion: the material's occlusion texture, for creases in the mesh itself, and
+   // the screen-space ambient occlusion, for everything around it. Both estimate how much of
+   // the environment the point sees, and a crease in the mesh is often seen by both, so they
+   // are combined by taking the smaller rather than multiplied, which would darken it twice.
+   // Transparent surfaces keep only their material's: the screen-space value at their pixel
+   // belongs to the opaque surface behind them. SV_Position is the pixel's centre, so
+   // truncating it gives its texel, with or without multisampling.
+   float occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
+   if (g_Frame.isAmbientOcclusionEnabled != 0 && g_Draw.isTransparent == 0) {
+      const float screenOcclusion = g_AmbientOcclusion.Load(int3(int2(input.position.xy), 0));
+      occlusion = min(occlusion, lerp(1.0, screenOcclusion, g_Frame.ambientOcclusionStrength));
+   }
+   const float3 diffuseOcclusion = GetMultiBounceOcclusion(occlusion, surface.baseColor);
+   const float specularOcclusion = GetSpecularOcclusion(occlusion, saturate(dot(normal, v)), GetBaseRoughness(surface));
 
    EnvironmentMaps environment;
    environment.irradiance = g_IrradianceMap;
@@ -766,7 +790,7 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
    const CascadeChoice cascade = SelectCascade(input.worldPosition);
    const SurfaceView view = PrepareSurfaceView(surface, v, LookUpBaseAlbedo(surface, v, environment), LookUpCoatAlbedo(surface, v, environment));
-   float3 radiance = ShadeEnvironment(surface, view, environment, occlusion);
+   float3 radiance = ShadeEnvironment(surface, view, environment, diffuseOcclusion, specularOcclusion);
    for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
       const Light light = g_Frame.lights[i];
       float3 lightRadiance = ShadeLight(surface, view, input.worldPosition, light);
