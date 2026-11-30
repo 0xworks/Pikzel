@@ -154,6 +154,18 @@ struct AnimationGraphEvent {
    bool operator==(const AnimationGraphEvent&) const = default;
 };
 
+// A clip's warp window that played in an update (see MotionWarping.h), for the animation system
+// to warp the update's root motion with: the clip slot (whose clip is the instance's
+// GetClips()[clip]), the window, as an index into that clip's warp windows, and the stretch of
+// the clip that played. Only clips whose root motion the graph uses report their windows: those
+// laid over a base by a Layered Blend, Additive or One Shot do not, as their movement is not
+// the character's.
+struct AnimationGraphWarp {
+   uint32_t clip = 0;
+   uint32_t window = 0;
+   PlaybackSpan span;
+};
+
 // What an IK node did in the last evaluation.
 enum class IKNodeStatus : uint8_t {
    // It was not evaluated: not in use, or no pose has been evaluated yet.
@@ -292,6 +304,11 @@ public:
    // The clip events passed in the last update, in the order they were passed.
    std::span<const AnimationGraphEvent> GetEvents() const;
 
+   // The warp windows played in the last update, in the order they were played: usually none,
+   // or one, from the clip of the move being played; two while a state machine cross-fades
+   // between moves that both have one.
+   std::span<const AnimationGraphWarp> GetWarps() const;
+
    // What each IK node did in the last EvaluatePose, one per IK of the compiled graph (GetIKs).
    std::span<const AnimationIKState> GetIKStates() const;
 
@@ -427,6 +444,11 @@ private:
    std::vector<AnimationGraphEvent> m_Events;
    // The events one node passed. Kept between updates so that it allocates only once.
    std::vector<uint32_t> m_CrossedEvents;
+   std::vector<AnimationGraphWarp> m_Warps;
+   // Whether the root motion of the nodes being updated is the character's, so that their warp
+   // windows count: false while updating what a Layered Blend, Additive or One Shot lays over
+   // its base.
+   bool m_IsRootMotionUsed = true;
 };
 
 }

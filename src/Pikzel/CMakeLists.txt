@@ -30,6 +30,8 @@ target_sources(
       Animation/Clip.cpp
       Animation/Playback.h
       Animation/Playback.cpp
+      Animation/MotionWarping.h
+      Animation/MotionWarping.cpp
       Animation/RootMotion.h
       Animation/RootMotion.cpp
       Animation/JiggleChain.h

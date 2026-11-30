@@ -422,10 +422,12 @@ public readonly partial struct Animator {
    public bool TryGetInput(string name, out float value) { ... }   // and Vector3, Quaternion
    public void FireTrigger(string name) { ... }
    public void SetTarget(string name, Entity target) { ... }
+   public void SetWarpTarget(string name, Vector3 position, Quaternion rotation) { ... }
+   public void ClearWarpTarget(string name) { ... }
 }
 ```
 
-over six native functions that do what `PlayerCharacter` does to the component, with names encoded to UTF-8 on the stack, as `Input` does, so setting an input each frame does not allocate. As scripts run before animation in the frame, an input set or trigger fired in `OnUpdate` reaches the graph in the same frame's update. The same split holds for physics: the `RigidBody`, `CharacterController` and joint structs are generated with the components' settings, and the hand-written halves in `Physics/` add what the simulation does (see [Physics from scripts](#physics-from-scripts)). Transforms, with their whole-transform reads and world space, stay hand-written on `Entity`; the generated `Transform` struct has the same local fields, for symmetry with the other components.
+over native functions that do what `PlayerCharacter` does to the component, with names encoded to UTF-8 on the stack, as `Input` does, so setting an input each frame does not allocate. As scripts run before animation in the frame, an input set or trigger fired in `OnUpdate` reaches the graph in the same frame's update. The same split holds for physics: the `RigidBody`, `CharacterController` and joint structs are generated with the components' settings, and the hand-written halves in `Physics/` add what the simulation does (see [Physics from scripts](#physics-from-scripts)). Transforms, with their whole-transform reads and world space, stay hand-written on `Entity`; the generated `Transform` struct has the same local fields, for symmetry with the other components.
 
 **Side effects need no hooks.** A setter writes the component and nothing else. Systems that keep derived state already notice changes: physics compares each body with the components it was built from every step and rebuilds it when they differ (see [Physics.md](Physics.md)). That also means a script setting a collider's field every frame rebuilds its body every frame.
 

@@ -98,6 +98,17 @@ struct IKDebugChain {
 // in the other) still lags a frame, as sockets follow joints only after posing; ordering
 // characters and their IK by such dependencies is left until a game needs it.
 //
+// Motion warping
+// --------------
+// Once a character's root motion for the update is known, it is warped if it is in a clip's warp
+// window whose name has a target in the Animator's WarpTargets (see Animation/MotionWarping.h).
+// The target is where gameplay wants the Animator's entity; root motion moves the skeleton's
+// entity, so the target is taken to where the skeleton's entity would then be, and into the
+// skeleton's model space as it is now, which is the space root motion is in. With a graph, the
+// first window played that has a target is the one warped; two warped moves at once would ask
+// for the character to be in two places. Warping comes before IK targets are taken into the
+// skeleton's space, which needs the update's final root motion.
+//
 // Sockets
 // -------
 // Once every skeleton is posed, each entity attached to a joint (see Socket) is given the joint's
@@ -268,6 +279,8 @@ private:
    // of the update.
    struct Character {
       Animator* animator = nullptr;
+      // The Animator's entity, which root motion moves, and whose warp targets are its own.
+      Entity entity;
       SkeletonPose* pose = nullptr;
       // The entity of the SkeletonPose, whose space IK targets are taken into.
       Entity skeletonEntity;

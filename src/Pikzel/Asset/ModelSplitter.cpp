@@ -367,7 +367,7 @@ ExtractClipRootMotion(std::vector<JointFrames>& frames, const Skeleton& skeleton
 // Packs resampled frames into a clip: a track that never changes is kept as a single value,
 // and one no channel drives as none.
 Clip
-PackClip(std::vector<JointFrames> joints, const float duration, const uint32_t frameCount, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events) {
+PackClip(std::vector<JointFrames> joints, const float duration, const uint32_t frameCount, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events, std::vector<ClipWarpWindow> warpWindows) {
    std::vector<ClipJoint> clipJoints(joints.size());
    std::vector<rtm::quatf> rotations;
    std::vector<rtm::vector4f> translations;
@@ -413,7 +413,7 @@ PackClip(std::vector<JointFrames> joints, const float duration, const uint32_t f
          }
       }
    }
-   return Clip(duration, frameCount, std::move(clipJoints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events));
+   return Clip(duration, frameCount, std::move(clipJoints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), false, std::move(warpWindows));
 }
 
 
@@ -433,6 +433,32 @@ MakeClipEvents(const ClipImportSettings* settings, const std::string& clipName, 
       events.push_back(std::move(event));
    }
    return events;
+}
+
+
+// The clip's warp windows from its settings, cut to the clip where they reach outside it. A
+// window that ends before it starts is left out, as there is no telling which end was meant.
+std::vector<ClipWarpWindow>
+MakeClipWarpWindows(const ClipImportSettings* settings, const std::string& clipName, const float duration) {
+   std::vector<ClipWarpWindow> windows;
+   if (settings == nullptr) {
+      return windows;
+   }
+   for (ClipWarpWindow window : settings->warpWindows) {
+      if (!(window.startTime <= window.endTime)) {
+         PKZL_CORE_LOG_WARN("Warp window '{}' of clip '{}' runs from {} to {} seconds, ending before it starts. It is left out.", window.name, clipName, window.startTime, window.endTime);
+         continue;
+      }
+      const float startTime = std::clamp(window.startTime, 0.0f, duration);
+      const float endTime = std::clamp(window.endTime, 0.0f, duration);
+      if (startTime != window.startTime || endTime != window.endTime) {
+         PKZL_CORE_LOG_WARN("Warp window '{}' of clip '{}' runs from {} to {} seconds, outside the clip's {}. It is cut to {} to {}.", window.name, clipName, window.startTime, window.endTime, duration, startTime, endTime);
+      }
+      window.startTime = startTime;
+      window.endTime = endTime;
+      windows.push_back(std::move(window));
+   }
+   return windows;
 }
 
 
@@ -558,7 +584,7 @@ MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId source
          ClipAsset clip{
             .name = clipName,
             .skeleton = result.skeletons[skeleton].id,
-            .clip = PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration)),
+            .clip = PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration), MakeClipWarpWindows(clipSettings, clipName, duration)),
          };
          const ImportedAsset<ClipAsset>& imported = result.clips.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Clip", animation.name, i), std::move(clip)));
          modelAsset.skeletons[skeleton].clips.push_back(imported.id);

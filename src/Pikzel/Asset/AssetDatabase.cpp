@@ -377,6 +377,13 @@ WriteClipSettings(const ClipImportSettings& settings) {
       }
       json["events"] = std::move(events);
    }
+   if (!settings.warpWindows.empty()) {
+      Json windows = Json::array();
+      for (const ClipWarpWindow& window : settings.warpWindows) {
+         windows.push_back({{"name", window.name}, {"start", window.startTime}, {"end", window.endTime}, {"translation", window.isTranslationWarped}, {"rotation", window.isRotationWarped}});
+      }
+      json["warpWindows"] = std::move(windows);
+   }
    return json;
 }
 
@@ -407,6 +414,29 @@ ReadClipSettings(const std::string_view clip, const Json& json) {
          }
          if (!std::isfinite(added.time)) {
             throw std::runtime_error(std::format("event '{}' of clip '{}' has no time", added.name, clip));
+         }
+      }
+   }
+   if (const auto windows = json.find("warpWindows"); windows != json.end()) {
+      if (!windows->is_array()) {
+         throw std::runtime_error(std::format("the warp windows of clip '{}' must be an array", clip));
+      }
+      for (const Json& window : *windows) {
+         if (!window.is_object()) {
+            throw std::runtime_error(std::format("a warp window of clip '{}' is not an object", clip));
+         }
+         ClipWarpWindow& added = settings.warpWindows.emplace_back(ClipWarpWindow{
+            .name = GetOr<std::string>(window, "name", ""),
+            .startTime = GetOr<float>(window, "start", 0.0f),
+            .endTime = GetOr<float>(window, "end", 0.0f),
+            .isTranslationWarped = GetOr<bool>(window, "translation", true),
+            .isRotationWarped = GetOr<bool>(window, "rotation", true),
+         });
+         if (added.name.empty()) {
+            throw std::runtime_error(std::format("a warp window of clip '{}' has no name", clip));
+         }
+         if (!std::isfinite(added.startTime) || !std::isfinite(added.endTime)) {
+            throw std::runtime_error(std::format("warp window '{}' of clip '{}' has no start or end", added.name, clip));
          }
       }
    }

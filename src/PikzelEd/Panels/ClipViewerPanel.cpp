@@ -71,11 +71,14 @@ AddLighting(Scene& scene) {
 }
 
 
-// The events of the clip named clipName in a model's import settings.
-std::vector<ClipEvent>
-GetSavedEvents(const AssetSource& source, const std::string& clipName) {
+// The events and warp windows of the clip named clipName in a model's import settings.
+ClipViewerPanel::Markers
+GetSavedMarkers(const AssetSource& source, const std::string& clipName) {
    const auto found = source.settings.clips.find(clipName);
-   return found != source.settings.clips.end() ? found->second.events : std::vector<ClipEvent>{};
+   if (found == source.settings.clips.end()) {
+      return {};
+   }
+   return {.events = found->second.events, .warpWindows = found->second.warpWindows};
 }
 
 
@@ -134,25 +137,64 @@ SnapToFrame(const Clip& clip, const float seconds) {
 }
 
 
-// Names an edit to the events from what changed: one added or removed, or one renamed or moved.
+// Names an edit to the markers from what changed: an event or window added or removed, or one
+// renamed, moved, or (a window) resized or changed in what it warps.
 std::string
-DescribeEventEdit(const std::vector<ClipEvent>& before, const std::vector<ClipEvent>& after) {
-   if (after.size() > before.size()) {
+DescribeMarkerEdit(const ClipViewerPanel::Markers& before, const ClipViewerPanel::Markers& after) {
+   if (after.events.size() > before.events.size()) {
       return "Add Event";
    }
-   if (after.size() < before.size()) {
+   if (after.events.size() < before.events.size()) {
       return "Remove Event";
    }
-   for (std::size_t i = 0; i < after.size(); ++i) {
-      if (before[i].name != after[i].name) {
-         return std::format("Rename {}", before[i].name);
+   for (std::size_t i = 0; i < after.events.size(); ++i) {
+      if (before.events[i].name != after.events[i].name) {
+         return std::format("Rename {}", before.events[i].name);
       }
-      if (before[i] != after[i]) {
-         return std::format("Move {}", after[i].name);
+      if (before.events[i] != after.events[i]) {
+         return std::format("Move {}", after.events[i].name);
       }
    }
-   return "Edit Events";
+   if (after.warpWindows.size() > before.warpWindows.size()) {
+      return "Add Warp Window";
+   }
+   if (after.warpWindows.size() < before.warpWindows.size()) {
+      return "Remove Warp Window";
+   }
+   for (std::size_t i = 0; i < after.warpWindows.size(); ++i) {
+      const ClipWarpWindow& a = before.warpWindows[i];
+      const ClipWarpWindow& b = after.warpWindows[i];
+      if (a.name != b.name) {
+         return std::format("Rename {}", a.name);
+      }
+      if (a.endTime - a.startTime == b.endTime - b.startTime && a.startTime != b.startTime) {
+         return std::format("Move {}", b.name);
+      }
+      if (a.startTime != b.startTime || a.endTime != b.endTime) {
+         return std::format("Resize {}", b.name);
+      }
+      if (a != b) {
+         return std::format("Edit {}", b.name);
+      }
+   }
+   return "Edit Markers";
 }
+
+
+// The selected row is solid blue. Its fields' frames are made clear so the colour shows through
+// them, rather than only in the gaps around them.
+struct SelectedRowColors {
+   std::optional<ScopedColor> frame;
+   std::optional<ScopedColor> frameHovered;
+
+   explicit SelectedRowColors(const bool isSelected) {
+      if (isSelected) {
+         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(Theme::Accent));
+         frame.emplace(ImGuiCol_FrameBg, Theme::WithAlpha(Theme::Accent, 0.0f));
+         frameHovered.emplace(ImGuiCol_FrameBgHovered, Theme::AccentHovered);
+      }
+   }
+};
 
 }
 
@@ -185,9 +227,10 @@ void
 ClipViewerPanel::Open(const AssetId clip) {
    if (clip != m_Clip) {
       m_Clip = clip;
-      m_EditedEvents.clear();
-      m_SavedEvents.clear();
+      m_Edited = {};
+      m_Saved = {};
       m_SelectedEvent.reset();
+      m_SelectedWarpWindow.reset();
       m_LastEvent.clear();
       // A different model may be shown: let go of the last one's assets.
       m_Animation.ReleaseAssets();
@@ -197,10 +240,10 @@ ClipViewerPanel::Open(const AssetId clip) {
       BuildPreview();
       m_IsFramingRequested = true;
       if (const AssetSource* source = m_Database.FindSource(m_Source)) {
-         m_SavedEvents = GetSavedEvents(*source, m_ClipName);
-         m_EditedEvents = m_SavedEvents;
+         m_Saved = GetSavedMarkers(*source, m_ClipName);
+         m_Edited = m_Saved;
       }
-      m_History.Reset(m_EditedEvents);
+      m_History.Reset(m_Edited);
       m_EditDescription.clear();
    }
    SetOpen(true);
@@ -535,48 +578,48 @@ ClipViewerPanel::OnImGui(EditorContext&) {
       showMessage("The clip is loading, or failed to load (see the console).");
       return;
    }
-   SyncEvents();
+   SyncMarkers();
 
    const Clip& clip = clipAsset->clip;
    HandleShortcuts(clip);
    DrawToolbar(clip);
 
-   // The preview takes what is left once the timeline and the event list have their room.
+   // The preview takes what is left once the timeline and the marker lists have their room.
    const ImGuiStyle& style = ImGui::GetStyle();
-   const float timelineHeight = ImGui::GetFrameHeight() * 2.0f + style.ItemSpacing.y;
-   const float eventsHeight = ImGui::GetFrameHeightWithSpacing() * 7.0f;
-   DrawPreview(clip, std::max(ImGui::GetContentRegionAvail().y - timelineHeight - eventsHeight, 64_lp));
+   const float timelineHeight = ImGui::GetFrameHeight() * 3.0f + style.ItemSpacing.y;
+   const float markersHeight = ImGui::GetFrameHeightWithSpacing() * 8.0f;
+   DrawPreview(clip, std::max(ImGui::GetContentRegionAvail().y - timelineHeight - markersHeight, 64_lp));
    DrawTimeline(clip);
-   DrawEvents(clip);
+   DrawMarkers(clip);
    RecordEdit();
    OnHistoryAction(ReadHistoryShortcuts());
 
    if (std::exchange(m_IsApplyRequested, false)) {
-      ApplyEvents();
+      ApplyMarkers();
    }
 }
 
 
 // As in the ragdoll editor (see RagdollEditorPanel::RecordEdit): once nothing is held (a flag
-// dragged on the timeline, a name typed, a time dragged), events that differ from the history's
-// current step become a step.
+// dragged on the timeline, a name typed, a time dragged), markers that differ from the
+// history's current step become a step.
 void
 ClipViewerPanel::RecordEdit() {
-   if (ImGui::IsAnyItemActive() || m_EditedEvents == m_History.GetCurrent()) {
+   if (ImGui::IsAnyItemActive() || m_Edited == m_History.GetCurrent()) {
       return;
    }
    std::string description = std::exchange(m_EditDescription, {});
    if (description.empty()) {
-      description = DescribeEventEdit(m_History.GetCurrent(), m_EditedEvents);
+      description = DescribeMarkerEdit(m_History.GetCurrent(), m_Edited);
    }
-   m_History.Record(std::move(description), m_EditedEvents);
+   m_History.Record(std::move(description), m_Edited);
 }
 
 
 void
 ClipViewerPanel::Undo() {
    if (m_History.CanUndo() && !ImGui::IsAnyItemActive()) {
-      m_EditedEvents = m_History.Undo();
+      m_Edited = m_History.Undo();
       ForgetMissingSelection();
    }
 }
@@ -585,7 +628,7 @@ ClipViewerPanel::Undo() {
 void
 ClipViewerPanel::Redo() {
    if (m_History.CanRedo() && !ImGui::IsAnyItemActive()) {
-      m_EditedEvents = m_History.Redo();
+      m_Edited = m_History.Redo();
       ForgetMissingSelection();
    }
 }
@@ -603,8 +646,11 @@ ClipViewerPanel::OnHistoryAction(const HistoryAction action) {
 
 void
 ClipViewerPanel::ForgetMissingSelection() {
-   if (m_SelectedEvent && *m_SelectedEvent >= m_EditedEvents.size()) {
+   if (m_SelectedEvent && *m_SelectedEvent >= m_Edited.events.size()) {
       m_SelectedEvent.reset();
+   }
+   if (m_SelectedWarpWindow && *m_SelectedWarpWindow >= m_Edited.warpWindows.size()) {
+      m_SelectedWarpWindow.reset();
    }
 }
 
@@ -826,11 +872,13 @@ ClipViewerPanel::Resize(const uint32_t width, const uint32_t height) {
 }
 
 
-// The timeline is two lanes: events above, marked by flags that can be dragged to move them, and
-// the clip's frames below, with the playhead across both. Clicking or dragging anywhere but on a
-// flag scrubs: the clip pauses, and shows the frame under the mouse. Both snap to frames, as a
-// clip has nothing between them but interpolation; holding Alt lets go of the snapping.
-// Double-clicking adds an event where it was clicked.
+// The timeline is three lanes: events at the top, marked by flags that can be dragged to move
+// them; warp windows below them, as bars that can be dragged to move them, or by an end to
+// change it; and the clip's frames at the bottom, with the playhead. Clicking or dragging
+// anywhere but on a marker scrubs: the clip pauses, and shows the frame under the mouse.
+// Everything snaps to frames, as a clip has nothing between them but interpolation; holding Alt
+// lets go of the snapping. Double-clicking adds a warp window in the warp lane, and an event
+// anywhere else.
 void
 ClipViewerPanel::DrawTimeline(const Clip& clip) {
    Animator& animator = *FindAnimator();
@@ -839,42 +887,101 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
    const float laneHeight = ImGui::GetFrameHeight();
    const float width = ImGui::GetContentRegionAvail().x;
    const ImVec2 min = ImGui::GetCursorScreenPos();
-   const ImVec2 max = {min.x + width, min.y + 2.0f * laneHeight};
+   const ImVec2 max = {min.x + width, min.y + 3.0f * laneHeight};
+   const float warpTop = min.y + laneHeight;
+   const float trackTop = warpTop + laneHeight;
    // Keeps the ends of the clip clear of the edges, so that a flag there can still be grabbed.
    const float inset = ImGui::GetFontSize() * 0.5f;
    const float trackWidth = std::max(width - 2.0f * inset, 1.0f);
    const auto toX = [&](const float seconds) {
       return min.x + inset + (duration > 0.0f ? seconds / duration : 0.0f) * trackWidth;
    };
-   const auto toSeconds = [&](const float x) {
-      const float seconds = std::clamp((x - min.x - inset) / trackWidth, 0.0f, 1.0f) * duration;
+   const auto snap = [&](const float seconds) {
       return ImGui::GetIO().KeyAlt ? seconds : SnapToFrame(clip, seconds);
+   };
+   const auto toUnsnappedSeconds = [&](const float x) {
+      return std::clamp((x - min.x - inset) / trackWidth, 0.0f, 1.0f) * duration;
+   };
+   const auto toSeconds = [&](const float x) {
+      return snap(toUnsnappedSeconds(x));
    };
 
    ImGui::InvisibleButton("##Timeline", {width, max.y - min.y}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
    const bool isHovered = ImGui::IsItemHovered();
    const ImVec2 mouse = ImGui::GetMousePos();
+   const bool isInWarpLane = mouse.y >= warpTop && mouse.y < trackTop;
    const float flagHalfWidth = laneHeight * 0.3f;
+   // How close to a window's end the mouse must be to grab the end rather than the window.
+   const float edgeHalfWidth = ImGui::GetFontSize() * 0.3f;
 
-   // The flag under the mouse, the last drawn winning, as it is drawn on top.
+   // The window under the mouse, in the warp lane: the selected one if it is there, as it is
+   // drawn on top, or else the last drawn. Each end of it can be grabbed a little either side.
+   std::optional<std::size_t> hoveredWindow;
+   WarpWindowPart hoveredPart = WarpWindowPart::Whole;
+   if (isHovered && isInWarpLane) {
+      const auto findPart = [&](const ClipWarpWindow& window) -> std::optional<WarpWindowPart> {
+         const float startX = toX(window.startTime);
+         const float endX = toX(window.endTime);
+         if (mouse.x < startX - edgeHalfWidth || mouse.x > endX + edgeHalfWidth) {
+            return std::nullopt;
+         }
+         // A window too narrow to have a middle is grabbed by the end nearer the mouse.
+         if (std::abs(mouse.x - endX) <= edgeHalfWidth && std::abs(mouse.x - endX) <= std::abs(mouse.x - startX)) {
+            return WarpWindowPart::End;
+         }
+         if (std::abs(mouse.x - startX) <= edgeHalfWidth) {
+            return WarpWindowPart::Start;
+         }
+         return WarpWindowPart::Whole;
+      };
+      for (std::size_t i = 0; i < m_Edited.warpWindows.size(); ++i) {
+         if (const std::optional<WarpWindowPart> part = findPart(m_Edited.warpWindows[i]); part && (!hoveredWindow || hoveredWindow != m_SelectedWarpWindow)) {
+            hoveredWindow = i;
+            hoveredPart = *part;
+         }
+      }
+   }
+
+   // The flag under the mouse, outside the warp lane, the last drawn winning, as it is drawn on
+   // top.
    std::optional<std::size_t> hoveredEvent;
-   if (isHovered) {
-      for (std::size_t i = 0; i < m_EditedEvents.size(); ++i) {
-         if (std::abs(mouse.x - toX(m_EditedEvents[i].time)) <= flagHalfWidth + 2.0f) {
+   if (isHovered && !isInWarpLane) {
+      for (std::size_t i = 0; i < m_Edited.events.size(); ++i) {
+         if (std::abs(mouse.x - toX(m_Edited.events[i].time)) <= flagHalfWidth + 2.0f) {
             hoveredEvent = i;
          }
       }
    }
 
    if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      if (hoveredEvent) {
+      if (hoveredWindow) {
+         SelectWarpWindow(*hoveredWindow);
+         m_DraggedWarpWindow = DraggedWarpWindow{.index = *hoveredWindow, .part = hoveredPart, .offset = toUnsnappedSeconds(mouse.x) - m_Edited.warpWindows[*hoveredWindow].startTime};
+      } else if (hoveredEvent) {
          m_DraggedEvent = hoveredEvent;
-         m_SelectedEvent = hoveredEvent;
+         SelectEvent(*hoveredEvent);
       }
    }
    if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-      if (m_DraggedEvent && *m_DraggedEvent < m_EditedEvents.size()) {
-         m_EditedEvents[*m_DraggedEvent].time = toSeconds(mouse.x);
+      if (m_DraggedWarpWindow && m_DraggedWarpWindow->index < m_Edited.warpWindows.size()) {
+         ClipWarpWindow& window = m_Edited.warpWindows[m_DraggedWarpWindow->index];
+         switch (m_DraggedWarpWindow->part) {
+            case WarpWindowPart::Start:
+               window.startTime = std::min(toSeconds(mouse.x), window.endTime);
+               break;
+            case WarpWindowPart::End:
+               window.endTime = std::max(toSeconds(mouse.x), window.startTime);
+               break;
+            case WarpWindowPart::Whole: {
+               // Moved as a whole, it keeps its length, and stops at the clip's ends.
+               const float length = window.endTime - window.startTime;
+               window.startTime = std::clamp(snap(toUnsnappedSeconds(mouse.x) - m_DraggedWarpWindow->offset), 0.0f, duration - length);
+               window.endTime = window.startTime + length;
+               break;
+            }
+         }
+      } else if (m_DraggedEvent && *m_DraggedEvent < m_Edited.events.size()) {
+         m_Edited.events[*m_DraggedEvent].time = toSeconds(mouse.x);
       } else {
          animator.PlaybackRate = 0.0f;
          animator.Time = duration > 0.0f ? toSeconds(mouse.x) / duration : 0.0f;
@@ -882,31 +989,55 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
    }
    if (!ImGui::IsItemActive()) {
       m_DraggedEvent.reset();
+      m_DraggedWarpWindow.reset();
    }
-   if (isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !hoveredEvent) {
-      m_EditedEvents.push_back({.name = std::format("Event {}", m_EditedEvents.size() + 1), .time = toSeconds(mouse.x)});
-      m_SelectedEvent = m_EditedEvents.size() - 1;
+   if (isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      if (isInWarpLane && !hoveredWindow) {
+         AddWarpWindow(clip, toSeconds(mouse.x));
+      } else if (!isInWarpLane && !hoveredEvent) {
+         AddEvent(toSeconds(mouse.x));
+      }
    }
-   if (hoveredEvent && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-      m_SelectedEvent = hoveredEvent;
-      ImGui::OpenPopup("EventMenu");
+   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      if (hoveredWindow) {
+         SelectWarpWindow(*hoveredWindow);
+         ImGui::OpenPopup("WarpWindowMenu");
+      } else if (hoveredEvent) {
+         SelectEvent(*hoveredEvent);
+         ImGui::OpenPopup("EventMenu");
+      }
    }
    if (ImGui::BeginPopup("EventMenu")) {
-      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete Event") && m_SelectedEvent && *m_SelectedEvent < m_EditedEvents.size()) {
-         m_EditedEvents.erase(m_EditedEvents.begin() + static_cast<std::ptrdiff_t>(*m_SelectedEvent));
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete Event") && m_SelectedEvent && *m_SelectedEvent < m_Edited.events.size()) {
+         m_Edited.events.erase(m_Edited.events.begin() + static_cast<std::ptrdiff_t>(*m_SelectedEvent));
          m_SelectedEvent.reset();
       }
       ImGui::EndPopup();
    }
-   if (hoveredEvent && !m_DraggedEvent) {
-      ImGui::SetTooltip("%s at %.2f s\nDrag to move it; right-click to delete it.", m_EditedEvents[*hoveredEvent].name.c_str(), m_EditedEvents[*hoveredEvent].time);
+   if (ImGui::BeginPopup("WarpWindowMenu")) {
+      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete Warp Window") && m_SelectedWarpWindow && *m_SelectedWarpWindow < m_Edited.warpWindows.size()) {
+         m_Edited.warpWindows.erase(m_Edited.warpWindows.begin() + static_cast<std::ptrdiff_t>(*m_SelectedWarpWindow));
+         m_SelectedWarpWindow.reset();
+      }
+      ImGui::EndPopup();
+   }
+
+   const WarpWindowPart cursorPart = m_DraggedWarpWindow ? m_DraggedWarpWindow->part : hoveredPart;
+   if ((m_DraggedWarpWindow || hoveredWindow) && cursorPart != WarpWindowPart::Whole) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+   }
+   if (hoveredWindow && !m_DraggedWarpWindow) {
+      const ClipWarpWindow& window = m_Edited.warpWindows[*hoveredWindow];
+      ImGui::SetTooltip("Warp window %s, %.2f s to %.2f s\nDrag to move it, or drag an end to change it; right-click to delete it.", window.name.c_str(), window.startTime, window.endTime);
+   } else if (hoveredEvent && !m_DraggedEvent) {
+      ImGui::SetTooltip("%s at %.2f s\nDrag to move it; right-click to delete it.", m_Edited.events[*hoveredEvent].name.c_str(), m_Edited.events[*hoveredEvent].time);
    } else if (isHovered && !ImGui::IsItemActive()) {
-      ImGui::SetTooltip("Click or drag to scrub; double-click to add an event. Hold Alt to go between frames.");
+      ImGui::SetTooltip(isInWarpLane ? "Click or drag to scrub; double-click to add a warp window. Hold Alt to go between frames." : "Click or drag to scrub; double-click to add an event. Hold Alt to go between frames.");
    }
 
    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-   const float trackTop = min.y + laneHeight;
-   drawList.AddRectFilled({min.x, trackTop}, max, ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
+   const float rounding = ImGui::GetStyle().FrameRounding;
+   drawList.AddRectFilled({min.x, trackTop}, max, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
 
    // A tick for every frame, where there is room for them, and a taller one, labelled, at every
    // whole second.
@@ -924,44 +1055,111 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
       drawList.AddText({x + 3.0f, trackTop + 1.0f}, tickColor, label.c_str());
    }
 
-   // The playhead stays in the frame lane, under the event flags, so that it never hides one.
+   // Warp windows are bars in their lane, named where there is room, grey unless hovered or
+   // selected. The selected one is drawn last, on top, and shades the frames it covers, so that
+   // the playhead can be seen going through it.
+   const auto drawWindow = [&](const std::size_t i) {
+      const ClipWarpWindow& window = m_Edited.warpWindows[i];
+      const bool isSelected = i == m_SelectedWarpWindow;
+      const ImVec4 color = isSelected ? Theme::Accent : (i == hoveredWindow ? Theme::Text : Theme::TextMuted);
+      const ImVec2 barMin = {toX(window.startTime), warpTop + 3.0f};
+      // At least a couple of pixels wide, so that a window of no length can still be seen.
+      const ImVec2 barMax = {std::max(toX(window.endTime), barMin.x + 2.0f), trackTop - 3.0f};
+      drawList.AddRectFilled(barMin, barMax, ImGui::GetColorU32(Theme::WithAlpha(color, isSelected ? 0.45f : 0.25f)), rounding);
+      drawList.AddRect(barMin, barMax, ImGui::GetColorU32(color), rounding, isSelected ? 2.0f : 1.0f);
+      drawList.PushClipRect(barMin, barMax, true);
+      drawList.AddText({barMin.x + 4.0f, barMin.y + (barMax.y - barMin.y - ImGui::GetFontSize()) * 0.5f}, ImGui::GetColorU32(Theme::Text), window.name.c_str());
+      drawList.PopClipRect();
+      if (isSelected) {
+         drawList.AddRectFilled({barMin.x, trackTop}, {barMax.x, max.y}, ImGui::GetColorU32(Theme::WithAlpha(Theme::Accent, 0.2f)));
+      }
+   };
+   for (std::size_t i = 0; i < m_Edited.warpWindows.size(); ++i) {
+      if (i != m_SelectedWarpWindow) {
+         drawWindow(i);
+      }
+   }
+   if (m_SelectedWarpWindow && *m_SelectedWarpWindow < m_Edited.warpWindows.size()) {
+      drawWindow(*m_SelectedWarpWindow);
+   }
+
+   // The playhead stays in the frame lane, under the markers, so that it never hides one.
    const float playheadX = toX(animator.Time * duration);
    drawList.AddLine({playheadX, trackTop}, {playheadX, max.y}, ImGui::GetColorU32(Theme::Accent), 2.0f);
 
    // Flags hang from the top of the event lane, with a line down across the track. They are
    // grey, lighter when hovered; only the selected one is coloured, and drawn last, on top.
    const auto drawFlag = [&](const std::size_t i) {
-      const float x = toX(m_EditedEvents[i].time);
+      const float x = toX(m_Edited.events[i].time);
       const bool isSelected = i == m_SelectedEvent;
       const ImU32 color = ImGui::GetColorU32(isSelected ? Theme::Accent : (i == hoveredEvent ? Theme::Text : Theme::TextMuted));
-      drawList.AddTriangleFilled({x - flagHalfWidth, min.y + 2.0f}, {x + flagHalfWidth, min.y + 2.0f}, {x, trackTop - 2.0f}, color);
-      drawList.AddLine({x, trackTop - 2.0f}, {x, max.y}, color, isSelected ? 2.0f : 1.0f);
+      drawList.AddTriangleFilled({x - flagHalfWidth, min.y + 2.0f}, {x + flagHalfWidth, min.y + 2.0f}, {x, warpTop - 2.0f}, color);
+      drawList.AddLine({x, warpTop - 2.0f}, {x, max.y}, color, isSelected ? 2.0f : 1.0f);
    };
-   for (std::size_t i = 0; i < m_EditedEvents.size(); ++i) {
+   for (std::size_t i = 0; i < m_Edited.events.size(); ++i) {
       if (i != m_SelectedEvent) {
          drawFlag(i);
       }
    }
-   if (m_SelectedEvent && *m_SelectedEvent < m_EditedEvents.size()) {
+   if (m_SelectedEvent && *m_SelectedEvent < m_Edited.events.size()) {
       drawFlag(*m_SelectedEvent);
    }
 }
 
 
 void
-ClipViewerPanel::DrawEvents(const Clip& clip) {
-   Animator& animator = *FindAnimator();
+ClipViewerPanel::AddEvent(const float seconds) {
+   m_Edited.events.push_back({.name = std::format("Event {}", m_Edited.events.size() + 1), .time = seconds});
+   SelectEvent(m_Edited.events.size() - 1);
+}
+
+
+// A new window starts at seconds and lasts a quarter of a second, or to the clip's end if that
+// comes first: long enough to grab and stretch to the move it is for.
+void
+ClipViewerPanel::AddWarpWindow(const Clip& clip, const float seconds) {
    const float duration = clip.GetDuration();
+   const float startTime = std::clamp(seconds, 0.0f, duration);
+   const float endTime = std::max(SnapToFrame(clip, std::min(startTime + 0.25f, duration)), startTime);
+   m_Edited.warpWindows.push_back({.name = std::format("Warp {}", m_Edited.warpWindows.size() + 1), .startTime = startTime, .endTime = endTime});
+   SelectWarpWindow(m_Edited.warpWindows.size() - 1);
+}
+
+
+void
+ClipViewerPanel::SelectEvent(const std::size_t index) {
+   m_SelectedEvent = index;
+   m_SelectedWarpWindow.reset();
+   m_ShownList = MarkerList::Events;
+}
+
+
+void
+ClipViewerPanel::SelectWarpWindow(const std::size_t index) {
+   m_SelectedWarpWindow = index;
+   m_SelectedEvent.reset();
+   m_ShownList = MarkerList::WarpWindows;
+}
+
+
+void
+ClipViewerPanel::DrawMarkers(const Clip& clip) {
+   Animator& animator = *FindAnimator();
+   const float playhead = SnapToFrame(clip, animator.Time * clip.GetDuration());
 
    if (ImGui::Button(PKZL_ICON_PLUS " Add Event")) {
-      m_EditedEvents.push_back({.name = std::format("Event {}", m_EditedEvents.size() + 1), .time = SnapToFrame(clip, animator.Time * duration)});
-      m_SelectedEvent = m_EditedEvents.size() - 1;
+      AddEvent(playhead);
    }
    ImGui::SetItemTooltip("Add an event at the playhead.");
    ImGui::SameLine();
+   if (ImGui::Button(PKZL_ICON_PLUS " Add Warp Window")) {
+      AddWarpWindow(clip, playhead);
+   }
+   ImGui::SetItemTooltip("Add a warp window starting at the playhead: a stretch of the clip whose root motion gameplay can bend to reach a target, such as a ledge.");
+   ImGui::SameLine();
    OnHistoryAction(DrawHistoryButtons(m_History));
    ImGui::SameLine();
-   if (m_EditedEvents != m_SavedEvents) {
+   if (m_Edited != m_Saved) {
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
          const ScopedDisabled disabled(isBeingCompiled);
@@ -969,24 +1167,46 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
             m_IsApplyRequested = true;
          }
       }
-      ImGui::SetItemTooltip(isBeingCompiled ? "The model is being compiled. The events can be applied once that is done." : "Save the events to the model's .meta file, and reimport it with them.");
+      ImGui::SetItemTooltip(isBeingCompiled ? "The model is being compiled. The changes can be applied once that is done." : "Save the events and warp windows to the model's .meta file, and reimport it with them.");
       ImGui::SameLine();
       if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
-         m_EditedEvents = m_SavedEvents;
+         m_Edited = m_Saved;
          m_EditDescription = "Revert";
          m_SelectedEvent.reset();
+         m_SelectedWarpWindow.reset();
       }
-      ImGui::SetItemTooltip("Go back to the saved events. Undo brings the edits back.");
+      ImGui::SetItemTooltip("Go back to the saved events and warp windows. Undo brings the edits back.");
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::AlignTextToFramePadding();
       ImGui::TextUnformatted("Not applied");
-   } else {
-      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::AlignTextToFramePadding();
-      ImGui::Text("%zu event%s", m_EditedEvents.size(), m_EditedEvents.size() == 1 ? "" : "s");
    }
 
+   if (!ImGui::BeginTabBar("Markers")) {
+      return;
+   }
+   const auto tabFlags = [&](const MarkerList list) {
+      return m_ShownList == list ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+   };
+   const std::string eventsLabel = std::format("Events ({})###Events", m_Edited.events.size());
+   if (ImGui::BeginTabItem(eventsLabel.c_str(), nullptr, tabFlags(MarkerList::Events))) {
+      DrawEventTable(clip);
+      ImGui::EndTabItem();
+   }
+   const std::string windowsLabel = std::format("Warp Windows ({})###WarpWindows", m_Edited.warpWindows.size());
+   if (ImGui::BeginTabItem(windowsLabel.c_str(), nullptr, tabFlags(MarkerList::WarpWindows))) {
+      DrawWarpWindowTable(clip);
+      ImGui::EndTabItem();
+   }
+   m_ShownList.reset();
+   ImGui::EndTabBar();
+}
+
+
+void
+ClipViewerPanel::DrawEventTable(const Clip& clip) {
+   Animator& animator = *FindAnimator();
+   const float duration = clip.GetDuration();
    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
    if (!ImGui::BeginTable("Events", 3, flags, ImGui::GetContentRegionAvail())) {
       return;
@@ -998,25 +1218,16 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
    ImGui::TableHeadersRow();
 
    std::optional<std::size_t> removed;
-   for (std::size_t i = 0; i < m_EditedEvents.size(); ++i) {
+   for (std::size_t i = 0; i < m_Edited.events.size(); ++i) {
       const ScopedId id(static_cast<int>(i));
-      ClipEvent& event = m_EditedEvents[i];
+      ClipEvent& event = m_Edited.events[i];
       ImGui::TableNextRow();
-      // The selected row is solid blue. Its fields' frames are made clear so the colour shows
-      // through them, rather than only in the gaps around them.
-      const bool isSelected = i == m_SelectedEvent;
-      std::optional<ScopedColor> frame;
-      std::optional<ScopedColor> frameHovered;
-      if (isSelected) {
-         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(Theme::Accent));
-         frame.emplace(ImGuiCol_FrameBg, Theme::WithAlpha(Theme::Accent, 0.0f));
-         frameHovered.emplace(ImGuiCol_FrameBgHovered, Theme::AccentHovered);
-      }
+      const SelectedRowColors colors(i == m_SelectedEvent);
       ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-FLT_MIN);
       Widgets::TextValue("##Name", event.name, "Event name");
       if (ImGui::IsItemActivated()) {
-         m_SelectedEvent = i;
+         SelectEvent(i);
       }
       ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-FLT_MIN);
@@ -1024,11 +1235,11 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
          event.time = std::clamp(event.time, 0.0f, duration);
       }
       if (ImGui::IsItemActivated()) {
-         m_SelectedEvent = i;
+         SelectEvent(i);
       }
       ImGui::TableNextColumn();
       if (ImGui::SmallButton(PKZL_ICON_ARROW_RIGHT " Go to")) {
-         m_SelectedEvent = i;
+         SelectEvent(i);
          animator.PlaybackRate = 0.0f;
          animator.Time = duration > 0.0f ? event.time / duration : 0.0f;
       }
@@ -1041,37 +1252,117 @@ ClipViewerPanel::DrawEvents(const Clip& clip) {
    }
    ImGui::EndTable();
    if (removed) {
-      m_EditedEvents.erase(m_EditedEvents.begin() + static_cast<std::ptrdiff_t>(*removed));
+      m_Edited.events.erase(m_Edited.events.begin() + static_cast<std::ptrdiff_t>(*removed));
       m_SelectedEvent.reset();
    }
 }
 
 
+// A window's name is the warp target gameplay sets for it (Animator::WarpTargets). Its start
+// cannot be moved past its end, nor its end before its start.
 void
-ClipViewerPanel::SyncEvents() {
+ClipViewerPanel::DrawWarpWindowTable(const Clip& clip) {
+   Animator& animator = *FindAnimator();
+   const float duration = clip.GetDuration();
+   const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+   if (!ImGui::BeginTable("WarpWindows", 6, flags, ImGui::GetContentRegionAvail())) {
+      return;
+   }
+   ImGui::TableSetupScrollFreeze(0, 1);
+   ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+   ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthStretch, 0.3f);
+   ImGui::TableSetupColumn("End", ImGuiTableColumnFlags_WidthStretch, 0.3f);
+   ImGui::TableSetupColumn("Move", ImGuiTableColumnFlags_WidthFixed);
+   ImGui::TableSetupColumn("Turn", ImGuiTableColumnFlags_WidthFixed);
+   ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed);
+   ImGui::TableHeadersRow();
+
+   std::optional<std::size_t> removed;
+   for (std::size_t i = 0; i < m_Edited.warpWindows.size(); ++i) {
+      const ScopedId id(static_cast<int>(i));
+      ClipWarpWindow& window = m_Edited.warpWindows[i];
+      ImGui::TableNextRow();
+      const SelectedRowColors colors(i == m_SelectedWarpWindow);
+      const auto selectIfActivated = [&] {
+         if (ImGui::IsItemActivated()) {
+            SelectWarpWindow(i);
+         }
+      };
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      Widgets::TextValue("##Name", window.name, "Warp target name");
+      ImGui::SetItemTooltip("The name of the warp target gameplay sets on the Animator for this window to reach.");
+      selectIfActivated();
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if (Widgets::FloatValue("##Start", window.startTime, {.speed = 0.01f, .min = 0.0f, .max = window.endTime, .format = "%.2f s"})) {
+         window.startTime = std::clamp(window.startTime, 0.0f, window.endTime);
+      }
+      selectIfActivated();
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if (Widgets::FloatValue("##End", window.endTime, {.speed = 0.01f, .min = window.startTime, .max = duration, .format = "%.2f s"})) {
+         window.endTime = std::clamp(window.endTime, window.startTime, duration);
+      }
+      selectIfActivated();
+      ImGui::TableNextColumn();
+      if (ImGui::Checkbox("##Move", &window.isTranslationWarped)) {
+         SelectWarpWindow(i);
+      }
+      ImGui::SetItemTooltip("Move the character so that it ends the window at the target's position.");
+      ImGui::TableNextColumn();
+      if (ImGui::Checkbox("##Turn", &window.isRotationWarped)) {
+         SelectWarpWindow(i);
+      }
+      ImGui::SetItemTooltip("Turn the character so that it ends the window facing the way the target faces.");
+      ImGui::TableNextColumn();
+      if (ImGui::SmallButton(PKZL_ICON_ARROW_RIGHT " Go to")) {
+         SelectWarpWindow(i);
+         animator.PlaybackRate = 0.0f;
+         animator.Time = duration > 0.0f ? window.startTime / duration : 0.0f;
+      }
+      ImGui::SetItemTooltip("Pause the clip at the window's start.");
+      ImGui::SameLine();
+      if (ImGui::SmallButton(PKZL_ICON_X)) {
+         removed = i;
+      }
+      ImGui::SetItemTooltip("Remove the warp window");
+   }
+   ImGui::EndTable();
+   if (removed) {
+      m_Edited.warpWindows.erase(m_Edited.warpWindows.begin() + static_cast<std::ptrdiff_t>(*removed));
+      m_SelectedWarpWindow.reset();
+   }
+}
+
+
+void
+ClipViewerPanel::SyncMarkers() {
    const AssetSource* source = m_Database.FindSource(m_Source);
    if (source == nullptr) {
       return;
    }
-   std::vector<ClipEvent> saved = GetSavedEvents(*source, m_ClipName);
-   if (saved == m_SavedEvents) {
+   Markers saved = GetSavedMarkers(*source, m_ClipName);
+   if (saved == m_Saved) {
       return;
    }
-   // Edits not yet applied are kept; with none, the new saved events are shown, and the history
-   // starts again from them, since undoing would otherwise go back to events no file holds.
-   if (m_EditedEvents == m_SavedEvents) {
-      m_EditedEvents = saved;
+   // Edits not yet applied are kept; with none, the new saved markers are shown, and the history
+   // starts again from them, since undoing would otherwise go back to markers no file holds.
+   if (m_Edited == m_Saved) {
+      m_Edited = saved;
       m_SelectedEvent.reset();
-      m_History.Reset(m_EditedEvents);
+      m_SelectedWarpWindow.reset();
+      m_History.Reset(m_Edited);
    }
-   m_SavedEvents = std::move(saved);
+   m_Saved = std::move(saved);
 }
 
 
 // The rest of the model's import settings are left as they are saved: only the clip's events
-// change, so that applying here never applies, or loses, settings being edited elsewhere.
+// and warp windows change, so that applying here never applies, or loses, settings being edited
+// elsewhere.
 void
-ClipViewerPanel::ApplyEvents() {
+ClipViewerPanel::ApplyMarkers() {
    const AssetSource* source = m_Database.FindSource(m_Source);
    // A model being compiled cannot have its settings changed (see AssetDatabase.h); the edits
    // stay, to be applied once it is done.
@@ -1080,7 +1371,8 @@ ClipViewerPanel::ApplyEvents() {
    }
    ModelImportSettings settings = source->settings;
    ClipImportSettings& clipSettings = settings.clips[m_ClipName];
-   clipSettings.events = m_EditedEvents;
+   clipSettings.events = m_Edited.events;
+   clipSettings.warpWindows = m_Edited.warpWindows;
    // A clip's settings are kept only while there is something in them (see the asset browser).
    if (clipSettings == ClipImportSettings{}) {
       settings.clips.erase(m_ClipName);

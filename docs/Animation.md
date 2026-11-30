@@ -7,17 +7,18 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `Skeleton`, `LocalToModel`, `NoParent` | `Animation/Skeleton.h` | A hierarchy of joints and its rest pose, with derived data computed once. |
-| `Clip`, `ClipJoint`, `ClipTrack`, `ClipEvent`, `SampleClip`, `SampleRootMotion` | `Animation/Clip.h` | A clip's frames, root track and events, and sampling it into a pose at any time. |
+| `Clip`, `ClipJoint`, `ClipTrack`, `ClipEvent`, `ClipWarpWindow`, `SampleClip`, `SampleRootMotion` | `Animation/Clip.h` | A clip's frames, root track, events and warp windows, and sampling it into a pose at any time. |
 | `AdvancePlayback`, `PlaybackStep`, `PlaybackSpan`, `FindCrossedEvents` | `Animation/Playback.h` | Moving a clip's normalized time along: speed, direction, looping and finishing; and which events a step of it passes. |
 | `ExtractRootMotion`, `GetRootMotion`, `GetRootMotionVelocity`, `RootMotionMask` | `Animation/RootMotion.h` | Taking root motion out of a joint at import, how far a step of playback moves the character, and how fast a clip moves it on average. |
+| `FindWarpWindow`, `WarpRootMotion` | `Animation/MotionWarping.h` | Bending a step of root motion so that a move ends on a target gameplay measured in the world (see [Motion warping](#motion-warping)). |
 | `RegisterAnimationNodes`, `PlayClipNode`, `SampleClipNode`, `OutputPoseNode` | `Animation/AnimationNodes.h` | The animation graph kind and its node types, as authored. |
 | `CompileAnimationGraph`, `CompiledAnimationGraph`, `AnimationGraphNode` | `Animation/AnimationGraph.h` | Turns an authored graph into a flat runtime form, shared by every character that plays it. |
-| `AnimationGraphInstance`, `AnimationGraphEvent` | `Animation/AnimationGraphInstance.h` | One character's playing of a compiled graph: its times and graph inputs, updated and posed in two passes. |
+| `AnimationGraphInstance`, `AnimationGraphEvent`, `AnimationGraphWarp` | `Animation/AnimationGraphInstance.h` | One character's playing of a compiled graph: its times and graph inputs, updated and posed in two passes. |
 | `Retarget`, `RetargetPose`, `RetargetClip`, `RetargetRootMotion`, `NormalizeJointName` | `Animation/Retarget.h` | Playing animation made for one skeleton on another: the joint map, orientation and scale between two skeletons, and carrying poses, clips and root motion across (see [Retargeting](#retargeting)). |
 | `AnimationIK`, `ResolveIKChains`, `ApplyIK` | `Animation/AnimationIK.h` | IK nodes as compiled, their joints resolved per skeleton, and the adapter to the IK subsystem (see [IK.md](IK.md)). |
 | `SkinVertex`, `SkinData`, `AnimationData`, `SampleAnimationChannel` | `Asset/ModelData.h` | A vertex's joints and weights, a glTF skin, and a glTF animation's channels, as the importer reads them. |
 | `SkeletonAsset`, `ClipAsset`, `AnimationGraphAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton, clip and graph assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
-| `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion and events as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
+| `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `Asset/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion, events and warp windows as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
 | `Animator`, `AnimationEvent` | `Scene/Components/Animator.h` | Plays a graph or a clip on a skeleton, and poses the skinned meshes bound to it, in a scene; and what it did in the last update. |
 | `Socket` | `Scene/Components/Socket.h` | Attaches an entity to a joint of the skeleton on its parent, so that it follows the joint (see [Sockets](#sockets)). |
 | `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s graph or clip and works out its pose, root motion and events every frame; owns the graph instances; moves characters by their root motion. |
@@ -139,6 +140,41 @@ R M' = M R,   so   M' = R⁻¹ M R
 ```
 
 This is M seen from the character: its translation turned and scaled into the character's axes and units, and its rotation turned about the same axis but pivoting about the skeleton's origin (its feet) rather than the character's. R is worked out afresh each update, by walking up from the skeleton's entity to the Animator's, so it is right whatever turned or moved the entities in between, a script, a gizmo or physics. The alternative, caching R on the Animator, would mean every piece of code that moves or turns an entity has to remember to update the cache; walking a few parents per character each frame costs less than that bookkeeping. Nor is it enough to turn only M's translation by R and apply its rotation as it is: that is right only when nothing between the two is rotated, and an exporter's axis change is exactly such a rotation. With non-uniform scale between them, M' would need shear, which a `Transform` cannot hold (see `CombineTransforms`); the result is then approximate, as it is for any child of a non-uniformly scaled parent.
+
+## Motion warping
+
+Root motion moves a character exactly as far as its clip was authored to. That is right for a walk, and wrong for a vault or a climb: a climb authored onto a 1 m wall, played at a 1.3 m wall, leaves the hands 30 cm below the edge, and one started half a step early leaves them in the wall. **Motion warping** keeps the clip's pose and bends only its root motion, over a stretch of the clip called a **warp window**, so that when the window ends the character is where gameplay measured it should be. The hands then arrive on the real edge, and IK only has the last few centimetres to make up (see [IK.md](IK.md)).
+
+**Windows are authored on clips**, like events: in the model's import settings, by clip, as a name, a start and an end in seconds, and whether the window warps translation, rotation or both (`ClipWarpWindow`). In the `.meta` file:
+
+```json
+"clips": {
+   "ClimbUp_1m": {
+      "warpWindows": [{"name": "Ledge", "start": 0.1, "end": 0.45, "translation": true, "rotation": true}]
+   }
+}
+```
+
+A window should cover the part of the move that approaches the contact, and end at the contact itself: for a climb, from leaving the ground to the hands landing on the edge; for a vault, from the take-off to the hand plant. The motion after the window plays as authored, from wherever the window left the character. Windows are placed in the clip viewer, by dragging them along its timeline while watching the clip (see [Editor.md](Editor.md)).
+
+**Targets are set by gameplay**, on the Animator, as a world transform per window name (`Animator::WarpTargets`, or `Animator.SetWarpTarget` in a script): where the Animator's entity should be, and which way it should face, when the window of that name ends. Gameplay measures it (the top of the wall ahead, found with a shape cast), sets it before the move starts, and removes it when the move is done. A window with no target of its name plays as authored, so a clip with windows is still an ordinary clip until something asks for it to be warped.
+
+**The warp is worked out afresh every update** (`WarpRootMotion`, in `MotionWarping.h`), rather than planned once when the window starts. Each update measures where the rest of the window would leave the character if played as authored (the root track from now to the window's end) against where the target is, relative to where the character is now. The difference is the error still to make up, and this update makes up a share of it, added to its own root motion. Starting from the character's actual position each time means anything that disturbs the plan is absorbed: a target that moves (a ledge on a lift), a character controller that held the character back, a hitch in the frame rate. On the update that reaches the window's end every share is 1, and the character arrives on the target exactly.
+
+**How the error is shared out** is what makes a warp look right or wrong. Shared evenly over time, a warp slides the character while its feet are planted. Instead, along each axis, the share follows the clip's own movement: an update in which the clip covers a tenth of the distance it has left to go along an axis makes up a tenth of the error along that axis. A climb that pauses with its hands on the edge pauses its warp too, and one authored 1 m high played on a 1.3 m wall rises 30% faster wherever it rises, as an animator stretching the curve by hand would. Following the clip alone fails along an axis it barely moves along, such as the side-to-side of a vault authored straight ahead and aimed a little to one side: it would make up the error in the few frames where the clip happens to wobble. So time is mixed in, in proportion to the error:
+
+```
+share = (clip's movement this update + error x fraction of the window's remaining time this update)
+        / (clip's movement left in the window + error)
+```
+
+along each axis, with movement counted regardless of direction (a step up and back down is two steps). Where the clip's movement is large next to the error, it dominates; along an axis the clip does not move along, the error is made up evenly over time. Rotation is shared the same way, by the angle the clip turns through. Axes are those of the skeleton's model space at the start of the update, which moves and turns with the character.
+
+The best known alternative scales the window's motion once, when it starts, by the ratio of the target's distance to the authored one (Unreal's *Scale* warp). It is simpler, but cannot recover when anything disturbs the plan, and has nothing to scale along an axis the clip does not move along. Skewing the whole remaining path towards the target (Unreal's *Skew Warp*) is smoother over long windows that turn, for considerably more mathematics. The per-axis share was chosen as the simplest scheme that is exact at the end, follows the clip's own timing, and needs no special cases.
+
+**In the animation system**, warping happens in each character's evaluation, once its root motion for the update is known and before IK targets are taken into the skeleton's space, which needs the final motion. The target is the Animator entity's, but root motion moves the skeleton's entity below it (see [From the skeleton's space to the Animator's](#from-the-skeletons-space-to-the-animators)), so the target is first taken to where the skeleton's entity would then be (its transform relative to the Animator's, then the target), and from there into the skeleton's space as it stands now. With a single clip, the window is the clip's. A graph reports the windows its clips played in the update (`AnimationGraphInstance::GetWarps`), counting only clips whose root motion is the character's: a clip laid over a base by a Layered Blend, Additive or One Shot moves nothing, so its windows are not reported. The first window with a target is warped; two moves warped at once would ask for the character to be in two places. During a cross-fade the update's motion is blended, while the error is measured with the warped clip alone, so a window should start after the cross-fade into its move has finished if it is to land exactly.
+
+Only forwards playback that does not wrap is warped: a window marks a one-off move. Root motion has to carry what the window warps: a climb's clip needs its vertical movement extracted as root motion (`translationAxes` with y), or there is no vertical movement for the warp to follow, and the character rises by the error alone, evenly over time. The character's controller has to let it go there too: a climb moves the character up a wall, which gravity and the capsule's collision would otherwise fight. That is gameplay's to arrange for the duration of the move.
 
 ## Events
 
@@ -654,6 +690,9 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 ## Not yet
 
 The rest of the brief's build order: compression (IK has its own list, in [IK.md](IK.md#not-yet)). Closer to what exists:
+
+- **Seeing warps**: the authored root path, the warped one and the target, drawn in the viewport while a window plays.
+- **Skew warping**, for long windows that turn, if the per-axis share proves too crude for them.
 
 - **Retarget profiles.** An asset, edited against a pair of skeletons (a two-column joint mapping with suggestions, as the brief plans), that fixes or completes the name-matched joint map, for rigs whose names the synonym table does not know, or gets wrong. It is also the place for a rest pose correction, turning the target's joints to match the source's rest pose (an A-pose to a T-pose) before changes are applied, and for correcting a joint map that IK nodes and masks would otherwise follow into the wrong joint.
 - **Baking retargeted clips offline**, in the asset compiler, with `RetargetClip`, once packaging decides where retargeting happens in a shipped game.
