@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -57,6 +58,13 @@ public:
    // Follows a file, or a folder of files, renamed (or moved) from from to to, so that open
    // graphs are saved where their files now are.
    void RenameFile(const std::filesystem::path& from, const std::filesystem::path& to);
+
+   // The names of the open graphs with unsaved changes, for asking about them before the editor
+   // closes.
+   std::vector<std::string> GetUnsavedNames() const;
+   // Saves every graph with unsaved changes, asking where for any that has no file yet. Returns
+   // whether all of them were saved.
+   bool SaveAll();
 
 protected:
    void OnImGui(EditorContext& context) override;

@@ -95,6 +95,9 @@ public:
    bool ShouldClose() const;
    // Asks the window to close, as its close button would: ShouldClose() turns true.
    void RequestClose();
+   // Takes back a request to close, so ShouldClose() is false again: for a program that asks
+   // the user first, such as about unsaved changes.
+   void CancelClose();
 
    // Shrinks the window to the taskbar or dock, fills the screen with it, and puts it back to
    // its size and position before either. For programs that draw the window's buttons

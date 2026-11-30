@@ -313,6 +313,12 @@ Window::RequestClose() {
 
 
 void
+Window::CancelClose() {
+   glfwSetWindowShouldClose(m_Window, GLFW_FALSE);
+}
+
+
+void
 Window::Minimize() {
    glfwIconifyWindow(m_Window);
 }

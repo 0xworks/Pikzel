@@ -130,7 +130,13 @@ PrefabEditorPanel::GetPrefab() const {
 
 bool
 PrefabEditorPanel::IsModified() const {
-   return m_Contents && !m_Prefab.IsNull() && m_Contents->document.history.GetRevision() != m_SavedRevision;
+   return m_Contents && !m_Prefab.IsNull() && !m_Contents->document.history.IsSaved();
+}
+
+
+std::string
+PrefabEditorPanel::GetPrefabName() const {
+   return m_Contents ? m_Contents->document.GetName() : std::string();
 }
 
 
@@ -156,7 +162,6 @@ PrefabEditorPanel::Load(const AssetId prefab) {
       contents.viewport.FrameBounds(*bounds);
    }
    m_Prefab = prefab;
-   m_SavedRevision = contents.document.history.GetRevision();
    m_PendingOpen.reset();
    PKZL_LOG_INFO("Opened prefab '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
 }
@@ -188,7 +193,7 @@ PrefabEditorPanel::Save() {
       PKZL_LOG_ERROR("The prefab was not saved: {}", e.what());
       return false;
    }
-   m_SavedRevision = document.history.GetRevision();
+   document.history.MarkSaved();
    if (m_Callbacks.onSaved) {
       m_Callbacks.onSaved(m_Prefab);
    }

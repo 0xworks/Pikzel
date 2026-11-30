@@ -41,6 +41,7 @@ class AssetBrowserPanel;
 class AssetViewerPanel;
 class BoneMaskEditorPanel;
 class ClipViewerPanel;
+class GraphPanel;
 class MaterialEditorPanel;
 class PrefabEditorPanel;
 class RagdollEditorPanel;
@@ -191,6 +192,26 @@ private:
       SaveAs,
    };
 
+   // Something that would replace the scene or close the editor, held while the user says what
+   // to do with the scene's unsaved changes (see RequestLeaveScene).
+   struct LeaveSceneRequest {
+      enum class Kind {
+         NewScene,
+         OpenScene,
+         CloseProject,
+         Quit,
+      };
+      enum class Answer {
+         Waiting,
+         Save,
+         Discard,
+      };
+      Kind kind = Kind::NewScene;
+      // For OpenScene, the scene to open.
+      std::filesystem::path path;
+      Answer answer = Answer::Waiting;
+   };
+
    // A scene with a sun and a sky in it: what File > New gives.
    void NewScene();
 
@@ -199,6 +220,25 @@ private:
    // console. Opening a prefab opens it in the prefab editor, leaving the scene open.
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
+   // Asks where to save the scene and saves it there. Does nothing if the dialog is cancelled.
+   void SaveSceneAs();
+
+   // Whether the scene has changed since it was opened or saved: whether its undo history is
+   // at another step than the one it was saved at. While playing, the edits made before play
+   // started are the ones that count, as Stop undoes the rest.
+   bool IsSceneModified() const;
+   // The names of the documents with unsaved changes that leaving as kind says would lose: the
+   // scene, and when the editor closes, the prefab editor's prefab and open graphs too.
+   std::vector<std::string> GetUnsavedDocuments(LeaveSceneRequest::Kind kind) const;
+   // Replaces the scene or closes the editor, as kind says, once nothing would be lost: at once
+   // if nothing it would lose has unsaved changes, otherwise once the user has said to save or
+   // discard them (see DrawUnsavedChangesPopup). The request runs with the file actions (see
+   // RunLeaveSceneRequest). Ignored while the user is being asked about another one.
+   void RequestLeaveScene(LeaveSceneRequest::Kind kind, std::filesystem::path path = {});
+   void DrawUnsavedChangesPopup();
+   // Runs the leave request, if the user has answered. If they said to save and something was
+   // not saved (a dialog was cancelled, or saving failed), everything stays as it is.
+   void RunLeaveSceneRequest();
 
    // Makes the scene source with id sceneId the one the project opens with, or leaves the
    // project with none if sceneId is null, and saves the project's settings. Throws
@@ -398,11 +438,16 @@ private:
    ScriptsPanel* m_ScriptsPanel = nullptr;
    // Also in m_Panels. Updated and rendered each frame, as its prefab is a document of its own.
    PrefabEditorPanel* m_PrefabEditor = nullptr;
+   // Also in m_Panels. Asked about its unsaved graphs before the editor closes.
+   GraphPanel* m_GraphPanel = nullptr;
 
    FileDialogs m_FileDialogs;
    FileAction m_FileAction = FileAction::None;
    // A scene the asset browser asked to open, opened with the file actions (see RunFileAction).
    std::optional<std::filesystem::path> m_SceneOpenRequest;
+   std::optional<LeaveSceneRequest> m_LeaveSceneRequest;
+   // The window's title as last set, so that it is set again only when it changes.
+   std::string m_Title;
 
    // When the last frame's world was updated, to advance it by the time since.
    std::chrono::steady_clock::time_point m_LastFrameTime = std::chrono::steady_clock::now();

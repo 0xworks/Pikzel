@@ -77,6 +77,11 @@ public:
    AssetId GetPrefab() const;
    // Whether the open prefab has been edited since it was opened or saved.
    bool IsModified() const;
+   // The open prefab's file name, for asking about its unsaved edits.
+   std::string GetPrefabName() const;
+   // Saves the open prefab to its file and reports it to onSaved. Failures are logged. Returns
+   // whether it was saved: not while it is being compiled.
+   bool Save();
 
    // Runs the prefab's world for a frame, previewing (see EditorDocument).
    void Update(float deltaTime);
@@ -106,9 +111,6 @@ private:
    // Reads the prefab whose source id is prefab into the document. Throws std::runtime_error if it
    // cannot be read.
    void Load(AssetId prefab);
-   // Saves the open prefab to its file and reports it to onSaved. Failures are logged. Returns
-   // whether it was saved.
-   bool Save();
    bool CanSave() const;
    void HandleShortcuts();
    void DrawToolbar();
@@ -125,8 +127,6 @@ private:
    std::unique_ptr<Contents> m_Contents;
    // The prefab open: its source id, null for none.
    AssetId m_Prefab;
-   // The history's revision when the prefab was opened or last saved (see UndoHistory).
-   uint64_t m_SavedRevision = 0;
    // A prefab asked for while the open one has unsaved edits, waiting for the user to say what
    // to do with them.
    std::optional<AssetId> m_PendingOpen;
