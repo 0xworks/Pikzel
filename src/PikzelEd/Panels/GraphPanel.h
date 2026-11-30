@@ -16,9 +16,11 @@ namespace Pikzel {
 class AnimationGraphInstance;
 class AnimationSystem;
 class AssetDatabase;
+class Autosave;
 class FileDialogs;
 class Graph;
 class NodeRegistry;
+class Toasts;
 struct AssetSource;
 struct GraphEditResult;
 struct Node;
@@ -43,12 +45,19 @@ struct NewGraphKind {
 // asset sources: saving one reports it to onSaved, and the editor compiles it, so that
 // characters playing it pick up the change.
 //
+// Unsaved changes to a graph that has a file are auto-saved to a recovery file (see Autosave.h)
+// when the editor asks (UpdateAutosave); an untitled graph has no source id to name one by, so it
+// has none until it is saved. Opening a graph with a recovery file newer than its file recovers it,
+// as an undoable step on top of the file's contents, and a toast says so. Saving, and closing a tab
+// without saving, remove the recovery file.
+//
 // An animation graph is also shown as it plays on a character in the scene (see
 // DrawDebugTarget): which nodes are in use and how much each shows, clips' times, blends'
 // weights and the graph inputs' values, read from the character's graph instance each frame.
 class GraphPanel final : public Panel {
 public:
-   GraphPanel(const NodeRegistry& registry, std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, std::function<void()> onSaved);
+   // autosave keeps recovery files, and toasts show what is recovered; both must outlive the panel.
+   GraphPanel(const NodeRegistry& registry, std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, const Autosave& autosave, Toasts& toasts, std::function<void()> onSaved);
    ~GraphPanel() override;
 
    // Opens the graph file at path in a tab, or shows its tab if it is open already. Reports
@@ -65,6 +74,12 @@ public:
    // Saves every graph with unsaved changes, asking where for any that has no file yet. Returns
    // whether all of them were saved.
    bool SaveAll();
+
+   // Writes the recovery file of each open graph with unsaved changes it does not have yet, and
+   // removes those of graphs with none any more. Failures are shown in a toast.
+   void UpdateAutosave();
+   // Removes every open graph's recovery file, for when the editor closes normally.
+   void RemoveAutosaves();
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -87,6 +102,10 @@ private:
    // on the graph's skeleton. Reports samples it cannot place in the console.
    GraphEditResult PlaceBlendSpaceSamples(const Graph& root, const Graph& graph, Node& node) const;
    void Validate(Document& document) const;
+   // Recovers document from its recovery file, if it has one newer than its file.
+   void RecoverAutosave(Document& document);
+   // Removes document's recovery file, and closes its tab.
+   void Close(Document& document);
    // Reads the joints of the skeleton the document's animation graph is authored against, if it
    // has changed, and gives them to its editor.
    void UpdateJoints(Document& document) const;
@@ -105,6 +124,8 @@ private:
    const AssetDatabase& m_Database;
    AnimationSystem& m_Animation;
    const FileDialogs& m_FileDialogs;
+   const Autosave& m_Autosave;
+   Toasts& m_Toasts;
    std::function<void()> m_OnSaved;
 
    std::vector<std::unique_ptr<Document>> m_Documents;

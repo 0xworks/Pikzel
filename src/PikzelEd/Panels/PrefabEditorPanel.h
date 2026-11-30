@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
+#include "PikzelEd/Autosave.h"
 #include "PikzelEd/EditorDocument.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/Panel.h"
@@ -20,6 +21,7 @@ namespace Pikzel {
 class CommandList;
 class GraphicsDevice;
 class ImGuiRenderer;
+class Toasts;
 struct CollisionLayers;
 
 // Edits a prefab (.pkprefab, see Scene/Prefab.h) beside the scene, rather than in its place, so
@@ -48,6 +50,11 @@ struct CollisionLayers;
 // again, as its file is being read. The toolbar's Revert loads the file again, discarding the
 // edits since it was saved.
 //
+// Unsaved edits are auto-saved to a recovery file (see Autosave.h) when the editor asks
+// (UpdateAutosave). Opening a prefab with a recovery file newer than its file recovers it, as an
+// undoable step on top of the file's contents, so undoing it goes back to the prefab as saved, and
+// a toast says so. Saving, discarding the edits and reverting remove the recovery file.
+//
 // Opening another prefab while this one has unsaved edits asks whether to save them, discard them
 // or keep editing this one. Prefabs cannot hold prefab instances yet, so prefabs cannot be added
 // to one (see EditorContext::isPrefab).
@@ -60,8 +67,9 @@ public:
       std::function<void(const std::string& className)> onEditScript;
    };
 
-   // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   PrefabEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const EditorServices& services, uint32_t framesInFlight, Callbacks callbacks);
+   // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight). autosave keeps recovery
+   // files, and toasts show what is recovered; both must outlive the panel.
+   PrefabEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const EditorServices& services, uint32_t framesInFlight, const Autosave& autosave, Toasts& toasts, Callbacks callbacks);
    ~PrefabEditorPanel() override;
 
    // Opens the prefab whose source id is prefab, shows the panel and gives it the focus. If
@@ -82,6 +90,12 @@ public:
    // Saves the open prefab to its file and reports it to onSaved. Failures are logged. Returns
    // whether it was saved: not while it is being compiled.
    bool Save();
+
+   // Writes the open prefab's recovery file if it has unsaved edits the file does not have yet,
+   // or removes the file if it has none any more. Failures are shown in a toast.
+   void UpdateAutosave();
+   // Removes the open prefab's recovery file, for when the editor closes normally.
+   void RemoveAutosave();
 
    // Runs the prefab's world for a frame, previewing (see EditorDocument).
    void Update(float deltaTime);
@@ -111,6 +125,8 @@ private:
    // Reads the prefab whose source id is prefab into the document. Throws std::runtime_error if it
    // cannot be read.
    void Load(AssetId prefab);
+   // Recovers the open prefab from its recovery file, if it has one newer than its file.
+   void RecoverAutosave();
    bool CanSave() const;
    void HandleShortcuts();
    void DrawToolbar();
@@ -123,6 +139,8 @@ private:
    EditorServices m_Services;
    uint32_t m_FramesInFlight = 0;
    Callbacks m_Callbacks;
+   AutosaveCopy m_Autosave;
+   Toasts& m_Toasts;
 
    std::unique_ptr<Contents> m_Contents;
    // The prefab open: its source id, null for none.

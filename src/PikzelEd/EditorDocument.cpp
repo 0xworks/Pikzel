@@ -1,5 +1,7 @@
 #include "PikzelEd/EditorDocument.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Scene/EntitySnapshot.h"
+#include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/TransformGizmo.h"
 
 #include <imgui.h>
@@ -32,6 +34,23 @@ EditorDocument::Replace(Scene scene, std::filesystem::path newPath) {
    sourceId = {};
    context.selection = {};
    history.Clear();
+}
+
+
+// The scene is changed in place (see RestoreScene), as stopping play does, so entities in both keep
+// their handles, and the selection with them. The step's before is the whole scene as it was, so
+// undoing it puts everything back, whatever contents changed.
+void
+EditorDocument::ReplaceContents(const Scene& contents, std::string description) {
+   Scene& scene = world.GetScene();
+   std::vector<EntitySnapshot> before = CaptureScene(scene, context.components);
+   std::vector<EntitySnapshot> after = CaptureScene(contents, context.components);
+   RestoreScene(scene, context.components, after);
+   scene.UpdateWorldTransforms();
+   RecordEntitiesEdit(context, std::move(description), std::move(before), std::move(after));
+   if (!scene.IsValid(context.selection)) {
+      context.selection = {};
+   }
 }
 
 

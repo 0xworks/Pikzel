@@ -14,6 +14,8 @@ target_sources(
       AssetPreviewScene.cpp
       AssetThumbnails.h
       AssetThumbnails.cpp
+      Autosave.h
+      Autosave.cpp
       CodeEditor.h
       CodeEditor.cpp
       Editor.h
@@ -45,6 +47,8 @@ target_sources(
       ScriptProject.cpp
       SelectionOutline.h
       SelectionOutline.cpp
+      Toasts.h
+      Toasts.cpp
       TransformGizmo.h
       TransformGizmo.cpp
       Trash.h

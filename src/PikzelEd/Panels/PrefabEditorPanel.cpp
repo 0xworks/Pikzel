@@ -9,6 +9,7 @@
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/HistoryControls.h"
+#include "PikzelEd/Toasts.h"
 #include "PikzelEd/ViewportDebugLines.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -77,13 +78,15 @@ PrefabEditorPanel::Contents::Contents(GraphicsDevice& device, const ImGuiRendere
 }
 
 
-PrefabEditorPanel::PrefabEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const EditorServices& services, const uint32_t framesInFlight, Callbacks callbacks)
+PrefabEditorPanel::PrefabEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const EditorServices& services, const uint32_t framesInFlight, const Autosave& autosave, Toasts& toasts, Callbacks callbacks)
 : Panel("Prefab Editor", PKZL_ICON_PACKAGE)
 , m_Device(device)
 , m_ImGuiRenderer(imGuiRenderer)
 , m_Services(services)
 , m_FramesInFlight(framesInFlight)
-, m_Callbacks(std::move(callbacks)) {
+, m_Callbacks(std::move(callbacks))
+, m_Autosave(autosave, PrefabFileExtension)
+, m_Toasts(toasts) {
    // Closed until there is a prefab to show.
    SetOpenByDefault(false);
 }
@@ -150,6 +153,9 @@ PrefabEditorPanel::Load(const AssetId prefab) {
    }
    const std::filesystem::path path = m_Services.assetDatabase.GetAssetsDirectory() / source->path;
    Scene scene = LoadScene(path, m_Services.components);
+   // The open prefab's edits have been saved or discarded by now (see Open), or it is being
+   // reverted.
+   m_Autosave.Remove();
    if (!m_Contents) {
       m_Contents = std::make_unique<Contents>(m_Device, m_ImGuiRenderer, m_Services.assetManager, m_Services, m_FramesInFlight, m_Callbacks.onEditScript);
    }
@@ -164,6 +170,50 @@ PrefabEditorPanel::Load(const AssetId prefab) {
    m_Prefab = prefab;
    m_PendingOpen.reset();
    PKZL_LOG_INFO("Opened prefab '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
+   RecoverAutosave();
+}
+
+
+// As the scene is (see Editor::RecoverAutosave): a step on top of the prefab as saved, which
+// undoing reverts.
+void
+PrefabEditorPanel::RecoverAutosave() {
+   EditorDocument& document = m_Contents->document;
+   const std::string name = document.GetName();
+   try {
+      std::optional<std::string> text = m_Autosave.Read(m_Prefab, document.path);
+      if (!text) {
+         return;
+      }
+      const Scene recovered = DeserializeScene(*text, m_Services.components, document.path.parent_path());
+      document.ReplaceContents(recovered, "Recover Unsaved Changes");
+      m_Contents->renderer.LoadAssets(document.world.GetScene());
+      m_Autosave.Adopt(m_Prefab, std::move(*text));
+      m_Toasts.Show(std::format("Recovered unsaved changes to prefab '{}'. Undo (Ctrl+Z) in the prefab editor goes back to the prefab as it was saved.", name));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("Unsaved changes to prefab '{}' could not be recovered. {} The auto-saved copy is '{}'.", name, e.what(), Filesystem::ToUtf8(m_Autosave.GetPath(m_Prefab))), ToastKind::Error);
+   }
+}
+
+
+void
+PrefabEditorPanel::UpdateAutosave() {
+   if (!IsModified()) {
+      m_Autosave.Remove();
+      return;
+   }
+   const EditorDocument& document = m_Contents->document;
+   try {
+      m_Autosave.Write(m_Prefab, SerializeScene(document.world.GetScene(), m_Services.components, document.path.parent_path()));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("Prefab '{}' could not be auto-saved. {}", document.GetName(), e.what()), ToastKind::Warning);
+   }
+}
+
+
+void
+PrefabEditorPanel::RemoveAutosave() {
+   m_Autosave.Remove();
 }
 
 
@@ -194,6 +244,7 @@ PrefabEditorPanel::Save() {
       return false;
    }
    document.history.MarkSaved();
+   m_Autosave.Remove();
    if (m_Callbacks.onSaved) {
       m_Callbacks.onSaved(m_Prefab);
    }

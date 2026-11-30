@@ -18,7 +18,9 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelEd/Autosave.h"
 #include "PikzelEd/FileDialogs.h"
+#include "PikzelEd/Toasts.h"
 #include "PikzelImGui/GraphEditor.h"
 #include "PikzelImGui/GraphHistory.h"
 #include "PikzelImGui/Icons.h"
@@ -54,6 +56,7 @@ struct GraphPanel::Document {
    Graph graph;
    GraphHistory history;
    GraphEditor editor;
+   AutosaveCopy autosave;
    // Warnings from loading the file, shown for as long as it is open.
    std::vector<Diagnostic> loadDiagnostics;
    // Those, and validation's, from the last time the graph changed.
@@ -79,11 +82,12 @@ struct GraphPanel::Document {
    std::string skeletonName;
    std::string skeletonProblem;
 
-   Document(const uint32_t documentId, std::filesystem::path filePath, Graph documentGraph, std::vector<Diagnostic> warnings)
+   Document(const uint32_t documentId, std::filesystem::path filePath, Graph documentGraph, std::vector<Diagnostic> warnings, const Autosave& autosaves)
    : id(documentId)
    , path(std::move(filePath))
    , graph(std::move(documentGraph))
    , history(graph)
+   , autosave(autosaves, GraphFileExtension)
    , loadDiagnostics(std::move(warnings)) {}
 
    std::string GetName() const {
@@ -99,13 +103,15 @@ constexpr std::array s_GraphFilters = {FileFilter{.name = "Pikzel graph", .exten
 }
 
 
-GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, std::function<void()> onSaved)
+GraphPanel::GraphPanel(const NodeRegistry& registry, const std::span<const NewGraphKind> newKinds, const AssetDatabase& database, AnimationSystem& animation, const FileDialogs& fileDialogs, const Autosave& autosave, Toasts& toasts, std::function<void()> onSaved)
 : Panel("Graph", PKZL_ICON_GRAPH)
 , m_Registry(registry)
 , m_NewKinds(newKinds)
 , m_Database(database)
 , m_Animation(animation)
 , m_FileDialogs(fileDialogs)
+, m_Autosave(autosave)
+, m_Toasts(toasts)
 , m_OnSaved(std::move(onSaved)) {
    // Opened by double-clicking a graph in the asset browser (see Open), or from the View menu.
    SetOpenByDefault(false);
@@ -127,11 +133,12 @@ GraphPanel::Open(const std::filesystem::path& path) {
    try {
       std::vector<Diagnostic> warnings;
       Graph graph = LoadGraph(path, m_Registry, warnings);
-      auto document = std::make_unique<Document>(m_NextDocumentId++, path, std::move(graph), std::move(warnings));
+      auto document = std::make_unique<Document>(m_NextDocumentId++, path, std::move(graph), std::move(warnings), m_Autosave);
       Validate(*document);
       m_SelectRequest = document.get();
       m_Documents.push_back(std::move(document));
       PKZL_LOG_INFO("Opened graph '{}'", Filesystem::ToUtf8(path));
+      RecoverAutosave(*m_Documents.back());
    } catch (const std::exception& e) {
       PKZL_LOG_ERROR("{}", e.what());
    }
@@ -190,11 +197,7 @@ GraphPanel::OnImGui(EditorContext& context) {
 
    // A document with nothing unsaved closes at once; otherwise the user is asked.
    if (m_CloseRequest != nullptr && m_CloseRequest->history.IsSaved()) {
-      std::erase_if(m_Documents, [this](const std::unique_ptr<Document>& document) {
-         return document.get() == m_CloseRequest;
-      });
-      m_CloseRequest = nullptr;
-      m_Active = nullptr;
+      Close(*m_CloseRequest);
    } else if (m_CloseRequest != nullptr && !ImGui::IsPopupOpen("Close Graph")) {
       ImGui::OpenPopup("Close Graph");
    }
@@ -224,7 +227,7 @@ GraphPanel::DrawToolbar() {
    if (ImGui::BeginPopup("NewGraph")) {
       for (const NewGraphKind& kind : m_NewKinds) {
          if (ImGui::MenuItem(kind.label)) {
-            auto document = std::make_unique<Document>(m_NextDocumentId++, std::filesystem::path(), Graph(std::string(kind.kind)), std::vector<Diagnostic>{});
+            auto document = std::make_unique<Document>(m_NextDocumentId++, std::filesystem::path(), Graph(std::string(kind.kind)), std::vector<Diagnostic>{}, m_Autosave);
             Validate(*document);
             m_SelectRequest = document.get();
             m_Documents.push_back(std::move(document));
@@ -833,6 +836,7 @@ GraphPanel::Save(Document& document) {
    try {
       SaveGraph(document.graph, m_Registry, document.path);
       document.history.MarkSaved();
+      document.autosave.Remove();
       PKZL_LOG_INFO("Saved graph '{}'", Filesystem::ToUtf8(document.path));
       m_OnSaved();
       return true;
@@ -875,6 +879,77 @@ GraphPanel::SaveAs(Document& document) {
       return false;
    }
    return true;
+}
+
+
+// Recovered as a step on top of the graph as saved, which undoing reverts, as the scene is (see
+// Editor::RecoverAutosave).
+void
+GraphPanel::RecoverAutosave(Document& document) {
+   const AssetSource* source = FindSource(document);
+   if (source == nullptr) {
+      return;
+   }
+   try {
+      std::optional<std::string> text = document.autosave.Read(source->id, document.path);
+      if (!text) {
+         return;
+      }
+      std::vector<Diagnostic> warnings;
+      const Graph recovered = DeserializeGraph(*text, m_Registry, warnings, document.path.parent_path());
+      document.history.Record("Recover Unsaved Changes", recovered);
+      document.graph = recovered;
+      Validate(document);
+      document.autosave.Adopt(source->id, std::move(*text));
+      m_Toasts.Show(std::format("Recovered unsaved changes to graph '{}'. Undo (Ctrl+Z) in its tab goes back to the graph as it was saved.", document.GetName()));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("Unsaved changes to graph '{}' could not be recovered. {} The auto-saved copy is '{}'.", document.GetName(), e.what(), Filesystem::ToUtf8(document.autosave.GetPath(source->id))), ToastKind::Error);
+   }
+}
+
+
+// Waits while a node or link is being dragged in the graph editor, as the graph is changing under
+// it and is recorded only when the drag ends.
+void
+GraphPanel::UpdateAutosave() {
+   if (GraphEditor::IsEditing()) {
+      return;
+   }
+   for (const std::unique_ptr<Document>& document : m_Documents) {
+      if (document->history.IsSaved()) {
+         document->autosave.Remove();
+         continue;
+      }
+      const AssetSource* source = FindSource(*document);
+      if (source == nullptr) {
+         continue;
+      }
+      try {
+         document->autosave.Write(source->id, SerializeGraph(document->graph, m_Registry, document->path.parent_path()));
+      } catch (const std::exception& e) {
+         m_Toasts.Show(std::format("Graph '{}' could not be auto-saved. {}", document->GetName(), e.what()), ToastKind::Warning);
+      }
+   }
+}
+
+
+void
+GraphPanel::RemoveAutosaves() {
+   for (const std::unique_ptr<Document>& document : m_Documents) {
+      document->autosave.Remove();
+   }
+}
+
+
+// Closing a tab keeps nothing unsaved: its changes were saved, or the user chose not to.
+void
+GraphPanel::Close(Document& document) {
+   document.autosave.Remove();
+   std::erase_if(m_Documents, [&document](const std::unique_ptr<Document>& candidate) {
+      return candidate.get() == &document;
+   });
+   m_CloseRequest = nullptr;
+   m_Active = nullptr;
 }
 
 
@@ -922,11 +997,7 @@ GraphPanel::DrawCloseConfirmation() {
       ImGui::CloseCurrentPopup();
    }
    if (isClosing) {
-      std::erase_if(m_Documents, [document](const std::unique_ptr<Document>& candidate) {
-         return candidate.get() == document;
-      });
-      m_CloseRequest = nullptr;
-      m_Active = nullptr;
+      Close(*document);
       ImGui::CloseCurrentPopup();
    }
    ImGui::EndPopup();
