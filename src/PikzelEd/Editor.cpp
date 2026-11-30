@@ -208,7 +208,7 @@ Editor::Editor(const EditorSettings& settings)
       m_AudioDevice = std::make_unique<AudioDevice>(m_Mixer);
       m_SceneDocument.world.GetAudio().SetMixer(&m_Mixer);
    } catch (const std::exception& e) {
-      PKZL_LOG_WARN("Sound is unavailable: {}", e.what());
+      m_Toasts.Show(std::format("Sound is unavailable: {}", e.what()), ToastKind::Warning);
    }
    // The graphs edited here are those the engine runs: animation graphs, so far. The scene
    // document previews its scene while it is edited, and simulates it only while playing.
@@ -235,7 +235,7 @@ Editor::Editor(const EditorSettings& settings)
       m_SceneDocument.context.scriptSystem = m_ScriptSystem;
       m_SceneDocument.world.AddGameplaySystem(std::move(scriptSystem));
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("C# scripting is unavailable: {}", e.what());
+      m_Toasts.Show(std::format("C# scripting is unavailable: {}", e.what()), ToastKind::Error);
    }
    m_Panels.push_back(std::make_unique<InputPanel>(m_SceneDocument.world));
    m_Panels.push_back(std::make_unique<CollisionLayersPanel>([this](const CollisionLayers& layers) {
@@ -404,7 +404,7 @@ Editor::Editor(const EditorSettings& settings)
       try {
          OpenScene(m_AssetDatabase.GetAssetsDirectory() / autosavedScene->path);
       } catch (const std::exception& e) {
-         PKZL_LOG_ERROR("The scene with unsaved changes could not be opened. {}", e.what());
+         m_Toasts.Show(std::format("The scene with unsaved changes could not be opened. {}", e.what()), ToastKind::Error);
          NewScene();
       }
    } else if (!m_ProjectSettings.startupScene.IsNull()) {
@@ -415,7 +415,7 @@ Editor::Editor(const EditorSettings& settings)
          }
          OpenScene(m_AssetDatabase.GetAssetsDirectory() / startupScene->path);
       } catch (const std::exception& e) {
-         PKZL_LOG_ERROR("The project's startup scene could not be opened. {}", e.what());
+         m_Toasts.Show(std::format("The project's startup scene could not be opened, so this is a new scene. {}", e.what()), ToastKind::Error);
          NewScene();
       }
    } else {
@@ -462,6 +462,7 @@ Editor::Run() {
       if (isFocused && !m_WasFocused) {
          ReloadProjectSettings();
          CompileChangedAssets();
+         m_IsOutsideChangeQueued = true;
       }
       m_WasFocused = isFocused;
       // Here, between frames, as a reload must be: no panel is drawing the database's sources,
@@ -729,7 +730,7 @@ Editor::RunLeaveSceneRequest() {
       }
       // Failures have been reported. A cancelled dialog has not, as the user knows.
       if (const std::vector<std::string> unsaved = GetUnsavedDocuments(request.kind); !unsaved.empty()) {
-         PKZL_LOG_WARN("Not saved, so left open: {}", unsaved);
+         m_Toasts.Show(std::format("Not saved, so left open: {}", unsaved), ToastKind::Warning);
          return;
       }
    }
@@ -916,7 +917,7 @@ Editor::ConvertFormerStartupScene() {
    }
    const AssetSource* scene = m_AssetDatabase.FindSource(m_ProjectSettings.formerStartupScene);
    if (scene == nullptr) {
-      PKZL_LOG_WARN("The project's startup scene '{}' is not in the project, so it has none. Choose one from the File menu.", Filesystem::ToUtf8(m_ProjectSettings.formerStartupScene.generic_u8string()));
+      m_Toasts.Show(std::format("The project's startup scene '{}' is not in the project, so it has none. Choose one from the File menu.", Filesystem::ToUtf8(m_ProjectSettings.formerStartupScene.generic_u8string())), ToastKind::Warning);
       m_ProjectSettings.formerStartupScene.clear();
       return;
    }
@@ -991,7 +992,7 @@ Editor::ReloadProjectSettings() {
       m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
       m_PrefabEditor->SetCollisionLayers(m_ProjectSettings.collisionLayers);
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{} The settings loaded before are still in use.", e.what());
+      m_Toasts.Show(std::format("{} The settings loaded before are still in use.", e.what()), ToastKind::Error);
    }
 }
 
@@ -1045,6 +1046,12 @@ void
 Editor::FinishScriptBuild(const ScriptBuildResult& result) {
    LogScriptBuildResult(result);
    m_HasScriptBuildFailed = !result.isSuccess;
+   // The errors, and a summary, are in the console already.
+   if (!result.isSuccess) {
+      const std::size_t errorCount = result.errors.size();
+      const std::string errors = errorCount == 0 ? std::string() : std::format(": {} error{}", errorCount, errorCount == 1 ? "" : "s");
+      m_Toasts.Show(std::format("The scripts failed to build{}. See the console.", errors), ToastKind::Error, false);
+   }
    if (result.isSuccess) {
       const std::optional<ScriptLoadResult> load = m_ScriptSystem->ReloadScripts(result.assemblyPath);
       if (load) {
@@ -1052,7 +1059,8 @@ Editor::FinishScriptBuild(const ScriptBuildResult& result) {
          m_ScriptClasses = m_ScriptHost->GetScriptClasses();
          m_ScriptClassDescriptions = m_ScriptHost->GetScriptClassDescriptions();
          if (IsPlaying()) {
-            PKZL_LOG_INFO("Reloaded scripts while playing: {} carried over, {} new, {} missing their class, {} failed", load->restoredCount, load->createdCount, load->missingCount, load->failedCount);
+            const bool isClean = load->missingCount == 0 && load->failedCount == 0;
+            m_Toasts.Show(std::format("Reloaded scripts while playing: {} carried over, {} new, {} missing their class, {} failed", load->restoredCount, load->createdCount, load->missingCount, load->failedCount), isClean ? ToastKind::Info : ToastKind::Warning);
          }
          // An earlier build's copy can go once nothing is loaded from it.
          if (load->isPreviousUnloaded) {
@@ -1060,7 +1068,7 @@ Editor::FinishScriptBuild(const ScriptBuildResult& result) {
          }
       } else {
          m_HasScriptBuildFailed = true;
-         PKZL_LOG_ERROR("The rebuilt scripts could not be loaded (see above){}", m_AreScriptsLoaded ? ": the scripts loaded before carry on" : "");
+         m_Toasts.Show(std::format("The rebuilt scripts could not be loaded{}. See the console.", m_AreScriptsLoaded ? ", so the scripts loaded before carry on" : ""), ToastKind::Error);
       }
    }
    // Files may have been added, removed or changed, whether or not they built.
@@ -1102,7 +1110,7 @@ Editor::OpenScriptClass(const std::string& className) {
    if (const std::optional<SourceLocation> location = m_ScriptProject.FindClass(className)) {
       OpenInCodeEditor(*location);
    } else {
-      PKZL_LOG_ERROR("No source file in the project's Scripts folder declares class '{}'", className);
+      m_Toasts.Show(std::format("No source file in the project's Scripts folder declares class '{}'", className), ToastKind::Error);
    }
 }
 
@@ -1154,8 +1162,10 @@ Editor::UpdateAssetCompile() {
          sourceIds.push_back(source.id);
       }
    }
+   const bool isOutsideChange = std::exchange(m_IsOutsideChangeQueued, false);
    if (!sourceIds.empty()) {
       m_AssetDatabase.StartCompile(sourceIds, m_BackgroundJobs);
+      m_IsCompilingOutsideChanges = isOutsideChange;
    }
 }
 
@@ -1274,7 +1284,13 @@ Editor::DrawStartupCompile(const std::chrono::steady_clock::duration elapsed) {
 // what they refer to, such as meshes, is reloaded.
 void
 Editor::ReloadCompiledAssets(const CompileResult& result) {
-   if (result.compiledCount > 0 || result.failedCount > 0) {
+   const bool isOutsideChange = std::exchange(m_IsCompilingOutsideChanges, false);
+   if (result.failedCount > 0) {
+      m_Toasts.Show(std::format("{} asset source{} failed to compile. See the console.", result.failedCount, result.failedCount == 1 ? "" : "s"), ToastKind::Warning, false);
+   }
+   if (result.compiledCount > 0 && isOutsideChange) {
+      m_Toasts.Show(std::format("Compiled {} asset source{} changed outside the editor", result.compiledCount, result.compiledCount == 1 ? "" : "s"));
+   } else if (result.compiledCount > 0 || result.failedCount > 0) {
       PKZL_LOG_INFO("Compiled {} asset source{} ({} failed)", result.compiledCount, result.compiledCount == 1 ? "" : "s", result.failedCount);
    }
    if (result.changedAssets.empty()) {
@@ -1334,6 +1350,7 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
       std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(before));
    }
    std::size_t updatedCount = 0;
+   std::size_t failedCount = 0;
    for (const AssetId prefab : prefabs) {
       const std::vector<Entity> instances = FindPrefabInstances(scene, prefab);
       if (const std::optional<Scene> old = m_SceneDocument.prefabs.Take(prefab)) {
@@ -1352,6 +1369,7 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
             UpdatePrefabInstance(scene, m_Components, root, *current);
             ++updatedCount;
          } catch (const std::exception& e) {
+            ++failedCount;
             PKZL_LOG_WARN("Instance '{}' of a prefab was not updated: {}", GetEntityLabel(scene, root), e.what());
          }
       }
@@ -1368,8 +1386,10 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
    if (!scene.IsValid(m_SceneDocument.context.selection)) {
       m_SceneDocument.context.selection = {};
    }
-   if (updatedCount > 0) {
-      PKZL_LOG_INFO("Updated {} prefab instance{}", updatedCount, updatedCount == 1 ? "" : "s");
+   if (failedCount > 0) {
+      m_Toasts.Show(std::format("Updated {} prefab instance{} to follow the prefab. {} could not be updated: see the console.", updatedCount, updatedCount == 1 ? "" : "s", failedCount), ToastKind::Warning);
+   } else if (updatedCount > 0) {
+      m_Toasts.Show(std::format("Updated {} prefab instance{} to follow the prefab", updatedCount, updatedCount == 1 ? "" : "s"));
    }
 }
 
@@ -1395,7 +1415,7 @@ Editor::RunPrefabRequest() {
       return;
    }
    if (IsPlaying() && request.kind != PrefabRequest::Kind::Open) {
-      PKZL_LOG_WARN("Stop playing before making or applying prefabs");
+      m_Toasts.Show("Stop playing before making or applying prefabs", ToastKind::Warning);
       return;
    }
    TryFileAction([&] {
@@ -1445,7 +1465,7 @@ Editor::CreatePrefab(const Entity entity) {
    m_SceneDocument.prefabs.Set(prefabId, std::move(made.prefab));
    PKZL_LOG_INFO("Created prefab '{}'", Filesystem::ToUtf8(path));
    if (made.unpackedInstanceCount > 0) {
-      PKZL_LOG_WARN("{} prefab instance{} inside '{}' became plain entities: prefabs cannot hold other prefabs yet", made.unpackedInstanceCount, made.unpackedInstanceCount == 1 ? "" : "s", name);
+      m_Toasts.Show(std::format("{} prefab instance{} inside '{}' became plain entities: prefabs cannot hold other prefabs yet", made.unpackedInstanceCount, made.unpackedInstanceCount == 1 ? "" : "s", name), ToastKind::Warning);
    }
    CompileChangedAssets();
    CompileAssets({&prefabId, 1});
@@ -1522,7 +1542,7 @@ Editor::Play() {
       return;
    }
    if (!EnsureScriptsBuilt()) {
-      PKZL_LOG_ERROR("Not playing: the project's scripts failed to build or load. Fix the errors above, then play again.");
+      m_Toasts.Show("Not playing: the project's scripts failed to build or load. Fix the errors in the console, then play again.", ToastKind::Error);
       return;
    }
    m_EditSnapshot = CaptureScene(m_SceneDocument.world.GetScene(), m_Components);
@@ -1933,7 +1953,7 @@ Editor::DrawMenuBar() {
 
    // Saving a scene that has never been saved asks where to save it.
    if (isSaveRequested && IsPlaying()) {
-      PKZL_LOG_WARN("The scene cannot be saved while it is playing. Stop it first (Ctrl+P).");
+      m_Toasts.Show("The scene cannot be saved while it is playing. Stop it first (Ctrl+P).", ToastKind::Warning);
    } else if (isSaveRequested) {
       if (m_SceneDocument.path.empty()) {
          m_FileAction = FileAction::SaveAs;
@@ -2247,7 +2267,7 @@ Editor::RunFileAction() {
    };
    if (const std::optional<std::filesystem::path> scene = std::exchange(m_SceneOpenRequest, std::nullopt)) {
       if (IsPlaying() && scene->extension() != PrefabFileExtension) {
-         PKZL_LOG_WARN("Stop playing before opening another scene");
+         m_Toasts.Show("Stop playing before opening another scene", ToastKind::Warning);
       } else {
          openScene(*scene);
       }

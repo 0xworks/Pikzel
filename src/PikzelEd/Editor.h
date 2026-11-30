@@ -509,6 +509,10 @@ private:
    // look for changed sources first, and sources to compile whether or not they changed.
    bool m_IsAssetRefreshQueued = false;
    std::vector<AssetId> m_QueuedAssetCompiles;
+   // Whether the window regaining the focus asked for the next compile, and so whether the running
+   // one compiles changes made outside the editor, which a toast reports (see Toasts.h).
+   bool m_IsOutsideChangeQueued = false;
+   bool m_IsCompilingOutsideChanges = false;
    bool m_IsDemoWindowOpen = false;
    // Set by the File menu to leave the editor at the end of the frame.
    std::optional<EditorExit> m_ExitRequest;
