@@ -13,11 +13,12 @@ This document describes how a `Scene` is drawn: how the assets it refers to are 
 | `GpuMesh`, `GpuMaterial`, `UploadMesh`, `UploadTexture`, `CreateMaterial` | `Renderer/GpuAssets.h` | **Internal.** The GPU side of mesh, material and texture assets. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | A `Light` component and world transform, converted to what the shader reads. |
 | `ComputeExposure` | `Renderer/Exposure.h` | Camera exposure from an EV100. |
+| `AutoExposure` | `Renderer/AutoExposure.h` | A camera's automatic exposure: the histogram readback and the exposure it has adapted to, kept by the caller (see [Lighting.md](Lighting.md#automatic-exposure)). |
 | `SkyLight` | `Scene/Components/SkyLight.h` | The scene's distant surroundings, lighting it and shown behind it: a panorama asset, a simple gradient sky or an atmosphere, its intensity, and whether it is seen. |
 | `Atmosphere` | `Renderer/Atmosphere.h` | The atmosphere's lookup tables, and the passes that make them (see [Lighting.md](Lighting.md#atmosphere)). |
 | `EnvironmentMaps` | `Renderer/EnvironmentMaps.h` | An environment prepared for image-based lighting. |
 | `GpuSkin` | `Renderer/GpuAssets.h` | **Internal.** What the skinning pass needs of a skinned mesh. |
-| `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang`, `Skinning.slang`, `Lines.slang`, `Bloom.slang`, `GtaoDepth.slang`, `Gtao.slang`, `ToneMap.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
+| `Model.slang`, `Pbr.slang`, `Skybox.slang`, `Ibl.slang`, `Skinning.slang`, `Lines.slang`, `Bloom.slang`, `ExposureHistogram.slang`, `GtaoDepth.slang`, `Gtao.slang`, `ToneMap.slang` | `Renderer/Shaders/` | The shaders. Built with the engine library, into the `Shaders` folder every executable shares. |
 
 ## Data flow
 
@@ -99,8 +100,9 @@ Each mesh asset has its own vertex and index buffer, rather than all of a model'
 2. **Gather lights.** Every entity with a `Light` and `WorldTransform` becomes a `GpuLight`, up to 16 (the fixed array in the frame constants).
 3. **Choose shadow casters.** The brightest directional light gets cascaded shadows; the brightest four spot and four point lights get shadow maps.
 4. **Shadow passes**, then, unless the view turns ambient occlusion off, the **depth prepass** into a single-sampled depth texture of the view's own (see [Depth prepass](#depth-prepass)) and the **ambient occlusion** passes (see [Ambient occlusion](#ambient-occlusion)), then the **main pass** into the view's HDR target, in two parts: opaque surfaces and the skybox; then, if the view has transparent surfaces, a **copy of the opaque scene** with a chain of blurrier levels (see [Scene colour](#scene-colour)), and the transparent surfaces, which can read it. With multisampling, the main pass draws into multisampled targets and resolves them into the HDR target and the caller's depth target (see [Multisampling and alpha to coverage](#multisampling-and-alpha-to-coverage)).
-5. **Bloom**, from the HDR target into the view's bloom chain, unless the view turns it off (see [Bloom](#bloom)).
-6. **Tone mapping** into the caller's target, with the bloom mixed in, then the skeletons and debug lines over it.
+5. **The exposure histogram**, if the view exposes automatically: the HDR target's luminance, counted into a histogram and copied back for the CPU, which chooses the exposure of the view's later frames from it (see [Automatic exposure](Lighting.md#automatic-exposure)).
+6. **Bloom**, from the HDR target into the view's bloom chain, unless the view turns it off (see [Bloom](#bloom)).
+7. **Tone mapping** into the caller's target, with the bloom mixed in, then the skeletons and debug lines over it.
 
 The draw lists are member vectors, cleared and refilled each frame, so their memory is reused rather than reallocated.
 
@@ -274,7 +276,7 @@ Cameras are removed by entity rather than popped, because requests do not end in
 
 Only perspective cameras exist. Shadow cascades, picking and the editor's grid all assume a perspective frustum, so an orthographic camera is left until a game needs one.
 
-`SceneView` carries an EV100, not an exposure scale. The renderer converts it with `ComputeExposure`. *Choosing* the EV100 is a policy decision: ModelViewer meters the scene's brightest light once at load time, a game might fix it per level, and automatic exposure would measure the rendered image. None of these belong in the renderer, so it only takes the result. The same goes for the default sun: ModelViewer adds a `Light` entity when a model has none, rather than the renderer inventing light that is not in the scene.
+`SceneView` carries an EV100, not an exposure scale. The renderer converts it with `ComputeExposure`. *Choosing* the EV100 is a policy decision: ModelViewer meters the scene's brightest light once at load time, a game might fix it per level. Automatic exposure is the one exception, since it measures the image the renderer draws: the renderer records the measurement, but the state it adapts with, from frame to frame, is an `AutoExposure` the caller owns and passes in the view (see [Automatic exposure](Lighting.md#automatic-exposure)), so the renderer still keeps nothing about a view between frames. The same goes for the default sun: ModelViewer adds a `Light` entity when a model has none, rather than the renderer inventing light that is not in the scene.
 
 ## Sky light
 

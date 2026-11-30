@@ -134,7 +134,7 @@ glTF and FBX models, including skeletons and animation clips with root motion ex
 
 The renderer is built on NVIDIA NRI, with Vulkan always available and D3D12 optional, and Slang shaders (see [docs/Renderer.md](docs/Renderer.md) and [docs/SceneRenderer.md](docs/SceneRenderer.md)). Materials follow the [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) surface model: base and specular layers with F82-tint metals and multiple-scattering compensation, and optional coat, fuzz, thin film, anisotropy and transmission (see [docs/Lighting.md](docs/Lighting.md) and [docs/OpenPbrPlan.md](docs/OpenPbrPlan.md)). glTF materials are mapped onto OpenPBR on import, and materials of a project's own are edited in the editor and can override a mesh's material per instance. Lighting is in physical units, with image-based lighting from HDR environments, cascaded and local light shadows, and a camera exposure. The scene is drawn into an HDR target, optionally multisampled with alpha to coverage for cut-out materials, and finished by bloom and tone mapping.
 
-Still to come: subsurface scattering, automatic exposure, reflection probes, clustered lighting for many lights, GPU-driven rendering, and ray tracing.
+Cameras can expose automatically, metering the rendered image with a luminance histogram and adapting to changes of light as the eye does. Still to come: subsurface scattering, reflection probes, clustered lighting for many lights, GPU-driven rendering, and ray tracing.
 
 ## Animation and IK
 
@@ -306,6 +306,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Scene renderer driven by the ECS
 - [x] GPU skinning (compute)
 - [x] HDR render target, tone mapping and bloom
+- [x] Automatic exposure (luminance histogram, eye adaptation)
 - [x] Multisampling, with alpha to coverage for cut-out materials
 - [x] Procedural grid patterns in materials
 - [ ] Subsurface scattering

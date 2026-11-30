@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/ModelData.h"
+#include "Pikzel/Renderer/AutoExposure.h"
 #include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/Format.h"
@@ -272,6 +273,18 @@ private:
    // On by default, unlike the other views: scripts only draw lines someone asked them to.
    bool m_IsScriptViewEnabled = true;
    bool m_IsGridVisible = true;
+
+   // Automatic exposure (see Renderer/AutoExposure.h): what the main view and the camera
+   // preview have adapted to, and the editor camera's settings (a game camera has its own).
+   // Each is reset when the camera it is seen through changes, so that the new view starts
+   // from its own measurement rather than adapting from the last camera's.
+   AutoExposure m_AutoExposure;
+   AutoExposure m_PreviewAutoExposure;
+   bool m_IsAutoExposureEnabled = false;
+   float m_ExposureCompensation = 0.0f;
+   // The camera each was last used for: the game camera's entity, or null for the editor camera.
+   Entity m_AutoExposureCamera;
+   Entity m_PreviewAutoExposureCamera;
 };
 
 }

@@ -37,8 +37,16 @@ struct Camera {
    // projection has it at infinity.
    float NearDistance = 0.1f;
    // The camera's exposure value at ISO 100 (see Renderer/Exposure.h). The default suits a
-   // scene lit by the sun.
+   // scene lit by the sun. With automatic exposure, only until the first measurement.
    float Ev100 = 15.0f;
+   // Whether the camera chooses its exposure by measuring what it sees, and adapts as that
+   // changes, as the eye does (see Renderer/AutoExposure.h).
+   bool IsAutoExposureEnabled = false;
+   // For automatic exposure: stops added to the measured exposure (positive brightens), and the
+   // range of EV100 it stays within (see AutoExposureSettings).
+   float ExposureCompensation = 0.0f;
+   float MinEv100 = -2.0f;
+   float MaxEv100 = 18.0f;
    // Whether this is the camera the scene is seen from when nothing else has been asked for
    // (see CameraSystem).
    bool IsPrimary = false;

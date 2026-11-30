@@ -221,9 +221,9 @@ TEST_CASE("Mesh instances are saved with their material overrides, and none when
 }
 
 
-TEST_CASE("Cameras are saved with their lens, exposure and whether they are primary", "[Scene][Serialization]") {
+TEST_CASE("Cameras are saved with their lens, exposure settings and whether they are primary", "[Scene][Serialization]") {
    pk::Scene original;
-   const pk::Camera camera{.VerticalFov = 0.8f, .NearDistance = 0.05f, .Ev100 = 12.5f, .IsPrimary = true};
+   const pk::Camera camera{.VerticalFov = 0.8f, .NearDistance = 0.05f, .Ev100 = 12.5f, .IsAutoExposureEnabled = true, .ExposureCompensation = -0.5f, .MinEv100 = 1.0f, .MaxEv100 = 14.0f, .IsPrimary = true};
    original.Add<pk::Camera>(original.CreateEntity("Camera"), camera);
 
    const pk::Scene loaded = pk::DeserializeScene(pk::SerializeScene(original, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory);
@@ -231,6 +231,10 @@ TEST_CASE("Cameras are saved with their lens, exposure and whether they are prim
    CHECK_THAT(loadedCamera.VerticalFov, WithinAbs(camera.VerticalFov, s_Tolerance));
    CHECK_THAT(loadedCamera.NearDistance, WithinAbs(camera.NearDistance, s_Tolerance));
    CHECK_THAT(loadedCamera.Ev100, WithinAbs(camera.Ev100, s_Tolerance));
+   CHECK(loadedCamera.IsAutoExposureEnabled);
+   CHECK_THAT(loadedCamera.ExposureCompensation, WithinAbs(camera.ExposureCompensation, s_Tolerance));
+   CHECK_THAT(loadedCamera.MinEv100, WithinAbs(camera.MinEv100, s_Tolerance));
+   CHECK_THAT(loadedCamera.MaxEv100, WithinAbs(camera.MaxEv100, s_Tolerance));
    CHECK(loadedCamera.IsPrimary);
 }
 

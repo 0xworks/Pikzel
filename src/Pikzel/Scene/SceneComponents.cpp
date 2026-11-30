@@ -65,6 +65,10 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Camera::VerticalFov>("verticalFov", {.label = "Vertical FOV", .hint = FieldHint::Angle, .min = 0.01f, .max = 3.1f})
       .Field<&Camera::NearDistance>("nearDistance", {.min = 0.001f, .max = 100.0f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
       .Field<&Camera::Ev100>("ev100", {.label = "Exposure (EV100)", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
+      .Field<&Camera::IsAutoExposureEnabled>("isAutoExposureEnabled", {.label = "Auto Exposure"})
+      .Field<&Camera::ExposureCompensation>("exposureCompensation", {.min = -8.0f, .max = 8.0f, .speed = 0.05f, .unit = "EV"})
+      .Field<&Camera::MinEv100>("minEv100", {.label = "Min EV100", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
+      .Field<&Camera::MaxEv100>("maxEv100", {.label = "Max EV100", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
       .Field<&Camera::IsPrimary>("isPrimary", {.label = "Primary"});
 
    // The mesh is not editable yet: choosing a different mesh needs an asset picker in the editor.

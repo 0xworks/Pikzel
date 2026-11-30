@@ -138,7 +138,9 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 , m_Grid(device, ColorFormat, DepthFormat)
 , m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize)
 , m_ImGuiRenderer(imGuiRenderer)
-, m_IsPickPending(framesInFlight, false) {
+, m_IsPickPending(framesInFlight, false)
+, m_AutoExposure(device, framesInFlight)
+, m_PreviewAutoExposure(device, framesInFlight) {
    // One 4-byte id, in a row padded to the alignment copies need.
    const uint32_t alignment = device.GetTextureCopyRowAlignment();
    m_PickRowPitch = (static_cast<uint32_t>(sizeof(uint32_t)) + alignment - 1) / alignment * alignment;
@@ -176,6 +178,11 @@ ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debug
    }
    SceneView view = GetSceneView(scene);
    view.debugLines = m_DebugLines;
+   if (const Entity exposedCamera = isViewingGameCamera ? m_Cameras.GetActiveCamera(scene) : Entity(); exposedCamera != m_AutoExposureCamera) {
+      m_AutoExposure.Reset();
+      m_AutoExposureCamera = exposedCamera;
+   }
+   view.autoExposure = &m_AutoExposure;
    m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
    // The grid is an editing aid, not part of the game's view.
    if (m_IsGridVisible && !isViewingGameCamera) {
@@ -250,6 +257,8 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .verticalFov = m_Camera.GetVerticalFov(),
       .nearDistance = m_NearDistance,
       .ev100 = m_Ev100,
+      .isAutoExposureEnabled = m_IsAutoExposureEnabled,
+      .autoExposureSettings = {.compensation = m_ExposureCompensation},
       .bloomStrength = m_IsBloomEnabled ? SceneView{}.bloomStrength : 0.0f,
       .sampleCount = m_SampleCount,
       .isAmbientOcclusionEnabled = m_IsAmbientOcclusionEnabled,
@@ -368,7 +377,12 @@ ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, CommandLis
    preview.isNew = false;
 
    // As the game would show it: the camera's own exposure, and no editing aids.
-   const SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
+   SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
+   if (camera != m_PreviewAutoExposureCamera) {
+      m_PreviewAutoExposure.Reset();
+      m_PreviewAutoExposureCamera = camera;
+   }
+   view.autoExposure = &m_PreviewAutoExposure;
    m_SceneRenderer.Render(scene, view, commandList, preview.color.GetRenderTarget(), preview.depth.GetRenderTarget());
    commandList.TransitionTexture(preview.color, TextureState::ColorAttachment, TextureState::ShaderResource);
 }
@@ -811,17 +825,29 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
          }
       }
 
-      // Through the game camera, the exposure is the camera's own.
+      // Through the game camera, the exposure is the camera's own. With automatic exposure, the
+      // value edited is the compensation, and the exposure measured is shown in the tooltip.
       ImGui::SameLine(0.0f, groupSpacing);
       {
          const ScopedDisabled disabled(IsViewingGameCamera(scene));
-         ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted(PKZL_ICON_APERTURE);
+         if (Widgets::IconButton("##AutoExposure", DuotoneIcons::Aperture, "Automatic exposure: measure the image and adapt to it, as the eye does, instead of using a fixed exposure value. Through the game camera, the camera's own setting is used.", m_IsAutoExposureEnabled)) {
+            m_IsAutoExposureEnabled = !m_IsAutoExposureEnabled;
+         }
          ImGui::SameLine(0.0f, buttonSpacing);
          ImGui::SetNextItemWidth(70_lp);
-         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
+         if (m_IsAutoExposureEnabled) {
+            Widgets::FloatValue("##ExposureCompensation", m_ExposureCompensation, {.speed = 0.02f, .min = -8.0f, .max = 8.0f, .format = "%+.1f EV"});
+         } else {
+            Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
+         }
       }
-      ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
+      if (m_IsAutoExposureEnabled) {
+         const std::optional<float> measured = m_AutoExposure.GetEv100();
+         const std::string exposure = measured ? std::format(" Now EV {:.1f}.", *measured) : std::string();
+         ImGui::SetItemTooltip("%s", std::format("Exposure compensation: stops added to the measured exposure. Positive brightens the image, negative darkens it.{} Through the game camera, the camera's own settings are used.", exposure).c_str());
+      } else {
+         ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker. Through the game camera, the camera's own is used.");
+      }
 
       const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
          if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {

@@ -54,6 +54,7 @@ TEST_CASE("A camera's view follows its entity's world transform", "[renderer][ca
    CHECK(view.verticalFov == camera.VerticalFov);
    CHECK(view.nearDistance == camera.NearDistance);
    CHECK(view.ev100 == camera.Ev100);
+   CHECK_FALSE(view.isAutoExposureEnabled);
 
    // The camera's position is the view-space origin, a point ahead of it is down -Z, and a
    // point above it is up +Y, all at their true distances despite the scale.
@@ -62,6 +63,19 @@ TEST_CASE("A camera's view follows its entity's world transform", "[renderer][ca
    CheckVector(ToViewSpace(view, 1.0f, 3.0f, 3.0f), 0.0f, 1.0f, 0.0f);
    // Its right (+X) is world -Z.
    CheckVector(ToViewSpace(view, 1.0f, 2.0f, 1.0f), 2.0f, 0.0f, 0.0f);
+}
+
+
+TEST_CASE("A camera's automatic exposure settings reach its view", "[renderer][camera]") {
+   const pk::Camera camera{.IsAutoExposureEnabled = true, .ExposureCompensation = 1.5f, .MinEv100 = 3.0f, .MaxEv100 = 12.0f};
+   const pk::SceneView view = pk::CreateSceneView(camera, rtm::matrix_identity());
+
+   CHECK(view.isAutoExposureEnabled);
+   CHECK(view.autoExposureSettings.compensation == camera.ExposureCompensation);
+   CHECK(view.autoExposureSettings.minEv100 == camera.MinEv100);
+   CHECK(view.autoExposureSettings.maxEv100 == camera.MaxEv100);
+   // The caller gives the view its state; a camera has none.
+   CHECK(view.autoExposure == nullptr);
 }
 
 
