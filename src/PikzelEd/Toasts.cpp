@@ -42,17 +42,19 @@ GetColor(const ToastKind kind) {
 
 
 void
-Toasts::Show(std::string message, const ToastKind kind) {
-   switch (kind) {
-      case ToastKind::Info:
-         PKZL_LOG_INFO("{}", message);
-         break;
-      case ToastKind::Warning:
-         PKZL_LOG_WARN("{}", message);
-         break;
-      case ToastKind::Error:
-         PKZL_LOG_ERROR("{}", message);
-         break;
+Toasts::Show(std::string message, const ToastKind kind, const bool isLogged) {
+   if (isLogged) {
+      switch (kind) {
+         case ToastKind::Info:
+            PKZL_LOG_INFO("{}", message);
+            break;
+         case ToastKind::Warning:
+            PKZL_LOG_WARN("{}", message);
+            break;
+         case ToastKind::Error:
+            PKZL_LOG_ERROR("{}", message);
+            break;
+      }
    }
    if (m_Toasts.size() == s_MaxToasts) {
       m_Toasts.erase(m_Toasts.begin());

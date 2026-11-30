@@ -20,14 +20,25 @@ enum class ToastKind {
 // A toast is shown for s_ShowSeconds, then fades over s_FadeSeconds. One under the mouse stays,
 // so it can be read to the end. Toasts are drawn with the window's draw list rather than as
 // windows or items, so they never take the mouse from what is under them: clicking through one
-// still picks in the viewport. Every toast is logged too, so that a message missed while looking
+// still picks in the viewport. Toasts are logged too, so that a message missed while looking
 // elsewhere is still in the console.
+//
+// What goes in a toast: what the user would otherwise miss. The outcome of work in the background
+// (a script build failing, assets changed outside the editor being compiled), something that
+// changed the scene without the user doing it (prefab instances following their prefab), why
+// something the user just tried did not happen (saving while playing), and problems found when
+// the project opens. Not progress, which the menu bar's status shows, nor the routine result of
+// an explicit action (a scene opened or saved), which the panels and title bar already show. A
+// toast that summarises problems points to the console for the details, rather than repeating
+// them.
 //
 // Times are ImGui's (ImGui::GetTime), which only advances while frames are drawn, so a toast
 // shown while the editor is minimised is still there when it comes back.
 class Toasts {
 public:
-   void Show(std::string message, ToastKind kind = ToastKind::Info);
+   // isLogged is false for a message whose content the console has already, such as a summary of
+   // errors just logged one by one, so that it is not there twice.
+   void Show(std::string message, ToastKind kind = ToastKind::Info, bool isLogged = true);
 
    // Draws the toasts, the newest last, in a column from topLeft downwards, each no wider than
    // maxWidth (in screen coordinates). Forgets those that have faded.

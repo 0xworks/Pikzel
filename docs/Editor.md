@@ -183,6 +183,15 @@ Orbiting suits looking at an object. On its own it gets stuck inside a large sce
 
 **Toasts.** Messages the user should see but need not answer, such as that unsaved changes were recovered, appear over the top-left of the viewport, under its toolbar, and fade after a few seconds (`Toasts`, drawn by `ViewportPanel`). A popup would make the user stop and click; the console alone is easily missed. One under the mouse stays until the mouse leaves, so a long message can be read to the end. Toasts are drawn with the window's draw list, not as ImGui windows or items, so they never take the mouse: a click on one still reaches the viewport underneath. Each is also logged, so a toast missed while looking elsewhere is still in the console. Only the scene's viewport shows them; the prefab editor's does not.
 
+What goes in a toast is what the user would otherwise miss:
+
+- *Work in the background finishing badly, or out of sight.* A script build that fails, or rebuilt scripts that fail to load; scripts reloaded while playing, which changes the running game; assets that fail to compile; and sources changed outside the editor, compiled once its window has the focus again, which confirms that a model re-exported from Blender has arrived.
+- *Changes to the scene the user did not make.* Prefab instances updated to follow a changed prefab, and unsaved changes recovered (see [Scene files](#scene-files)).
+- *Why something just tried did not happen.* Saving, opening another scene, or making a prefab while playing; playing when the scripts have failed to build; leaving with documents that could not be saved.
+- *Problems found as the project opens.* A startup scene that cannot be opened, sound or C# scripting unavailable, and project settings that cannot be read.
+
+Progress is not toasted, as the menu bar's status shows it, and neither is the routine result of something the user did on purpose, such as opening or saving a scene, or compiling a source the editor just saved: the user knows, and a toast after every save would teach them to ignore toasts. A successful script build is left quiet for the same reason, since it follows every save in the code editor. A toast summarising problems says how many and points to the console, which has each one with its details, rather than repeating them; such a summary is not logged again (`isLogged`). Toasts are added where the editor reports something, rather than every warning and error logged becoming one: the asset compiler and the engine log many warnings, often one per file, and the few that matter would be lost among them.
+
 ## The transform gizmo
 
 The selected entity gets handles in the viewport that move, rotate or scale it when dragged. W, E and R switch between the three, as in most 3D editors, as do the buttons in the viewport's overlay; the overlay also switches the handles between the world's axes and the entity's own. Holding Ctrl snaps: moves to steps of 0.25 units, turns to steps of 15 degrees, and scales to steps of 0.1.
