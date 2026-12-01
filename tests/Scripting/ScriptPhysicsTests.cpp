@@ -350,6 +350,39 @@ TEST_CASE("Scripts move characters and make them jump", "[Scripting][Physics]") 
 }
 
 
+TEST_CASE("Scripts suspend characters, to move them where physics would not", "[Scripting][Physics]") {
+   PhysicsScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddFloor();
+   const Entity character = fixture.GetScene().CreateEntity("Character");
+   fixture.GetScene().Add<Script>(character, Script{.ClassName = "Tests.SuspendCharacterScript"});
+   CharacterController controller;
+   SECTION("Kinematic") {}
+   SECTION("Dynamic") {
+      controller.Movement = CharacterMovement::Dynamic;
+   }
+   fixture.GetScene().Add<CharacterController>(character, controller);
+
+   // Lifted a metre over ten frames, without gravity or the ground spring pulling it back.
+   for (int frame = 0; frame < 11; ++frame) {
+      fixture.Frame();
+      if (frame < 10) {
+         CHECK(fixture.GetPhysics().IsCharacterSuspended(character));
+      }
+   }
+   CHECK_THAT(capture.GetMessages("Suspend "), Equals(std::vector<std::string>{
+                                                  "Suspend suspended=True",
+                                                  "Suspend height=1.00",
+                                                  "Suspend suspended=False",
+                                               }));
+   CHECK_FALSE(fixture.GetPhysics().IsCharacterSuspended(character));
+
+   // Put back, it falls to the floor again.
+   fixture.Simulate(1.5f);
+   CHECK(rtm::vector_get_y(fixture.GetScene().Get<Transform>(character).Translation) < 0.1f);
+}
+
+
 TEST_CASE("Scripts ask whether bodies and characters exist", "[Scripting][Physics]") {
    PhysicsScriptFixture fixture;
    const LogCapture capture;

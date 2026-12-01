@@ -460,6 +460,31 @@ JumpCharacter(ScriptContext* context, const uint64_t entity, const float speed) 
 }
 
 
+int32_t
+SetCharacterSuspended(ScriptContext* context, const uint64_t entity, const int32_t isSuspended) {
+   return CallSafely("SetCharacterSuspended", 0, [&] {
+      Entity resolved;
+      if (!ResolveCharacter(context, entity, resolved)) {
+         return 0;
+      }
+      context->physics.SetCharacterSuspended(resolved, isSuspended != 0);
+      return 1;
+   });
+}
+
+
+int32_t
+IsCharacterSuspended(ScriptContext* context, const uint64_t entity) {
+   return CallSafely("IsCharacterSuspended", 0, [&] {
+      Entity resolved;
+      if (!ResolveCharacter(context, entity, resolved)) {
+         return 0;
+      }
+      return context->physics.IsCharacterSuspended(resolved) ? 1 : 0;
+   });
+}
+
+
 // Ragdolls
 
 // The entity a ragdoll function is about, or null if the handle is stale, it has no Ragdoll
@@ -649,6 +674,8 @@ SetScriptPhysicsApiFunctions(NativeApi& api) {
    api.getCharacterState = &GetCharacterState;
    api.setCharacterVerticalSpeed = &SetCharacterVerticalSpeed;
    api.jumpCharacter = &JumpCharacter;
+   api.setCharacterSuspended = &SetCharacterSuspended;
+   api.isCharacterSuspended = &IsCharacterSuspended;
 
    api.getRagdollBoneCount = &GetRagdollBoneCount;
    api.findRagdollBone = &FindRagdollBone;

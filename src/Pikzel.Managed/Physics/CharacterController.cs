@@ -62,6 +62,17 @@ public readonly partial struct CharacterController {
    // PlayerCharacter does for its jump action (rising speed^2 / 2g: 4.5 m/s clears about a metre).
    // Returns whether it jumped. A second jump in the same frame does nothing.
    public unsafe bool Jump(float speed) => Bootstrap.Native.JumpCharacter(ScriptRuntime.RequireContext(), Entity.Handle, speed) != 0;
+
+   // Whether the character is out of the physics world: its capsule gone, so it neither collides
+   // nor falls, and its Transform left to whatever moves it. For moves that root motion carries
+   // where a capsule cannot follow, such as a climb up a wall or a vault over a rail: suspend the
+   // character, turn on the Animator's root motion, and put the character back when the move
+   // ends. Put back, it starts again where its Transform is, as if placed there new (a dynamic
+   // character at rest). Ragdolls suspend their character the same way (see Ragdoll).
+   public unsafe bool IsSuspended {
+      get => Bootstrap.Native.IsCharacterSuspended(ScriptRuntime.RequireContext(), Entity.Handle) != 0;
+      set => Bootstrap.Native.SetCharacterSuspended(ScriptRuntime.RequireContext(), Entity.Handle, value ? 1 : 0);
+   }
 }
 
 // What physics says about a character, as of the last physics step.
