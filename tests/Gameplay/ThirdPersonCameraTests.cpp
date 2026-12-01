@@ -1,5 +1,6 @@
 #include "Pikzel/Gameplay/PlayerCharacter.h"
 #include "Pikzel/Gameplay/ThirdPersonCamera.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -160,4 +161,104 @@ TEST_CASE("Pushing forward walks a player character away from its third person c
    CheckVector(GetPosition(scene, rig.target), -0.2f, 0.0f, 0.0f);
    // And the camera has followed it, in the same frame.
    CheckVector(GetPosition(scene, rig.camera), 3.8f, 1.5f, 0.0f);
+}
+
+
+namespace {
+
+// A wall across the camera's way back from the pivot: its near face at z = 2.25.
+pk::Entity
+AddWall(pk::Scene& scene) {
+   const pk::Entity wall = scene.CreateEntity("Wall");
+   scene.Get<pk::Transform>(wall).Translation = rtm::vector_set(0.0f, 1.5f, 2.5f);
+   scene.Add<pk::Collider>(wall, pk::Collider{.HalfExtents = rtm::vector_set(5.0f, 3.0f, 0.25f)});
+   return wall;
+}
+
+}
+
+
+TEST_CASE("A third person camera's spring arm pulls it in front of a wall, and eases back out", "[gameplay][camera][physics]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   const Rig rig = AddRig(scene, rtm::vector_set(0.0f, 1.5f, 4.0f));
+   const pk::Entity wall = AddWall(scene);
+
+   // The sphere, 0.2 in radius, touches the wall's face at 2.25 when its centre is 2.05 out, or
+   // a few millimetres short of that: the physics engine keeps a skin round its shapes.
+   fixture.world.Update({}, 0.1f);
+   const float pulledIn = rtm::vector_get_z(GetPosition(scene, rig.camera));
+   CHECK_THAT(pulledIn, WithinAbs(2.05f, 0.01f));
+   CheckVector(GetPosition(scene, rig.camera), 0.0f, 1.5f, pulledIn);
+
+   // With the wall gone, the arm eases out: in 0.1 s, at a return time of 0.25 s, it closes
+   // 1 - e^(-0.4) of its gap.
+   scene.DestroyEntity(wall);
+   fixture.world.Update({}, 0.1f);
+   CheckVector(GetPosition(scene, rig.camera), 0.0f, 1.5f, pulledIn + (4.0f - pulledIn) * (1.0f - std::exp(-0.1f / 0.25f)));
+   for (int frame = 0; frame < 100; ++frame) {
+      fixture.world.Update({}, 0.1f);
+   }
+   CheckVector(GetPosition(scene, rig.camera), 0.0f, 1.5f, 4.0f);
+}
+
+
+TEST_CASE("A third person camera without a probe passes through walls", "[gameplay][camera][physics]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   const Rig rig = AddRig(scene, rtm::vector_set(0.0f, 1.5f, 4.0f));
+   scene.Get<pk::ThirdPersonCamera>(rig.camera).ProbeRadius = 0.0f;
+   AddWall(scene);
+
+   fixture.world.Update({}, 0.1f);
+   CheckVector(GetPosition(scene, rig.camera), 0.0f, 1.5f, 4.0f);
+}
+
+
+TEST_CASE("A third person camera's spring arm passes through its target", "[gameplay][camera][physics]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   const Rig rig = AddRig(scene, rtm::vector_set(0.0f, 1.5f, 4.0f));
+   // A body round the pivot, as a character's is.
+   scene.Add<pk::Collider>(rig.target, pk::Collider{.Center = rtm::vector_set(0.0f, 1.0f, 0.0f), .Shape = pk::ColliderShape::Capsule, .Radius = 0.4f, .Height = 2.0f});
+
+   fixture.world.Update({}, 0.1f);
+   CheckVector(GetPosition(scene, rig.camera), 0.0f, 1.5f, 4.0f);
+}
+
+
+TEST_CASE("A third person camera's pivot trails its target by its follow times", "[gameplay][camera]") {
+   GameplayFixture fixture;
+   pk::Scene& scene = fixture.world.GetScene();
+   const Rig rig = AddRig(scene, rtm::vector_set(0.0f, 1.5f, 4.0f));
+   pk::ThirdPersonCamera& orbit = scene.Get<pk::ThirdPersonCamera>(rig.camera);
+   orbit.VerticalFollowTime = 0.2f;
+   // The first frame starts the pivot on the target.
+   fixture.world.Update({}, 0.1f);
+   CheckVector(GetPosition(scene, rig.camera), 0.0f, 1.5f, 4.0f);
+
+   // A step up and across: across, the pivot follows exactly; up, it closes 1 - e^(-0.1 / 0.2)
+   // of the metre.
+   scene.Get<pk::Transform>(rig.target).Translation = rtm::vector_set(1.0f, 1.0f, 0.0f);
+   fixture.world.Update({}, 0.1f);
+   CheckVector(rtm::vector_load3(&orbit.Pivot), 1.0f, 1.5f + (1.0f - std::exp(-0.5f)), 0.0f);
+}
+
+
+TEST_CASE("A third person camera's pivot trails by the same time at any frame rate", "[gameplay][camera]") {
+   const auto pivotAfter = [](const int frames) {
+      GameplayFixture fixture;
+      pk::Scene& scene = fixture.world.GetScene();
+      const Rig rig = AddRig(scene, rtm::vector_set(0.0f, 1.5f, 4.0f));
+      scene.Get<pk::ThirdPersonCamera>(rig.camera).FollowTime = 0.3f;
+      fixture.world.Update({}, 0.1f);
+      scene.Get<pk::Transform>(rig.target).Translation = rtm::vector_set(2.0f, 0.0f, 0.0f);
+      // Frames are at most 0.1 s long (see World::Update).
+      for (int frame = 0; frame < frames; ++frame) {
+         fixture.world.Update({}, 0.1f / static_cast<float>(frames));
+      }
+      return scene.Get<pk::ThirdPersonCamera>(rig.camera).Pivot.x;
+   };
+   CHECK_THAT(pivotAfter(1), WithinAbs(2.0f * (1.0f - std::exp(-0.1f / 0.3f)), 1e-4f));
+   CHECK_THAT(pivotAfter(4), WithinAbs(pivotAfter(1), 1e-4f));
 }

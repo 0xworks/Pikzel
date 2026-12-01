@@ -1719,6 +1719,30 @@ public readonly partial struct ThirdPersonCamera : IComponent<ThirdPersonCamera>
       get => ComponentAccess.GetBool(Entity, ComponentIndex, 5);
       set => ComponentAccess.SetBool(Entity, ComponentIndex, 5, value);
    }
+
+   // In m. Edited from 0 to 2.
+   public float ProbeRadius {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
+   }
+
+   // In s. Edited from 0 to 5.
+   public float ArmReturnTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
+   }
+
+   // In s. Edited from 0 to 5.
+   public float FollowTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
+   }
+
+   // In s. Edited from 0 to 5.
+   public float VerticalFollowTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
+   }
 }
 
 // The Pickup component.
@@ -2042,7 +2066,11 @@ internal static class ComponentTable {
             {"name":"height","type":"Float","isEditable":true},
             {"name":"minPitch","type":"Float","isEditable":true},
             {"name":"maxPitch","type":"Float","isEditable":true},
-            {"name":"isPitchInverted","type":"Bool","isEditable":true}
+            {"name":"isPitchInverted","type":"Bool","isEditable":true},
+            {"name":"probeRadius","type":"Float","isEditable":true},
+            {"name":"armReturnTime","type":"Float","isEditable":true},
+            {"name":"followTime","type":"Float","isEditable":true},
+            {"name":"verticalFollowTime","type":"Float","isEditable":true}
          ]},
          {"name": "Pickup", "fields": [
             {"name":"value","type":"Uint32","isEditable":true}

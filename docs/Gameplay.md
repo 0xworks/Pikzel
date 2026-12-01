@@ -99,7 +99,15 @@ so a yaw of 0 puts the camera on the pivot's +Z side, looking towards -Z, and a 
 
 The camera is placed in LateUpdate, after root motion has moved the target this frame. It may be a child of anything, the character included: it is placed in world space, and its local Transform is worked out from its parent's (`RelativeTransform`), so its parent turning does not swing it round.
 
-Nothing stops the camera passing through walls yet. A spring arm, which pulls the camera in towards the pivot when something is in the way, is the fix, and `PhysicsWorld::CastSphere` now gives it the query it needs (see [Not yet](#not-yet)).
+**A spring arm keeps walls out of the view.** Each frame a sphere of `ProbeRadius` is cast from the pivot out towards where the camera would be (`PhysicsWorld::CastSphere`), and the camera is placed where the sphere's centre was when it first touched something, rather than at `Distance`. A sphere rather than a ray because the camera is not a point: its near plane spreads a few centimetres either side of it, and a ray that just misses a corner would leave the near plane inside it. The radius should be a little more than the distance to the near plane's corners. The target is passed through, as the cast starts inside it. A `ProbeRadius` of 0 turns the arm off.
+
+The arm pulls in at once and lets out slowly. Pulling in has to be immediate: a single frame with the camera inside a wall shows the inside of the level. Letting out at once would make every pillar that passes between camera and character snap the view in and straight back out, so the arm eases back to `Distance` over `ArmReturnTime`. Unreal's spring arm, which gives this its name, does the same; its probe channel, a collision channel only the camera's probe tests, has no equivalent yet, so the arm is pulled in by anything with a collider, crates and other characters included (see [Not yet](#not-yet)).
+
+**The pivot may trail the target**, to take the jolt out of a character's bob, a landing or the hop of a vault: by `FollowTime` across and `VerticalFollowTime` up and down, separately, since a camera that lags vertically but not across keeps a running character steady on screen and still softens its jumps. Both are 0 by default, following exactly.
+
+Both the arm's return and the pivot's trail are **exponential approaches**: each frame closes the share `1 - e^(-dt / T)` of the gap to the goal, for a time constant `T`. After `T` seconds about two thirds of a gap is closed, after `3T` about 95%. Working the share out from the frame's length, rather than closing a fixed fraction per frame, is what makes the camera behave the same at 30 and 144 frames a second: two frames of half the length close exactly as much as one whole one. A critically damped spring would also ease the start of the motion rather than only its end, at the cost of keeping a velocity per axis; the plain approach has been enough so far.
+
+The trailing pivot and the arm's length are runtime state in the component, started on the camera's first frame with the orbit: the pivot on the target, the arm at its full length.
 
 ### Trigger volumes
 
@@ -146,7 +154,7 @@ So the frame did not change when C# arrived, and nothing in this design is speci
 
 ## Not yet
 
-- **A spring arm on the camera**, pulling it in when something is between it and the character, with `PhysicsWorld::CastSphere`.
-- **Camera smoothing.** The camera follows the pivot exactly. Damping its movement softens a character's bob and sudden stops, and is a small addition once a game wants it.
+- **Which layers pull the camera in.** The spring arm is stopped by any collider but the target's. A layer mask on the camera, with an editor for masks (there is a field hint for one layer, but not for a mask yet), would let crates, debris and other characters pass through it.
+- **Camera effects for moves**, such as tilting away from a wall during a wall run. They belong to the game until a second game wants them.
 - **Structural changes during a system's loop.** A system must not create or destroy entities, or add or remove the components it iterates over, while iterating (see [Scene.md](Scene.md)). Command buffers, which record such changes and apply them after the loop, come with the first gameplay that needs them, and C# scripts will.
 - **A custom editor build** for games with their own C++ components (see above).
