@@ -250,6 +250,28 @@ public class CharacterScript : Script {
    }
 }
 
+// Takes its character out of the physics world on its first frame and lifts it 0.1 m a frame, as
+// a climb's root motion would, then puts it back on its eleventh.
+public class SuspendCharacterScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      CharacterController character = Entity.CharacterController;
+      ++_frame;
+      if (_frame == 1) {
+         character.IsSuspended = true;
+         Log.Info($"Suspend suspended={character.IsSuspended}");
+      }
+      if (_frame <= 10) {
+         Entity.WorldTranslation += new Vector3(0.0f, 0.1f, 0.0f);
+      } else if (_frame == 11) {
+         Log.Info($"Suspend height={Format.Number(Entity.WorldTranslation.Y)}");
+         character.IsSuspended = false;
+         Log.Info($"Suspend suspended={character.IsSuspended}");
+      }
+   }
+}
+
 // On a character with a Ragdoll, high in the air:
 //
 //  1. its bones, by name and number;

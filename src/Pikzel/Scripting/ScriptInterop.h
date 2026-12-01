@@ -303,6 +303,11 @@ struct NativeApi {
    int32_t (*getCharacterState)(ScriptContext* context, uint64_t entity, ScriptCharacterState* state);
    int32_t (*setCharacterVerticalSpeed)(ScriptContext* context, uint64_t entity, float speed);
    int32_t (*jumpCharacter)(ScriptContext* context, uint64_t entity, float speed);
+   // Takes the character out of the physics world, or puts it back (PhysicsWorld::SetCharacterSuspended),
+   // for moves that root motion carries where the capsule cannot go. isCharacterSuspended returns
+   // 1 while it is suspended.
+   int32_t (*setCharacterSuspended)(ScriptContext* context, uint64_t entity, int32_t isSuspended);
+   int32_t (*isCharacterSuspended)(ScriptContext* context, uint64_t entity);
 
    // Ragdolls (see Scene/RagdollSystem.h), by bone index, as a hit names them. An entity without
    // a Ragdoll is reported (once) and refused. Its bones come from its ragdoll asset: none while it

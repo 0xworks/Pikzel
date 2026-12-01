@@ -225,6 +225,8 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, CharacterStateData*, int> GetCharacterState;
    public delegate* unmanaged<void*, ulong, float, int> SetCharacterVerticalSpeed;
    public delegate* unmanaged<void*, ulong, float, int> JumpCharacter;
+   public delegate* unmanaged<void*, ulong, int, int> SetCharacterSuspended;
+   public delegate* unmanaged<void*, ulong, int> IsCharacterSuspended;
 
    public delegate* unmanaged<void*, ulong, int*, int> GetRagdollBoneCount;
    public delegate* unmanaged<void*, ulong, byte*, int, int> FindRagdollBone;
