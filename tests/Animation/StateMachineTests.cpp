@@ -1,6 +1,7 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetFile.h"
@@ -897,6 +898,212 @@ TEST_CASE("A compiled state machine's Entry choices and Exits survive being writ
    CHECK(machine.firstEntryTransition == 2);
    CHECK(machine.entryTransitionCount == 1);
    CHECK(machine.transitions[1].target == pk::ExitStateTarget);
+   const pk::AssetId id{.High = 9, .Low = 9};
+   const pk::AnimationGraphAsset read = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(id, asset), id);
+   CHECK(read.graph == asset.graph);
+}
+
+
+TEST_CASE("An Interruptible transition is interrupted, fading from the pose it showed, held", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("strafing");
+   fixture.AddBoolInput("jumping");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   const pk::NodeId jump = fixture.AddClipState("Jump", s_WalkId);
+   fixture.SetEntry(walk);
+   pk::AnimationTransition toStrafe = WhenOn("strafing", 1.0f);
+   const bool isInterruptible = GENERATE(true, false);
+   toStrafe.IsInterruptible = isInterruptible;
+   fixture.AddTransition(walk, strafe, toStrafe);
+   fixture.AddTransition(strafe, jump, WhenOn("jumping", 1.0f));
+   const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
+   CHECK(compiled.GetStateMachines()[0].transitions[0].isInterruptible == isInterruptible);
+   const Clips clips;
+   const pk::Skeleton skeleton = MakeSkeleton();
+   pk::AnimationGraphInstance instance(compiled);
+   std::vector<rtm::vqvf> pose(1);
+
+   // Halfway from the walk, at x = 2, to the strafe, at x = 10.
+   instance.Update(clips.For(instance), 0.5f);
+   instance.SetInput("strafing", true);
+   instance.Update(clips.For(instance), 0.5f);
+   instance.EvaluatePose(clips.For(instance), skeleton, pose);
+   CHECK_THAT(rtm::vector_get_x(pose[0].translation), WithinAbs(6.0f, s_Tolerance));
+   const rtm::vqvf heldMotion = instance.GetRootMotion();
+
+   instance.SetInput("jumping", true);
+   instance.Update(clips.For(instance), 0.5f);
+   if (!isInterruptible) {
+      // The transition runs to its end, and the jump waits for the next update.
+      REQUIRE(instance.GetEvents().size() == 1);
+      CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateExited, .stateMachine = 0, .state = 0});
+      CHECK(InspectMachine(instance).currentState == 1u);
+      CHECK_FALSE(InspectMachine(instance).nextState.has_value());
+      return;
+   }
+
+   // The walk is left at once, and the strafe, now the state being left, is not played: the
+   // jump fades in over the pose held at x = 6. The jump has played 0.5 s, to x = 1.
+   REQUIRE(instance.GetEvents().size() == 2);
+   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateExited, .stateMachine = 0, .state = 0});
+   CHECK(instance.GetEvents()[1] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateEntered, .stateMachine = 0, .state = 2});
+   const pk::AnimationNodeState machineState = InspectMachine(instance);
+   CHECK(machineState.currentState == 1u);
+   CHECK(machineState.nextState == 2u);
+   CHECK(machineState.isFromHeldPose);
+   const pk::AnimationStateMachine& machine = compiled.GetStateMachines()[0];
+   CHECK(instance.InspectNodes()[machine.states[1].node].weight == 0.0f);
+   instance.EvaluatePose(clips.For(instance), skeleton, pose);
+   CHECK_THAT(rtm::vector_get_x(pose[0].translation), WithinAbs(3.5f, s_Tolerance));
+   // The held pose goes on moving as the machine moved before the interruption, blended with the
+   // jump's 0.5 m forwards.
+   const rtm::vqvf expected = pk::BlendRootMotion(heldMotion, Translation(0.0f, 0.0f, 0.5f), 0.5f);
+   CHECK(rtm::vector_all_near_equal3(instance.GetRootMotion().translation, expected.translation, s_Tolerance));
+
+   // The new transition ends, leaving the strafe.
+   instance.Update(clips.For(instance), 0.5f);
+   REQUIRE(instance.GetEvents().size() == 1);
+   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateExited, .stateMachine = 0, .state = 1});
+   CHECK(InspectMachine(instance).currentState == 2u);
+   CHECK_FALSE(InspectMachine(instance).isFromHeldPose);
+   instance.EvaluatePose(clips.For(instance), skeleton, pose);
+   CHECK_THAT(rtm::vector_get_x(pose[0].translation), WithinAbs(2.0f, s_Tolerance));
+}
+
+
+TEST_CASE("An interruption may lead back to the state the interrupted transition left", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("strafing");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   fixture.SetEntry(walk);
+   pk::AnimationTransition toStrafe = WhenOn("strafing", 1.0f);
+   toStrafe.IsInterruptible = true;
+   fixture.AddTransition(walk, strafe, toStrafe);
+   fixture.AddTransition(strafe, walk, {.Duration = 1.0f, .ConditionGroups = {{.Conditions = {{.Input = "strafing", .Test = pk::TransitionTest::IsFalse}}}}});
+   const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
+   const Clips clips;
+   const pk::Skeleton skeleton = MakeSkeleton();
+   pk::AnimationGraphInstance instance(compiled);
+   std::vector<rtm::vqvf> pose(1);
+
+   instance.SetInput("strafing", true);
+   instance.Update(clips.For(instance), 0.5f);
+   instance.EvaluatePose(clips.For(instance), skeleton, pose);
+   // The walk at x = 1, half a cross-fade from the strafe's x = 10.
+   CHECK_THAT(rtm::vector_get_x(pose[0].translation), WithinAbs(5.5f, s_Tolerance));
+
+   // Changing its mind: the walk restarts, and fades in over the held pose.
+   instance.SetInput("strafing", false);
+   instance.Update(clips.For(instance), 0.25f);
+   CHECK(InspectMachine(instance).nextState == 0u);
+   instance.EvaluatePose(clips.For(instance), skeleton, pose);
+   // The walk 0.25 s in, at x = 0.5, a quarter of the way in over the held x = 5.5.
+   CHECK_THAT(rtm::vector_get_x(pose[0].translation), WithinAbs(0.75f * 5.5f + 0.25f * 0.5f, s_Tolerance));
+}
+
+
+TEST_CASE("A machine never evaluated fades from the state an interruption cut short", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("strafing");
+   fixture.AddBoolInput("jumping");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   const pk::NodeId jump = fixture.AddClipState("Jump", s_WalkId);
+   fixture.SetEntry(walk);
+   pk::AnimationTransition toStrafe = WhenOn("strafing", 1.0f);
+   toStrafe.IsInterruptible = true;
+   fixture.AddTransition(walk, strafe, toStrafe);
+   fixture.AddTransition(strafe, jump, WhenOn("jumping", 1.0f));
+   const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
+   const Clips clips;
+   pk::AnimationGraphInstance instance(compiled);
+
+   instance.SetInput("strafing", true);
+   instance.Update(clips.For(instance), 0.5f);
+   instance.SetInput("jumping", true);
+   instance.Update(clips.For(instance), 0.5f);
+   CHECK(InspectMachine(instance).nextState == 2u);
+   CHECK_FALSE(InspectMachine(instance).isFromHeldPose);
+   // The strafe goes on playing, as the state being left.
+   const pk::AnimationStateMachine& machine = compiled.GetStateMachines()[0];
+   CHECK_THAT(instance.InspectNodes()[machine.states[1].node].weight, WithinAbs(0.5f, s_Tolerance));
+}
+
+
+TEST_CASE("Any State's transitions fire from whichever state the machine is in", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("hit");
+   const pk::NodeId idle = fixture.AddClipState("Idle", s_WalkId);
+   const pk::NodeId run = fixture.AddClipState("Run", s_WalkId);
+   const pk::NodeId flinch = fixture.AddClipState("Flinch", s_StrafeId);
+   const pk::NodeId anyState = pk::CreateNode(fixture.States(), fixture.registry, pk::AnyStateNodeType);
+   fixture.SetEntry(idle);
+   // Idle's own transition holds too, but Any State's are tried first.
+   fixture.AddTransition(idle, run, WhenOn("hit", 0.0f));
+   fixture.AddLink(fixture.States(), {anyState, "out"}, {flinch, "in"}, WhenOn("hit", 0.0f));
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   // Flinch has no link from a state, but Any State reaches it.
+   CHECK(diagnostics.empty());
+   const pk::AnimationStateMachine& machine = compiled->GetStateMachines()[0];
+   CHECK(machine.firstAnyStateTransition == 1);
+   REQUIRE(machine.anyStateTransitionCount == 1);
+   CHECK(machine.transitions[machine.firstAnyStateTransition].target == 2);
+   CHECK(machine.firstEntryTransition == 2);
+
+   const Clips clips;
+   pk::AnimationGraphInstance instance(*compiled);
+   instance.SetInput("hit", true);
+   instance.Update(clips.For(instance), 0.1f);
+   CHECK(InspectMachine(instance).currentState == 2u);
+   // Still hit, but the machine is already flinching: it is not restarted.
+   instance.Update(clips.For(instance), 0.1f);
+   CHECK(instance.GetEvents().empty());
+   CHECK_THAT(*instance.InspectNodes()[machine.states[2].node].time, WithinAbs(0.2f, s_Tolerance));
+}
+
+
+TEST_CASE("A state machine reports Any State links it cannot compile", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   const pk::NodeId idle = fixture.AddClipState("Idle", s_WalkId);
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId anyState = pk::CreateNode(fixture.States(), fixture.registry, pk::AnyStateNodeType);
+   fixture.SetEntry(idle);
+   fixture.AddTransition(idle, walk, {.IsAtEnd = true});
+   std::vector<pk::Diagnostic> diagnostics;
+
+   SECTION("Unlinked, it is only unused") {
+      CHECK(fixture.Compile(diagnostics).has_value());
+      CHECK(std::ranges::any_of(diagnostics, [&](const pk::Diagnostic& diagnostic) {
+         return diagnostic.severity == pk::DiagnosticSeverity::Warning && diagnostic.path == std::vector{fixture.machine, anyState};
+      }));
+   }
+   SECTION("A transition with no conditions that is not At End") {
+      fixture.AddLink(fixture.States(), {anyState, "out"}, {walk, "in"}, {});
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+      CHECK(HasError(diagnostics, {fixture.machine, anyState}));
+   }
+}
+
+
+TEST_CASE("A compiled state machine's Any State and interruptible transitions survive being written and read", "[animation][graph][states][asset]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("go");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   const pk::NodeId anyState = pk::CreateNode(fixture.States(), fixture.registry, pk::AnyStateNodeType);
+   fixture.SetEntry(walk);
+   fixture.AddTransition(walk, strafe, WhenOn("go")).IsInterruptible = true;
+   fixture.AddLink(fixture.States(), {anyState, "out"}, {walk, "in"}, WhenOn("go"));
+
+   const pk::AnimationGraphAsset asset{.name = "Machine", .graph = fixture.CompileOrFail()};
+   const pk::AnimationStateMachine& machine = asset.graph.GetStateMachines()[0];
+   CHECK(machine.transitions[0].isInterruptible);
+   CHECK(machine.anyStateTransitionCount == 1);
    const pk::AssetId id{.High = 9, .Low = 9};
    const pk::AnimationGraphAsset read = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(id, asset), id);
    CHECK(read.graph == asset.graph);

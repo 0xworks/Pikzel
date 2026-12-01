@@ -184,14 +184,16 @@ struct AnimationConditionGroup {
 // a state (see AnimationNodes.h).
 inline constexpr uint32_t ExitStateTarget = std::numeric_limits<uint32_t>::max();
 
-// A transition out of a state (see AnimationTransition in AnimationNodes.h), or one of the Entry
-// node's choices of the state to start in, which use only the target and the groups.
+// A transition out of a state or out of Any State (see AnimationTransition in AnimationNodes.h),
+// or one of the Entry node's choices of the state to start in, which use only the target and the
+// groups.
 struct AnimationStateTransition {
    // The state it enters, as an index into its state machine's states, or ExitStateTarget.
    uint32_t target = 0;
    float duration = 0.0f;
    bool isSynchronised = false;
    bool isAtEnd = false;
+   bool isInterruptible = false;
    // Its condition groups, any of which lets it fire: a range of its state machine's groups.
    // None means it needs no conditions (it is At End).
    uint32_t firstGroup = 0;
@@ -221,8 +223,9 @@ struct AnimationMachineState {
 // What a State Machine node moves between (see AnimationNodes.h). Kept apart from the node, as
 // the number of states and transitions varies. Each state's transitions, each transition's
 // condition groups and each group's conditions are contiguous ranges of the arrays here, so that
-// the whole machine is four flat arrays rather than vectors of vectors. The Entry node's
-// conditional choices follow the last state's transitions.
+// the whole machine is four flat arrays rather than vectors of vectors. The Any State
+// transitions follow the last state's transitions, and the Entry node's conditional choices
+// follow those.
 struct AnimationStateMachine {
    std::vector<AnimationMachineState> states;
    std::vector<AnimationStateTransition> transitions;
@@ -230,8 +233,12 @@ struct AnimationStateMachine {
    std::vector<AnimationTransitionCondition> conditions;
    // The state it starts in when none of the Entry node's conditional choices holds.
    uint32_t entry = 0;
+   // The transitions out of Any State, tried before the current state's own, in the order they
+   // are tried: a range of the transitions, after every state's.
+   uint32_t firstAnyStateTransition = 0;
+   uint32_t anyStateTransitionCount = 0;
    // The Entry node's conditional choices, in the order they are tried: a range of the
-   // transitions, after every state's.
+   // transitions, after Any State's.
    uint32_t firstEntryTransition = 0;
    uint32_t entryTransitionCount = 0;
 

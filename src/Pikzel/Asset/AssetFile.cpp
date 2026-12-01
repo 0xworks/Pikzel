@@ -49,7 +49,7 @@ namespace {
 // 27: animation graph transitions' condition groups.
 // 28: animation graph state machines' Entry choices and Exits.
 // 29: animation graph One Shot nodes.
-constexpr uint32_t s_AssetFileVersion = 30;
+constexpr uint32_t s_AssetFileVersion = 31;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -880,6 +880,7 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
          writer.Write(transition.duration);
          writer.Write(static_cast<uint8_t>(transition.isSynchronised));
          writer.Write(static_cast<uint8_t>(transition.isAtEnd));
+         writer.Write(static_cast<uint8_t>(transition.isInterruptible));
          writer.Write(transition.firstGroup);
          writer.Write(transition.groupCount);
       }
@@ -895,6 +896,8 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
          writer.Write(condition.threshold);
       }
       writer.Write(machine.entry);
+      writer.Write(machine.firstAnyStateTransition);
+      writer.Write(machine.anyStateTransitionCount);
       writer.Write(machine.firstEntryTransition);
       writer.Write(machine.entryTransitionCount);
    }
@@ -1017,13 +1020,14 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
          state.name = reader.ReadString();
          state.source = reader.ReadVector<NodeId>();
       }
-      // A transition is two uint32s, a float, two flags and two uint32s more.
-      machine.transitions.resize(reader.ReadCount(5 * sizeof(uint32_t) + 2));
+      // A transition is two uint32s, a float, three flags and two uint32s more.
+      machine.transitions.resize(reader.ReadCount(5 * sizeof(uint32_t) + 3));
       for (AnimationStateTransition& transition : machine.transitions) {
          transition.target = reader.Read<uint32_t>();
          transition.duration = reader.Read<float>();
          transition.isSynchronised = ReadFlag(reader);
          transition.isAtEnd = ReadFlag(reader);
+         transition.isInterruptible = ReadFlag(reader);
          transition.firstGroup = reader.Read<uint32_t>();
          transition.groupCount = reader.Read<uint32_t>();
       }
@@ -1040,6 +1044,8 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
          condition.threshold = reader.Read<float>();
       }
       machine.entry = reader.Read<uint32_t>();
+      machine.firstAnyStateTransition = reader.Read<uint32_t>();
+      machine.anyStateTransitionCount = reader.Read<uint32_t>();
       machine.firstEntryTransition = reader.Read<uint32_t>();
       machine.entryTransitionCount = reader.Read<uint32_t>();
    }

@@ -24,10 +24,11 @@ constexpr std::array s_BlendColor = {0.5f, 0.4f, 0.08f};
 constexpr std::array s_TransitionColor = {0.75f, 0.75f, 0.75f};
 constexpr std::array s_TriggerColor = {1.0f, 0.35f, 0.05f};
 // States are a dull green, apart from the pose and clip nodes, the Entry node a brighter one, and
-// the Exit node a red, the way out.
+// the Exit node a red, the way out, and Any State an amber, as it can cut in anywhere.
 constexpr std::array s_StateColor = {0.1f, 0.4f, 0.15f};
 constexpr std::array s_EntryColor = {0.2f, 0.75f, 0.25f};
 constexpr std::array s_ExitColor = {0.75f, 0.15f, 0.1f};
+constexpr std::array s_AnyStateColor = {0.8f, 0.55f, 0.1f};
 // A target is a place in the world, a cool violet apart from every value type, and the nodes that
 // read one, or reach for a place, a dull shade of it.
 constexpr std::array s_TargetColor = {0.6f, 0.4f, 1.0f};
@@ -51,6 +52,7 @@ RegisterStateMachineTypes(NodeRegistry& registry) {
       .Field<&AnimationTransition::Duration>("duration", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
       .Field<&AnimationTransition::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
       .Field<&AnimationTransition::IsAtEnd>("isAtEnd", {.label = "At End"})
+      .Field<&AnimationTransition::IsInterruptible>("isInterruptible", {.label = "Interruptible"})
       .Field<&AnimationTransition::Priority>("priority")
       .ListField<&AnimationTransition::ConditionGroups>("conditionGroups", {
                                                                               MakeListField<&TransitionConditionGroup::Conditions>("conditions", {
@@ -173,6 +175,9 @@ RegisterStateMachineNodes(NodeRegistry& registry) {
 
    registry.RegisterNode<ExitNode>(ExitNodeType, {.label = "Exit", .category = "States", .description = "Transitions into it finish the machine, which stays in the state it was in until it starts again. An At End transition out of the state holding the machine then fires.", .graphKinds = states, .color = s_ExitColor})
       .Input("in", TransitionPinType, {.label = "In", .allowsManyLinks = true});
+
+   registry.RegisterNode<AnyStateNode>(AnyStateNodeType, {.label = "Any State", .category = "States", .description = "Transitions out of it can fire from whichever state the machine is in, and are tried before that state's own: a hit reaction or a fall that can happen in any state.", .graphKinds = states, .color = s_AnyStateColor})
+      .Output("out", TransitionPinType, {.label = "Out"});
 }
 
 }

@@ -29,6 +29,17 @@ CheckClipCount(const CompiledAnimationGraph& graph, const std::span<const Clip* 
    }
 }
 
+
+// Root motion made to cover scale times the time it covered, by scaling its distance and its
+// angle of turn: the same speed and rate of turn over a step of another length.
+rtm::vqvf
+ScaleRootMotion(const rtm::vqvf& motion, const float scale) {
+   rtm::vector4f axis;
+   float angle = 0.0f;
+   rtm::quat_to_axis_angle(motion.rotation, axis, angle);
+   return rtm::vqv_set(rtm::quat_from_axis_angle(axis, angle * scale), rtm::vector_mul(motion.translation, scale), rtm::vector_set(1.0f));
+}
+
 }
 
 
@@ -37,6 +48,7 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 , m_Clips(graph.GetClips().begin(), graph.GetClips().end())
 , m_Times(graph.GetStateCount(), 0.0f)
 , m_Machines(graph.GetStateMachines().size())
+, m_MachinePoses(graph.GetStateMachines().size())
 , m_OneShots(graph.GetOneShots().size())
 , m_IsTargetSet(graph.GetTargetTransforms().size(), false)
 , m_IKStates(graph.GetIKs().size())
@@ -266,6 +278,7 @@ AnimationGraphInstance::InspectNodes() const {
          if (machine.transition) {
             state.nextState = m_Graph->GetStateMachines()[node.stateMachine].transitions[*machine.transition].target;
             state.transitionProgress = GetTransitionWeight(node);
+            state.isFromHeldPose = machine.isFromHeldPose;
          }
       } else {
          state.blendWeight = node.kind == AnimationNodeKind::IK ? GetBlendWeight(node) : GetOverlayWeight(node);
@@ -301,7 +314,8 @@ AnimationGraphInstance::InspectNode(const uint32_t index, const float weight, co
       const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
       const MachineState& state = m_Machines[node.stateMachine];
       const float progress = GetTransitionWeight(node);
-      if (progress < 1.0f - NegligibleBlendWeight) {
+      // A held pose is no node's: the current state is not played.
+      if (progress < 1.0f - NegligibleBlendWeight && !state.isFromHeldPose) {
          InspectNode(machine.states[state.current].node, weight * (1.0f - progress), states);
       }
       if (state.transition && progress > NegligibleBlendWeight) {
@@ -680,23 +694,36 @@ AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const
    if (node.kind == AnimationNodeKind::StateMachine) {
       // The same choice of states as UpdateStateMachine makes.
       const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
-      const MachineState& state = m_Machines[node.stateMachine];
+      MachineState& state = m_Machines[node.stateMachine];
       const uint32_t from = machine.states[state.current].node;
       if (!state.transition) {
          EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
          return;
       }
-      const uint32_t to = machine.states[machine.transitions[*state.transition].target].node;
+      const AnimationStateTransition& transition = machine.transitions[*state.transition];
+      const uint32_t to = machine.states[transition.target].node;
+      MachinePoses& poses = m_MachinePoses[node.stateMachine];
       const float weight = GetTransitionWeight(node);
       if (weight >= 1.0f - NegligibleBlendWeight) {
          EvaluateNode(to, clips, masks, ik, skeleton, pose, poseBuffer);
-         return;
+      } else {
+         // A held pose of another skeleton's size (the graph used with another skeleton since)
+         // cannot be faded from; the current state stands in, as when there is none.
+         if (state.isFromHeldPose && poses.held.size() == pose.size()) {
+            std::ranges::copy(poses.held, pose.begin());
+         } else {
+            EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
+         }
+         if (weight > NegligibleBlendWeight) {
+            const std::span<rtm::vqvf> buffer = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
+            EvaluateNode(to, clips, masks, ik, skeleton, buffer, poseBuffer + 1);
+            BlendPoses(pose, buffer, weight, pose);
+         }
       }
-      EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
-      if (weight > NegligibleBlendWeight) {
-         const std::span<rtm::vqvf> buffer = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-         EvaluateNode(to, clips, masks, ik, skeleton, buffer, poseBuffer + 1);
-         BlendPoses(pose, buffer, weight, pose);
+      // Kept in case a transition interrupts this one in the next update, to fade from.
+      if (transition.isInterruptible) {
+         poses.last.assign(pose.begin(), pose.end());
+         state.hasLastPose = true;
       }
       return;
    }
@@ -825,11 +852,27 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
    const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
    MachineState& state = m_Machines[node.stateMachine];
 
-   if (!state.transition && !state.isFinished) {
+   const bool canStart = !state.isFinished && (!state.transition || machine.transitions[*state.transition].isInterruptible);
+   if (canStart) {
       if (const std::optional<uint32_t> transition = FindTransition(node, clips, deltaTime); transition && machine.transitions[*transition].target == ExitStateTarget) {
-         // Finished: the state goes on playing, but no other transition starts.
+         // Finished: the state goes on playing (and a transition running goes on to its end),
+         // but no other transition starts.
          state.isFinished = true;
       } else if (transition) {
+         if (state.transition) {
+            // An interruption (see "Interruptions" in the header): the state being left stops
+            // here, and the one being entered becomes the current state, which the new
+            // transition leaves. The pose last shown is held, to fade from.
+            m_Events.push_back({.kind = AnimationGraphEventKind::StateExited, .stateMachine = node.stateMachine, .state = state.current});
+            state.current = machine.transitions[*state.transition].target;
+            state.isFromHeldPose = state.hasLastPose;
+            if (state.isFromHeldPose) {
+               MachinePoses& poses = m_MachinePoses[node.stateMachine];
+               std::swap(poses.held, poses.last);
+               state.heldMotion = state.lastMotion;
+               state.heldStep = state.lastStep;
+            }
+         }
          const AnimationStateTransition& starting = machine.transitions[*transition];
          // A synchronised transition starts the state entered where the one left is in its
          // cycle; any other, at its start.
@@ -840,10 +883,24 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
          Restart(machine.states[starting.target].node, time);
          state.transition = *transition;
          state.elapsed = 0.0f;
+         state.hasLastPose = false;
          m_Events.push_back({.kind = AnimationGraphEventKind::StateEntered, .stateMachine = node.stateMachine, .state = starting.target});
       }
    }
 
+   const rtm::vqvf motion = UpdateMachineStates(node, clips, deltaTime);
+   state.lastMotion = motion;
+   state.lastStep = std::abs(deltaTime);
+   return motion;
+}
+
+
+// The states in use, updated: the current one, or, in a transition, both (or the state entered
+// and the held pose), until the transition ends.
+rtm::vqvf
+AnimationGraphInstance::UpdateMachineStates(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) {
+   const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+   MachineState& state = m_Machines[node.stateMachine];
    const uint32_t from = machine.states[state.current].node;
    if (!state.transition) {
       return UpdateNode(from, clips, deltaTime, nullptr);
@@ -858,7 +915,13 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
    // negligible weight neither moves nor is sampled.
    const bool isFromUsed = weight < 1.0f - NegligibleBlendWeight;
    const bool isToUsed = weight > NegligibleBlendWeight;
-   const rtm::vqvf fromMotion = isFromUsed ? UpdateNode(from, clips, deltaTime, nullptr) : rtm::vqv_identity();
+   rtm::vqvf fromMotion = rtm::vqv_identity();
+   if (isFromUsed && state.isFromHeldPose) {
+      // The held pose moves on as the machine moved before the interruption.
+      fromMotion = state.heldStep > 0.0f ? ScaleRootMotion(state.heldMotion, std::abs(deltaTime) / state.heldStep) : rtm::vqv_identity();
+   } else if (isFromUsed) {
+      fromMotion = UpdateNode(from, clips, deltaTime, nullptr);
+   }
    const rtm::vqvf toMotion = isToUsed ? UpdateNode(to, clips, deltaTime, nullptr) : rtm::vqv_identity();
 
    if (state.elapsed >= transition.duration) {
@@ -866,6 +929,8 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
       state.current = transition.target;
       state.transition.reset();
       state.elapsed = 0.0f;
+      state.isFromHeldPose = false;
+      state.hasLastPose = false;
    }
    if (!isFromUsed) {
       return toMotion;
@@ -878,26 +943,40 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
 
 
 // Transitions are tried in the order the compiler put them in (by priority, then as authored),
-// and the first that can start wins, so a transition of higher priority is never passed over for
-// a later one whose conditions also hold.
+// Any State's before the state's own, and the first that can start wins, so a transition of
+// higher priority is never passed over for a later one whose conditions also hold.
 std::optional<uint32_t>
 AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const float deltaTime) const {
    const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
-   const AnimationMachineState& state = machine.states[m_Machines[node.stateMachine].current];
-   for (uint32_t i = state.firstTransition; i < state.firstTransition + state.transitionCount; ++i) {
-      const AnimationStateTransition& transition = machine.transitions[i];
+   const MachineState& machineState = m_Machines[node.stateMachine];
+   // In an (Interruptible) transition, the machine is as good as in the state it is going to.
+   const uint32_t current = machineState.transition ? machine.transitions[*machineState.transition].target : machineState.current;
+   const AnimationMachineState& state = machine.states[current];
+   const auto canStart = [&](const AnimationStateTransition& transition) {
       if (!IsAnyGroupTrue(machine, transition)) {
-         continue;
+         return false;
       }
       if (transition.isAtEnd) {
          // Asked before the state moves on in this update, so the question is whether it will be
          // close enough to its end once it has: within the duration, plus this update.
          const std::optional<float> remaining = GetRemainingTime(state.node, clips, deltaTime < 0.0f ? -1.0f : 1.0f);
          if (!remaining || *remaining > transition.duration + std::abs(deltaTime)) {
-            continue;
+            return false;
          }
       }
-      return i;
+      return true;
+   };
+   // Any State's transition to the state the machine is already in would restart it on every
+   // update its conditions held.
+   for (uint32_t i = machine.firstAnyStateTransition; i < machine.firstAnyStateTransition + machine.anyStateTransitionCount; ++i) {
+      if (machine.transitions[i].target != current && canStart(machine.transitions[i])) {
+         return i;
+      }
+   }
+   for (uint32_t i = state.firstTransition; i < state.firstTransition + state.transitionCount; ++i) {
+      if (canStart(machine.transitions[i])) {
+         return i;
+      }
    }
    return std::nullopt;
 }

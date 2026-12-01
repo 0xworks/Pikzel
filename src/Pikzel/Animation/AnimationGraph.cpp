@@ -109,7 +109,11 @@ CheckStateMachine(const uint32_t index, const AnimationStateMachine& machine, co
       }
       nextTransition += state.transitionCount;
    }
-   // The Entry node's choices follow, and are the last.
+   // Any State's transitions follow, then the Entry node's choices, which are the last.
+   if (machine.anyStateTransitionCount > 0 && (machine.firstAnyStateTransition != nextTransition || machine.anyStateTransitionCount > machine.transitions.size() - nextTransition)) {
+      fail("has Any State transitions that are not the ones after the last state's");
+   }
+   nextTransition += machine.anyStateTransitionCount;
    if (machine.firstEntryTransition != nextTransition || machine.entryTransitionCount != machine.transitions.size() - nextTransition) {
       fail("has transitions that belong to no state, or Entry choices that are not the last transitions");
    }
@@ -1057,6 +1061,7 @@ private:
       std::vector<const Node*> stateNodes;
       std::vector<const Node*> entries;
       std::vector<const Node*> exits;
+      std::vector<const Node*> anyStates;
       for (const Node& child : states.graph.GetNodes()) {
          if (child.type == StateNodeType || child.type == ClipStateNodeType) {
             stateNodes.push_back(&child);
@@ -1064,6 +1069,8 @@ private:
             entries.push_back(&child);
          } else if (child.type == ExitNodeType) {
             exits.push_back(&child);
+         } else if (child.type == AnyStateNodeType) {
+            anyStates.push_back(&child);
          }
       }
       if (stateNodes.empty()) {
@@ -1083,6 +1090,14 @@ private:
             states.reached.insert(exit->id);
          }
       }
+      // Likewise, an Any State is used if a transition leaves it.
+      for (const Node* anyState : anyStates) {
+         if (std::ranges::contains(states.graph.GetLinks(), anyState->id, [](const Link& link) {
+                return link.from.node;
+             })) {
+            states.reached.insert(anyState->id);
+         }
+      }
       AnimationStateMachine machine;
 
       for (const Node* stateNode : stateNodes) {
@@ -1097,8 +1112,16 @@ private:
          }
       }
       for (uint32_t i = 0; i < machine.states.size(); ++i) {
-         CompileTransitions(states, stateNodes, exits, machine, i);
+         const std::vector<Outgoing> outgoing = CollectTransitions(states, stateNodes, exits, std::span(&stateNodes[i], 1));
+         AnimationMachineState& state = machine.states[i];
+         state.firstTransition = static_cast<uint32_t>(machine.transitions.size());
+         state.transitionCount = static_cast<uint32_t>(outgoing.size());
+         CompileTransitions(states, outgoing, std::format("'{}'", state.name), machine);
       }
+      const std::vector<Outgoing> fromAnyState = CollectTransitions(states, stateNodes, exits, anyStates);
+      machine.firstAnyStateTransition = static_cast<uint32_t>(machine.transitions.size());
+      machine.anyStateTransitionCount = static_cast<uint32_t>(fromAnyState.size());
+      CompileTransitions(states, fromAnyState, "any state", machine);
       if (!CompileEntry(states, *entries.front(), stateNodes, exits, machine)) {
          return 0;
       }
@@ -1160,17 +1183,20 @@ private:
       return target == ExitStateTarget ? "Exit" : machine.states[target].name;
    }
 
-   // The links out of a state, as its transitions, sorted by priority and otherwise in the order
-   // they were made (the order of the graph's links), each with its conditions.
-   void CompileTransitions(const Scope& states, const std::span<const Node* const> stateNodes, const std::span<const Node* const> exits, AnimationStateMachine& machine, const uint32_t stateIndex) {
-      const Node& stateNode = *stateNodes[stateIndex];
-      struct Outgoing {
-         uint32_t target = 0;
-         AnimationTransition properties;
-      };
+   // A link out of a state or an Any State: a transition, before it is compiled.
+   struct Outgoing {
+      const Node* from = nullptr;
+      uint32_t target = 0;
+      AnimationTransition properties;
+   };
+
+   // The links out of the nodes from (a state, or every Any State), sorted by priority and
+   // otherwise in the order they were made (the order of the graph's links).
+   std::vector<Outgoing> CollectTransitions(const Scope& states, const std::span<const Node* const> stateNodes, const std::span<const Node* const> exits, const std::span<const Node* const> from) {
       std::vector<Outgoing> outgoing;
       for (const Link& link : states.graph.GetLinks()) {
-         if (link.from.node != stateNode.id) {
+         const auto source = std::ranges::find(from, link.from.node, &Node::id);
+         if (source == from.end()) {
             continue;
          }
          // Validation has checked that the link joins pins of the same type, and only states
@@ -1179,36 +1205,39 @@ private:
          if (!target) {
             continue;
          }
-         if (*target == stateIndex) {
-            Error(states, stateNode.id, "out", "A state cannot transition to itself, as it cannot be played twice at once");
+         if (*target != ExitStateTarget && stateNodes[*target] == *source) {
+            Error(states, (*source)->id, "out", "A state cannot transition to itself, as it cannot be played twice at once");
             continue;
          }
          const auto* properties = std::any_cast<AnimationTransition>(&link.properties);
-         outgoing.push_back({.target = *target, .properties = properties != nullptr ? *properties : AnimationTransition{}});
+         outgoing.push_back({.from = *source, .target = *target, .properties = properties != nullptr ? *properties : AnimationTransition{}});
       }
       std::ranges::stable_sort(outgoing, {}, [](const Outgoing& transition) {
          return transition.properties.Priority;
       });
+      return outgoing;
+   }
 
-      AnimationMachineState& state = machine.states[stateIndex];
-      state.firstTransition = static_cast<uint32_t>(machine.transitions.size());
-      state.transitionCount = static_cast<uint32_t>(outgoing.size());
+   // Appends the transitions to the machine's, each with its conditions. leaving names what they
+   // leave, for errors.
+   void CompileTransitions(const Scope& states, const std::span<const Outgoing> outgoing, const std::string_view leaving, AnimationStateMachine& machine) {
       for (const Outgoing& transition : outgoing) {
          const std::string where = std::format("The transition to '{}'", GetTargetName(machine, transition.target));
          const AnimationTransition& properties = transition.properties;
          if (properties.ConditionGroups.empty() && !properties.IsAtEnd) {
-            Error(states, stateNode.id, "out", std::format("{} has no conditions and is not At End, so it would fire as soon as '{}' was entered: give it a condition", where, state.name));
+            Error(states, transition.from->id, "out", std::format("{} has no conditions and is not At End, so it would fire as soon as {} was entered: give it a condition", where, leaving));
          }
          if (!std::isfinite(properties.Duration) || properties.Duration < 0.0f) {
-            Error(states, stateNode.id, "out", std::format("{} needs a duration of 0 seconds or more", where));
+            Error(states, transition.from->id, "out", std::format("{} needs a duration of 0 seconds or more", where));
          }
          machine.transitions.push_back(AnimationStateTransition{
             .target = transition.target,
             .duration = std::max(properties.Duration, 0.0f),
             .isSynchronised = properties.IsSynchronised,
             .isAtEnd = properties.IsAtEnd,
+            .isInterruptible = properties.IsInterruptible,
          });
-         CompileConditionGroups(states, stateNode, "out", where, properties, machine);
+         CompileConditionGroups(states, *transition.from, "out", where, properties, machine);
       }
    }
 
@@ -1316,7 +1345,8 @@ private:
    }
 
    // States that no chain of transitions from the Entry node, by any of its links, leads to can
-   // never play.
+   // never play. Any State's transitions can fire from whichever state the machine starts in,
+   // so the states they lead to can always be reached.
    void WarnAboutUnreachableStates(const Scope& states, const std::span<const Node* const> stateNodes, const AnimationStateMachine& machine) {
       std::vector<bool> isReachable(machine.states.size(), false);
       std::vector<uint32_t> toVisit;
@@ -1329,6 +1359,9 @@ private:
       visit(machine.entry);
       for (uint32_t i = 0; i < machine.entryTransitionCount; ++i) {
          visit(machine.transitions[machine.firstEntryTransition + i].target);
+      }
+      for (uint32_t i = 0; i < machine.anyStateTransitionCount; ++i) {
+         visit(machine.transitions[machine.firstAnyStateTransition + i].target);
       }
       while (!toVisit.empty()) {
          const AnimationMachineState& state = machine.states[toVisit.back()];
