@@ -46,7 +46,11 @@ RegisterGameplayComponents(ComponentRegistry& registry) {
       .Field<&ThirdPersonCamera::MinPitch>("minPitch", {.hint = FieldHint::Angle, .min = -1.5f, .max = 1.5f})
       .Field<&ThirdPersonCamera::MaxPitch>("maxPitch", {.hint = FieldHint::Angle, .min = -1.5f, .max = 1.5f})
       .Field<&ThirdPersonCamera::LookAction>("lookAction")
-      .Field<&ThirdPersonCamera::IsPitchInverted>("isPitchInverted", {.label = "Invert Pitch"});
+      .Field<&ThirdPersonCamera::IsPitchInverted>("isPitchInverted", {.label = "Invert Pitch"})
+      .Field<&ThirdPersonCamera::ProbeRadius>("probeRadius", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&ThirdPersonCamera::ArmReturnTime>("armReturnTime", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&ThirdPersonCamera::FollowTime>("followTime", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&ThirdPersonCamera::VerticalFollowTime>("verticalFollowTime", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "s"});
 
    registry.Register<Pickup>("Pickup")
       .Field<&Pickup::Value>("value");

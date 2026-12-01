@@ -3,6 +3,8 @@
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Scene/GameplaySystem.h"
 
+#include <rtm/types.h>
+
 #include <string>
 
 namespace Pikzel {
@@ -21,9 +23,15 @@ namespace Pikzel {
 // The camera is placed in LateUpdate, after root motion has moved the target, so it follows
 // where the character is this frame rather than trailing a frame behind.
 //
-// Nothing stops the camera passing through walls: without physics there is nothing to test
-// against. A spring arm, which pulls the camera in when something is between it and the pivot,
-// comes with collision queries.
+// A spring arm keeps walls out of the view: a sphere of ProbeRadius is cast from the pivot out
+// to where the camera would be, and the camera is pulled in to where the sphere first touches
+// anything other than the target. It is pulled in at once, since a single frame inside a wall
+// shows, and eases back out over ArmReturnTime when the way clears, so that a pillar passing
+// between camera and character does not make the view jump twice.
+//
+// The pivot may trail the target, by FollowTime across and VerticalFollowTime up and down, to
+// soften a character's bob, its landings and the hop of a vault. Each is the time constant of an
+// exponential approach: every FollowTime, the pivot closes about two thirds of the gap.
 struct ThirdPersonCamera {
    // The entity to orbit, by Id. A camera with no target, or whose target is gone, stays where
    // it is.
@@ -42,6 +50,16 @@ struct ThirdPersonCamera {
    std::string LookAction = "Look";
    // Whether looking up lowers the camera (the default) or raises it.
    bool IsPitchInverted = false;
+   // The radius of the sphere the spring arm casts, in metres: a little more than the camera's
+   // near plane, so that the near plane never reaches into a wall. 0 turns the spring arm off.
+   float ProbeRadius = 0.2f;
+   // How quickly the arm eases back out to Distance once nothing is in the way, as a time
+   // constant in seconds. 0 snaps it back.
+   float ArmReturnTime = 0.25f;
+   // How far the pivot trails the target, as time constants in seconds: across (X and Z) and up
+   // and down (Y). 0 follows exactly.
+   float FollowTime = 0.0f;
+   float VerticalFollowTime = 0.0f;
 
    // Runtime state, not saved.
 
@@ -50,8 +68,15 @@ struct ThirdPersonCamera {
    float Yaw = 0.0f;
    // The angle the camera sits at above the pivot.
    float Pitch = 0.0f;
-   // Whether Yaw and Pitch have been taken from where the camera was placed.
+   // Whether Yaw and Pitch have been taken from where the camera was placed, and the pivot and
+   // arm started where they belong.
    bool IsOrbitStarted = false;
+   // The pivot as it trails the target, in world space. A float3f, unaligned, so that the
+   // component is not padded out to a vector's alignment.
+   rtm::float3f Pivot = {};
+   // How far out the spring arm is now, from the pivot: Distance, unless something is in the
+   // way or it is easing back out.
+   float ArmLength = 0.0f;
 };
 
 // Places every ThirdPersonCamera (see above), in LateUpdate.
