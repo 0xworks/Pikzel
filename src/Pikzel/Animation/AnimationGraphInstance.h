@@ -88,8 +88,8 @@
 // --------------
 // Each State Machine node keeps, in the instance, the state it is in and the transition it is
 // making, if any. In the first pass, a State Machine that is not in a transition first looks for
-// one to start, trying its state's transitions in order and taking the first whose conditions
-// hold (see FindTransition). Starting one restarts the state it enters, from its beginning, or,
+// one to start, trying Any State's transitions and then its state's, in order, and taking the
+// first whose conditions hold (see FindTransition). Starting one restarts the state it enters, from its beginning, or,
 // for a synchronised transition, from the normalized time of the state it leaves. Then:
 //
 //  - Out of a transition, only the current state is updated: the others cost nothing.
@@ -111,6 +111,24 @@
 //
 // Events say when a state is entered (when a transition into it starts) and exited (when a
 // transition out of it ends), beside clip events, in the order they happened.
+//
+// Interruptions
+// -------------
+// During an Interruptible transition, the machine also looks for a transition to start, as if
+// it were already in the state it is going to: Any State's, then that state's own. One that
+// starts interrupts the transition. The pose to fade from is itself a blend of two states, and
+// the new transition may lead back into either of them, which restarts it, so the machine fades
+// from a copy of the pose it last showed, held still, rather than from the two states playing
+// on. That pose is copied in EvaluatePose, during every Interruptible transition (one pose per
+// update), since the first pass has no skeleton to make it with. The held pose moves the
+// character on as it moved in the update before the interruption, so a character interrupted
+// mid-run does not slow down while the fade runs. The interrupted transition's states stop: the
+// state it left is exited at once, and the one it entered becomes the current state, exited
+// when the new transition ends. Without a pose to hold (a graph updated but never evaluated),
+// the machine fades from the state it was going to, as if the transition had finished.
+//
+// Holding a pose is Unreal's answer (a pose snapshot); Unity instead fades from the interrupted
+// blend as it plays on, which would need two transitions' worth of states to play at once.
 //
 // A machine starts in the state its Entry node chooses (ChooseEntry) from the graph inputs'
 // values at the time: when the instance is made, for every machine, and again whenever Restart
@@ -221,6 +239,9 @@ struct AnimationNodeState {
    std::optional<uint32_t> currentState;
    std::optional<uint32_t> nextState;
    float transitionProgress = 0.0f;
+   // Whether a State Machine's transition fades from the pose held when it interrupted another,
+   // rather than from currentState, which is then not played (see "Interruptions").
+   bool isFromHeldPose = false;
    // Whether a State Machine has finished, by a transition to its Exit.
    bool isFinished = false;
    // An IK node's last solve.
@@ -336,6 +357,27 @@ private:
       float elapsed = 0.0f;
       // Whether a transition to its Exit has fired since it last started.
       bool isFinished = false;
+      // Whether the transition fades from the held pose (MachinePoses::held) rather than from
+      // the current state, having interrupted another.
+      bool isFromHeldPose = false;
+      // Whether MachinePoses::last holds the pose of the transition now running, as last
+      // evaluated: what an interruption would hold.
+      bool hasLastPose = false;
+      // The root motion of the last update and its length, and, while fading from the held
+      // pose, those of the update before the interruption, which the held pose goes on moving
+      // at. Unset, and not read, while their steps are 0.
+      rtm::vqvf lastMotion{};
+      float lastStep = 0.0f;
+      rtm::vqvf heldMotion{};
+      float heldStep = 0.0f;
+   };
+
+   // The poses a State Machine keeps for interruptions: the last one it evaluated, during an
+   // Interruptible transition, and the one held since an interruption. Swapped when a transition
+   // is interrupted. Empty until a machine first needs them.
+   struct MachinePoses {
+      std::vector<rtm::vqvf> last;
+      std::vector<rtm::vqvf> held;
    };
 
    // Where a One Shot node is: whether its action is playing, for how long it has played, and the
@@ -372,9 +414,11 @@ private:
    // and 0 out of a transition.
    float GetTransitionWeight(const AnimationGraphNode& node) const;
    rtm::vqvf UpdateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime);
-   // The first transition out of the State Machine's current state that can start now, as an
-   // index into its state machine's transitions: a group of its conditions holds and, for one At End,
-   // the state will be within the transition's duration of its end by the end of the update.
+   rtm::vqvf UpdateMachineStates(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime);
+   // The first transition that can start now, out of Any State or the State Machine's current
+   // state (in a transition, the state it is going to), as an index into its state machine's
+   // transitions: a group of its conditions holds and, for one At End, the state will be within
+   // the transition's duration of its end by the end of the update.
    std::optional<uint32_t> FindTransition(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime) const;
    // Whether any of a transition's condition groups holds, or it has none.
    bool IsAnyGroupTrue(const AnimationStateMachine& machine, const AnimationStateTransition& transition) const;
@@ -430,6 +474,8 @@ private:
    std::vector<float> m_Times;
    // Each State Machine node's state, at its node's stateMachine index.
    std::vector<MachineState> m_Machines;
+   // Each State Machine node's poses for interruptions, likewise.
+   std::vector<MachinePoses> m_MachinePoses;
    // Each One Shot node's state, at its node's oneShot index.
    std::vector<OneShotState> m_OneShots;
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,

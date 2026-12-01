@@ -468,8 +468,9 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
             NodeDebugState& stateDebug = findState(machine.states[s].source);
             if (s == *state.currentState) {
                stateDebug.weight = state.weight * (1.0f - state.transitionProgress);
-               appendText(stateDebug, state.nextState ? "Leaving" : state.isFinished ? "Current, finished"
-                                                                                     : "Current");
+               // After an interruption, what is left is the pose the machine showed then, held.
+               appendText(stateDebug, state.nextState ? (state.isFromHeldPose ? "Leaving, held after an interruption" : "Leaving") : state.isFinished ? "Current, finished"
+                                                                                                                                                      : "Current");
             } else if (state.nextState && s == *state.nextState) {
                stateDebug.weight = state.weight * state.transitionProgress;
                appendText(stateDebug, std::format("Entering, {:.0f}%", state.transitionProgress * 100.0f));

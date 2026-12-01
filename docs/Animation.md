@@ -402,6 +402,7 @@ A blend space suits movement that varies smoothly. Much of what a character does
 | Clip State (`anim.clipState`) | A named state that plays one clip, with a speed and a loop setting: Unity's and Hazel's "quick state", which is most states in practice, without a child graph to open for each. Its clip and speed are inputs, as on a Play Clip, so a clip graph input can feed it. |
 | Entry (`anim.entry`) | Linked to the state the machine starts in. Exactly one per machine. Further links, with conditions, choose another state to start in (see below). |
 | Exit (`anim.exit`) | Transitions into it finish the machine (see [Nesting](#nesting-entry-choices-and-exits) below). |
+| Any State (`anim.anyState`) | Transitions out of it can fire from whichever state the machine is in (see [Any State](#any-state) below). |
 
 A state's name is its node's title (`NodeSettings::titleField`, see [NodeGraph.md](NodeGraph.md)), so a machine reads as Idle, Walk and Jump rather than three nodes called State. A State Machine node has a name too, so that a graph's machines can be told apart; only tools read it.
 
@@ -410,6 +411,7 @@ A state's name is its node's title (`NodeSettings::titleField`, see [NodeGraph.m
 - **Duration**, in seconds, of the cross-fade. 0 is a cut.
 - **Synchronise**: the state entered starts at the normalized time of the state left, rather than at its start, so a walk to run keeps the feet in step. A state machine is never part of a sync group; this is its only way to carry a cycle across.
 - **At End**: the transition waits until the state left is within the duration of its end, for "play this, then that" (land, then idle). The time left is worked out from the normalized time and rate of the clip leading the state's pose (as a synchronised blend space chooses its leader), so it works for a blend space, a layer, an IK node or a nested machine as well as a Clip State, following a layer's, an additive's or an IK node's base. A looping state reaches its end once a cycle, so an At End transition from it waits for the end of the cycle it is in. A nested machine with an Exit is the exception: it ends when it finishes (see below).
+- **Interruptible**: while it runs, transitions out of the state it is entering may start, interrupting it (see [Interruptions](#interruptions) below).
 - **Priority**: when several transitions out of a state could start, the lowest priority number wins, and of equal priorities, the one linked first.
 - **Condition groups**: a list of groups, each a list of conditions `{graph input, test, value}`. The transition can fire when any group holds, and a group holds when all of its conditions do, so within a group conditions are `AND`ed and between groups `OR`ed: "(grounded and jump fired) or falling fast" is two groups, `[grounded, jump]` and `[fall speed greater than 3]`. A `Bool` or Trigger input is tested to be true or false; a `Float` input to be greater or less than the value. A transition without conditions must be At End, since it would otherwise leave its state the moment it was entered, and a group without conditions is refused, since it would always hold.
 
@@ -425,7 +427,7 @@ Compiled nodes record the **path** of authored nodes they came from (`AnimationG
 
 **Playing.** The instance keeps, per machine, its current state and, during a transition, which transition and how long it has run. Each `Update`:
 
-1. Out of a transition, the machine tries the current state's transitions in order, and starts the first with a group of conditions that holds (and, for At End, whose state is near enough its end once this update has played). Checking before the states move on means a transition whose conditions became true since the last update starts now, and plays this update's time, rather than waiting a frame. The state entered is restarted: its Play Clips at their start (their end, played backwards), or, synchronised, at the leading time of the state left.
+1. Out of a transition (or during an Interruptible one, see below), the machine tries Any State's transitions and then the current state's, in order, and starts the first with a group of conditions that holds (and, for At End, whose state is near enough its end once this update has played). Checking before the states move on means a transition whose conditions became true since the last update starts now, and plays this update's time, rather than waiting a frame. The state entered is restarted: its Play Clips at their start (their end, played backwards), or, synchronised, at the leading time of the state left.
 2. During a transition, the elapsed time grows by the step, whichever way time runs, and the weight of the state entered is the elapsed time over the duration. Both states are updated, as a blend space's samples are, unless one is at a negligible weight; their root motion is blended by the weight.
 3. When the elapsed time reaches the duration, the state entered becomes the current state.
 
@@ -433,7 +435,27 @@ Compiled nodes record the **path** of authored nodes they came from (`AnimationG
 
 `EvaluatePose` samples the current state, or, during a transition, both, blending the state entered over the state left by the weight, linearly. Blend curves (ease in and out) are a refinement for when linear fades look wrong.
 
-At most one transition starts per update, and **a transition is not interrupted**: one that starts plays to its end before any other is considered, as the brief planned for a first version. Interruption (a jump that must start mid-way through a walk-to-run blend) is the refinement to add when a game needs it; it raises the question of what to fade from, since the pose is itself a blend, which Unreal answers with a frozen snapshot of the pose and Unity with a cross-fade from the interrupted blend.
+At most one transition starts per update.
+
+#### Interruptions
+
+By default **a transition is not interrupted**: one that starts plays to its end before any other is considered, which keeps a machine predictable and was all the brief planned for a first version. A game with responsive controls needs more: a jump pressed halfway through a walk-to-run blend should start now, not when the blend has finished. A transition marked **Interruptible** allows that. While it runs, the machine looks for a transition to start as if it were already in the state it is going to, trying Any State's transitions and that state's own; the first that can start interrupts it.
+
+The question is what the new transition fades from. The pose on screen is itself a blend of two states, and the new transition may even lead back into one of them (a walk to a run abandoned for the walk), which restarts that state. Unity's answer is to keep the interrupted blend playing and fade from it, which means playing the states of two transitions at once, and makes no sense when one of them restarts. Unreal's is to fade from a **snapshot** of the pose, held still, and that is the answer here: the machine fades from a copy of the pose it last showed. The copy is made in `EvaluatePose`, during every Interruptible transition, since only the second pass has a skeleton to make poses with; it costs one pose copy per update, and only for Interruptible transitions.
+
+A held pose does not move, but the character should: a character interrupted mid-run must not slow down while the fade runs. So the held pose carries on with the root motion the machine had in the update before the interruption, scaled to each update's length (`ScaleRootMotion`), and blended into the new state's by the transition's weight as usual.
+
+The interrupted transition's states stop playing. The state it was leaving is exited at once (`StateExited`), and the state it was entering becomes the machine's current state, as if the transition had finished, so that it is the state exited when the new transition ends. The debugger shows that state as "Leaving, held after an interruption", at no weight of its own, since what is fading out is the held pose. A graph updated but never evaluated, as in a test or on a server, has no pose to hold; it fades from the state the interrupted transition was entering instead.
+
+A held pose is frozen, which shows if the fade is long; inertialization, which carries the interrupted pose's velocity on into the new one, is the better answer and is listed under [Not yet](#not-yet). Keep fades out of interruptions short.
+
+#### Any State
+
+Some transitions can happen from any state: a hit reaction, a fall when the ground disappears, death. Linking each of them from every state turns a machine into a web, and every new state needs all of them added again. An **Any State** node (Unity's Any State) holds those transitions once: its links lead to states (or an Exit) and carry the same properties as any transition, and they are tried before the current state's own, from whichever state the machine is in, including during an Interruptible transition. A machine may have several Any State nodes, for tidiness; their links are tried together, by priority and then in the order they were made.
+
+An Any State transition to the state the machine is already in, or is going to, is passed over: otherwise a "hit" condition that stays true for a few updates would restart the flinch on every one of them. Unity makes this an option ("Can Transition To Self"), whose default catches most people out once; a hit that must restart its reaction is better fired by a trigger into a One Shot. Any State covers only its own machine: a nested machine's Any State reaches the states inside it, and the machine above reaches a whole nested activity through the super-state's own transitions, as before.
+
+Compiled, Any State's transitions follow the last state's in the machine's array of transitions (`firstAnyStateTransition`, `anyStateTransitionCount`), and the Entry node's choices follow those. The states they lead to count as reachable from the entry, since they can fire from the first state.
 
 **Events.** Entering and leaving a state are events, as passing a clip event is: `StateEntered` when a transition starts, and `StateExited` when it finishes, each naming the machine and state. The animation system reports them in `Animator::Events` (`AnimationEventKind::StateEntered`, `StateExited`, with the state's name), for gameplay to react to a landing or the end of an attack.
 
@@ -700,7 +722,7 @@ The rest of the brief's build order: compression (IK has its own list, in [IK.md
 
 - **Nodes that compute numbers.** A value input takes a graph input or a value written on the node; arithmetic between them (scaling a speed, say) needs math nodes in animation graphs. With them, transition conditions could become graphs where a list cannot say enough.
 - **Graph input hints at run time.** A compiled graph keeps its inputs' names and defaults, but not their limits and units, so the properties panel edits them as plain numbers.
-- **Interrupting transitions**, blend curves for cross-fades, and transitions from any state (Unity's Any State), when a game needs them (see [State machines](#state-machines)).
+- **Blend curves** for cross-fades, and **inertialization** in place of held poses for interruptions (see [Interruptions](#interruptions)).
 - **Smoothing a blend space's point**, by a rate per axis or a critically damped spring, as the brief plans (see [Blend spaces](#blend-spaces)).
 - **A view of a 2D blend space** in the editor: its samples, triangles and the watched character's point drawn on a plane, with samples dragged to place them, as Unreal's blend space editor does. Positions are typed on the node for now.
 - **Naming a blend space's axes**, and giving them ranges, so that the node says "Speed" and "Direction" rather than X and Y.

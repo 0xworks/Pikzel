@@ -403,6 +403,11 @@ struct DlsIKNode {
 //    finishes, and an At End transition above follows the end of the clip of whichever state it
 //    is in. An Exit lets a nested machine play its way out, a stand up after a sit, before the
 //    machine above moves on.
+//  - Links out of an Any State node are transitions from whichever state the machine is in,
+//    tried before that state's own: a hit reaction or a fall that can happen in any of them,
+//    without a link from each. One to the state the machine is already in (or going to) is
+//    passed over, so the state is not restarted while its conditions hold. A machine may have
+//    any number of Any State nodes, for tidiness; their links are tried together.
 //
 // Each state has a name, shown as its node's title and given with the events of the state being
 // entered and exited (see AnimationGraphInstance).
@@ -431,6 +436,7 @@ inline constexpr std::string_view StateNodeType = "anim.state";
 inline constexpr std::string_view ClipStateNodeType = "anim.clipState";
 inline constexpr std::string_view EntryNodeType = "anim.entry";
 inline constexpr std::string_view ExitNodeType = "anim.exit";
+inline constexpr std::string_view AnyStateNodeType = "anim.anyState";
 
 // How a transition's condition tests its graph input. A Bool or trigger is tested for being on
 // or off, a Float compared with the condition's value. Equality is left out, as Floats are rarely
@@ -472,8 +478,10 @@ struct TransitionConditionGroup {
 // group, which would always hold and make the other groups pointless.
 //
 // While it runs, both states play, and their poses are cross-faded linearly over the duration.
-// A transition is not interrupted: once it starts, it finishes, and the state it enters decides
-// what happens next.
+// Unless it is Interruptible, once it starts, it finishes, and the state it enters decides what
+// happens next. An Interruptible one lets the transitions out of the state it enters (and those
+// of Any State) start while it runs: a jump can start halfway through a walk to a run. The
+// transition that interrupts it fades from the pose the machine last showed, held still.
 struct AnimationTransition {
    // How long the cross-fade takes, in seconds. 0 switches at once.
    float Duration = 0.2f;
@@ -482,6 +490,8 @@ struct AnimationTransition {
    bool IsSynchronised = false;
    // Whether it waits for the state it leaves to near its end (see above).
    bool IsAtEnd = false;
+   // Whether another transition may start while it runs (see above).
+   bool IsInterruptible = false;
    uint32_t Priority = 0;
    std::vector<TransitionConditionGroup> ConditionGroups;
 };
@@ -507,6 +517,8 @@ struct ClipStateNode {
 struct EntryNode {};
 
 struct ExitNode {};
+
+struct AnyStateNode {};
 
 // Registers the "anim" and "anim.states" graph kinds, their pin types, and the nodes above.
 void RegisterAnimationNodes(NodeRegistry& registry);
