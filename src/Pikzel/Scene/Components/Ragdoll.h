@@ -65,6 +65,15 @@ struct Ragdoll {
    // with the velocities its bones have. 0 never falls.
    float FallDeviation = 0.0f;
 
+   // Falling with tone: for FallToneTime seconds after IsSimulated is switched on, every joint keeps
+   // a spring towards the animated pose, at FallStrength (a share of poweredHertz, as Strength is)
+   // fading to nothing, so that the body resists a little as it goes down rather than collapsing
+   // at once (see "Falling with tone" in docs/Physics.md). The animation keeps playing beneath the
+   // ragdoll, so gameplay plays a fall or brace clip for the joints to reach for. 0 goes limp at
+   // once. It works whether or not the ragdoll was powered before.
+   float FallStrength = 0.0f;
+   float FallToneTime = 0.5f;
+
    // Runtime state, written by the RagdollSystem and not saved.
 
    // How much of the pose is the ragdoll's: 0 while animated, 1 while simulated or powered, and in
@@ -74,6 +83,9 @@ struct Ragdoll {
    // 1, and how far the centre of the simulated bone furthest from the animation is, in metres.
    float Recovery = 1.0f;
    float Deviation = 0.0f;
+   // While simulated: the share of FallStrength left, from 1 at switching on to 0 after
+   // FallToneTime.
+   float Tone = 0.0f;
 };
 
 }

@@ -198,6 +198,17 @@ FindJointFriction(const RagdollDefinition& definition, const RagdollJoint& joint
 }
 
 
+// A joint's spring target for the animated pose (bones, in world space, one per bone): the bone's
+// animated rotation relative to its parent bone's, as a change from the bind pose in the bone's
+// frame, as a relaxedRotation is. The relative rotation is bind * target, so target =
+// inverse(bind) * relative. rtm::quat_mul applies its first argument first.
+rtm::quatf
+FindAnimatedTarget(const RagdollBinding& binding, const std::span<const RagdollBonePose> bones, const uint32_t bone) {
+   const rtm::quatf relative = rtm::quat_mul(bones[bone].rotation, rtm::quat_conjugate(bones[binding.parents[bone]].rotation));
+   return rtm::quat_normalize(rtm::quat_mul(relative, rtm::quat_conjugate(binding.bindRotations[bone])));
+}
+
+
 // Moves a blend weight towards 1 (or 0) by deltaTime over duration, at once if duration is zero.
 float
 AdvanceWeight(const float weight, const float deltaTime, const float duration, const bool isRising) {
@@ -501,6 +512,7 @@ RagdollSystem::SwitchOn(Scene& scene, PhysicsWorld& physics, Character& characte
    physics.SetCharacterSuspended(character.entity, true);
    character.isSimulated = true;
    character.isPowered = false;
+   character.tone = ragdoll.FallStrength > 0.0f && ragdoll.FallToneTime > 0.0f ? 1.0f : 0.0f;
 }
 
 
@@ -525,6 +537,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          ragdoll.Weight = 0.0f;
          ragdoll.Recovery = 1.0f;
          ragdoll.Deviation = 0.0f;
+         ragdoll.Tone = 0.0f;
       };
 
       const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
@@ -654,18 +667,43 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          }
          ragdoll.Recovery = character.recovery;
          ragdoll.Deviation = character.deviation;
+         ragdoll.Tone = 0.0f;
          return;
       }
 
-      // Simulated: the relaxed spring and soft limits for the coming steps.
+      // Simulated: for the coming steps, each joint's spring towards the animated pose while it
+      // falls with tone, or else the relaxed spring and soft limits (see "Falling with tone").
+      const float fallStrength = std::clamp(ragdoll.FallStrength, 0.0f, 1.0f) * character.tone;
+      std::vector<float> loadFactors;
+      if (fallStrength > 0.0f) {
+         // The load each joint carries as the body lies now, not as the animation has it: the two
+         // part as it falls.
+         m_Simulated.resize(binding.joints.size());
+         for (uint32_t bone = 0; bone < binding.joints.size(); ++bone) {
+            m_Simulated[bone] = physics.GetRagdollBonePose(entity, bone).value_or(character.bones[bone]);
+         }
+         loadFactors = FindPoweredLoadFactors(definition, binding, m_Simulated, character.builtScale);
+      }
       for (uint32_t bone = 1; bone < definition.bones.size(); ++bone) {
          const RagdollBone& definitionBone = definition.bones[bone];
+         // Toned while the fading spring is stiffer than the relaxed one, so that the hand-over
+         // from one to the other comes where the two are alike, rather than when tone reaches 0.
+         const float tonedHertz = fallStrength > 0.0f ? GetPoweredHertz(definition, bone, fallStrength) * loadFactors[bone] : 0.0f;
+         if (tonedHertz > definition.relaxedHertz) {
+            physics.SetRagdollJointSpring(entity, bone, tonedHertz, definition.poweredDampingRatio * loadFactors[bone]);
+            physics.SetRagdollJointTarget(entity, bone, FindAnimatedTarget(binding, character.bones, bone));
+            // No friction, as for a powered joint: it would hold the joint against its spring.
+            physics.SetRagdollJointFriction(entity, bone, 0.0f);
+            continue;
+         }
          physics.SetRagdollJointSpring(entity, bone, definition.relaxedHertz, definition.relaxedDampingRatio);
          physics.SetRagdollJointTarget(entity, bone, rtm::quat_load(definitionBone.relaxedRotation.data()));
          if (const std::optional<RagdollJointAngles> angles = physics.GetRagdollJointAngles(entity, bone)) {
             physics.SetRagdollJointFriction(entity, bone, FindJointFriction(definition, definitionBone.constraint, *angles));
          }
       }
+      ragdoll.Tone = character.tone;
+      character.tone = AdvanceWeight(character.tone, deltaTime, ragdoll.FallToneTime, false);
       ApplyPending(physics, character, id, impulses, blasts);
    });
 
@@ -705,11 +743,7 @@ RagdollSystem::UpdatePowered(PhysicsWorld& physics, Character& character, const 
       if (!isSimulated) {
          continue;
       }
-      // The animated pose as a change from the bind pose, in the bone's frame, as a
-      // relaxedRotation is: the bone's rotation relative to its parent is bind * target, so
-      // target = inverse(bind) * relative. rtm::quat_mul applies its first argument first.
-      const rtm::quatf relative = rtm::quat_mul(character.bones[bone].rotation, rtm::quat_conjugate(character.bones[binding.parents[bone]].rotation));
-      const rtm::quatf target = rtm::quat_normalize(rtm::quat_mul(relative, rtm::quat_conjugate(binding.bindRotations[bone])));
+      const rtm::quatf target = FindAnimatedTarget(binding, character.bones, bone);
       // Scaled for the load the joint carries, so that the spring holds the bones below it, not
       // only its own (see "Powered"). The damping ratio is scaled by the same factor: Box3D damps
       // by the bone's own inertia too, so a frequency raised by the factor alone would leave the

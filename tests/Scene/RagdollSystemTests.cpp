@@ -833,6 +833,40 @@ TEST_CASE("A powered ragdoll knocked too far from the animation loses its balanc
 }
 
 
+TEST_CASE("A ragdoll falling with tone holds the animated pose at first, then goes limp", "[scene][ragdoll][powered]") {
+   // In the air, the animation bending the elbow 1 rad, the forearm is flung towards its limit as
+   // the ragdoll is switched on. Limp, it carries on to the limit; with tone, its spring pulls it
+   // back to the animated bend. Little friction, so that only the spring holds it.
+   const auto fling = [](const float fallStrength) {
+      pk::RagdollDefinition definition = MakeDefinition();
+      definition.jointFriction = 0.05f;
+      RagdollFixture fixture(definition, 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
+      fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
+      fixture.Run(5);
+      pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+      ragdoll.FallStrength = fallStrength;
+      ragdoll.FallToneTime = 1.0f;
+      ragdoll.IsSimulated = true;
+      fixture.Run(1);
+      CHECK_THAT(fixture.GetRagdoll().Tone, WithinAbs(fallStrength > 0.0f ? 1.0f : 0.0f, 1e-6f));
+      pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+      physics.ApplyRagdollAngularImpulse(fixture.character, s_ForeArmBone, rtm::vector_set(0.0f, -0.08f, 0.0f));
+      fixture.Run(20);
+      const float angle = physics.GetRagdollJointAngles(fixture.character, s_ForeArmBone)->hingeAngle;
+      // The tone fades over the second, and is gone after it.
+      CHECK(fixture.GetRagdoll().Tone < (fallStrength > 0.0f ? 1.0f : 1e-6f));
+      fixture.Run(45);
+      CHECK(fixture.GetRagdoll().Tone == 0.0f);
+      return angle;
+   };
+   const float limp = fling(0.0f);
+   const float toned = fling(0.5f);
+   CAPTURE(limp, toned);
+   CHECK(std::abs(limp - 1.0f) > 0.5f);
+   CHECK(std::abs(toned - 1.0f) < 0.2f);
+}
+
+
 TEST_CASE("Powered ragdolls give exactly the same results on any number of threads", "[scene][ragdoll][powered][jobs]") {
    const auto play = [](const uint32_t threadCount) {
       RagdollFixture fixture(MakeDefinition(), threadCount);

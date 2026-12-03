@@ -118,7 +118,7 @@ struct RagdollBlast {
 //
 //  6a. UpdateBeforePhysics, after animation and root motion: switches ragdolls on and off, builds
 //      ragdolls at the animated pose, gives kinematic bodies the animated pose as their targets,
-//      and sets each simulated joint's spring (relaxed, or powered towards the animated pose) and
+//      and sets each simulated joint's spring (relaxed, or powered or toned towards the animated pose) and
 //      friction for the steps to come.
 //  6b. UpdateAfterPhysics: writes the simulated bodies into the pose, moves the character after
 //      its pelvis, measures how far powered bones are from the animation, and blends between the
@@ -217,6 +217,19 @@ struct RagdollBlast {
 // pelvis counts), and if it is beyond FallDeviation, the next UpdateBeforePhysics switches the ragdoll on
 // (IsSimulated): the dynamic bones keep their velocities, the kinematic ones the animation's, and
 // the character falls the way it was hit.
+//
+// Falling with tone
+// -----------------
+// A limp ragdoll goes slack in a single step, which reads as a mannequin dropped rather than a
+// person falling: people brace, and their muscles give over a moment. So for FallToneTime after
+// switching on, every joint is given a spring towards the animated pose (the animation keeps
+// playing beneath the ragdoll, so gameplay can play a fall or brace clip for it), as a powered
+// joint is, at a strength of FallStrength times Tone, Tone falling from 1 to 0 over that time.
+// The frequency is scaled for the load the joint carries, as a powered joint's is, but measured
+// on the bodies as they lie, since the animation and the body part as it falls. Once the fading
+// spring is no stiffer than the relaxed one, the joint gets the relaxed spring and soft limits,
+// so the hand-over comes where the two springs are alike. A toned joint has no friction, for the
+// same reason a powered one has none.
 //
 // Collision with the character's own capsule
 // ------------------------------------------
@@ -349,6 +362,8 @@ private:
       // Ragdoll::Recovery and Ragdoll::Deviation (see "Powered").
       float recovery = 1.0f;
       float deviation = 0.0f;
+      // Ragdoll::Tone, for the next steps (see "Falling with tone").
+      float tone = 0.0f;
       // While powered: each bone's animated velocity, at its centre of mass, as of the last
       // UpdateBeforePhysics, for the next to feed its change to the bodies (see "Powered").
       // Empty until there is one.

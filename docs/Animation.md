@@ -594,8 +594,10 @@ The component (`Scene/Components/Ragdoll.h`) goes on the character, the entity w
 | `Strength` | How strongly powered joints follow the animation, from 0 (limp from the pelvis) to 1. |
 | `HitStrength`, `RecoveryTime` | A hit reaction: an impulse drops the strength to `HitStrength` of itself, recovering over `RecoveryTime`. |
 | `FallDeviation` | How far, in metres, a powered bone's centre may stray from the animation before `IsSimulated` is switched on; 0 never falls. |
+| `FallStrength`, `FallToneTime` | Falling with tone: after switching on, joints keep a spring towards the animated pose at `FallStrength` (a share of `poweredHertz`), fading to limp over `FallToneTime` (see [Physics.md](Physics.md#powered-ragdolls)). 0 goes limp at once. |
 | `Weight` | Runtime: how much of the pose is the ragdoll's now. Shown, but neither saved nor editable. |
 | `Recovery`, `Deviation` | Runtime, while powered: the hit reaction's share of `Strength`, and how far the furthest simulated bone's centre is from the animation. |
+| `Tone` | Runtime, while simulated: the share of `FallStrength` left. |
 
 **Binding** is `BindRagdoll`, a free function that resolves bone names to joints and works out each bone's bind rotation relative to its parent bone, from the skeleton's rest pose (which stands for the bind pose here, as in fitting). It throws `std::invalid_argument` naming the bone for a joint the skeleton lacks or a parent bone that is not an ancestor, so the check is testable on its own. The system binds each pair of ragdoll and skeleton once, reports a pair that fails once, and builds no ragdoll for any character with it. A ragdoll names joints rather than belonging to a skeleton, so one ragdoll suits every skeleton with those joint names.
 

@@ -783,19 +783,36 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 11, value);
    }
 
+   // Edited from 0 to 1.
+   public float FallStrength {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 12, value);
+   }
+
+   // In s. Edited from 0 to 10.
+   public float FallToneTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 13);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 13, value);
+   }
+
    // Read only: the engine writes it.
    public float Weight {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 14);
    }
 
    // Read only: the engine writes it.
    public float Recovery {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 13);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 15);
    }
 
    // In m. Read only: the engine writes it.
    public float Deviation {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 14);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 16);
+   }
+
+   // Read only: the engine writes it.
+   public float Tone {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 17);
    }
 }
 
@@ -1908,9 +1925,12 @@ internal static class ComponentTable {
             {"name":"hitStrength","type":"Float","isEditable":true},
             {"name":"recoveryTime","type":"Float","isEditable":true},
             {"name":"fallDeviation","type":"Float","isEditable":true},
+            {"name":"fallStrength","type":"Float","isEditable":true},
+            {"name":"fallToneTime","type":"Float","isEditable":true},
             {"name":"weight","type":"Float","isEditable":false},
             {"name":"recovery","type":"Float","isEditable":false},
-            {"name":"deviation","type":"Float","isEditable":false}
+            {"name":"deviation","type":"Float","isEditable":false},
+            {"name":"tone","type":"Float","isEditable":false}
          ]},
          {"name": "FootPlacement", "fields": [
             {"name":"layer","type":"Uint32","isEditable":true},
