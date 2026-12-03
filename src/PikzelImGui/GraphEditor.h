@@ -96,6 +96,19 @@ struct NodeDebugState {
    // drawn thicker and brighter the more it contributes. Nothing draws the node and its links
    // as usual.
    std::optional<float> weight;
+   // For a node whose links are choices it may take rather than what it passes on, such as a
+   // state's transitions: the weights of the links from it, by the node each leads to (in the
+   // same graph). When set, these weigh its links instead of weight, and a link to a node not
+   // listed is drawn as not in use, so that only a choice being taken stands out.
+   std::optional<std::vector<std::pair<NodeId, float>>> linkWeights;
+   // How far, from 0 to 1, to tint the node's title bar, as the one the host is at, such as a
+   // state machine's current state, or, part way, one being left or entered. The title bar
+   // rather than the border, as the border also shows selection, which would hide it.
+   float highlight = 0.0f;
+   // The pin type whose color the title bar is tinted in and the links lit by linkWeights are
+   // drawn in, so that they match the links carrying what the host is following, such as a state
+   // machine's pose. Empty uses the accent for the title bar and each link's own color.
+   std::string highlightPinType;
    // Progress through something, from 0 to 1, drawn as a bar below the title, such as a clip's
    // time.
    std::optional<float> progress;

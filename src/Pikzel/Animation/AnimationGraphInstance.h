@@ -238,6 +238,9 @@ struct AnimationNodeState {
    // current state all of it, out of a transition).
    std::optional<uint32_t> currentState;
    std::optional<uint32_t> nextState;
+   // In a transition, which one: an index into its state machine's transitions, which says
+   // whether it left a state or Any State.
+   std::optional<uint32_t> transition;
    float transitionProgress = 0.0f;
    // Whether a State Machine's transition fades from the pose held when it interrupted another,
    // rather than from currentState, which is then not played (see "Interruptions").
