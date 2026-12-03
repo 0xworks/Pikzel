@@ -114,7 +114,7 @@ internal unsafe struct ScriptEvents {
    public int AnimationEventCount;
    public int PhysicsEventCount;
    public int TextLength;
-   public int Reserved;
+   public float DeltaTime;
 }
 
 // Matches Pikzel::ScriptCreate.

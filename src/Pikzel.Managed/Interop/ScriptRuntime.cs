@@ -32,6 +32,7 @@ internal static unsafe class ScriptRuntime {
       OnCreate,
       OnFixedUpdate,
       OnUpdate,
+      OnLateUpdate,
       OnDestroy,
       OnBeforeReload,
       OnAfterReload,
@@ -49,6 +50,8 @@ internal static unsafe class ScriptRuntime {
    private static readonly List<WeakReference> s_unloadingContexts = new();
    private static Dictionary<string, Type> s_classes = new();
    private static readonly Dictionary<ulong, Instance> s_instances = new();
+   // The instances updated this frame, in the engine's order: the ones OnLateUpdate runs on.
+   private static readonly List<ulong> s_updated = new();
 
    // The engine's ScriptContext, while it is inside UpdateScripts, and null otherwise. Every
    // engine API call passes it back to the engine, which is how the engine knows which scene a
@@ -70,7 +73,7 @@ internal static unsafe class ScriptRuntime {
 
    internal static void* RequireContext() {
       if (s_context == null) {
-         throw new InvalidOperationException("The engine API can only be used while scripts run: in OnCreate, OnFixedUpdate, OnUpdate or OnDestroy, on the main thread.");
+         throw new InvalidOperationException("The engine API can only be used while scripts run: in OnCreate, OnFixedUpdate, OnUpdate, OnLateUpdate, OnDestroy or an event handler, on the main thread.");
       }
       return s_context;
    }
@@ -216,6 +219,10 @@ internal static unsafe class ScriptRuntime {
             }
          }
          float deltaTime = update->DeltaTime;
+         s_updated.Clear();
+         for (int i = 0; i < update->UpdatedCount; ++i) {
+            s_updated.Add(update->Updated[i]);
+         }
          for (int i = 0; i < update->UpdatedCount; ++i) {
             if (s_instances.TryGetValue(update->Updated[i], out Instance? instance) && !instance.IsDisabled) {
                Run(instance, Phase.OnUpdate, deltaTime);
@@ -234,6 +241,8 @@ internal static unsafe class ScriptRuntime {
    // events, then the physics events. The engine has already left out events for entities without
    // an instance and events naming destroyed entities (see ScriptSystem::LateUpdate); a disabled
    // instance is skipped here, including one disabled by an earlier handler in the same call.
+   // Then OnLateUpdate, on the instances updated this frame in the same order, so that it sees
+   // what the handlers did, as well as where animation and physics left everything.
    [UnmanagedCallersOnly]
    internal static ScriptResult DeliverEvents(ScriptEvents* events) {
       try {
@@ -249,6 +258,12 @@ internal static unsafe class ScriptRuntime {
             PhysicsEventData* physicsEvent = &events->PhysicsEvents[i];
             if (s_instances.TryGetValue(physicsEvent->Receiver, out Instance? instance) && !instance.IsDisabled) {
                RunPhysicsEvent(instance, *physicsEvent);
+            }
+         }
+         float deltaTime = events->DeltaTime;
+         foreach (ulong handle in s_updated) {
+            if (s_instances.TryGetValue(handle, out Instance? instance) && !instance.IsDisabled) {
+               Run(instance, Phase.OnLateUpdate, deltaTime);
             }
          }
          return ScriptResult.Success;
@@ -488,6 +503,9 @@ internal static unsafe class ScriptRuntime {
                break;
             case Phase.OnUpdate:
                instance.Script.OnUpdate(deltaTime);
+               break;
+            case Phase.OnLateUpdate:
+               instance.Script.OnLateUpdate(deltaTime);
                break;
             case Phase.OnDestroy:
                instance.Script.OnDestroy();

@@ -217,21 +217,44 @@ TEST_CASE("Scripts are run in one call per frame, however many there are", "[Scr
    for (uint32_t i = 0; i < count; ++i) {
       fixture.AddScripted("Entity", "Tests.EmptyScript");
    }
+   // One call for the updates, one for the events and late updates, after physics.
    fixture.Frame();
-   CHECK(statistics.managedCallCount == 1);
+   CHECK(statistics.managedCallCount == 2);
    CHECK(statistics.createdCount == count);
    CHECK(statistics.updatedCount == count);
    CHECK(statistics.destroyedCount == 0);
 
    fixture.Frame();
-   CHECK(statistics.managedCallCount == 2);
+   CHECK(statistics.managedCallCount == 4);
    CHECK(statistics.createdCount == 0);
    CHECK(statistics.updatedCount == count);
 
    // Stopping destroys them all in one call too.
    fixture.world.SetSimulating(false);
-   CHECK(statistics.managedCallCount == 3);
+   CHECK(statistics.managedCallCount == 5);
    CHECK(statistics.destroyedCount == count);
+}
+
+
+TEST_CASE("OnLateUpdate runs after every script's OnUpdate, each frame, with the frame's time", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("A", "Tests.LateUpdateScript");
+   fixture.AddScripted("B", "Tests.LateUpdateScript");
+
+   // The scene lists B first, so both phases run B, then A.
+   fixture.Frame({}, 0.025f);
+   fixture.Frame({}, 0.025f);
+   CHECK_THAT(capture.GetMessages("Late "), Equals(std::vector<std::string>{
+                                               "Late B OnUpdate",
+                                               "Late A OnUpdate",
+                                               "Late B OnLateUpdate 0.025",
+                                               "Late A OnLateUpdate 0.025",
+                                               "Late B OnUpdate",
+                                               "Late A OnUpdate",
+                                               "Late B OnLateUpdate 0.025",
+                                               "Late A OnLateUpdate 0.025",
+                                            }));
 }
 
 
@@ -547,7 +570,7 @@ TEST_CASE("Scripts take the frame's fixed steps in one call, every script each s
                                                                                                               "Fixed A update fraction=0.05",
                                                                                                            }));
    CHECK(fixture.scripts->GetStatistics().fixedStepCount == 2);
-   CHECK(fixture.scripts->GetStatistics().managedCallCount == callsBefore + 1);
+   CHECK(fixture.scripts->GetStatistics().managedCallCount == callsBefore + 2);
 
    SECTION("A frame with no step due calls no OnFixedUpdate") {
       fixture.Frame({}, 0.005f);

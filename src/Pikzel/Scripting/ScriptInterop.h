@@ -480,7 +480,9 @@ static_assert(offsetof(ScriptUpdate, deltaTime) == 44 && offsetof(ScriptUpdate, 
 // single call, after the frame's physics steps (see "Animation events" and "Physics events" in
 // docs/Scripting.md). The animation events are delivered first, as animation ran before physics.
 // Only events whose receiver has a script instance, and whose entities are all still alive, are
-// included. text holds the animation events' names, one after another.
+// included. text holds the animation events' names, one after another. After the events, the same
+// call runs OnLateUpdate on the instances updated this frame (see "Late update" in
+// docs/Scripting.md), with deltaTime, the frame's scaled length.
 struct ScriptEvents {
    ScriptContext* context = nullptr;
    const ScriptAnimationEvent* animationEvents = nullptr;
@@ -489,7 +491,7 @@ struct ScriptEvents {
    int32_t animationEventCount = 0;
    int32_t physicsEventCount = 0;
    int32_t textLength = 0;
-   int32_t reserved = 0;
+   float deltaTime = 0.0f;
 };
 
 static_assert(offsetof(ScriptEvents, animationEventCount) == 32 && sizeof(ScriptEvents) == 48, "ScriptEvents must have no hidden padding");

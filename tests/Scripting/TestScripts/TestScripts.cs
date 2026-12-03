@@ -18,6 +18,14 @@ public class LifecycleScript : Script {
 }
 
 
+// Logs its updates, for checking that OnLateUpdate comes after OnUpdate, with the frame's time.
+public class LateUpdateScript : Script {
+   protected override void OnUpdate(float deltaTime) => Log.Info($"Late {Entity.Name} OnUpdate");
+
+   protected override void OnLateUpdate(float deltaTime) => Log.Info($"Late {Entity.Name} OnLateUpdate {deltaTime:F3}");
+}
+
+
 // Does nothing, for counting calls.
 public class EmptyScript : Script {
 }
