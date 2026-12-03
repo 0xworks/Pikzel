@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
@@ -468,7 +469,11 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
       }
       NodeDebugState& debug = findState(node.source);
       debug.weight = state.weight;
-      debug.progress = state.time;
+      // A clip not sampled has no time worth showing: a Sample Clip's time is set whether or not
+      // it is used.
+      if (state.weight > NegligibleBlendWeight) {
+         debug.progress = state.time;
+      }
       if (state.currentState) {
          // A state machine's states are shown in its child graph, each with its share of the
          // pose, the one being played named as current and the one being entered with how far

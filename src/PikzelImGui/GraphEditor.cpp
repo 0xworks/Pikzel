@@ -707,8 +707,50 @@ GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, con
    for (const Node& node : graph.GetNodes()) {
       nodeIds.push_back(node.id);
    }
+   // A node the host gives no weight, such as a graph input or a math node, passes values on to
+   // the nodes that use them, and is in use as much as the most used of those: a value feeding
+   // only nodes not in use is not in use either. Its weight is known only when every node it
+   // feeds has one, so that a node feeding something the host says nothing about is drawn as
+   // usual. A node whose links are choices (see linkWeights) keeps what the host gave it.
+   std::unordered_map<NodeId, std::optional<float>> weights;
+   const auto getWeight = [&](this const auto& self, const NodeId nodeId) -> std::optional<float> {
+      if (const auto found = weights.find(nodeId); found != weights.end()) {
+         return found->second;
+      }
+      // Unknown while its consumers are visited, which ends a cycle.
+      weights[nodeId] = std::nullopt;
+      std::optional<float> weight;
+      const NodeDebugState* nodeDebug = FindNodeDebug(debug, nodeId);
+      if (nodeDebug != nullptr && (nodeDebug->weight || nodeDebug->linkWeights)) {
+         weight = nodeDebug->weight;
+      } else if (!debug.empty()) {
+         bool isEveryConsumerKnown = true;
+         for (const Link& link : graph.GetLinks()) {
+            if (link.from.node == nodeId) {
+               const std::optional<float> consumerWeight = self(link.to.node);
+               isEveryConsumerKnown = isEveryConsumerKnown && consumerWeight.has_value();
+               weight = std::max(weight.value_or(0.0f), consumerWeight.value_or(0.0f));
+            }
+         }
+         if (!isEveryConsumerKnown) {
+            weight.reset();
+         }
+      }
+      weights[nodeId] = weight;
+      return weight;
+   };
+
    for (const NodeId nodeId : nodeIds) {
-      result |= DrawNode(root, graph, *graph.FindNode(nodeId), slot, registry, diagnostics, FindNodeDebug(debug, nodeId));
+      const NodeDebugState* nodeDebug = FindNodeDebug(debug, nodeId);
+      NodeDebugState fedDebug;
+      if (nodeDebug == nullptr || !nodeDebug->weight) {
+         if (const std::optional<float> weight = getWeight(nodeId)) {
+            fedDebug = nodeDebug != nullptr ? *nodeDebug : NodeDebugState{};
+            fedDebug.weight = weight;
+            nodeDebug = &fedDebug;
+         }
+      }
+      result |= DrawNode(root, graph, *graph.FindNode(nodeId), slot, registry, diagnostics, nodeDebug);
    }
 
    canvas.drawnLinks.clear();
@@ -737,9 +779,14 @@ GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, con
       ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex].description));
       float thickness = 2.0f;
       // A link carries what its node contributes: thin and dim for a little, thick for all of it.
-      // A node whose links are choices weighs each link on its own (see linkWeights).
+      // A node whose links are choices weighs each link on its own (see linkWeights). A value
+      // from a node the host gives no weight is used as much as the node it goes to, so that of
+      // one value feeding several nodes, only the links to those in use stand out.
       const NodeDebugState* fromDebug = FindNodeDebug(debug, from->id);
       std::optional<float> linkWeight = fromDebug != nullptr ? fromDebug->weight : std::nullopt;
+      if (!linkWeight && (fromDebug == nullptr || !fromDebug->linkWeights)) {
+         linkWeight = getWeight(to->id);
+      }
       if (fromDebug != nullptr && fromDebug->linkWeights) {
          const auto found = std::ranges::find(*fromDebug->linkWeights, to->id, &std::pair<NodeId, float>::first);
          linkWeight = found != fromDebug->linkWeights->end() ? found->second : 0.0f;
