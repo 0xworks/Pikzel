@@ -277,6 +277,7 @@ AnimationGraphInstance::InspectNodes() const {
          state.isFinished = machine.isFinished;
          if (machine.transition) {
             state.nextState = m_Graph->GetStateMachines()[node.stateMachine].transitions[*machine.transition].target;
+            state.transition = machine.transition;
             state.transitionProgress = GetTransitionWeight(node);
             state.isFromHeldPose = machine.isFromHeldPose;
          }

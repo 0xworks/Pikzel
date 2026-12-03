@@ -41,6 +41,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -446,6 +447,18 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
       debug.text += debug.text.empty() ? std::string(text) : std::format("\n{}", text);
    };
 
+   // Any State nodes have nothing compiled of their own to name them, so they are found in the
+   // authored graph, by the path of the State Machine that owns them.
+   std::vector<std::vector<NodeId>> anyStates;
+   ForEachGraph(document.graph, m_Registry, [&](const GraphVisit& visit) {
+      for (const Node& node : visit.graph.GetNodes()) {
+         if (node.type == AnyStateNodeType) {
+            std::vector<NodeId>& path = anyStates.emplace_back(visit.path.begin(), visit.path.end());
+            path.push_back(node.id);
+         }
+      }
+   });
+
    const std::vector<AnimationNodeState> nodes = instance.InspectNodes();
    for (std::size_t i = 0; i < nodes.size(); ++i) {
       const AnimationGraphNode& node = graph.GetNodes()[i];
@@ -464,6 +477,57 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
          const std::string& current = machine.states[*state.currentState].name;
          debug.text = state.nextState ? std::format("{} to {}, {:.0f}%", current, machine.states[*state.nextState].name, state.transitionProgress * 100.0f) : state.isFinished ? std::format("{} (finished)", current)
                                                                                                                                                                                : current;
+         // The current state's title bar is tinted, and a transition is lit only while it runs: the link
+         // it was authored as, from its state, or from Any State, to the state being entered.
+         // Every other transition is drawn as not in use, as it is only a way the machine could go.
+         const auto isOwnAnyState = [&](const std::vector<NodeId>& path) {
+            return path.size() == node.source.size() + 1 && std::ranges::equal(node.source, std::span(path).first(node.source.size()));
+         };
+         for (const std::vector<NodeId>& anyState : anyStates) {
+            if (isOwnAnyState(anyState)) {
+               NodeDebugState& anyStateDebug = findState(anyState);
+               anyStateDebug.linkWeights.emplace();
+               anyStateDebug.highlightPinType = PosePinType;
+            }
+         }
+         // Both are drawn in the pose's color, as a state and a transition carry the machine's
+         // pose as the pose links of a graph do.
+         for (uint32_t s = 0; s < machine.states.size(); ++s) {
+            NodeDebugState& stateDebug = findState(machine.states[s].source);
+            stateDebug.linkWeights.emplace();
+            // In a transition, the tint moves from the state being left to the one being entered
+            // with their shares of the machine's pose. A machine not in use, such as one finished
+            // and left by the machine above it, keeps its current state, but plays nothing, so it
+            // is drawn faded with nothing lit.
+            if (state.weight > 0.0f) {
+               if (s == *state.currentState) {
+                  stateDebug.highlight = 1.0f - state.transitionProgress;
+               } else if (state.nextState && s == *state.nextState) {
+                  stateDebug.highlight = state.transitionProgress;
+               }
+            }
+            stateDebug.highlightPinType = PosePinType;
+         }
+         if (state.transition && state.nextState) {
+            const uint32_t transition = *state.transition;
+            const NodeId target = machine.states[*state.nextState].source.back();
+            const float linkWeight = state.weight;
+            if (transition >= machine.firstAnyStateTransition && transition < machine.firstAnyStateTransition + machine.anyStateTransitionCount) {
+               // The compiled transition does not say which Any State it came from, when a
+               // machine has several: each one's link to the state entered is lit.
+               for (const std::vector<NodeId>& anyState : anyStates) {
+                  if (isOwnAnyState(anyState)) {
+                     findState(anyState).linkWeights->emplace_back(target, linkWeight);
+                  }
+               }
+            } else {
+               for (const AnimationMachineState& from : machine.states) {
+                  if (transition >= from.firstTransition && transition < from.firstTransition + from.transitionCount) {
+                     findState(from.source).linkWeights->emplace_back(target, linkWeight);
+                  }
+               }
+            }
+         }
          for (uint32_t s = 0; s < machine.states.size(); ++s) {
             NodeDebugState& stateDebug = findState(machine.states[s].source);
             if (s == *state.currentState) {

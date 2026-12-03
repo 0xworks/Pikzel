@@ -737,8 +737,18 @@ GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, con
       ImVec4 color = GetPinTypeColor(registry, ResolvePinType(root, *from, fromPins[*fromIndex].description));
       float thickness = 2.0f;
       // A link carries what its node contributes: thin and dim for a little, thick for all of it.
-      if (const NodeDebugState* fromDebug = FindNodeDebug(debug, from->id); fromDebug != nullptr && fromDebug->weight) {
-         const float weight = std::clamp(*fromDebug->weight, 0.0f, 1.0f);
+      // A node whose links are choices weighs each link on its own (see linkWeights).
+      const NodeDebugState* fromDebug = FindNodeDebug(debug, from->id);
+      std::optional<float> linkWeight = fromDebug != nullptr ? fromDebug->weight : std::nullopt;
+      if (fromDebug != nullptr && fromDebug->linkWeights) {
+         const auto found = std::ranges::find(*fromDebug->linkWeights, to->id, &std::pair<NodeId, float>::first);
+         linkWeight = found != fromDebug->linkWeights->end() ? found->second : 0.0f;
+         if (*linkWeight > 0.0f && !fromDebug->highlightPinType.empty()) {
+            color = GetPinTypeColor(registry, fromDebug->highlightPinType);
+         }
+      }
+      if (linkWeight) {
+         const float weight = std::clamp(*linkWeight, 0.0f, 1.0f);
          thickness = 1.0f + 7.0f * weight;
          color.w *= 0.2f + 0.8f * weight;
       }
@@ -1041,6 +1051,15 @@ GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlo
       ed::PushStyleColor(ed::StyleColor_NodeBorder, hasError ? Theme::Error : Theme::Warning);
       ++pushedColors;
    }
+   // A highlighted node's title bar is blended towards the highlight color. Past halfway the
+   // title is drawn dark, as the light title does not read on a bright bar.
+   const float highlight = debug != nullptr ? std::clamp(debug->highlight, 0.0f, 1.0f) : 0.0f;
+   ImVec4 headerColor = GetNodeHeaderColor(node, description);
+   if (highlight > 0.0f) {
+      const ImVec4 highlightColor = debug->highlightPinType.empty() ? Theme::Accent : GetPinTypeColor(registry, debug->highlightPinType);
+      headerColor = ImLerp(headerColor, highlightColor, highlight);
+   }
+   const bool isTitleDark = highlight >= 0.5f;
 
    // Faded rather than hidden, so that the node can still be edited.
    const bool isUnused = debug != nullptr && debug->weight && !(*debug->weight > 0.0f);
@@ -1130,6 +1149,7 @@ GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlo
          m_TitleEdit.reset();
       }
    } else if (description != nullptr) {
+      const ScopedColor titleColor(ImGuiCol_Text, isTitleDark ? Theme::Background0 : ImGui::GetStyleColorVec4(ImGuiCol_Text));
       ImGui::TextUnformatted(GetNodeTitle(node, *description).c_str());
       if (titleField != nullptr) {
          ImGui::SetItemTooltip("Double-click to rename");
@@ -1396,7 +1416,7 @@ GraphEditor::DrawNode(Graph& root, Graph& graph, Node& node, const ChildGraphSlo
       const float inset = style.NodeBorderWidth * 0.5f;
       const ImVec2 headerMin(nodeMin.x + inset, nodeMin.y + inset);
       const ImVec2 headerMax(nodeMin.x + nodeSize.x - inset, hasBody ? headerBottom : nodeMin.y + nodeSize.y - inset);
-      drawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(GetNodeHeaderColor(node, description)), style.NodeRounding, hasBody ? ImDrawFlags_RoundTop : ImDrawFlags_RoundAll);
+      drawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(headerColor), style.NodeRounding, hasBody ? ImDrawFlags_RoundTop : ImDrawFlags_RoundAll);
    }
    if (isUnused) {
       ImGui::PopStyleVar();
