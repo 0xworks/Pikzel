@@ -94,7 +94,8 @@ struct NodeDebugState {
    // How much the node contributes to the graph's result, from 0 to 1, where the domain has such
    // a thing. A node at 0 is drawn faded, as not in use, and the links from its outputs are
    // drawn thicker and brighter the more it contributes. Nothing draws the node and its links
-   // as usual.
+   // as usual, unless every node it links to has a weight: then the node, passing values on to
+   // them, takes the largest, and each of its links the weight of the node it goes to.
    std::optional<float> weight;
    // For a node whose links are choices it may take rather than what it passes on, such as a
    // state's transitions: the weights of the links from it, by the node each leads to (in the

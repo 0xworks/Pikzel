@@ -507,8 +507,8 @@ The graph instances are runtime state, not part of the scene, so the `AnimationS
 
 A graph that does not do what was meant is hard to reason about from its pose alone: a wave that does not show might have a weight of 0, a mask still loading, or a clip of the wrong kind. So the graph panel shows a character's graph **as it plays**, on the nodes of the document:
 
-- **What is in use.** Each node's share of the final pose is drawn on the links leaving it, thick and bright for all of it, thin and dim for a little, and a node at no share (blended out, so neither played nor sampled) is faded.
-- **Time.** A Play Clip's or Sample Clip's normalized time, and a synchronised blend space's shared time, as a bar on the node.
+- **What is in use.** Each node's share of the final pose is drawn on the links leaving it, thick and bright for all of it, thin and dim for a little, and a node at no share (blended out, so neither played nor sampled) is faded. A value, such as a graph input, is weighed by the nodes it feeds: a Float input wired to the times of several Sample Clips in a blend space lights only the links to the samples being blended, and is faded itself when none of them is.
+- **Time.** A Play Clip's or Sample Clip's normalized time, and a synchronised blend space's shared time, as a bar on the node, shown only while the node has a share above `NegligibleBlendWeight`, as a Sample Clip's time is set whether or not it is sampled.
 - **Weights.** A Layered Blend or Additive shows its weight as it is used (clamped), a One Shot the weight its action has now (0 while it is not playing), and a blend space its point, and whether it is synchronised. Each sample's share shows on its link, as for any node.
 - **Inputs.** Graph input nodes show their input's value on the character, and a clip node fed by a clip input names the clip it is given.
 
