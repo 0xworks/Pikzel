@@ -295,9 +295,12 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&Ragdoll::HitStrength>("hitStrength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
       .Field<&Ragdoll::RecoveryTime>("recoveryTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
       .Field<&Ragdoll::FallDeviation>("fallDeviation", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&Ragdoll::FallStrength>("fallStrength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Ragdoll::FallToneTime>("fallToneTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
       .Field<&Ragdoll::Weight>("weight", {.isSaved = false, .isEditable = false})
       .Field<&Ragdoll::Recovery>("recovery", {.isSaved = false, .isEditable = false})
-      .Field<&Ragdoll::Deviation>("deviation", {.unit = "m", .isSaved = false, .isEditable = false});
+      .Field<&Ragdoll::Deviation>("deviation", {.unit = "m", .isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::Tone>("tone", {.isSaved = false, .isEditable = false});
 
    // Like the Ragdoll, FootPlacement is declared in Scene, beside the Animator, and registered
    // here, as it casts its rays through physics.
