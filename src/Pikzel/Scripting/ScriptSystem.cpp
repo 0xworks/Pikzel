@@ -236,10 +236,7 @@ ScriptSystem::LateUpdate(GameplayContext& context) {
          tell(event.connectedBody, event.entity, toConnected);
       }
    }
-   if (m_AnimationEvents.empty() && m_PhysicsEvents.empty()) {
-      return;
-   }
-
+   // One call even with no events: it also runs every script's OnLateUpdate.
    ScriptContext scriptContext = MakeContext();
    const ScriptEvents delivery{
       .context = &scriptContext,
@@ -249,9 +246,10 @@ ScriptSystem::LateUpdate(GameplayContext& context) {
       .animationEventCount = ToCount(m_AnimationEvents.size()),
       .physicsEventCount = ToCount(m_PhysicsEvents.size()),
       .textLength = ToCount(m_EventText.size()),
+      .deltaTime = context.deltaTime,
    };
    if (!m_Host.DeliverEvents(delivery)) {
-      PKZL_CORE_LOG_ERROR("Delivering events to scripts failed (see the exception above)");
+      PKZL_CORE_LOG_ERROR("Delivering events and late updates to scripts failed (see the exception above)");
    }
    ++m_Statistics.managedCallCount;
    m_Statistics.animationEventCount = static_cast<uint32_t>(m_AnimationEvents.size());

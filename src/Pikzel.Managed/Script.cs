@@ -93,6 +93,11 @@ public abstract class Script {
 
    protected internal virtual void OnUpdate(float deltaTime) {}
 
+   // After animation and physics have moved everything this frame, and after the frame's event
+   // handlers. For what follows where things ended up, such as a camera following a character:
+   // in OnUpdate it would follow where the character was before physics moved it, a frame behind.
+   protected internal virtual void OnLateUpdate(float deltaTime) {}
+
    protected internal virtual void OnDestroy() {}
 
    protected internal virtual void OnBeforeReload() {}
