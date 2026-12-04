@@ -341,3 +341,33 @@ TEST_CASE("A character's ground probe can be inspected", "[physics][character]")
       CHECK_FALSE(fixture.physics.InspectGroundProbe(character));
    }
 }
+
+
+TEST_CASE("A suspended character is put back moving as its Transform was", "[physics][character]") {
+   // A move such as a step up suspends the controller and moves the character by root motion,
+   // then puts it back. Gameplay reads GroundVelocity to carry on from there.
+   PhysicsFixture fixture;
+   fixture.AddGround();
+   const pk::Entity character = AddCharacter(fixture, rtm::vector_zero());
+   fixture.Simulate(0.5f);
+   Walk(fixture, character, rtm::vector_set(1.0f, 0.0f, 0.0f), 0.5f);
+   const pk::CharacterController& controller = fixture.scene.Get<pk::CharacterController>(character);
+   CHECK_THAT(controller.GroundVelocity.x, WithinAbs(1.0f, 0.01f));
+
+   fixture.physics.SetCharacterSuspended(character, true);
+   Walk(fixture, character, rtm::vector_set(4.0f, 1.0f, 0.0f), 0.3f);
+   CHECK_THAT(controller.GroundVelocity.x, WithinAbs(4.0f, 0.01f));
+   CHECK_THAT(controller.GroundVelocity.y, WithinAbs(1.0f, 0.01f));
+
+   // Put back with its Transform on the ground, the first frame reports the move's speed across
+   // the ground, not the speed it had before it was suspended.
+   pk::Transform& transform = fixture.scene.Get<pk::Transform>(character);
+   transform.Translation = rtm::vector_set(GetX(fixture, character), 0.0f, 0.0f);
+   fixture.physics.SetCharacterSuspended(character, false);
+   Walk(fixture, character, rtm::vector_set(4.0f, 0.0f, 0.0f), FrameTime);
+   CHECK_THAT(controller.GroundVelocity.x, WithinAbs(4.0f, 0.01f));
+   CHECK_THAT(controller.GroundVelocity.y, WithinAbs(0.0f, 0.01f));
+
+   Walk(fixture, character, rtm::vector_set(4.0f, 0.0f, 0.0f), FrameTime);
+   CHECK_THAT(controller.GroundVelocity.x, WithinAbs(4.0f, 0.01f));
+}

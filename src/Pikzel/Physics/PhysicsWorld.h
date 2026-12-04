@@ -359,8 +359,12 @@ public:
    // ragdoll does while it simulates the character's body (see Scene/RagdollSystem.h): while
    // suspended, its capsule is gone, so it neither holds the body up nor is found by queries, and
    // its Transform is left to whatever moves it, without being moved or swept. Put back, it
-   // starts again where its Transform is then, as a character placed there new: a dynamic
-   // character's body is rebuilt, at rest. Runtime state, forgotten by Clear; suspending an
+   // starts again where its Transform is then, as a character placed there new, but moving
+   // across the ground as its Transform was in the last frame it was suspended: a dynamic
+   // character's body is rebuilt with that velocity, and a kinematic character reports it as its
+   // GroundVelocity until it has made a move of its own. Not up or down: it is put back at rest on
+   // whatever is under it. While suspended, its GroundVelocity is how fast its Transform moves.
+   // Runtime state, forgotten by Clear; suspending an
    // entity with no CharacterController holds until it has one, or the entity is destroyed.
    void SetCharacterSuspended(Entity entity, bool isSuspended);
    bool IsCharacterSuspended(Entity entity) const;

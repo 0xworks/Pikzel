@@ -33,7 +33,6 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -442,6 +441,20 @@ struct DynamicCharacter {
 // A character with kinematic movement. It has no body, so Box3D knows nothing of what it touches
 // or which sensors it is in: the world works that out from its queries once a frame (see
 // UpdateKinematicEvents), and remembers it here to report changes.
+// A character taken out of the world (see PhysicsWorld::SetCharacterSuspended), and how its
+// Transform moves while it is out: whatever moves it then (root motion, a ragdoll) moves the
+// character, and the character is put back moving the same way.
+//
+// float3fs rather than vector4fs, which would pad the struct to their 16-byte alignment.
+struct SuspendedCharacter {
+   // Where its Transform was at the last Update, if one has seen it suspended.
+   rtm::float3f translation = {0.0f, 0.0f, 0.0f};
+   bool isTracked = false;
+   // How fast its Transform moved over the last frame it was suspended in.
+   rtm::float3f velocity = {0.0f, 0.0f, 0.0f};
+};
+
+
 struct KinematicCharacter {
    KinematicCharacterMoverState mover;
    // The entities the capsule touched, and the sensors it was inside, as of its last move.
@@ -678,7 +691,10 @@ struct PhysicsWorld::Impl {
    // PhysicsWorld.h).
    int lastRagdollGroup = 0;
    // Characters taken out of the world (see PhysicsWorld::SetCharacterSuspended).
-   std::unordered_set<Entity> suspendedCharacters;
+   std::unordered_map<Entity, SuspendedCharacter> suspendedCharacters;
+   // Characters put back since the last Update, with how they were moving, for the Update to
+   // build them again moving that way.
+   std::unordered_map<Entity, SuspendedCharacter> resumedCharacters;
    // Simulated time not yet stepped, in seconds: less than one step.
    float accumulator = 0.0f;
 
@@ -747,6 +763,7 @@ struct PhysicsWorld::Impl {
       ragdolls.clear();
       lastRagdollGroup = 0;
       suspendedCharacters.clear();
+      resumedCharacters.clear();
       accumulator = 0.0f;
       shapeEntities.clear();
       retiredShapes.clear();
@@ -869,6 +886,38 @@ struct PhysicsWorld::Impl {
       pendingVelocities.clear();
    }
 
+   // Follows the Transforms of suspended characters, so that GroundVelocity says how they move
+   // while out of the world, and so that they can be put back moving that way. Nothing else of the
+   // controller is written: its other state is as it was when suspended.
+   void TrackSuspendedCharacters(Scene& scene, const float deltaTime) {
+      for (auto& [entity, suspended] : suspendedCharacters) {
+         CharacterController* controller = scene.TryGet<CharacterController>(entity);
+         if (controller == nullptr) {
+            continue;
+         }
+         const rtm::vector4f translation = scene.ComputeWorldTransform(entity).Translation;
+         if (suspended.isTracked && deltaTime > 0.0f) {
+            const rtm::vector4f velocity = rtm::vector_div(rtm::vector_sub(translation, rtm::vector_load3(&suspended.translation)), rtm::vector_set(deltaTime));
+            rtm::vector_store3(velocity, &suspended.velocity);
+            controller->GroundVelocity = suspended.velocity;
+         }
+         rtm::vector_store3(translation, &suspended.translation);
+         suspended.isTracked = true;
+      }
+   }
+
+   // How fast a character put back since the last Update is moving across the ground: as its
+   // Transform was while it was suspended. Not up or down: it is put back at rest on whatever is
+   // under it, as a move it was suspended for (a step up, a vault) ends standing on something.
+   std::optional<rtm::float3f> FindResumedVelocity(const Entity entity) const {
+      const auto found = resumedCharacters.find(entity);
+      if (found == resumedCharacters.end() || !found->second.isTracked) {
+         return std::nullopt;
+      }
+      const rtm::float3f& velocity = found->second.velocity;
+      return rtm::float3f{velocity.x, 0.0f, velocity.z};
+   }
+
    // Builds, rebuilds and removes dynamic characters' bodies to match the scene, and takes from
    // each character's Transform and controller what gameplay asked of it this frame: the move,
    // as a velocity to aim for, and a jump. While paused (deltaTime zero), a character whose
@@ -915,6 +964,13 @@ struct PhysicsWorld::Impl {
             RegisterShapes(character.body.id, entity);
             character.writtenVerticalSpeed = controller.VerticalSpeed;
             placeAt(world);
+            // Put back after being suspended, it goes on as it was moving, rather than from rest,
+            // and aims to keep going so until this frame's move is measured, the next.
+            if (const std::optional<rtm::float3f> velocity = FindResumedVelocity(entity)) {
+               b3Body_SetLinearVelocity(character.body.id, {velocity->x, velocity->y, velocity->z});
+               character.desiredVelocity = {velocity->x, velocity->y, velocity->z};
+               controller.GroundVelocity = *velocity;
+            }
             return;
          }
 
@@ -1157,6 +1213,12 @@ struct PhysicsWorld::Impl {
                state.probe.reset();
             }
             state.position = position;
+            // Put back after being suspended, it was moving: the next frame measures its own move
+            // again, and until then this is the best there is. Left as it was, GroundVelocity
+            // would say how fast it moved before it was suspended.
+            if (const std::optional<rtm::float3f> velocity = FindResumedVelocity(entity)) {
+               controller.GroundVelocity = *velocity;
+            }
             return;
          }
 
@@ -1694,9 +1756,10 @@ PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    }
    const bool isAdvancing = deltaTime > 0.0f;
    m_Impl->events.Clear();
-   std::erase_if(m_Impl->suspendedCharacters, [&](const Entity entity) {
-      return !scene.IsValid(entity);
+   std::erase_if(m_Impl->suspendedCharacters, [&](const auto& entry) {
+      return !scene.IsValid(entry.first);
    });
+   m_Impl->TrackSuspendedCharacters(scene, deltaTime);
    m_Impl->SyncBodies(scene, isAdvancing);
    m_Impl->SyncDynamicCharacters(scene, deltaTime);
    m_Impl->SyncJoints(scene);
@@ -1704,6 +1767,8 @@ PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    // Kinematic characters move first, so the impulses they give the bodies they walk into are
    // simulated in this frame's steps.
    m_Impl->MoveCharacters(scene, deltaTime);
+   // Those put back have been built again by now, or have no controller to build.
+   m_Impl->resumedCharacters.clear();
    if (isAdvancing) {
       m_Impl->Step(scene, deltaTime);
       m_Impl->WriteDynamicTransforms(scene);
@@ -1860,9 +1925,10 @@ PhysicsWorld::SetCharacterSuspended(const Entity entity, const bool isSuspended)
    // The next Update takes the character out of the world, or builds it again, as it does for a
    // controller removed or added.
    if (isSuspended) {
-      m_Impl->suspendedCharacters.insert(entity);
-   } else {
-      m_Impl->suspendedCharacters.erase(entity);
+      m_Impl->suspendedCharacters.try_emplace(entity);
+      m_Impl->resumedCharacters.erase(entity);
+   } else if (auto suspended = m_Impl->suspendedCharacters.extract(entity)) {
+      m_Impl->resumedCharacters.insert_or_assign(entity, suspended.mapped());
    }
 }
 
