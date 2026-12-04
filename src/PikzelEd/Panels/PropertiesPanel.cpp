@@ -52,6 +52,15 @@ namespace Pikzel {
 
 namespace {
 
+// Whether a field is a reading of runtime state, such as a joint's current length or a foot's
+// ground contact, that is hidden while the scene is edited rather than played. Such a field is
+// neither saved nor edited, so outside play it only ever shows its default, which tells nothing.
+bool
+IsHiddenReading(const FieldDescription& field, const EditorContext& context) {
+   return !context.isPlaying && !field.settings.isSaved && !field.settings.isEditable;
+}
+
+
 // Fits collider around the meshes of the selected entity and its descendants, in their bind pose
 // (see ComputeMeshBounds and FitCollider). Returns whether there were any to fit it to.
 bool
@@ -696,6 +705,9 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
       return result;
    }
    for (const FieldDescription& field : description.fields) {
+      if (IsHiddenReading(field, context)) {
+         continue;
+      }
       // For the rows drawn here rather than by DrawField, which sets it itself. Not a list's: its
       // first row is its first element's.
       Widgets::SetNextRowTooltip(field.type == FieldType::List ? std::string_view() : field.settings.tooltip);
@@ -763,6 +775,9 @@ PropertiesPanel::DrawListField(const FieldDescription& field, void* component, c
       const ScopedId elementId(static_cast<int>(i));
       void* element = field.GetListElement(component, i);
       for (const FieldDescription& elementField : field.elementFields) {
+         if (IsHiddenReading(elementField, context)) {
+            continue;
+         }
          FieldDescription labelled = elementField;
          labelled.label = std::format("{} {}: {}", field.label, i + 1, elementField.label);
          result |= DrawFieldOrJoint(labelled, element, context);
