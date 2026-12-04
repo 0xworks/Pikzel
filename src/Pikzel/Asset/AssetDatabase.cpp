@@ -380,7 +380,11 @@ WriteClipSettings(const ClipImportSettings& settings) {
    if (!settings.warpWindows.empty()) {
       Json windows = Json::array();
       for (const ClipWarpWindow& window : settings.warpWindows) {
-         windows.push_back({{"name", window.name}, {"start", window.startTime}, {"end", window.endTime}, {"translation", window.isTranslationWarped}, {"rotation", window.isRotationWarped}});
+         Json written = {{"name", window.name}, {"start", window.startTime}, {"end", window.endTime}, {"translation", window.isTranslationWarped}, {"rotation", window.isRotationWarped}};
+         if (!window.contactJoint.empty()) {
+            written["contact"] = window.contactJoint;
+         }
+         windows.push_back(std::move(written));
       }
       json["warpWindows"] = std::move(windows);
    }
@@ -431,6 +435,7 @@ ReadClipSettings(const std::string_view clip, const Json& json) {
             .endTime = GetOr<float>(window, "end", 0.0f),
             .isTranslationWarped = GetOr<bool>(window, "translation", true),
             .isRotationWarped = GetOr<bool>(window, "rotation", true),
+            .contactJoint = GetOr<std::string>(window, "contact", ""),
          });
          if (added.name.empty()) {
             throw std::runtime_error(std::format("a warp window of clip '{}' has no name", clip));

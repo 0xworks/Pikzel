@@ -27,6 +27,8 @@ target_sources(
       Animation/BoneMask.h
       Animation/BoneMask.cpp
       Animation/Clip.h
+      Animation/ClipContacts.h
+      Animation/ClipContacts.cpp
       Animation/Clip.cpp
       Animation/Playback.h
       Animation/Playback.cpp

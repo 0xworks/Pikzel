@@ -1,6 +1,7 @@
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/MotionWarping.h"
 
 #include <rtm/matrix3x3f.h>
 #include <rtm/quatf.h>
@@ -733,8 +734,24 @@ RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& source,
       rootMotion.push_back(RetargetRootMotion(retarget, motion));
    }
    std::vector<ClipEvent> events(clip.GetEvents().begin(), clip.GetEvents().end());
+   // A contact joint is renamed to the target joint it maps to, and its offset measured again on
+   // the target's proportions, so a move lands the target's foot where its window aims. One that
+   // maps to no joint of the target aims the root instead.
    std::vector<ClipWarpWindow> warpWindows(clip.GetWarpWindows().begin(), clip.GetWarpWindows().end());
+   bool hasContacts = false;
+   for (ClipWarpWindow& window : warpWindows) {
+      if (window.contactJoint.empty()) {
+         continue;
+      }
+      const std::optional<uint16_t> sourceJoint = source.FindJoint(window.contactJoint);
+      const auto mapped = sourceJoint ? std::ranges::find(sourceJoints, *sourceJoint) : sourceJoints.end();
+      window.contactJoint = mapped != sourceJoints.end() ? target.GetJointNames()[static_cast<std::size_t>(mapped - sourceJoints.begin())] : std::string();
+      hasContacts = hasContacts || !window.contactJoint.empty();
+   }
    Clip retargeted(clip.GetDuration(), frameCount, std::move(joints), std::move(rotations), std::move(translations), {}, std::move(rootMotion), std::move(events), false, std::move(warpWindows));
+   if (hasContacts) {
+      retargeted = MeasureWarpContacts(retargeted, target);
+   }
    return clip.IsAdditive() ? MakeAdditiveClip(retargeted, target.GetRestPose()) : retargeted;
 }
 

@@ -1,4 +1,5 @@
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Core/Log.h"
 
 #include <rtm/quatf.h>
@@ -462,6 +463,26 @@ MakeClipWarpWindows(const ClipImportSettings* settings, const std::string& clipN
 }
 
 
+// The clip with its warp windows' contacts measured (see "Contacts" in MotionWarping.h). A window
+// whose contact joint the skeleton does not have is warned of, and aims the root instead.
+Clip
+MeasureClipContacts(const Clip& clip, const Skeleton& skeleton, const std::string& clipName) {
+   if (std::ranges::all_of(clip.GetWarpWindows(), [](const ClipWarpWindow& window) {
+          return window.contactJoint.empty();
+       })) {
+      return clip;
+   }
+   std::vector<ClipWarpWindow> windows(clip.GetWarpWindows().begin(), clip.GetWarpWindows().end());
+   for (ClipWarpWindow& window : windows) {
+      if (!window.contactJoint.empty() && !skeleton.FindJoint(window.contactJoint)) {
+         PKZL_CORE_LOG_WARN("Warp window '{}' of clip '{}' reaches for the contact of joint '{}', which its skeleton does not have. Its target is for the root instead.", window.name, clipName, window.contactJoint);
+         window.contactJoint.clear();
+      }
+   }
+   return MeasureWarpContacts(ReplaceWarpWindows(clip, std::move(windows)), skeleton);
+}
+
+
 // The reference pose an additive clip's differences are taken from (see AdditiveSettings), one
 // joint-local transform per joint of its skeleton.
 std::vector<rtm::vqvf>
@@ -584,7 +605,7 @@ MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId source
          ClipAsset clip{
             .name = clipName,
             .skeleton = result.skeletons[skeleton].id,
-            .clip = PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration), MakeClipWarpWindows(clipSettings, clipName, duration)),
+            .clip = MeasureClipContacts(PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration), MakeClipWarpWindows(clipSettings, clipName, duration)), skeletonAsset.skeleton, clipName),
          };
          const ImportedAsset<ClipAsset>& imported = result.clips.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Clip", animation.name, i), std::move(clip)));
          modelAsset.skeletons[skeleton].clips.push_back(imported.id);

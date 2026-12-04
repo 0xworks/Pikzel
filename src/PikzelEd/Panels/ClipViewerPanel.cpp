@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
@@ -167,6 +168,9 @@ DescribeMarkerEdit(const ClipViewerPanel::Markers& before, const ClipViewerPanel
       if (a.name != b.name) {
          return std::format("Rename {}", a.name);
       }
+      if (a.contactJoint != b.contactJoint) {
+         return b.contactJoint.empty() ? std::format("Aim {} at the Root", b.name) : std::format("Aim {} at {}", b.name, b.contactJoint);
+      }
       if (a.endTime - a.startTime == b.endTime - b.startTime && a.startTime != b.startTime) {
          return std::format("Move {}", b.name);
       }
@@ -232,6 +236,8 @@ ClipViewerPanel::Open(const AssetId clip) {
       m_SelectedEvent.reset();
       m_SelectedWarpWindow.reset();
       m_LastEvent.clear();
+      m_AreContactsStale = true;
+      m_SelectedContact.reset();
       // A different model may be shown: let go of the last one's assets.
       m_Animation.ReleaseAssets();
       if (m_Renderer) {
@@ -328,6 +334,7 @@ ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    if (m_Clip.IsNull() || !(std::ranges::contains(ids, m_Clip) || std::ranges::contains(ids, m_Model))) {
       return;
    }
+   m_AreContactsStale = true;
    // The model's hierarchy may have changed, so the preview is built again, carrying on from
    // where the clip was.
    std::optional<Animator> previous;
@@ -580,6 +587,7 @@ ClipViewerPanel::OnImGui(EditorContext&) {
    }
    SyncMarkers();
 
+   UpdateContacts(*clipAsset);
    const Clip& clip = clipAsset->clip;
    HandleShortcuts(clip);
    DrawToolbar(clip);
@@ -1068,7 +1076,8 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
       drawList.AddRectFilled(barMin, barMax, ImGui::GetColorU32(Theme::WithAlpha(color, isSelected ? 0.45f : 0.25f)), rounding);
       drawList.AddRect(barMin, barMax, ImGui::GetColorU32(color), rounding, isSelected ? 2.0f : 1.0f);
       drawList.PushClipRect(barMin, barMax, true);
-      drawList.AddText({barMin.x + 4.0f, barMin.y + (barMax.y - barMin.y - ImGui::GetFontSize()) * 0.5f}, ImGui::GetColorU32(Theme::Text), window.name.c_str());
+      const std::string label = window.contactJoint.empty() ? window.name : std::format("{} ({})", window.name, window.contactJoint);
+      drawList.AddText({barMin.x + 4.0f, barMin.y + (barMax.y - barMin.y - ImGui::GetFontSize()) * 0.5f}, ImGui::GetColorU32(Theme::Text), label.c_str());
       drawList.PopClipRect();
       if (isSelected) {
          drawList.AddRectFilled({barMin.x, trackTop}, {barMax.x, max.y}, ImGui::GetColorU32(Theme::WithAlpha(Theme::Accent, 0.2f)));
@@ -1081,6 +1090,13 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
    }
    if (m_SelectedWarpWindow && *m_SelectedWarpWindow < m_Edited.warpWindows.size()) {
       drawWindow(*m_SelectedWarpWindow);
+   }
+
+   // The selected contact shades the frames its joint is planted for.
+   if (m_SelectedContact && *m_SelectedContact < m_Contacts.size()) {
+      const ClipContact& contact = m_Contacts[*m_SelectedContact];
+      const float startX = toX(contact.startTime);
+      drawList.AddRectFilled({startX, trackTop}, {std::max(toX(contact.endTime), startX + 2.0f), max.y}, ImGui::GetColorU32(Theme::WithAlpha(Theme::Playing, 0.3f)));
    }
 
    // The playhead stays in the frame lane, under the markers, so that it never hides one.
@@ -1198,6 +1214,11 @@ ClipViewerPanel::DrawMarkers(const Clip& clip) {
       DrawWarpWindowTable(clip);
       ImGui::EndTabItem();
    }
+   const std::string contactsLabel = std::format("Contacts ({})###Contacts", m_Contacts.size());
+   if (ImGui::BeginTabItem(contactsLabel.c_str())) {
+      DrawContactTable(clip);
+      ImGui::EndTabItem();
+   }
    m_ShownList.reset();
    ImGui::EndTabBar();
 }
@@ -1265,13 +1286,16 @@ ClipViewerPanel::DrawWarpWindowTable(const Clip& clip) {
    Animator& animator = *FindAnimator();
    const float duration = clip.GetDuration();
    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
-   if (!ImGui::BeginTable("WarpWindows", 6, flags, ImGui::GetContentRegionAvail())) {
+   const ClipAsset* clipAsset = FindClipAsset();
+   const SkeletonAsset* skeleton = clipAsset != nullptr ? m_Animation.FindSkeleton(clipAsset->skeleton) : nullptr;
+   if (!ImGui::BeginTable("WarpWindows", 7, flags, ImGui::GetContentRegionAvail())) {
       return;
    }
    ImGui::TableSetupScrollFreeze(0, 1);
-   ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch, 0.4f);
-   ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthStretch, 0.3f);
-   ImGui::TableSetupColumn("End", ImGuiTableColumnFlags_WidthStretch, 0.3f);
+   ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch, 0.3f);
+   ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+   ImGui::TableSetupColumn("End", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+   ImGui::TableSetupColumn("Aims", ImGuiTableColumnFlags_WidthStretch, 0.3f);
    ImGui::TableSetupColumn("Move", ImGuiTableColumnFlags_WidthFixed);
    ImGui::TableSetupColumn("Turn", ImGuiTableColumnFlags_WidthFixed);
    ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed);
@@ -1305,6 +1329,25 @@ ClipViewerPanel::DrawWarpWindowTable(const Clip& clip) {
          window.endTime = std::clamp(window.endTime, window.startTime, duration);
       }
       selectIfActivated();
+      // The root, or the joint whose contact the target is for (see "Contacts" in
+      // Animation/MotionWarping.h).
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if (ImGui::BeginCombo("##Aims", window.contactJoint.empty() ? "Root" : window.contactJoint.c_str())) {
+         SelectWarpWindow(i);
+         if (ImGui::Selectable("Root", window.contactJoint.empty())) {
+            window.contactJoint.clear();
+         }
+         if (skeleton != nullptr) {
+            for (const std::string& name : skeleton->skeleton.GetJointNames()) {
+               if (ImGui::Selectable(name.c_str(), name == window.contactJoint)) {
+                  window.contactJoint = name;
+               }
+            }
+         }
+         ImGui::EndCombo();
+      }
+      Widgets::ItemTooltip("What the target says the position of, when the window ends: the root, or a joint, such as the foot that lands on a step. Aimed at a joint, the target is where that joint lands, and the character ends wherever puts it there.\n\nThe Contacts tab sets this, and the window's end, from a contact.");
       ImGui::TableNextColumn();
       if (ImGui::Checkbox("##Move", &window.isTranslationWarped)) {
          SelectWarpWindow(i);
@@ -1333,6 +1376,170 @@ ClipViewerPanel::DrawWarpWindowTable(const Clip& clip) {
       m_Edited.warpWindows.erase(m_Edited.warpWindows.begin() + static_cast<std::ptrdiff_t>(*removed));
       m_SelectedWarpWindow.reset();
    }
+}
+
+
+void
+ClipViewerPanel::UpdateContacts(const ClipAsset& clipAsset) {
+   if (!m_AreContactsStale) {
+      return;
+   }
+   // Not found until the skeleton has loaded; the animation system loads it to play the clip.
+   const SkeletonAsset* skeleton = m_Animation.FindSkeleton(clipAsset.skeleton);
+   if (skeleton == nullptr) {
+      return;
+   }
+   if (clipAsset.skeleton != m_ContactSkeleton) {
+      m_ContactSkeleton = clipAsset.skeleton;
+      m_ContactJoints = FindLikelyContactJoints(skeleton->skeleton);
+   }
+   std::erase_if(m_ContactJoints, [&](const uint16_t joint) {
+      return joint >= skeleton->skeleton.GetJointCount();
+   });
+   try {
+      m_Contacts = FindClipContacts(clipAsset.clip, skeleton->skeleton, m_ContactJoints, m_ContactSettings);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("Could not find the contacts of clip '{}': {}", clipAsset.name, e.what());
+      m_Contacts.clear();
+   }
+   if (m_SelectedContact && *m_SelectedContact >= m_Contacts.size()) {
+      m_SelectedContact.reset();
+   }
+   m_AreContactsStale = false;
+}
+
+
+// The thresholds, the joints to watch and copying sit above the list: changing any of them finds
+// the contacts again at once, so the effect of a threshold can be seen as it is dragged.
+void
+ClipViewerPanel::DrawContactTable(const Clip& clip) {
+   const SkeletonAsset* skeleton = m_Animation.FindSkeleton(m_ContactSkeleton);
+   if (skeleton == nullptr) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextUnformatted("The clip's skeleton is loading.");
+      return;
+   }
+   const std::span<const std::string> names = skeleton->skeleton.GetJointNames();
+
+   if (ImGui::Button(std::format(PKZL_ICON_BONE " Joints ({})", m_ContactJoints.size()).c_str())) {
+      ImGui::OpenPopup("ContactJoints");
+   }
+   ImGui::SetItemTooltip("Choose the joints to look for contacts of. They start as the skeleton's hands, feet and toes.");
+   if (ImGui::BeginPopup("ContactJoints")) {
+      ImGui::BeginChild("Joints", {ImGui::GetFontSize() * 14.0f, ImGui::GetTextLineHeightWithSpacing() * 16.0f});
+      for (uint16_t joint = 0; joint < names.size(); ++joint) {
+         const auto found = std::ranges::find(m_ContactJoints, joint);
+         bool isWatched = found != m_ContactJoints.end();
+         const ScopedId id(static_cast<int>(joint));
+         if (ImGui::Checkbox(names[joint].c_str(), &isWatched)) {
+            if (isWatched) {
+               m_ContactJoints.insert(std::ranges::upper_bound(m_ContactJoints, joint), joint);
+            } else {
+               m_ContactJoints.erase(found);
+            }
+            m_AreContactsStale = true;
+         }
+      }
+      ImGui::EndChild();
+      ImGui::EndPopup();
+   }
+   ImGui::SameLine();
+   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+   if (Widgets::FloatValue("##MaxSpeed", m_ContactSettings.maxSpeed, {.speed = 0.01f, .min = 0.01f, .max = 10.0f, .format = "%.2f m/s"})) {
+      m_AreContactsStale = true;
+   }
+   ImGui::SetItemTooltip("A planted joint moves across the ground slower than this.");
+   ImGui::SameLine();
+   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+   if (Widgets::FloatValue("##MaxVerticalSpeed", m_ContactSettings.maxVerticalSpeed, {.speed = 0.01f, .min = 0.01f, .max = 10.0f, .format = "%.2f m/s up"})) {
+      m_AreContactsStale = true;
+   }
+   ImGui::SetItemTooltip("A planted joint moves up or down slower than this. Looser than across the ground, as hands are often authored creeping up a ledge as the body pulls up over them.");
+   ImGui::SameLine();
+   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+   if (Widgets::FloatValue("##MinDuration", m_ContactSettings.minDuration, {.speed = 0.005f, .min = 0.0f, .max = 2.0f, .format = "%.2f s"})) {
+      m_AreContactsStale = true;
+   }
+   ImGui::SetItemTooltip("A contact lasts at least this long: shorter stillness, such as a swinging limb turning round, is left out.");
+   ImGui::SameLine();
+   {
+      const bool isDefault = m_ContactSettings == ContactSettings{} && m_ContactJoints == FindLikelyContactJoints(skeleton->skeleton);
+      const ScopedDisabled disabled(isDefault);
+      if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Reset")) {
+         m_ContactSettings = {};
+         m_ContactJoints = FindLikelyContactJoints(skeleton->skeleton);
+         m_AreContactsStale = true;
+      }
+   }
+   ImGui::SetItemTooltip("Go back to the default thresholds and the skeleton's hands, feet and toes.");
+   ImGui::SameLine();
+   if (ImGui::Button(PKZL_ICON_COPY " Copy")) {
+      std::string table = "| Joint | Frames | Seconds | From root (x, y, z) | In clip (x, y, z) | Slide |\n|---|---|---|---|---|---|\n";
+      for (const ClipContact& contact : m_Contacts) {
+         table += std::format("| {} | {}-{} | {:.2f}-{:.2f} | {:.2f}, {:.2f}, {:.2f} | {:.2f}, {:.2f}, {:.2f} | {:.2f} |\n", names[contact.joint], contact.startFrame, contact.endFrame, contact.startTime, contact.endTime, contact.rootOffset.x, contact.rootOffset.y, contact.rootOffset.z, contact.position.x, contact.position.y, contact.position.z, contact.slide);
+      }
+      ImGui::SetClipboardText(table.c_str());
+   }
+   ImGui::SetItemTooltip("Copy the contacts as a Markdown table.");
+
+   const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+   if (!ImGui::BeginTable("Contacts", 5, flags, ImGui::GetContentRegionAvail())) {
+      return;
+   }
+   ImGui::TableSetupScrollFreeze(0, 1);
+   ImGui::TableSetupColumn("Joint", ImGuiTableColumnFlags_WidthStretch, 0.25f);
+   ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch, 0.25f);
+   ImGui::TableSetupColumn("From Root", ImGuiTableColumnFlags_WidthStretch, 0.35f);
+   ImGui::TableSetupColumn("Slide", ImGuiTableColumnFlags_WidthStretch, 0.15f);
+   ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed);
+   ImGui::TableHeadersRow();
+   for (std::size_t i = 0; i < m_Contacts.size(); ++i) {
+      const ScopedId id(static_cast<int>(i));
+      const ClipContact& contact = m_Contacts[i];
+      ImGui::TableNextRow();
+      const SelectedRowColors colors(i == m_SelectedContact);
+      ImGui::TableNextColumn();
+      if (ImGui::Selectable(names[contact.joint].c_str(), i == m_SelectedContact, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+         m_SelectedContact = i;
+      }
+      ImGui::TableNextColumn();
+      ImGui::Text("%u-%u (%.2f-%.2f s)", contact.startFrame, contact.endFrame, contact.startTime, contact.endTime);
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f, %.2f, %.2f", contact.rootOffset.x, contact.rootOffset.y, contact.rootOffset.z);
+      ImGui::SetItemTooltip("Where the joint is when it lands, relative to the root then, in metres: x to the character's left, y up, z forwards.");
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f m", contact.slide);
+      ImGui::SetItemTooltip("The furthest the joint moves from where it landed while it is planted.");
+      ImGui::TableNextColumn();
+      if (ImGui::SmallButton(PKZL_ICON_ARROW_RIGHT " Go to")) {
+         m_SelectedContact = i;
+         PauseAtFrame(clip, contact.startFrame);
+      }
+      ImGui::SetItemTooltip("Pause the clip on the frame the joint lands.");
+      ImGui::SameLine();
+      if (ImGui::SmallButton(PKZL_ICON_CROSSHAIR " Warp")) {
+         m_SelectedContact = i;
+         AimWarpWindow(clip, contact, names[contact.joint]);
+      }
+      ImGui::SetItemTooltip("Aim the selected warp window at this contact: it ends on the frame the joint lands, and its target becomes where the joint lands. With no window selected, adds one, from a quarter of a second before.");
+   }
+   ImGui::EndTable();
+}
+
+
+// The window ends where the contact starts: the frame the joint lands on, which is where a warp
+// should have put the character (see "Contacts" in Animation/MotionWarping.h).
+void
+ClipViewerPanel::AimWarpWindow(const Clip& clip, const ClipContact& contact, const std::string& joint) {
+   if (!m_SelectedWarpWindow || *m_SelectedWarpWindow >= m_Edited.warpWindows.size()) {
+      AddWarpWindow(clip, std::max(contact.startTime - 0.25f, 0.0f));
+   }
+   ClipWarpWindow& window = m_Edited.warpWindows[*m_SelectedWarpWindow];
+   window.endTime = contact.startTime;
+   window.startTime = std::min(window.startTime, window.endTime);
+   window.contactJoint = joint;
+   m_EditDescription = std::format("Aim {} at {}", window.name, joint);
+   m_ShownList = MarkerList::WarpWindows;
 }
 
 

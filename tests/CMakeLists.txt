@@ -18,6 +18,7 @@ target_sources(
       Animation/BoneMaskTests.cpp
       Animation/AnimationIKTests.cpp
       Animation/ClipTests.cpp
+      Animation/ClipContactsTests.cpp
       Animation/JiggleChainTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RetargetTests.cpp

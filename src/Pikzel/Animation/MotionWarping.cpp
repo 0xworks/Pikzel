@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
+#include <stdexcept>
+#include <vector>
 
 namespace Pikzel {
 
@@ -119,12 +122,21 @@ WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpa
    // where it is now.
    const rtm::vqvf inverseStart = rtm::vqv_inverse(SampleRootMotion(clip, start));
    const rtm::vqvf authored = rtm::vqv_mul(SampleRootMotion(clip, to), inverseStart);
+
+   // A contact's target is where the joint lands: the root must end its offset back from there,
+   // as the character will then face (see "Contacts" in MotionWarping.h).
+   rtm::vector4f targetTranslation = target.translation;
+   if (!window.contactJoint.empty()) {
+      const rtm::quatf facing = window.isRotationWarped ? rtm::quat_normalize(target.rotation) : authored.rotation;
+      const rtm::vector4f offset = rtm::vector_set(window.contactOffset[0], window.contactOffset[1], window.contactOffset[2], 0.0f);
+      targetTranslation = rtm::vector_sub(targetTranslation, rtm::quat_mul_vector3(offset, facing));
+   }
    const RootPath remainingPath = MeasureRootPath(clip, inverseStart, from, to);
    const RootPath stepPath = MeasureRootPath(clip, inverseStart, from, stepEnd);
 
    rtm::vector4f translation = motion.translation;
    if (window.isTranslationWarped) {
-      const rtm::vector4f error = rtm::vector_sub(target.translation, authored.translation);
+      const rtm::vector4f error = rtm::vector_sub(targetTranslation, authored.translation);
       const std::array<float, 3> errors = {rtm::vector_get_x(error), rtm::vector_get_y(error), rtm::vector_get_z(error)};
       std::array<float, 3> shares = {};
       for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -144,6 +156,32 @@ WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpa
    }
 
    return rtm::vqv_set(rotation, translation, rtm::vector_set(1.0f));
+}
+
+
+Clip
+MeasureWarpContacts(const Clip& clip, const Skeleton& skeleton) {
+   if (clip.GetJointCount() != skeleton.GetJointCount()) {
+      throw std::invalid_argument("The clip was not made for the skeleton: they have different numbers of joints");
+   }
+   std::vector<ClipWarpWindow> windows(clip.GetWarpWindows().begin(), clip.GetWarpWindows().end());
+   std::vector<rtm::vqvf> local(skeleton.GetJointCount());
+   std::vector<rtm::vqvf> model(skeleton.GetJointCount());
+   for (ClipWarpWindow& window : windows) {
+      window.contactOffset = {};
+      if (window.contactJoint.empty()) {
+         continue;
+      }
+      const std::optional<uint16_t> joint = skeleton.FindJoint(window.contactJoint);
+      if (!joint) {
+         throw std::invalid_argument(std::format("Warp window '{}' reaches for the contact of joint '{}', which the skeleton does not have", window.name, window.contactJoint));
+      }
+      SampleClip(clip, skeleton, window.endTime, local);
+      LocalToModel(skeleton, local, model);
+      const rtm::vector4f offset = model[*joint].translation;
+      window.contactOffset = {rtm::vector_get_x(offset), rtm::vector_get_y(offset), rtm::vector_get_z(offset)};
+   }
+   return ReplaceWarpWindows(clip, std::move(windows));
 }
 
 }

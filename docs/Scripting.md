@@ -424,7 +424,7 @@ public readonly partial struct Animator {
    public bool TryGetInput(string name, out float value) { ... }   // and Vector3, Quaternion
    public void FireTrigger(string name) { ... }
    public void SetTarget(string name, Entity target) { ... }
-   public void SetWarpTarget(string name, Vector3 position, Quaternion rotation) { ... }
+   public void SetWarpTarget(string name, Vector3 position, Quaternion rotation) { ... }   // where the root, or the window's contact joint, lands
    public void ClearWarpTarget(string name) { ... }
 }
 ```

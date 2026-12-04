@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
+#include "Pikzel/Animation/Skeleton.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -10,6 +11,7 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -227,4 +229,46 @@ TEST_CASE("A clip without root motion is not warped", "[animation][warping]") {
    const pk::Clip clip(1.0f, 2, {}, {}, {}, {}, {}, {}, false, {{.name = "Ledge", .startTime = 0.0f, .endTime = 1.0f}});
    const rtm::vqvf motion = pk::WarpRootMotion(clip, clip.GetWarpWindows()[0], {.startTime = 0.0f, .endTime = 0.5f}, rtm::vqv_identity(), Translation(1.0f, 2.0f, 3.0f));
    CheckVector3(motion.translation, 0.0f, 0.0f, 0.0f);
+}
+
+
+TEST_CASE("A window aimed at a contact puts that joint on the target, as the character will face", "[animation][warping]") {
+   // The hand is 0.3 m to the left of the root, 0.8 m up and 0.4 m ahead of it when the window
+   // ends; the target is the ledge's edge.
+   pk::ClipWarpWindow window{.name = "Ledge", .startTime = 0.0f, .endTime = 1.0f, .contactJoint = "Hand", .contactOffset = {0.3f, 0.8f, 0.4f}};
+   const rtm::vqvf edge = Make(RotationY(std::numbers::pi_v<float> / 2.0f), 0.2f, 1.3f, 0.8f);
+
+   // Turned a quarter to the left (+x forwards), the hand's offset is (0.4, 0.8, -0.3), so the
+   // root ends that far short of the edge.
+   const rtm::vqvf turned = PlayWarped(MakeClimb(window), {0.25f, 0.25f, 0.5f}, edge);
+   CheckVector3(turned.translation, 0.2f - 0.4f, 1.3f - 0.8f, 0.8f + 0.3f);
+   CheckRotation(turned.rotation, edge.rotation);
+
+   // Not turned, the character faces as the clip has it, straight ahead.
+   window.isRotationWarped = false;
+   const rtm::vqvf straight = PlayWarped(MakeClimb(window), {0.25f, 0.25f, 0.5f}, edge);
+   CheckVector3(straight.translation, 0.2f - 0.3f, 1.3f - 0.8f, 0.8f - 0.4f);
+   CheckRotation(straight.rotation, rtm::quat_identity());
+}
+
+
+TEST_CASE("A contact's offset is measured from the clip, where its joint is at the window's end", "[animation][warping]") {
+   const pk::Skeleton skeleton({"Root", "Hand"}, {pk::NoParent, 0}, {Translation(0.0f, 0.0f, 0.0f), Translation(0.0f, 1.0f, 0.0f)});
+   // Over 1 s and 3 frames, the hand reaches up and forwards: (0, 1, 0), (0, 1.5, 0.2), (0, 2, 0.4).
+   std::vector<pk::ClipJoint> joints(2);
+   joints[1].translation = {.first = 0, .count = 3};
+   const std::vector<rtm::vector4f> translations = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 1.5f, 0.2f), rtm::vector_set(0.0f, 2.0f, 0.4f)};
+   const auto make = [&](std::vector<pk::ClipWarpWindow> windows) {
+      return pk::Clip(1.0f, 3, joints, {}, translations, {}, {}, {}, false, std::move(windows));
+   };
+
+   const pk::Clip measured = pk::MeasureWarpContacts(make({{.name = "Reach", .startTime = 0.0f, .endTime = 0.5f, .contactJoint = "Hand"}, {.name = "Plain", .startTime = 0.5f, .endTime = 1.0f}}), skeleton);
+   REQUIRE(measured.GetWarpWindows().size() == 2);
+   const std::array<float, 3>& offset = measured.GetWarpWindows()[0].contactOffset;
+   CHECK_THAT(offset[0], WithinAbs(0.0f, s_Tolerance));
+   CHECK_THAT(offset[1], WithinAbs(1.5f, s_Tolerance));
+   CHECK_THAT(offset[2], WithinAbs(0.2f, s_Tolerance));
+   CHECK(measured.GetWarpWindows()[1].contactOffset == std::array<float, 3>{});
+
+   CHECK_THROWS_AS(pk::MeasureWarpContacts(make({{.name = "Reach", .startTime = 0.0f, .endTime = 0.5f, .contactJoint = "Foot"}}), skeleton), std::invalid_argument);
 }

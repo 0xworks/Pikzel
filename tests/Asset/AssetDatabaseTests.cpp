@@ -297,7 +297,7 @@ TEST_CASE("Root motion and clip settings are saved in the .meta file, readably",
    pk::ModelImportSettings settings;
    settings.rootMotion = {.joint = "root", .mask = {.translationAxes = {true, true, false}, .rotation = pk::RootMotionRotation::Full}};
    settings.clips["Walk"].events = {{.name = "FootDown", .time = 0.25f}};
-   settings.clips["Climb"].warpWindows = {{.name = "Ledge", .startTime = 0.2f, .endTime = 0.6f, .isRotationWarped = false}};
+   settings.clips["Climb"].warpWindows = {{.name = "Ledge", .startTime = 0.2f, .endTime = 0.6f, .isRotationWarped = false, .contactJoint = "hand_l"}};
    settings.clips["Idle"].rootMotion = pk::RootMotionSettings{.isDiscarded = true};
    database.SetImportSettings(id, settings);
 
