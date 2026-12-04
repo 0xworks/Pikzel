@@ -4,6 +4,7 @@
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/Components/Animator.h"
+#include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Scene.h"
 
@@ -38,6 +39,7 @@ namespace {
 // index past this, and the Animator, for its own functions.
 constexpr int32_t TableComponentKind = 1000;
 constexpr int32_t AnimatorComponentKind = 101;
+constexpr int32_t FootPlacementComponentKind = 105;
 
 
 // What a field function is about to do with a field.
@@ -596,6 +598,38 @@ SetAnimatorWarpTarget(ScriptContext* context, const uint64_t entity, const char*
    });
 }
 
+
+
+int32_t
+SetFootPlacementTarget(ScriptContext* context, const uint64_t handle, const int32_t leg, const ScriptVector3* position, const ScriptQuaternion* rotation, const float weight) {
+   return CallSafely("SetFootPlacementTarget", 0, [&] {
+      if (!IsScriptContextValid(context) || position == nullptr || rotation == nullptr) {
+         return 0;
+      }
+      const Entity entity = ResolveScriptEntity(*context, handle);
+      if (entity.IsNull()) {
+         return 0;
+      }
+      FootPlacement* placement = context->scene.TryGet<FootPlacement>(entity);
+      if (placement == nullptr) {
+         ReportMissingComponent(*context, handle, FootPlacementComponentKind, "FootPlacement");
+         return 0;
+      }
+      if (leg < 0 || static_cast<size_t>(leg) >= placement->Legs.size() || !IsFinite({position->x, position->y, position->z, rotation->x, rotation->y, rotation->z, rotation->w, weight})) {
+         return 0;
+      }
+      const rtm::quatf targetRotation = rtm::quat_set(rotation->x, rotation->y, rotation->z, rotation->w);
+      if (rtm::quat_length_squared(targetRotation) < 1e-12f) {
+         return 0;
+      }
+      FootPlacementLeg& target = placement->Legs[static_cast<size_t>(leg)];
+      target.TargetPosition = rtm::vector_set(position->x, position->y, position->z);
+      target.TargetRotation = rtm::quat_normalize(targetRotation);
+      target.TargetWeight = std::clamp(weight, 0.0f, 1.0f);
+      return 1;
+   });
+}
+
 }
 
 
@@ -631,6 +665,7 @@ SetScriptComponentApiFunctions(NativeApi& api) {
    api.fireAnimatorTrigger = &FireAnimatorTrigger;
    api.setAnimatorTarget = &SetAnimatorTarget;
    api.setAnimatorWarpTarget = &SetAnimatorWarpTarget;
+   api.setFootPlacementTarget = &SetFootPlacementTarget;
 }
 
 }

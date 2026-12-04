@@ -2,6 +2,9 @@
 
 #include "Pikzel/Physics/CollisionLayers.h"
 
+#include <rtm/quatf.h>
+#include <rtm/vector4f.h>
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -23,6 +26,22 @@ struct FootPlacementLeg {
    // two-bone IK, exactly; more, such as a horse's hind leg (thigh, shin and cannon bone), by
    // FABRIK (see Scene/FootPlacementSystem.h).
    uint32_t BoneCount = 2;
+   // The joint at the ball of the foot (below the foot in the skeleton), or empty for none. With
+   // one, a second ray is cast under it, and a foot whose toes are over higher ground than its
+   // heel, such as a foot stopped just short of a step, is turned up about its heel onto that
+   // ground, as far as MaxFootAngle, and lifted if that is not enough, rather than leaving its
+   // toes inside the step.
+   std::string Toe;
+
+   // Set by gameplay, and not saved: a place to plant the foot instead of where the animation and
+   // the ground put it, in world space, exactly as given: the ankle's position and rotation. It is
+   // blended in by TargetWeight, 0 (the default) for none, and stays until it is set again.
+   // Procedural stepping plants feet this way: the leg is solved once, on the real pose and the
+   // real ground, where an IK node in the animation graph would solve it on the animation's flat
+   // floor (see "Gameplay targets" in Scene/FootPlacementSystem.h).
+   rtm::vector4f TargetPosition = rtm::vector_zero();
+   rtm::quatf TargetRotation = rtm::quat_identity();
+   float TargetWeight = 0.0f;
 
    // Runtime state, written by the FootPlacementSystem and not saved.
 
@@ -34,6 +53,11 @@ struct FootPlacementLeg {
    std::array<float, 3> Normal = {0.0f, 1.0f, 0.0f};
    // Whether the foot's ray found ground in the last update.
    bool IsGrounded = false;
+   // The ground's height under the toe, along the character's up from its origin, as smoothed,
+   // and whether the toe's ray found ground in the last update. The foot's own ground where it
+   // has no toe ray or the ray found none.
+   float ToeOffset = 0.0f;
+   bool IsToeGrounded = false;
 };
 
 // Plants a character's feet on the ground it stands on: slopes, steps, uneven terrain that its

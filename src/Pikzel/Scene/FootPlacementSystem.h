@@ -80,7 +80,7 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 //     without this a foot over lower ground hangs in the air.
 //  3. Solve each leg by IK to put its foot where step 1 says, keeping the knee bending the way the
 //     animation bent it, and turn the foot by the ground's tilt, so that it lies flat on it (up to
-//     MaxFootAngle).
+//     MaxFootAngle). A leg with a toe joint then has its toes kept out of higher ground (see Toes).
 //
 // The body
 // --------
@@ -129,6 +129,36 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 // snapping, and blended by the component's Weight and, for a character with a ragdoll, by how
 // much of the pose is not the ragdoll's.
 //
+// Toes
+// ----
+// One ray under the ankle knows nothing of what is under the toes. A foot that stops just short
+// of a step stands on the floor with its toes inside the step; on the clips' way past one, a toe
+// dips into the riser for a few frames. A leg with a Toe joint casts a second ray, under the toe,
+// and after the foot is placed, compares the toe's height above that ground with the height the
+// animation had it above the flat. If it is lower by p, the foot is turned up about its heel (the
+// point on the sole straight below the ankle, which stays on its ground) until the toe rises by p:
+// with the toe at horizontal distance d and height y from the heel (y < 0, the toe being lower),
+// at distance R = √(d² + y²) and angle α = atan2(y, d), turning by φ puts it at height
+// R·sin(α + φ), so φ = asin((y + p) / R) − α. The turn stops at MaxFootAngle; whatever is still
+// missing then lifts the whole foot. Toes over lower ground (over the edge of a drop) are left
+// alone: hanging in the air is how a foot stands on an edge.
+//
+// Gameplay targets
+// ----------------
+// Gameplay may plant a foot itself (FootPlacementLeg::TargetPosition and TargetRotation, by
+// TargetWeight), as procedural stepping does. The target is exact, in world space: the foot is
+// not lifted by the ground under it, as an animated foot is, nor tilted to it; gameplay has
+// already chosen where on the ground it goes. It is blended in after the foot is placed, and its
+// ray is cast under the blended foot, so the ground found there (for the toe, and for the
+// smoothed offset shown) is the target's. The body treats a target like any foot: its leg wants
+// the body lowered by how far below the animated foot the target is, so that it can reach.
+//
+// Why here and not in the animation graph, which has IK nodes? A graph node solves the leg on the
+// animation's flat floor, before this system lifts the foot onto the ground under it. A foot meant
+// for a step 15 cm up has to be asked for on the flat (or it would be lifted twice), and on the
+// flat a foot far enough ahead to be on the step can be out of reach, so the node leaves it short
+// and high, and it is lifted short and high. Here the leg is solved once, against the real pose.
+//
 // Gameplay lowering
 // -----------------
 // BodyLowering moves the body joint down by that much more, and the legs' IK, aimed at where the
@@ -161,13 +191,16 @@ public:
    void Clear();
 
    // The rays the character on entity cast in the last update, one per leg in the component's
-   // order, for tools that draw them. Empty for an entity that placed no feet.
+   // order, then one per leg with a toe, in the same order, for tools that draw them. Empty for an
+   // entity that placed no feet.
    std::vector<FootPlacementRay> Inspect(const Scene& scene, Entity entity) const;
 
 private:
    // One leg resolved on a skeleton.
    struct ResolvedLeg {
       ResolvedIKChain chain;
+      // The toe joint, if the leg names one.
+      std::optional<uint16_t> toe;
       // Which of the character's girdles the leg hangs from.
       std::size_t girdle = 0;
       bool isTwoBone = true;
@@ -177,7 +210,8 @@ private:
    // and what its rays found in the last update.
    struct Body {
       AssetId skeleton;
-      // The legs as named when resolved, to notice when they change: foot, root and bone count.
+      // The legs as named when resolved, to notice when they change: foot, root and toe, and bone
+      // count.
       std::vector<std::string> legNames;
       std::vector<uint32_t> boneCounts;
       // Empty if the legs could not be resolved.
@@ -191,11 +225,15 @@ private:
       std::vector<FootPlacementRay> rays;
       std::vector<std::optional<float>> offsets;
       std::vector<rtm::vector4f> normals;
+      // The same for each leg's toe, for the legs that have one.
+      std::vector<FootPlacementRay> toeRays;
+      std::vector<std::optional<float>> toeOffsets;
       // Working space for solving, kept so that a character allocates only when its legs change.
       // Only the job solving this character touches it.
       std::vector<GirdleSample> girdleSamples;
       std::vector<rtm::vector4f> girdleCentres;
       std::vector<rtm::vqvf> animatedFeet;
+      std::vector<rtm::vqvf> animatedToes;
       std::vector<rtm::vqvf> chainBefore;
       std::vector<rtm::vqvf> chainSolved;
       uint64_t lastUpdate = 0;

@@ -351,6 +351,7 @@ All in namespace `Pikzel`:
 - **`Prefab`**: a script field naming a prefab asset, and `Instantiate`, which spawns it. See [Hierarchy, prefabs and sound](#hierarchy-prefabs-and-sound).
 - **Sound**: on the `AudioEmitter` component, `Play()`, `Stop()` and `IsPlaying`, the engine's `AudioSystem` requests (see [Audio.md](Audio.md)).
 - **Skeletons**: on the `SkeletonPose` component, `JointCount`, `FindJoint(name)`, `GetJointName(joint)`, and each joint's model space `JointTransform`, read and overridden one at a time or in a batch. See [Procedural animation](#procedural-animation).
+- **Feet**: on the `FootPlacement` component, `SetFootTarget(leg, position, rotation, weight)` and `ClearFootTarget(leg)`, which plant a leg's foot (by its index in the component's legs) at an exact place in the world, for procedural stepping. Foot placement solves the leg against the real pose and ground, and lowers the body for a low foot (see "Gameplay targets" in [IK.md](IK.md)).
 
 ### Math across the boundary
 
