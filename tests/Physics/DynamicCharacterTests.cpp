@@ -286,3 +286,24 @@ TEST_CASE("A character can change its movement while the world runs", "[physics]
    CHECK(fixture.physics.HasBody(character));
    CHECK_THAT(GetY(fixture, character), WithinAbs(0.0f, 0.01f));
 }
+
+
+TEST_CASE("A suspended dynamic character is put back moving as its Transform was", "[physics][character][dynamic]") {
+   PhysicsFixture fixture;
+   fixture.AddGround();
+   const pk::Entity character = AddDynamicCharacter(fixture, rtm::vector_zero());
+   fixture.Simulate(0.5f);
+   Walk(fixture, character, rtm::vector_set(1.0f, 0.0f, 0.0f), 1.0f);
+
+   fixture.physics.SetCharacterSuspended(character, true);
+   Walk(fixture, character, rtm::vector_set(4.0f, 0.0f, 0.0f), 0.3f);
+   CHECK_THAT(GetController(fixture, character).GroundVelocity.x, WithinAbs(4.0f, 0.01f));
+
+   // Its body is built again already moving, rather than at rest, and keeps up with the move.
+   fixture.physics.SetCharacterSuspended(character, false);
+   Walk(fixture, character, rtm::vector_set(4.0f, 0.0f, 0.0f), FrameTime);
+   CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(character)), WithinAbs(4.0f, 0.05f));
+   CHECK_THAT(GetController(fixture, character).GroundVelocity.x, WithinAbs(4.0f, 0.05f));
+   Walk(fixture, character, rtm::vector_set(4.0f, 0.0f, 0.0f), 0.1f);
+   CHECK_THAT(GetController(fixture, character).GroundVelocity.x, WithinAbs(4.0f, 0.05f));
+}

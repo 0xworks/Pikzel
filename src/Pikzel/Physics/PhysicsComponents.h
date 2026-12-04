@@ -255,7 +255,8 @@ struct CharacterController {
    // character standing still on a moving platform has none; one pushing against something
    // heavy has less than it asked for. In the air, its velocity in the world. For animation that
    // shows the movement physics allowed, rather than the movement asked for (see
-   // PlayerCharacter::SpeedInputSource).
+   // PlayerCharacter::SpeedInputSource). While the character is suspended (see
+   // PhysicsWorld::SetCharacterSuspended), how fast whatever moves its Transform moves it.
    // A float3f rather than a vector4f, which would pad the struct to its 16-byte alignment.
    rtm::float3f GroundVelocity = {0.0f, 0.0f, 0.0f};
 };
