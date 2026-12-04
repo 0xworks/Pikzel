@@ -129,6 +129,14 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 // snapping, and blended by the component's Weight and, for a character with a ragdoll, by how
 // much of the pose is not the ragdoll's.
 //
+// Gameplay lowering
+// -----------------
+// BodyLowering moves the body joint down by that much more, and the legs' IK, aimed at where the
+// animation put the feet, bends the knees to keep them there. That is how a landing or a jump's
+// anticipation compresses a character whatever its legs are doing (mid-stride included), where a
+// crouch pose blended in would bend legs that were already bent. It is applied even at zero
+// Weight, as in the air, where the feet are simply held where the animation has them.
+//
 // Threading
 // ---------
 // Physics queries are not safe from several threads at once (see PhysicsWorld.h), and each
@@ -204,6 +212,8 @@ private:
       rtm::vector4f origin;
       rtm::quatf rotation;
       float weight = 0.0f;
+      // How far gameplay lowers the body (FootPlacement::BodyLowering), less a ragdoll's share.
+      float lowering = 0.0f;
    };
 
    void Resolve(Body& body, const FootPlacement& placement, const SkeletonAsset& skeletonAsset, Id id);

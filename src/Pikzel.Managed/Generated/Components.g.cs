@@ -891,24 +891,30 @@ public readonly partial struct FootPlacement : IComponent<FootPlacement> {
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
    }
 
-   // In m. Read only: the engine writes it.
-   public float BodyOffset {
+   // In m. Edited from 0 to 2.
+   public float BodyLowering {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 10);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 10, value);
    }
 
-   // An angle, in radians. Read only: the engine writes it.
-   public float BodyPitch {
+   // In m. Read only: the engine writes it.
+   public float BodyOffset {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 11);
    }
 
    // An angle, in radians. Read only: the engine writes it.
-   public float BodyRoll {
+   public float BodyPitch {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
+   }
+
+   // An angle, in radians. Read only: the engine writes it.
+   public float BodyRoll {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 13);
    }
 
    // Read only: the engine writes it.
    public uint GroundedLegCount {
-      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 13);
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 14);
    }
 }
 
@@ -1943,6 +1949,7 @@ internal static class ComponentTable {
             {"name":"bodySpeed","type":"Float","isEditable":true},
             {"name":"footSpeed","type":"Float","isEditable":true},
             {"name":"weight","type":"Float","isEditable":true},
+            {"name":"bodyLowering","type":"Float","isEditable":true},
             {"name":"bodyOffset","type":"Float","isEditable":false},
             {"name":"bodyPitch","type":"Float","isEditable":false},
             {"name":"bodyRoll","type":"Float","isEditable":false},

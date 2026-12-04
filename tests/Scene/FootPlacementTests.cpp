@@ -269,6 +269,26 @@ TEST_CASE("Foot placement blends by its weight, and does nothing at none", "[sce
 }
 
 
+TEST_CASE("Gameplay lowers the body with the feet held where they were, even at no weight", "[scene][footplacement]") {
+   FootFixture fixture;
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.Start();
+   fixture.GetPlacement().BodyLowering = 0.2f;
+   fixture.Run(30);
+   CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.75f, 1e-3f));
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   // The knees bent forwards, the way they were bent.
+   CHECK(rtm::vector_get_z(fixture.GetPose()[s_LeftLeg].translation) > 0.05f);
+   fixture.CheckLegLengths();
+
+   fixture.GetPlacement().Weight = 0.0f;
+   fixture.Run(1);
+   CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.75f, 1e-3f));
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+}
+
+
 TEST_CASE("Foot placement eases towards the ground rather than snapping", "[scene][footplacement]") {
    FootFixture fixture;
    fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));

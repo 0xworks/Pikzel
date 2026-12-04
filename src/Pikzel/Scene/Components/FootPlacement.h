@@ -48,7 +48,8 @@ struct FootPlacementLeg {
 // under its girdles; each leg is solved by IK to put its foot as far above its ground as the
 // animation had it above the flat; and each foot is tilted to the ground's slope. Offsets and
 // slopes are smoothed over time, so that feet do not snap at the edge of a step, and everything
-// is blended by Weight: gameplay turns it down while the character jumps or falls.
+// is blended by Weight: gameplay turns it down while the character jumps or falls. Gameplay may
+// also lower the body by BodyLowering, the legs bending to keep the feet where they were.
 struct FootPlacement {
    // The legs, in any order. A biped has two sharing a root; a quadruped four, in two girdles.
    std::vector<FootPlacementLeg> Legs;
@@ -76,6 +77,13 @@ struct FootPlacement {
    float FootSpeed = 15.0f;
    // How much of the placement shows, from 0 (the animation as it is) to 1.
    float Weight = 1.0f;
+   // How far gameplay lowers the body below where the animation and the ground put it, in
+   // metres, with the legs bending to keep the feet where they were: the compression of a landing
+   // or of crouching to jump, laid over whatever the legs are doing. Set each frame by gameplay,
+   // usually from a spring; not smoothed, and not scaled by Weight, so it also works in the air
+   // or with Weight at 0, holding the feet where the animation has them. A ragdoll's share of the
+   // pose is not lowered.
+   float BodyLowering = 0.0f;
 
    // Runtime state, written by the FootPlacementSystem and not saved.
 
