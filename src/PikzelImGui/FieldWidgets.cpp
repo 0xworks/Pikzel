@@ -262,6 +262,9 @@ DrawField(const FieldDescription& field, void* object, RotationEditor& rotations
       .isLogarithmic = settings.isLogarithmic,
    };
    const std::string format = MakeFloatFormat(settings.unit);
+   // On the field's first row; set even when empty, so that a list's tooltip is not taken by its
+   // first element's row.
+   Widgets::SetNextRowTooltip(settings.tooltip);
 
    ImGui::BeginDisabled(!settings.isEditable);
    EditResult result;

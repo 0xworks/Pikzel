@@ -103,6 +103,9 @@ struct FieldSettings {
    // Shown in tools. Empty means one made from the field's name: "innerConeAngle" is shown as
    // "Inner Cone Angle".
    std::string_view label;
+   // Shown in tools on hovering over the label: what the field means, where its name alone does
+   // not say. Empty for none.
+   std::string_view tooltip;
    FieldHint hint = FieldHint::None;
    // Limits for editing, in the field's own units (radians for an Angle). min == max means no
    // limits. They guide tools; nothing enforces them on loading or in code.

@@ -20,6 +20,10 @@ namespace {
 
 constexpr float s_DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 
+// The tooltip for the next row (see SetNextRowTooltip). Held here, as ImGui holds the next
+// item's width: the UI is drawn on one thread, and a row takes it as soon as it is begun.
+std::string s_NextRowTooltip;
+
 
 // Starts a property row: the label in the first column, then moves to the second column and
 // makes the next widget fill it. The row's widgets get IDs scoped by the label, so two
@@ -32,6 +36,11 @@ BeginRow(const char* label) {
    {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextUnformatted(label);
+   }
+   // Before the value's width is set: showing a tooltip begins a window, which clears it.
+   if (!s_NextRowTooltip.empty()) {
+      Widgets::ItemTooltip(s_NextRowTooltip);
+      s_NextRowTooltip.clear();
    }
    ImGui::TableSetColumnIndex(1);
    ImGui::SetNextItemWidth(-FLT_MIN);
@@ -181,6 +190,24 @@ Text(const char* label, const std::string_view value) {
 void
 Row(const char* label) {
    BeginRow(label);
+}
+
+
+void
+ItemTooltip(const std::string_view text) {
+   if (text.empty() || !ImGui::BeginItemTooltip()) {
+      return;
+   }
+   ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+   ImGui::TextUnformatted(text.data(), text.data() + text.size());
+   ImGui::PopTextWrapPos();
+   ImGui::EndTooltip();
+}
+
+
+void
+SetNextRowTooltip(const std::string_view tooltip) {
+   s_NextRowTooltip = tooltip;
 }
 
 

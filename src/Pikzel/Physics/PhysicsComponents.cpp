@@ -306,24 +306,24 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
    // here, as it casts its rays through physics.
    registry.Register<FootPlacement>("FootPlacement")
       .ListField<&FootPlacement::Legs>("legs", {
-                                                  MakeField<&FootPlacementLeg::Foot>("foot", {.hint = FieldHint::Joint}),
-                                                  MakeField<&FootPlacementLeg::Root>("root", {.hint = FieldHint::Joint}),
-                                                  MakeField<&FootPlacementLeg::BoneCount>("boneCount", {.min = 2.0f, .max = 8.0f}),
+                                                  MakeField<&FootPlacementLeg::Foot>("foot", {.tooltip = "The leg's ankle joint: the joint planted on the ground, and the end of the leg's IK chain.", .hint = FieldHint::Joint}),
+                                                  MakeField<&FootPlacementLeg::Root>("root", {.tooltip = "The joint the leg hangs from, its girdle: the pelvis for hind legs (and a biped's), the chest or shoulders for front legs.\n\nThis is how the whole body is moved. Each girdle must drop far enough for its lowest foot to reach the ground, and the body is lowered and tilted to fit those drops, carrying the whole skeleton with it.\n\nLegs with the same root are one girdle. It is not part of the leg's IK chain, and can be any joint above it.", .hint = FieldHint::Joint}),
+                                                  MakeField<&FootPlacementLeg::BoneCount>("boneCount", {.tooltip = "How many bones the IK bends, counted up from the foot: 2 for thigh and shin (solved exactly by two-bone IK), 3 or more for longer legs such as a horse's (solved by FABRIK).\n\nJoints between the top of these bones and the root are not bent.", .min = 2.0f, .max = 8.0f}),
                                                   MakeField<&FootPlacementLeg::Offset>("offset", {.unit = "m", .isSaved = false, .isEditable = false}),
                                                   MakeField<&FootPlacementLeg::Normal>("normal", {.isSaved = false, .isEditable = false}),
                                                   MakeField<&FootPlacementLeg::IsGrounded>("isGrounded", {.label = "Grounded", .isSaved = false, .isEditable = false}),
                                                })
-      .Field<&FootPlacement::Layer>("layer", {.hint = FieldHint::CollisionLayer})
-      .Field<&FootPlacement::RayHeight>("rayHeight", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&FootPlacement::RayDepth>("rayDepth", {.min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&FootPlacement::MaxBodyDrop>("maxBodyDrop", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&FootPlacement::MaxBodyRaise>("maxBodyRaise", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&FootPlacement::MaxBodyTilt>("maxBodyTilt", {.hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
-      .Field<&FootPlacement::MaxFootAngle>("maxFootAngle", {.hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
-      .Field<&FootPlacement::BodySpeed>("bodySpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
-      .Field<&FootPlacement::FootSpeed>("footSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
-      .Field<&FootPlacement::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
-      .Field<&FootPlacement::BodyLowering>("bodyLowering", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::Layer>("layer", {.tooltip = "The collision layer the feet's rays are cast as: they hit only what this layer collides with. Character, the default, ignores Debris, so the character's own ragdoll is not taken for ground.", .hint = FieldHint::CollisionLayer})
+      .Field<&FootPlacement::RayHeight>("rayHeight", {.tooltip = "How far above each foot its ray starts. A foot steps up onto ground no higher than this above it.", .min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::RayDepth>("rayDepth", {.tooltip = "How far below the character's origin each ray looks. A foot reaches down to ground no further than this below the character's feet.", .min = 0.0f, .max = 5.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxBodyDrop>("maxBodyDrop", {.tooltip = "The most the body is lowered so that a foot can reach lower ground.", .min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxBodyRaise>("maxBodyRaise", {.tooltip = "The most the body is raised. Keep it small: legs cannot push the body up beyond their full extension.", .min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&FootPlacement::MaxBodyTilt>("maxBodyTilt", {.tooltip = "The most the body pitches or rolls to follow the ground under its girdles. Only characters with more than one girdle (quadrupeds) tilt.", .hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
+      .Field<&FootPlacement::MaxFootAngle>("maxFootAngle", {.tooltip = "The steepest slope a foot tilts to match. On steeper ground it tilts only this far.", .hint = FieldHint::Angle, .min = 0.0f, .max = 1.5f})
+      .Field<&FootPlacement::BodySpeed>("bodySpeed", {.tooltip = "How quickly the body follows changes in the ground. Higher is quicker; 0 never moves.\n\nEach second it moves 1 - e^(-speed) of the way: 8 is about all the way in half a second.", .min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&FootPlacement::FootSpeed>("footSpeed", {.tooltip = "How quickly the feet follow changes in the ground, as Body Speed does for the body. Quicker than the body, so feet do not sink into a step before lifting onto it.", .min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
+      .Field<&FootPlacement::Weight>("weight", {.tooltip = "How much of the placement shows, from 0 (the animation as it is) to 1. Gameplay turns it down while the character jumps or falls.", .min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&FootPlacement::BodyLowering>("bodyLowering", {.tooltip = "How far gameplay lowers the body, on top of the placement, with the legs bending to keep the feet where they were: the compression of a landing, or the dip before a jump.\n\nSet each frame by a script, usually from a spring. Not smoothed and not scaled by Weight, so it works in the air too.", .min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
       .Field<&FootPlacement::BodyOffset>("bodyOffset", {.unit = "m", .isSaved = false, .isEditable = false})
       .Field<&FootPlacement::BodyPitch>("bodyPitch", {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false})
       .Field<&FootPlacement::BodyRoll>("bodyRoll", {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false})
