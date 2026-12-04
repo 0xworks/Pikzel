@@ -2,6 +2,7 @@
 
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Playback.h"
+#include "Pikzel/Animation/Skeleton.h"
 
 #include <rtm/types.h>
 
@@ -56,6 +57,22 @@
 //
 // Root motion is in the skeleton's model space (see RootMotion.h), and so are targets given
 // here: relative to where the character is at the start of the update.
+//
+// Contacts
+// --------
+// Gameplay rarely knows where the character should stand when a move lands. It knows where the
+// world is: the edge of the step, the top of the wall. What it wants is for the foot, or the
+// hand, to land there, and where the root must be for that depends on the clip: how far ahead
+// of the root the foot is on the frame it lands (see ClipContacts.h). A window may name that
+// joint (ClipWarpWindow::contactJoint), and the import measures its offset from the root at the
+// window's end (MeasureWarpContacts). The target is then where the joint should land, and the
+// root's target is worked out from it each update: the joint's offset, turned to the way the
+// character will face when the window ends, taken off the joint's target. Facing is the target's
+// if the window turns the character, and otherwise the clip's own, from now to the window's end.
+//
+// Keeping the offset with the clip, rather than in gameplay code, means a clip can be retimed or
+// reimported, or retargeted onto a character of other proportions, and the move still lands its
+// foot on the step: the offset is measured again from the clip that plays.
 namespace Pikzel {
 
 // The first of the clip's warp windows that the span of playback is in, as an index into
@@ -74,11 +91,20 @@ std::optional<uint32_t> FindWarpWindow(const Clip& clip, const PlaybackSpan& spa
 //
 // target is where the character should be when the window ends, and which way it should face,
 // in the skeleton's model space as the character stands at the start of the span. Its scale
-// is ignored. A window that does not warp translation, or rotation, leaves that part of motion
+// is ignored. For a window with a contact joint, its translation is where that joint should be
+// instead (see "Contacts" above). A window that does not warp translation, or rotation, leaves that part of motion
 // as it is.
 //
 // Returns motion unchanged if the clip has no root motion, or the span is not in the window
 // (see FindWarpWindow).
 rtm::vqvf WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpan& span, const rtm::vqvf& motion, const rtm::vqvf& target);
+
+// The clip with the contactOffset of each of its warp windows that names a contact joint
+// measured: where the joint is at the window's end, relative to the root, as skeleton (the
+// clip's) poses it. Windows with no contact joint get a zero offset.
+//
+// Throws std::invalid_argument if the clip and skeleton do not have the same number of joints,
+// or a window names a joint the skeleton does not have.
+Clip MeasureWarpContacts(const Clip& clip, const Skeleton& skeleton);
 
 }

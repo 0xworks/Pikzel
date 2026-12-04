@@ -353,10 +353,12 @@ A material being edited is shown before it is saved, in the material editor's pr
 ## The command-line compiler
 
 ```
-PikzelAssetCompiler <project directory> [--force]
+PikzelAssetCompiler <project directory> [--force] [--contacts <model> [<clip>...]] [--contact-speed <m/s>] [--trace <joint>]
 ```
 
 `PikzelAssetCompiler` compiles a project without the editor, for build machines and scripts. It does exactly what the editor does at startup: refreshes the project, creating any missing `.meta` files, and compiles whatever is out of date, or everything with `--force`. It needs no window or GPU. It exits with code 1 if any source has failed to compile, including one that failed earlier and has not changed since, so a build stops on a broken asset rather than shipping without it.
+
+`--contacts` then measures where the clips of a model (its path in `Assets`) plant their hands and feet (see [Contacts](Animation.md#contacts)), and prints a Markdown table for each clip, or each clip named: the joint, its frames and seconds, where it is relative to the root on landing and in the clip's world, and how far it slides. `--contact-speed` changes the speed across the ground below which a joint counts as planted, and `--trace` prints one joint's path through each clip, frame by frame, with its speeds, for finding out why a contact expected is not there. It is for measuring many clips at once, and for writing the numbers down; the clip viewer shows the same for one clip.
 
 Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 

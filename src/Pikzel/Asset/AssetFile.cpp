@@ -49,7 +49,8 @@ namespace {
 // 27: animation graph transitions' condition groups.
 // 28: animation graph state machines' Entry choices and Exits.
 // 29: animation graph One Shot nodes.
-constexpr uint32_t s_AssetFileVersion = 31;
+// 32: clips' warp windows' contact joints and offsets.
+constexpr uint32_t s_AssetFileVersion = 32;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -739,6 +740,10 @@ WriteData(BinaryWriter& writer, const ClipAsset& asset) {
       writer.Write(window.endTime);
       writer.Write(static_cast<uint8_t>(window.isTranslationWarped));
       writer.Write(static_cast<uint8_t>(window.isRotationWarped));
+      writer.WriteString(window.contactJoint);
+      for (const float value : window.contactOffset) {
+         writer.Write(value);
+      }
    }
 }
 
@@ -778,14 +783,19 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
    }
    const bool isAdditive = ReadFlag(reader);
 
-   // A warp window is at least its name's length, its two times and its two flags.
-   std::vector<ClipWarpWindow> warpWindows(reader.ReadCount(sizeof(uint32_t) + 2 * sizeof(float) + 2));
+   // A warp window is at least its name's length, its two times, its two flags, its contact
+   // joint's name's length and its contact offset.
+   std::vector<ClipWarpWindow> warpWindows(reader.ReadCount(sizeof(uint32_t) + 2 * sizeof(float) + 2 + sizeof(uint32_t) + 3 * sizeof(float)));
    for (ClipWarpWindow& window : warpWindows) {
       window.name = reader.ReadString();
       window.startTime = reader.Read<float>();
       window.endTime = reader.Read<float>();
       window.isTranslationWarped = ReadFlag(reader);
       window.isRotationWarped = ReadFlag(reader);
+      window.contactJoint = reader.ReadString();
+      for (float& value : window.contactOffset) {
+         value = reader.Read<float>();
+      }
    }
 
    // The clip checks its own tracks and events.

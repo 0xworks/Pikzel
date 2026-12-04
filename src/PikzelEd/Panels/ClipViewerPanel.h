@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/ClipContacts.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/AnimationSystem.h"
@@ -72,6 +73,18 @@ struct SceneView;
 // through onCompile, to compile the model, which it does in the background, reloading what
 // changed once it is done. While the model is being compiled, its markers cannot be applied.
 //
+// Contacts
+// --------
+// The Contacts list shows where the clip plants its hands and feet: when, for how long, where
+// relative to the root, and how far each slides while it is down (see Animation/ClipContacts.h).
+// They are measured from the clip rather than authored, so they are not markers, and nothing is
+// saved: they are found again when the clip is reimported, or the joints or thresholds change.
+// Selecting one shades its frames on the timeline, and Warp aims a warp window at it (see
+// "Contacts" in Animation/MotionWarping.h): the window ends on the frame the joint lands, and its
+// target is where the joint should land rather than where the root should be. The list can be copied as a Markdown table,
+// the form a game's design notes record measurements in; the asset compiler's --contacts prints
+// the same for every clip of a model at once.
+//
 // Root motion
 // -----------
 // A clip with root motion plays in place, and moves its character by the root track instead
@@ -135,6 +148,11 @@ private:
    void DrawMarkers(const Clip& clip);
    void DrawEventTable(const Clip& clip);
    void DrawWarpWindowTable(const Clip& clip);
+   void DrawContactTable(const Clip& clip);
+   // Finds the clip's contacts again, if anything they depend on has changed.
+   void UpdateContacts(const ClipAsset& clipAsset);
+   // Aims the selected warp window, or a new one, at the contact of the joint named.
+   void AimWarpWindow(const Clip& clip, const ClipContact& contact, const std::string& joint);
    void HandleShortcuts(const Clip& clip);
    // Keeps the edited markers in step with the model's saved settings, which another panel, or
    // an earlier apply, may have changed.
@@ -260,6 +278,15 @@ private:
    bool m_IsApplyRequested = false;
    // The name of the last event the clip passed while playing.
    std::string m_LastEvent;
+
+   // The clip's contacts (see "Contacts" above), found for m_ContactJoints of the skeleton
+   // m_ContactSkeleton, which start as the likely ones when the skeleton changes.
+   ContactSettings m_ContactSettings;
+   AssetId m_ContactSkeleton;
+   std::vector<uint16_t> m_ContactJoints;
+   std::vector<ClipContact> m_Contacts;
+   bool m_AreContactsStale = true;
+   std::optional<std::size_t> m_SelectedContact;
 };
 
 }

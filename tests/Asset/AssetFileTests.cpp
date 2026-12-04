@@ -413,7 +413,7 @@ TEST_CASE("Compiled additive clips round-trip as additive", "[asset][file][anima
 
 TEST_CASE("Compiled clips keep their warp windows", "[asset][file][animation][warping]") {
    const pk::ClipAsset clip = MakeClipAsset();
-   const std::vector<pk::ClipWarpWindow> windows = {{.name = "Ledge", .startTime = 0.1f, .endTime = 0.4f, .isRotationWarped = false}, {.name = "Land", .startTime = 0.4f, .endTime = 0.5f, .isTranslationWarped = false}};
+   const std::vector<pk::ClipWarpWindow> windows = {{.name = "Ledge", .startTime = 0.1f, .endTime = 0.4f, .isRotationWarped = false, .contactJoint = "Hand", .contactOffset = {0.25f, 0.8f, 0.4f}}, {.name = "Land", .startTime = 0.4f, .endTime = 0.5f, .isTranslationWarped = false}};
    const pk::Clip& source = clip.clip;
    const pk::ClipAsset warped{
       .name = clip.name,

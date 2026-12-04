@@ -4,6 +4,7 @@
 
 #include <rtm/types.h>
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -85,6 +86,15 @@ struct ClipWarpWindow {
    // target's facing, or both.
    bool isTranslationWarped = true;
    bool isRotationWarped = true;
+   // The joint whose contact the window reaches for, such as the foot that lands on a step, or
+   // none. With one, the target says where that joint should be when the window ends, rather than
+   // where the root should be: gameplay measures a step's edge, not where the character must stand
+   // to put its foot on it (see "Contacts" in MotionWarping.h).
+   std::string contactJoint;
+   // Where contactJoint is at the window's end, relative to the root then (in the skeleton's
+   // model space), measured from the clip when it is imported (MeasureWarpContacts). Zero with no
+   // contact joint. Not part of import settings, which name the joint only.
+   std::array<float, 3> contactOffset = {};
 
    bool operator==(const ClipWarpWindow&) const = default;
 };
@@ -185,5 +195,8 @@ rtm::vqvf SampleRootMotion(const Clip& clip, float time);
 // Throws std::invalid_argument if clip is already additive, or reference does not have one
 // transform per joint of clip.
 Clip MakeAdditiveClip(const Clip& clip, std::span<const rtm::vqvf> reference);
+
+// A copy of clip with other warp windows, which are checked as the Clip constructor checks them.
+Clip ReplaceWarpWindows(const Clip& clip, std::vector<ClipWarpWindow> warpWindows);
 
 }

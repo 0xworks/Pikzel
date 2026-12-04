@@ -267,4 +267,13 @@ MakeAdditiveClip(const Clip& clip, const std::span<const rtm::vqvf> reference) {
    return Clip(clip.GetDuration(), clip.GetFrameCount(), std::vector<ClipJoint>(joints.begin(), joints.end()), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), true, std::move(warpWindows));
 }
 
+
+Clip
+ReplaceWarpWindows(const Clip& clip, std::vector<ClipWarpWindow> warpWindows) {
+   const auto copy = []<typename T>(const std::span<const T> values) {
+      return std::vector<T>(values.begin(), values.end());
+   };
+   return Clip(clip.GetDuration(), clip.GetFrameCount(), copy(clip.GetJoints()), copy(clip.GetRotations()), copy(clip.GetTranslations()), copy(clip.GetScales()), copy(clip.GetRootMotion()), copy(clip.GetEvents()), clip.IsAdditive(), std::move(warpWindows));
+}
+
 }
