@@ -107,6 +107,15 @@ void Text(const char* label, std::string_view value);
 // row's widgets, as the other rows do with their labels.
 void Row(const char* label);
 
+// A tooltip for the last item, shown on hovering over it, wrapped to a readable width rather than
+// running across the window as ImGui::SetItemTooltip's does. Blank lines separate paragraphs.
+void ItemTooltip(std::string_view text);
+
+// Gives the next row a tooltip, shown on hovering over its label, as ImGui's SetNextItem
+// functions do for the next item. Whichever row is begun next takes it, and empty clears it, so
+// a caller drawing a field through a widget that begins its own row can still describe it.
+void SetNextRowTooltip(std::string_view tooltip);
+
 // The EditResult of an ImGui field the caller drew, for one too specific to be one of these.
 // Call it straight after the field. A field edited over several frames (a drag, typing) also
 // gets a border in Theme::EditingOutline while it is in use, as every field here does, so the

@@ -609,8 +609,8 @@ public:
    // tooltip set between the two would widen the value over the button while it shows.
    void BeginRow(const char* label, const char* tooltip = nullptr) {
       Widgets::Row(label);
-      if (tooltip != nullptr && *tooltip != '\0') {
-         ImGui::SetItemTooltip("%s", tooltip);
+      if (tooltip != nullptr) {
+         Widgets::ItemTooltip(tooltip);
       }
       m_ButtonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - m_ButtonWidth;
       ImGui::SetNextItemWidth(-(m_ButtonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
@@ -696,6 +696,9 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
       return result;
    }
    for (const FieldDescription& field : description.fields) {
+      // For the rows drawn here rather than by DrawField, which sets it itself. Not a list's: its
+      // first row is its first element's.
+      Widgets::SetNextRowTooltip(field.type == FieldType::List ? std::string_view() : field.settings.tooltip);
       if (field.type == FieldType::Id && field.settings.hint == FieldHint::Entity && field.settings.isEditable) {
          const ScopedId id(field.label.c_str());
          Widgets::Row(field.label.c_str());
@@ -744,6 +747,7 @@ PropertiesPanel::DrawFieldOrJoint(const FieldDescription& field, void* object, c
    }
    std::string& joint = field.Get<std::string>(object);
    const ScopedId id(field.label.c_str());
+   Widgets::SetNextRowTooltip(field.settings.tooltip);
    Widgets::Row(field.label.c_str());
    return JointCombo(joint, m_FieldJoints, m_JointSearch, std::format("The skeleton has no joint named '{}'", joint));
 }
