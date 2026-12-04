@@ -181,6 +181,85 @@ TEST_CASE("Feet on flat ground at the character's feet stay where the animation 
 }
 
 
+TEST_CASE("Gameplay plants a foot exactly where it says, the body lowering for one that is low", "[scene][footplacement]") {
+   FootFixture fixture;
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.Start();
+   // Up and ahead, as on a step that is not there: the target is exact, not lifted by the ground
+   // under it, and the body, with the target above the animated foot, stays.
+   const rtm::vector4f target = rtm::vector_set(0.1f, s_AnkleHeight + 0.15f, 0.25f);
+   const rtm::quatf rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.3f);
+   pk::FootPlacementLeg& leg = fixture.GetPlacement().Legs[0];
+   leg.TargetPosition = target;
+   leg.TargetRotation = rotation;
+   leg.TargetWeight = 1.0f;
+   fixture.Run(90);
+   CHECK(rtm::vector_all_near_equal3(fixture.GetPose()[s_LeftFoot].translation, target, 1e-3f));
+   CHECK(std::abs(static_cast<float>(rtm::quat_dot(fixture.GetPose()[s_LeftFoot].rotation, rotation))) > 0.99999f);
+   CHECK_THAT(fixture.GetPlacement().BodyOffset, WithinAbs(0.0f, 1e-3f));
+   CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   fixture.CheckLegLengths();
+
+   // Half the weight is half way between the animated foot and the target.
+   fixture.GetPlacement().Legs[0].TargetWeight = 0.5f;
+   fixture.Run(90);
+   CHECK_THAT(rtm::vector_get_z(fixture.GetPose()[s_LeftFoot].translation), WithinAbs(0.125f, 2e-3f));
+
+   // Below the animated foot, the body comes down by as much, so that the leg can reach, and the
+   // other knee bends to keep its foot on the ground.
+   fixture.GetPlacement().Legs[0].TargetPosition = rtm::vector_set(0.1f, s_AnkleHeight - 0.1f, 0.0f);
+   fixture.GetPlacement().Legs[0].TargetWeight = 1.0f;
+   fixture.Run(90);
+   CHECK_THAT(fixture.GetPlacement().BodyOffset, WithinAbs(-0.1f, 1e-3f));
+   CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.85f, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   fixture.CheckLegLengths();
+
+   // At no weight the foot is the animation's again.
+   fixture.GetPlacement().Legs[0].TargetWeight = 0.0f;
+   fixture.Run(90);
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   CHECK_THAT(rtm::vector_get_z(fixture.GetPose()[s_LeftFoot].translation), WithinAbs(0.0f, 2e-3f));
+}
+
+
+TEST_CASE("Toes over the edge of a step are turned up onto it, about the heel, with a toe ray", "[scene][footplacement]") {
+   // The left ankle is at z = 0 and its toe at z = 0.12: a step 0.1 high starting at z = 0.06
+   // has the heel's ground on the floor and the toes' on the step.
+   const bool hasToe = GENERATE(false, true);
+   CAPTURE(hasToe);
+   FootFixture fixture;
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.AddGround(rtm::vector_set(0.1f, 0.1f, 0.56f), rtm::vector_set(0.05f, 0.05f, 0.5f));
+   pk::FootPlacement placement = MakeBiped();
+   if (hasToe) {
+      placement.Legs[0].Toe = "LeftToe";
+   }
+   fixture.Start(placement);
+   fixture.Run(90);
+   const pk::FootPlacement& placed = fixture.GetPlacement();
+   CHECK_THAT(placed.Legs[0].Offset, WithinAbs(0.0f, 1e-3f));
+   CHECK(placed.Legs[0].IsToeGrounded == hasToe);
+   if (!hasToe) {
+      // One ray, under the ankle: the toes stay on the floor, inside the step.
+      CHECK_THAT(fixture.GetHeight(s_LeftToe), WithinAbs(0.0f, 2e-3f));
+      return;
+   }
+   CHECK_THAT(placed.Legs[0].ToeOffset, WithinAbs(0.1f, 1e-3f));
+   // Turning the toe up by 0.1 over 0.12 would take 56°, more than MaxFootAngle (0.6 rad), so the
+   // foot turns that far about its heel and the rest is a lift: the toe ends on the step.
+   CHECK_THAT(fixture.GetHeight(s_LeftToe), WithinAbs(0.1f, 2e-3f));
+   const rtm::vector4f toeFromAnkle = rtm::vector_sub(fixture.GetPose()[s_LeftToe].translation, fixture.GetPose()[s_LeftFoot].translation);
+   CHECK(rtm::vector_get_y(toeFromAnkle) > 0.0f);
+   const float lift = 0.1f - (0.12f * std::sin(0.6f));
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight * std::cos(0.6f) + lift, 3e-3f));
+   // The right foot, with no toe ray, and nothing under its toes, is as it was.
+   CHECK_THAT(fixture.GetHeight(s_RightFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   CHECK(fixture.world.GetFootPlacement().Inspect(fixture.world.GetScene(), fixture.character).size() == 3);
+   fixture.CheckLegLengths();
+}
+
+
 TEST_CASE("A foot on a step is raised onto it, its knee bending, while the pelvis stays", "[scene][footplacement]") {
    FootFixture fixture;
    fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));

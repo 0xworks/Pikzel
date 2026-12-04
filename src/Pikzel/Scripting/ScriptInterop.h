@@ -436,6 +436,13 @@ struct NativeApi {
    int32_t (*playAudio)(ScriptContext* context, uint64_t entity);
    int32_t (*stopAudio)(ScriptContext* context, uint64_t entity);
    int32_t (*isAudioPlaying)(ScriptContext* context, uint64_t entity, int32_t* isPlaying);
+
+   // Feet (Pikzel.FootPlacement, see "Gameplay targets" in Scene/FootPlacementSystem.h). Plants
+   // leg (an index into the component's legs) at a world position and rotation, by weight (0 to 1;
+   // 0 gives the foot back to the animation and the ground). An entity without a FootPlacement is
+   // reported (once) and refused, as is a leg out of range, a value that is not finite or a zero
+   // rotation.
+   int32_t (*setFootPlacementTarget)(ScriptContext* context, uint64_t entity, int32_t leg, const ScriptVector3* position, const ScriptQuaternion* rotation, float weight);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),

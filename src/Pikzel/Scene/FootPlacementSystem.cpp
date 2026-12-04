@@ -23,6 +23,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <numbers>
 
 namespace Pikzel {
 
@@ -89,16 +90,51 @@ FindTilt(const rtm::vector4f& up, const rtm::vector4f& normal, const float maxAn
 }
 
 
-// The legs' names and bone counts as the component has them, flattened (foot, root, foot, root,
-// ...) to compare with what a Body was resolved from.
+// Turns a placed foot up about its heel, and lifts it if need be, so that its toe is at least
+// toeHeight above the character's origin along up (see "Toes" in FootPlacementSystem.h). The
+// heel is the point heelDepth below the ankle. target and rotation are the ankle's, in model
+// space, and are changed in place; toeFromAnkle is the toe's offset in the ankle's own frame.
+void
+KeepToeAbove(const Transform& skeletonWorld, const rtm::vector4f& origin, const rtm::vector4f& up, const rtm::vector4f& toeFromAnkle, const float heelDepth, const float toeHeight, const float maxAngle, rtm::vector4f& target, rtm::quatf& rotation) {
+   const rtm::vector4f ankle = ModelToWorldPoint(skeletonWorld, target);
+   const rtm::vector4f toe = ModelToWorldPoint(skeletonWorld, rtm::vector_add(target, rtm::quat_mul_vector3(toeFromAnkle, rotation)));
+   const float missing = toeHeight - rtm::vector_dot3(rtm::vector_sub(toe, origin), up);
+   if (missing <= 1e-4f) {
+      return;
+   }
+   const rtm::vector4f heel = rtm::vector_sub(ankle, rtm::vector_mul(up, std::max(heelDepth, 0.0f)));
+   const rtm::vector4f toeFromHeel = rtm::vector_sub(toe, heel);
+   const float y = rtm::vector_dot3(toeFromHeel, up);
+   const rtm::vector4f across = rtm::vector_sub(toeFromHeel, rtm::vector_mul(up, y));
+   const float d = rtm::vector_length3(across);
+   float turn = 0.0f;
+   float lift = missing;
+   rtm::quatf worldTurn = rtm::quat_identity();
+   if (d > 1e-4f) {
+      // Turning about across × up raises what is ahead of the heel.
+      const float r = std::sqrt((d * d) + (y * y));
+      const float alpha = std::atan2(y, d);
+      const float wanted = y + missing;
+      turn = std::clamp((wanted >= r ? std::numbers::pi_v<float> * 0.5f : std::asin(wanted / r)) - alpha, 0.0f, std::max(maxAngle, 0.0f));
+      lift = std::max(wanted - (r * std::sin(alpha + turn)), 0.0f);
+      worldTurn = rtm::quat_from_axis_angle(rtm::vector_normalize3(rtm::vector_cross3(across, up)), turn);
+   }
+   const rtm::vector4f placed = rtm::vector_add(rtm::vector_add(heel, rtm::quat_mul_vector3(rtm::vector_sub(ankle, heel), worldTurn)), rtm::vector_mul(up, lift));
+   target = WorldToModelPoint(skeletonWorld, placed);
+   rotation = rtm::quat_normalize(rtm::quat_mul(rotation, WorldToModelRotation(skeletonWorld, worldTurn)));
+}
+
+
+// The legs' names and bone counts as the component has them, flattened (foot, root, toe, foot,
+// root, toe, ...) to compare with what a Body was resolved from.
 bool
 IsResolvedFrom(const std::vector<std::string>& legNames, const std::vector<uint32_t>& boneCounts, const FootPlacement& placement) {
-   if (legNames.size() != placement.Legs.size() * 2 || boneCounts.size() != placement.Legs.size()) {
+   if (legNames.size() != placement.Legs.size() * 3 || boneCounts.size() != placement.Legs.size()) {
       return false;
    }
    for (std::size_t i = 0; i < placement.Legs.size(); ++i) {
       const FootPlacementLeg& leg = placement.Legs[i];
-      if (legNames[i * 2] != leg.Foot || legNames[i * 2 + 1] != leg.Root || boneCounts[i] != leg.BoneCount) {
+      if (legNames[i * 3] != leg.Foot || legNames[i * 3 + 1] != leg.Root || legNames[i * 3 + 2] != leg.Toe || boneCounts[i] != leg.BoneCount) {
          return false;
       }
    }
@@ -167,6 +203,7 @@ FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const S
    for (const FootPlacementLeg& leg : placement.Legs) {
       body.legNames.push_back(leg.Foot);
       body.legNames.push_back(leg.Root);
+      body.legNames.push_back(leg.Toe);
       body.boneCounts.push_back(leg.BoneCount);
    }
 
@@ -185,6 +222,18 @@ FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const S
       if (!root) {
          problem = std::format("The skeleton has no root joint '{}'", leg.Root);
          break;
+      }
+      std::optional<uint16_t> toe;
+      if (!leg.Toe.empty()) {
+         toe = skeleton.FindJoint(leg.Toe);
+         if (!toe) {
+            problem = std::format("The skeleton has no toe joint '{}'", leg.Toe);
+            break;
+         }
+         if (!IsAncestor(parents, *foot, *toe)) {
+            problem = std::format("The toe '{}' is not below the foot '{}'", leg.Toe, leg.Foot);
+            break;
+         }
       }
       const uint32_t boneCount = std::max(leg.BoneCount, 2u);
       uint16_t top = *foot;
@@ -216,7 +265,7 @@ FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const S
       if (girdle == body.girdles.end()) {
          body.girdles.push_back(*root);
       }
-      legs.push_back({.chain = std::move(chain), .girdle = girdleIndex, .isTwoBone = isTwoBone});
+      legs.push_back({.chain = std::move(chain), .toe = toe, .girdle = girdleIndex, .isTwoBone = isTwoBone});
    }
 
    // The body joint: the lowest joint at or above every girdle's root, found by climbing from the
@@ -246,6 +295,9 @@ FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const S
    body.rays.resize(body.legs.size());
    body.offsets.resize(body.legs.size());
    body.normals.resize(body.legs.size());
+   body.toeRays.resize(body.legs.size());
+   body.toeOffsets.resize(body.legs.size());
+   body.animatedToes.resize(body.legs.size());
    body.girdleSamples.resize(body.girdles.size());
    body.girdleCentres.resize(body.girdles.size());
    body.animatedFeet.resize(body.legs.size());
@@ -265,6 +317,7 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
       placement.GroundedLegCount = 0;
       for (FootPlacementLeg& leg : placement.Legs) {
          leg.IsGrounded = false;
+         leg.IsToeGrounded = false;
       }
       float weight = std::clamp(placement.Weight, 0.0f, 1.0f);
       float lowering = std::max(placement.BodyLowering, 0.0f);
@@ -305,30 +358,44 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
       Character character{.placement = &placement, .pose = &pose, .body = &body, .parents = skeletonAsset->skeleton.GetParents(), .skeletonWorld = scene.ComputeWorldTransform(skeletonEntity), .origin = characterWorld.Translation, .rotation = characterWorld.Rotation, .weight = weight, .lowering = lowering};
       const rtm::vector4f up = rtm::quat_mul_vector3(s_YAxis, characterWorld.Rotation);
       const uint32_t layerMask = physics.GetCollisionLayers().GetCollisionMask(placement.Layer);
-      for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
-         const rtm::vector4f foot = ModelToWorldPoint(character.skeletonWorld, pose.ModelPose[body.legs[leg].chain.joints.back()].translation);
-         // From RayHeight above the foot down to RayDepth below the character's feet, not below
-         // the foot: a foot high in its swing (a run's back kick, over the steps below) must
-         // still find the ground under it. A miss would send that foot, and the body following
-         // it, back to the flat for a frame, and the next hit back again: visible jerking.
-         const float footHeight = rtm::vector_dot3(rtm::vector_sub(foot, character.origin), up);
-         const float rayLength = std::max(placement.RayHeight, 0.0f) + std::max(footHeight + std::max(placement.RayDepth, 0.0f), 0.0f);
-         FootPlacementRay& ray = body.rays[leg];
-         ray.origin = rtm::vector_add(foot, rtm::vector_mul(up, std::max(placement.RayHeight, 0.0f)));
+      // Casts a ray down under a point, from RayHeight above it down to RayDepth below the
+      // character's feet, not below the point: a foot high in its swing (a run's back kick, over
+      // the steps below) must still find the ground under it. A miss would send that foot, and
+      // the body following it, back to the flat for a frame, and the next hit back again: visible
+      // jerking. Returns the ground's height above the character's feet: how far the point moves.
+      const auto castDown = [&](const rtm::vector4f& point, FootPlacementRay& ray) -> std::optional<float> {
+         const float height = rtm::vector_dot3(rtm::vector_sub(point, character.origin), up);
+         const float rayLength = std::max(placement.RayHeight, 0.0f) + std::max(height + std::max(placement.RayDepth, 0.0f), 0.0f);
+         ray.origin = rtm::vector_add(point, rtm::vector_mul(up, std::max(placement.RayHeight, 0.0f)));
          ray.end = rtm::vector_sub(ray.origin, rtm::vector_mul(up, rayLength));
          ray.normal = up;
          ray.hit.reset();
-         body.offsets[leg].reset();
-         body.normals[leg] = up;
          // The character's own colliders (its CharacterController) are not ground.
-         if (const std::optional<PhysicsHit> hit = physics.CastRay(ray.origin, rtm::vector_neg(up), rayLength, entity, layerMask)) {
-            ray.hit = hit->point;
-            ray.normal = hit->normal;
-            // The ground's height above the character's feet: how far the foot moves.
-            body.offsets[leg] = rtm::vector_dot3(rtm::vector_sub(hit->point, character.origin), up);
-            body.normals[leg] = hit->normal;
+         const std::optional<PhysicsHit> hit = physics.CastRay(ray.origin, rtm::vector_neg(up), rayLength, entity, layerMask);
+         if (!hit) {
+            return std::nullopt;
+         }
+         ray.hit = hit->point;
+         ray.normal = hit->normal;
+         return rtm::vector_dot3(rtm::vector_sub(hit->point, character.origin), up);
+      };
+      for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+         // Under the foot as the animation has it, or as far towards gameplay's target as that is
+         // blended in, the toe moving with it.
+         const FootPlacementLeg& state = placement.Legs[leg];
+         const rtm::vector4f animated = ModelToWorldPoint(character.skeletonWorld, pose.ModelPose[body.legs[leg].chain.joints.back()].translation);
+         const float targetWeight = std::clamp(state.TargetWeight, 0.0f, 1.0f);
+         const rtm::vector4f shift = rtm::vector_mul(rtm::vector_sub(state.TargetPosition, animated), targetWeight);
+         body.offsets[leg] = castDown(rtm::vector_add(animated, shift), body.rays[leg]);
+         body.normals[leg] = body.offsets[leg] ? body.rays[leg].normal : up;
+         if (body.offsets[leg]) {
             placement.Legs[leg].IsGrounded = true;
             ++placement.GroundedLegCount;
+         }
+         body.toeOffsets[leg].reset();
+         if (const std::optional<uint16_t> toe = body.legs[leg].toe) {
+            body.toeOffsets[leg] = castDown(rtm::vector_add(ModelToWorldPoint(character.skeletonWorld, pose.ModelPose[*toe].translation), shift), body.toeRays[leg]);
+            placement.Legs[leg].IsToeGrounded = body.toeOffsets[leg].has_value();
          }
       }
       m_Characters.push_back(character);
@@ -369,6 +436,7 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
    for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
       FootPlacementLeg& state = placement.Legs[leg];
       state.Offset += (body.offsets[leg].value_or(0.0f) - state.Offset) * footFactor;
+      state.ToeOffset += (body.toeOffsets[leg].value_or(body.offsets[leg].value_or(0.0f)) - state.ToeOffset) * footFactor;
       // A normal more than a right angle from the last (the component's default, world up, on a
       // character standing on a ceiling) is taken at once: blending towards its opposite would
       // stall, as the blend shrinks towards nothing rather than turning.
@@ -389,8 +457,17 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
    }
    centre = rtm::vector_div(centre, rtm::vector_set(static_cast<float>(body.girdles.size())));
    for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+      // A gameplay target wants the body lowered by how far below the animated foot it is.
+      const FootPlacementLeg& state = placement.Legs[leg];
+      const float targetWeight = std::clamp(state.TargetWeight, 0.0f, 1.0f);
+      float legOffset = body.offsets[leg].value_or(0.0f);
+      if (targetWeight > 0.0f) {
+         const rtm::vector4f animated = ModelToWorldPoint(skeletonWorld, pose[body.legs[leg].chain.joints.back()].translation);
+         const float below = rtm::vector_dot3(rtm::vector_sub(state.TargetPosition, animated), up);
+         legOffset += (below - legOffset) * targetWeight;
+      }
       float& offset = body.girdleSamples[body.legs[leg].girdle].offset;
-      offset = std::min(offset, body.offsets[leg].value_or(0.0f));
+      offset = std::min(offset, legOffset);
    }
    const BodyPlane plane = FitBodyPlane(body.girdleSamples);
    const float maxTilt = std::max(placement.MaxBodyTilt, 0.0f);
@@ -403,6 +480,9 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
    // Where the animation put each foot, before the body moves it.
    for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
       body.animatedFeet[leg] = pose[body.legs[leg].chain.joints.back()];
+      if (const std::optional<uint16_t> toe = body.legs[leg].toe) {
+         body.animatedToes[leg] = pose[*toe];
+      }
    }
 
    // Move the body joint, and everything hanging from it: turned about the girdles' centre onto
@@ -434,10 +514,29 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
       const rtm::vector4f animatedWorld = ModelToWorldPoint(skeletonWorld, body.animatedFeet[leg].translation);
       const float height = rtm::vector_dot3(rtm::vector_sub(animatedWorld, character.origin), up);
       const float lift = height > 0.0f ? height * (1.0f / std::cos(rtm::quat_get_angle(tilt)) - 1.0f) : 0.0f;
-      const rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(up, (state.Offset + lift) * weight)));
+      rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(up, (state.Offset + lift) * weight)));
       // The foot keeps its animated rotation, turned by the ground's tilt, by weight.
       const rtm::quatf modelTilt = WorldToModelRotation(skeletonWorld, rtm::quat_lerp(rtm::quat_identity(), tilt, weight));
-      const rtm::quatf targetRotation = rtm::quat_normalize(rtm::quat_mul(body.animatedFeet[leg].rotation, modelTilt));
+      rtm::quatf targetRotation = rtm::quat_normalize(rtm::quat_mul(body.animatedFeet[leg].rotation, modelTilt));
+      // Gameplay's target, exactly as given, by its weight (see "Gameplay targets").
+      const float targetWeight = std::clamp(state.TargetWeight, 0.0f, 1.0f);
+      if (targetWeight > 0.0f) {
+         target = rtm::vector_lerp(target, WorldToModelPoint(skeletonWorld, state.TargetPosition), targetWeight);
+         // A world rotation in model space: the target's, then the skeleton's turned back.
+         rtm::quatf modelRotation = rtm::quat_normalize(rtm::quat_mul(rtm::quat_normalize(state.TargetRotation), rtm::quat_conjugate(skeletonWorld.Rotation)));
+         if (rtm::quat_dot(modelRotation, targetRotation) < 0.0f) {
+            modelRotation = rtm::quat_neg(modelRotation);
+         }
+         targetRotation = rtm::quat_normalize(rtm::quat_lerp(targetRotation, modelRotation, targetWeight));
+      }
+      if (resolved.toe) {
+         // The toe belongs as far above the ground under it as the animation had it above the
+         // flat, by weight; the heel is where the sole is, straight below the ankle.
+         const rtm::vqvf& animatedToe = body.animatedToes[leg];
+         const float toeHeight = rtm::vector_dot3(rtm::vector_sub(ModelToWorldPoint(skeletonWorld, animatedToe.translation), character.origin), up);
+         const rtm::vector4f toeFromAnkle = rtm::quat_mul_vector3(rtm::vector_sub(animatedToe.translation, body.animatedFeet[leg].translation), rtm::quat_conjugate(body.animatedFeet[leg].rotation));
+         KeepToeAbove(skeletonWorld, character.origin, up, toeFromAnkle, std::max(height, 0.0f), toeHeight + (state.ToeOffset * weight), placement.MaxFootAngle, target, targetRotation);
+      }
 
       body.chainBefore.clear();
       for (const uint16_t joint : joints) {
@@ -471,7 +570,14 @@ FootPlacementSystem::Inspect(const Scene& scene, const Entity entity) const {
    if (found == m_Bodies.end() || found->second.legs.empty()) {
       return {};
    }
-   return found->second.rays;
+   const Body& body = found->second;
+   std::vector<FootPlacementRay> rays = body.rays;
+   for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
+      if (body.legs[leg].toe) {
+         rays.push_back(body.toeRays[leg]);
+      }
+   }
+   return rays;
 }
 
 }

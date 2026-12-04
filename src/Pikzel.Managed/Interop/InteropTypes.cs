@@ -288,6 +288,8 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, int> PlayAudio;
    public delegate* unmanaged<void*, ulong, int> StopAudio;
    public delegate* unmanaged<void*, ulong, int*, int> IsAudioPlaying;
+
+   public delegate* unmanaged<void*, ulong, int, Vector3*, Quaternion*, float, int> SetFootPlacementTarget;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
