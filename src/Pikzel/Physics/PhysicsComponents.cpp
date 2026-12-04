@@ -323,6 +323,7 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
       .Field<&FootPlacement::BodySpeed>("bodySpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&FootPlacement::FootSpeed>("footSpeed", {.min = 0.0f, .max = 100.0f, .speed = 0.1f, .unit = "1/s"})
       .Field<&FootPlacement::Weight>("weight", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&FootPlacement::BodyLowering>("bodyLowering", {.min = 0.0f, .max = 2.0f, .speed = 0.01f, .unit = "m"})
       .Field<&FootPlacement::BodyOffset>("bodyOffset", {.unit = "m", .isSaved = false, .isEditable = false})
       .Field<&FootPlacement::BodyPitch>("bodyPitch", {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false})
       .Field<&FootPlacement::BodyRoll>("bodyRoll", {.hint = FieldHint::Angle, .isSaved = false, .isEditable = false})

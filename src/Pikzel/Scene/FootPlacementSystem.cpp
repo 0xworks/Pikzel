@@ -267,11 +267,14 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
          leg.IsGrounded = false;
       }
       float weight = std::clamp(placement.Weight, 0.0f, 1.0f);
+      float lowering = std::max(placement.BodyLowering, 0.0f);
       if (const Ragdoll* ragdoll = scene.TryGet<const Ragdoll>(entity)) {
          // Whatever of the pose is the ragdoll's, physics placed.
-         weight *= 1.0f - std::clamp(ragdoll->Weight, 0.0f, 1.0f);
+         const float animated = 1.0f - std::clamp(ragdoll->Weight, 0.0f, 1.0f);
+         weight *= animated;
+         lowering *= animated;
       }
-      if (weight <= 1e-4f) {
+      if (weight <= 1e-4f && lowering <= 1e-4f) {
          return;
       }
       const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
@@ -299,7 +302,7 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
       }
 
       const Transform characterWorld = scene.ComputeWorldTransform(entity);
-      Character character{.placement = &placement, .pose = &pose, .body = &body, .parents = skeletonAsset->skeleton.GetParents(), .skeletonWorld = scene.ComputeWorldTransform(skeletonEntity), .origin = characterWorld.Translation, .rotation = characterWorld.Rotation, .weight = weight};
+      Character character{.placement = &placement, .pose = &pose, .body = &body, .parents = skeletonAsset->skeleton.GetParents(), .skeletonWorld = scene.ComputeWorldTransform(skeletonEntity), .origin = characterWorld.Translation, .rotation = characterWorld.Rotation, .weight = weight, .lowering = lowering};
       const rtm::vector4f up = rtm::quat_mul_vector3(s_YAxis, characterWorld.Rotation);
       const uint32_t layerMask = physics.GetCollisionLayers().GetCollisionMask(placement.Layer);
       for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
@@ -407,7 +410,10 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
    const rtm::vector4f bodyNormal = rtm::vector_normalize3(rtm::vector_add(up, rtm::vector_add(rtm::vector_mul(xAxis, -std::tan(placement.BodyRoll)), rtm::vector_mul(zAxis, -std::tan(placement.BodyPitch)))), up);
    const rtm::quatf bodyTilt = WorldToModelRotation(skeletonWorld, rtm::quat_normalize(rtm::quat_lerp(rtm::quat_identity(), ShortestArc(up, bodyNormal), weight)));
    const rtm::vector4f pivot = WorldToModelPoint(skeletonWorld, centre);
-   const rtm::vector4f bodyShift = WorldToModelVector(skeletonWorld, rtm::vector_mul(up, placement.BodyOffset * weight));
+   // Gameplay's lowering is added after the weight: the feet are held by the IK below whatever
+   // the weight, as they are aimed at where the animation put them, moved by weight times the
+   // ground's offset.
+   const rtm::vector4f bodyShift = WorldToModelVector(skeletonWorld, rtm::vector_mul(up, (placement.BodyOffset * weight) - character.lowering));
    const uint16_t bodyJoint = body.bodyJoint;
    for (std::size_t joint = bodyJoint; joint < pose.size(); ++joint) {
       if (joint == bodyJoint || IsAncestor(character.parents, bodyJoint, static_cast<uint16_t>(joint))) {
