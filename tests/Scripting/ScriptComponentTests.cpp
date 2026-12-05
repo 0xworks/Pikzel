@@ -462,4 +462,6 @@ TEST_CASE("Scripts drive an Animator's graph inputs and triggers", "[Scripting]"
    CHECK(std::abs(rtm::quat_get_x(animator.QuaternionInputs.at("Aim")) - std::sin(0.125f)) < 1e-5f);
    CHECK(std::ranges::contains(animator.Triggers, std::string("Jump")));
    CHECK(animator.Targets.at("Hand") == scene.Get<const Id>(lamp));
+   CHECK(rtm::vector_get_z(animator.TargetTransforms.at("Grip").Translation) == 6.0f);
+   CHECK_FALSE(animator.TargetTransforms.contains("Dropped"));
 }
