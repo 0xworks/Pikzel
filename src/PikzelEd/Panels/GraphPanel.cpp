@@ -482,6 +482,11 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
          const std::string& current = machine.states[*state.currentState].name;
          debug.text = state.nextState ? std::format("{} to {}, {:.0f}%", current, machine.states[*state.nextState].name, state.transitionProgress * 100.0f) : state.isFinished ? std::format("{} (finished)", current)
                                                                                                                                                                                : current;
+         // An inertialized transition has already switched: what is left is the offset decaying.
+         const std::string inertializing = state.inertialization ? std::format("inertializing, {:.0f}%", state.inertializationProgress * 100.0f) : std::string();
+         if (!inertializing.empty()) {
+            debug.text += std::format(" ({})", inertializing);
+         }
          // The current state's title bar is tinted, and a transition is lit only while it runs: the link
          // it was authored as, from its state, or from Any State, to the state being entered.
          // Every other transition is drawn as not in use, as it is only a way the machine could go.
@@ -540,6 +545,9 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
                // After an interruption, what is left is the pose the machine showed then, held.
                appendText(stateDebug, state.nextState ? (state.isFromHeldPose ? "Leaving, held after an interruption" : "Leaving") : state.isFinished ? "Current, finished"
                                                                                                                                                       : "Current");
+               if (!inertializing.empty()) {
+                  appendText(stateDebug, inertializing);
+               }
             } else if (state.nextState && s == *state.nextState) {
                stateDebug.weight = state.weight * state.transitionProgress;
                appendText(stateDebug, std::format("Entering, {:.0f}%", state.transitionProgress * 100.0f));

@@ -30,6 +30,8 @@ target_sources(
       Animation/ClipContacts.h
       Animation/ClipContacts.cpp
       Animation/Clip.cpp
+      Animation/Inertialization.h
+      Animation/Inertialization.cpp
       Animation/Playback.h
       Animation/Playback.cpp
       Animation/MotionWarping.h

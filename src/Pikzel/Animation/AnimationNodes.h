@@ -448,6 +448,17 @@ enum class TransitionTest : uint8_t {
    Less,
 };
 
+// How a transition takes the machine from one state's pose to the next.
+enum class TransitionBlend : uint8_t {
+   // Both states play for the duration, and their poses are blended linearly from one to the
+   // other.
+   CrossFade,
+   // The state entered takes over at once, and the difference between the pose last shown and
+   // its pose, with the velocity the pose had, decays to nothing over the duration (see
+   // Inertialization.h). The state left stops.
+   Inertialize,
+};
+
 // One test of a graph input.
 struct TransitionCondition {
    // The graph input, by name.
@@ -477,14 +488,22 @@ struct TransitionConditionGroup {
 // is not At End would fire as soon as its state was entered, so it is refused, and so is an empty
 // group, which would always hold and make the other groups pointless.
 //
-// While it runs, both states play, and their poses are cross-faded linearly over the duration.
-// Unless it is Interruptible, once it starts, it finishes, and the state it enters decides what
-// happens next. An Interruptible one lets the transitions out of the state it enters (and those
-// of Any State) start while it runs: a jump can start halfway through a walk to a run. The
-// transition that interrupts it fades from the pose the machine last showed, held still.
+// A cross-fade (the default) plays both states while it runs, and blends their poses linearly over
+// the duration. Unless it is Interruptible, once it starts, it finishes, and the state it enters
+// decides what happens next. An Interruptible one lets the transitions out of the state it enters
+// (and those of Any State) start while it runs: a jump can start halfway through a walk to a run.
+// The transition that interrupts it fades from the pose the machine last showed, held still.
+//
+// An inertialized transition switches to the state it enters at once, and carries the pose's
+// offset from it, and the pose's velocity, on into that state's pose, decaying to nothing over
+// the duration. Nothing is left running to interrupt, so the state entered's transitions can
+// start straight away, Interruptible or not, and At End waits for the very end of the state it
+// leaves, as nothing of that state is shown once it starts.
 struct AnimationTransition {
-   // How long the cross-fade takes, in seconds. 0 switches at once.
+   // How long the cross-fade, or the inertialized offset's decay, takes, in seconds. 0 switches
+   // at once.
    float Duration = 0.2f;
+   TransitionBlend Blend = TransitionBlend::CrossFade;
    // Whether the state entered starts at the normalized time the state it leaves is at, rather
    // than at its start: a walk to a run, keeping the feet in step.
    bool IsSynchronised = false;
