@@ -177,6 +177,7 @@ private:
    // to m_RootPlacement.
    void MoveRoot(const rtm::vqvf& motion);
    // Forgets how far the character has moved, and its trail.
+   void MirrorPreview();
    void ResetRootMotion();
    // Ages the trail by deltaTime seconds, drops a breadcrumb when one is due, and lets go of the
    // ones that have faded away.
@@ -224,6 +225,10 @@ private:
    float m_Ev100 = 15.0f;
    bool m_IsGridVisible = true;
    bool m_IsSkeletonViewEnabled = false;
+   // Shows the clip as a mirrored Play Clip plays it, left for right (see Animation/Mirror.h):
+   // only the preview, as the clip's warp windows, contacts and events stay as authored.
+   bool m_IsMirrored = false;
+   std::vector<rtm::vqvf> m_MirroredPose;
 
    // Root motion, shown by moving the grid rather than the character (see the class comment).
    struct Breadcrumb {

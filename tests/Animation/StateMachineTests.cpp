@@ -1067,6 +1067,55 @@ TEST_CASE("Any State's transitions fire from whichever state the machine is in",
 }
 
 
+TEST_CASE("An inertialized Any State transition on a trigger restarts the state the machine is in", "[animation][graph][states][inertialization]") {
+   StateMachineFixture fixture;
+   fixture.AddTriggerInput("step");
+   fixture.AddBoolInput("hit");
+   const pk::NodeId idle = fixture.AddClipState("Idle", s_WalkId);
+   const pk::NodeId step = fixture.AddClipState("Step", s_StrafeId);
+   const pk::NodeId anyState = pk::CreateNode(fixture.States(), fixture.registry, pk::AnyStateNodeType);
+   fixture.SetEntry(idle);
+   pk::AnimationTransition onStep = WhenOn("step", 0.1f);
+   onStep.Blend = pk::TransitionBlend::Inertialize;
+   fixture.AddLink(fixture.States(), {anyState, "out"}, {step, "in"}, onStep);
+   // On a Bool, held, it would restart the state on every update, so it never does.
+   pk::AnimationTransition onHit = WhenOn("hit", 0.1f);
+   onHit.Blend = pk::TransitionBlend::Inertialize;
+   fixture.AddLink(fixture.States(), {anyState, "out"}, {idle, "in"}, onHit);
+
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   const pk::AnimationStateMachine& machine = compiled->GetStateMachines()[0];
+   const Clips clips;
+   pk::AnimationGraphInstance instance(*compiled);
+   const auto stepTime = [&] {
+      return *instance.InspectNodes()[machine.states[1].node].time;
+   };
+
+   instance.SetInput("step", true);
+   instance.Update(clips.For(instance), 0.1f);
+   REQUIRE(InspectMachine(instance).currentState == 1u);
+   instance.Update(clips.For(instance), 0.2f);
+   CHECK_THAT(stepTime(), WithinAbs(0.3f, s_Tolerance));
+
+   // Fired again in the step, it starts the step again.
+   instance.SetInput("step", true);
+   instance.Update(clips.For(instance), 0.1f);
+   CHECK(InspectMachine(instance).currentState == 1u);
+   CHECK_THAT(stepTime(), WithinAbs(0.1f, s_Tolerance));
+   const std::span<const pk::AnimationGraphEvent> events = instance.GetEvents();
+   CHECK(std::ranges::count(events, pk::AnimationGraphEventKind::StateEntered, &pk::AnimationGraphEvent::kind) == 1);
+
+   // A held Bool does not restart the state it leads to.
+   instance.SetInput("hit", true);
+   instance.Update(clips.For(instance), 0.1f);
+   REQUIRE(InspectMachine(instance).currentState == 0u);
+   instance.Update(clips.For(instance), 0.1f);
+   CHECK(instance.GetEvents().empty());
+}
+
+
 TEST_CASE("A state machine reports Any State links it cannot compile", "[animation][graph][states]") {
    StateMachineFixture fixture;
    const pk::NodeId idle = fixture.AddClipState("Idle", s_WalkId);

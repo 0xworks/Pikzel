@@ -1,4 +1,5 @@
 #include "Pikzel/Animation/MotionWarping.h"
+#include "Pikzel/Animation/Mirror.h"
 
 #include <rtm/packing/quatf.h>
 #include <rtm/quatf.h>
@@ -97,7 +98,7 @@ FindWarpWindow(const Clip& clip, const PlaybackSpan& span) {
 
 
 rtm::vqvf
-WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpan& span, const rtm::vqvf& motion, const rtm::vqvf& target) {
+WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpan& span, const rtm::vqvf& motion, const rtm::vqvf& target, const bool isMirrored) {
    const float duration = clip.GetDuration();
    if (!clip.HasRootMotion() || span.isBackwards || span.loopCount != 0 || !(duration > 0.0f)) {
       return motion;
@@ -121,14 +122,17 @@ WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpa
    // Where the rest of the window, played as authored, would leave the character, relative to
    // where it is now.
    const rtm::vqvf inverseStart = rtm::vqv_inverse(SampleRootMotion(clip, start));
-   const rtm::vqvf authored = rtm::vqv_mul(SampleRootMotion(clip, to), inverseStart);
+   // Mirroring changes neither the distances nor the angle MeasureRootPath measures below, only
+   // which way they go.
+   const rtm::vqvf asAuthored = rtm::vqv_mul(SampleRootMotion(clip, to), inverseStart);
+   const rtm::vqvf authored = isMirrored ? MirrorTransform(asAuthored) : asAuthored;
 
    // A contact's target is where the joint lands: the root must end its offset back from there,
    // as the character will then face (see "Contacts" in MotionWarping.h).
    rtm::vector4f targetTranslation = target.translation;
    if (!window.contactJoint.empty()) {
       const rtm::quatf facing = window.isRotationWarped ? rtm::quat_normalize(target.rotation) : authored.rotation;
-      const rtm::vector4f offset = rtm::vector_set(window.contactOffset[0], window.contactOffset[1], window.contactOffset[2], 0.0f);
+      const rtm::vector4f offset = rtm::vector_set(isMirrored ? -window.contactOffset[0] : window.contactOffset[0], window.contactOffset[1], window.contactOffset[2], 0.0f);
       targetTranslation = rtm::vector_sub(targetTranslation, rtm::quat_mul_vector3(offset, facing));
    }
    const RootPath remainingPath = MeasureRootPath(clip, inverseStart, from, to);

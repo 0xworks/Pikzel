@@ -205,11 +205,13 @@ struct AnimationGraphEvent {
 // GetClips()[clip]), the window, as an index into that clip's warp windows, and the stretch of
 // the clip that played. Only clips whose root motion the graph uses report their windows: those
 // laid over a base by a Layered Blend, Additive or One Shot do not, as their movement is not
-// the character's.
+// the character's. A clip played mirrored reports that it was, so that the window's contact is
+// mirrored too (see WarpRootMotion).
 struct AnimationGraphWarp {
    uint32_t clip = 0;
    uint32_t window = 0;
    PlaybackSpan span;
+   bool isMirrored = false;
 };
 
 // What an IK node did in the last evaluation.
@@ -473,6 +475,7 @@ private:
    std::optional<uint32_t> FindTransition(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime) const;
    // Whether any of a transition's condition groups holds, or it has none.
    bool IsAnyGroupTrue(const AnimationStateMachine& machine, const AnimationStateTransition& transition) const;
+   bool IsRestart(const AnimationStateMachine& machine, const AnimationStateTransition& transition) const;
    bool IsConditionTrue(const AnimationTransitionCondition& condition) const;
    // The state a machine starts in: the first of its Entry node's choices whose conditions hold,
    // or its default.
@@ -493,6 +496,8 @@ private:
    std::optional<float> GetRate(uint32_t index, std::span<const Clip* const> clips) const;
    // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
    rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
+   // Whether a Play Clip's Mirror flag is on.
+   bool IsMirrored(const AnimationGraphNode& node) const;
    void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
    void EvaluateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
    // Adds a State Machine's inertialized offset to the pose it shows, measuring it first if its
@@ -541,6 +546,8 @@ private:
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
    // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;
+   // Room for MirrorPose to work in: two transforms per joint.
+   std::vector<rtm::vqvf> m_MirrorScratch;
    // Each IK node's last solve, at its node's ik index, and the chain being solved, kept between
    // evaluations so that they allocate only once.
    std::vector<AnimationIKState> m_IKStates;

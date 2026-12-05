@@ -48,6 +48,10 @@ inline constexpr uint32_t NoAnimationNode = std::numeric_limits<uint32_t>::max()
 // No bone mask: a node with none applies to every joint.
 inline constexpr uint32_t NoBoneMask = std::numeric_limits<uint32_t>::max();
 
+// No value slot: for a flag that is never set, such as the Mirror of a Play Clip that always
+// plays its clip as authored.
+inline constexpr uint32_t NoAnimationValue = std::numeric_limits<uint32_t>::max();
+
 enum class AnimationNodeKind : uint8_t {
    PlayClip,
    SampleClip,
@@ -85,6 +89,10 @@ struct AnimationGraphNode {
    // not zero. A slot rather than a flag, so that gameplay can turn synchronisation on and off
    // through a Bool graph input. Unused by the others.
    uint32_t sync = 0;
+   // The value slot of a Play Clip's or Sample Clip's Mirror flag (see Mirror.h), which is on
+   // while the slot is not zero, or NoAnimationValue for a clip never mirrored, which most are.
+   // Unused by the others.
+   uint32_t mirror = NoAnimationValue;
    // The two input poses of a node that takes poses, as indices of nodes, which always come
    // before it: a Layered Blend's base and layer, an Additive's base and additive pose, a One
    // Shot's base and action. The first is always the one a weight of 0 gives. An IK node has only

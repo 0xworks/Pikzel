@@ -671,7 +671,7 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
             const Clip& clip = *player.clips[warp.clip];
             const ClipWarpWindow& window = clip.GetWarpWindows()[warp.window];
             if (const std::optional<rtm::vqvf> target = FindWarpTarget(scene, animator, character.entity, character.skeletonEntity, window.name)) {
-               animator.RootMotion = WarpRootMotion(clip, window, warp.span, animator.RootMotion, *target);
+               animator.RootMotion = WarpRootMotion(clip, window, warp.span, animator.RootMotion, *target, warp.isMirrored);
                break;
             }
          }

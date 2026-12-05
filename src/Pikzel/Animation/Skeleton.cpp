@@ -10,6 +10,34 @@
 
 namespace Pikzel {
 
+namespace {
+
+// The name of the joint on the other side of the body from the joint named name, by the naming
+// conventions Skeleton::GetMirrorJoints lists; empty if the name follows none of them.
+std::string
+GetMirrorName(const std::string_view name) {
+   static constexpr std::pair<std::string_view, std::string_view> suffixes[] = {{"_l", "_r"}, {"_L", "_R"}, {".l", ".r"}, {".L", ".R"}};
+   for (const auto& [left, right] : suffixes) {
+      for (const auto& [from, to] : {std::pair(left, right), std::pair(right, left)}) {
+         if (name.size() > from.size() && name.ends_with(from)) {
+            return std::string(name.substr(0, name.size() - from.size())).append(to);
+         }
+      }
+   }
+   static constexpr std::pair<std::string_view, std::string_view> words[] = {{"Left", "Right"}, {"left", "right"}};
+   for (const auto& [left, right] : words) {
+      for (const auto& [from, to] : {std::pair(left, right), std::pair(right, left)}) {
+         if (const std::size_t at = name.find(from); at != std::string_view::npos) {
+            return std::string(name.substr(0, at)).append(to).append(name.substr(at + from.size()));
+         }
+      }
+   }
+   return {};
+}
+
+}
+
+
 Skeleton::Skeleton(std::vector<std::string> jointNames, std::vector<uint16_t> parents, std::vector<rtm::vqvf> restPose)
 : m_JointNames(std::move(jointNames))
 , m_Parents(std::move(parents))
@@ -58,6 +86,13 @@ Skeleton::Skeleton(std::vector<std::string> jointNames, std::vector<uint16_t> pa
          m_JointLengths[i] = 0.0f;
       }
    }
+
+   m_MirrorJoints.resize(jointCount);
+   for (std::size_t i = 0; i < jointCount; ++i) {
+      const std::string partnerName = GetMirrorName(m_JointNames[i]);
+      const std::optional<uint16_t> partner = partnerName.empty() ? std::nullopt : FindJoint(partnerName);
+      m_MirrorJoints[i] = partner.value_or(static_cast<uint16_t>(i));
+   }
 }
 
 
@@ -100,6 +135,12 @@ Skeleton::GetInverseModelRestPose() const {
 std::span<const float>
 Skeleton::GetJointLengths() const {
    return m_JointLengths;
+}
+
+
+std::span<const uint16_t>
+Skeleton::GetMirrorJoints() const {
+   return m_MirrorJoints;
 }
 
 

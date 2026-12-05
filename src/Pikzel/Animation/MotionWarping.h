@@ -95,9 +95,13 @@ std::optional<uint32_t> FindWarpWindow(const Clip& clip, const PlaybackSpan& spa
 // instead (see "Contacts" above). A window that does not warp translation, or rotation, leaves that part of motion
 // as it is.
 //
+// For a clip played mirrored (see Mirror.h), isMirrored says so: motion is then the mirrored
+// clip's, and the window's own movement and its contact's offset are mirrored to match, so that
+// the contact is the other side's joint (the left foot for a window authored on the right).
+//
 // Returns motion unchanged if the clip has no root motion, or the span is not in the window
 // (see FindWarpWindow).
-rtm::vqvf WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpan& span, const rtm::vqvf& motion, const rtm::vqvf& target);
+rtm::vqvf WarpRootMotion(const Clip& clip, const ClipWarpWindow& window, const PlaybackSpan& span, const rtm::vqvf& motion, const rtm::vqvf& target, bool isMirrored = false);
 
 // The clip with the contactOffset of each of its warp windows that names a contact joint
 // measured: where the joint is at the window's end, relative to the root, as skeleton (the

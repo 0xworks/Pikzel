@@ -330,6 +330,9 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             if (node.kind == AnimationNodeKind::PlayClip) {
                m_StateCount = std::max(m_StateCount, node.state + 1);
             }
+            if (node.mirror != NoAnimationValue) {
+               checkSlot(i, node.mirror, AnimationValueType::Bool);
+            }
             break;
          case AnimationNodeKind::OneShot: {
             if (node.oneShot >= m_OneShots.size()) {
@@ -773,9 +776,11 @@ private:
          compiled.kind = AnimationNodeKind::PlayClip;
          compiled.isLooping = properties.IsLooping;
          compiled.state = m_StateCount++;
+         compiled.mirror = CompileFlag(scope, node, description, "isMirrored");
          valuePin = "speed";
       } else if (node.type == SampleClipNodeType) {
          compiled.kind = AnimationNodeKind::SampleClip;
+         compiled.mirror = CompileFlag(scope, node, description, "isMirrored");
          valuePin = "time";
       } else {
          Error(scope, node.id, {}, std::format("The animation graph compiler does not know '{}' nodes", node.type));
@@ -1143,6 +1148,7 @@ private:
          AnimationGraphNode compiled{.kind = AnimationNodeKind::PlayClip, .state = m_StateCount++, .isLooping = properties.IsLooping, .isAdditive = isAdditive, .source = states.MakePath(stateNode.id)};
          compiled.clip = CompileClip(states, stateNode, description);
          compiled.value = CompileValue(states, stateNode, description, "speed");
+         compiled.mirror = CompileFlag(states, stateNode, description, "isMirrored");
          return AddNode(std::move(compiled));
       }
 
@@ -1500,6 +1506,17 @@ private:
          return AddConstants({source.field->Get<bool>(properties) ? 1.0f : 0.0f});
       }
       return AddConstants({source.field->Get<float>(properties)});
+   }
+
+   // A Bool input that is usually off, as CompileValue compiles it, except that one left off on
+   // the node takes no slot: NoAnimationValue.
+   uint32_t CompileFlag(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName) {
+      const PinDescription& pin = *description.FindPin(pinName);
+      const InputSource source = ResolveInput(scope.graph, node.id, description, pin);
+      if (source.IsInline() && !source.field->Get<bool>(description.GetProperties(node.properties))) {
+         return NoAnimationValue;
+      }
+      return CompileValue(scope, node, description, pinName);
    }
 
    void WarnAboutUnusedNodes(const Scope& scope, const std::string_view message) {

@@ -1,5 +1,6 @@
 #include "PikzelEd/Panels/ClipViewerPanel.h"
 #include "PikzelEd/HistoryControls.h"
+#include "Pikzel/Animation/Mirror.h"
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -362,16 +363,22 @@ ClipViewerPanel::Update(const float deltaTime) {
    // stepping, moves the ground too; the Animator's update does not count it.
    const ClipAsset* clipAsset = FindClipAsset();
    const bool hasRootMotion = clipAsset && clipAsset->clip.HasRootMotion();
+   const auto moveRoot = [&](const rtm::vqvf& motion) {
+      MoveRoot(m_IsMirrored ? MirrorTransform(motion) : motion);
+   };
    if (const Animator* animator = FindAnimator(); animator && hasRootMotion && animator->Time != m_LastTime) {
-      MoveRoot(GetScrubMotion(clipAsset->clip, m_LastTime, animator->Time, animator->IsLooping));
+      moveRoot(GetScrubMotion(clipAsset->clip, m_LastTime, animator->Time, animator->IsLooping));
    }
    m_Animation.Update(m_Scene, deltaTime, false);
+   if (m_IsMirrored) {
+      MirrorPreview();
+   }
    if (const Animator* animator = FindAnimator()) {
       if (!animator->Events.empty()) {
          m_LastEvent = animator->Events.back().name;
       }
       if (hasRootMotion) {
-         MoveRoot(animator->RootMotion);
+         moveRoot(animator->RootMotion);
       }
       m_LastTime = animator->Time;
    }
@@ -461,6 +468,26 @@ ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
    // root motion never has, from 1.
    m_RootPlacement.Rotation = rtm::quat_normalize(m_RootPlacement.Rotation);
    m_RootPlacement.Scale = rtm::vector_set(1.0f);
+}
+
+
+// The animation system poses the skeleton afresh every update, so the pose it made is mirrored in
+// place, after it, in model space, as the renderer reads it. Not by the Animator, which has no
+// mirrored playback: the toggle is for looking at a clip, and nothing outside the viewer needs it.
+void
+ClipViewerPanel::MirrorPreview() {
+   const Entity skeleton = m_Scene.IsValid(m_Character) ? FindAnimatedSkeleton(m_Scene, m_Character) : Entity{};
+   if (skeleton.IsNull()) {
+      return;
+   }
+   SkeletonPose& pose = m_Scene.Get<SkeletonPose>(skeleton);
+   const SkeletonAsset* skeletonAsset = m_Animation.FindSkeleton(pose.PoseSkeleton);
+   if (skeletonAsset == nullptr || pose.ModelPose.size() != skeletonAsset->skeleton.GetJointCount()) {
+      return;
+   }
+   m_MirroredPose.resize(pose.ModelPose.size());
+   MirrorModelPose(skeletonAsset->skeleton, pose.ModelPose, m_MirroredPose);
+   std::ranges::copy(m_MirroredPose, pose.ModelPose.begin());
 }
 
 
@@ -853,6 +880,12 @@ ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
          toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
          ImGui::SameLine(0.0f, buttonSpacing);
          toggleButton("##Skeleton", DuotoneIcons::Bone, m_IsSkeletonViewEnabled, "Skeleton: draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
+         ImGui::SameLine(0.0f, buttonSpacing);
+         if (Widgets::IconButton("##Mirror", DuotoneIcons::FlipHorizontal, "Mirror: show the clip left for right, pose and root motion, as a mirrored Play Clip plays it. A quick check that the rig mirrors well: its left and right joints are paired by name, and its rest pose should be symmetric.\n\nOnly the view is mirrored: warp windows, contacts and events stay as authored.", m_IsMirrored)) {
+            m_IsMirrored = !m_IsMirrored;
+            m_RootPlacement = {};
+            m_Trail.clear();
+         }
          if (clip.HasRootMotion()) {
             ImGui::SameLine(0.0f, groupSpacing);
             toggleButton("##RootMotion", DuotoneIcons::Footprints, m_IsRootMotionVisible, "Root motion: keep the character in place and move the grid under it by the clip's root motion, leaving a trail where the root has been.");

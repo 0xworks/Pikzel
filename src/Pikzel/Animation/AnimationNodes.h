@@ -19,9 +19,13 @@
 // two sources, and are combined by blending:
 //
 //  - Play Clip plays a clip as the Animator does: its time moves on by itself, at a speed, and
-//    loops or stops at the end. It gives the graph root motion and clip events.
+//    loops or stops at the end. It gives the graph root motion and clip events. Mirrored, it
+//    plays the clip as its mirror image, left for right, root motion included (see Mirror.h),
+//    so that one vault serves either hand.
 //  - Sample Clip shows a clip at a time given to it, from a graph input or a value on the node. It
 //    has no time of its own, so, like scrubbing a clip in the clip viewer, it moves nothing and fires nothing.
+//    Mirrored, it shows the clip left for right, so that a lean or aim pose authored to one side
+//    serves the other.
 //  - Blend Space 1D and Blend Space 2D mix any number of poses, each placed at a point along one
 //    parameter or in a space of two, by where a point given to them falls among theirs: a walk,
 //    jog and run by speed, or those and their strafes by speed and direction (see BlendSpace.h).
@@ -91,6 +95,9 @@ struct PlayClipNode {
    // so that gameplay can drive it through a graph input.
    float Speed = 1.0f;
    bool IsLooping = true;
+   // Plays the clip left for right (see Mirror.h). An input, so that gameplay can choose the side
+   // as a move starts. It is read on every update, so it should not change while the clip plays.
+   bool IsMirrored = false;
 };
 
 struct SampleClipNode {
@@ -99,6 +106,8 @@ struct SampleClipNode {
    // everywhere in the animation system (see Playback.h). An input, normally linked to a
    // graph input.
    float Time = 0.0f;
+   // Shows the clip left for right (see Mirror.h). An input, so that gameplay can choose the side.
+   bool IsMirrored = false;
 };
 
 // Lays its "layer" pose over its "base" pose through a bone mask (see BoneMask.h): each joint
@@ -405,8 +414,11 @@ struct DlsIKNode {
 //  - Links out of an Any State node are transitions from whichever state the machine is in,
 //    tried before that state's own: a hit reaction or a fall that can happen in any of them,
 //    without a link from each. One to the state the machine is already in (or going to) is
-//    passed over, so the state is not restarted while its conditions hold. A machine may have
-//    any number of Any State nodes, for tidiness; their links are tried together.
+//    passed over, so the state is not restarted while its conditions hold, unless it is
+//    inertialized and every group of its conditions needs a trigger: a trigger holds for one
+//    update, so the state restarts once each time it fires, as a second step up straight after
+//    the first. A machine may have any number of Any State nodes, for tidiness; their links are
+//    tried together.
 //
 // Each state has a name, shown as its node's title and given with the events of the state being
 // entered and exited (see AnimationGraphInstance).
@@ -530,6 +542,7 @@ struct ClipStateNode {
    AssetId Clip;
    float Speed = 1.0f;
    bool IsLooping = true;
+   bool IsMirrored = false;
 };
 
 struct EntryNode {};

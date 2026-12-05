@@ -1123,6 +1123,76 @@ TEST_CASE("A graph reports the warp windows of the clips that move the character
 }
 
 
+TEST_CASE("A mirrored Play Clip plays its pose, root motion and warp windows left for right", "[animation][graph][mirror]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId play = fixture.AddPlayClip(s_StrafeId);
+   const pk::NodeId mirror = fixture.AddBoolInput("mirror", false);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {mirror, std::string(pk::GraphInputNodePin)}, {play, "isMirrored"}));
+   fixture.LinkToOutput(play);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetNodes()[0].mirror == *compiled->FindInput("mirror"));
+
+   // A one-second strafe to the right (+x), its joint at x = 10, with a warp window over its
+   // second half.
+   std::vector<pk::ClipJoint> joints(1);
+   joints[0].translation = {.first = 0, .count = 1};
+   const pk::Clip clip(1.0f, 2, std::move(joints), {}, {rtm::vector_set(10.0f, 1.0f, 0.0f)}, {}, {Translation(0.0f, 0.0f, 0.0f), Translation(1.0f, 0.0f, 0.0f)}, {}, false, {pk::ClipWarpWindow{.name = "Land", .startTime = 0.5f, .endTime = 1.0f}});
+   const std::array<const pk::Clip*, 1> clips = {&clip};
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::array<rtm::vqvf, 1> pose{};
+
+   const bool isMirrored = GENERATE(false, true);
+   const float side = isMirrored ? -1.0f : 1.0f;
+   pk::AnimationGraphInstance instance(*compiled);
+   instance.SetInput("mirror", isMirrored);
+   instance.Update(clips, 0.75f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(10.0f * side, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_y(pose[0].translation), WithinAbs(1.0f, s_Tolerance));
+   CHECK_THAT(rtm::vector_get_x(instance.GetRootMotion().translation), WithinAbs(0.75f * side, s_Tolerance));
+   REQUIRE(instance.GetWarps().size() == 1);
+   CHECK(instance.GetWarps()[0].isMirrored == isMirrored);
+}
+
+
+TEST_CASE("A mirrored Sample Clip shows its pose left for right", "[animation][graph][mirror]") {
+   AnimationGraphFixture fixture;
+   const pk::NodeId sample = fixture.AddSampleClip(s_WalkId, 0.5f);
+   const pk::NodeId mirror = fixture.AddBoolInput("mirror", false);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {mirror, std::string(pk::GraphInputNodePin)}, {sample, "isMirrored"}));
+   fixture.LinkToOutput(sample);
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetNodes()[0].mirror == *compiled->FindInput("mirror"));
+
+   // Halfway through MakeClip, its joint is at x = 2.
+   const pk::Clip clip = MakeClip();
+   const std::array<const pk::Clip*, 1> clips = {&clip};
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::array<rtm::vqvf, 1> pose{};
+
+   const bool isMirrored = GENERATE(false, true);
+   pk::AnimationGraphInstance instance(*compiled);
+   instance.SetInput("mirror", isMirrored);
+   instance.Update(clips, 0.1f);
+   instance.EvaluatePose(clips, skeleton, pose);
+   CHECK_THAT(GetX(pose[0]), WithinAbs(isMirrored ? -2.0f : 2.0f, s_Tolerance));
+}
+
+
+TEST_CASE("A Play Clip that is never mirrored takes no value slot for it", "[animation][graph][mirror]") {
+   AnimationGraphFixture fixture;
+   fixture.LinkToOutput(fixture.AddPlayClip(s_WalkId));
+   std::vector<pk::Diagnostic> diagnostics;
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetNodes()[0].mirror == pk::NoAnimationValue);
+}
+
+
 TEST_CASE("A Layered Blend with no mask blends every joint, and plays its layer only when it shows", "[animation][graph][layer]") {
    AnimationGraphFixture fixture;
    const pk::NodeId layered = fixture.AddLayeredBlend(fixture.AddPlayClip(s_BodyId), fixture.AddPlayClip(s_WalkId), 0.0f);

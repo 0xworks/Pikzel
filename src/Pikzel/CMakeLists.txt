@@ -34,6 +34,8 @@ target_sources(
       Animation/Inertialization.cpp
       Animation/Playback.h
       Animation/Playback.cpp
+      Animation/Mirror.h
+      Animation/Mirror.cpp
       Animation/MotionWarping.h
       Animation/MotionWarping.cpp
       Animation/RootMotion.h

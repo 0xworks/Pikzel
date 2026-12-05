@@ -51,7 +51,8 @@ namespace {
 // 29: animation graph One Shot nodes.
 // 32: clips' warp windows' contact joints and offsets.
 // 33: animation graph transitions' blend (cross-fade or inertialize).
-constexpr uint32_t s_AssetFileVersion = 33;
+// 34: animation graph Play Clips' Mirror slot.
+constexpr uint32_t s_AssetFileVersion = 34;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -809,7 +810,7 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
 
 
 // A compiled graph's nodes, each written field by field (kind, clip, value slot, sync slot,
-// state index, whether it loops, its two input nodes, its mask slot, its blend space, its state
+// mirror slot, state index, whether it loops, its two input nodes, its mask slot, its blend space, its state
 // machine, its IK, its One Shot, whether its pose is additive, and the path of the authored node it came from), then
 // its root, its clip slots' ids, its graph inputs (name, type, default value, limits and unit),
 // its constants, its clip inputs' names, its mask slots' ids, its blend spaces (input nodes,
@@ -833,6 +834,7 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(node.clip);
       writer.Write(node.value);
       writer.Write(node.sync);
+      writer.Write(node.mirror);
       writer.Write(node.state);
       writer.Write(static_cast<uint8_t>(node.isLooping));
       writer.Write(node.inputs);
@@ -967,13 +969,14 @@ void
 ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
    asset.name = reader.ReadString();
    asset.skeleton = ReadId(reader);
-   // A node is a byte of kind, twelve uint32s, two flags and its source path's count.
-   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 12 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
+   // A node is a byte of kind, thirteen uint32s, two flags and its source path's count.
+   std::vector<AnimationGraphNode> nodes(reader.ReadCount(1 + 13 * sizeof(uint32_t) + 2 + sizeof(uint32_t)));
    for (AnimationGraphNode& node : nodes) {
       node.kind = ReadEnum(reader, AnimationNodeKind::OneShot, "An animation graph node's kind");
       node.clip = reader.Read<uint32_t>();
       node.value = reader.Read<uint32_t>();
       node.sync = reader.Read<uint32_t>();
+      node.mirror = reader.Read<uint32_t>();
       node.state = reader.Read<uint32_t>();
       node.isLooping = ReadFlag(reader);
       node.inputs = reader.Read<std::array<uint32_t, 2>>();

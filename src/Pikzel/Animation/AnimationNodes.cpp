@@ -174,6 +174,7 @@ RegisterStateMachineNodes(NodeRegistry& registry) {
       .Input<&ClipStateNode::Clip>("clip", ClipPinType, s_ClipField)
       .Input<&ClipStateNode::Speed>("speed", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&ClipStateNode::IsLooping>("isLooping", {.label = "Loop"})
+      .Input<&ClipStateNode::IsMirrored>("isMirrored", {.label = "Mirror"})
       .Output("out", TransitionPinType, {.label = "Out"});
 
    registry.RegisterNode<EntryNode>(EntryNodeType, {.label = "Entry", .category = "States", .description = "Link it to the state the machine starts in. More links, each with conditions, choose another state to start in when their conditions hold as the machine starts; the one link without conditions is the default.", .graphKinds = states, .color = s_EntryColor})
@@ -208,15 +209,17 @@ RegisterAnimationNodes(NodeRegistry& registry) {
 
    // A node's clip is an input, so that a clip graph input can choose it (see AnimationNodes.h).
    // It is saved as the same Guid it was when it was a property, so older graphs load as they were.
-   registry.RegisterNode<PlayClipNode>(PlayClipNodeType, {.label = "Play Clip", .category = clips.category, .description = "Plays a clip, looping or once, at a speed. Moves the character by the clip's root motion, and fires its events.", .graphKinds = clips.graphKinds, .color = clips.color})
+   registry.RegisterNode<PlayClipNode>(PlayClipNodeType, {.label = "Play Clip", .category = clips.category, .description = "Plays a clip, looping or once, at a speed. Moves the character by the clip's root motion, and fires its events. Mirrored, it plays the clip left for right.", .graphKinds = clips.graphKinds, .color = clips.color})
       .Input<&PlayClipNode::Clip>("clip", ClipPinType, s_ClipField)
       .Input<&PlayClipNode::Speed>("speed", {.min = -10.0f, .max = 10.0f, .speed = 0.01f})
       .Field<&PlayClipNode::IsLooping>("isLooping", {.label = "Loop"})
+      .Input<&PlayClipNode::IsMirrored>("isMirrored", {.label = "Mirror"})
       .Output("pose", PosePinType);
 
-   registry.RegisterNode<SampleClipNode>(SampleClipNodeType, {.label = "Sample Clip", .category = clips.category, .description = "Shows a clip at a normalized time, from 0 (its start) to 1 (its end). Has no time of its own, so moves nothing and fires no events.", .graphKinds = clips.graphKinds, .color = clips.color})
+   registry.RegisterNode<SampleClipNode>(SampleClipNodeType, {.label = "Sample Clip", .category = clips.category, .description = "Shows a clip at a normalized time, from 0 (its start) to 1 (its end). Has no time of its own, so moves nothing and fires no events. Mirrored, it shows the clip left for right.", .graphKinds = clips.graphKinds, .color = clips.color})
       .Input<&SampleClipNode::Clip>("clip", ClipPinType, s_ClipField)
       .Input<&SampleClipNode::Time>("time", {.min = 0.0f, .max = 1.0f, .speed = 0.005f})
+      .Input<&SampleClipNode::IsMirrored>("isMirrored", {.label = "Mirror"})
       .Output("pose", PosePinType);
 
    // The mask is a property rather than an input: which joints a layer covers is part of the

@@ -23,6 +23,7 @@ target_sources(
       Animation/JiggleChainTests.cpp
       Animation/PlaybackTests.cpp
       Animation/RetargetTests.cpp
+      Animation/MirrorTests.cpp
       Animation/MotionWarpingTests.cpp
       Animation/RootMotionTests.cpp
       Animation/SkeletonTests.cpp

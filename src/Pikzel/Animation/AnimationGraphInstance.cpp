@@ -1,6 +1,7 @@
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Mirror.h"
 #include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
@@ -234,6 +235,7 @@ AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, c
       return;
    }
    m_PoseBuffers.resize(static_cast<std::size_t>(m_Graph->GetPoseBufferCount()) * skeleton.GetJointCount());
+   m_MirrorScratch.resize(2 * static_cast<std::size_t>(skeleton.GetJointCount()));
    EvaluateNode(m_Graph->GetRoot(), clips, masks, ik, skeleton, pose, 0);
 }
 
@@ -641,13 +643,15 @@ AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const Clip& cli
    for (const uint32_t event : m_CrossedEvents) {
       m_Events.push_back({.clip = node.clip, .event = event});
    }
+   const bool isMirrored = IsMirrored(node);
    if (m_IsRootMotionUsed) {
       if (const std::optional<uint32_t> window = FindWarpWindow(clip, span)) {
-         m_Warps.push_back({.clip = node.clip, .window = *window, .span = span});
+         m_Warps.push_back({.clip = node.clip, .window = *window, .span = span, .isMirrored = isMirrored});
       }
    }
    // Qualified, as the member GetRootMotion would otherwise hide the free function.
-   return Pikzel::GetRootMotion(clip, span);
+   const rtm::vqvf motion = Pikzel::GetRootMotion(clip, span);
+   return isMirrored ? MirrorTransform(motion) : motion;
 }
 
 
@@ -721,6 +725,19 @@ AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const
    }
    const float time = node.kind == AnimationNodeKind::PlayClip ? m_Times[node.state] : m_Values[node.value];
    SampleClip(*clip, skeleton, ClampNormalizedTime(time) * clip->GetDuration(), pose);
+   if (IsMirrored(node)) {
+      if (node.isAdditive) {
+         MirrorAdditivePose(skeleton, pose, m_MirrorScratch);
+      } else {
+         MirrorPose(skeleton, pose, m_MirrorScratch);
+      }
+   }
+}
+
+
+bool
+AnimationGraphInstance::IsMirrored(const AnimationGraphNode& node) const {
+   return node.mirror != NoAnimationValue && m_Values[node.mirror] != 0.0f;
 }
 
 
@@ -1067,9 +1084,11 @@ AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std
       return true;
    };
    // Any State's transition to the state the machine is already in would restart it on every
-   // update its conditions held.
+   // update its conditions held, unless they hold for one update only, as a fired trigger does;
+   // and only if it is inertialized, as a state cannot cross-fade from itself.
    for (uint32_t i = machine.firstAnyStateTransition; i < machine.firstAnyStateTransition + machine.anyStateTransitionCount; ++i) {
-      if (machine.transitions[i].target != current && canStart(machine.transitions[i])) {
+      const AnimationStateTransition& transition = machine.transitions[i];
+      if ((transition.target != current || IsRestart(machine, transition)) && canStart(transition)) {
          return i;
       }
    }
@@ -1079,6 +1098,19 @@ AnimationGraphInstance::FindTransition(const AnimationGraphNode& node, const std
       }
    }
    return std::nullopt;
+}
+
+
+// Whether a transition may restart the state it enters while the machine is already in it: one
+// that cuts (inertialized), whose every group of conditions needs a trigger to have fired.
+bool
+AnimationGraphInstance::IsRestart(const AnimationStateMachine& machine, const AnimationStateTransition& transition) const {
+   const std::span<const AnimationConditionGroup> groups = std::span(machine.groups).subspan(transition.firstGroup, transition.groupCount);
+   return transition.blend == TransitionBlend::Inertialize && !groups.empty() && std::ranges::all_of(groups, [&](const AnimationConditionGroup& group) {
+             return std::ranges::any_of(std::span(machine.conditions).subspan(group.firstCondition, group.conditionCount), [&](const AnimationTransitionCondition& condition) {
+                return condition.test == TransitionTest::IsTrue && condition.value < m_Graph->GetInputs().size() && m_Graph->GetInputs()[condition.value].type == AnimationValueType::Trigger;
+             });
+          });
 }
 
 

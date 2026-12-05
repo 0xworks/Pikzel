@@ -1,4 +1,5 @@
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Mirror.h"
 #include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
@@ -87,7 +88,7 @@ MakeClimb(const pk::ClipWarpWindow& window) {
 // world space, having started at the origin. Each step's target is given relative to where the
 // character is at the start of the step, as the animation system gives it.
 rtm::vqvf
-PlayWarped(const pk::Clip& clip, const std::vector<float>& steps, const rtm::vqvf& worldTarget) {
+PlayWarped(const pk::Clip& clip, const std::vector<float>& steps, const rtm::vqvf& worldTarget, const bool isMirrored = false) {
    rtm::vqvf character = rtm::vqv_identity();
    float time = 0.0f;
    for (const float step : steps) {
@@ -95,9 +96,12 @@ PlayWarped(const pk::Clip& clip, const std::vector<float>& steps, const rtm::vqv
       const pk::PlaybackStep advanced = pk::AdvancePlayback(time, clip.GetDuration(), step, 1.0f, false);
       const pk::PlaybackSpan span{.startTime = startTime, .endTime = time, .loopCount = advanced.loopCount};
       rtm::vqvf motion = pk::GetRootMotion(clip, span);
+      if (isMirrored) {
+         motion = pk::MirrorTransform(motion);
+      }
       if (const std::optional<uint32_t> window = pk::FindWarpWindow(clip, span)) {
          const rtm::vqvf target = rtm::vqv_mul(worldTarget, rtm::vqv_inverse(character));
-         motion = pk::WarpRootMotion(clip, clip.GetWarpWindows()[*window], span, motion, target);
+         motion = pk::WarpRootMotion(clip, clip.GetWarpWindows()[*window], span, motion, target, isMirrored);
       }
       // Root motion is applied before the character's own transform (see RootMotion.h).
       character = rtm::vqv_normalize(rtm::vqv_mul(motion, character));
@@ -249,6 +253,25 @@ TEST_CASE("A window aimed at a contact puts that joint on the target, as the cha
    const rtm::vqvf straight = PlayWarped(MakeClimb(window), {0.25f, 0.25f, 0.5f}, edge);
    CheckVector3(straight.translation, 0.2f - 0.3f, 1.3f - 0.8f, 0.8f - 0.4f);
    CheckRotation(straight.rotation, rtm::quat_identity());
+}
+
+
+TEST_CASE("A mirrored clip's window lands the other side's contact on the target", "[animation][warping][mirror]") {
+   // A clip stepping up and to its right (-x), its left hand 0.3 m to the left of the root as the
+   // window ends. Mirrored, it steps to its left, and the hand is the right one, 0.3 m to the
+   // right: the root ends 0.3 m to the left of the target.
+   const pk::ClipWarpWindow window{.name = "Ledge", .startTime = 0.0f, .endTime = 1.0f, .isRotationWarped = false, .contactJoint = "hand_l", .contactOffset = {0.3f, 0.8f, 0.4f}};
+   std::vector<rtm::vqvf> track;
+   for (int frame = 0; frame <= 10; ++frame) {
+      const float t = static_cast<float>(frame) / 10.0f;
+      track.push_back(Translation(-0.5f * t, t, 0.5f * t));
+   }
+   const pk::Clip clip = MakeClip(1.0f, std::move(track), {window});
+   const rtm::vqvf edge = Translation(0.2f, 1.3f, 0.8f);
+   const rtm::vqvf mirrored = PlayWarped(clip, {0.25f, 0.25f, 0.5f}, edge, true);
+   CheckVector3(mirrored.translation, 0.2f + 0.3f, 1.3f - 0.8f, 0.8f - 0.4f);
+   const rtm::vqvf authored = PlayWarped(clip, {0.25f, 0.25f, 0.5f}, edge);
+   CheckVector3(authored.translation, 0.2f - 0.3f, 1.3f - 0.8f, 0.8f - 0.4f);
 }
 
 

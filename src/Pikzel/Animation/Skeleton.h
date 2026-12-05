@@ -71,6 +71,13 @@ public:
    // given half its parent's length; a lone root joint, zero.
    std::span<const float> GetJointLengths() const;
 
+   // Derived from the names: each joint's mirror partner, for playing clips mirrored (see
+   // Mirror.h). A joint whose name ends in _l, _L, .l or .L is paired with the joint of the same
+   // name ending in the other side's letter, and one whose name holds Left or left with the joint
+   // whose name holds Right or right there instead (Mixamo's mixamorig:LeftHand), and the other
+   // way round. A joint with no partner, such as one on the middle line, is its own.
+   std::span<const uint16_t> GetMirrorJoints() const;
+
    // The first joint with the name, if any.
    std::optional<uint16_t> FindJoint(std::string_view name) const;
 
@@ -82,6 +89,7 @@ private:
    std::vector<rtm::vqvf> m_ModelRestPose;
    std::vector<rtm::vqvf> m_InverseModelRestPose;
    std::vector<float> m_JointLengths;
+   std::vector<uint16_t> m_MirrorJoints;
 };
 
 // Takes a pose from joint-local space (each joint relative to its parent) to model space,
