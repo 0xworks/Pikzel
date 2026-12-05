@@ -599,6 +599,27 @@ SetAnimatorWarpTarget(ScriptContext* context, const uint64_t entity, const char*
 }
 
 
+int32_t
+SetAnimatorTargetTransform(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, const ScriptVector3* position, const ScriptQuaternion* rotation) {
+   return CallSafely("SetAnimatorTargetTransform", 0, [&] {
+      std::string_view input;
+      Animator* animator = ResolveAnimator(context, entity, name, length, input);
+      if (animator == nullptr) {
+         return 0;
+      }
+      if (position == nullptr) {
+         animator->TargetTransforms.erase(std::string(input));
+         return 1;
+      }
+      if (rotation == nullptr || !IsFinite({position->x, position->y, position->z, rotation->x, rotation->y, rotation->z, rotation->w})) {
+         return 0;
+      }
+      const Transform target{.Translation = rtm::vector_set(position->x, position->y, position->z), .Rotation = rtm::quat_normalize(rtm::quat_set(rotation->x, rotation->y, rotation->z, rotation->w))};
+      animator->TargetTransforms.insert_or_assign(std::string(input), target);
+      return 1;
+   });
+}
+
 
 int32_t
 SetFootPlacementTarget(ScriptContext* context, const uint64_t handle, const int32_t leg, const ScriptVector3* position, const ScriptQuaternion* rotation, const float weight) {
@@ -665,6 +686,7 @@ SetScriptComponentApiFunctions(NativeApi& api) {
    api.fireAnimatorTrigger = &FireAnimatorTrigger;
    api.setAnimatorTarget = &SetAnimatorTarget;
    api.setAnimatorWarpTarget = &SetAnimatorWarpTarget;
+   api.setAnimatorTargetTransform = &SetAnimatorTargetTransform;
    api.setFootPlacementTarget = &SetFootPlacementTarget;
 }
 

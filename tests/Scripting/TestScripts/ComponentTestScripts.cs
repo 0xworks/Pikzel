@@ -121,6 +121,9 @@ public class AnimatorInputScript : Script {
       animator.SetInput("Aim", Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.25f));
       animator.FireTrigger("Jump");
       animator.SetTarget("Hand", Entity.FindByName("Lamp"));
+      animator.SetTargetTransform("Grip", new Vector3(4.0f, 5.0f, 6.0f), Quaternion.Identity);
+      animator.SetTargetTransform("Dropped", Vector3.One, Quaternion.Identity);
+      animator.ClearTargetTransform("Dropped");
       animator.TryGetInput("Speed", out float speed);
       animator.TryGetInput("IsCrouching", out float crouching);
       animator.TryGetInput("LookAt", out Vector3 lookAt);

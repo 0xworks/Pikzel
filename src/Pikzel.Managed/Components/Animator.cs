@@ -114,6 +114,26 @@ public readonly partial struct Animator {
       }
    }
 
+   // Makes a target input a fixed place in the world, for a point that is no entity: the spot on a
+   // ledge a hand is pinned to. It takes precedence over a target entity set for the same input,
+   // until cleared.
+   public unsafe void SetTargetTransform(string name, Vector3 position, Quaternion rotation) {
+      Span<byte> buffer = stackalloc byte[NativeText.StackBufferSize];
+      ReadOnlySpan<byte> utf8 = NativeText.Encode(name, buffer);
+      fixed (byte* text = utf8) {
+         Bootstrap.Native.SetAnimatorTargetTransform(ScriptRuntime.RequireContext(), Entity.Handle, text, utf8.Length, &position, &rotation);
+      }
+   }
+
+   // Removes the fixed transform of a target input, so it follows its entity again, if it has one.
+   public unsafe void ClearTargetTransform(string name) {
+      Span<byte> buffer = stackalloc byte[NativeText.StackBufferSize];
+      ReadOnlySpan<byte> utf8 = NativeText.Encode(name, buffer);
+      fixed (byte* text = utf8) {
+         Bootstrap.Native.SetAnimatorTargetTransform(ScriptRuntime.RequireContext(), Entity.Handle, text, utf8.Length, null, null);
+      }
+   }
+
    // Sets where the character should be, in world space, when a warp window of this name ends:
    // the clip's root motion over the window is bent to arrive at position, facing rotation (see
    // MotionWarping.h). Set it before the move starts, and clear it once the move is done.

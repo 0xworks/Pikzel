@@ -127,7 +127,7 @@ Two-bone IK suits legs of two bones: it is exact and needs no iterations. For lo
 
 ## Targets
 
-The graph never reads the scene. An `Animator` names an entity for each target input (`Animator::Targets`, saved with the scene), or gameplay gives a fixed world transform (`Animator::TargetTransforms`, not saved, and taking precedence). Between the graph's two passes, after `Update` and before `EvaluatePose`, the animation system turns each into the skeleton's model space, the space of the entity holding the `SkeletonPose`, for the Target Transform nodes:
+The graph never reads the scene. An `Animator` names an entity for each target input (`Animator::Targets`, saved with the scene), or gameplay gives a fixed world transform (`Animator::TargetTransforms`, or `Animator.SetTargetTransform` in a script, not saved, and taking precedence): a spot on a ledge that a hand is pinned to is no entity. Between the graph's two passes, after `Update` and before `EvaluatePose`, the animation system turns each into the skeleton's model space, the space of the entity holding the `SkeletonPose`, for the Target Transform nodes:
 
 ```
 target in model space = target world · (skeleton world)⁻¹ · (root motion)⁻¹

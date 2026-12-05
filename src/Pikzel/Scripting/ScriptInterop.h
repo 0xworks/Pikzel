@@ -382,6 +382,9 @@ struct NativeApi {
    // Sets the Animator's warp target of that name (Animator::WarpTargets) to a world position and
    // facing, or, with position null, removes it.
    int32_t (*setAnimatorWarpTarget)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptVector3* position, const ScriptQuaternion* rotation);
+   // Sets the Animator's fixed target of that name (Animator::TargetTransforms) to a world
+   // position and rotation, or, with position null, removes it.
+   int32_t (*setAnimatorTargetTransform)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptVector3* position, const ScriptQuaternion* rotation);
 
    // Debug drawing (Pikzel.DebugDraw). drawLine adds a line, in world space, to those drawn over
    // the scene until scripts next run (see ScriptSystem::GetDebugLines): a script draws its lines
