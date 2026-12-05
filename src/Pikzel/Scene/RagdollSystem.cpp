@@ -737,8 +737,10 @@ RagdollSystem::UpdatePowered(PhysicsWorld& physics, Character& character, const 
    const std::vector<float> loadFactors = FindPoweredLoadFactors(definition, binding, character.bones, character.builtScale);
 
    physics.SetRagdollBoneKinematic(character.entity, 0, true);
+   std::vector<bool> isNewlyDynamic(definition.bones.size(), false);
    for (uint32_t bone = 1; bone < definition.bones.size(); ++bone) {
       const bool isSimulated = character.poweredBones[bone];
+      isNewlyDynamic[bone] = isSimulated && physics.IsRagdollBoneKinematic(character.entity, bone);
       physics.SetRagdollBoneKinematic(character.entity, bone, !isSimulated);
       if (!isSimulated) {
          continue;
@@ -756,13 +758,13 @@ RagdollSystem::UpdatePowered(PhysicsWorld& physics, Character& character, const 
       // does friction's work here.
       physics.SetRagdollJointFriction(character.entity, bone, 0.0f);
    }
-   CarryWithAnimation(physics, character, deltaTime);
+   CarryWithAnimation(physics, character, isNewlyDynamic, deltaTime);
    return true;
 }
 
 
 void
-RagdollSystem::CarryWithAnimation(PhysicsWorld& physics, Character& character, const float deltaTime) {
+RagdollSystem::CarryWithAnimation(PhysicsWorld& physics, Character& character, const std::vector<bool>& isNewlyDynamic, const float deltaTime) {
    // Paused, or no earlier pose to tell the animation's velocity from: nothing to carry yet.
    if (deltaTime <= 0.0f || character.bonesDeltaTime <= 0.0f || character.previousBones.size() != character.bones.size()) {
       return;
@@ -775,13 +777,18 @@ RagdollSystem::CarryWithAnimation(PhysicsWorld& physics, Character& character, c
       FindVelocities(character.previousBones[bone], character.bones[bone], character.bonesDeltaTime, centerOfMass, placement);
       velocities[bone] = {.linear = placement.linearVelocity, .angular = placement.angularVelocity};
    }
-   // The first frame powered only records them: a body made dynamic this frame already moves as
-   // the animation did, from following it kinematically.
-   if (character.animatedVelocities.size() == velocities.size()) {
-      for (uint32_t bone = 1; bone < velocities.size(); ++bone) {
-         if (!character.poweredBones[bone]) {
-            continue;
-         }
+   const bool hasAnimatedVelocities = character.animatedVelocities.size() == velocities.size();
+   for (uint32_t bone = 1; bone < velocities.size(); ++bone) {
+      if (!character.poweredBones[bone]) {
+         continue;
+      }
+      // A body made dynamic this frame starts at the animation's velocity now. The velocity it
+      // has from following the animation kinematically is the last frame's (or none, if just
+      // built), and a character that changes course as it is powered, recoiling from a wall,
+      // say, would leave it carrying on the old way, cancelling whatever pushes it the new way.
+      if (isNewlyDynamic[bone]) {
+         physics.SetRagdollVelocity(character.entity, bone, velocities[bone].linear, velocities[bone].angular);
+      } else if (hasAnimatedVelocities) {
          const rtm::vector4f linearChange = rtm::vector_sub(velocities[bone].linear, character.animatedVelocities[bone].linear);
          const rtm::vector4f angularChange = rtm::vector_sub(velocities[bone].angular, character.animatedVelocities[bone].angular);
          const rtm::vector4f linear = rtm::vector_add(physics.GetRagdollLinearVelocity(character.entity, bone), linearChange);
@@ -922,8 +929,8 @@ RagdollSystem::BlendIntoPose(const Skeleton& skeleton, SkeletonPose& pose, const
 
 void
 RagdollSystem::FollowPelvis(Scene& scene, const PhysicsWorld& physics, const Character& character, const Ragdoll& ragdoll, const rtm::vector4f pelvis) {
-   // Under the pelvis, on the ground if there is ground within pelvisHeight below it, or else
-   // pelvisHeight below it, in the air.
+   // Under the pelvis (less FollowOffset, turned with the character), on the ground if there is
+   // ground within pelvisHeight below the pelvis, or else pelvisHeight below it, in the air.
    const float pelvisY = rtm::vector_get_y(pelvis);
    float y = pelvisY - character.pelvisHeight;
    if (character.pelvisHeight > 0.0f) {
@@ -933,7 +940,8 @@ RagdollSystem::FollowPelvis(Scene& scene, const PhysicsWorld& physics, const Cha
       }
    }
    Transform world = scene.ComputeWorldTransform(character.entity);
-   world.Translation = rtm::vector_set(rtm::vector_get_x(pelvis), y, rtm::vector_get_z(pelvis));
+   const rtm::vector4f offset = rtm::quat_mul_vector3(rtm::vector_set(rtm::vector_get_x(ragdoll.FollowOffset), 0.0f, rtm::vector_get_z(ragdoll.FollowOffset)), world.Rotation);
+   world.Translation = rtm::vector_set(rtm::vector_get_x(pelvis) - rtm::vector_get_x(offset), y, rtm::vector_get_z(pelvis) - rtm::vector_get_z(offset));
    Transform& transform = scene.Get<Transform>(character.entity);
    transform = RelativeTransform(world, scene.ComputeParentWorldTransform(character.entity), transform);
 }

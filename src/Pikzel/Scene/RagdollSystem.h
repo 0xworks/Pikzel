@@ -198,7 +198,11 @@ struct RagdollBlast {
 // body's velocity changes by as much as its bone's animated velocity changed since the last
 // frame, so that when the character starts, stops or turns, the bodies start, stop and turn with
 // it, rather than the pelvis jerking them along by the joints and the springs pulling them back.
-// The springs then only take out what hits, gravity and the solver add.
+// A body made dynamic this frame is given its bone's animated velocity outright: from following
+// the animation kinematically it has only the last frame's, and a character that changes course
+// as it is powered (thrown back off a wall) would leave it carrying on into the wall, cancelling
+// a blast given in the same frame. The springs then only take out what hits, gravity and the
+// solver add.
 //
 // The pose is written from the simulated bodies' rotations, with each joint's position relative to its parent kept from the
 // animation, so that bones stay joined to the animated pelvis exactly, without the lag of reading
@@ -412,8 +416,9 @@ private:
 
    // Changes each of a powered ragdoll's simulated bodies' velocities by as much as its bone's
    // animated velocity changed since the last call, so that the character's own starts, stops and
-   // turns carry the bodies with them (see "Powered").
-   static void CarryWithAnimation(PhysicsWorld& physics, Character& character, float deltaTime);
+   // turns carry the bodies with them (see "Powered"). Bodies made dynamic this frame
+   // (isNewlyDynamic, by bone) are given their bone's animated velocity outright.
+   static void CarryWithAnimation(PhysicsWorld& physics, Character& character, const std::vector<bool>& isNewlyDynamic, float deltaTime);
 
 
    // Writes a powered ragdoll's pose into the skeleton's (see "Powered"), and measures its

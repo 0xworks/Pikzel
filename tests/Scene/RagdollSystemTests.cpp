@@ -430,6 +430,31 @@ TEST_CASE("A simulated ragdoll suspends the character's controller, and blending
 }
 
 
+TEST_CASE("A simulated ragdoll's character follows the pelvis at FollowOffset, turned with the character", "[scene][ragdoll]") {
+   RagdollFixture fixture;
+   fixture.GetRagdoll().IsSimulated = true;
+   fixture.Run(120);
+   const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   const auto offsetFromPelvis = [&] {
+      const rtm::vector4f pelvis = physics.GetRagdollBonePose(fixture.character, s_HipsBone)->position;
+      return rtm::vector_sub(fixture.GetScene().Get<pk::Transform>(fixture.character).Translation, pelvis);
+   };
+   CHECK_THAT(rtm::vector_get_x(offsetFromPelvis()), WithinAbs(0.0f, 1e-4f));
+   CHECK_THAT(rtm::vector_get_z(offsetFromPelvis()), WithinAbs(0.0f, 1e-4f));
+
+   // Turned a quarter turn left, the character's +Z is the world's +X, so a pelvis a quarter of a
+   // metre behind it puts the character a quarter of a metre along +X from the pelvis. The
+   // offset's height is ignored: the character stays on the ground.
+   fixture.GetScene().Get<pk::Transform>(fixture.character).Rotation = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), 0.5f * std::numbers::pi_v<float>);
+   fixture.GetRagdoll().FollowOffset = rtm::vector_set(0.0f, 0.3f, -0.25f);
+   fixture.Run(1);
+   CHECK_THAT(rtm::vector_get_x(offsetFromPelvis()), WithinAbs(0.25f, 1e-4f));
+   CHECK_THAT(rtm::vector_get_z(offsetFromPelvis()), WithinAbs(0.0f, 1e-4f));
+   CHECK_THAT(rtm::vector_get_y(fixture.GetScene().Get<pk::Transform>(fixture.character).Translation), WithinAbs(0.0f, 0.01f));
+   CHECK(fixture.GetRagdoll().Weight == 1.0f);
+}
+
+
 TEST_CASE("Soft limits slow a joint as it nears its limit", "[scene][ragdoll]") {
    // The forearm is flung about its elbow, in the air, where nothing else moves it relative to the
    // arm. With soft limits its friction rises over the last half radian before a limit; without,
@@ -790,6 +815,46 @@ TEST_CASE("A hit gives way, then the powered ragdoll recovers its strength and r
    ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_LegBone, rtm::vector_set(0.0f, 0.0f, -3.0f));
    fixture.Run(1);
    CHECK(fixture.GetRagdoll().Recovery < 0.2f);
+}
+
+
+TEST_CASE("A blast reaches a ragdoll powered in the same frame, as the character recoils", "[scene][ragdoll][powered]") {
+   const bool isKinematicWhenAnimated = GENERATE(true, false);
+   CAPTURE(isKinematicWhenAnimated);
+   // Running forwards (+Z) into a wall, as a stagger begins.
+   RagdollFixture fixture;
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.IsKinematicWhenAnimated = isKinematicWhenAnimated;
+   ragdoll.HitStrength = 0.1f;
+   ragdoll.PoweredMask = s_UpperBodyMaskId;
+   const auto move = [&](const float speed) {
+      pk::Transform& transform = fixture.GetScene().Get<pk::Transform>(fixture.character);
+      transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(0.0f, 0.0f, speed * FrameTime));
+      fixture.Run(1);
+   };
+   for (int frame = 0; frame < 10; ++frame) {
+      move(4.0f);
+   }
+
+   // Powered, blasted from in front and thrown back (-Z) in one frame. The upper body must not
+   // carry on at the speed it ran at while it followed the animation: thrown back with the
+   // character, and further by the blast, its strength given way.
+   ragdoll.IsPowered = true;
+   const rtm::vector4f head = fixture.GetJointPosition("Head");
+   const pk::RagdollBlast blast{.center = rtm::vector_add(head, rtm::vector_set(0.0f, 0.0f, 1.0f)), .radius = 3.0f, .speed = 5.0f, .isSwitchingOn = false};
+   const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), fixture.world.GetPhysics(), blast);
+   move(-2.0f);
+   CHECK(fixture.GetRagdoll().Recovery < 0.2f);
+   CHECK(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_HeadBone)) < -3.0f);
+   CHECK(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_ForeArmBone)) < -3.0f);
+   for (int frame = 0; frame < 4; ++frame) {
+      move(-2.0f);
+   }
+   // Behind the animated head, which recoils too.
+   const rtm::vector4f animatedHead = rtm::vector_add(head, rtm::vector_set(0.0f, 0.0f, -2.0f * 5.0f * FrameTime));
+   CHECK(rtm::vector_get_z(fixture.GetJointPosition("Head")) < rtm::vector_get_z(animatedHead) - 0.03f);
+   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
 }
 
 

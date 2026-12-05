@@ -3,6 +3,8 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 
+#include <rtm/vector4f.h>
+
 #include <cstdint>
 
 namespace Pikzel {
@@ -73,6 +75,14 @@ struct Ragdoll {
    // once. It works whether or not the ragdoll was powered before.
    float FallStrength = 0.0f;
    float FallToneTime = 0.5f;
+   // Where the pelvis lies relative to the character while simulated, in metres in the
+   // character's own space (X and Z; Y is ignored): the Transform follows the pelvis so that the
+   // pelvis stays at this offset from it. Zero keeps the character under the pelvis. Gameplay sets
+   // it, with the character's rotation, to where its get-up clip's first frame has the pelvis,
+   // a frame before switching off, so that the get-up starts with the clip's body lying where the
+   // ragdoll's does, rather than sliding there over BlendOutTime. The pose is written relative to
+   // the character each frame, so changing it moves nothing on screen.
+   rtm::vector4f FollowOffset = rtm::vector_zero();
 
    // Runtime state, written by the RagdollSystem and not saved.
 

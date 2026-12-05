@@ -795,24 +795,30 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 13, value);
    }
 
+   // In m.
+   public Vector3 FollowOffset {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 14);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 14, value);
+   }
+
    // Read only: the engine writes it.
    public float Weight {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 14);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 15);
    }
 
    // Read only: the engine writes it.
    public float Recovery {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 15);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 16);
    }
 
    // In m. Read only: the engine writes it.
    public float Deviation {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 16);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 17);
    }
 
    // Read only: the engine writes it.
    public float Tone {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 17);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 18);
    }
 }
 
@@ -1933,6 +1939,7 @@ internal static class ComponentTable {
             {"name":"fallDeviation","type":"Float","isEditable":true},
             {"name":"fallStrength","type":"Float","isEditable":true},
             {"name":"fallToneTime","type":"Float","isEditable":true},
+            {"name":"followOffset","type":"Vector3","isEditable":true},
             {"name":"weight","type":"Float","isEditable":false},
             {"name":"recovery","type":"Float","isEditable":false},
             {"name":"deviation","type":"Float","isEditable":false},
