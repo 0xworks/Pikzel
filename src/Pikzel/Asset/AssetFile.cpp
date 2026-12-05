@@ -50,7 +50,8 @@ namespace {
 // 28: animation graph state machines' Entry choices and Exits.
 // 29: animation graph One Shot nodes.
 // 32: clips' warp windows' contact joints and offsets.
-constexpr uint32_t s_AssetFileVersion = 32;
+// 33: animation graph transitions' blend (cross-fade or inertialize).
+constexpr uint32_t s_AssetFileVersion = 33;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -891,6 +892,7 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
          writer.Write(static_cast<uint8_t>(transition.isSynchronised));
          writer.Write(static_cast<uint8_t>(transition.isAtEnd));
          writer.Write(static_cast<uint8_t>(transition.isInterruptible));
+         writer.Write(static_cast<uint8_t>(transition.blend));
          writer.Write(transition.firstGroup);
          writer.Write(transition.groupCount);
       }
@@ -1030,14 +1032,19 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
          state.name = reader.ReadString();
          state.source = reader.ReadVector<NodeId>();
       }
-      // A transition is two uint32s, a float, three flags and two uint32s more.
-      machine.transitions.resize(reader.ReadCount(5 * sizeof(uint32_t) + 3));
+      // A transition is two uint32s, a float, three flags, a byte of blend and two uint32s more.
+      machine.transitions.resize(reader.ReadCount(5 * sizeof(uint32_t) + 4));
       for (AnimationStateTransition& transition : machine.transitions) {
          transition.target = reader.Read<uint32_t>();
          transition.duration = reader.Read<float>();
          transition.isSynchronised = ReadFlag(reader);
          transition.isAtEnd = ReadFlag(reader);
          transition.isInterruptible = ReadFlag(reader);
+         const auto blend = reader.Read<uint8_t>();
+         if (blend > static_cast<uint8_t>(TransitionBlend::Inertialize)) {
+            throw std::runtime_error(std::format("An animation graph transition has an unknown blend ({})", blend));
+         }
+         transition.blend = static_cast<TransitionBlend>(blend);
          transition.firstGroup = reader.Read<uint32_t>();
          transition.groupCount = reader.Read<uint32_t>();
       }

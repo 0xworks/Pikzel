@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/Inertialization.h"
 #include "Pikzel/Animation/Playback.h"
 
 #include <rtm/types.h>
@@ -130,6 +131,33 @@
 // Holding a pose is Unreal's answer (a pose snapshot); Unity instead fades from the interrupted
 // blend as it plays on, which would need two transitions' worth of states to play at once.
 //
+// Inertialization
+// ---------------
+// An inertialized transition (TransitionBlend::Inertialize) is, to the first pass, a cut: the state
+// it enters is restarted and becomes the current state at once, the state it leaves is exited in
+// the same update (StateEntered, then StateExited), and only the current state is updated, so the
+// root motion, events and warp windows are the state entered's alone. What remains of the
+// transition is an offset, kept per machine, that decays over the transition's duration, its
+// elapsed time moved on in the first pass like a cross-fade's.
+//
+// The offset is the second pass's. A machine with any inertialized transition keeps the last two
+// poses it showed, and the update each was made in. On the first evaluation after an inertialized
+// transition starts, the offset is measured (MeasureInertialization) from the pose shown in the
+// update before, and its velocity from the one before that, against the state entered's pose; it
+// is then added, decayed, to whatever the machine shows (ApplyInertialization) until the duration
+// is up. Added to whatever the machine shows, so that a cross-fade starting while it decays fades
+// from a pose that still has the offset, and an inertialized transition starting while another's
+// offset decays measures from the pose with the old offset in it, which it replaces. Without a pose
+// shown in the update before (a graph updated but not evaluated, or a machine nested in a state
+// that was not playing), there is nothing to carry over, and the transition is a cut.
+//
+// Because the state left stops, an At End transition that inertializes waits for that state's very
+// end rather than starting the duration before it. The end falls within an update, so that update
+// is split: the state left plays what it has left, to its end, and the state entered the rest,
+// their root motion joined. Otherwise the cut would drop the end of the clip, and a character
+// moved by root motion would lose up to a step's movement, then stand still for one if the state
+// entered has none.
+//
 // A machine starts in the state its Entry node chooses (ChooseEntry) from the graph inputs'
 // values at the time: when the instance is made, for every machine, and again whenever Restart
 // starts a machine over, as entering the state that holds it does. So the root machine chooses
@@ -245,6 +273,11 @@ struct AnimationNodeState {
    // Whether a State Machine's transition fades from the pose held when it interrupted another,
    // rather than from currentState, which is then not played (see "Interruptions").
    bool isFromHeldPose = false;
+   // While an inertialized transition's offset decays (see "Inertialization"), which transition
+   // (an index into its state machine's transitions) and how far through the decay it is, from 0
+   // to 1. The machine is in the state the transition entered, currentState.
+   std::optional<uint32_t> inertialization;
+   float inertializationProgress = 0.0f;
    // Whether a State Machine has finished, by a transition to its Exit.
    bool isFinished = false;
    // An IK node's last solve.
@@ -373,14 +406,29 @@ private:
       float lastStep = 0.0f;
       rtm::vqvf heldMotion{};
       float heldStep = 0.0f;
+      // While an inertialized transition's offset decays: which transition, how long it has
+      // decayed, and whether the offset has yet to be measured, in the next evaluation.
+      std::optional<uint32_t> inertialization;
+      float inertializationElapsed = 0.0f;
+      bool isInertializationPending = false;
    };
 
    // The poses a State Machine keeps for interruptions: the last one it evaluated, during an
    // Interruptible transition, and the one held since an interruption. Swapped when a transition
    // is interrupted. Empty until a machine first needs them.
+   //
+   // And for inertialization, in a machine with an inertialized transition: the last two poses it
+   // showed, the updates they were shown in (as counted by m_UpdateCount) and the step between
+   // them, and the offsets being decayed.
    struct MachinePoses {
       std::vector<rtm::vqvf> last;
       std::vector<rtm::vqvf> held;
+      std::vector<rtm::vqvf> shown;
+      std::vector<rtm::vqvf> shownBefore;
+      uint64_t shownUpdate = 0;
+      uint64_t shownBeforeUpdate = 0;
+      float shownStep = 0.0f;
+      std::vector<InertializationOffset> offsets;
    };
 
    // Where a One Shot node is: whether its action is playing, for how long it has played, and the
@@ -446,6 +494,10 @@ private:
    // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
    rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
    void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   void EvaluateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   // Adds a State Machine's inertialized offset to the pose it shows, measuring it first if its
+   // transition has just started, and keeps the pose for the next one (see "Inertialization").
+   void InertializeStateMachine(const AnimationGraphNode& node, std::span<rtm::vqvf> pose);
    // Starts a One Shot's action if its trigger is on, and moves the action on while it plays (see
    // "One Shots" above). Its base is updated by the caller.
    void UpdateOneShot(const AnimationGraphNode& node, std::span<const Clip* const> clips, float deltaTime);
@@ -477,8 +529,13 @@ private:
    std::vector<float> m_Times;
    // Each State Machine node's state, at its node's stateMachine index.
    std::vector<MachineState> m_Machines;
-   // Each State Machine node's poses for interruptions, likewise.
+   // Each State Machine node's poses for interruptions and inertialization, likewise.
    std::vector<MachinePoses> m_MachinePoses;
+   // Whether each State Machine has an inertialized transition, so must keep the poses it shows.
+   std::vector<bool> m_IsMachineInertialized;
+   // How many times Update has run, so that a pose kept for inertialization is known to be from
+   // the update before.
+   uint64_t m_UpdateCount = 0;
    // Each One Shot node's state, at its node's oneShot index.
    std::vector<OneShotState> m_OneShots;
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,

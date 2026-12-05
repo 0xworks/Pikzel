@@ -1233,6 +1233,7 @@ private:
          machine.transitions.push_back(AnimationStateTransition{
             .target = transition.target,
             .duration = std::max(properties.Duration, 0.0f),
+            .blend = properties.Blend,
             .isSynchronised = properties.IsSynchronised,
             .isAtEnd = properties.IsAtEnd,
             .isInterruptible = properties.IsInterruptible,

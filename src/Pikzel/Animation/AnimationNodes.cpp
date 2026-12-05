@@ -41,6 +41,11 @@ constexpr std::array s_TransitionTestValues = {
    EnumValue{"less", static_cast<int64_t>(TransitionTest::Less)},
 };
 
+constexpr std::array s_TransitionBlendValues = {
+   EnumValue{"crossFade", static_cast<int64_t>(TransitionBlend::CrossFade)},
+   EnumValue{"inertialize", static_cast<int64_t>(TransitionBlend::Inertialize)},
+};
+
 
 // The pin types and graph kind, which must be registered before the nodes that use them.
 void
@@ -50,6 +55,7 @@ RegisterStateMachineTypes(NodeRegistry& registry) {
 
    registry.RegisterGraphKind<AnimationTransition>(StateMachineGraphKind, {.label = "State Machine", .allowsCycles = true})
       .Field<&AnimationTransition::Duration>("duration", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&AnimationTransition::Blend>("blend", {.enumValues = s_TransitionBlendValues})
       .Field<&AnimationTransition::IsSynchronised>("isSynchronised", {.label = "Synchronise"})
       .Field<&AnimationTransition::IsAtEnd>("isAtEnd", {.label = "At End"})
       .Field<&AnimationTransition::IsInterruptible>("isInterruptible", {.label = "Interruptible"})

@@ -191,6 +191,7 @@ struct AnimationStateTransition {
    // The state it enters, as an index into its state machine's states, or ExitStateTarget.
    uint32_t target = 0;
    float duration = 0.0f;
+   TransitionBlend blend = TransitionBlend::CrossFade;
    bool isSynchronised = false;
    bool isAtEnd = false;
    bool isInterruptible = false;
