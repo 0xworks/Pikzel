@@ -81,6 +81,11 @@ TEST_CASE("A skeleton pairs its joints with their mirror partners by name", "[an
    // A side with no partner is its own; so are names that only look like a side.
    const pk::Skeleton lopsided({"root", "arm_l", "Left", "L"}, {pk::NoParent, 0, 0, 0}, std::vector<rtm::vqvf>(4, rtm::vqv_identity()));
    CHECK(std::vector(lopsided.GetMirrorJoints().begin(), lopsided.GetMirrorJoints().end()) == std::vector<uint16_t>{0, 1, 2, 3});
+
+   // Named for a side with no partner: arm_l, and Left (which would pair with Right). L is too
+   // short to be a side, and the paired body has none.
+   CHECK(lopsided.FindUnpairedJoints() == std::vector<uint16_t>{1, 2});
+   CHECK(body.FindUnpairedJoints().empty());
 }
 
 

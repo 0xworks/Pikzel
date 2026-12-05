@@ -178,6 +178,7 @@ private:
    void MoveRoot(const rtm::vqvf& motion);
    // Forgets how far the character has moved, and its trail.
    void MirrorPreview();
+   const std::string& FindUnpairedJoints();
    void ResetRootMotion();
    // Ages the trail by deltaTime seconds, drops a breadcrumb when one is due, and lets go of the
    // ones that have faded away.
@@ -229,6 +230,10 @@ private:
    // only the preview, as the clip's warp windows, contacts and events stay as authored.
    bool m_IsMirrored = false;
    std::vector<rtm::vqvf> m_MirroredPose;
+   // The names of the clip's skeleton's joints that mirror onto themselves though named for a
+   // side (Skeleton::FindUnpairedJoints), for the Mirror toggle's warning; found once per skeleton.
+   AssetId m_UnpairedSkeleton;
+   std::string m_UnpairedJoints;
 
    // Root motion, shown by moving the grid rather than the character (see the class comment).
    struct Breadcrumb {

@@ -77,6 +77,10 @@ public:
    // whose name holds Right or right there instead (Mixamo's mixamorig:LeftHand), and the other
    // way round. A joint with no partner, such as one on the middle line, is its own.
    std::span<const uint16_t> GetMirrorJoints() const;
+   // The joints whose names name a side, by the conventions above, but whose partner's name is
+   // not in the skeleton (hand_l with no hand_r, or one spelt Hand_R): mirrored, each stays on its
+   // own side. For tools to warn of; usually a naming mismatch.
+   std::vector<uint16_t> FindUnpairedJoints() const;
 
    // The first joint with the name, if any.
    std::optional<uint16_t> FindJoint(std::string_view name) const;

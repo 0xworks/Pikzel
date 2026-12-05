@@ -114,6 +114,18 @@ Skeleton::GetParents() const {
 }
 
 
+std::vector<uint16_t>
+Skeleton::FindUnpairedJoints() const {
+   std::vector<uint16_t> unpaired;
+   for (std::size_t i = 0; i < m_JointNames.size(); ++i) {
+      if (m_MirrorJoints[i] == i && !GetMirrorName(m_JointNames[i]).empty()) {
+         unpaired.push_back(static_cast<uint16_t>(i));
+      }
+   }
+   return unpaired;
+}
+
+
 std::span<const rtm::vqvf>
 Skeleton::GetRestPose() const {
    return m_RestPose;

@@ -343,6 +343,7 @@ ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
       previous = *animator;
    }
    BuildPreview();
+   m_UnpairedSkeleton = {};
    if (Animator* animator = FindAnimator(); animator && previous) {
       animator->Time = previous->Time;
       animator->PlaybackRate = previous->PlaybackRate;
@@ -488,6 +489,26 @@ ClipViewerPanel::MirrorPreview() {
    m_MirroredPose.resize(pose.ModelPose.size());
    MirrorModelPose(skeletonAsset->skeleton, pose.ModelPose, m_MirroredPose);
    std::ranges::copy(m_MirroredPose, pose.ModelPose.begin());
+}
+
+
+const std::string&
+ClipViewerPanel::FindUnpairedJoints() {
+   const ClipAsset* clipAsset = FindClipAsset();
+   if (clipAsset == nullptr || clipAsset->skeleton == m_UnpairedSkeleton) {
+      return m_UnpairedJoints;
+   }
+   // Not found until the skeleton has loaded; the animation system loads it to play the clip.
+   const SkeletonAsset* skeleton = m_Animation.FindSkeleton(clipAsset->skeleton);
+   if (skeleton == nullptr) {
+      return m_UnpairedJoints;
+   }
+   m_UnpairedSkeleton = clipAsset->skeleton;
+   m_UnpairedJoints.clear();
+   for (const uint16_t joint : skeleton->skeleton.FindUnpairedJoints()) {
+      m_UnpairedJoints.append(m_UnpairedJoints.empty() ? "" : ", ").append(skeleton->skeleton.GetJointNames()[joint]);
+   }
+   return m_UnpairedJoints;
 }
 
 
@@ -885,6 +906,17 @@ ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
             m_IsMirrored = !m_IsMirrored;
             m_RootPlacement = {};
             m_Trail.clear();
+         }
+         if (m_IsMirrored) {
+            if (const std::string& unpaired = FindUnpairedJoints(); !unpaired.empty()) {
+               ImGui::SameLine(0.0f, buttonSpacing);
+               ImGui::AlignTextToFramePadding();
+               {
+                  const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+                  ImGui::TextUnformatted(PKZL_ICON_WARNING);
+               }
+               ImGui::SetItemTooltip("These joints are named for one side, but no joint is named for the other, so mirrored they stay on their own side: %s.\n\nUsually a naming mismatch. Partners are found by _l/_r, .L/.R and Left/Right in the name.", unpaired.c_str());
+            }
          }
          if (clip.HasRootMotion()) {
             ImGui::SameLine(0.0f, groupSpacing);
