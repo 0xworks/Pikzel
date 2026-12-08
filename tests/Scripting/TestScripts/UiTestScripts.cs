@@ -1,0 +1,33 @@
+using System.Globalization;
+using System.Numerics;
+
+using Pikzel;
+
+// Scripts for the tests of the UI (tests/Scripting/ScriptSystemTests.cpp). As in TestScripts.cs,
+// they report what they see through Log, in lines the tests look for.
+namespace Tests {
+
+// Draws a HUD each frame: outlined text in the top right corner, a panel behind it, and an image
+// with no texture (which draws nothing). Logs the screen's size and the text's measured size.
+public class HudScript : Script {
+   private static readonly TextStyle Timer = new() { Size = 40.0f, OutlineWidth = 0.05f };
+
+   protected override void OnLateUpdate(float deltaTime) {
+      Vector2 screen = Ui.ScreenSize;
+      Vector2 measured = Ui.MeasureText("12.34", Timer);
+      Log.Info(string.Format(CultureInfo.InvariantCulture, "Hud screen={0:F0}x{1:F0} measured={2}", screen.X, screen.Y, measured.X > 0.0f && measured.Y > 0.0f));
+      Ui.Rect(Anchor.TopRight, new Vector2(-20.0f, 20.0f), measured + new Vector2(40.0f, 40.0f), new Color(0.0f, 0.0f, 0.0f, 0.5f));
+      Ui.Text("12.34", Anchor.TopRight, new Vector2(-40.0f, 40.0f), Timer);
+      Ui.Image(Texture.Null, Anchor.Center, Vector2.Zero, new Vector2(100.0f, 100.0f));
+   }
+}
+
+
+// Draws with an anchor that does not exist, which is refused.
+public class BadAnchorScript : Script {
+   protected override void OnLateUpdate(float deltaTime) {
+      Ui.Rect((Anchor)42, Vector2.Zero, new Vector2(10.0f, 10.0f), Color.White);
+   }
+}
+
+}

@@ -76,6 +76,7 @@ The project is built around the following technologies.
 | fastgltf | glTF asset importing |
 | ufbx | FBX asset importing |
 | stb_image | PNG, JPEG and TGA decoding |
+| stb_truetype | Font rasterising for the runtime UI |
 | dds-ktx | DDS texture reading |
 | MikkTSpace | Tangent generation for normal maps |
 | meshoptimizer | Mesh optimisation |
@@ -103,6 +104,7 @@ Planned subsystems include:
 - AI and character systems
 - Scripting
 - Audio
+- User interface
 - Resource management
 
 ### Editor
@@ -371,6 +373,12 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Streaming
 - [ ] Buses and the mixer panel
 - [ ] Sound graphs
+
+### Runtime UI
+
+- [x] HUD: distance-field fonts, text layout, anchored text and images (see [RuntimeUI.md](RuntimeUI.md))
+- [ ] Menus: buttons, layout stacks, gamepad and keyboard focus navigation
+- [ ] Polish: 9-slice panels, toggles and sliders, world-space markers, editor UI debug view
 
 ### Particles
 

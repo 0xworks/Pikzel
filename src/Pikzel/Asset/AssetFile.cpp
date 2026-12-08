@@ -15,6 +15,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -261,7 +262,7 @@ ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetId exp
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::AudioClip, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::Font, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -1315,6 +1316,64 @@ ReadData(BinaryReader& reader, AudioClipAsset& asset) {
 }
 
 
+// The glyphs and kerning pairs are written as they are, as is the atlas with its mip levels, so
+// loading is a few copies.
+void
+WriteData(BinaryWriter& writer, const FontAsset& asset) {
+   const Font& font = asset.font;
+   writer.WriteString(asset.name);
+   writer.Write(font.ascender);
+   writer.Write(font.descender);
+   writer.Write(font.lineHeight);
+   writer.Write(font.distanceRange);
+   writer.Write(font.atlasWidth);
+   writer.Write(font.atlasHeight);
+   writer.Write(font.atlasMipCount);
+   writer.WriteVector(font.atlas);
+   writer.WriteVector(font.glyphs);
+   writer.Write(font.missingGlyph);
+   writer.WriteVector(font.kerning);
+}
+
+
+void
+ReadData(BinaryReader& reader, FontAsset& asset) {
+   static_assert(std::is_trivially_copyable_v<FontGlyph> && sizeof(FontGlyph) == 32, "FontGlyph is written as it is, so must have no padding");
+   static_assert(std::is_trivially_copyable_v<FontKerning> && sizeof(FontKerning) == 12, "FontKerning is written as it is, so must have no padding");
+   asset.name = reader.ReadString();
+   Font& font = asset.font;
+   font.ascender = reader.Read<float>();
+   font.descender = reader.Read<float>();
+   font.lineHeight = reader.Read<float>();
+   font.distanceRange = reader.Read<float>();
+   font.atlasWidth = reader.Read<uint32_t>();
+   font.atlasHeight = reader.Read<uint32_t>();
+   font.atlasMipCount = reader.Read<uint32_t>();
+   font.atlas = reader.ReadVector<std::byte>();
+   font.glyphs = reader.ReadVector<FontGlyph>();
+   font.missingGlyph = reader.Read<FontGlyph>();
+   font.kerning = reader.ReadVector<FontKerning>();
+
+   // The atlas holds every level, each half the size of the one above (see FontImport.cpp).
+   std::size_t atlasSize = 0;
+   for (uint32_t level = 0; level < font.atlasMipCount && level < 32; ++level) {
+      atlasSize += std::size_t{std::max(font.atlasWidth >> level, 1u)} * std::max(font.atlasHeight >> level, 1u);
+   }
+   if (font.atlasMipCount < 1 || font.atlasMipCount > 16 || font.atlas.size() != atlasSize) {
+      throw std::runtime_error(std::format("Corrupt data: {} bytes for a font atlas of {} x {} texels with {} levels", font.atlas.size(), font.atlasWidth, font.atlasHeight, font.atlasMipCount));
+   }
+   const auto isInAtlas = [&](const FontGlyph& glyph) {
+      return glyph.atlasLeft <= glyph.atlasRight && glyph.atlasRight <= font.atlasWidth && glyph.atlasTop <= glyph.atlasBottom && glyph.atlasBottom <= font.atlasHeight;
+   };
+   if (!isInAtlas(font.missingGlyph) || !std::ranges::all_of(font.glyphs, isInAtlas)) {
+      throw std::runtime_error("Corrupt data: a glyph lies outside its font's atlas");
+   }
+   if (!std::ranges::is_sorted(font.glyphs, {}, &FontGlyph::codepoint)) {
+      throw std::runtime_error("Corrupt data: a font's glyphs are not in order");
+   }
+}
+
+
 template<typename T>
 std::vector<std::byte>
 Serialize(const AssetId id, const T& asset) {
@@ -1418,6 +1477,12 @@ SerializeAsset(const AssetId id, const AudioClipAsset& asset) {
 }
 
 
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const FontAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T
 DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
@@ -1492,6 +1557,7 @@ template RagdollAsset DeserializeAsset<RagdollAsset>(std::span<const std::byte>,
 template SceneAsset DeserializeAsset<SceneAsset>(std::span<const std::byte>, AssetId);
 template PrefabAsset DeserializeAsset<PrefabAsset>(std::span<const std::byte>, AssetId);
 template AudioClipAsset DeserializeAsset<AudioClipAsset>(std::span<const std::byte>, AssetId);
+template FontAsset DeserializeAsset<FontAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -1506,6 +1572,7 @@ template void WriteAssetFile<RagdollAsset>(const std::filesystem::path&, AssetId
 template void WriteAssetFile<SceneAsset>(const std::filesystem::path&, AssetId, const SceneAsset&);
 template void WriteAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId, const PrefabAsset&);
 template void WriteAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId, const AudioClipAsset&);
+template void WriteAssetFile<FontAsset>(const std::filesystem::path&, AssetId, const FontAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -1520,5 +1587,6 @@ template RagdollAsset ReadAssetFile<RagdollAsset>(const std::filesystem::path&, 
 template SceneAsset ReadAssetFile<SceneAsset>(const std::filesystem::path&, AssetId);
 template PrefabAsset ReadAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId);
 template AudioClipAsset ReadAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId);
+template FontAsset ReadAssetFile<FontAsset>(const std::filesystem::path&, AssetId);
 
 }

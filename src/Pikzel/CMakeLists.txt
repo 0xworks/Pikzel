@@ -58,6 +58,8 @@ target_sources(
       Asset/AssetTypes.cpp
       Asset/AudioImport.h
       Asset/AudioImport.cpp
+      Asset/FontImport.h
+      Asset/FontImport.cpp
       Asset/BoneMaskFile.h
       Asset/BoneMaskFile.cpp
       Asset/FbxImporter.h
@@ -241,6 +243,8 @@ target_sources(
       Renderer/SwapChain.cpp
       Renderer/Texture.h
       Renderer/Texture.cpp
+      Renderer/UiRenderer.h
+      Renderer/UiRenderer.cpp
 
       Scene/AnimationSystem.h
       Scene/AnimationSystem.cpp
@@ -319,8 +323,20 @@ target_sources(
       Scripting/ScriptInterop.h
       Scripting/ScriptPhysicsApi.cpp
       Scripting/ScriptSkeletonApi.cpp
+      Scripting/ScriptUiApi.cpp
       Scripting/ScriptSystem.h
       Scripting/ScriptSystem.cpp
+
+      UI/DefaultFont.h
+      UI/DefaultFont.cpp
+      UI/Font.h
+      UI/Font.cpp
+      UI/TextLayout.h
+      UI/TextLayout.cpp
+      UI/UiContext.h
+      UI/UiContext.cpp
+      UI/UiDrawList.h
+      UI/UiDrawList.cpp
 )
 
 # The renderer's shaders. They are compiled into the shared runtime output directory's
@@ -335,7 +351,17 @@ pikzel_add_shader(Pikzel Renderer/Shaders/Bloom.slang ENTRY_POINTS DownsampleFir
 pikzel_add_shader(Pikzel Renderer/Shaders/ExposureHistogram.slang ENTRY_POINTS Clear Accumulate)
 pikzel_add_shader(Pikzel Renderer/Shaders/GtaoDepth.slang ENTRY_POINTS LinearizeDepth DownsampleDepth)
 pikzel_add_shader(Pikzel Renderer/Shaders/Gtao.slang ENTRY_POINTS HorizonSearch Denoise)
+pikzel_add_shader(Pikzel Renderer/Shaders/Ui.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube AtmosphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
+
+# The engine's fonts and their licences (see Resources/Fonts/README.md) go in a Fonts folder in the
+# shared runtime output directory, next to every executable, where UI/DefaultFont.cpp looks for
+# them. PikzelImGui copies the editor's fonts into the same folder.
+add_custom_command(
+   TARGET Pikzel POST_BUILD
+   COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Fonts"
+   VERBATIM
+)
 
 # Imported by the shaders above (slangc finds them next to the importing file, and its
 # depfile rebuilds their outputs when they change). Listed only so that they show in IDEs.
@@ -351,7 +377,7 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # engine interface exposes EnTT types (see Scene/Scene.h).
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
-# fastgltf, ufbx, stb_image, dds-ktx and MikkTSpace are details of the asset importers, which produce
+# fastgltf, ufbx, stb_image, stb_truetype, dds-ktx and MikkTSpace are details of the asset importers, which produce
 # engine types, nlohmann/json is a detail of the serializers (see
 # Core/FieldSerialization.h), and Box3D is a detail of the physics subsystem (see
 # Physics/PhysicsWorld.h). nethost, which finds the .NET runtime, is a detail of the script host

@@ -16,6 +16,7 @@
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "Pikzel/UI/DefaultFont.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/Panels/BoneMaskEditorPanel.h"
@@ -189,6 +190,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
+, m_UiRenderer(m_Device, m_AssetManager, ViewportPanel::ColorFormat, m_SwapChain.GetFramesInFlight())
 , m_ThumbnailCapture(m_Device, m_SceneRenderer, m_AssetDatabase.GetProjectDirectory())
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_Services{.assetManager = m_AssetManager, .frameJobs = m_FrameJobs, .components = m_Components, .assetDatabase = m_AssetDatabase, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
@@ -197,6 +199,12 @@ Editor::Editor(const EditorSettings& settings)
 , m_SceneAutosave(m_Autosave, SceneFileExtension)
 , m_FileDialogs(m_Window) {
    AddPrimitiveAssets(m_AssetManager);
+   // Without it the game's text is not drawn, but nothing else is wrong, so the editor goes on.
+   try {
+      AddDefaultFont(m_AssetManager);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("The UI's default font could not be loaded, so text without a font of its own will not be drawn: {}", e.what());
+   }
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
@@ -512,7 +520,8 @@ Editor::Run() {
       }
       std::vector<DebugLine> debugLines;
       AddViewportDebugLines(*m_Viewport, m_SceneDocument.world, m_ScriptSystem, debugLines);
-      m_Viewport->Render(m_SceneDocument.world.GetScene(), debugLines, frame->commandList, frame->inFlightIndex);
+      const ViewportGameUi gameUi = {.renderer = m_UiRenderer, .drawList = m_SceneDocument.world.GetUi().GetDrawList()};
+      m_Viewport->Render(m_SceneDocument.world.GetScene(), debugLines, frame->commandList, frame->inFlightIndex, &gameUi);
       m_ThumbnailCapture.Render(m_SceneDocument.world.GetScene(), m_Viewport->GetSceneView(m_SceneDocument.world.GetScene()), frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
@@ -1300,6 +1309,8 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
       m_AssetManager.Invalidate(id);
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
+   m_UiRenderer.InvalidateAssets(result.changedAssets);
+   m_SceneDocument.world.GetUi().InvalidateAssets(result.changedAssets);
    m_SceneDocument.world.GetAnimation().InvalidateAssets(result.changedAssets);
    m_SceneDocument.world.GetRagdolls().InvalidateAssets(result.changedAssets);
    m_AssetBrowser->InvalidateAssets(result.changedAssets);
@@ -1633,6 +1644,9 @@ Editor::RouteGameInput(InputFrame windowInput) const {
 void
 Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
+   // The game's UI is laid out for the view it is drawn in: the viewport's image.
+   const auto [viewWidth, viewHeight] = m_Viewport->GetImageSize();
+   m_SceneDocument.world.GetUi().SetViewSize(static_cast<float>(viewWidth), static_cast<float>(viewHeight));
    m_SceneDocument.world.Update(std::move(gameInput), deltaTime);
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
    m_ClipViewer->Update(std::min(deltaTime, World::MaxDeltaTime));

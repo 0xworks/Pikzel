@@ -15,6 +15,7 @@ World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actio
 , m_Jiggle(jobs)
 , m_Physics(jobs)
 , m_Audio(assets)
+, m_Ui(assets)
 , m_InputMap(std::move(actions)) {}
 
 
@@ -83,6 +84,12 @@ World::Update(InputFrame input, const float deltaTime) {
       m_FixedAccumulator = std::max(m_FixedAccumulator - static_cast<float>(dueCount) * m_FixedDeltaTime, 0.0f);
    }
 
+   // The UI's frame begins only when gameplay will draw it, so that a paused game keeps showing
+   // its last frame's UI.
+   if (isRunningGame) {
+      m_Ui.BeginFrame();
+   }
+
    GameplayContext context{
       .scene = m_Scene,
       .actions = m_InputMap,
@@ -92,6 +99,7 @@ World::Update(InputFrame input, const float deltaTime) {
       .ragdolls = m_Ragdolls,
       .animation = m_Animation,
       .audio = m_Audio,
+      .ui = m_Ui,
       .timeScale = m_TimeScale,
       .deltaTime = m_DeltaTime,
       .unscaledDeltaTime = m_UnscaledDeltaTime,
@@ -358,6 +366,18 @@ World::GetInputMap() const {
 }
 
 
+UiContext&
+World::GetUi() {
+   return m_Ui;
+}
+
+
+const UiContext&
+World::GetUi() const {
+   return m_Ui;
+}
+
+
 void
 World::ClearRuntimeState() {
    m_Cameras.Clear();
@@ -366,6 +386,7 @@ World::ClearRuntimeState() {
    m_Jiggle.Clear();
    m_Physics.Clear();
    m_Audio.Clear();
+   m_Ui.Clear();
    for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
       system->Reset();
    }

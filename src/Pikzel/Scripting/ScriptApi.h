@@ -31,6 +31,7 @@ class PhysicsWorld;
 class PrefabLibrary;
 class RagdollSystem;
 class Scene;
+class UiContext;
 
 // The lines scripts have drawn since scripts last started running (see drawLine in NativeApi).
 // The script system owns them, and clears them at the start of each frame's scripts.
@@ -87,6 +88,9 @@ struct ScriptContext {
    // Null where there are none (a context made outside a script system), which it reports.
    PrefabLibrary* prefabs = nullptr;
    const ComponentRegistry* registry = nullptr;
+   // The game's UI, which the UI functions draw into. Null where there is none (a context made
+   // outside a World), which they report.
+   UiContext* ui = nullptr;
 };
 
 // A script handle for entity in the given session, and back. FromScriptHandle returns null for a
@@ -107,6 +111,9 @@ void SetScriptComponentApiFunctions(NativeApi& api);
 
 // Fills in the skeleton functions of api: joints by name and index, and their transforms.
 void SetScriptSkeletonApiFunctions(NativeApi& api);
+
+// Fills in the UI functions of api: text, rectangles and images.
+void SetScriptUiApiFunctions(NativeApi& api);
 
 // Helpers shared by the API's functions.
 

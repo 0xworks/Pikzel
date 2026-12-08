@@ -4,6 +4,7 @@
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
+#include "Pikzel/Renderer/UiRenderer.h"
 #include "Pikzel/Scene/CameraSystem.h"
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/JiggleBones.h"
@@ -152,7 +153,7 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 
 
 void
-ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex) {
+ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex, const ViewportGameUi* gameUi) {
    // Before anything else: a pick made in this slot's previous frame is finished now, even if
    // the panel is hidden this frame.
    CollectPick(scene, inFlightIndex);
@@ -199,6 +200,11 @@ ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debug
       const ImVec4& color = Theme::SelectionOutline;
       m_SelectionOutline.Render(m_SceneRenderer, scene, view, m_OutlinedEntities, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), Color::FromSrgb(color.x, color.y, color.z, color.w), m_OutlineWidth);
    }
+   // The game's UI is part of the game's view, over everything the game draws; from the editor's
+   // camera, it would be a HUD floating over a scene seen from somewhere else.
+   if (gameUi && isViewingGameCamera) {
+      gameUi->renderer.Render(gameUi->drawList, commandList, m_ColorTexture.GetRenderTarget(), inFlightIndex);
+   }
    commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
 
    // The camera may have been deselected or deleted since OnImGui placed the preview.
@@ -213,6 +219,12 @@ ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debug
       RecordPick(scene, commandList, inFlightIndex);
       m_PickRequest.reset();
    }
+}
+
+
+std::pair<uint32_t, uint32_t>
+ViewportPanel::GetImageSize() const {
+   return {m_ColorTexture.GetWidth(), m_ColorTexture.GetHeight()};
 }
 
 

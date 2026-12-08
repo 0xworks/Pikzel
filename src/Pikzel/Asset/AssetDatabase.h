@@ -71,9 +71,10 @@
 //    prefab .pkprefab     a PrefabAsset: the same, for a scene file with exactly one root entity
 //    audio  .wav, .flac, .mp3
 //                         an AudioClipAsset: the sound, decoded at the mixer's rate
+//    font   .ttf, .otf    a FontAsset: the glyphs as a signed distance field atlas (see FontImport.h)
 //
 // Model and texture sources have import settings; an HDR, graph, mask, material, ragdoll, scene,
-// prefab or audio source's .meta holds only its id.
+// prefab, audio or font source's .meta holds only its id.
 //
 // A texture source is an image file, compiled into a texture that materials authored in the
 // editor use. An image file does not say whether its values are colors or data, so its .meta
@@ -164,6 +165,7 @@ enum class AssetImporter : uint8_t {
    Scene,
    Prefab,
    Audio,
+   Font,
 };
 
 // Reads the text of a scene file and lists the assets it refers to, sorted and without duplicates.

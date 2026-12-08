@@ -85,7 +85,7 @@ VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& vi
       return;
    }
    for (const ScriptFieldEntry& entry : *entries) {
-      if (entry.value && entry.value->type == ScriptFieldType::Prefab) {
+      if (entry.value && IsScriptAssetFieldType(entry.value->type)) {
          visit(std::get<Guid>(entry.value->value));
       }
    }
@@ -131,6 +131,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Ragdolls = &context.ragdolls;
    m_Animation = &context.animation;
    m_Audio = &context.audio;
+   m_Ui = &context.ui;
    m_TimeScale = &context.timeScale;
    m_ElapsedTime += context.deltaTime;
 
@@ -456,6 +457,7 @@ ScriptSystem::MakeContext() {
       .audio = m_Audio,
       .prefabs = &m_Prefabs,
       .registry = &m_Registry,
+      .ui = m_Ui,
    };
 }
 

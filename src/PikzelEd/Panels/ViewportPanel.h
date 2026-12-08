@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -28,6 +29,8 @@ class GraphicsDevice;
 class JiggleSystem;
 class SceneRenderer;
 class Toasts;
+class UiDrawList;
+class UiRenderer;
 struct SceneView;
 
 // Shows the scene, seen through the editor camera, in a panel of its own.
@@ -91,6 +94,12 @@ struct SceneView;
 // entities, so they cannot be picked by the id pass: their joints' world transforms come from the
 // last jiggle update (JiggleSystem::Inspect), and the dots are drawn and hit-tested over the image
 // with ImGui, as the gizmo is.
+// The game's UI, which a viewport showing the game's camera draws over the scene, as the game would.
+struct ViewportGameUi {
+   UiRenderer& renderer;
+   const UiDrawList& drawList;
+};
+
 class ViewportPanel final : public Panel {
 public:
    // The formats of the viewport's color and depth textures, which the SceneRenderer must be
@@ -106,8 +115,13 @@ public:
    // Records rendering the scene into the viewport's image, if the panel was drawn this frame,
    // and the entity id pass if there was a click to pick from. Reads back the result of a
    // pick made when inFlightIndex was last used. WorldTransforms must be up to date.
-   // debugLines are drawn over the scene (see SceneView::debugLines).
-   void Render(const Scene& scene, std::span<const DebugLine> debugLines, CommandList& commandList, uint32_t inFlightIndex);
+   // debugLines are drawn over the scene (see SceneView::debugLines), and gameUi over that, if
+   // there is one and the viewport is showing the game's camera.
+   void Render(const Scene& scene, std::span<const DebugLine> debugLines, CommandList& commandList, uint32_t inFlightIndex, const ViewportGameUi* gameUi = nullptr);
+
+   // The size of the viewport's image, in pixels, as of the last OnImGui: the size of the view the
+   // game is drawn in, which its UI is laid out for.
+   std::pair<uint32_t, uint32_t> GetImageSize() const;
 
    // Whether the toolbar's IK toggle is on, for the editor to give Render the IK chains to draw.
    bool IsIKViewEnabled() const;

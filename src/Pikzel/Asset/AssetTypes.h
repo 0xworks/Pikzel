@@ -9,6 +9,7 @@
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Audio/AudioClip.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
+#include "Pikzel/UI/Font.h"
 
 #include <rtm/types.h>
 
@@ -47,6 +48,7 @@ enum class AssetType : uint8_t {
    Scene,
    Prefab,
    AudioClip,
+   Font,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -370,6 +372,14 @@ struct AudioClipAsset {
    AudioClip clip;
 };
 
+// A font, compiled from a TrueType or OpenType file by the asset compiler into a signed distance
+// field atlas and its glyphs' metrics (see UI/Font.h), for the UI to draw text with. Its id is its
+// file's.
+struct FontAsset {
+   std::string name;
+   Font font;
+};
+
 // The AssetType of each asset type, for code that is written once for all of them, such as
 // AssetManager::Load<T>. Only the asset types have one, so using any other type with such
 // code fails to compile.
@@ -439,6 +449,11 @@ struct AssetTraits<PrefabAsset> {
 template<>
 struct AssetTraits<AudioClipAsset> {
    static constexpr AssetType Type = AssetType::AudioClip;
+};
+
+template<>
+struct AssetTraits<FontAsset> {
+   static constexpr AssetType Type = AssetType::Font;
 };
 
 }

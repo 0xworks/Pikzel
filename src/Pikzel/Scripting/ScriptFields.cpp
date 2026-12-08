@@ -1,4 +1,5 @@
 #include "Pikzel/Scripting/ScriptFields.h"
+#include "Pikzel/Asset/AssetTypes.h"
 
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
@@ -53,6 +54,8 @@ constexpr std::array s_TypeTags = {
    TypeTag{ScriptFieldType::DistanceJoint, "DistanceJoint", "DistanceJoint"},
    TypeTag{ScriptFieldType::WheelJoint, "WheelJoint", "WheelJoint"},
    TypeTag{ScriptFieldType::Prefab, "Prefab", ""},
+   TypeTag{ScriptFieldType::Font, "Font", ""},
+   TypeTag{ScriptFieldType::Texture, "Texture", ""},
 };
 
 
@@ -211,6 +214,8 @@ ReadValue(const ScriptFieldType type, const Json& value) {
          }
          return std::nullopt;
       case ScriptFieldType::Prefab:
+      case ScriptFieldType::Font:
+      case ScriptFieldType::Texture:
          // An asset id as scene files write them: 32 hexadecimal digits, or "" for none.
          if (!value.is_string()) {
             return std::nullopt;
@@ -307,7 +312,9 @@ WriteValue(const ScriptFieldValue& field) {
          const Id id = std::get<Id>(value);
          return id.Value == 0 ? std::string() : std::format("{}", id);
       }
-      case ScriptFieldType::Prefab: {
+      case ScriptFieldType::Prefab:
+      case ScriptFieldType::Font:
+      case ScriptFieldType::Texture: {
          const Guid id = std::get<Guid>(value);
          return id.IsNull() ? std::string() : std::format("{}", id);
       }
@@ -380,6 +387,25 @@ FindScriptFieldType(const std::string_view tag) {
 
 
 bool
+IsScriptAssetFieldType(const ScriptFieldType type) {
+   return type == ScriptFieldType::Prefab || type == ScriptFieldType::Font || type == ScriptFieldType::Texture;
+}
+
+
+AssetType
+GetScriptAssetFieldType(const ScriptFieldType type) {
+   switch (type) {
+      case ScriptFieldType::Font:
+         return AssetType::Font;
+      case ScriptFieldType::Texture:
+         return AssetType::Texture;
+      default:
+         return AssetType::Prefab;
+   }
+}
+
+
+bool
 IsScriptEntityType(const ScriptFieldType type) {
    return type == ScriptFieldType::Entity || !GetScriptViewComponent(type).empty();
 }
@@ -423,6 +449,8 @@ MakeDefaultScriptFieldValue(const ScriptFieldType type) {
          field.value = std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
          break;
       case ScriptFieldType::Prefab:
+      case ScriptFieldType::Font:
+      case ScriptFieldType::Texture:
          field.value = Guid{};
          break;
       default:

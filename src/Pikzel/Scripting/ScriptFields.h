@@ -28,6 +28,9 @@
 // type, stays in the component, and the editor shows it as stale, until someone removes it.
 namespace Pikzel {
 
+// See Asset/AssetTypes.h.
+enum class AssetType : uint8_t;
+
 // The types a script field can have, by the tag the JSON format gives each.
 enum class ScriptFieldType {
    Bool,                // "bool"
@@ -52,8 +55,14 @@ enum class ScriptFieldType {
    FixedJoint,
    DistanceJoint,
    WheelJoint,
-   Prefab, // "Prefab": a prefab asset (Pikzel.Prefab), by its asset id
+   Prefab,  // "Prefab": a prefab asset (Pikzel.Prefab), by its asset id
+   Font,    // "Font": a font asset (Pikzel.Font), by its asset id
+   Texture, // "Texture": a texture asset (Pikzel.Texture), by its asset id
 };
+
+// Whether fields of the type name an asset (a Guid value), and the type of asset they name.
+bool IsScriptAssetFieldType(ScriptFieldType type);
+AssetType GetScriptAssetFieldType(ScriptFieldType type);
 
 std::string_view GetScriptFieldTag(ScriptFieldType type);
 std::optional<ScriptFieldType> FindScriptFieldType(std::string_view tag);
@@ -68,7 +77,7 @@ std::string_view GetScriptViewComponent(ScriptFieldType type);
 // A field's value. Which alternative it holds follows from the type: bool for Bool; int64_t for
 // Int and Long; uint64_t for Uint and Ulong; double for Float and Double; std::string for String
 // and Enum; four floats for the vectors and Quaternion (unused ones zero); an Id for Entity and
-// the physics views; a Guid, the asset's id, for Prefab.
+// the physics views; a Guid, the asset's id, for Prefab, Font and Texture.
 using ScriptValue = std::variant<bool, int64_t, uint64_t, double, std::string, std::array<float, 4>, Id, Guid>;
 
 struct ScriptFieldValue {

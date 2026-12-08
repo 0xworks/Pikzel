@@ -93,6 +93,24 @@ struct ScriptGuid {
 
 static_assert(sizeof(ScriptGuid) == 16, "ScriptGuid must be two packed 64-bit integers");
 
+// How text is drawn by the UI (Pikzel.Ui.Text, see UI/UiContext.h): where, in what font, size and
+// colours. font is a font asset's id, or null for the default font. anchor is a UiAnchor and align a
+// TextAlign, as integers. Sizes and offsets are in the UI's units, the outline's width in ems.
+struct ScriptUiText {
+   ScriptGuid font;
+   ScriptColor color;
+   ScriptColor outlineColor;
+   ScriptVector2 offset;
+   float size = 0.0f;
+   float maxWidth = 0.0f;
+   float outlineWidth = 0.0f;
+   int32_t anchor = 0;
+   int32_t align = 0;
+   int32_t reserved = 0;
+};
+
+static_assert(offsetof(ScriptUiText, offset) == 48 && offsetof(ScriptUiText, align) == 72 && sizeof(ScriptUiText) == 80, "ScriptUiText must have no hidden padding");
+
 // Whether a transform is relative to the entity's parent (its Transform component) or to the scene.
 enum class ScriptSpace : int32_t {
    Local = 0,
@@ -446,6 +464,16 @@ struct NativeApi {
    // reported (once) and refused, as is a leg out of range, a value that is not finite or a zero
    // rotation.
    int32_t (*setFootPlacementTarget)(ScriptContext* context, uint64_t entity, int32_t leg, const ScriptVector3* position, const ScriptQuaternion* rotation, float weight);
+
+   // The UI (Pikzel.Ui, see UI/UiContext.h), drawn this frame: text (UTF-8), rectangles and
+   // images, each placed by an anchor (a UiAnchor) and an offset, in the UI's units.
+   // measureUiText gives the size text would take; getUiScreenSize the screen's size in units.
+   // An anchor or alignment that does not exist, or a value that is not finite, is refused.
+   int32_t (*drawUiText)(ScriptContext* context, const char* text, int32_t length, const ScriptUiText* style);
+   int32_t (*measureUiText)(ScriptContext* context, const char* text, int32_t length, const ScriptUiText* style, ScriptVector2* size);
+   int32_t (*drawUiRect)(ScriptContext* context, int32_t anchor, const ScriptVector2* offset, const ScriptVector2* size, const ScriptColor* color);
+   int32_t (*drawUiImage)(ScriptContext* context, const ScriptGuid* texture, int32_t anchor, const ScriptVector2* offset, const ScriptVector2* size, const ScriptColor* tint);
+   int32_t (*getUiScreenSize)(ScriptContext* context, ScriptVector2* size);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),
@@ -624,6 +652,7 @@ struct InteropLayout {
    int32_t loadResultSize = sizeof(ScriptLoadResult);
    int32_t guidSize = sizeof(ScriptGuid);
    int32_t colorSize = sizeof(ScriptColor);
+   int32_t uiTextSize = sizeof(ScriptUiText);
 };
 
 // The managed entry point fetched through hostfxr (Pikzel.Interop.Bootstrap.Initialize). Every

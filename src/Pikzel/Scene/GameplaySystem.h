@@ -12,6 +12,7 @@ class InputState;
 class PhysicsWorld;
 class RagdollSystem;
 class Scene;
+class UiContext;
 
 // What a gameplay system is given each frame: the scene to read and change, the frame's input, the
 // camera stack, the physics world and its ragdolls, and how far the clock advanced. It is what
@@ -40,6 +41,8 @@ struct GameplayContext {
    AnimationSystem& animation;
    // For playing sounds from AudioEmitters (Play, Stop; see Scene/AudioSystem.h).
    AudioSystem& audio;
+   // For drawing the game's UI this frame: text, images and rectangles (see UI/UiContext.h).
+   UiContext& ui;
    // The world's time scale (see "Time scale" in World.h). Gameplay may set it, to slow the game
    // down or speed it up; the change takes effect from the next frame's clock, as this frame's
    // times have already been worked out. Not negative, and finite: World::SetTimeScale checks.

@@ -140,6 +140,8 @@ GetAssetTypeIcon(const AssetType type) {
          return DuotoneIcons::Package;
       case AssetType::AudioClip:
          return DuotoneIcons::Waveform;
+      case AssetType::Font:
+         return DuotoneIcons::TextAa;
    }
    return DuotoneIcons::File;
 }
@@ -169,6 +171,8 @@ GetImporterIcon(const AssetImporter importer) {
          return DuotoneIcons::Package;
       case AssetImporter::Audio:
          return DuotoneIcons::Waveform;
+      case AssetImporter::Font:
+         return DuotoneIcons::TextAa;
    }
    return DuotoneIcons::File;
 }
@@ -222,6 +226,8 @@ GetItemTypeName(const AssetBrowserPanel::Item& item) {
                return "Prefab";
             case AssetImporter::Audio:
                return "Audio Clip";
+            case AssetImporter::Font:
+               return "Font";
          }
    }
    return "File";

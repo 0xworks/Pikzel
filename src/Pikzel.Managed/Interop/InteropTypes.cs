@@ -291,6 +291,27 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, int*, int> IsAudioPlaying;
 
    public delegate* unmanaged<void*, ulong, int, Vector3*, Quaternion*, float, int> SetFootPlacementTarget;
+
+   public delegate* unmanaged<void*, byte*, int, UiTextData*, int> DrawUiText;
+   public delegate* unmanaged<void*, byte*, int, UiTextData*, Vector2*, int> MeasureUiText;
+   public delegate* unmanaged<void*, int, Vector2*, Vector2*, Color*, int> DrawUiRect;
+   public delegate* unmanaged<void*, AssetId*, int, Vector2*, Vector2*, Color*, int> DrawUiImage;
+   public delegate* unmanaged<void*, Vector2*, int> GetUiScreenSize;
+}
+
+// How text is drawn by the UI. Matches Pikzel::ScriptUiText.
+[StructLayout(LayoutKind.Sequential)]
+internal struct UiTextData {
+   public AssetId Font;
+   public Color Color;
+   public Color OutlineColor;
+   public Vector2 Offset;
+   public float Size;
+   public float MaxWidth;
+   public float OutlineWidth;
+   public int Anchor;
+   public int Align;
+   public int Reserved;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
@@ -345,6 +366,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int LoadResultSize;
    public int GuidSize;
    public int ColorSize;
+   public int UiTextSize;
 
    public static InteropLayout Expected {
       get {
@@ -381,6 +403,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             LoadResultSize = sizeof(ScriptLoadResult),
             GuidSize = sizeof(AssetId),
             ColorSize = sizeof(Color),
+            UiTextSize = sizeof(UiTextData),
          };
       }
    }
@@ -405,7 +428,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && BlastSize == other.BlastSize && CharacterStateSize == other.CharacterStateSize
          && AnimationEventSize == other.AnimationEventSize && AnimationEventKindOffset == other.AnimationEventKindOffset
          && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize && EventsAnimationEventCountOffset == other.EventsAnimationEventCountOffset
-         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize;
+         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize && UiTextSize == other.UiTextSize;
    }
 
    public override bool Equals(object? other) => other is InteropLayout layout && Equals(layout);

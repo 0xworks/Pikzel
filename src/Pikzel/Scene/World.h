@@ -11,6 +11,7 @@
 #include "Pikzel/Scene/JiggleSystem.h"
 #include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/UI/UiContext.h"
 
 #include <cstdint>
 #include <memory>
@@ -72,6 +73,11 @@ class JobPool;
 //     AudioSystem.h). Last, so that every sound gameplay asked for this frame is heard, and, with
 //     spatial audio, from where its entity is drawn. Only while simulating: previewing plays no
 //     sound.
+//
+// The game's UI is not a step of its own either: gameplay draws it, in steps 3 and 7, into the
+// world's UiContext, whose frame begins just before step 3 (see UI/UiContext.h). Only frames in
+// which gameplay runs begin one, so while the world is paused the last frame's UI stays, as it
+// was, for the program to draw over the scene (GetUi().GetDrawList()).
 //
 // Which camera the scene is seen from is not a step: the renderer asks the camera system for the
 // active camera when it draws (see CameraSystem). Gameplay that switches cameras does it through
@@ -256,6 +262,10 @@ public:
    const PhysicsWorld& GetPhysics() const;
    const InputState& GetInput() const;
    const InputMap& GetInputMap() const;
+   // The game's UI. The program tells it the size of the view it draws the game in
+   // (UiContext::SetViewSize), and draws its draw list after each Update.
+   UiContext& GetUi();
+   const UiContext& GetUi() const;
 
 private:
    // Forgets the runtime state (see above).
@@ -269,6 +279,7 @@ private:
    CameraSystem m_Cameras;
    PhysicsWorld m_Physics;
    AudioSystem m_Audio;
+   UiContext m_Ui;
    InputState m_Input;
    InputMap m_InputMap;
 

@@ -42,6 +42,7 @@ template struct Slot<RagdollAsset>;
 template struct Slot<SceneAsset>;
 template struct Slot<PrefabAsset>;
 template struct Slot<AudioClipAsset>;
+template struct Slot<FontAsset>;
 
 }
 

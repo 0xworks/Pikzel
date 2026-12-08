@@ -11,6 +11,7 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Renderer/UiRenderer.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scripting/ScriptHost.h"
@@ -421,6 +422,8 @@ private:
    ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
+   // Draws the playing game's UI over the viewport.
+   UiRenderer m_UiRenderer;
    // Captures the project's thumbnail from the viewport, when File > Capture Project Thumbnail
    // asks for one.
    ProjectThumbnailCapture m_ThumbnailCapture;

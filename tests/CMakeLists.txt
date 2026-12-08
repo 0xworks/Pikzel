@@ -116,6 +116,10 @@ target_sources(
       Scripting/ScriptReloadTests.cpp
       Scripting/ScriptSystemTests.cpp
       Scripting/ScriptTestUtils.h
+      UI/FontTests.cpp
+      UI/TestFont.h
+      UI/TextLayoutTests.cpp
+      UI/UiDrawListTests.cpp
 )
 
 # The math nodes live with the NodeGraph example, which edits graphs of them; the graph tests
@@ -168,6 +172,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/ComponentTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TimeTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/HierarchyTestScripts.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/UiTestScripts.cs"
    PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    DEPENDS PikzelManaged
 )

@@ -35,6 +35,7 @@ class PhysicsWorld;
 class RagdollSystem;
 class Scene;
 class ScriptHost;
+class UiContext;
 
 // Attaches a C# script to an entity: an instance of the named class, a subclass of Pikzel.Script
 // in the game's script assembly, is created for the entity while the game plays.
@@ -251,6 +252,7 @@ private:
    RagdollSystem* m_Ragdolls = nullptr;
    AnimationSystem* m_Animation = nullptr;
    AudioSystem* m_Audio = nullptr;
+   UiContext* m_Ui = nullptr;
    float* m_TimeScale = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.

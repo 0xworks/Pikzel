@@ -1122,3 +1122,38 @@ TEST_CASE("A database destroyed mid-compile stops it without hanging or committi
    }));
    CHECK(database.CompileStale(jobs).compiledCount == 7);
 }
+
+
+TEST_CASE("Font files compile into font assets", "[asset][database][ui]") {
+   pk::JobPool jobs;
+   const TestProject project("DatabaseFont");
+   const std::filesystem::path fonts = project.directory.GetPath() / "Assets" / "Fonts";
+   std::filesystem::create_directories(fonts);
+   std::filesystem::copy_file(std::filesystem::path(PKZL_SOURCE_DIRECTORY) / "src/Pikzel/Resources/Fonts/NotoSans-Regular.ttf", fonts / "Title.ttf");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const pk::AssetSource* source = nullptr;
+   for (const pk::AssetSource& candidate : database.GetSources()) {
+      if (candidate.path.extension() == ".ttf") {
+         source = &candidate;
+      }
+   }
+   REQUIRE(source != nullptr);
+   CHECK(source->importer == pk::AssetImporter::Font);
+   CHECK(ReadText(fonts / "Title.ttf.meta").find(R"("importer": "font")") != std::string::npos);
+
+   const pk::CompileResult result = database.CompileStale(jobs);
+   CHECK(result.failedCount == 0);
+   REQUIRE(source->assets.size() == 1);
+   CHECK(source->assets[0].id == source->id);
+   CHECK(source->assets[0].type == pk::AssetType::Font);
+   CHECK(source->assets[0].name == "Title");
+
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 1});
+   pk::AssetManager manager({.directory = database.GetCompiledDirectory()}, backgroundJobs);
+   const auto handle = manager.Load<pk::FontAsset>(source->id);
+   const pk::FontAsset& font = handle.Wait();
+   CHECK(font.font.GetGlyph(U'A').codepoint == U'A');
+   CHECK(font.font.atlasMipCount > 1);
+}

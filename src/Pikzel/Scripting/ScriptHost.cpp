@@ -325,6 +325,7 @@ MakeNativeFunctions() {
    SetScriptPhysicsApiFunctions(api);
    SetScriptComponentApiFunctions(api);
    SetScriptSkeletonApiFunctions(api);
+   SetScriptUiApiFunctions(api);
    return api;
 }
 

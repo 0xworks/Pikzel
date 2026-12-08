@@ -16,8 +16,11 @@
 #include "Pikzel/Scripting/ScriptApi.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "Pikzel/UI/DefaultFont.h"
+#include "Pikzel/UI/UiContext.h"
 
 #include "Scripting/ScriptTestUtils.h"
+#include "UI/TestFont.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -710,4 +713,45 @@ TEST_CASE("Scripts are told of their Animator's events, in the frame it passes t
                                                          "AnimationEvent Walker Clip Step clip=" + clip,
                                                          "AnimationEvent Walker Clip Plant clip=" + clip,
                                                       }));
+}
+
+
+TEST_CASE("Scripts draw the UI, laid out in the world's view", "[Scripting][UI]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.assets.Add(GetDefaultFontId(), FontAsset{.name = "Noto Sans", .font = GetTestFont()});
+   // Half of 1080 tall, so the screen is 1920 by 1080 units.
+   fixture.world.GetUi().SetViewSize(960.0f, 540.0f);
+   fixture.AddScripted("Hud", "Tests.HudScript");
+
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("Hud "), Equals(std::vector<std::string>{"Hud screen=1920x1080 measured=True"}));
+   // The panel, then the text; the image has no texture, so it is not drawn.
+   const UiDrawList& drawList = fixture.world.GetUi().GetDrawList();
+   REQUIRE(drawList.GetCommands().size() == 2);
+   CHECK(drawList.GetCommands()[0].source == UiTextureSource::White);
+   CHECK(drawList.GetCommands()[1].source == UiTextureSource::Font);
+   CHECK(drawList.GetCommands()[1].asset == GetDefaultFontId());
+   CHECK(drawList.GetCommands()[1].outline.width == 0.05f);
+   // The panel's right edge is 20 units, 10 pixels, in from the view's.
+   CHECK(drawList.GetVertices()[1].x == 950.0f);
+
+   // Each frame draws afresh, rather than adding to the last.
+   fixture.Frame();
+   CHECK(fixture.world.GetUi().GetDrawList().GetCommands().size() == 2);
+
+   // Stopping play clears it.
+   fixture.world.SetSimulating(false);
+   CHECK(fixture.world.GetUi().GetDrawList().IsEmpty());
+}
+
+
+TEST_CASE("Scripts drawing the UI with an anchor that does not exist are refused", "[Scripting][UI]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.world.GetUi().SetViewSize(960.0f, 540.0f);
+   fixture.AddScripted("Bad", "Tests.BadAnchorScript");
+
+   fixture.Frame();
+   CHECK(fixture.world.GetUi().GetDrawList().IsEmpty());
 }

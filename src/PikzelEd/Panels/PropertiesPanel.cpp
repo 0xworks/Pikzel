@@ -666,6 +666,8 @@ DescribeScriptFieldDefault(const ScriptFieldValue& value) {
       case ScriptFieldType::Quaternion:
          return {};
       case ScriptFieldType::Prefab:
+      case ScriptFieldType::Font:
+      case ScriptFieldType::Texture:
          return "none";
       default:
          // The defaults of entities and views of them are always none: a class cannot know the
@@ -1067,7 +1069,9 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          return edit;
       }
       case ScriptFieldType::Prefab:
-         return AssetComboValue(std::get<Guid>(value.value), GetAssetTypeName(AssetType::Prefab), context.assetDatabase);
+      case ScriptFieldType::Font:
+      case ScriptFieldType::Texture:
+         return AssetComboValue(std::get<Guid>(value.value), GetAssetTypeName(GetScriptAssetFieldType(field.type)), context.assetDatabase);
       default: {
          // An Entity, or a view of one, chosen from the scene's entities.
          Id& id = std::get<Id>(value.value);
