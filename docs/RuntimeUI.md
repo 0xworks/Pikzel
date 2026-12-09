@@ -1,6 +1,6 @@
 # Runtime UI
 
-Status: design. Nothing here is built yet. This document sets out how Pikzel's in-game user interface will work: the timers, scores, prompts and menus a game shows its player. It is separate from the editor's interface, which is Dear ImGui and stays that way (see [Editor.md](Editor.md)).
+Status: milestone 1 (the HUD) is built; the rest is design. This document sets out how Pikzel's in-game user interface will work: the timers, scores, prompts and menus a game shows its player. It is separate from the editor's interface, which is Dear ImGui and stays that way (see [Editor.md](Editor.md)).
 
 ## What it is for
 
@@ -20,7 +20,9 @@ Requirements, in order of importance:
 5. **Crisp text at any size and resolution.** The same HUD runs in a small editor viewport and full screen at 4K.
 6. **Readable code.** It should be possible to study each part (fonts, text layout, the draw list, immediate-mode widgets, focus navigation) on its own.
 
-Not required yet, and left out: authoring screens visually in the editor, rich text, right-to-left and complex scripts (Arabic, Devanagari, Thai), localisation tables, and 3D UI drawn into the scene with depth.
+Not required by the first games, but designed for so that the early milestones don't rule them out: screens authored visually in the editor ([Authored layouts](#authored-layouts)), and UI shown on surfaces in the world, such as a computer's screen ([UI in the world](#ui-in-the-world)).
+
+Left out: rich text, right-to-left and complex scripts (Arabic, Devanagari, Thai), localisation tables, and 3D UI drawn into the scene with depth.
 
 ## The shape of it
 
@@ -67,7 +69,7 @@ Pikzel's runtime UI is **immediate mode**, for these reasons:
 What immediate mode gives up, and how this design deals with it:
 
 - **Per-widget state** (is this button held, how far has this panel faded in) still has to live somewhere. It lives in the `UiContext`, keyed by a widget ID that is hashed from the widget's label and an ID stack, as in Dear ImGui. State for an ID that is not used in a frame is dropped at the end of that frame.
-- **Visual authoring.** An immediate-mode UI is code, not an asset. That is acceptable for the HUDs and menus the current games need. If a later game needs designer-authored screens, they can be added as an asset that is *played back* through the same immediate-mode calls, so the renderer and widgets don't change (see [Later](#later)).
+- **Visual authoring.** An immediate-mode UI is code, not an asset. That is acceptable for the HUDs and menus the current games need. Designer-authored screens are added as an asset that is *played back* through the same immediate-mode calls, so the renderer and widgets don't change (see [Authored layouts](#authored-layouts)).
 - **Layout that depends on content measured later in the frame.** Immediate-mode layout places each widget as it is called, so a widget cannot know the size of things called after it. The layout model below is chosen to need only what is known at the time of the call.
 
 ### Why not use Dear ImGui in the game
@@ -267,6 +269,38 @@ In milestone 1 there is no input and no `EndFrame`: the world calls `BeginFrame`
 
 **Threading.** The UI is built on the world's thread during gameplay, like everything else scripts call. Nothing in it is shared with jobs.
 
+## Canvases
+
+The screen is not the only place UI can be drawn: a computer on a desk can have a screen of its own (see [UI in the world](#ui-in-the-world)). Each place is a separate `UiContext`, with its own size, widget state, focus and draw list. The world owns the screen's context and one per surface.
+
+In milestone 1 the C# `Ui` class is static and always draws to the screen. Before milestone 2 adds buttons and layout to it, the API moves onto a **canvas**, a handle to one context:
+
+```csharp
+public sealed class UiCanvas {
+   public void Text(string text, ...);
+   public bool Button(string label, ...);
+   public LayoutScope Column(...);
+   public Vector2 Size { get; }
+   // ... everything the context offers
+}
+
+public static class Ui {
+   public static UiCanvas Screen { get; }
+
+   // Shorthand for the screen, so that HUD code stays short.
+   public static void Text(string text, ...) => Screen.Text(text, ...);
+   ...
+}
+```
+
+`entity.UiSurface.Canvas` is a surface's canvas. The static `Ui` methods stay as shorthand for `Ui.Screen`, so milestone 1's scripts keep working.
+
+Doing this before milestone 2 matters because milestone 2 is where the API grows. Moving a handful of drawing calls onto a canvas is cheap, while moving buttons, layout stacks, ID scopes and focus later would mean either a breaking change or a second copy of every method.
+
+A canvas refers to its context by the world and an entity handle (none for the screen), not by a pointer, so a canvas whose surface entity has been destroyed is detected the way a stale entity is (see [Scripting.md](Scripting.md#entity-handles)). Calls on it are refused and logged.
+
+On the C++ side nothing changes in kind: `GameplayContext::ui` is the screen's context, and a surface's context is looked up from its entity.
+
 ## The C# API
 
 What milestone 1 provides is `Ui.Text` (with a `TextStyle` value: font, size, colour, alignment, wrapping width and outline), `Ui.MeasureText`, `Ui.Rect`, `Ui.Image` and `Ui.ScreenSize`, with `Font` and `Texture` fields that a script can set in the editor. The full API planned for the later milestones is:
@@ -356,22 +390,137 @@ None is needed for the first milestone. The game's UI appears in the viewport wh
 - a **UI** toggle in the viewport's view menu that outlines every widget's rectangle and shows its ID and hot, active and focused state, so layout and navigation bugs can be seen;
 - a preview of Font assets in the asset viewer, showing the atlas and a sample line.
 
+## Authored layouts
+
+Code suits a HUD, but a menu or a title screen is easier to arrange by eye, and a designer should be able to change one without touching a script. Authored screens are added on top of the immediate-mode core rather than beside it: a **layout asset** describes a screen, and a small interpreter **plays it back** each frame through the same calls a script makes. There is still one set of widgets, one layout model and one renderer.
+
+### The asset
+
+A layout is a tree of elements, saved by the editor as a source file (`.pkui`) and compiled to a `UiLayout` asset:
+
+- the element kinds are the widgets a script can call: `Text`, `Image`, `Rect`, `Panel`, `Button`, `Toggle`, `Slider`, and the `Column` and `Row` stacks, which hold children;
+- each element has an anchor, offset and size, as in code, and a style (a `TextStyle` or `ButtonStyle`, or properties overriding one);
+- each element has a stable ID, given when it is created in the editor, which renaming or moving it doesn't change.
+
+The tree exists only as data. Playing it back creates no widget objects: the interpreter walks the tree and calls `Text`, `Button`, `Column` and so on, pushing each element's ID onto the ID stack so that hot, active and focused state work exactly as they do for code. This is the retained tree that retained-mode libraries keep, but it is the asset's tree and it never has to be kept in step with game state.
+
+### Bindings
+
+A layout can't contain code, so the parts that change are **bound** to values a script provides:
+
+- **text templates:** a text element's string can name values, as in `"Time {time:0.00}"`, formatted with the same format strings as C#;
+- **visibility:** an element can be shown only while a named bool is true;
+- **images:** an image element can take its texture from a named value;
+- **events:** a button or toggle raises a named event when it is clicked or changed.
+
+### Using one from a script
+
+```csharp
+public UiLayout PauseMenu;   // picked in the properties panel, like a Prefab field
+
+private UiScreen m_Pause;
+
+protected override void OnLateUpdate(float deltaTime) {
+   if (Input.IsPressed("Pause") && m_Pause == null) {
+      m_Pause = Ui.Show(PauseMenu);
+   }
+   if (m_Pause == null) {
+      return;
+   }
+   m_Pause.Set("time", m_Elapsed);
+   if (m_Pause.Clicked("Resume")) {
+      m_Pause.Hide();
+      m_Pause = null;
+   }
+}
+```
+
+`Show` adds the layout to the canvas's list of shown layouts, and `Hide` removes it. A shown layout is played back every frame until it is hidden, so a menu stays up without a script calling it each frame, which is how a designer thinks of a screen. A `UiScreen` holds only the layout's ID and the values set on it: it is still not a widget object.
+
+Shown layouts are played back in `EndFrame`, after gameplay, using the values set this frame, and drawn on top of the frame's immediate-mode calls in the order they were shown. Events raised during playback are reported by `Clicked` in the next frame, a delay of one frame like focus navigation's.
+
+Because playback reads the asset each frame, a layout recompiled while the game runs shows its changes in the next frame.
+
+### Editing
+
+A layout editor panel in the editor shows the element tree, an inspector for the selected element, and a preview drawn by the runtime's own `UiContext` and `UiRenderer`, so the preview is what the game shows. The preview's resolution can be switched between presets (1920 × 1080, 2560 × 1080, 1280 × 800, a surface's size) to check anchors at each aspect ratio. Elements are moved by dragging, which changes their offset from their anchor. Bound values are given sample values in the editor so templates and visibility can be previewed. As with other assets, edits that have not been applied show only in this preview.
+
+The interpreter runs headless like the rest of the UI, so tests can show a layout, set values, check the draw list and click its buttons with made-up input.
+
+## UI in the world
+
+A computer on a desk, a terminal on a wall or a phone in the player's hand can show UI on its screen. This needs no change to the UI core, because a draw list is plain pixel-space data that `UiRenderer` can draw into any target.
+
+There are two ways to put UI into a 3D scene:
+
+| | Render to a texture | Draw into the scene |
+|---|---|---|
+| How | The draw list is drawn into an offscreen texture, which the screen's material uses as its emissive map | The draw list's vertices are transformed into the scene and depth tested |
+| Suits | Monitors, terminals, signs, in-game devices | Holograms, floating panels |
+| For it | The screen is lit, reflected, fogged and bloomed like any other surface. The UI pass doesn't change. A surface can be updated less often than every frame. | No extra texture |
+| Against | A texture per surface, which needs mip levels for screens seen from far away | Distance-field text runs into depth, anti-aliasing and exposure problems in the scene |
+
+Pikzel uses **render to a texture** for surfaces. Drawing into the scene stays under [Later](#later).
+
+Labels over characters, such as a name or a "!", are not surfaces. They are screen UI placed at a projected point with `WorldToUi`, so they stay readable at any distance.
+
+### The UiSurface component
+
+```cpp
+struct UiSurface {
+   uint32_t Width = 1024;             // texture size, in pixels
+   uint32_t Height = 768;
+   float ReferenceHeight = 768.0f;    // UI units, as for the screen
+   rtm::float2f Size = {0.5f, 0.375f};  // the screen's rectangle in the entity's space, in metres
+   AssetId Layout;                    // optional: a layout shown on it while it exists
+   bool IsInteractive = false;
+};
+```
+
+The component is plain data and is saved with the scene. The `UiContext` that goes with it is runtime state, kept by the world beside the screen's context, created when play starts and destroyed with the entity.
+
+A `Layout` on the component is shown on the surface without a script, which is enough for a screen that only displays something. It also lets the editor show the surface before the game runs, since no script builds UI until then.
+
+### Rendering
+
+Each frame, after `World::Update`, the host draws every surface's draw list into that surface's texture (RGBA8 sRGB), then generates the texture's mip levels so that a distant screen doesn't shimmer, and only then renders the scene, so materials sample this frame's UI.
+
+A material's texture slot normally names a texture asset. To show a surface, a slot can instead name **the entity's UI surface**, and the renderer binds the surface's texture there. The emissive slot is the usual choice, with emissive intensity setting how bright the screen is in the HDR scene. The screen mesh's UVs must cover the texture from 0 to 1 over the rectangle that `Size` describes: that is the model's job, as it is for any texture.
+
+The first version draws every surface every frame. Skipping surfaces that are off screen, or updating distant ones less often, is a later optimisation, to be done once a profile asks for it.
+
+### Pointer input
+
+A surface with `IsInteractive` set takes a pointer from a ray rather than the mouse:
+
+1. Gameplay casts a ray, usually from the camera through the cursor or the screen centre, using the physics queries.
+2. If it hits the surface's entity, the hit point is transformed into the entity's space and projected onto the `Size` rectangle, giving a point from 0 to 1 across it, and then into surface pixels.
+3. That point, and whether the button is down, become the surface context's pointer for the frame (`canvas.SetPointer(point, isDown)`), in place of the window cursor that the screen uses.
+
+Milestone 2's cursor mapping is written so that a context takes its pointer from its host, which here is the script. Doing the raycast in the script rather than in the engine lets the game decide what points at a screen: the mouse, the camera's centre, or a controller in VR.
+
+Keyboard and gamepad input go to one canvas at a time, the screen by default. When the player sits down at the computer, the script hands navigation to it with `Ui.InputCanvas = computer.UiSurface.Canvas`, and hands it back when they stand up. `WantsInput` reports for the canvas that has the input.
+
+Surfaces build plain draw lists like the screen does, so all of this except the texture and the material binding runs headless, and tests can drive a surface with made-up rays.
+
 ## Milestones
 
-1. **HUD** (done; the player is still headless, so it is drawn in the editor's viewport only). Font import, `TextLayout`, `UiDrawList`, `UiRenderer`, anchors, `Text`, `Image`, `Rect` and outlined text, in C++ and C#, drawn in the player and in the editor's viewport. This is enough for both games' timers and scores.
-2. **Menus.** IDs, buttons, layout stacks, focus navigation, the four UI actions, `UiViewport` cursor mapping, `WantsInput` and cursor visibility. This is enough for a pause menu and a main menu.
+1. **HUD** (done; the player is still headless, so it is drawn in the editor's viewport only). Font import, `TextLayout`, `UiDrawList`, `UiRenderer`, anchors, `Text`, `Image`, `Rect` and outlined text, in C++ and C#, drawn in the editor's viewport. This is enough for both games' timers and scores.
+2. **Menus.** First, the `UiCanvas` API (see [Canvases](#canvases)), so that what follows is added to a canvas. Then IDs, buttons, layout stacks, focus navigation, the four UI actions, `UiViewport` cursor mapping, `WantsInput` and cursor visibility. This is enough for a pause menu and a main menu.
 3. **Polish.** 9-slice panels, toggles and sliders (for a settings menu), eased highlight transitions, `WorldToUi` markers, and the editor's UI debug view.
+4. **Authored layouts.** The `UiLayout` asset, its interpreter and bindings, `Ui.Show`, and the layout editor panel (see [Authored layouts](#authored-layouts)).
+5. **Surfaces.** The `UiSurface` component, one context per surface, render-to-texture with mip levels, the material slot that names a surface, and pointer input from rays (see [UI in the world](#ui-in-the-world)). It needs milestone 2's pointer mapping; milestone 4 is optional for it.
 
-Each milestone is usable without the next.
+Each milestone is usable without the next. Milestones 4 and 5 don't depend on each other and can be done in whichever order a game needs them.
 
 ## Later
 
 These are left out on purpose, until a game needs them:
 
-- **Authored screens.** A UI asset, edited in the editor, played back through the same immediate-mode calls. A retained tree that exists only as data, with the immediate mode underneath, keeps one renderer and one set of widgets.
 - **Rich text** (inline colour, icons for gamepad buttons in prompts such as "Press [A]").
 - **Localisation:** string tables keyed by ID, and fonts with the glyphs each language needs.
 - **Shaping and bidirectional text** with HarfBuzz, for right-to-left and complex scripts.
 - **MSDF fonts**, if large display text shows rounded corners.
-- **UI in the world:** panels drawn into the scene with depth, such as a screen on a wall.
+- **UI drawn into the scene with depth**, such as holograms. Screens on objects are [surfaces](#ui-in-the-world) instead.
+- **Surface optimisations:** skipping surfaces that are off screen, and updating distant ones less often.
 - **Safe areas** for televisions that crop the edge of the picture.
