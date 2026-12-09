@@ -424,6 +424,9 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
             checkVector(node.ik, m_IKs[node.ik].position, AnimationVectorType::Vector3);
             checkVector(node.ik, m_IKs[node.ik].rotation, AnimationVectorType::Quaternion);
             checkVector(node.ik, m_IKs[node.ik].pole, AnimationVectorType::Vector3);
+            if (m_IKs[node.ik].targetRotationWeight != NoValueSlot) {
+               checkSlot(i, m_IKs[node.ik].targetRotationWeight, AnimationValueType::Float);
+            }
             // The input is evaluated into the node's own pose and corrected there, so the node
             // needs no buffer of its own.
             useInput(i, node.inputs[0]);
@@ -844,6 +847,7 @@ private:
          if (!properties.MiddleJoint.empty()) {
             ik.joints.push_back(properties.MiddleJoint);
          }
+         ik.targetRotationWeight = CompileValue(scope, node, description, "rotationWeight");
       } else if (node.type == AimIKNodeType) {
          const auto& properties = std::any_cast<const AimIKNode&>(node.properties);
          ik.solver = IKSolverKind::Aim;

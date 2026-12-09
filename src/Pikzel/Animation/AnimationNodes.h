@@ -303,8 +303,13 @@ struct TargetTransformNode {};
 
 // Moves the end joint (a wrist, an ankle) onto the target, turning its parent and grandparent:
 // exact, for arms and legs (see IK/TwoBoneIK.h). The middle joint bends towards the pole. With
-// a target rotation linked, the end joint takes it too, for a hand that must grip a handle the
-// right way round.
+// a target rotation linked, the end joint takes it too, by the Rotation Weight, for a hand that
+// must grip a handle the right way round.
+//
+// The Rotation Weight is its own input, apart from the Weight, so that one node can place a hand
+// by position alone (Rotation Weight 0, the hand keeping its turn relative to the forearm) or
+// palm down on a surface (Rotation Weight 1) as gameplay chooses, rather than needing a node for
+// each.
 struct TwoBoneIKNode {
    rtm::vector4f Target = rtm::vector_zero();
    std::string EndJoint;
@@ -312,6 +317,7 @@ struct TwoBoneIKNode {
    // twist joints between them. Empty for the parent.
    std::string MiddleJoint;
    float Weight = 1.0f;
+   float RotationWeight = 1.0f;
 };
 
 // Turns a chain, a little at each joint, so that a ray carried by its last joint points at the

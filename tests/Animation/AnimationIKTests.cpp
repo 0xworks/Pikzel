@@ -15,6 +15,7 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <algorithm>
 #include <any>
 #include <array>
 #include <cmath>
@@ -255,6 +256,41 @@ TEST_CASE("Two-Bone IK turns the hand to a linked target rotation", "[animation]
    const rtm::vqvf hand = EvaluateHandTransform(instance, skeleton, {.chains = chains, .targets = MakeTargets(grip)});
    CHECK(rtm::vector_distance3(hand.translation, s_Target) < 1e-3f);
    CHECK(std::abs(rtm::quat_dot(hand.rotation, grip)) > 0.9999f);
+}
+
+
+TEST_CASE("Two-Bone IK turns the hand to its target rotation by the rotation weight, which a graph input can set", "[animation][graph][ik]") {
+   IKGraphFixture fixture;
+   const pk::NodeId ik = fixture.AddTwoBoneIK(fixture.AddRestPose(), 1.0f, false);
+   const pk::NodeId target = fixture.AddTargetTransform("hand");
+   const pk::NodeId palm = fixture.AddInputNode("palm", pk::GetFieldTypeName(pk::FieldType::Float));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {target, "position"}, {ik, "target"}));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {target, "rotation"}, {ik, "targetRotation"}));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {palm, std::string(pk::GraphInputNodePin)}, {ik, "rotationWeight"}));
+   fixture.LinkToOutput(ik);
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile();
+   REQUIRE(compiled.has_value());
+   const auto input = std::ranges::find(compiled->GetInputs(), "palm", &pk::AnimationGraphInput::name);
+   REQUIRE(input != compiled->GetInputs().end());
+   CHECK(compiled->GetIKs()[0].targetRotationWeight == static_cast<uint32_t>(input - compiled->GetInputs().begin()));
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   const std::vector<pk::ResolvedIKChain> chains = pk::ResolveIKChains(compiled->GetIKs(), skeleton);
+   const rtm::quatf grip = rtm::quat_from_axis_angle(rtm::vector_normalize3(rtm::vector_set(1.0f, 2.0f, 3.0f)), 1.1f);
+   const std::vector<std::optional<rtm::vqvf>> targets = MakeTargets(grip);
+   pk::AnimationGraphInstance instance(*compiled);
+
+   // At 0 the hand is placed by position alone, keeping its turn relative to the forearm.
+   CHECK(instance.SetInput("palm", 0.0f));
+   const rtm::vqvf placed = EvaluateHandTransform(instance, skeleton, {.chains = chains, .targets = targets});
+   CHECK(rtm::vector_distance3(placed.translation, s_Target) < 1e-3f);
+   CHECK(std::abs(rtm::quat_dot(placed.rotation, grip)) < 0.999f);
+
+   // At 1 it takes the target's rotation too; the position is the same either way.
+   CHECK(instance.SetInput("palm", 1.0f));
+   const rtm::vqvf turned = EvaluateHandTransform(instance, skeleton, {.chains = chains, .targets = targets});
+   CHECK(rtm::vector_distance3(turned.translation, s_Target) < 1e-3f);
+   CHECK(std::abs(rtm::quat_dot(turned.rotation, grip)) > 0.9999f);
 }
 
 

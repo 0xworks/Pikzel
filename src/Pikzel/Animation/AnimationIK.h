@@ -87,6 +87,9 @@ struct AnimationIK {
    AnimationIKValue position;
    AnimationIKValue rotation;
    AnimationIKValue pole;
+   // Two-bone: the value slot (see CompiledAnimationGraph) of how far the end joint turns to the
+   // target rotation, from 0 to 1. NoValueSlot for the other solvers.
+   uint32_t targetRotationWeight = NoValueSlot;
    // Aim: the axis to point at the target, the axis to roll towards the pole, and the offset of
    // the ray from the last joint, in the last joint's own space.
    std::array<float, 3> aimAxis = {0.0f, 0.0f, 1.0f};
@@ -152,6 +155,8 @@ struct AnimationIKGoal {
    rtm::vector4f position;
    // Two-bone and damped least squares: the rotation the end joint takes, if any.
    std::optional<rtm::quatf> rotation;
+   // Two-bone: how far the end joint turns to the rotation, from 0 to 1.
+   float rotationWeight = 1.0f;
    std::optional<rtm::vector4f> pole;
 };
 

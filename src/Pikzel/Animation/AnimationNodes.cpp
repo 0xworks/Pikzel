@@ -87,10 +87,11 @@ RegisterIKNodes(NodeRegistry& registry) {
       .Output("position", vector3)
       .Output("rotation", quaternion);
 
-   registry.RegisterNode<TwoBoneIKNode>(TwoBoneIKNodeType, {.label = "Two-Bone IK", .category = ik.category, .description = "Moves the end joint (a wrist or ankle) onto the target by turning the two joints above it, bending the middle one towards the pole, and turns the end joint to the target rotation, if one is linked. Exact, for arms and legs. Positions are in the skeleton's model space.", .graphKinds = ik.graphKinds, .color = ik.color})
+   registry.RegisterNode<TwoBoneIKNode>(TwoBoneIKNodeType, {.label = "Two-Bone IK", .category = ik.category, .description = "Moves the end joint (a wrist or ankle) onto the target by turning the two joints above it, bending the middle one towards the pole, and turns the end joint to the target rotation, if one is linked, by the rotation weight. Exact, for arms and legs. Positions are in the skeleton's model space.", .graphKinds = ik.graphKinds, .color = ik.color})
       .Input("input", PosePinType, {.label = "Pose", .isRequired = true})
       .Vector3Input<&TwoBoneIKNode::Target>("target", target)
       .Input("targetRotation", quaternion)
+      .Input<&TwoBoneIKNode::RotationWeight>("rotationWeight", weight)
       .Input("pole", vector3)
       .Input<&TwoBoneIKNode::Weight>("weight", weight)
       .Field<&TwoBoneIKNode::EndJoint>("endJoint", joint)

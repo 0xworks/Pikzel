@@ -174,6 +174,7 @@ ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& ske
                                             .target = goal.position,
                                             .pole = goal.pole,
                                             .targetRotation = goal.rotation,
+                                            .targetRotationWeight = goal.rotationWeight,
                                             .restBendAxis = chain.restBendAxis,
                                          });
          break;

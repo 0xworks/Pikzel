@@ -840,6 +840,11 @@ AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const Animat
    AnimationIKGoal goal{.position = rtm::vector_load3(&m_Values[settings.position.slot])};
    if (hasValue(settings.rotation)) {
       goal.rotation = rtm::quat_normalize(rtm::quat_load(&m_Values[settings.rotation.slot]));
+      if (settings.targetRotationWeight != NoValueSlot) {
+         // Written out rather than std::clamp, as in GetBlendWeight, so that a NaN becomes 0.
+         const float rotationWeight = m_Values[settings.targetRotationWeight];
+         goal.rotationWeight = rotationWeight > 0.0f ? std::min(rotationWeight, 1.0f) : 0.0f;
+      }
    }
    if (hasValue(settings.pole)) {
       goal.pole = rtm::vector_load3(&m_Values[settings.pole.slot]);

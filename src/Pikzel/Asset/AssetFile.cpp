@@ -53,7 +53,8 @@ namespace {
 // 32: clips' warp windows' contact joints and offsets.
 // 33: animation graph transitions' blend (cross-fade or inertialize).
 // 34: animation graph Play Clips' Mirror slot.
-constexpr uint32_t s_AssetFileVersion = 34;
+// 35: animation graph Two-Bone IK nodes' rotation weight slot.
+constexpr uint32_t s_AssetFileVersion = 35;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -927,6 +928,7 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
          writer.Write(value.slot);
          writer.Write(value.target);
       }
+      writer.Write(ik.targetRotationWeight);
       writer.Write(ik.aimAxis);
       writer.Write(ik.upAxis);
       writer.Write(ik.offset);
@@ -1070,9 +1072,9 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       machine.firstEntryTransition = reader.Read<uint32_t>();
       machine.entryTransitionCount = reader.Read<uint32_t>();
    }
-   // An IK is at least a byte of solver, its joints' count, six uint32s of values, nine floats of
+   // An IK is at least a byte of solver, its joints' count, seven uint32s of values, nine floats of
    // axes and offset, two floats, a uint32, four floats and a flag.
-   std::vector<AnimationIK> iks(reader.ReadCount(2 + 8 * sizeof(uint32_t) + 15 * sizeof(float)));
+   std::vector<AnimationIK> iks(reader.ReadCount(2 + 9 * sizeof(uint32_t) + 15 * sizeof(float)));
    for (AnimationIK& ik : iks) {
       ik.solver = ReadEnum(reader, IKSolverKind::Dls, "An IK node's solver");
       // A joint is at least its name's length.
@@ -1084,6 +1086,7 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
          value->slot = reader.Read<uint32_t>();
          value->target = reader.Read<uint32_t>();
       }
+      ik.targetRotationWeight = reader.Read<uint32_t>();
       ik.aimAxis = reader.Read<std::array<float, 3>>();
       ik.upAxis = reader.Read<std::array<float, 3>>();
       ik.offset = reader.Read<std::array<float, 3>>();

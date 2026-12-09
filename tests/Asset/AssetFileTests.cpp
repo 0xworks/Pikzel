@@ -571,7 +571,7 @@ TEST_CASE("Compiled animation graphs round-trip with their IK nodes (damped leas
    };
    const pk::AnimationIK aim{.solver = pk::IKSolverKind::Aim, .joints = {"Spine", "Head"}, .position = {.slot = 8, .target = 0}, .pole = {.slot = 0}, .aimAxis = {1.0f, 0.0f, 0.0f}, .upAxis = {0.0f, 0.0f, 1.0f}, .offset = {0.1f, 0.2f, 0.3f}, .chainWeight = 0.25f};
    const pk::AnimationIK fabrik{.solver = pk::IKSolverKind::Dls, .joints = {"Tail1", "Tail9"}, .position = {.slot = 0}, .iterations = 4, .tolerance = 0.01f, .maxStepAngle = 0.3f, .damping = 0.1f, .rotationWeight = 2.0f, .isLimited = false};
-   const pk::AnimationIK twoBone{.solver = pk::IKSolverKind::TwoBone, .joints = {"Hand", "Elbow"}, .position = {.slot = 8, .target = 0}, .rotation = {.slot = 3}};
+   const pk::AnimationIK twoBone{.solver = pk::IKSolverKind::TwoBone, .joints = {"Hand", "Elbow"}, .position = {.slot = 8, .target = 0}, .rotation = {.slot = 3}, .targetRotationWeight = 7};
    const pk::AnimationGraphAsset graph{
       .name = "Reach",
       .graph = pk::CompiledAnimationGraph(
