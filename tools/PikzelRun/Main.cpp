@@ -45,6 +45,7 @@
 #include "Pikzel/Scripting/ScriptBuilder.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "Pikzel/UI/DefaultFont.h"
 
 #include <charconv>
 #include <chrono>
@@ -212,6 +213,14 @@ Run(const Arguments& arguments) {
    pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
    pk::AssetManager assets({.directory = database.GetCompiledDirectory()}, backgroundJobs);
    pk::AddPrimitiveAssets(assets);
+   // Nothing is drawn here, but the UI still lays text out (Ui.MeasureText, wrapping), which needs
+   // the font. Without it the game still runs, so a missing font is logged rather than fatal, as
+   // in the editor.
+   try {
+      pk::AddDefaultFont(assets);
+   } catch (const std::exception& e) {
+      PKZL_LOG_ERROR("The UI's default font could not be loaded, so text without a font of its own will not be laid out: {}", e.what());
+   }
 
    pk::ComponentRegistry components;
    pk::RegisterSceneComponents(components);
