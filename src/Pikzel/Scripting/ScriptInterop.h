@@ -111,6 +111,23 @@ struct ScriptUiText {
 
 static_assert(offsetof(ScriptUiText, offset) == 48 && offsetof(ScriptUiText, align) == 72 && sizeof(ScriptUiText) == 80, "ScriptUiText must have no hidden padding");
 
+// How a button is drawn and placed by the UI (Pikzel.Ui.Button, see UiButtonStyle in
+// UI/UiContext.h): its label's style, with the button's anchor and offset, and the button's own
+// colours and sizes, in the UI's units. isDefaultFocus is 0 or 1.
+struct ScriptUiButton {
+   ScriptUiText text;
+   ScriptColor background;
+   ScriptColor hoveredBackground;
+   ScriptColor pressedBackground;
+   ScriptColor focusColor;
+   ScriptVector2 padding;
+   ScriptVector2 minSize;
+   float focusWidth = 0.0f;
+   int32_t isDefaultFocus = 0;
+};
+
+static_assert(offsetof(ScriptUiButton, padding) == 144 && offsetof(ScriptUiButton, isDefaultFocus) == 164 && sizeof(ScriptUiButton) == 168, "ScriptUiButton must have no hidden padding");
+
 // Whether a transform is relative to the entity's parent (its Transform component) or to the scene.
 enum class ScriptSpace : int32_t {
    Local = 0,
@@ -465,15 +482,27 @@ struct NativeApi {
    // rotation.
    int32_t (*setFootPlacementTarget)(ScriptContext* context, uint64_t entity, int32_t leg, const ScriptVector3* position, const ScriptQuaternion* rotation, float weight);
 
-   // The UI (Pikzel.Ui, see UI/UiContext.h), drawn this frame: text (UTF-8), rectangles and
-   // images, each placed by an anchor (a UiAnchor) and an offset, in the UI's units.
-   // measureUiText gives the size text would take; getUiScreenSize the screen's size in units.
-   // An anchor or alignment that does not exist, or a value that is not finite, is refused.
-   int32_t (*drawUiText)(ScriptContext* context, const char* text, int32_t length, const ScriptUiText* style);
-   int32_t (*measureUiText)(ScriptContext* context, const char* text, int32_t length, const ScriptUiText* style, ScriptVector2* size);
-   int32_t (*drawUiRect)(ScriptContext* context, int32_t anchor, const ScriptVector2* offset, const ScriptVector2* size, const ScriptColor* color);
-   int32_t (*drawUiImage)(ScriptContext* context, const ScriptGuid* texture, int32_t anchor, const ScriptVector2* offset, const ScriptVector2* size, const ScriptColor* tint);
-   int32_t (*getUiScreenSize)(ScriptContext* context, ScriptVector2* size);
+   // The UI (Pikzel.Ui and Pikzel.UiCanvas, see UI/UiContext.h), drawn this frame on a canvas:
+   // 0 for the screen, the only canvas so far. Text (UTF-8), rectangles, images and buttons are
+   // each placed by an anchor (a UiAnchor) and an offset, in the UI's units, or by the layout
+   // stack they are in. measureUiText gives the size text would take; getUiScreenSize the canvas's
+   // size in units. uiButton returns 1 if the button was clicked. beginUiLayout's direction is a
+   // UiLayoutDirection. getUiState gives whether the UI wants the input and whether Cancel was
+   // pressed. setUiCursorVisible asks the host to show the cursor, or not. A canvas, anchor,
+   // alignment or direction that does not exist, or a value that is not finite, is refused.
+   int32_t (*drawUiText)(ScriptContext* context, uint64_t canvas, const char* text, int32_t length, const ScriptUiText* style);
+   int32_t (*measureUiText)(ScriptContext* context, uint64_t canvas, const char* text, int32_t length, const ScriptUiText* style, ScriptVector2* size);
+   int32_t (*drawUiRect)(ScriptContext* context, uint64_t canvas, int32_t anchor, const ScriptVector2* offset, const ScriptVector2* size, const ScriptColor* color);
+   int32_t (*drawUiImage)(ScriptContext* context, uint64_t canvas, const ScriptGuid* texture, int32_t anchor, const ScriptVector2* offset, const ScriptVector2* size, const ScriptColor* tint);
+   int32_t (*getUiScreenSize)(ScriptContext* context, uint64_t canvas, ScriptVector2* size);
+   int32_t (*uiButton)(ScriptContext* context, uint64_t canvas, const char* label, int32_t length, const ScriptUiButton* style);
+   int32_t (*beginUiLayout)(ScriptContext* context, uint64_t canvas, int32_t direction, int32_t anchor, const ScriptVector2* offset, float size, float spacing);
+   int32_t (*endUiLayout)(ScriptContext* context, uint64_t canvas);
+   int32_t (*pushUiId)(ScriptContext* context, uint64_t canvas, const char* id, int32_t length);
+   int32_t (*popUiId)(ScriptContext* context, uint64_t canvas);
+   int32_t (*setUiFocusIfNone)(ScriptContext* context, uint64_t canvas, const char* label, int32_t length);
+   int32_t (*getUiState)(ScriptContext* context, uint64_t canvas, int32_t* wantsInput, int32_t* isCancelPressed);
+   int32_t (*setUiCursorVisible)(ScriptContext* context, int32_t isVisible);
 };
 
 // A script instance to create: on entity, of the class named className (a C# type's full name),
@@ -653,6 +682,7 @@ struct InteropLayout {
    int32_t guidSize = sizeof(ScriptGuid);
    int32_t colorSize = sizeof(ScriptColor);
    int32_t uiTextSize = sizeof(ScriptUiText);
+   int32_t uiButtonSize = sizeof(ScriptUiButton);
 };
 
 // The managed entry point fetched through hostfxr (Pikzel.Interop.Bootstrap.Initialize). Every

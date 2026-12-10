@@ -1,6 +1,6 @@
 # Runtime UI
 
-Status: milestone 1 (the HUD) is built; the rest is design. This document sets out how Pikzel's in-game user interface will work: the timers, scores, prompts and menus a game shows its player. It is separate from the editor's interface, which is Dear ImGui and stays that way (see [Editor.md](Editor.md)).
+Status: milestones 1 (the HUD) and 2 (menus) are built; the rest is design. This document sets out how Pikzel's in-game user interface will work: the timers, scores, prompts and menus a game shows its player. It is separate from the editor's interface, which is Dear ImGui and stays that way (see [Editor.md](Editor.md)).
 
 ## What it is for
 
@@ -218,23 +218,26 @@ Vertices are in target pixels, not UI units. The context applies the scale once 
 
 ```cpp
 struct UiViewport {
-   float x, y, width, height;  // the game's view, in window pixels
+   float x, y, width, height;  // the game's view, in the cursor's window coordinates
+   bool hasPointer = true;     // false while the cursor is hidden and captured
 };
 ```
 
-The context converts the cursor into view pixels, and then into UI units, before hit-testing. In the player, the viewport is the whole framebuffer. In the editor, it is the viewport panel's image rectangle. Setting the viewport is the host's job because only the host knows where it put the game, so the editor does it in the same place it already decides whether the game has the input (`RouteGameInput`).
+The context converts the cursor into UI units before hit-testing. In the player, the viewport is the whole window. In the editor, it is the viewport panel's image rectangle, in ImGui's display units, which are the same coordinates GLFW reports the cursor in. The view's size in pixels (`SetViewSize`) is set separately, because on a high-DPI display the two differ. Setting the viewport is the host's job because only the host knows where it put the game. The editor sets it in `Editor::UpdateScene`, and gives the UI the pointer only while the game has the input and its UI has asked for the cursor. A captured cursor is hidden and has no meaningful position.
 
 ### Interaction model
 
 Each widget that can be interacted with has an ID. The context tracks three of them:
 
-- **hot:** the widget under the cursor this frame;
+- **hot:** the widget under the cursor. It is decided by the frame before: of the widgets the cursor was over, the last one called, which is the one drawn on top. A button can therefore be clicked only from the second frame the cursor is over it, which no one notices at 60 frames a second;
 - **active:** the widget the mouse button went down on, held until it is released;
 - **focused:** the widget that keyboard and gamepad input acts on.
 
-A button is clicked when the mouse is released over the widget it went down on, so dragging off a button cancels it. It is also clicked when Submit is pressed while it is focused. That rule is the whole of button behaviour, and it is the core of every immediate-mode library.
+A button is clicked when the mouse is released over the widget it went down on, so dragging off a button cancels it. It is also clicked when Submit is pressed while it is focused. That rule is the whole of button behaviour, and it is the core of every immediate-mode library. A press and release within one frame, which `InputState` keeps (see [Input.md](Input.md)), is a click too.
 
-The UI reads input through **input actions** like the rest of gameplay (see [Input.md](Input.md)), using four actions that new projects get by default: `UI Navigate` (a 2D axis: arrow keys, D-pad, left stick), `UI Submit` (Enter, Space, gamepad South), `UI Cancel` (Escape, gamepad East) and `UI Point` (the mouse). Players can rebind them like any other action. The mouse is read directly for position and buttons.
+The UI reads input through **input actions** like the rest of gameplay (see [Input.md](Input.md)), using three actions: `UI Navigate` (a 2D axis: arrow keys, D-pad, left stick), `UI Submit` (Enter, gamepad South) and `UI Cancel` (Escape, gamepad East). Every project has them without listing them: the world keeps a second `InputMap` for the UI, made by `MakeUiInputActions` (`UI/UiInputActions.h`) from these defaults, with any action the project defines under the same name in place of the default. A project can therefore rebind them like any other action, and one that never mentions them still has working menus. Keeping them in a map of their own, rather than adding them to the project's, means the project's settings file is not changed behind its back. The pointer is the mouse's left button, read directly.
+
+In the editor, Escape belongs to the editor while the game has the input, so `UI Cancel` there is gamepad East, or another key the project binds.
 
 ### Focus navigation
 
@@ -242,7 +245,9 @@ When a navigation direction is pressed, focus moves to the nearest focusable wid
 
 Navigation needs the rectangles of every focusable widget, but in immediate mode a widget only exists while it is being called. So the context records each focusable widget's rectangle as it is called and resolves navigation at the end of the frame against all of them. Focus therefore moves at the start of the next frame, one frame after the press. Dear ImGui handles this the same way, and the delay isn't noticeable.
 
-Mouse movement doesn't move focus. Mouse input and keyboard or gamepad input can be mixed without fighting each other: the most recent device shows its highlight (hover for the mouse, a focus ring for the others).
+The direction is the one `UI Navigate` is pushed furthest in, once it is pushed at least halfway, so a stick works as well as the arrows. Holding it repeats the move after 0.4 seconds and then every 0.12 seconds, timed by the frame's real length so that a menu still repeats with the game frozen at a time scale of 0. With nothing focused, a press focuses the first focusable widget called. Only widgets some way along the direction are candidates, so pressing past the edge of a menu leaves the focus where it is.
+
+Mouse movement doesn't move focus, though clicking a widget focuses it. Submit clicks the focused widget only while its focus ring is showing. After the mouse has been used the ring is hidden, so the first press of Submit shows it and the next one clicks: a key should not press a button that doesn't look selected. While there is no pointer (the cursor is hidden for a camera), the keys are taken to be in use, so a menu opened from gameplay shows its ring at once. Mouse input and keyboard or gamepad input can be mixed without fighting each other: the most recent device shows its highlight (hover for the mouse, a focus ring for the others).
 
 A menu calls `Ui.SetFocusIfNone(id)` (or passes `isDefaultFocus: true` to a button) so that a gamepad player has something focused when it opens.
 
@@ -250,18 +255,21 @@ A menu calls `Ui.SetFocusIfNone(id)` (or passes `isDefaultFocus: true` to a butt
 
 When the UI is using the input (the cursor is over a widget that can be interacted with, a widget is active, or a menu has focus), gameplay should usually ignore it, so that clicking Resume doesn't also fire a weapon. `Ui.WantsInput` reports this for gameplay to check. It is a query and not a filter: gameplay decides what to ignore, because only gameplay knows whether, for example, a camera should still turn while a HUD is shown.
 
-A game that captures the mouse for camera look needs it released while a menu is open. The game asks with `Ui.SetCursorVisible(bool)`, and the host does it. In the player that means the window's cursor mode. In the editor it means releasing input capture, as Escape does now. The host has the final say: Escape still returns the editor's input to the editor.
+A game that captures the mouse for camera look needs it released while a menu is open. The game asks with `Ui.SetCursorVisible(bool)`, and the host does it. The cursor is hidden by default, and stopping play hides it again. In the player that means the window's cursor mode. In the editor, while the game has the input, the cursor is shown and moves freely instead of being captured (`Editor::UpdateGameCursor`). A click outside the viewport then returns the input to the editor, since with a visible cursor clicking another panel is the obvious way to leave. The host has the final say: Escape still returns the editor's input to the editor. Switching between a captured and a shown cursor resumes the world's input (`World::ResumeInput`), so that the jump in the cursor's position is not read as a mouse movement that would spin a camera.
+
+The click that gives the viewport the input is the editor's, as it always has been, so a main menu shown before the game has the input needs one click to take the input and a second to press a button.
 
 ## Where it runs in the frame
 
 The `World` owns one `UiContext`, as it owns the camera stack. It is runtime state and is cleared when play stops.
 
-In milestone 1 there is no input and no `EndFrame`: the world calls `BeginFrame` before gameplay, which takes up the view size the host set (`SetViewSize`) and clears the draw list, and the editor draws the list over its viewport when the viewport shows the game's camera. The full sequence, once widgets take input, is:
+The sequence each frame, in terms of the world's steps (see [Scene.md](Scene.md#the-world-running-a-scene)):
 
-1. **Input** (step 2): `UiContext::BeginFrame` takes the frame's input and the host's `UiViewport`, finishes the navigation resolved last frame, and clears the draw list.
-2. **Gameplay and late gameplay** (steps 3 and 7): scripts and C++ systems call widgets through `GameplayContext::ui`. HUDs that follow characters belong in late gameplay, after the characters have moved.
-3. **After late gameplay:** `UiContext::EndFrame` resolves navigation, drops the state of widgets that were not called, and closes the draw list.
-4. **The host** reads `world.GetUi().GetDrawList()` after `World::Update` and passes it to `UiRenderer` with the view's target.
+1. **The host**, before `World::Update`, sets the view's size (`SetViewSize`) and where it is in the window (`SetViewport`).
+2. **Input** (step 2): the world updates the UI's input map with the game's, and `UiContext::BeginFrame` takes a `UiInput` made from them (`World::MakeUiInput`), maps the cursor through the viewport, works out the navigation direction, and clears the draw list.
+3. **Gameplay and late gameplay** (steps 3 and 7): scripts and C++ systems call widgets through `GameplayContext::ui`. HUDs that follow characters belong in late gameplay, after the characters have moved.
+4. **After late gameplay:** `UiContext::EndFrame` decides which widget is hot, moves the focus for navigation, drops the state of widgets that were not called, and reports and pops stacks and IDs left pushed.
+5. **The host** reads `world.GetUi().GetDrawList()` after `World::Update` and draws it with `UiRenderer`. The editor draws it over its viewport when the viewport shows the game's camera.
 
 **Paused and previewing.** No gameplay runs while the world is paused or previewing, so nothing would rebuild the UI. To avoid that, `BeginFrame` and `EndFrame` are skipped in those cases and the last frame's draw list stays, just as debug lines stay on screen while paused. An editor paused mid-game still shows its HUD.
 
@@ -273,7 +281,7 @@ In milestone 1 there is no input and no `EndFrame`: the world calls `BeginFrame`
 
 The screen is not the only place UI can be drawn: a computer on a desk can have a screen of its own (see [UI in the world](#ui-in-the-world)). Each place is a separate `UiContext`, with its own size, widget state, focus and draw list. The world owns the screen's context and one per surface.
 
-In milestone 1 the C# `Ui` class is static and always draws to the screen. Before milestone 2 adds buttons and layout to it, the API moves onto a **canvas**, a handle to one context:
+In milestone 1 the C# `Ui` class was static and always drew on the screen. Before milestone 2 added buttons and layout to it, the API moved onto a **canvas**, a handle to one context:
 
 ```csharp
 public sealed class UiCanvas {
@@ -293,9 +301,9 @@ public static class Ui {
 }
 ```
 
-`entity.UiSurface.Canvas` is a surface's canvas. The static `Ui` methods stay as shorthand for `Ui.Screen`, so milestone 1's scripts keep working.
+`entity.UiSurface.Canvas` will be a surface's canvas. The static `Ui` methods stay as shorthand for `Ui.Screen`, so milestone 1's scripts kept working. Every UI function in the native API already takes the canvas, as a `uint64_t` that is 0 for the screen. Until surfaces exist, any other value is refused and logged.
 
-Doing this before milestone 2 matters because milestone 2 is where the API grows. Moving a handful of drawing calls onto a canvas is cheap, while moving buttons, layout stacks, ID scopes and focus later would mean either a breaking change or a second copy of every method.
+Doing this before milestone 2 mattered because milestone 2 is where the API grew. Moving a handful of drawing calls onto a canvas is cheap, while moving buttons, layout stacks, ID scopes and focus later would mean either a breaking change or a second copy of every method.
 
 A canvas refers to its context by the world and an entity handle (none for the screen), not by a pointer, so a canvas whose surface entity has been destroyed is detected the way a stale entity is (see [Scripting.md](Scripting.md#entity-handles)). Calls on it are refused and logged.
 
@@ -303,7 +311,16 @@ On the C++ side nothing changes in kind: `GameplayContext::ui` is the screen's c
 
 ## The C# API
 
-What milestone 1 provides is `Ui.Text` (with a `TextStyle` value: font, size, colour, alignment, wrapping width and outline), `Ui.MeasureText`, `Ui.Rect`, `Ui.Image` and `Ui.ScreenSize`, with `Font` and `Texture` fields that a script can set in the editor. The full API planned for the later milestones is:
+What milestones 1 and 2 provide, on `UiCanvas` and as shorthand on `Ui` for the screen:
+
+- drawing: `Text` (with a `TextStyle` value: font, size, colour, alignment, wrapping width and outline), `MeasureText`, `Rect`, `Image` and `Size` (`Ui.ScreenSize`), with `Font` and `Texture` fields that a script can set in the editor;
+- `Button`, with an optional `ButtonStyle` value (label style, background colours for each state, focus ring, padding and minimum size), an anchor and offset for when it is not in a stack, and `isDefaultFocus`;
+- `Column`, `Row` and `PushId`, which return scopes for `using`;
+- `SetFocusIfNone`, `WantsInput` and `IsCancelPressed`, and on `Ui` only, `SetCursorVisible`.
+
+Inside a stack, an element's anchor and offset are ignored. A column given a width stretches buttons to it, and places text in it by the text's alignment. Two buttons with the same label need different IDs: either push an ID around one, or add a suffix after `##`, which is hashed but not shown (`"Load##slot2"`), as in Dear ImGui. A stack's own ID comes from its position among the frame's stacks, so a stack that appears only sometimes can shift the IDs of those after it. That costs nothing worse than a one-frame settle, and pushing an ID around such a stack avoids it.
+
+The full API planned for the later milestones is:
 
 ```csharp
 public static class Ui {
@@ -506,7 +523,7 @@ Surfaces build plain draw lists like the screen does, so all of this except the 
 ## Milestones
 
 1. **HUD** (done; the player is still headless, so it is drawn in the editor's viewport only). Font import, `TextLayout`, `UiDrawList`, `UiRenderer`, anchors, `Text`, `Image`, `Rect` and outlined text, in C++ and C#, drawn in the editor's viewport. This is enough for both games' timers and scores.
-2. **Menus.** First, the `UiCanvas` API (see [Canvases](#canvases)), so that what follows is added to a canvas. Then IDs, buttons, layout stacks, focus navigation, the four UI actions, `UiViewport` cursor mapping, `WantsInput` and cursor visibility. This is enough for a pause menu and a main menu.
+2. **Menus** (done). First, the `UiCanvas` API (see [Canvases](#canvases)), so that what follows is added to a canvas. Then IDs, buttons, layout stacks, focus navigation, the three UI actions, `UiViewport` cursor mapping, `WantsInput` and cursor visibility. This is enough for a pause menu and a main menu.
 3. **Polish.** 9-slice panels, toggles and sliders (for a settings menu), eased highlight transitions, `WorldToUi` markers, and the editor's UI debug view.
 4. **Authored layouts.** The `UiLayout` asset, its interpreter and bindings, `Ui.Show`, and the layout editor panel (see [Authored layouts](#authored-layouts)).
 5. **Surfaces.** The `UiSurface` component, one context per surface, render-to-texture with mip levels, the material slot that names a surface, and pointer input from rays (see [UI in the world](#ui-in-the-world)). It needs milestone 2's pointer mapping; milestone 4 is optional for it.

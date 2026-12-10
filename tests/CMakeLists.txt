@@ -120,6 +120,7 @@ target_sources(
       UI/TestFont.h
       UI/TextLayoutTests.cpp
       UI/UiDrawListTests.cpp
+      UI/UiWidgetTests.cpp
 )
 
 # The math nodes live with the NodeGraph example, which edits graphs of them; the graph tests

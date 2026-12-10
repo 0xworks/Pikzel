@@ -7,6 +7,7 @@
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/UI/UiContext.h"
 #include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SelectionOutline.h"
@@ -122,6 +123,10 @@ public:
    // The size of the viewport's image, in pixels, as of the last OnImGui: the size of the view the
    // game is drawn in, which its UI is laid out for.
    std::pair<uint32_t, uint32_t> GetImageSize() const;
+   // Where the image is in the window, in the cursor's coordinates, as of the last OnImGui: where
+   // the game's UI is, for the pointer. Has a pointer; the editor decides whether the game may use
+   // it.
+   UiViewport GetUiViewport() const;
 
    // Whether the toolbar's IK toggle is on, for the editor to give Render the IK chains to draw.
    bool IsIKViewEnabled() const;
@@ -209,6 +214,10 @@ private:
    bool m_IsEntityIdTextureNew = true;
    // Whether OnImGui placed the image this frame. A hidden panel's scene is not rendered.
    bool m_IsImagePlaced = false;
+   // Where OnImGui placed the image, in ImGui's display units, which are the window's cursor
+   // coordinates.
+   ImVec2 m_ImagePosition = {0.0f, 0.0f};
+   ImVec2 m_ImageDisplaySize = {0.0f, 0.0f};
    // Whether the scene is playing, and the selection, as of OnImGui.
    bool m_IsPlaying = false;
    Entity m_Selection;

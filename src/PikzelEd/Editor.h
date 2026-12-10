@@ -126,7 +126,9 @@ struct EditorSettings {
 // captured (hidden, and free to turn a camera all the way round), the editor's UI ignores the
 // mouse, and keys go to the game rather than to the editor's shortcuts, except Ctrl+P and
 // Ctrl+Shift+P. Escape gives them back, as do pausing, stopping and switching to another
-// window. Until then the game sees nothing pressed (see RouteGameInput).
+// window. Until then the game sees nothing pressed (see RouteGameInput). A game whose UI asks for
+// the cursor (a menu) gets it shown rather than captured, and then a click outside the viewport
+// gives the input back too (see UpdateGameCursor).
 //
 // Scripts
 // -------
@@ -370,7 +372,11 @@ private:
    void ReleaseInput();
    // Releases the input when it should go back to the editor, and captures it when the viewport
    // asked. Called after the UI is built. escapePressed is whether Escape went down this frame.
-   void UpdateInputCapture(bool escapePressed);
+   void UpdateInputCapture(bool escapePressed, const InputFrame& windowInput);
+   // Captures the cursor, or shows it, as the game's UI asks while the game has the input.
+   void UpdateGameCursor();
+   // Whether a cursor position is over the viewport's image.
+   bool IsInViewport(CursorPosition position) const;
 
    void UpdateTitle();
    void DrawUi();

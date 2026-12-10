@@ -23,6 +23,37 @@ public class HudScript : Script {
 }
 
 
+// A pause menu: a column of two buttons, the first focused by default, and a button for each of
+// two save slots with the same label, kept apart by their IDs. Logs what is clicked, and whether
+// the UI wants the input.
+public class MenuScript : Script {
+   private static readonly TextStyle Title = new() { Size = 48.0f, Align = TextAlign.Center };
+
+   protected override void OnLateUpdate(float deltaTime) {
+      Ui.SetCursorVisible(true);
+      using (Ui.Column(Anchor.Center, width: 480.0f, spacing: 16.0f)) {
+         Ui.Text("Paused", Anchor.TopLeft, Vector2.Zero, Title);
+         if (Ui.Button("Resume", isDefaultFocus: true)) {
+            Log.Info("Menu clicked Resume");
+         }
+         if (Ui.Button("Quit")) {
+            Log.Info("Menu clicked Quit");
+         }
+         using (Ui.Row(spacing: 8.0f)) {
+            for (int slot = 0; slot < 2; ++slot) {
+               using (Ui.PushId(slot.ToString(CultureInfo.InvariantCulture))) {
+                  if (Ui.Button("Load")) {
+                     Log.Info($"Menu clicked Load {slot}");
+                  }
+               }
+            }
+         }
+      }
+      Log.Info($"Menu wantsInput={Ui.WantsInput} cancel={Ui.IsCancelPressed}");
+   }
+}
+
+
 // Draws with an anchor that does not exist, which is refused.
 public class BadAnchorScript : Script {
    protected override void OnLateUpdate(float deltaTime) {

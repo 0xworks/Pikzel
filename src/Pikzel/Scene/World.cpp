@@ -1,6 +1,7 @@
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/UI/UiInputActions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,7 @@ World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actio
 , m_Physics(jobs)
 , m_Audio(assets)
 , m_Ui(assets)
+, m_UiInputMap(MakeUiInputActions(actions))
 , m_InputMap(std::move(actions)) {}
 
 
@@ -62,10 +64,12 @@ World::Update(InputFrame input, const float deltaTime) {
    if (m_IsInputResuming) {
       m_Input.Resume(std::move(input));
       m_InputMap.Resume(m_Input, frameTime);
+      m_UiInputMap.Resume(m_Input, frameTime);
       m_IsInputResuming = false;
    } else {
       m_Input.Update(std::move(input));
       m_InputMap.Update(m_Input, frameTime);
+      m_UiInputMap.Update(m_Input, frameTime);
    }
 
    // 3. Gameplay, only while simulating and advancing: previewing changes nothing, and paused,
@@ -85,9 +89,10 @@ World::Update(InputFrame input, const float deltaTime) {
    }
 
    // The UI's frame begins only when gameplay will draw it, so that a paused game keeps showing
-   // its last frame's UI.
+   // its last frame's UI. Navigation repeats by the frame's real length, so that a menu still
+   // works with the game frozen at a time scale of 0.
    if (isRunningGame) {
-      m_Ui.BeginFrame();
+      m_Ui.BeginFrame(MakeUiInput(), frameTime);
    }
 
    GameplayContext context{
@@ -149,6 +154,7 @@ World::Update(InputFrame input, const float deltaTime) {
       for (const std::unique_ptr<GameplaySystem>& system : m_GameplaySystems) {
          system->LateUpdate(context);
       }
+      m_Ui.EndFrame();
    }
 
    // 8. Transforms.
@@ -209,6 +215,7 @@ World::AddGameplaySystem(std::unique_ptr<GameplaySystem> system) {
 
 void
 World::SetInputActions(std::vector<InputAction> actions) {
+   m_UiInputMap = InputMap(MakeUiInputActions(actions));
    m_InputMap = InputMap(std::move(actions));
 }
 
@@ -375,6 +382,22 @@ World::GetUi() {
 const UiContext&
 World::GetUi() const {
    return m_Ui;
+}
+
+
+UiInput
+World::MakeUiInput() const {
+   const CursorPosition cursor = m_Input.GetCursorPosition();
+   return {
+      .cursor = {static_cast<float>(cursor.x), static_cast<float>(cursor.y)},
+      .isPointerDown = m_Input.IsMouseButtonDown(MouseButton::Left),
+      .isPointerPressed = m_Input.IsMouseButtonPressed(MouseButton::Left),
+      .isPointerReleased = m_Input.IsMouseButtonReleased(MouseButton::Left),
+      .navigate = m_UiInputMap.GetAxis2D(UiNavigateAction),
+      .isSubmitDown = m_UiInputMap.IsDown(UiSubmitAction),
+      .isSubmitPressed = m_UiInputMap.IsPressed(UiSubmitAction),
+      .isCancelPressed = m_UiInputMap.IsPressed(UiCancelAction),
+   };
 }
 
 

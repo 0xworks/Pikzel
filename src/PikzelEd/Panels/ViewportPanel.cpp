@@ -228,6 +228,12 @@ ViewportPanel::GetImageSize() const {
 }
 
 
+UiViewport
+ViewportPanel::GetUiViewport() const {
+   return {.x = m_ImagePosition.x, .y = m_ImagePosition.y, .width = m_ImageDisplaySize.x, .height = m_ImageDisplaySize.y};
+}
+
+
 bool
 ViewportPanel::IsIKViewEnabled() const {
    return m_IsIKViewEnabled;
@@ -518,6 +524,8 @@ ViewportPanel::OnImGui(EditorContext& context) {
    const ImVec2 position = ImGui::GetCursorScreenPos();
    ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
    m_IsImagePlaced = true;
+   m_ImagePosition = position;
+   m_ImageDisplaySize = size;
    // A frame around a scene being played, so that it is never mistaken for the one being
    // edited: what is changed in it now is thrown away when play stops.
    if (context.isPlaying) {

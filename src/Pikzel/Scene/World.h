@@ -75,9 +75,10 @@ class JobPool;
 //     sound.
 //
 // The game's UI is not a step of its own either: gameplay draws it, in steps 3 and 7, into the
-// world's UiContext, whose frame begins just before step 3 (see UI/UiContext.h). Only frames in
-// which gameplay runs begin one, so while the world is paused the last frame's UI stays, as it
-// was, for the program to draw over the scene (GetUi().GetDrawList()).
+// world's UiContext, whose frame begins just before step 3, with the input read in step 2, and
+// ends after step 7, when the focus moves (see UI/UiContext.h). Only frames in which gameplay runs
+// begin one, so while the world is paused the last frame's UI stays, as it was, for the program to
+// draw over the scene (GetUi().GetDrawList()).
 //
 // Which camera the scene is seen from is not a step: the renderer asks the camera system for the
 // active camera when it draws (see CameraSystem). Gameplay that switches cameras does it through
@@ -270,6 +271,8 @@ public:
 private:
    // Forgets the runtime state (see above).
    void ClearRuntimeState();
+   // The UI's input this frame, from the input state and the UI's actions.
+   UiInput MakeUiInput() const;
 
    Scene m_Scene;
    AnimationSystem m_Animation;
@@ -281,6 +284,9 @@ private:
    AudioSystem m_Audio;
    UiContext m_Ui;
    InputState m_Input;
+   // The UI's own actions (see UI/UiInputActions.h), apart from the game's, so that a project need
+   // not define them.
+   InputMap m_UiInputMap;
    InputMap m_InputMap;
 
    float m_DeltaTime = 0.0f;

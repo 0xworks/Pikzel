@@ -746,6 +746,55 @@ TEST_CASE("Scripts draw the UI, laid out in the world's view", "[Scripting][UI]"
 }
 
 
+TEST_CASE("Scripts draw menus that the UI's input actions work", "[Scripting][UI]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   fixture.assets.Add(GetDefaultFontId(), FontAsset{.name = "Noto Sans", .font = GetTestFont()});
+   fixture.world.GetUi().SetViewSize(960.0f, 540.0f);
+   fixture.AddScripted("Menu", "Tests.MenuScript");
+
+   // Resume takes the focus, so the UI wants the input, and the cursor is asked for.
+   fixture.Frame();
+   CHECK(fixture.world.GetUi().GetFocusedId() == fixture.world.GetUi().GetId("Resume"));
+   CHECK(fixture.world.GetUi().IsCursorVisible());
+   CHECK_THAT(capture.GetMessages("Menu "), Equals(std::vector<std::string>{"Menu wantsInput=True cancel=False"}));
+
+   // Down, then Enter: the default "UI Navigate" and "UI Submit" actions click Quit.
+   InputFrame down;
+   down.keysDown[static_cast<size_t>(Key::Down)] = true;
+   down.keysPressed[static_cast<size_t>(Key::Down)] = true;
+   fixture.Frame(down);
+   fixture.Frame();
+   InputFrame enter;
+   enter.keysDown[static_cast<size_t>(Key::Enter)] = true;
+   enter.keysPressed[static_cast<size_t>(Key::Enter)] = true;
+   fixture.Frame(enter);
+   CHECK(capture.GetMessages("Menu clicked") == std::vector<std::string>{"Menu clicked Quit"});
+
+   // Down again reaches the row of slots. Their two Load buttons have IDs of their own, so only
+   // the one focused is clicked.
+   fixture.Frame();
+   fixture.Frame(down);
+   fixture.Frame();
+   fixture.Frame(enter);
+   const std::vector<std::string> clicks = capture.GetMessages("Menu clicked");
+   REQUIRE(clicks.size() == 2);
+   CHECK(clicks[1].starts_with("Menu clicked Load "));
+
+   // Escape is "UI Cancel".
+   InputFrame escape;
+   escape.keysDown[static_cast<size_t>(Key::Escape)] = true;
+   escape.keysPressed[static_cast<size_t>(Key::Escape)] = true;
+   fixture.Frame(escape);
+   CHECK(capture.GetMessages("Menu wantsInput").back() == "Menu wantsInput=True cancel=True");
+
+   // Stopping play forgets the focus and hides the cursor.
+   fixture.world.SetSimulating(false);
+   CHECK(fixture.world.GetUi().GetFocusedId() == 0);
+   CHECK_FALSE(fixture.world.GetUi().IsCursorVisible());
+}
+
+
 TEST_CASE("Scripts drawing the UI with an anchor that does not exist are refused", "[Scripting][UI]") {
    ScriptFixture fixture;
    const LogCapture capture;

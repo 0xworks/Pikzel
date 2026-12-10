@@ -497,7 +497,7 @@ Editor::Run() {
       m_ImGui.BeginFrame();
       DrawUi();
       UpdateTitle();
-      UpdateInputCapture(isEscapePressed);
+      UpdateInputCapture(isEscapePressed, windowInput);
       // Escape belongs to the editor while the game has the input: it is how to get it back.
       // F8 too, which switches between the game and editor cameras (see DrawMenuBar).
       for (const Key key : {Key::Escape, Key::F8}) {
@@ -1644,10 +1644,16 @@ Editor::RouteGameInput(InputFrame windowInput) const {
 void
 Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
-   // The game's UI is laid out for the view it is drawn in: the viewport's image.
+   // The game's UI is laid out for the view it is drawn in: the viewport's image. It has the
+   // pointer only while the game has the input and shows the cursor.
+   UiContext& ui = m_SceneDocument.world.GetUi();
    const auto [viewWidth, viewHeight] = m_Viewport->GetImageSize();
-   m_SceneDocument.world.GetUi().SetViewSize(static_cast<float>(viewWidth), static_cast<float>(viewHeight));
+   ui.SetViewSize(static_cast<float>(viewWidth), static_cast<float>(viewHeight));
+   UiViewport viewport = m_Viewport->GetUiViewport();
+   viewport.hasPointer = m_SceneDocument.context.isInputCaptured && ui.IsCursorVisible();
+   ui.SetViewport(viewport);
    m_SceneDocument.world.Update(std::move(gameInput), deltaTime);
+   UpdateGameCursor();
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
    m_ClipViewer->Update(std::min(deltaTime, World::MaxDeltaTime));
 }
@@ -1658,7 +1664,7 @@ Editor::CaptureInput() {
    // The game starts again from what is held now, with nothing pressed and the cursor not moving:
    // the click that gave the viewport the input is the editor's, not a shot fired in the game.
    m_SceneDocument.world.ResumeInput();
-   m_Window.SetCursorMode(CursorMode::Captured);
+   m_Window.SetCursorMode(m_SceneDocument.world.GetUi().IsCursorVisible() ? CursorMode::Normal : CursorMode::Captured);
    // The UI must not react to a mouse it cannot show, and keyboard navigation would move ImGui's
    // focus around with the keys meant for the game.
    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
@@ -1676,15 +1682,43 @@ Editor::ReleaseInput() {
 }
 
 
+// While the game has the input, the cursor is captured for it, unless its UI asks for the cursor
+// to be shown (UiContext::SetCursorVisible), for a menu. Then the cursor moves freely, and a click
+// outside the viewport gives the input back to the editor, as Escape does: with the cursor shown,
+// clicking another panel is the obvious way to leave.
 void
-Editor::UpdateInputCapture(const bool escapePressed) {
+Editor::UpdateGameCursor() {
+   if (!m_SceneDocument.context.isInputCaptured) {
+      return;
+   }
+   const CursorMode mode = m_SceneDocument.world.GetUi().IsCursorVisible() ? CursorMode::Normal : CursorMode::Captured;
+   if (m_Window.GetCursorMode() != mode) {
+      m_Window.SetCursorMode(mode);
+      // Captured and shown cursors are measured differently, so the change is not a movement.
+      m_SceneDocument.world.ResumeInput();
+   }
+}
+
+
+void
+Editor::UpdateInputCapture(const bool escapePressed, const InputFrame& windowInput) {
    if (m_SceneDocument.context.isInputCaptured) {
-      if (escapePressed || !IsPlaying() || m_SceneDocument.world.IsPaused() || !m_Window.IsFocused()) {
+      const bool isClickedOutside = m_Window.GetCursorMode() == CursorMode::Normal && windowInput.mouseButtonsPressed[static_cast<size_t>(MouseButton::Left)] && !IsInViewport(windowInput.cursorPosition);
+      if (escapePressed || isClickedOutside || !IsPlaying() || m_SceneDocument.world.IsPaused() || !m_Window.IsFocused()) {
          ReleaseInput();
       }
    } else if (m_Viewport->ConsumeCaptureRequest() && IsPlaying() && !m_SceneDocument.world.IsPaused()) {
       CaptureInput();
    }
+}
+
+
+bool
+Editor::IsInViewport(const CursorPosition position) const {
+   const UiViewport viewport = m_Viewport->GetUiViewport();
+   const auto x = static_cast<float>(position.x);
+   const auto y = static_cast<float>(position.y);
+   return x >= viewport.x && x < viewport.x + viewport.width && y >= viewport.y && y < viewport.y + viewport.height;
 }
 
 

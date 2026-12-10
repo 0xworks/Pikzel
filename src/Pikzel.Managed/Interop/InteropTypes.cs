@@ -292,11 +292,19 @@ internal unsafe struct NativeApi {
 
    public delegate* unmanaged<void*, ulong, int, Vector3*, Quaternion*, float, int> SetFootPlacementTarget;
 
-   public delegate* unmanaged<void*, byte*, int, UiTextData*, int> DrawUiText;
-   public delegate* unmanaged<void*, byte*, int, UiTextData*, Vector2*, int> MeasureUiText;
-   public delegate* unmanaged<void*, int, Vector2*, Vector2*, Color*, int> DrawUiRect;
-   public delegate* unmanaged<void*, AssetId*, int, Vector2*, Vector2*, Color*, int> DrawUiImage;
-   public delegate* unmanaged<void*, Vector2*, int> GetUiScreenSize;
+   public delegate* unmanaged<void*, ulong, byte*, int, UiTextData*, int> DrawUiText;
+   public delegate* unmanaged<void*, ulong, byte*, int, UiTextData*, Vector2*, int> MeasureUiText;
+   public delegate* unmanaged<void*, ulong, int, Vector2*, Vector2*, Color*, int> DrawUiRect;
+   public delegate* unmanaged<void*, ulong, AssetId*, int, Vector2*, Vector2*, Color*, int> DrawUiImage;
+   public delegate* unmanaged<void*, ulong, Vector2*, int> GetUiScreenSize;
+   public delegate* unmanaged<void*, ulong, byte*, int, UiButtonData*, int> UiButton;
+   public delegate* unmanaged<void*, ulong, int, int, Vector2*, float, float, int> BeginUiLayout;
+   public delegate* unmanaged<void*, ulong, int> EndUiLayout;
+   public delegate* unmanaged<void*, ulong, byte*, int, int> PushUiId;
+   public delegate* unmanaged<void*, ulong, int> PopUiId;
+   public delegate* unmanaged<void*, ulong, byte*, int, int> SetUiFocusIfNone;
+   public delegate* unmanaged<void*, ulong, int*, int*, int> GetUiState;
+   public delegate* unmanaged<void*, int, int> SetUiCursorVisible;
 }
 
 // How text is drawn by the UI. Matches Pikzel::ScriptUiText.
@@ -312,6 +320,20 @@ internal struct UiTextData {
    public int Anchor;
    public int Align;
    public int Reserved;
+}
+
+// How a button is drawn and placed by the UI. Matches Pikzel::ScriptUiButton.
+[StructLayout(LayoutKind.Sequential)]
+internal struct UiButtonData {
+   public UiTextData Text;
+   public Color Background;
+   public Color HoveredBackground;
+   public Color PressedBackground;
+   public Color FocusColor;
+   public Vector2 Padding;
+   public Vector2 MinSize;
+   public float FocusWidth;
+   public int IsDefaultFocus;
 }
 
 // The managed functions the engine can call, filled in by Bootstrap.Initialize. Matches
@@ -367,6 +389,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
    public int GuidSize;
    public int ColorSize;
    public int UiTextSize;
+   public int UiButtonSize;
 
    public static InteropLayout Expected {
       get {
@@ -404,6 +427,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
             GuidSize = sizeof(AssetId),
             ColorSize = sizeof(Color),
             UiTextSize = sizeof(UiTextData),
+            UiButtonSize = sizeof(UiButtonData),
          };
       }
    }
@@ -428,7 +452,7 @@ internal unsafe struct InteropLayout : System.IEquatable<InteropLayout> {
          && HitSize == other.HitSize && HitDistanceOffset == other.HitDistanceOffset && BlastSize == other.BlastSize && CharacterStateSize == other.CharacterStateSize
          && AnimationEventSize == other.AnimationEventSize && AnimationEventKindOffset == other.AnimationEventKindOffset
          && PhysicsEventSize == other.PhysicsEventSize && PhysicsEventKindOffset == other.PhysicsEventKindOffset && EventsSize == other.EventsSize && EventsAnimationEventCountOffset == other.EventsAnimationEventCountOffset
-         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize && UiTextSize == other.UiTextSize;
+         && LoadSize == other.LoadSize && LoadResultSize == other.LoadResultSize && GuidSize == other.GuidSize && ColorSize == other.ColorSize && UiTextSize == other.UiTextSize && UiButtonSize == other.UiButtonSize;
    }
 
    public override bool Equals(object? other) => other is InteropLayout layout && Equals(layout);

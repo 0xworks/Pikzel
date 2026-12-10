@@ -337,6 +337,8 @@ target_sources(
       UI/UiContext.cpp
       UI/UiDrawList.h
       UI/UiDrawList.cpp
+      UI/UiInputActions.h
+      UI/UiInputActions.cpp
 )
 
 # The renderer's shaders. They are compiled into the shared runtime output directory's
