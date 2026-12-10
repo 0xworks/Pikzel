@@ -1,0 +1,87 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace Pikzel {
+
+// Where a game's files are, wherever the game is: a project being developed, or a packaged game.
+//
+// A game is three things: its project settings (Project.json: the startup scene, input actions,
+// collision layers; see Asset/ProjectSettings.h), its compiled assets, and the built assembly of
+// its scripts. A program that plays a game needs to know where each is, and nothing else about
+// the layout around them, so that it plays a project and a package alike.
+//
+// A project keeps them where the editor and tools put them:
+//
+//    MyGame/
+//       Project.json
+//       Library/Assets/                      compiled assets
+//       Library/Scripts/bin/Debug/<Name>.dll the scripts, as last built (see ScriptBuilder)
+//
+// A packaged game keeps them in a folder of its own, beside the player that runs it:
+//
+//    PikzelPlayer.exe, its libraries, Shaders/, Fonts/, Managed/
+//    Game/
+//       Game.json                            the manifest: the game's name, where its scripts are
+//       Project.json
+//       Assets/                              compiled assets, as in a project's Library/Assets
+//       Scripts/<Name>.dll                   the scripts' build output, deps.json included
+//
+// The manifest is what makes a folder a packaged game rather than a project, and it names the
+// scripts' assembly because its file name is the script project's, which only the packager knows.
+// The assembly keeps that name, and its deps.json beside it, because .NET finds the assemblies it
+// depends on through that file, by name (see Interop/GameLoadContext.cs in Pikzel.Managed).
+//
+// Game.json is versioned like the engine's other files:
+//
+//    {
+//       "format": "Pikzel Game",
+//       "version": 1,
+//       "name": "My Game",
+//       "scriptAssembly": "Scripts/MyGame.dll"
+//    }
+//
+// "scriptAssembly" is relative to the Game folder, and left out for a game without scripts.
+
+inline constexpr std::string_view GameManifestFileName = "Game.json";
+// The folder a packaged game is in, beside the player.
+inline constexpr std::string_view PackagedGameDirectoryName = "Game";
+
+struct GameFiles {
+   // What to call the game, such as in its window's title.
+   std::string name;
+   // The directory holding Project.json (see LoadProjectSettings).
+   std::filesystem::path settingsDirectory;
+   // The compiled assets, for the asset manager.
+   std::filesystem::path assetsDirectory;
+   // The scripts' built assembly. Empty for a game without scripts.
+   std::filesystem::path scriptAssembly;
+};
+
+// A packaged game's manifest (see above).
+struct GameManifest {
+   std::string name;
+   // Relative to the Game folder. Empty for none.
+   std::filesystem::path scriptAssembly;
+};
+
+// The files of the project in projectDirectory. Throws std::runtime_error if the project has
+// scripts that have not been built: a game that plays without the code its scenes expect would
+// only fail in stranger ways later.
+GameFiles FindProjectGameFiles(const std::filesystem::path& projectDirectory);
+
+// The files of the packaged game in gameDirectory, from its manifest. Throws std::runtime_error if
+// the manifest cannot be read, or names files that are not there.
+GameFiles FindPackagedGameFiles(const std::filesystem::path& gameDirectory);
+
+// The files of the game in directory: a packaged game if it has a manifest, otherwise a project.
+GameFiles FindGameFiles(const std::filesystem::path& directory);
+
+// Reads and writes a packaged game's manifest, in gameDirectory. Reading throws
+// std::runtime_error, with the reason, if the file is missing or not a manifest this engine reads.
+GameManifest LoadGameManifest(const std::filesystem::path& gameDirectory);
+void SaveGameManifest(const std::filesystem::path& gameDirectory, const GameManifest& manifest);
+
+}

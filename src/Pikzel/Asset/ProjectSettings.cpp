@@ -58,6 +58,53 @@ ReadCollisionLayers(const Json& json) {
 }
 
 
+// Reads "window" (see ProjectSettings.h). Fields left out keep their defaults.
+GameWindowSettings
+ReadGameWindow(const Json& json) {
+   RequireObject(json, "window");
+   GameWindowSettings window;
+   if (const auto it = json.find("title"); it != json.end()) {
+      window.title = ReadString(*it, "window.title");
+   }
+   if (const auto it = json.find("width"); it != json.end()) {
+      window.width = ReadUint32(*it, "window.width");
+   }
+   if (const auto it = json.find("height"); it != json.end()) {
+      window.height = ReadUint32(*it, "window.height");
+   }
+   if (const auto it = json.find("isFullscreen"); it != json.end()) {
+      if (!it->is_boolean()) {
+         throw std::runtime_error("window.isFullscreen must be true or false");
+      }
+      window.isFullscreen = it->get<bool>();
+   }
+   if (window.width < 1 || window.width > MaxGameWindowSize || window.height < 1 || window.height > MaxGameWindowSize) {
+      throw std::runtime_error(std::format("the window's width and height must be between 1 and {}", MaxGameWindowSize));
+   }
+   return window;
+}
+
+
+Json
+WriteGameWindow(const GameWindowSettings& window) {
+   const GameWindowSettings defaults;
+   Json json = Json::object();
+   if (window.title != defaults.title) {
+      json["title"] = window.title;
+   }
+   if (window.width != defaults.width) {
+      json["width"] = window.width;
+   }
+   if (window.height != defaults.height) {
+      json["height"] = window.height;
+   }
+   if (window.isFullscreen != defaults.isFullscreen) {
+      json["isFullscreen"] = window.isFullscreen;
+   }
+   return json;
+}
+
+
 Json
 WriteCollisionLayers(const CollisionLayers& layers) {
    Json json = Json::array();
@@ -115,6 +162,9 @@ LoadProjectSettings(const std::filesystem::path& projectDirectory) {
       if (const auto it = json.find("collisionLayers"); it != json.end()) {
          settings.collisionLayers = ReadCollisionLayers(*it);
       }
+      if (const auto it = json.find("window"); it != json.end()) {
+         settings.window = ReadGameWindow(*it);
+      }
       return settings;
    } catch (const std::exception& e) {
       throw std::runtime_error(std::format("Failed to read the project settings '{}': {}", Filesystem::ToUtf8(path), e.what()));
@@ -141,6 +191,9 @@ SaveProjectSettings(const std::filesystem::path& projectDirectory, const Project
    }
    if (settings.collisionLayers != CollisionLayers::MakeDefault()) {
       json["collisionLayers"] = WriteCollisionLayers(settings.collisionLayers);
+   }
+   if (settings.window != GameWindowSettings{}) {
+      json["window"] = WriteGameWindow(settings.window);
    }
    const std::string text = json.dump(3) + "\n";
    Filesystem::WriteFile(projectDirectory / ProjectSettingsFileName, std::as_bytes(std::span(text)));

@@ -27,25 +27,17 @@
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
-#include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
-#include "Pikzel/Gameplay/GameplaySystems.h"
+#include "Pikzel/Game/GameSession.h"
 #include "Pikzel/Input/InputCodes.h"
 #include "Pikzel/Input/InputState.h"
-#include "Pikzel/Physics/PhysicsComponents.h"
-#include "Pikzel/Scene/ComponentRegistry.h"
-#include "Pikzel/Scene/Prefab.h"
-#include "Pikzel/Scene/SceneComponents.h"
-#include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
-#include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
-#include "Pikzel/UI/DefaultFont.h"
 
 #include <charconv>
 #include <chrono>
@@ -53,9 +45,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <memory>
 #include <optional>
-#include <unordered_map>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -179,27 +169,6 @@ FindCompiledScene(const pk::AssetDatabase& database, const std::filesystem::path
 }
 
 
-// Brings the scene's prefab instances up to date with their compiled prefabs (see Scene/Prefab.h),
-// as the editor does when it opens a scene: a scene saved before its prefabs last changed still
-// plays with the change. An instance whose prefab cannot be loaded plays as it was saved.
-void
-UpdatePrefabInstances(pk::Scene& scene, const pk::ComponentRegistry& components, pk::AssetManager& assets) {
-   std::unordered_map<pk::AssetId, pk::Scene> prefabs;
-   const std::size_t updatedCount = pk::UpdatePrefabInstances(scene, components, [&](const pk::AssetId id) -> const pk::Scene* {
-      try {
-         const pk::AssetHandle<pk::PrefabAsset> prefab = assets.Load<pk::PrefabAsset>(id);
-         return &prefabs.emplace(id, pk::DeserializeScene(prefab.Wait().text, components, {})).first->second;
-      } catch (const std::exception& e) {
-         PKZL_LOG_WARN("Prefab {} could not be loaded, so its instances play as they were saved: {}", id, e.what());
-         return nullptr;
-      }
-   });
-   if (updatedCount > 0) {
-      scene.UpdateWorldTransforms();
-   }
-}
-
-
 // Plays the scene, and returns whether everything it needed loaded.
 bool
 Run(const Arguments& arguments) {
@@ -212,52 +181,17 @@ Run(const Arguments& arguments) {
    pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
    pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
    pk::AssetManager assets({.directory = database.GetCompiledDirectory()}, backgroundJobs);
-   pk::AddPrimitiveAssets(assets);
-   // Nothing is drawn here, but the UI still lays text out (Ui.MeasureText, wrapping), which needs
-   // the font. Without it the game still runs, so a missing font is logged rather than fatal, as
-   // in the editor.
-   try {
-      pk::AddDefaultFont(assets);
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("The UI's default font could not be loaded, so text without a font of its own will not be laid out: {}", e.what());
-   }
 
-   pk::ComponentRegistry components;
-   pk::RegisterSceneComponents(components);
-   pk::RegisterPhysicsComponents(components);
-   pk::RegisterGameplayComponents(components);
-   pk::RegisterScriptComponents(components);
-
-   // Before the world, so that it outlives the world's ScriptSystem, which ends the scripts.
-   pk::ScriptHost scripts;
-   pk::World world(assets, frameJobs, settings.inputActions);
-   pk::AddGameplaySystems(world);
-   world.GetPhysics().SetCollisionLayers(settings.collisionLayers);
-   world.SetFixedDeltaTime(1.0f / settings.fixedUpdateRate);
-
-   // As in the editor, scripts run after the engine's own gameplay. A project with no scripts
-   // plays without them.
+   // The scripts as last built. A project with no scripts plays without them.
    pk::ScriptBuilder builder(database.GetProjectDirectory());
-   if (builder.HasScripts()) {
-      if (!scripts.LoadGameAssembly(builder.GetOutputAssemblyPath())) {
-         return false;
-      }
-   }
-   auto scriptSystem = std::make_unique<pk::ScriptSystem>(scripts, components, assets);
-   pk::ScriptSystem& scriptRunner = *scriptSystem;
-   world.AddGameplaySystem(std::move(scriptSystem));
-
-   // A scene asset holds its file's text (see SceneAsset), read here as the file would be. Paths in
-   // it would be relative to the file, which a compiled asset has no notion of; no component of the
-   // engine's holds one.
-   const pk::AssetHandle<pk::SceneAsset> sceneAsset = assets.Load<pk::SceneAsset>(FindCompiledScene(database, arguments.scenePath));
-   pk::Scene scene = pk::DeserializeScene(sceneAsset.Wait().text, components, {});
-   UpdatePrefabInstances(scene, components, assets);
-   world.SetScene(std::move(scene));
-   world.SetSimulating(true);
+   pk::GameSession session(assets, frameJobs, settings, builder.HasScripts() ? builder.GetOutputAssemblyPath() : std::filesystem::path());
+   pk::World& world = session.GetWorld();
+   session.LoadScene(FindCompiledScene(database, arguments.scenePath));
    PKZL_LOG_INFO("Playing '{}' for {} frames{}", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount, arguments.isWatching ? ", in real time, reloading the scripts when they change" : "");
    const auto start = std::chrono::steady_clock::now();
-   for (int frame = 0; frame < arguments.frameCount; ++frame) {
+   int frameCount = 0;
+   while (frameCount < arguments.frameCount) {
+      const int frame = frameCount;
       if (arguments.isWatching) {
          // Between frames, as a reload must be (see ScriptSystem::ReloadScripts). The first
          // poll's sources count as changed, as nothing has been built yet, so the scripts are
@@ -265,7 +199,7 @@ Run(const Arguments& arguments) {
          if (std::optional<pk::ScriptBuildResult> result = builder.TakeResult()) {
             pk::LogScriptBuildResult(*result);
             if (result->isSuccess) {
-               if (const auto load = scriptRunner.ReloadScripts(result->assemblyPath)) {
+               if (const auto load = session.GetScriptSystem().ReloadScripts(result->assemblyPath)) {
                   PKZL_LOG_INFO("Reloaded scripts at frame {}: {} carried over, {} new, {} missing their class, {} failed; previous build {}", frame, load->restoredCount, load->createdCount, load->missingCount, load->failedCount, load->isPreviousUnloaded ? "unloaded" : "still in memory");
                   if (load->isPreviousUnloaded) {
                      builder.RemoveUnusedCopies(result->assemblyPath);
@@ -279,9 +213,15 @@ Run(const Arguments& arguments) {
          std::this_thread::sleep_until(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(static_cast<float>(frame) * s_DeltaTime)));
       }
       world.Update(MakeInput(arguments.holds, frame), s_DeltaTime);
+      ++frameCount;
       PKZL_PROFILE_FRAME();
+      // The game ended itself (Application.Quit), after the frame it asked from.
+      if (world.IsQuitRequested()) {
+         PKZL_LOG_INFO("The game quit at frame {}", frame);
+         break;
+      }
    }
-   PKZL_LOG_INFO("Stopped after {} frames ({:.1f} s)", arguments.frameCount, static_cast<float>(arguments.frameCount) * s_DeltaTime);
+   PKZL_LOG_INFO("Stopped after {} frames ({:.1f} s)", frameCount, static_cast<float>(frameCount) * s_DeltaTime);
    return true;
 }
 

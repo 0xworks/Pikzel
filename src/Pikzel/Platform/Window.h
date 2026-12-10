@@ -28,6 +28,11 @@ struct WindowSettings {
    // scale. On macOS and Wayland window sizes are already in scaled units, and this has no
    // effect.
    bool isScaledToMonitor = true;
+
+   // Fill the primary monitor rather than open a window: full screen at the monitor's current
+   // resolution and refresh rate, so the display does not switch modes, which is slow and
+   // rearranges every other window. width, height and isMaximized are then ignored.
+   bool isFullscreen = false;
 };
 
 // Operating-system handles that identify a window to a graphics API.
@@ -52,6 +57,11 @@ struct WaylandWindowHandle {
 using NativeWindowHandle = std::variant<Win32WindowHandle, X11WindowHandle, WaylandWindowHandle>;
 
 struct FramebufferSize {
+   uint32_t width = 0;
+   uint32_t height = 0;
+};
+
+struct WindowSize {
    uint32_t width = 0;
    uint32_t height = 0;
 };
@@ -115,6 +125,11 @@ public:
    // The size of the window's drawable area in pixels. On high-DPI displays this can
    // differ from the window size in screen coordinates. Zero while the window is minimised.
    FramebufferSize GetFramebufferSize() const;
+
+   // The size of the window's drawable area in screen coordinates, the units cursor positions
+   // are in (InputFrame::cursorPosition). The same as the framebuffer size on Windows and X11;
+   // smaller on macOS and Wayland at a display scale above 100%. Zero while minimised.
+   WindowSize GetSize() const;
 
    bool IsMinimized() const;
 

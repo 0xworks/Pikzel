@@ -30,6 +30,7 @@ pikzel_add_dotnet_project(
    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Pikzel.Managed.csproj"
    OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    SOURCES
+      "${CMAKE_CURRENT_SOURCE_DIR}/Application.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Cameras.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Color.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/DebugDraw.cs"

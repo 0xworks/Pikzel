@@ -81,6 +81,10 @@ struct ScriptContext {
    // The world's time scale, which setTimeScale sets (see GameplayContext::timeScale). Null where
    // there is none (a context made outside a World), which setTimeScale reports.
    float* timeScale = nullptr;
+   // The world's request to end the game, which requestQuit sets (see
+   // GameplayContext::isQuitRequested). Null where there is none (a context made outside a World),
+   // which requestQuit reports.
+   bool* isQuitRequested = nullptr;
    // The world's sounds, which the audio functions play AudioEmitters through. Null where there
    // is none (a context made outside a World), which they report.
    AudioSystem* audio = nullptr;

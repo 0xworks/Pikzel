@@ -1,0 +1,104 @@
+#include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Game/GameFiles.h"
+
+#include "TemporaryDirectory.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <format>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace pk = Pikzel;
+
+namespace {
+
+void
+WriteText(const std::filesystem::path& path, const std::string_view text) {
+   std::filesystem::create_directories(path.parent_path());
+   pk::Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
+}
+
+}
+
+
+TEST_CASE("A project's game files are where the editor and tools put them", "[game][files]") {
+   const TemporaryDirectory directory("GameFilesProject");
+   const std::filesystem::path project = directory.GetPath() / "My Game";
+   std::filesystem::create_directories(project);
+
+   // Named with a trailing separator, as a shell's completion leaves it.
+   const pk::GameFiles files = pk::FindGameFiles(project / "");
+   CHECK(files.name == "My Game");
+   CHECK(files.settingsDirectory == project);
+   CHECK(files.assetsDirectory == project / "Library" / "Assets");
+   CHECK(files.scriptAssembly.empty());
+}
+
+
+TEST_CASE("A project whose scripts have not been built has no game files", "[game][files]") {
+   const TemporaryDirectory directory("GameFilesUnbuilt");
+   const std::filesystem::path project = directory.GetPath() / "Unbuilt";
+   WriteText(project / "Scripts" / "Unbuilt.csproj", "<Project />");
+
+   CHECK_THROWS_AS(pk::FindGameFiles(project), std::runtime_error);
+
+   WriteText(project / "Library" / "Scripts" / "bin" / "Debug" / "Unbuilt.dll", "built");
+   CHECK(pk::FindGameFiles(project).scriptAssembly == project / "Library" / "Scripts" / "bin" / "Debug" / "Unbuilt.dll");
+}
+
+
+TEST_CASE("A packaged game's files are found through its manifest", "[game][files]") {
+   const TemporaryDirectory directory("GameFilesPackaged");
+   const std::filesystem::path game = directory.GetPath() / "Game";
+   std::filesystem::create_directories(game / "Assets");
+   WriteText(game / "Scripts" / "GameScripts.dll", "built");
+   pk::SaveGameManifest(game, {.name = "Courier", .scriptAssembly = "Scripts/GameScripts.dll"});
+
+   const pk::GameManifest manifest = pk::LoadGameManifest(game);
+   CHECK(manifest.name == "Courier");
+   CHECK(manifest.scriptAssembly == std::filesystem::path("Scripts/GameScripts.dll"));
+
+   const pk::GameFiles files = pk::FindGameFiles(game);
+   CHECK(files.name == "Courier");
+   CHECK(files.settingsDirectory == game);
+   CHECK(files.assetsDirectory == game / "Assets");
+   CHECK(files.scriptAssembly == game / "Scripts" / "GameScripts.dll");
+
+   SECTION("without scripts") {
+      pk::SaveGameManifest(game, {.name = "Courier"});
+      CHECK(pk::LoadGameManifest(game).scriptAssembly.empty());
+      CHECK(pk::FindGameFiles(game).scriptAssembly.empty());
+   }
+
+   SECTION("missing its scripts") {
+      std::filesystem::remove(game / "Scripts" / "GameScripts.dll");
+      CHECK_THROWS_AS(pk::FindGameFiles(game), std::runtime_error);
+   }
+
+   SECTION("missing its assets") {
+      std::filesystem::remove(game / "Assets");
+      CHECK_THROWS_AS(pk::FindGameFiles(game), std::runtime_error);
+   }
+}
+
+
+TEST_CASE("A game manifest is refused if it is not one, or points outside its game", "[game][files]") {
+   const TemporaryDirectory directory("GameFilesBadManifest");
+   const std::filesystem::path game = directory.GetPath();
+
+   WriteText(game / pk::GameManifestFileName, R"({"format": "Pikzel Project", "version": 1, "name": "Wrong"})");
+   CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
+
+   WriteText(game / pk::GameManifestFileName, R"({"format": "Pikzel Game", "version": 99, "name": "Future"})");
+   CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
+
+   for (const std::string_view escaping : {"../Elsewhere.dll", "Scripts/../../Elsewhere.dll", "C:/Windows/Elsewhere.dll", "/Elsewhere.dll"}) {
+      WriteText(game / pk::GameManifestFileName, std::format(R"({{"format": "Pikzel Game", "version": 1, "name": "Escaping", "scriptAssembly": "{}"}})", escaping));
+      CAPTURE(escaping);
+      CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
+   }
+}

@@ -4,7 +4,9 @@
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -21,7 +23,8 @@
 //       "collisionLayers": [
 //          { "name": "Default", "collidesWith": ["Default", "Static", "Player"] },
 //          ...
-//       ]
+//       ],
+//       "window": { "title": "My Game", "width": 1920, "height": 1080, "isFullscreen": false }
 //    }
 //
 // "startupScene" is the id of the scene the editor opens the project with: a scene is an asset,
@@ -43,6 +46,11 @@
 // collides if either layer lists the other, since collision goes both ways. It is left out while
 // the layers are the defaults.
 //
+// "window" is how the game's window opens when it is played outside the editor (see
+// GameWindowSettings): its title, its size, and whether it fills the screen. Each field is left
+// out while it is the default, and the whole object while every field is. The editor's own window
+// does not use it.
+//
 // The file is kept in version control, like Assets: everyone working on the project should
 // start in the same scene. Older projects have no file, and get the defaults.
 namespace Pikzel {
@@ -54,6 +62,25 @@ inline constexpr std::string_view ProjectSettingsFileName = "Project.json";
 inline constexpr float DefaultFixedUpdateRate = 60.0f;
 inline constexpr float MinFixedUpdateRate = 1.0f;
 inline constexpr float MaxFixedUpdateRate = 1000.0f;
+
+// How the game's window opens when it is played outside the editor (see "window" above). It is
+// the project's rather than the player's, so that every build of a game opens the same way. Kept
+// apart from Platform's WindowSettings, which the player makes from it, so that project settings
+// can be read where there is no window, such as by the asset compiler.
+struct GameWindowSettings {
+   // The window's title. Empty for the game's name: its project folder's, or its package's.
+   std::string title;
+   // The size of the drawable area at 100% display scale, as WindowSettings has it, when the
+   // window is not full screen. Between 1 and MaxGameWindowSize.
+   uint32_t width = 1280;
+   uint32_t height = 720;
+   // Fill the primary monitor, at its current resolution, rather than open a window.
+   bool isFullscreen = false;
+
+   bool operator==(const GameWindowSettings&) const = default;
+};
+
+inline constexpr uint32_t MaxGameWindowSize = 16384;
 
 struct ProjectSettings {
    // The scene source the project opens with, by id. Null for none.
@@ -71,6 +98,9 @@ struct ProjectSettings {
 
    // The game's collision layers: what the physics world filters collisions by.
    CollisionLayers collisionLayers = CollisionLayers::MakeDefault();
+
+   // How the game's window opens outside the editor.
+   GameWindowSettings window;
 };
 
 // Reads the settings of the project at projectDirectory. A project with no settings file gets

@@ -302,8 +302,8 @@ TEST_CASE("Gameplay systems are reset when the simulation stops or the scene is 
 
 namespace {
 
-// Records the clock gameplay was given in its last Update, and sets the time scale there if
-// asked to.
+// Records the clock gameplay was given in its last Update, and sets the time scale there, or asks
+// for the game to end, if asked to.
 class ClockSystem : public pk::GameplaySystem {
 public:
    void Update(pk::GameplayContext& context) override {
@@ -318,6 +318,10 @@ public:
          context.timeScale = timeScaleToSet;
          timeScaleToSet = -1.0f;
       }
+      if (isQuitToRequest) {
+         context.isQuitRequested = true;
+         isQuitToRequest = false;
+      }
    }
 
    int updateCount = 0;
@@ -328,6 +332,7 @@ public:
    float fixedStepFraction = -1.0f;
    int32_t totalFixedSteps = 0;
    float timeScaleToSet = -1.0f;
+   bool isQuitToRequest = false;
 };
 
 
@@ -536,5 +541,32 @@ TEST_CASE("Joint overrides are set over the animated pose, and their children fo
       scene.Get<pk::SkeletonPose>(entity).JointOverrides.assign(5, std::nullopt);
       world.Update({}, 0.02f);
       CHECK(scene.Get<pk::SkeletonPose>(entity).JointOverrides.empty());
+   }
+}
+
+
+TEST_CASE("Gameplay asks the world to quit, and the request lasts until play stops", "[scene][world]") {
+   WorldFixture fixture;
+   pk::World& world = fixture.world;
+   ClockSystem& clock = AddClock(world);
+   world.Update({}, 0.02f);
+   CHECK_FALSE(world.IsQuitRequested());
+
+   clock.isQuitToRequest = true;
+   world.Update({}, 0.02f);
+   CHECK(world.IsQuitRequested());
+   // The world only remembers the request: it goes on running frames until its program stops it.
+   world.Update({}, 0.02f);
+   CHECK(clock.updateCount == 3);
+   CHECK(world.IsQuitRequested());
+
+   SECTION("Stopping play forgets it, so the next play starts afresh") {
+      world.SetSimulating(false);
+      CHECK_FALSE(world.IsQuitRequested());
+   }
+
+   SECTION("A program can take it back") {
+      world.RequestQuit(false);
+      CHECK_FALSE(world.IsQuitRequested());
    }
 }

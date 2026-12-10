@@ -85,6 +85,18 @@ public class InputScript : Script {
 }
 
 
+// Ends the game on its second frame, as a menu's Quit button would.
+public class QuitScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      if (++_frame == 2) {
+         Application.Quit();
+      }
+   }
+}
+
+
 // Logs the clock.
 public class TimeScript : Script {
    protected override void OnUpdate(float deltaTime) {

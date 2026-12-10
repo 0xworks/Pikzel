@@ -510,6 +510,12 @@ Editor::Run() {
       m_LastFrameTime = now;
       // After the UI, which decides who has the input this frame.
       UpdateScene(RouteGameInput(std::move(windowInput)), deltaTime);
+      // The game ended itself (Application.Quit). In the editor that ends play, as Stop does,
+      // rather than the editor: a game's Quit button is tested without losing the session.
+      if (IsPlaying() && m_SceneDocument.world.IsQuitRequested()) {
+         Stop();
+         m_Toasts.Show("The game quit, so play has stopped.", ToastKind::Info);
+      }
       m_PrefabEditor->Update(std::min(deltaTime, World::MaxDeltaTime));
       m_MaterialEditor->StopEditingIfClosed();
 

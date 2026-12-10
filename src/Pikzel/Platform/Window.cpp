@@ -212,7 +212,23 @@ Window::Window(const WindowSettings& settings) {
    glfwWindowHint(GLFW_MAXIMIZED, settings.isMaximized ? GLFW_TRUE : GLFW_FALSE);
    glfwWindowHint(GLFW_SCALE_TO_MONITOR, settings.isScaledToMonitor ? GLFW_TRUE : GLFW_FALSE);
 
-   m_Window = glfwCreateWindow(static_cast<int>(settings.width), static_cast<int>(settings.height), settings.title.c_str(), nullptr, nullptr);
+   // Full screen takes the monitor's current video mode. Asking GLFW for exactly that mode, colour
+   // depth and refresh rate included, makes it keep the mode rather than switch to one of the same
+   // size, so going full screen, and leaving it with Alt+Tab, is instant.
+   GLFWmonitor* monitor = settings.isFullscreen ? glfwGetPrimaryMonitor() : nullptr;
+   int width = static_cast<int>(settings.width);
+   int height = static_cast<int>(settings.height);
+   if (monitor) {
+      const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+      glfwWindowHint(GLFW_RED_BITS, mode->redBits);
+      glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
+      glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
+      glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+      width = mode->width;
+      height = mode->height;
+   }
+
+   m_Window = glfwCreateWindow(width, height, settings.title.c_str(), monitor, nullptr);
    if (!m_Window) {
       if (s_WindowCount == 0) {
          glfwTerminate();
@@ -359,6 +375,15 @@ Window::GetFramebufferSize() const {
    int width = 0;
    int height = 0;
    glfwGetFramebufferSize(m_Window, &width, &height);
+   return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+}
+
+
+WindowSize
+Window::GetSize() const {
+   int width = 0;
+   int height = 0;
+   glfwGetWindowSize(m_Window, &width, &height);
    return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
 }
 

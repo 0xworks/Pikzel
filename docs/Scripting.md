@@ -306,6 +306,18 @@ The scale is read through the frame's batch, like the rest of `Time`. Setting it
 
 **Scale 0 is not pause.** At a scale of 0 the game still runs, with no time passing: scripts update, with a `deltaTime` of 0, so one can read input and set the scale back; animation holds; physics runs as while paused, catching up with anything moved. Pausing is the editor's (or a debugger's) and stops scripts too. Keeping them apart lets a game freeze itself, for a hit-stop or a menu, while the editor's pause still freezes everything, and a paused game resumes at the speed it had. A step of a paused world advances one frame of the game as it was running: `World::StepDeltaTime` times the scale.
 
+### Quitting
+
+`Application.Quit()` ends the game, such as from a menu's Quit button. It is a call to the engine (`requestQuit`), which sets a flag in the world through the `ScriptContext`, as `setTimeScale` sets the scale. Gameplay written in C++ sets the same flag through its context (`GameplayContext::isQuitRequested`).
+
+The world does not end anything itself. It only remembers the request, and the program running it acts on it after the frame (`World::IsQuitRequested`; see "Quitting" in `Scene/World.h`). That is because what ending means depends on the program:
+
+- `PikzelPlayer` closes, without drawing the frame the request came from.
+- `PikzelRun` stops early, and logs the frame.
+- The editor stops playing, as its Stop button does, and says so in a toast. Quitting the editor would be the wrong thing: a game's Quit button should be testable without losing the editing session.
+
+The frame the request came from runs to its end, `OnLateUpdate` included, so the game ends in a consistent state. Scripts then get their `OnDestroy` as play ends, as they would for any other way of stopping. The request is runtime state: stopping play forgets it, so the next play starts afresh.
+
 ### Exceptions in scripts
 
 An exception thrown by a script's constructor, `OnCreate`, `OnUpdate`, `OnLateUpdate` or `OnDestroy` is the script's problem, not the engine's. It is caught where `ScriptRuntime` calls the method, logged with the script's class, its entity's name and the stack trace, and that instance is disabled: it gets no further calls, `OnDestroy` included, until play starts again. Every other script carries on. Failing the whole batch, or disabling every script, would turn one bug into a game that stops working, and hide which script was at fault. An entity naming a class the scripts do not have is reported once, and gets no instance.
@@ -557,7 +569,7 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]
 ```
 
-It loads the project's settings, compiled assets and built scripts as the editor's Play does, and runs N frames of 1/60 s. The scene is named by its path in the `Assets` folder, and loaded as a game would load it: the compiled scene asset, through the asset manager (see [Scenes](AssetSystem.md#scenes) in AssetSystem.md). A scene changed since it was compiled plays as it was compiled, with a warning. A small game written entirely in C# can be played through this way: say, a character walked and jumped by a `PlayerController`, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor, and an exit that logs the win, laid out so that holding W walks straight through:
+It loads the project's settings, compiled assets and built scripts as the editor's Play does, through a `GameSession` (see [The world](Scene.md#the-world-running-a-scene) in Scene.md), and runs N frames of 1/60 s. The scene is named by its path in the `Assets` folder, and loaded as a game would load it: the compiled scene asset, through the asset manager (see [Scenes](AssetSystem.md#scenes) in AssetSystem.md). A scene changed since it was compiled plays as it was compiled, with a warning. A small game written entirely in C# can be played through this way: say, a character walked and jumped by a `PlayerController`, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor, and an exit that logs the win, laid out so that holding W walks straight through:
 
 ```
 PikzelRun MyProject Level.pkscene --frames 600 --hold W:0-600

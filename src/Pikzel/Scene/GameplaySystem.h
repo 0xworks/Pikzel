@@ -47,6 +47,9 @@ struct GameplayContext {
    // down or speed it up; the change takes effect from the next frame's clock, as this frame's
    // times have already been worked out. Not negative, and finite: World::SetTimeScale checks.
    float& timeScale;
+   // Whether the game should end (see "Quitting" in World.h). Gameplay sets it to ask, such as from
+   // a menu's Quit button; the program running the world ends the game after the frame.
+   bool& isQuitRequested;
    // How far the clock advanced this frame, in seconds (see World::GetDeltaTime): the frame's
    // length, or one step's, times the time scale. Gameplay does not run while the world is paused.
    float deltaTime = 0.0f;

@@ -432,6 +432,10 @@ struct NativeApi {
    // ScriptUpdate, which carries this frame's.
    int32_t (*setTimeScale)(ScriptContext* context, float timeScale);
 
+   // Asks for the game to end after this frame (Pikzel.Application.Quit, see "Quitting" in
+   // Scene/World.h). What ending means is the program's: a player closes, an editor stops playing.
+   int32_t (*requestQuit)(ScriptContext* context);
+
    // Skeletons (Pikzel.SkeletonPose, see "Procedural animation" in docs/Scripting.md), by joint
    // index, on an entity with a SkeletonPose; one without is reported (once) and refused. A
    // skeleton has no joints while it loads, in which case every joint is refused without a word.

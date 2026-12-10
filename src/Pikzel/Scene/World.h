@@ -135,6 +135,16 @@ class JobPool;
 //
 // The scale is runtime state: it goes back to 1 when play stops.
 //
+// Quitting
+// --------
+// Gameplay can ask for the game to end (GameplayContext::isQuitRequested, as a script's
+// Application.Quit does), such as from a menu's Quit button. The world does not end anything
+// itself: it only remembers the request, for the program running it to act on after the frame
+// (IsQuitRequested). What ending means is the program's: a game's player closes, a headless run
+// stops, and an editor stops playing and goes back to editing. The frame asked from runs to its
+// end, so everything gameplay did in it is consistent. The request is runtime state, forgotten
+// when play stops, so that an editor plays again from the start.
+//
 // The fixed step
 // --------------
 // Each frame, gameplay is told how many steps of a fixed length are due (see GameplaySystem.h),
@@ -234,6 +244,11 @@ public:
    bool SetTimeScale(float timeScale);
    float GetTimeScale() const;
 
+   // Whether gameplay has asked for the game to end (see "Quitting" above), for the program to act
+   // on after Update. Stays set until play stops, or RequestQuit(false).
+   bool IsQuitRequested() const;
+   void RequestQuit(bool isRequested = true);
+
    // The length of the fixed step, in seconds (see "The fixed step" above), within
    // [MinFixedDeltaTime, MaxFixedDeltaTime]; SetFixedDeltaTime refuses, returning false, any
    // other. Changing it keeps the time accumulated towards the next step. Not runtime state: it
@@ -299,6 +314,7 @@ private:
    bool m_IsPaused = false;
    bool m_IsStepRequested = false;
    bool m_IsInputResuming = false;
+   bool m_IsQuitRequested = false;
 
    // Last, so that the systems are destroyed first, while everything they were given in their
    // context (the scene, the time scale) is still there: the script system ends its scripts

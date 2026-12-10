@@ -115,6 +115,11 @@ target_sources(
       Core/Reflection.h
       Core/Reflection.cpp
 
+      Game/GameFiles.h
+      Game/GameFiles.cpp
+      Game/GameSession.h
+      Game/GameSession.cpp
+
       Gameplay/GameplaySystems.h
       Gameplay/GameplaySystems.cpp
       Gameplay/PlayerCharacter.h

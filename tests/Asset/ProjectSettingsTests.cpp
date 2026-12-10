@@ -125,6 +125,34 @@ TEST_CASE("The fixed update rate is saved only when it is not the default, and m
 }
 
 
+TEST_CASE("The game's window is saved only where it differs from the defaults, and must be a sensible size", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsWindow");
+   const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;
+   pk::SaveProjectSettings(directory.GetPath(), {});
+   CHECK(ReadText(file).find("window") == std::string::npos);
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).window == pk::GameWindowSettings{});
+
+   pk::ProjectSettings settings;
+   settings.window = {.title = "Courier", .width = 1920, .height = 1080, .isFullscreen = true};
+   pk::SaveProjectSettings(directory.GetPath(), settings);
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).window == settings.window);
+
+   // Only the fields that differ are written, so that a hand-edited file stays short.
+   settings.window = {.isFullscreen = true};
+   pk::SaveProjectSettings(directory.GetPath(), settings);
+   const std::string text = ReadText(file);
+   CHECK(text.find("isFullscreen") != std::string::npos);
+   CHECK(text.find("width") == std::string::npos);
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).window == settings.window);
+
+   for (const std::string_view window : {R"({"width": 0})", R"({"height": 20000})", R"({"isFullscreen": "yes"})", R"({"title": 7})", R"([])"}) {
+      CAPTURE(window);
+      WriteText(file, std::string(R"({"format": "Pikzel Project", "version": 2, "window": )") + std::string(window) + "}");
+      CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+   }
+}
+
+
 TEST_CASE("A settings file that cannot be read is an error, not the defaults", "[asset][project]") {
    const TemporaryDirectory directory("ProjectSettingsInvalid");
    const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;

@@ -607,6 +607,24 @@ SetTimeScale(ScriptContext* context, const float timeScale) {
    });
 }
 
+
+// Application
+
+int32_t
+RequestQuit(ScriptContext* context) {
+   return CallSafely("RequestQuit", 0, [&] {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      if (!context->isQuitRequested) {
+         PKZL_LOG_ERROR("A script asked to quit where there is no game to end (outside a world). It was ignored.");
+         return 0;
+      }
+      *context->isQuitRequested = true;
+      return 1;
+   });
+}
+
 }
 
 
@@ -711,6 +729,7 @@ SetScriptApiFunctions(NativeApi& api) {
    api.removeCamera = &RemoveCamera;
    api.drawLine = &DrawLine;
    api.setTimeScale = &SetTimeScale;
+   api.requestQuit = &RequestQuit;
    api.getParent = &GetParent;
    api.setParent = &SetParent;
    api.getChildren = &GetChildren;

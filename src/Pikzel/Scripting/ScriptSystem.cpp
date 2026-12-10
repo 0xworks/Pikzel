@@ -133,6 +133,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Audio = &context.audio;
    m_Ui = &context.ui;
    m_TimeScale = &context.timeScale;
+   m_IsQuitRequested = &context.isQuitRequested;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -454,6 +455,7 @@ ScriptSystem::MakeContext() {
       .debugLines = &m_DebugLines,
       .animation = m_Animation,
       .timeScale = m_TimeScale,
+      .isQuitRequested = m_IsQuitRequested,
       .audio = m_Audio,
       .prefabs = &m_Prefabs,
       .registry = &m_Registry,

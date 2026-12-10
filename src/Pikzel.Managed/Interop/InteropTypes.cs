@@ -273,6 +273,8 @@ internal unsafe struct NativeApi {
 
    public delegate* unmanaged<void*, float, int> SetTimeScale;
 
+   public delegate* unmanaged<void*, int> RequestQuit;
+
    public delegate* unmanaged<void*, ulong, int*, int> GetSkeletonJointCount;
    public delegate* unmanaged<void*, ulong, byte*, int, int> FindSkeletonJoint;
    public delegate* unmanaged<void*, ulong, int, byte**, int*, int> GetSkeletonJointName;

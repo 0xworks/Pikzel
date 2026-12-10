@@ -106,6 +106,7 @@ World::Update(InputFrame input, const float deltaTime) {
       .audio = m_Audio,
       .ui = m_Ui,
       .timeScale = m_TimeScale,
+      .isQuitRequested = m_IsQuitRequested,
       .deltaTime = m_DeltaTime,
       .unscaledDeltaTime = m_UnscaledDeltaTime,
       .fixedDeltaTime = m_FixedDeltaTime,
@@ -239,6 +240,18 @@ World::SetTimeScale(const float timeScale) {
 float
 World::GetTimeScale() const {
    return m_TimeScale;
+}
+
+
+bool
+World::IsQuitRequested() const {
+   return m_IsQuitRequested;
+}
+
+
+void
+World::RequestQuit(const bool isRequested) {
+   m_IsQuitRequested = isRequested;
 }
 
 
@@ -424,6 +437,7 @@ World::ClearRuntimeState() {
    m_DeltaTime = 0.0f;
    m_UnscaledDeltaTime = 0.0f;
    m_TimeScale = 1.0f;
+   m_IsQuitRequested = false;
    m_FixedAccumulator = 0.0f;
    m_FixedStepCount = 0;
 }
