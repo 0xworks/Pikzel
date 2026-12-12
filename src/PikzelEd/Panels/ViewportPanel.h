@@ -148,7 +148,7 @@ public:
    void SetEv100(float ev100);
 
    // Whether a playing scene is seen through its game camera (when it has one) rather than the
-   // editor camera. The toolbar's Game Camera toggle, and the editor's F8, change it.
+   // editor camera. The toolbar's Game Camera toggle, and the editor's Alt+C, change it.
    bool IsGameCameraEnabled() const;
    void SetGameCameraEnabled(bool isEnabled);
 

@@ -146,11 +146,11 @@ Each frame the player:
 4. Sets the cursor. It is captured, hidden and unbounded so it can turn a camera, unless the game's UI asks for it to be shown (for a menu) or the window has lost the focus.
 5. Draws the scene from the active camera, and the game's UI over it, and presents.
 
-The editor does the same steps in a different setting. There, the game is drawn into a viewport panel, and the game has the input only after a click into the viewport. Escape gives the input back to the editor.
+The editor does the same steps in a different setting. There, the game is drawn into a viewport panel, and the game has the input only after a click into the viewport. Alt+M gives the input back to the editor.
 
 **Input after a gap.** When the window gets the focus back, or is restored after being minimised, the world is told the next frame follows a gap (`World::ResumeInput`). A key released while the game was in the background is then not still held, and the cursor's jump is not read as a turn of the camera. The same happens when the cursor changes between captured and shown, because the two are measured differently.
 
-**Escape belongs to the game.** In the editor Escape is how to take the input back. In the player there is nothing to take it back to, so Escape reaches the game like any other key, for its own pause menu.
+**Escape belongs to the game.** Escape reaches the game like any other key, for its own pause menu, in the player and the editor alike. The editor takes the input back with Alt+M instead, so that a game's use of Escape can be tried there.
 
 **No camera.** A scene with no active camera is cleared to a dark colour, with a warning logged once, and the game's UI is still drawn over it. A game whose first scene is only a menu still works that way, although it is better to give the scene a camera.
 

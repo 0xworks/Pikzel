@@ -494,18 +494,23 @@ Editor::Run() {
       // editor has the input do not reach the game later.
       InputFrame windowInput = m_Window.ConsumeInputFrame();
 
-      const bool isEscapePressed = windowInput.keysPressed[static_cast<size_t>(Key::Escape)];
+      // Alt+M gives the input back to the editor, and Alt+C switches cameras (see DrawMenuBar).
+      // Alt combinations rather than single keys such as Escape or F8, which a game may well want.
+      const bool isAltDown = windowInput.keysDown[static_cast<size_t>(Key::LeftAlt)] || windowInput.keysDown[static_cast<size_t>(Key::RightAlt)];
+      const bool isReleasePressed = isAltDown && windowInput.keysPressed[static_cast<size_t>(Key::M)];
       // Looking around with the editor camera, a click selects, as it does while editing.
       m_Viewport->SetCapturesOnClick(IsPlaying() && !m_SceneDocument.world.IsPaused() && !m_SceneDocument.context.isInputCaptured && m_Viewport->IsGameCameraEnabled());
       m_ImGui.BeginFrame();
       DrawUi();
       UpdateTitle();
-      UpdateInputCapture(isEscapePressed, windowInput);
-      // Escape belongs to the editor while the game has the input: it is how to get it back.
-      // F8 too, which switches between the game and editor cameras (see DrawMenuBar).
-      for (const Key key : {Key::Escape, Key::F8}) {
-         windowInput.keysDown[static_cast<size_t>(key)] = false;
-         windowInput.keysPressed[static_cast<size_t>(key)] = false;
+      UpdateInputCapture(isReleasePressed, windowInput);
+      // With Alt held, C and M belong to the editor, so the game does not also act on them.
+      // Alt itself, and C and M on their own, still reach the game.
+      if (isAltDown) {
+         for (const Key key : {Key::C, Key::M}) {
+            windowInput.keysDown[static_cast<size_t>(key)] = false;
+            windowInput.keysPressed[static_cast<size_t>(key)] = false;
+         }
       }
 
       const auto now = std::chrono::steady_clock::now();
@@ -1787,7 +1792,7 @@ Editor::ReleaseInput() {
 
 // While the game has the input, the cursor is captured for it, unless its UI asks for the cursor
 // to be shown (UiContext::SetCursorVisible), for a menu. Then the cursor moves freely, and a click
-// outside the viewport gives the input back to the editor, as Escape does: with the cursor shown,
+// outside the viewport gives the input back to the editor, as Alt+M does: with the cursor shown,
 // clicking another panel is the obvious way to leave.
 void
 Editor::UpdateGameCursor() {
@@ -1804,10 +1809,10 @@ Editor::UpdateGameCursor() {
 
 
 void
-Editor::UpdateInputCapture(const bool escapePressed, const InputFrame& windowInput) {
+Editor::UpdateInputCapture(const bool releasePressed, const InputFrame& windowInput) {
    if (m_SceneDocument.context.isInputCaptured) {
       const bool isClickedOutside = m_Window.GetCursorMode() == CursorMode::Normal && windowInput.mouseButtonsPressed[static_cast<size_t>(MouseButton::Left)] && !IsInViewport(windowInput.cursorPosition);
-      if (escapePressed || isClickedOutside || !IsPlaying() || m_SceneDocument.world.IsPaused() || !m_Window.IsFocused()) {
+      if (releasePressed || isClickedOutside || !IsPlaying() || m_SceneDocument.world.IsPaused() || !m_Window.IsFocused()) {
          ReleaseInput();
       }
    } else if (m_Viewport->ConsumeCaptureRequest() && IsPlaying() && !m_SceneDocument.world.IsPaused()) {
@@ -2040,9 +2045,10 @@ Editor::DrawMenuBar() {
    bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    // Ctrl+Alt+P advances a playing scene by one frame, as in Unity.
    bool isStepRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
-   // F8 switches a playing scene between the game and editor cameras, as Unreal's eject does.
-   // It works while the game has the keyboard too: it is how to step out and look around.
-   bool isCameraToggleRequested = IsPlaying() && ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_RouteGlobal);
+   // Alt+C switches a playing scene between the game and editor cameras, as Unreal's eject (F8)
+   // does. An Alt combination rather than F8, which a game may want. It works while the game has
+   // the keyboard too: it is how to step out and look around.
+   bool isCameraToggleRequested = IsPlaying() && ImGui::Shortcut(ImGuiMod_Alt | ImGuiKey_C, ImGuiInputFlags_RouteGlobal);
 
    // The mark at the left end of the bar, centred in its height, as other applications put
    // their icon. It is part of the caption: dragging it moves the window.
@@ -2192,7 +2198,7 @@ Editor::DrawMenuBar() {
       }
       ImGui::SetItemTooltip("Pause, and advance the scene by one frame");
       ImGui::Separator();
-      if (ImGui::MenuItem(PKZL_ICON_CAMERA_ROTATE " Editor Camera", "F8", IsPlaying() && !m_Viewport->IsGameCameraEnabled(), IsPlaying())) {
+      if (ImGui::MenuItem(PKZL_ICON_CAMERA_ROTATE " Editor Camera", "Alt+C", IsPlaying() && !m_Viewport->IsGameCameraEnabled(), IsPlaying())) {
          isCameraToggleRequested = true;
       }
       ImGui::SetItemTooltip("Look around the playing scene with the editor camera, rather than through the game's");

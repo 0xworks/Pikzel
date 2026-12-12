@@ -712,11 +712,11 @@ ViewportPanel::OnImGui(EditorContext& context) {
    // How to give the game the mouse and keyboard, and how to get them back, along the bottom.
    const char* hint = nullptr;
    if (context.isInputCaptured) {
-      hint = "Press Esc to release the mouse, or F8 for the editor camera";
+      hint = "Press Alt+M to release the mouse, or Alt+C for the editor camera";
    } else if (m_CapturesOnClick) {
       hint = "Click to control the game";
    } else if (m_IsPlaying && !m_IsGameCameraEnabled) {
-      hint = "Editor camera. Press F8 to return to the game camera";
+      hint = "Editor camera. Press Alt+C to return to the game camera";
    }
    if (hint) {
       const ImVec2 textSize = ImGui::CalcTextSize(hint);
@@ -850,7 +850,7 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
          ImGui::SameLine(0.0f, groupSpacing);
          const bool hasCamera = !m_Cameras.GetActiveCamera(scene).IsNull();
          const ScopedDisabled disabled(!hasCamera);
-         const char* tooltip = hasCamera ? "See the scene through its active camera, as the game shows it. Turn off to look around with the editor camera (F8)." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.";
+         const char* tooltip = hasCamera ? "See the scene through its active camera, as the game shows it. Turn off to look around with the editor camera (Alt+C)." : "The scene has no Camera, so it is seen through the editor camera. Add a Camera component to an entity to give the game a view.";
          if (Widgets::IconButton("##GameCamera", DuotoneIcons::VideoCamera, tooltip, m_IsGameCameraEnabled && hasCamera)) {
             m_IsGameCameraEnabled = !m_IsGameCameraEnabled;
          }

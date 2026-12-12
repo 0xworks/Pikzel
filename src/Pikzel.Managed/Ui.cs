@@ -364,7 +364,7 @@ public static class Ui {
    }
 
    // Asks for the cursor to be shown and free to move, for a menu, or hidden again (as it starts),
-   // for a camera turned by the mouse. The host has the final say: in the editor, Escape still
+   // for a camera turned by the mouse. The host has the final say: in the editor, Alt+M still
    // gives the mouse back to the editor.
    public static unsafe void SetCursorVisible(bool isVisible) {
       Bootstrap.Native.SetUiCursorVisible(ScriptRuntime.RequireContext(), isVisible ? 1 : 0);
