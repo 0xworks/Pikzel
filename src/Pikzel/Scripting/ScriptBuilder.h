@@ -21,8 +21,8 @@ struct ScriptBuildResult {
    // Everything dotnet printed, kept when the build failed without an error line to show, or
    // dotnet could not be run at all.
    std::string output;
-   // The copy of the built assembly to load (see "Loading a copy" in ScriptBuilder). Empty if the
-   // build failed.
+   // The copy of the built assembly to load (see "Loading a copy" in ScriptBuilder), or for a
+   // release build the assembly where the build put it. Empty if the build failed.
    std::filesystem::path assemblyPath;
    float seconds = 0.0f;
 };
@@ -110,6 +110,14 @@ public:
    std::optional<ScriptBuildResult> TakeResult();
    // Waits for the running build to finish, and returns its result. There must be one.
    ScriptBuildResult WaitForResult();
+
+   // Builds the scripts in the Release configuration, into Library/Scripts/bin/Release, on the
+   // calling thread, for a game to ship with (see Game/GamePackage.h). The build is not copied to
+   // be loaded, and does not count as the last build for IsBuildNeeded: the program plays Debug
+   // builds. It reads and changes nothing of the builder's, so it may run on another thread, as
+   // the editor runs it. Not while another build of the project runs, by this or any builder: the
+   // two would share the project's restore files (obj/project.assets.json).
+   ScriptBuildResult BuildRelease() const;
 
    // Deletes the loaded copies of earlier builds (see "Loading a copy" above), except the one
    // holding assemblyInUse. A copy whose files are still in use, by an assembly that has not

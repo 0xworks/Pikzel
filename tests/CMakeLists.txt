@@ -49,6 +49,7 @@ target_sources(
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp
       Game/GameFilesTests.cpp
+      Game/GamePackageTests.cpp
       Game/GameSessionTests.cpp
       Gameplay/GameplayTestUtils.h
       Gameplay/PlayerCharacterTests.cpp

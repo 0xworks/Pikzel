@@ -1,0 +1,77 @@
+#include "PikzelEd/PackageJob.h"
+
+#include "Pikzel/Core/Profiler.h"
+
+#include <cassert>
+#include <chrono>
+#include <exception>
+#include <utility>
+
+namespace Pikzel {
+
+namespace {
+
+// Runs on the background thread. Logs nothing, as a script build does not, so that the outcome is
+// logged in order with everything else, on the editor's thread.
+PackageOutcome
+Package(GamePackageContents contents, const ScriptBuilder& scripts, const std::filesystem::path& outputDirectory) {
+   PackageOutcome outcome;
+   try {
+      if (scripts.HasScripts()) {
+         outcome.scriptBuild = scripts.BuildRelease();
+         if (!outcome.scriptBuild->isSuccess) {
+            outcome.error = "The scripts failed to build, so the game is not packaged";
+            return outcome;
+         }
+         contents.scriptAssembly = outcome.scriptBuild->assemblyPath;
+      }
+      outcome.package = WriteGamePackage(contents, outputDirectory);
+      outcome.isSuccess = true;
+   } catch (const std::exception& e) {
+      outcome.error = e.what();
+   }
+   return outcome;
+}
+
+}
+
+
+PackageJob::~PackageJob() {
+   if (m_Job.valid()) {
+      m_Job.wait();
+   }
+}
+
+
+void
+PackageJob::Start(GamePackageContents contents, const ScriptBuilder& scripts, std::filesystem::path outputDirectory) {
+   assert(!IsRunning() && "a game is already being packaged");
+   m_Job = std::async(std::launch::async, [contents = std::move(contents), &scripts, outputDirectory = std::move(outputDirectory)]() mutable {
+      PKZL_PROFILE_SCOPE("Package game");
+      return Package(std::move(contents), scripts, outputDirectory);
+   });
+}
+
+
+bool
+PackageJob::IsRunning() const {
+   return m_Job.valid();
+}
+
+
+std::optional<PackageOutcome>
+PackageJob::TakeResult() {
+   if (!m_Job.valid() || m_Job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      return std::nullopt;
+   }
+   return m_Job.get();
+}
+
+
+PackageOutcome
+PackageJob::Wait() {
+   assert(m_Job.valid() && "no game is being packaged");
+   return m_Job.get();
+}
+
+}

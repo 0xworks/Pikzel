@@ -1,6 +1,6 @@
 # Engine fonts
 
-The fonts the engine itself needs at run time. The build copies this folder into a `Fonts` folder in the shared runtime output directory, next to every program that links the engine.
+The fonts the engine itself needs at run time. The build copies the font and its licence (not this file) into a `Fonts` folder in the shared runtime output directory, next to every program that links the engine, and lists both as files a packaged game needs (see `cmake/PlayerFiles.cmake`).
 
 | File | Used for | Source |
 |---|---|---|

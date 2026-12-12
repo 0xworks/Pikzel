@@ -254,7 +254,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Background compiling in the editor
 - [ ] Unloading unused assets
 - [x] Standalone windowed player (`PikzelPlayer`, see [Player.md](Player.md))
-- [ ] Packaging for shipping
+- [x] Packaging for shipping (`PikzelPackager`, see [Packaging](Player.md#packaging))
 
 ### Editor
 

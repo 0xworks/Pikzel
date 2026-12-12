@@ -38,6 +38,8 @@ target_sources(
       RagdollMeshes.cpp
       HistoryControls.h
       HistoryControls.cpp
+      PackageJob.h
+      PackageJob.cpp
       RecentProjects.h
       RecentProjects.cpp
       ScenePreview.h
@@ -129,6 +131,10 @@ target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelImGui imguizmo::imguizmo nf
 
 # Runs C# scripts, so needs the engine's managed assembly built.
 add_dependencies(PikzelEd PikzelManaged)
+# File > Package Game copies the player built beside the editor.
+if(PKZL_BUILD_PLAYER)
+   add_dependencies(PikzelEd PikzelPlayer)
+endif()
 
 pikzel_set_compile_options(PikzelEd)
 pikzel_use_precompiled_headers(PikzelEd <imgui.h>)

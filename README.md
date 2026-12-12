@@ -113,7 +113,7 @@ ctest --preset windows-x64-debug
 | `src/PikzelEd/` | The editor |
 | `src/PikzelPlayer/` | The player, which plays a project as a game without the editor |
 | `src/PikzelImGui/` | Dear ImGui integration, theme and widgets shared by the editor and other tools |
-| `tools/` | Command-line tools, such as the asset compiler |
+| `tools/` | Command-line tools, such as the asset compiler and the game packager |
 | `examples/` | Small programs, each demonstrating one part of the engine |
 | `tests/` | Unit tests |
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |

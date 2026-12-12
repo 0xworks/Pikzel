@@ -10,7 +10,7 @@ The directory is a project being developed, or a packaged game (see [Packaged ga
 
 It opens the game's startup scene and plays it the way the editor's Play does. It draws the scene from the active camera, with the game's UI on top, and gives the game the keyboard, mouse and gamepads while its window has the focus. There is no editor UI and no Dear ImGui. Closing the window ends the game, and so does the game itself, through `Application.Quit`.
 
-It is the first half of shipping a game. The second half, packaging, collects what the player reads into one folder that runs on another machine. The layout of that folder is settled and the player runs from it, but nothing builds one yet (see [Not yet](#not-yet)).
+It is the first half of shipping a game. The second half, packaging, collects what the player reads into one folder that runs on another machine (see [Packaging](#packaging)).
 
 ## What it reads
 
@@ -60,9 +60,38 @@ The manifest is what makes a folder a packaged game rather than a project, so a 
 
 The engine's files are separate from the game's, beside the executable rather than in `Game`, because they belong to the player: one build of the player runs any game. The engine links statically, so the player needs no libraries of its own beside it.
 
-The layout was tried by hand: AnimationTest's `Project.json`, `Library/Assets` and script build output copied into a `Game` folder, beside a copy of the player and its `Shaders`, `Fonts` and `Managed` folders and nothing else. It plays from there, started from another working directory. That folder is 107 MB in a debug build, almost all of it the debug executable.
+A package of AnimationTest is 106 MB in a debug build, almost all of it the debug executable.
 
 Everything else it needs is found next to the executable: compiled shaders in `Shaders/`, the default font in `Fonts/`, and the engine's managed assembly in `Managed/`. Nothing points into the source tree or the build tree, so a copy of the executable and those folders runs wherever it is put.
+
+## Packaging
+
+A package is made in the editor, with **File > Package Game...**, or from the command line, with `PikzelPackager` (`tools/PikzelPackager`):
+
+```
+PikzelPackager <project directory> <output directory> [--name <name>]
+```
+
+Both take the same steps (see `Game/GamePackage.h`):
+
+1. **Compile the project's assets.** The tool compiles them as `PikzelAssetCompiler` does; the editor compiles whatever changed on disk, as it does when it gets the focus back.
+2. **Check that everything compiled** (`CollectPackageAssets`). A source that failed to compile stops packaging: a game shipped without one of its assets would fail later, and less clearly. So does a project with no startup scene, which the player could not start.
+3. **Build the scripts in Release** (`ScriptBuilder::BuildRelease`), into `Library/Scripts/bin/Release`, beside the editor's Debug builds. The editor builds Debug so that a debugger can step through scripts; a shipped game should run optimised code.
+4. **Write the folder** (`WriteGamePackage`): the player, the engine's files it needs from beside it, and the game's `Project.json`, compiled assets and script build output, then the manifest.
+
+**Shaders without their source.** Package from a release build. A debug build's shaders carry their whole Slang source as debug information, and are about sixteen times the size (3.1 MB against 0.2 MB for the engine's shaders; see [Shaders](Renderer.md#shaders) in Renderer.md).
+
+**Only the player's engine files.** Every program in the build shares the `Shaders`, `Fonts` and `Managed` folders in `bin`, so they also hold the editor's shaders and fonts, the examples' shaders, and the managed assembly's `.pdb` and `runtimeconfig.dev.json` (which points .NET at this machine's NuGet folders). Copying the folders whole would ship all of that. The build lists the player's files instead, as each target adds them (`cmake/PlayerFiles.cmake`): the shaders compiled for the `Pikzel` target, the Noto Sans font with its licence, which the font's licence requires to go with it, and the managed assembly with the `deps.json` and `runtimeconfig.json` the .NET host reads. `PikzelPlayer`'s CMakeLists writes the list beside the player, as `PikzelPlayerFiles.txt`, and the packager copies exactly that. Naming the files in the packager instead would go stale whenever a shader was added; it refuses to package if the list is missing.
+
+**In the editor**, the command asks for a folder and writes the package into a folder named after the game inside it, so that choosing the desktop or a builds folder works. If the folder chosen is itself an earlier package, it is written there instead, replacing it. Packaging uses the files as saved, so unsaved changes to the open scene are not in the package, which a warning says. It starts once the editor's background compile and any script build have finished, and the Release build and the copying run in the background (`PackageJob` in `src/PikzelEd`), shown in the menu bar's status, with the editor still usable. The editor starts no Debug builds of the scripts meanwhile, since two builds of one project would share its restore files (`obj/project.assets.json`), and Play waits for packaging to finish. When it is done, the folder opens in the file manager. Errors, including the scripts' build errors, go to the console.
+
+The executable is the player, renamed after the game (`--name`, or the project folder's name, which is the name the editor uses), since that is what a player of the game double-clicks. The player finds its game beside itself whatever it is called. The player copied is the one built beside the packager or the editor, so a package runs the engine they were built from, and building either builds `PikzelPlayer` too.
+
+**Only the assets the project has.** `Library/Assets` is a cache, and can still hold the compiled files of sources since deleted. The packager copies the compiled assets of the sources the asset database finds, and nothing else. It copies all of those, not only the ones the startup scene uses: scripts can load assets the scenes never mention, and nothing can see which yet.
+
+**Writing over a package.** The output directory is created if it does not exist. If it holds an earlier package (a `Game/Game.json`), it is emptied first, so a package never keeps files its game no longer has. Any other directory must be empty, and the packager refuses to write over the project or the player: a mistyped path must not delete anything but a package. The manifest is written last, so a package that failed partway is not mistaken for a whole one. It is not taken for an earlier package either, so delete it by hand before trying again.
+
+The copying is apart from the compiling and building so that it can be tested without a .NET SDK or a project to compile (`tests/Game/GamePackageTests.cpp`).
 
 ## How it starts a game
 
@@ -111,7 +140,9 @@ The editor does the same steps in a different setting. There, the game is drawn 
 
 ## Not yet
 
-- **Packaging.** A tool, or an editor command, that builds the folder above from a project: compiling it and building its scripts first, copying the player and its files, and writing the manifest. Scripts are built in the Debug configuration for now, as the editor builds them; a package should have a Release build.
+- **Package settings in the editor.** The editor names the package after the project folder, and has no field for another name, as `--name` gives the tool.
+- **A release player.** The packager copies whichever player it was built with, so a debug build packages a debug player, with Vulkan validation on. Package from a release build to ship.
+- **Archives and icons.** A package is a folder of loose files, without an icon of the game's own. Packing compiled assets into a few large files is in [AssetSystem.md](AssetSystem.md#not-yet).
 - **Changing the window while playing.** A game cannot switch between a window and full screen, or change its size, from a script, and there is no Alt+Enter. The project's settings apply when the game starts.
 - **Changing scenes.** The player plays the startup scene only. Scripts cannot load another scene yet.
 - **Self-contained .NET.** Scripts run on the .NET runtime installed on the machine, so a player that ships needs it installed too, or the runtime packaged with the game.

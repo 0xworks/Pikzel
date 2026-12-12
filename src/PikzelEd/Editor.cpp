@@ -4,9 +4,11 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/Game/GameFiles.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
+#include "Pikzel/Platform/Process.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
@@ -477,6 +479,7 @@ Editor::Run() {
       // and no script is running.
       UpdateAssetCompile();
       UpdateScripts();
+      UpdatePackaging();
       UpdateAutosave();
 
       if (m_Window.IsMinimized()) {
@@ -1034,7 +1037,7 @@ Editor::SetCollisionLayers(const CollisionLayers& layers) {
 void
 Editor::StartScriptBuild() {
    ScriptBuilder& builder = m_ScriptProject.GetBuilder();
-   if (m_ScriptHost && builder.HasScripts() && !builder.IsBuilding()) {
+   if (m_ScriptHost && builder.HasScripts() && !builder.IsBuilding() && !m_PackageJob.IsRunning()) {
       builder.StartBuild();
    }
 }
@@ -1050,8 +1053,9 @@ Editor::UpdateScripts() {
    if (std::optional<ScriptBuildResult> result = builder.TakeResult()) {
       FinishScriptBuild(*result);
    }
-   // A change saved during a build is built once that build has been dealt with.
-   if (!builder.IsBuilding() && builder.PollForChanges()) {
+   // A change saved during a build is built once that build has been dealt with, and one saved
+   // while the game is packaged once that is done, as the two builds would share files.
+   if (!builder.IsBuilding() && !m_PackageJob.IsRunning() && builder.PollForChanges()) {
       builder.StartBuild();
    }
 }
@@ -1099,6 +1103,9 @@ Editor::EnsureScriptsBuilt() {
    if (!m_ScriptHost || !builder.HasScripts()) {
       return true;
    }
+   if (m_PackageJob.IsRunning()) {
+      FinishPackaging(m_PackageJob.Wait());
+   }
    if (builder.IsBuilding()) {
       FinishScriptBuild(builder.WaitForResult());
    }
@@ -1136,6 +1143,96 @@ Editor::OpenScriptProject() {
       const std::filesystem::path solution = m_ScriptProject.PrepareSolution();
       OpenProjectInCodeEditor(m_CodeEditor, {.folder = m_ScriptProject.GetScriptsDirectory(), .projectFile = m_ScriptProject.FindProjectFile(), .solutionFile = solution});
    });
+}
+
+
+void
+Editor::AskToPackage() {
+   if (m_ProjectSettings.startupScene.IsNull()) {
+      m_Toasts.Show("Choose a startup scene before packaging the game: open the scene, then File > Startup Scene.", ToastKind::Warning);
+      return;
+   }
+   const std::filesystem::path& projectDirectory = m_AssetDatabase.GetProjectDirectory();
+   const std::filesystem::path start = m_LastPackageParent.empty() ? projectDirectory : m_LastPackageParent;
+   const std::optional<std::filesystem::path> picked = m_FileDialogs.PickFolder(start);
+   if (!picked) {
+      return;
+   }
+   m_LastPackageParent = *picked;
+   // Into a folder of the game's own, so that choosing the desktop or a builds folder works, or
+   // into the folder chosen if it is an earlier package, so that choosing that replaces it.
+   const std::string name = Filesystem::ToUtf8(projectDirectory.filename());
+   if (std::filesystem::exists(*picked / PackagedGameDirectoryName / GameManifestFileName)) {
+      m_PackageRequest = *picked;
+      m_LastPackageParent = picked->parent_path();
+   } else {
+      m_PackageRequest = *picked / MakeGameExecutableName(name, {});
+   }
+   if (IsSceneModified()) {
+      m_Toasts.Show("The scene has unsaved changes, which the package will not have. It is made from the files as saved.", ToastKind::Warning);
+   }
+   // The package is made from what is compiled, so whatever changed on disk is compiled first.
+   CompileChangedAssets();
+   PKZL_LOG_INFO("Packaging the game into '{}'", Filesystem::ToUtf8(*m_PackageRequest));
+}
+
+
+void
+Editor::UpdatePackaging() {
+   if (std::optional<PackageOutcome> outcome = m_PackageJob.TakeResult()) {
+      FinishPackaging(*outcome);
+   }
+   // Waits for the compile the request queued, and any running, and for a script build, which
+   // would share files with the Release build.
+   const bool isCaughtUp = !m_AssetDatabase.IsCompiling() && !m_IsAssetRefreshQueued && m_QueuedAssetCompiles.empty() && !m_ScriptProject.GetBuilder().IsBuilding();
+   if (!m_PackageRequest || !isCaughtUp) {
+      return;
+   }
+   std::filesystem::path outputDirectory = *std::exchange(m_PackageRequest, std::nullopt);
+   const std::filesystem::path& projectDirectory = m_AssetDatabase.GetProjectDirectory();
+   GamePackageContents contents{
+      .name = Filesystem::ToUtf8(projectDirectory.filename()),
+      .projectDirectory = projectDirectory,
+      .compiledAssetsDirectory = m_AssetDatabase.GetCompiledDirectory(),
+   // The one built with the editor, beside it.
+#if defined(_WIN32)
+      .playerExecutable = Filesystem::GetExecutableDirectory() / "PikzelPlayer.exe",
+#else
+      .playerExecutable = Filesystem::GetExecutableDirectory() / "PikzelPlayer",
+#endif
+   };
+   try {
+      contents.assets = CollectPackageAssets(m_AssetDatabase, m_ProjectSettings.startupScene);
+   } catch (const std::exception& e) {
+      FinishPackaging({.error = e.what()});
+      return;
+   }
+   m_PackageJob.Start(std::move(contents), m_ScriptProject.GetBuilder(), std::move(outputDirectory));
+}
+
+
+void
+Editor::FinishPackaging(const PackageOutcome& outcome) {
+   if (outcome.scriptBuild) {
+      LogScriptBuildResult(*outcome.scriptBuild);
+   }
+   if (!outcome.isSuccess) {
+      PKZL_LOG_ERROR("{}", outcome.error);
+      m_Toasts.Show("The game could not be packaged. See the console.", ToastKind::Error, false);
+      return;
+   }
+   const std::filesystem::path directory = outcome.package.executable.parent_path();
+   PKZL_LOG_INFO("Packaged the game: {} files, {:.1f} MB, in '{}'", outcome.package.fileCount, static_cast<double>(outcome.package.byteCount) / (1024.0 * 1024.0), Filesystem::ToUtf8(directory));
+   m_Toasts.Show(std::format("Packaged the game. Start it with {}.", Filesystem::ToUtf8(outcome.package.executable.filename())), ToastKind::Info, false);
+   TryFileAction([&] {
+      OpenWithDefaultApplication(Filesystem::ToUtf8(directory));
+   });
+}
+
+
+bool
+Editor::IsPackaging() const {
+   return m_PackageRequest.has_value() || m_PackageJob.IsRunning();
 }
 
 
@@ -1994,6 +2091,10 @@ Editor::DrawMenuBar() {
          m_ThumbnailCapture.Request();
       }
       ImGui::SetItemTooltip("Saves the viewport's view as the picture the launcher shows for this project");
+      if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Package Game...", nullptr, false, !IsPackaging())) {
+         m_FileAction = FileAction::Package;
+      }
+      ImGui::SetItemTooltip("Writes the project as a game that runs without the editor, into a folder of its own");
       ImGui::Separator();
       if (ImGui::MenuItem(PKZL_ICON_FOLDER_SIMPLE_MINUS " Close Project")) {
          RequestLeaveScene(LeaveSceneRequest::Kind::CloseProject);
@@ -2258,6 +2359,9 @@ Editor::DrawStatus(const float leftX, const float rightX) {
       const CompileProgress progress = m_AssetDatabase.GetCompileProgress();
       statuses.push_back({std::format("Compiling assets {}/{}...", progress.importedCount, progress.sourceCount), Theme::TextMuted, "Sources are being compiled in the background. The assets they produce replace the ones in use once every source is done."});
    }
+   if (IsPackaging()) {
+      statuses.push_back({"Packaging game...", Theme::TextMuted, "The game is being packaged: its assets compiled, its scripts built in Release, and its files copied. The folder opens when it is done."});
+   }
    const bool isBuilding = m_ScriptProject.GetBuilder().IsBuilding();
    if (isBuilding) {
       statuses.push_back({"Building scripts...", Theme::TextMuted, "The scripts changed, and are being built. They are loaded when the build finishes, and replace the running ones if the game is playing."});
@@ -2342,6 +2446,9 @@ Editor::RunFileAction() {
                break;
             case FileAction::SaveAs:
                SaveSceneAs();
+               break;
+            case FileAction::Package:
+               AskToPackage();
                break;
             case FileAction::None:
                break;

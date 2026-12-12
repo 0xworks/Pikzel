@@ -70,6 +70,7 @@ include(PrecompiledHeaders)
 include(Dependencies)
 include(Shaders)
 include(Dotnet)
+include(PlayerFiles)
 
 add_subdirectory(src/Pikzel.Managed)
 add_subdirectory(src/Pikzel)

@@ -19,10 +19,12 @@ namespace Pikzel {
 
 namespace {
 
-// The configuration scripts are built in. Debug, so that the JIT compiles them unoptimised and
-// Visual Studio, attached with managed debugging, can step through them and show every local,
-// and so that exceptions' stack traces have every frame.
+// The configuration scripts are built in while a game is developed. Debug, so that the JIT
+// compiles them unoptimised and Visual Studio, attached with managed debugging, can step through
+// them and show every local, and so that exceptions' stack traces have every frame.
 constexpr std::string_view BuildConfiguration = "Debug";
+// The configuration a game ships with (see BuildRelease): optimised.
+constexpr std::string_view ReleaseConfiguration = "Release";
 
 constexpr auto PollInterval = std::chrono::milliseconds(250);
 
@@ -39,7 +41,10 @@ constexpr std::string_view PropsFileFormat = R"xml(<!-- Written by Pikzel before
 // builder while it runs.
 struct BuildJob {
    std::filesystem::path projectFile;
+   std::string configuration;
    std::filesystem::path outputDirectory;
+   // Where to copy the build to be loaded (see "Loading a copy" in ScriptBuilder.h). Empty to
+   // leave the build where it is.
    std::filesystem::path copyDirectory;
 };
 
@@ -103,7 +108,7 @@ RunBuild(const BuildJob& job) {
       "quiet",
       "-consoleLoggerParameters:NoSummary",
       "--configuration",
-      std::string(BuildConfiguration),
+      job.configuration,
    };
    try {
       const ProcessResult process = RunProcess("dotnet", arguments, job.projectFile.parent_path());
@@ -116,7 +121,9 @@ RunBuild(const BuildJob& job) {
       result.output = std::format("Failed to run dotnet to build the scripts. Building scripts needs the .NET 10 SDK (or later) on the PATH. {}", e.what());
    }
 
-   if (result.isSuccess) {
+   if (result.isSuccess && job.copyDirectory.empty()) {
+      result.assemblyPath = job.outputDirectory / job.projectFile.stem().concat(".dll");
+   } else if (result.isSuccess) {
       std::error_code error;
       std::filesystem::create_directories(job.copyDirectory, error);
       if (!error) {
@@ -290,6 +297,7 @@ ScriptBuilder::StartBuild() {
    PKZL_LOG_INFO("Building scripts: {}", Filesystem::ToUtf8(projectFile));
    BuildJob job{
       .projectFile = projectFile,
+      .configuration = std::string(BuildConfiguration),
       .outputDirectory = GetLibraryDirectory() / "bin" / BuildConfiguration,
       .copyDirectory = std::move(copyDirectory),
    };
@@ -298,6 +306,29 @@ ScriptBuilder::StartBuild() {
       return RunBuild(job);
    });
    return true;
+}
+
+
+ScriptBuildResult
+ScriptBuilder::BuildRelease() const {
+   ScriptBuildResult result;
+   const std::filesystem::path projectFile = FindProjectFile();
+   if (projectFile.empty()) {
+      result.output = "The project's Scripts folder must hold exactly one .csproj";
+      return result;
+   }
+   try {
+      WriteProps();
+   } catch (const std::exception& e) {
+      result.output = std::format("Failed to prepare the scripts' build: {}", e.what());
+      return result;
+   }
+   PKZL_LOG_INFO("Building scripts for release: {}", Filesystem::ToUtf8(projectFile));
+   return RunBuild({
+      .projectFile = projectFile,
+      .configuration = std::string(ReleaseConfiguration),
+      .outputDirectory = GetLibraryDirectory() / "bin" / ReleaseConfiguration,
+   });
 }
 
 

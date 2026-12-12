@@ -117,6 +117,8 @@ target_sources(
 
       Game/GameFiles.h
       Game/GameFiles.cpp
+      Game/GamePackage.h
+      Game/GamePackage.cpp
       Game/GameSession.h
       Game/GameSession.cpp
 
@@ -363,12 +365,21 @@ pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS Equirectangular
 
 # The engine's fonts and their licences (see Resources/Fonts/README.md) go in a Fonts folder in the
 # shared runtime output directory, next to every executable, where UI/DefaultFont.cpp looks for
-# them. PikzelImGui copies the editor's fonts into the same folder.
+# them. PikzelImGui copies the editor's fonts into the same folder. The licence must be
+# distributed with the font, so a packaged game has both.
+set(engineFonts NotoSans-Regular.ttf NotoSans-OFL.txt)
+list(TRANSFORM engineFonts PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/" OUTPUT_VARIABLE engineFontSources)
 add_custom_command(
    TARGET Pikzel POST_BUILD
-   COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Fonts"
+   COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Fonts"
+   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${engineFontSources} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Fonts"
    VERBATIM
 )
+
+# What a packaged game needs of the engine (see cmake/PlayerFiles.cmake): its shaders and fonts.
+get_target_property(engineShaders Pikzel PKZL_SHADER_FILES)
+list(TRANSFORM engineFonts PREPEND "Fonts/")
+pikzel_add_player_files(${engineShaders} ${engineFonts})
 
 # Imported by the shaders above (slangc finds them next to the importing file, and its
 # depfile rebuilds their outputs when they change). Listed only so that they show in IDEs.

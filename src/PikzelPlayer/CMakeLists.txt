@@ -11,3 +11,11 @@ target_link_libraries(PikzelPlayer PRIVATE Pikzel::Pikzel)
 add_dependencies(PikzelPlayer PikzelManaged)
 
 pikzel_set_compile_options(PikzelPlayer)
+
+# The list of the files the player needs beside it, one per line, which the packager copies into a
+# packaged game (see cmake/PlayerFiles.cmake). Written when the build files are generated, beside
+# the player.
+get_property(playerFiles GLOBAL PROPERTY PKZL_PLAYER_FILES)
+list(REMOVE_DUPLICATES playerFiles)
+list(JOIN playerFiles "\n" playerFileLines)
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:PikzelPlayer>/PikzelPlayerFiles.txt" CONTENT "${playerFileLines}\n")

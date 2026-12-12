@@ -1,0 +1,92 @@
+#pragma once
+
+#include "Pikzel/Asset/AssetId.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Pikzel {
+
+class AssetDatabase;
+
+// Writes a packaged game: one folder holding everything a game needs to run on another machine,
+// laid out as the player reads it (see Game/GameFiles.h and docs/Player.md):
+//
+//    MyGame.exe                    the player, named after the game
+//    Shaders/  Fonts/  Managed/    the engine's files the player needs, from beside it
+//    Game/
+//       Game.json                  the manifest
+//       Project.json
+//       Assets/                    the game's compiled assets
+//       Scripts/<Name>.dll         the scripts' build output, deps.json included
+//
+// Packaging a project takes four steps, which PikzelPackager and the editor's File > Package Game
+// both take:
+//
+//  1. Compile the project's assets, as each does already: the tool with an AssetDatabase of its
+//     own, the editor with the one it compiles in the background.
+//  2. CollectPackageAssets: check that everything compiled, and list what to copy.
+//  3. Build the scripts in Release (ScriptBuilder::BuildRelease).
+//  4. WriteGamePackage: copy it all.
+//
+// Only the copying needs no .NET SDK or project to compile, so it can be tested on its own.
+//
+// Only the assets named are copied, not the whole of the project's Library/Assets: that folder
+// is a cache, and may still hold the compiled files of sources since deleted, which the game
+// never loads.
+//
+// Likewise only the engine files the player needs are copied, not the whole of the Shaders, Fonts
+// and Managed folders beside it, which every program in the build shares: the editor's shaders
+// and fonts are there too. The build lists the player's files, beside it, in PikzelPlayerFiles.txt
+// (see cmake/PlayerFiles.cmake), and the list is what is copied.
+
+// What goes into a package.
+struct GamePackageContents {
+   // The game's name: the manifest's, for the window's title, and the executable's file name.
+   std::string name;
+   // The directory holding the project's Project.json.
+   std::filesystem::path projectDirectory;
+   // Where the compiled assets are (a project's Library/Assets), and which of them to copy.
+   std::filesystem::path compiledAssetsDirectory;
+   std::vector<AssetId> assets;
+   // The scripts' built assembly, if the game has scripts. Everything beside it is copied with
+   // it, as .NET finds the assemblies it depends on there.
+   std::filesystem::path scriptAssembly;
+   // The player executable. The engine's files it needs are beside it, and listed in the
+   // PlayerFileListName file beside it.
+   std::filesystem::path playerExecutable;
+};
+
+// What writing a package did.
+struct GamePackageResult {
+   // The executable that starts the game.
+   std::filesystem::path executable;
+   uint64_t fileCount = 0;
+   uint64_t byteCount = 0;
+};
+
+// The compiled assets of the project in database, to package: those of every source it found in
+// its last Refresh. Logs each source that is not compiled, and throws std::runtime_error if there
+// is any, or if startupScene, which the player starts with, is not one of the assets.
+std::vector<AssetId> CollectPackageAssets(const AssetDatabase& database, AssetId startupScene);
+
+// The file beside the player that lists the engine files it needs, written by the build: one
+// path a line, relative to the player's directory, with forward slashes.
+inline constexpr std::string_view PlayerFileListName = "PikzelPlayerFiles.txt";
+
+// The file name of a game's executable: the game's name, without the characters a file name
+// cannot hold on any of the platforms the engine runs on, and with the player's extension
+// (".exe" on Windows). "Game" for a name with nothing left.
+std::filesystem::path MakeGameExecutableName(std::string_view name, const std::filesystem::path& playerExecutable);
+
+// Writes the package into outputDirectory, which is created if it does not exist. A directory
+// that holds an earlier package (with a Game/Game.json) is emptied first; any other directory
+// must be empty, so that nothing but a package is ever deleted. Throws std::runtime_error, with
+// the reason, if a file is missing or cannot be copied (the player's file list included), or the
+// directory cannot be used.
+GamePackageResult WriteGamePackage(const GamePackageContents& contents, const std::filesystem::path& outputDirectory);
+
+}

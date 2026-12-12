@@ -449,6 +449,8 @@ A saved scene refers to its meshes by asset id. After opening one, the editor re
 
 The sky light is saved with the scene, as a component (see [SceneRenderer.md](SceneRenderer.md#sky-light)). The viewport's exposure belongs to the editor, not the scene, so it is not saved.
 
+**Packaging.** File > Package Game... writes the project as a game that runs without the editor, in a folder of its own, from what the editor has compiled and built (see [Packaging](Player.md#packaging) in Player.md).
+
 ## Prefabs
 
 Prefabs (see [Scene.md](Scene.md#prefabs)) are made, placed and edited from the hierarchy, the properties panel and the asset browser:

@@ -1,0 +1,173 @@
+#include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Guid.h"
+#include "Pikzel/Game/GameFiles.h"
+#include "Pikzel/Game/GamePackage.h"
+
+#include "TemporaryDirectory.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+
+namespace pk = Pikzel;
+
+namespace {
+
+void
+WriteText(const std::filesystem::path& path, const std::string_view text) {
+   std::filesystem::create_directories(path.parent_path());
+   pk::Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
+}
+
+
+// A built player with its engine files and the list of them, beside the editor's own files in the
+// same folders, a project with two compiled assets (and a stale one from a deleted source), and
+// built scripts, as the packager finds them.
+struct PackageFixture {
+   explicit PackageFixture(const std::string_view name)
+   : directory(name) {
+      const std::filesystem::path root = directory.GetPath();
+      WriteText(root / "Build" / "PikzelPlayer.exe", "player");
+      WriteText(root / "Build" / "Shaders" / "Model.spv", "shader");
+      WriteText(root / "Build" / "Fonts" / "Default.ttf", "font");
+      WriteText(root / "Build" / "Managed" / "Pikzel.Managed.dll", "engine");
+      // Written by Windows tools with CRLF, and ending without one.
+      WriteText(root / "Build" / pk::PlayerFileListName, "Shaders/Model.spv\r\nFonts/Default.ttf\r\n\r\nManaged/Pikzel.Managed.dll");
+      // Not the player's: the editor's, a debug file, and documentation.
+      WriteText(root / "Build" / "Shaders" / "SelectionOutline.spv", "editor shader");
+      WriteText(root / "Build" / "Fonts" / "Icons.ttf", "editor font");
+      WriteText(root / "Build" / "Fonts" / "README.md", "readme");
+      WriteText(root / "Build" / "Managed" / "Pikzel.Managed.pdb", "debug");
+
+      const std::filesystem::path project = root / "Project";
+      WriteText(project / "Project.json", "{}");
+      const std::filesystem::path compiled = project / "Library" / "Assets";
+      for (const pk::AssetId id : {scene, model, deleted}) {
+         WriteText(pk::GetCompiledAssetPath(compiled, id), "asset");
+      }
+      WriteText(project / "Library" / "Scripts" / "bin" / "Release" / "GameScripts.dll", "scripts");
+      WriteText(project / "Library" / "Scripts" / "bin" / "Release" / "GameScripts.deps.json", "{}");
+
+      contents = {
+         .name = "My Game",
+         .projectDirectory = project,
+         .compiledAssetsDirectory = compiled,
+         .assets = {scene, model},
+         .scriptAssembly = project / "Library" / "Scripts" / "bin" / "Release" / "GameScripts.dll",
+         .playerExecutable = root / "Build" / "PikzelPlayer.exe",
+      };
+      output = root / "Output";
+   }
+
+   TemporaryDirectory directory;
+   pk::AssetId scene = pk::GenerateGuid();
+   pk::AssetId model = pk::GenerateGuid();
+   pk::AssetId deleted = pk::GenerateGuid();
+   pk::GamePackageContents contents;
+   std::filesystem::path output;
+};
+
+}
+
+
+TEST_CASE("A game's executable is named after it, as any platform allows", "[game][package]") {
+   CHECK(pk::MakeGameExecutableName("My Game", "Build/PikzelPlayer.exe") == "My Game.exe");
+   CHECK(pk::MakeGameExecutableName("My Game", "Build/PikzelPlayer") == "My Game");
+   CHECK(pk::MakeGameExecutableName("Cats: Part 2?", "PikzelPlayer.exe") == "Cats_ Part 2_.exe");
+   CHECK(pk::MakeGameExecutableName("The End...", "PikzelPlayer.exe") == "The End.exe");
+   CHECK(pk::MakeGameExecutableName("", "PikzelPlayer.exe") == "Game.exe");
+   CHECK(pk::MakeGameExecutableName("???", "PikzelPlayer.exe") == "Game.exe");
+}
+
+
+TEST_CASE("A package holds the player, its engine files and the game, as the player reads them", "[game][package]") {
+   const PackageFixture fixture("GamePackageLayout");
+   const pk::GamePackageResult result = pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   const std::filesystem::path& output = fixture.output;
+   CHECK(result.executable == output / "My Game.exe");
+   CHECK(std::filesystem::exists(output / "My Game.exe"));
+   CHECK(std::filesystem::exists(output / "Shaders" / "Model.spv"));
+   CHECK(std::filesystem::exists(output / "Fonts" / "Default.ttf"));
+   CHECK(std::filesystem::exists(output / "Managed" / "Pikzel.Managed.dll"));
+   // Only the player's files, not everything else in the folders it shares.
+   CHECK_FALSE(std::filesystem::exists(output / "Shaders" / "SelectionOutline.spv"));
+   CHECK_FALSE(std::filesystem::exists(output / "Fonts" / "Icons.ttf"));
+   CHECK_FALSE(std::filesystem::exists(output / "Fonts" / "README.md"));
+   CHECK_FALSE(std::filesystem::exists(output / "Managed" / "Pikzel.Managed.pdb"));
+   CHECK_FALSE(std::filesystem::exists(output / pk::PlayerFileListName));
+   CHECK(std::filesystem::exists(output / "Game" / "Project.json"));
+   CHECK(std::filesystem::exists(output / "Game" / "Scripts" / "GameScripts.deps.json"));
+   // Only the assets named: not one left in the project's cache by a deleted source.
+   CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(output / "Game" / "Assets", fixture.scene)));
+   CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(output / "Game" / "Assets", fixture.model)));
+   CHECK_FALSE(std::filesystem::exists(pk::GetCompiledAssetPath(output / "Game" / "Assets", fixture.deleted)));
+   // The player, three engine files, Project.json, two assets, two script files and the manifest.
+   CHECK(result.fileCount == 10);
+
+   // The player finds the game in it.
+   const pk::GameFiles files = pk::FindGameFiles(output / "Game");
+   CHECK(files.name == "My Game");
+   CHECK(files.assetsDirectory == output / "Game" / "Assets");
+   CHECK(files.scriptAssembly == output / "Game" / "Scripts" / "GameScripts.dll");
+}
+
+
+TEST_CASE("A game without scripts is packaged without them", "[game][package]") {
+   PackageFixture fixture("GamePackageNoScripts");
+   fixture.contents.scriptAssembly.clear();
+   pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   CHECK_FALSE(std::filesystem::exists(fixture.output / "Game" / "Scripts"));
+   CHECK(pk::LoadGameManifest(fixture.output / "Game").scriptAssembly.empty());
+}
+
+
+TEST_CASE("A package replaces an earlier one, but nothing else", "[game][package]") {
+   PackageFixture fixture("GamePackageReplace");
+   pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   // Renamed: the earlier executable goes with the rest of the earlier package.
+   fixture.contents.name = "Renamed";
+   pk::WriteGamePackage(fixture.contents, fixture.output);
+   CHECK(std::filesystem::exists(fixture.output / "Renamed.exe"));
+   CHECK_FALSE(std::filesystem::exists(fixture.output / "My Game.exe"));
+
+   const std::filesystem::path other = fixture.directory.GetPath() / "Other";
+   WriteText(other / "Notes.txt", "mine");
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, other), std::runtime_error);
+   CHECK(std::filesystem::exists(other / "Notes.txt"));
+
+   // Not over the project or the player.
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.directory.GetPath()), std::runtime_error);
+   CHECK(std::filesystem::exists(fixture.contents.playerExecutable));
+}
+
+
+TEST_CASE("A player without its file list is not packaged, and an earlier package stays", "[game][package]") {
+   PackageFixture fixture("GamePackageNoList");
+   pk::WriteGamePackage(fixture.contents, fixture.output);
+   const std::filesystem::path list = fixture.contents.playerExecutable.parent_path() / pk::PlayerFileListName;
+
+   std::filesystem::remove(list);
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
+   CHECK(std::filesystem::exists(fixture.output / "Game" / "Game.json"));
+
+   // Nor one whose list leads out of the player's folder.
+   WriteText(list, "Shaders/Model.spv\n../Project/Project.json\n");
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
+   CHECK(std::filesystem::exists(fixture.output / "Game" / "Game.json"));
+}
+
+
+TEST_CASE("A package with a missing file is not written as a whole one", "[game][package]") {
+   PackageFixture fixture("GamePackageMissing");
+   fixture.contents.assets.push_back(pk::GenerateGuid());
+
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
+   CHECK_FALSE(std::filesystem::exists(fixture.output / "Game" / "Game.json"));
+}

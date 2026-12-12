@@ -66,6 +66,11 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Physics/RigidBody.cs"
 )
 set_target_properties(PikzelManaged PROPERTIES FOLDER "Engine")
+
+# What a packaged game needs to run scripts (see cmake/PlayerFiles.cmake): the assembly, and the
+# files the .NET host reads beside it to start the runtime and resolve its dependencies. Not its
+# .pdb, nor runtimeconfig.dev.json, which points the runtime at this machine's NuGet folders.
+pikzel_add_player_files(Managed/Pikzel.Managed.dll Managed/Pikzel.Managed.deps.json Managed/Pikzel.Managed.runtimeconfig.json)
 if(PKZL_BUILD_TOOLS)
    add_dependencies(PikzelManaged PikzelManagedComponents)
 endif()

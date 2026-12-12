@@ -20,6 +20,7 @@
 #include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/EditorDocument.h"
 #include "PikzelEd/FileDialogs.h"
+#include "PikzelEd/PackageJob.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/ScriptProject.h"
@@ -147,6 +148,18 @@ struct EditorSettings {
 // scripts panel lists them and makes new ones, the Script component's Edit Script opens its
 // class, and a compiler error in the console opens its file at the error.
 //
+// Packaging
+// ---------
+// File > Package Game writes the project as a game that runs without the editor, as
+// PikzelPackager does (see Game/GamePackage.h and "Packaging" in docs/Player.md). It asks for a
+// folder, and writes the package into a folder named after the game inside it, or into the folder
+// itself if that holds an earlier package, so that packaging again replaces it. The package is
+// made from what the editor compiles and builds anyway, once that has caught up: the request
+// waits (UpdatePackaging) until the assets have been refreshed and compiled and no script build
+// is running. The Release build of the scripts and the copying then run in the background
+// (PackageJob), with the menu bar's status showing it, and the folder is opened once it is done.
+// The editor starts no script builds while it runs, and play waits for it.
+//
 // Documents
 // ---------
 // What is being edited is a document (see EditorDocument.h): a scene with its world, undo history,
@@ -208,6 +221,7 @@ private:
       None,
       Open,
       SaveAs,
+      Package,
    };
 
    // Something that would replace the scene or close the editor, held while the user says what
@@ -323,6 +337,13 @@ private:
    // or load failed, which has been reported. True, with nothing done, for a project without
    // scripts or if .NET is unavailable.
    bool EnsureScriptsBuilt();
+   // File > Package Game (see "Packaging" above). AskToPackage asks where, and queues the
+   // request; UpdatePackaging, between frames, starts it once the assets and scripts have caught
+   // up, and reports the outcome; FinishPackaging reports one.
+   void AskToPackage();
+   void UpdatePackaging();
+   void FinishPackaging(const PackageOutcome& outcome);
+   bool IsPackaging() const;
    // Open a file, a script class's source, or the scripts' whole C# project, in the code editor.
    // Failures, such as a code editor that cannot be found, are reported in the console.
    void OpenInCodeEditor(const SourceLocation& location);
@@ -443,6 +464,13 @@ private:
    bool m_AreScriptsLoaded = false;
    // Whether the latest build, or the load of what it built, failed.
    bool m_HasScriptBuildFailed = false;
+   // A package asked for, by the directory to write it to, waiting for the assets and scripts to
+   // catch up (see "Packaging" above).
+   std::optional<std::filesystem::path> m_PackageRequest;
+   // The directory the last package was asked for in, where the next one's dialog starts.
+   std::filesystem::path m_LastPackageParent;
+   // After the script project, as it uses its builder.
+   PackageJob m_PackageJob;
    // Owned by the world. Null if .NET could not be started.
    ScriptSystem* m_ScriptSystem = nullptr;
    // Which program opens source files, as saved in the editor's settings file (see
