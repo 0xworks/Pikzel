@@ -192,3 +192,43 @@ TEST_CASE("UI text in a font that is not loaded is not drawn", "[ui]") {
    CHECK(test.ui.GetDrawList().IsEmpty());
    CHECK(test.ui.MeasureText("Missing", {.font = s_TextureId}).x == 0.0f);
 }
+
+
+TEST_CASE("A convex polygon is filled with an anti-aliased fringe", "[ui]") {
+   // A 10 by 10 square, given anticlockwise on screen: the fringe must still go outwards.
+   const std::array<rtm::float2f, 4> square = {{{0.0f, 0.0f}, {0.0f, 10.0f}, {10.0f, 10.0f}, {10.0f, 0.0f}}};
+   pk::UiDrawList list;
+   list.AddConvexPolygon(square, s_White);
+
+   // Two vertices for each point, two triangles for the fan, and two for each edge's fringe.
+   REQUIRE(list.GetVertices().size() == 8);
+   CHECK(list.GetIndices().size() == 3 * (2 + 2 * 4));
+   REQUIRE(list.GetCommands().size() == 1);
+   CHECK(list.GetCommands()[0].source == pk::UiTextureSource::White);
+   CHECK(list.GetCommands()[0].indexCount == list.GetIndices().size());
+
+   // The inner vertex of the first corner is half a pixel inside it, opaque; the outer one is
+   // the corner's mitre, half a pixel out along both edges, and transparent.
+   const pk::UiVertex& inner = list.GetVertices()[0];
+   const pk::UiVertex& outer = list.GetVertices()[1];
+   CHECK_THAT(inner.x, WithinAbs(0.5f, 1e-5f));
+   CHECK_THAT(inner.y, WithinAbs(0.5f, 1e-5f));
+   CHECK((inner.color >> 24) == 0xff);
+   CHECK_THAT(outer.x, WithinAbs(-0.5f, 1e-5f));
+   CHECK_THAT(outer.y, WithinAbs(-0.5f, 1e-5f));
+   CHECK((outer.color >> 24) == 0);
+   CHECK((outer.color & 0x00ffffffu) == (inner.color & 0x00ffffffu));
+}
+
+
+TEST_CASE("A polygon shares a draw command with rectangles", "[ui]") {
+   const std::array<rtm::float2f, 3> triangle = {{{0.0f, 0.0f}, {10.0f, 0.0f}, {0.0f, 10.0f}}};
+   pk::UiDrawList list;
+   list.AddRect(0.0f, 0.0f, 5.0f, 5.0f, s_White);
+   list.AddConvexPolygon(triangle, s_White);
+   CHECK(list.GetCommands().size() == 1);
+
+   // Fewer than three points is nothing to fill.
+   list.AddConvexPolygon(std::span(triangle).first(2), s_White);
+   CHECK(list.GetIndices().size() == 6 + 3 * (1 + 2 * 3));
+}

@@ -204,6 +204,14 @@ public:
    // complete. For when a scene is opened; assets used later stream in by themselves.
    void LoadAssets(const Scene& scene);
 
+   // The same, without waiting, for a program that draws something else meanwhile, such as the
+   // player's loading screen: RequestAssets starts loading what the scene uses, and
+   // ContinueLoadingAssets, called once a frame, uploads what has finished loading, for up to
+   // timeBudget, and returns whether any of it is still loading. Once it returns false, the next
+   // Render draws the scene complete, as after LoadAssets.
+   void RequestAssets(const Scene& scene);
+   bool ContinueLoadingAssets(std::chrono::steady_clock::duration timeBudget);
+
    // Forgets the GPU copies of the given assets, so that they are loaded again when next
    // drawn: for after they have been recompiled. Materials using a forgotten texture are
    // forgotten too. Waits for the GPU to finish any frames in flight, which may be using

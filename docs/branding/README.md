@@ -13,7 +13,7 @@ The Pikzel mark is an isometric cube with a vertical stem to its left. Together,
 | `favicon-32.svg` | 32px favicon: the primary mark centred on a square canvas |
 | `make_icon.py` | Builds the editor's Windows icon, `src/PikzelEd/Resources/PikzelEd.ico`, from these SVGs |
 
-The editor also draws the mark and wordmark itself, from the same geometry (`src/PikzelImGui/Branding.cpp`). A change to the mark's shape or colours goes there and in `Theme.h` too, and the icon is rebuilt with `python docs/branding/make_icon.py`.
+The editor also draws the mark and wordmark itself, from the same geometry (`src/PikzelImGui/Branding.cpp`), and so does the player's loading screen (`src/PikzelPlayer/LoadingScreen.cpp`), which draws the mark only. A change to the mark's shape or colours goes in both, and in `Theme.h` too, and the icon is rebuilt with `python docs/branding/make_icon.py`.
 
 ## Geometry
 

@@ -211,6 +211,7 @@ Window::Window(const WindowSettings& settings) {
    glfwWindowHint(GLFW_RESIZABLE, settings.isResizable ? GLFW_TRUE : GLFW_FALSE);
    glfwWindowHint(GLFW_MAXIMIZED, settings.isMaximized ? GLFW_TRUE : GLFW_FALSE);
    glfwWindowHint(GLFW_SCALE_TO_MONITOR, settings.isScaledToMonitor ? GLFW_TRUE : GLFW_FALSE);
+   glfwWindowHint(GLFW_VISIBLE, settings.isVisible ? GLFW_TRUE : GLFW_FALSE);
 
    // Full screen takes the monitor's current video mode. Asking GLFW for exactly that mode, colour
    // depth and refresh rate included, makes it keep the mode rather than switch to one of the same
@@ -355,6 +356,12 @@ Window::Restore() {
 bool
 Window::IsMaximized() const {
    return glfwGetWindowAttrib(m_Window, GLFW_MAXIMIZED) == GLFW_TRUE;
+}
+
+
+void
+Window::Show() {
+   glfwShowWindow(m_Window);
 }
 
 

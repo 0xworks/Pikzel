@@ -33,6 +33,11 @@ struct WindowSettings {
    // resolution and refresh rate, so the display does not switch modes, which is slow and
    // rearranges every other window. width, height and isMaximized are then ignored.
    bool isFullscreen = false;
+
+   // Open hidden, to be shown with Window::Show once there is something in it. Until a program
+   // presents its first frame, the system fills the window with a blank (usually white)
+   // background, which flashes up while the program loads. Full-screen windows ignore this.
+   bool isVisible = true;
 };
 
 // Operating-system handles that identify a window to a graphics API.
@@ -116,6 +121,8 @@ public:
    void Maximize();
    void Restore();
    bool IsMaximized() const;
+   // Shows a window opened hidden (WindowSettings::isVisible), giving it the focus.
+   void Show();
    // Whether the user can resize the window, as created (see WindowSettings::isResizable).
    bool IsResizable() const;
 

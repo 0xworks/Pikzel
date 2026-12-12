@@ -1452,7 +1452,7 @@ SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration time
 
 
 void
-SceneRenderer::LoadAssets(const Scene& scene) {
+SceneRenderer::RequestAssets(const Scene& scene) {
    // Materials are requested by the meshes that use them once those are uploaded, but an
    // instance's overrides are not part of its mesh, so they are requested here.
    scene.Each<const MeshInstance>([&](Entity, const MeshInstance& instance) {
@@ -1466,8 +1466,32 @@ SceneRenderer::LoadAssets(const Scene& scene) {
       }
    });
 
-   // The sky light's panorama is only loaded here; the next Render prepares it, which is
-   // GPU work that a frame would do anyway.
+   // The sky light's panorama is only loaded; the next Render prepares it, which is GPU work
+   // that a frame would do anyway.
+   scene.Each<const SkyLight>([&](Entity, const SkyLight& skyLight) {
+      if (!skyLight.Panorama.IsNull()) {
+         RequestEnvironment(skyLight.Panorama);
+      }
+   });
+}
+
+
+bool
+SceneRenderer::ContinueLoadingAssets(const std::chrono::steady_clock::duration timeBudget) {
+   const bool isUploadWaiting = UploadLoadedAssets(timeBudget);
+   // An environment's slot holds its asset only until it is prepared or has failed.
+   const bool isEnvironmentLoading = std::ranges::any_of(m_Environments, [](const auto& entry) {
+      const AssetHandle<EnvironmentAsset>& asset = entry.second.asset;
+      return !asset.IsNull() && !asset.IsReady() && !asset.IsFailed();
+   });
+   return isUploadWaiting || isEnvironmentLoading;
+}
+
+
+void
+SceneRenderer::LoadAssets(const Scene& scene) {
+   RequestAssets(scene);
+
    scene.Each<const SkyLight>([&](Entity, const SkyLight& skyLight) {
       if (!skyLight.Panorama.IsNull()) {
          // Once prepared (or failed), the slot lets go of the asset, which leaves nothing to

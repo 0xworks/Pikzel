@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace Pikzel {
 
@@ -43,6 +44,87 @@ void
 UiDrawList::AddImage(const AssetId texture, const float left, const float top, const float right, const float bottom, const Color& tint) {
    UseCommand(UiTextureSource::Texture, texture, 0.0f, {});
    AddQuad(left, top, right, bottom, 0.0f, 0.0f, 1.0f, 1.0f, PackUiColor(tint));
+}
+
+
+// The fringe is built as Dear ImGui builds its anti-aliased fills (ImDrawList::AddConvexPolyFilled).
+// Each point gets a normal pointing out of the polygon, the average of its two edges' normals, and
+// two vertices: one half a pixel inside, in the polygon's colour, and one half a pixel outside,
+// transparent. The inner vertices are filled as a fan, and each edge's four vertices as a quad,
+// over which the GPU blends the colour out to nothing.
+//
+// The average of two unit normals is shorter than either where the edges meet at an angle, so it
+// is divided by its squared length, which lengthens it to reach the point where the two offset
+// edges cross (a mitre). Very sharp corners would push that point far out, so the lengthening is
+// limited, as ImGui limits it.
+void
+UiDrawList::AddConvexPolygon(const std::span<const rtm::float2f> points, const Color& color) {
+   const std::size_t count = points.size();
+   if (count < 3) {
+      return;
+   }
+   UseCommand(UiTextureSource::White, {}, 0.0f, {});
+   const uint32_t packedColor = PackUiColor(color);
+   const uint32_t transparent = packedColor & 0x00ffffffu;
+
+   // Which way round the points go, from the sign of the polygon's area (the shoelace formula),
+   // so that the normals can be made to point outwards either way. With +y down, a positive
+   // area means clockwise on screen, for which (dy, -dx) points out of the polygon.
+   float doubleArea = 0.0f;
+   for (std::size_t i = 0; i < count; ++i) {
+      const rtm::float2f& a = points[i];
+      const rtm::float2f& b = points[(i + 1) % count];
+      doubleArea += a.x * b.y - b.x * a.y;
+   }
+   const float outward = doubleArea >= 0.0f ? 1.0f : -1.0f;
+
+   // Each edge's outward unit normal: edge i runs from point i to point i + 1.
+   std::vector<rtm::float2f> edgeNormals(count);
+   for (std::size_t i = 0; i < count; ++i) {
+      const rtm::float2f& a = points[i];
+      const rtm::float2f& b = points[(i + 1) % count];
+      const float dx = b.x - a.x;
+      const float dy = b.y - a.y;
+      const float length = std::sqrt(dx * dx + dy * dy);
+      const float inverseLength = length > 0.0f ? outward / length : 0.0f;
+      edgeNormals[i] = {dy * inverseLength, -dx * inverseLength};
+   }
+
+   constexpr float s_HalfFringe = 0.5f;
+   constexpr float s_MaxMitreScale = 100.0f;
+   const auto first = static_cast<uint32_t>(m_Vertices.size());
+   for (std::size_t i = 0; i < count; ++i) {
+      const rtm::float2f& before = edgeNormals[(i + count - 1) % count];
+      const rtm::float2f& after = edgeNormals[i];
+      float nx = (before.x + after.x) * 0.5f;
+      float ny = (before.y + after.y) * 0.5f;
+      const float squaredLength = nx * nx + ny * ny;
+      if (squaredLength > 1e-6f) {
+         const float scale = std::min(1.0f / squaredLength, s_MaxMitreScale);
+         nx *= scale;
+         ny *= scale;
+      }
+      const rtm::float2f& point = points[i];
+      // Vertices 2i (inner) and 2i + 1 (outer), at the white texel's centre.
+      m_Vertices.push_back({.x = point.x - nx * s_HalfFringe, .y = point.y - ny * s_HalfFringe, .u = 0.5f, .v = 0.5f, .color = packedColor});
+      m_Vertices.push_back({.x = point.x + nx * s_HalfFringe, .y = point.y + ny * s_HalfFringe, .u = 0.5f, .v = 0.5f, .color = transparent});
+   }
+
+   const auto inner = [first](const std::size_t i) {
+      return first + static_cast<uint32_t>(2 * i);
+   };
+   const auto outer = [first](const std::size_t i) {
+      return first + static_cast<uint32_t>(2 * i + 1);
+   };
+   const std::size_t indexCountBefore = m_Indices.size();
+   for (std::size_t i = 1; i + 1 < count; ++i) {
+      m_Indices.insert(m_Indices.end(), {inner(0), inner(i), inner(i + 1)});
+   }
+   for (std::size_t i = 0; i < count; ++i) {
+      const std::size_t j = (i + 1) % count;
+      m_Indices.insert(m_Indices.end(), {inner(i), inner(j), outer(j), inner(i), outer(j), outer(i)});
+   }
+   m_Commands.back().indexCount += static_cast<uint32_t>(m_Indices.size() - indexCountBefore);
 }
 
 

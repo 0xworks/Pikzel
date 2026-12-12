@@ -16,6 +16,9 @@
 // scripts first, with the editor (which does both as it opens the project and plays it), or
 // PikzelAssetCompiler and "dotnet build" in the project's Scripts folder.
 //
+// While the startup scene loads, the window shows a loading screen (see LoadingScreen.h), rather
+// than the blank the system fills a window with until something is drawn in it.
+//
 // The cursor is the game's: hidden and captured for turning a camera, or shown while the game's
 // UI asks for it (a menu; see UI/UiContext.h). Escape is the game's too, for its own pause menu.
 // Closing the window ends the game, as does the game itself (Application.Quit in a script).
@@ -43,15 +46,19 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/UI/UiContext.h"
+#include "PikzelPlayer/LoadingScreen.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace pk = Pikzel;
@@ -63,6 +70,15 @@ constexpr std::string_view s_Usage = "Usage: PikzelPlayer [project or game direc
 // Shown where there is no camera to draw the scene from: dark, so that a game's UI still reads
 // over it.
 const pk::Color s_NoCameraColor = pk::Color::FromSrgb(0.05f, 0.05f, 0.06f);
+
+// The loading screen stays up for at least this many seconds, so that a game that loads in a
+// moment does not flash it up too briefly to read, and fades in and out over the second.
+constexpr float s_LoadingScreenMinimumTime = 1.0f;
+constexpr float s_LoadingScreenFadeTime = 0.25f;
+// How long each frame of the loading screen spends uploading the scene's assets to the GPU, which
+// blocks: long enough that uploading is not slowed much by drawing, short enough that the window
+// still answers the system and the bar moves.
+constexpr auto s_LoadingUploadBudget = std::chrono::milliseconds(20);
 
 
 // The game's directory: the one given, or the packaged game beside the executable.
@@ -101,18 +117,48 @@ Run(const std::filesystem::path& gameDirectory) {
    pk::GameSession session(assets, frameJobs, settings, files.scriptAssembly);
    pk::World& world = session.GetWorld();
 
-   // As the project asks (see GameWindowSettings). A title left empty is the game's name.
+   // As the project asks (see GameWindowSettings). A title left empty is the game's name. Hidden
+   // until the loading screen is in it.
    const pk::GameWindowSettings& windowSettings = settings.window;
+   const std::string title = windowSettings.title.empty() ? files.name : windowSettings.title;
    pk::Window window({
-      .title = windowSettings.title.empty() ? files.name : windowSettings.title,
+      .title = title,
       .width = windowSettings.width,
       .height = windowSettings.height,
       .isFullscreen = windowSettings.isFullscreen,
+      .isVisible = false,
    });
    pk::GraphicsDevice device;
    pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
-   pk::SceneRenderer sceneRenderer(device, assets, swapChain);
    pk::UiRenderer uiRenderer(device, assets, swapChain.GetFormat(), swapChain.GetFramesInFlight());
+
+   // The loading screen, drawn at opacity, which DrawLoadingScreen works out.
+   pk::LoadingScreen loadingScreen(assets, title);
+   const auto loadingStart = std::chrono::steady_clock::now();
+   const auto getLoadingTime = [&] {
+      return std::chrono::duration<float>(std::chrono::steady_clock::now() - loadingStart).count();
+   };
+   const auto drawLoadingScreen = [&](const float opacity) {
+      auto frame = swapChain.BeginFrame();
+      if (!frame) {
+         return;
+      }
+      const pk::FramebufferSize size = window.GetFramebufferSize();
+      const pk::UiDrawList& drawList = loadingScreen.Draw(static_cast<float>(size.width), static_cast<float>(size.height), getLoadingTime(), opacity);
+      frame->commandList.BeginRendering({.colorTarget = &frame->backBuffer, .clearColor = pk::LoadingScreen::GetBackgroundColor()});
+      frame->commandList.EndRendering();
+      uiRenderer.Render(drawList, frame->commandList, frame->backBuffer, frame->inFlightIndex);
+      swapChain.EndFrame();
+   };
+   // The screen's background goes into the window before it is shown, and again after, in case
+   // the system shows a window that has just appeared blank until it is next presented to.
+   drawLoadingScreen(0.0f);
+   window.Show();
+   drawLoadingScreen(0.0f);
+
+   // Until the scene is loaded, below, the window shows the background, without answering the
+   // system: these take a moment, but less than the loading that follows.
+   pk::SceneRenderer sceneRenderer(device, assets, swapChain);
    pk::AutoExposure autoExposure(device, swapChain.GetFramesInFlight());
    // After the mixer, so that it stops pulling sound from it first. A game without sound still
    // plays, as in the editor.
@@ -125,8 +171,38 @@ Run(const std::filesystem::path& gameDirectory) {
    }
 
    // Fully loaded before the first frame, so the game does not start with its models popping in.
+   // The scene's own file, and the prefabs in it, are small, and read at once; its meshes,
+   // materials and textures load in the background meanwhile, while the loading screen is drawn.
+   // The game's time starts once they are all loaded and the screen has faded out.
    session.LoadScene(settings.startupScene);
-   sceneRenderer.LoadAssets(world.GetScene());
+   sceneRenderer.RequestAssets(world.GetScene());
+   std::optional<float> fadeOutStart;
+   while (!window.ShouldClose()) {
+      pk::Window::PollEvents();
+      const float time = getLoadingTime();
+      if (!fadeOutStart && !sceneRenderer.ContinueLoadingAssets(s_LoadingUploadBudget) && time >= s_LoadingScreenMinimumTime) {
+         fadeOutStart = time;
+      }
+      float opacity = std::min(time / s_LoadingScreenFadeTime, 1.0f);
+      if (fadeOutStart) {
+         const float fadeOut = (time - *fadeOutStart) / s_LoadingScreenFadeTime;
+         if (fadeOut >= 1.0f) {
+            break;
+         }
+         opacity = std::min(opacity, 1.0f - fadeOut);
+      }
+      // A minimised window has nothing to draw into, but loading goes on.
+      if (!window.IsMinimized()) {
+         drawLoadingScreen(opacity);
+      }
+   }
+   if (window.ShouldClose()) {
+      device.WaitIdle();
+      return;
+   }
+   // Keys and buttons pressed while loading were not the game's.
+   window.ConsumeInputFrame();
+   world.ResumeInput();
    PKZL_LOG_INFO("Playing '{}' from '{}'", files.name, pk::Filesystem::ToUtf8(files.settingsDirectory));
 
    // Whether the game had the window last frame: focused, and not minimised. When it gets it back,

@@ -118,7 +118,19 @@ The player and `PikzelRun` start a game the same way, through `GameSession` (`Ga
 - an `AutoExposure` for the game's view;
 - an `AudioDevice`, pulling from a `Mixer` the world's audio system plays through. If there is no sound device the game plays silently, with a warning, as in the editor.
 
-The startup scene is loaded fully before the first frame (`SceneRenderer::LoadAssets`), so the game does not open with models popping in. Assets a scene uses later stream in over a few frames, as they do everywhere.
+The startup scene is loaded fully before the game's first frame, so the game does not open with models popping in. Assets a scene uses later stream in over a few frames, as they do everywhere.
+
+### The loading screen
+
+Until something is presented to a new window, the system fills it with a blank background, white on Windows, which used to show for the moment the player spent creating the graphics device and loading the scene. Now the window opens hidden (`WindowSettings::isVisible`), the loading screen's first frame is presented into it, and only then is it shown.
+
+The loading screen (`src/PikzelPlayer/LoadingScreen.h`) shows the game's name, as its window does, over a thin bar that sweeps back and forth, and in the bottom right corner the Pikzel mark beside "Made with Pikzel Engine". It is drawn by the game UI's `UiRenderer`, from a `UiDrawList` of its own, in the default font, with sizes scaled to the window's height. The mark is drawn from its geometry with `UiDrawList::AddConvexPolygon`, which anti-aliases polygon edges as Dear ImGui does, so it needs no image and stays sharp at any size (see `docs/branding/README.md`).
+
+The bar does not measure progress. The scene renderer finds out which materials and textures a scene needs only as it loads the meshes that use them, so the total grows while loading, and a bar measuring it would run backwards.
+
+The scene's own file is read at once, but its meshes, materials and textures load without blocking: `SceneRenderer::RequestAssets` starts their loads, and each frame of the loading screen calls `SceneRenderer::ContinueLoadingAssets`, which uploads what has finished for up to 20 ms and reports whether anything is still loading. Keeping frames coming lets the bar move and the window answer the system, which would otherwise mark it as not responding during a long load. The editor keeps the blocking `SceneRenderer::LoadAssets`, which does the same and waits.
+
+The screen stays up for at least a second, so that a game that loads in a moment does not flash it too briefly to read, and fades in and out over a quarter of a second. The game's time starts only after it has faded out, and keys pressed meanwhile are dropped. Closing the window while loading ends the player.
 
 The order in which these objects are declared is their lifetime. The job pools come first and the asset manager after them, because the session's world runs jobs on both. The mixer comes before the session, so it outlives the world's audio system, and the audio device comes after the mixer, so it stops pulling sound first. Before anything is destroyed, the player waits for the GPU to finish the frames in flight.
 

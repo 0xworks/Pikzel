@@ -3,7 +3,12 @@
 
 add_executable(PikzelPlayer)
 
-target_sources(PikzelPlayer PRIVATE Main.cpp)
+target_sources(PikzelPlayer
+   PRIVATE
+      LoadingScreen.cpp
+      LoadingScreen.h
+      Main.cpp
+)
 
 target_link_libraries(PikzelPlayer PRIVATE Pikzel::Pikzel)
 
