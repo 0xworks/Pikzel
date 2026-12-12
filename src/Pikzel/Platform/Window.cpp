@@ -11,6 +11,7 @@
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <format>
@@ -220,6 +221,26 @@ Window::Window(const WindowSettings& settings) {
    int width = static_cast<int>(settings.width);
    int height = static_cast<int>(settings.height);
    if (monitor) {
+      // The window to go back to if the program leaves full screen (SetFullscreen). GLFW scales a
+      // new window to the monitor itself (GLFW_SCALE_TO_MONITOR), but not one it is given the size
+      // of later, so the scale is applied here, where window sizes are in pixels (see
+      // WindowSettings::isScaledToMonitor).
+      float scale = 1.0f;
+      const int platform = glfwGetPlatform();
+      if (settings.isScaledToMonitor && (platform == GLFW_PLATFORM_WIN32 || platform == GLFW_PLATFORM_X11)) {
+         glfwGetMonitorContentScale(monitor, &scale, nullptr);
+      }
+      int workX = 0;
+      int workY = 0;
+      int workWidth = 0;
+      int workHeight = 0;
+      glfwGetMonitorWorkarea(monitor, &workX, &workY, &workWidth, &workHeight);
+      m_WindowedPlacement.width = static_cast<int>(static_cast<float>(width) * scale);
+      m_WindowedPlacement.height = static_cast<int>(static_cast<float>(height) * scale);
+      m_WindowedPlacement.x = workX + std::max(0, (workWidth - m_WindowedPlacement.width) / 2);
+      m_WindowedPlacement.y = workY + std::max(0, (workHeight - m_WindowedPlacement.height) / 2);
+      m_WindowedPlacement.isMaximized = settings.isMaximized;
+
       const GLFWvidmode* mode = glfwGetVideoMode(monitor);
       glfwWindowHint(GLFW_RED_BITS, mode->redBits);
       glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
@@ -356,6 +377,40 @@ Window::Restore() {
 bool
 Window::IsMaximized() const {
    return glfwGetWindowAttrib(m_Window, GLFW_MAXIMIZED) == GLFW_TRUE;
+}
+
+
+void
+Window::SetFullscreen(const bool isFullscreen) {
+   if (isFullscreen == IsFullscreen()) {
+      return;
+   }
+   if (isFullscreen) {
+      // A maximized window is restored first, so that the size remembered is the one it goes back
+      // to when it is un-maximized later, not the maximized one.
+      m_WindowedPlacement.isMaximized = IsMaximized();
+      if (m_WindowedPlacement.isMaximized) {
+         glfwRestoreWindow(m_Window);
+      }
+      glfwGetWindowPos(m_Window, &m_WindowedPlacement.x, &m_WindowedPlacement.y);
+      glfwGetWindowSize(m_Window, &m_WindowedPlacement.width, &m_WindowedPlacement.height);
+      // The monitor's current mode, as when opened full screen, so the display does not switch.
+      GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+      const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+      glfwSetWindowMonitor(m_Window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+   } else {
+      const WindowedPlacement& placement = m_WindowedPlacement;
+      glfwSetWindowMonitor(m_Window, nullptr, placement.x, placement.y, placement.width, placement.height, GLFW_DONT_CARE);
+      if (placement.isMaximized) {
+         glfwMaximizeWindow(m_Window);
+      }
+   }
+}
+
+
+bool
+Window::IsFullscreen() const {
+   return glfwGetWindowMonitor(m_Window) != nullptr;
 }
 
 

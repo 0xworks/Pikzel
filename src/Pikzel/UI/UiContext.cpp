@@ -442,7 +442,11 @@ UiContext::PopId() {
 
 UiId
 UiContext::GetId(const std::string_view label) const {
-   return HashString(m_IdStack.empty() ? FnvOffsetBasis : m_IdStack.back(), label);
+   // After "###", only what follows is hashed, so the shown part can change without the widget
+   // losing its state (see "Widget IDs" in UiContext.h).
+   const size_t idStart = label.find("###");
+   const std::string_view hashed = idStart == std::string_view::npos ? label : label.substr(idStart);
+   return HashString(m_IdStack.empty() ? FnvOffsetBasis : m_IdStack.back(), hashed);
 }
 
 

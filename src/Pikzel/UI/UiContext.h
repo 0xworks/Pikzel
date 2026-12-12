@@ -56,8 +56,11 @@
 // A button keeps state between frames (whether it is held, whether it has the focus), and with no
 // object to keep it in, the context keeps it, by an ID hashed from the button's label and the ID
 // stack (PushId). Two buttons with the same label need different IDs: either push an ID around
-// one, or give it a suffix after "##", which is hashed but not shown ("Delete##slot2"). State for
-// an ID that is not called in a frame is dropped when the frame ends.
+// one, or give it a suffix after "##", which is hashed but not shown ("Delete##slot2"). A label
+// whose text changes, such as a setting's current value, would change its ID with it, and lose the
+// focus when pressed: after "###" only the suffix is hashed, so "Windowed###display" and
+// "Full Screen###display" are the same button. State for an ID that is not called in a frame is
+// dropped when the frame ends.
 //
 // Interaction
 // -----------

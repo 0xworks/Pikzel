@@ -154,7 +154,7 @@ Each frame the player:
 
 1. Polls the window's events. While the window is minimised it waits for events instead, so a minimised game uses no CPU.
 2. Gives the game's UI its view: the framebuffer's size in pixels, which is what UI units are worked out from, and the window's size in screen coordinates, which is what cursor positions are in. On Windows the two are the same; on macOS and Wayland at a display scale above 100% they are not, which is why `Window::GetSize` exists beside `GetFramebufferSize`.
-3. Runs the world for one frame (`World::Update`), with the window's input and the time since the last frame. If the game asked to end in that frame (`Application.Quit` in a script; see [Quitting](Scripting.md#quitting)), the player stops here and closes, without drawing the frame.
+3. Runs the world for one frame (`World::Update`), with the window's input and the time since the last frame. If the game asked to end in that frame (`Application.Quit` in a script; see [Quitting](Scripting.md#quitting)), the player stops here and closes, without drawing the frame. Before the frame the world is told whether the window is full screen, and after it the window is switched if the game changed that (`Application.IsFullscreen`; see [Full screen](Scripting.md#full-screen)). The swap chain picks up the new size at its next frame.
 4. Sets the cursor. It is captured, hidden and unbounded so it can turn a camera, unless the game's UI asks for it to be shown (for a menu) or the window has lost the focus.
 5. Draws the scene from the active camera, and the game's UI over it, and presents.
 

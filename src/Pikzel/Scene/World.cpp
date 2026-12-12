@@ -107,6 +107,7 @@ World::Update(InputFrame input, const float deltaTime) {
       .ui = m_Ui,
       .timeScale = m_TimeScale,
       .isQuitRequested = m_IsQuitRequested,
+      .isFullscreen = m_IsFullscreen,
       .deltaTime = m_DeltaTime,
       .unscaledDeltaTime = m_UnscaledDeltaTime,
       .fixedDeltaTime = m_FixedDeltaTime,
@@ -252,6 +253,18 @@ World::IsQuitRequested() const {
 void
 World::RequestQuit(const bool isRequested) {
    m_IsQuitRequested = isRequested;
+}
+
+
+bool
+World::IsFullscreen() const {
+   return m_IsFullscreen;
+}
+
+
+void
+World::SetFullscreen(const bool isFullscreen) {
+   m_IsFullscreen = isFullscreen;
 }
 
 
@@ -438,6 +451,7 @@ World::ClearRuntimeState() {
    m_UnscaledDeltaTime = 0.0f;
    m_TimeScale = 1.0f;
    m_IsQuitRequested = false;
+   m_IsFullscreen = false;
    m_FixedAccumulator = 0.0f;
    m_FixedStepCount = 0;
 }

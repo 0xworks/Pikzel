@@ -134,6 +134,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Ui = &context.ui;
    m_TimeScale = &context.timeScale;
    m_IsQuitRequested = &context.isQuitRequested;
+   m_IsFullscreen = &context.isFullscreen;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -456,6 +457,7 @@ ScriptSystem::MakeContext() {
       .animation = m_Animation,
       .timeScale = m_TimeScale,
       .isQuitRequested = m_IsQuitRequested,
+      .isFullscreen = m_IsFullscreen,
       .audio = m_Audio,
       .prefabs = &m_Prefabs,
       .registry = &m_Registry,

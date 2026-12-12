@@ -435,6 +435,11 @@ struct NativeApi {
    // Asks for the game to end after this frame (Pikzel.Application.Quit, see "Quitting" in
    // Scene/World.h). What ending means is the program's: a player closes, an editor stops playing.
    int32_t (*requestQuit)(ScriptContext* context);
+   // Whether the game fills the screen (Pikzel.Application.IsFullscreen, see "Full screen" in
+   // Scene/World.h). A change applies once the frame is over, where the program running the game
+   // has a window to change: the editor keeps its own.
+   int32_t (*getFullscreen)(ScriptContext* context, int32_t* isFullscreen);
+   int32_t (*setFullscreen)(ScriptContext* context, int32_t isFullscreen);
 
    // Skeletons (Pikzel.SkeletonPose, see "Procedural animation" in docs/Scripting.md), by joint
    // index, on an entity with a SkeletonPose; one without is reported (once) and refused. A

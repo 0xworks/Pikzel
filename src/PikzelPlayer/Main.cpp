@@ -238,12 +238,19 @@ Run(const std::filesystem::path& gameDirectory) {
       const auto now = std::chrono::steady_clock::now();
       const float deltaTime = std::chrono::duration<float>(now - lastFrameTime).count();
       lastFrameTime = now;
+      // Gameplay reads whether the window is full screen, and may change it, such as from a
+      // settings menu (see "Full screen" in World.h); the window follows after the frame. The swap
+      // chain takes the new size at its next frame.
+      world.SetFullscreen(window.IsFullscreen());
       world.Update(window.ConsumeInputFrame(), deltaTime);
       // The game ended itself (Application.Quit). The frame it asked from is not drawn: the window
       // is about to close.
       if (world.IsQuitRequested()) {
          PKZL_LOG_INFO("The game quit");
          break;
+      }
+      if (world.IsFullscreen() != window.IsFullscreen()) {
+         window.SetFullscreen(world.IsFullscreen());
       }
 
       // The game's UI may have asked for the cursor this frame, or given it up.

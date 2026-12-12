@@ -14,6 +14,23 @@ public static class Application {
    public static unsafe void Quit() {
       Bootstrap.Native.RequestQuit(ScriptRuntime.RequireContext());
    }
+
+   // Whether the game fills the screen, rather than playing in a window, such as for a settings
+   // menu's toggle. It starts as the project's window settings have it.
+   //
+   // A change is read back at once, and the window follows once this frame is over, as with Quit. In
+   // the editor, which keeps its own window, a change has no effect. Use it only where the rest of
+   // the engine API may be used.
+   public static unsafe bool IsFullscreen {
+      get {
+         int isFullscreen = 0;
+         Bootstrap.Native.GetFullscreen(ScriptRuntime.RequireContext(), &isFullscreen);
+         return isFullscreen != 0;
+      }
+      set {
+         Bootstrap.Native.SetFullscreen(ScriptRuntime.RequireContext(), value ? 1 : 0);
+      }
+   }
 }
 
 }

@@ -128,7 +128,8 @@ public readonly ref struct IdScope {
 //
 // A button keeps its state (held, focused) by an ID made from its label. Two buttons with the
 // same label need different IDs: push an ID around one (PushId), or add a suffix after "##",
-// which is not shown ("Use##slot2").
+// which is not shown ("Use##slot2"). After "###" only the suffix is the ID, for a label whose text
+// changes but should stay the same button ("Windowed###display", "Full Screen###display").
 //
 // Buttons work with the mouse, and with the keys and a gamepad through the input actions
 // "UI Navigate", "UI Submit" and "UI Cancel", which every project has (arrows, Enter, Escape, the

@@ -50,6 +50,10 @@ struct GameplayContext {
    // Whether the game should end (see "Quitting" in World.h). Gameplay sets it to ask, such as from
    // a menu's Quit button; the program running the world ends the game after the frame.
    bool& isQuitRequested;
+   // Whether the game fills the screen (see "Full screen" in World.h). Gameplay sets it to change
+   // that, such as from a settings menu; the program running the world changes its window to match
+   // after the frame.
+   bool& isFullscreen;
    // How far the clock advanced this frame, in seconds (see World::GetDeltaTime): the frame's
    // length, or one step's, times the time scale. Gameplay does not run while the world is paused.
    float deltaTime = 0.0f;

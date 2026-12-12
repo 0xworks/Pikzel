@@ -297,6 +297,9 @@ TEST_CASE("Widget IDs come from their labels and the ID stack", "[ui]") {
    TestUi test;
    CHECK(test.ui.GetId("Play") == test.ui.GetId("Play"));
    CHECK(test.ui.GetId("Play##1") != test.ui.GetId("Play##2"));
+   // After "###" only the suffix counts, so a label can change and stay the same widget.
+   CHECK(test.ui.GetId("Windowed###Display") == test.ui.GetId("Full Screen###Display"));
+   CHECK(test.ui.GetId("Windowed###Display") != test.ui.GetId("Windowed###Other"));
    const pk::UiId outside = test.ui.GetId("Load");
    test.ui.PushId("Slot 1");
    const pk::UiId first = test.ui.GetId("Load");

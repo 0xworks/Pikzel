@@ -121,6 +121,14 @@ public:
    void Maximize();
    void Restore();
    bool IsMaximized() const;
+
+   // Switches between filling the primary monitor, as WindowSettings::isFullscreen opens it, and a
+   // window. Leaving full screen puts the window back where it was and at the size it had,
+   // maximized again if it was; a window opened full screen goes to the size it was asked for,
+   // centred on the monitor. The framebuffer changes size, which the swap chain picks up at its next
+   // frame. Like the rest of the window, only on the main thread.
+   void SetFullscreen(bool isFullscreen);
+   bool IsFullscreen() const;
    // Shows a window opened hidden (WindowSettings::isVisible), giving it the focus.
    void Show();
    // Whether the user can resize the window, as created (see WindowSettings::isResizable).
@@ -176,6 +184,15 @@ public:
 
 private:
    GLFWwindow* m_Window = nullptr;
+   // Where the window was before it went full screen, in screen coordinates, to go back to.
+   struct WindowedPlacement {
+      int x = 0;
+      int y = 0;
+      int width = 0;
+      int height = 0;
+      bool isMaximized = false;
+   };
+   WindowedPlacement m_WindowedPlacement;
    // The frame of input being collected from GLFW's callbacks (see ConsumeInputFrame).
    InputFrame m_Input;
 };

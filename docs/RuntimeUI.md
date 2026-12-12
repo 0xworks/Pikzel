@@ -316,7 +316,7 @@ What milestones 1 and 2 provide, on `UiCanvas` and as shorthand on `Ui` for the 
 - `Column`, `Row` and `PushId`, which return scopes for `using`;
 - `SetFocusIfNone`, `WantsInput` and `IsCancelPressed`, and on `Ui` only, `SetCursorVisible`.
 
-Inside a stack, an element's anchor and offset are ignored. A column given a width stretches buttons to it, and places text in it by the text's alignment. Two buttons with the same label need different IDs: either push an ID around one, or add a suffix after `##`, which is hashed but not shown (`"Load##slot2"`), as in Dear ImGui. A stack's own ID comes from its position among the frame's stacks, so a stack that appears only sometimes can shift the IDs of those after it. That costs nothing worse than a one-frame settle, and pushing an ID around such a stack avoids it.
+Inside a stack, an element's anchor and offset are ignored. A column given a width stretches buttons to it, and places text in it by the text's alignment. Two buttons with the same label need different IDs: either push an ID around one, or add a suffix after `##`, which is hashed but not shown (`"Load##slot2"`), as in Dear ImGui. A label whose text changes, such as a setting showing its value, would change its ID with it, and the button would lose the focus as it is pressed: after `###` only the suffix is hashed, so `"Windowed###display"` and `"Full Screen###display"` are the same button, again as in Dear ImGui. A stack's own ID comes from its position among the frame's stacks, so a stack that appears only sometimes can shift the IDs of those after it. That costs nothing worse than a one-frame settle, and pushing an ID around such a stack avoids it.
 
 The full API planned for the later milestones is:
 

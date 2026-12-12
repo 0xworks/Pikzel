@@ -318,6 +318,10 @@ The world does not end anything itself. It only remembers the request, and the p
 
 The frame the request came from runs to its end, `OnLateUpdate` included, so the game ends in a consistent state. Scripts then get their `OnDestroy` as play ends, as they would for any other way of stopping. The request is runtime state: stopping play forgets it, so the next play starts afresh.
 
+### Full screen
+
+`Application.IsFullscreen` reads and changes whether the game fills the screen, for a settings menu's toggle. It works as quitting does, for the same reason: the window is the program's, not the world's. The world holds a flag (`GameplayContext::isFullscreen`, which `getFullscreen` and `setFullscreen` read and set through the `ScriptContext`). `PikzelPlayer` sets it from its window before each frame and, after the frame, makes the window match what gameplay left (`Window::SetFullscreen`). A change therefore reads back at once and shows from the next frame. The editor and `PikzelRun` leave the flag alone: the editor keeps its own window, so a game's toggle there changes only what the game reads back.
+
 ### Exceptions in scripts
 
 An exception thrown by a script's constructor, `OnCreate`, `OnUpdate`, `OnLateUpdate` or `OnDestroy` is the script's problem, not the engine's. It is caught where `ScriptRuntime` calls the method, logged with the script's class, its entity's name and the stack trace, and that instance is disabled: it gets no further calls, `OnDestroy` included, until play starts again. Every other script carries on. Failing the whole batch, or disabling every script, would turn one bug into a game that stops working, and hide which script was at fault. An entity naming a class the scripts do not have is reported once, and gets no instance.

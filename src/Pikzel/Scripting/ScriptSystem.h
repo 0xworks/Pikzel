@@ -255,6 +255,7 @@ private:
    UiContext* m_Ui = nullptr;
    float* m_TimeScale = nullptr;
    bool* m_IsQuitRequested = nullptr;
+   bool* m_IsFullscreen = nullptr;
 
    // The entities that have an instance on the managed side, and the class it was created as.
    std::unordered_map<Entity, std::string> m_Instances;

@@ -625,6 +625,38 @@ RequestQuit(ScriptContext* context) {
    });
 }
 
+
+int32_t
+GetFullscreen(ScriptContext* context, int32_t* isFullscreen) {
+   return CallSafely("GetFullscreen", 0, [&] {
+      if (!IsScriptContextValid(context) || !isFullscreen) {
+         return 0;
+      }
+      if (!context->isFullscreen) {
+         PKZL_LOG_ERROR("A script asked whether the game is full screen where there is no game (outside a world).");
+         return 0;
+      }
+      *isFullscreen = *context->isFullscreen ? 1 : 0;
+      return 1;
+   });
+}
+
+
+int32_t
+SetFullscreen(ScriptContext* context, const int32_t isFullscreen) {
+   return CallSafely("SetFullscreen", 0, [&] {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      if (!context->isFullscreen) {
+         PKZL_LOG_ERROR("A script switched full screen where there is no game (outside a world). It was ignored.");
+         return 0;
+      }
+      *context->isFullscreen = isFullscreen != 0;
+      return 1;
+   });
+}
+
 }
 
 
@@ -730,6 +762,8 @@ SetScriptApiFunctions(NativeApi& api) {
    api.drawLine = &DrawLine;
    api.setTimeScale = &SetTimeScale;
    api.requestQuit = &RequestQuit;
+   api.getFullscreen = &GetFullscreen;
+   api.setFullscreen = &SetFullscreen;
    api.getParent = &GetParent;
    api.setParent = &SetParent;
    api.getChildren = &GetChildren;

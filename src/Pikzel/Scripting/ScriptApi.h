@@ -85,6 +85,10 @@ struct ScriptContext {
    // GameplayContext::isQuitRequested). Null where there is none (a context made outside a World),
    // which requestQuit reports.
    bool* isQuitRequested = nullptr;
+   // Whether the game fills the screen, which getFullscreen reads and setFullscreen sets (see
+   // GameplayContext::isFullscreen). Null where there is none (a context made outside a World),
+   // which they report.
+   bool* isFullscreen = nullptr;
    // The world's sounds, which the audio functions play AudioEmitters through. Null where there
    // is none (a context made outside a World), which they report.
    AudioSystem* audio = nullptr;

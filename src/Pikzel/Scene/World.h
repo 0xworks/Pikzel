@@ -145,6 +145,17 @@ class JobPool;
 // end, so everything gameplay did in it is consistent. The request is runtime state, forgotten
 // when play stops, so that an editor plays again from the start.
 //
+// Full screen
+// -----------
+// Gameplay can also read and change whether the game fills the screen (GameplayContext::
+// isFullscreen, a script's Application.IsFullscreen), such as from a settings menu. The window is
+// the program's, not the world's, so this works as quitting does: the world only holds the value.
+// A program with a window tells the world before each Update whether it is full screen
+// (SetFullscreen), and afterwards makes the window match what gameplay left (IsFullscreen). A
+// program without one, or one that keeps its window as it is, such as an editor, ignores it, and
+// gameplay's changes then have no effect beyond what it reads back. It is runtime state, false when
+// play stops.
+//
 // The fixed step
 // --------------
 // Each frame, gameplay is told how many steps of a fixed length are due (see GameplaySystem.h),
@@ -249,6 +260,11 @@ public:
    bool IsQuitRequested() const;
    void RequestQuit(bool isRequested = true);
 
+   // Whether the game is, or should be, full screen (see "Full screen" above): what the program set
+   // before Update, as gameplay changed it.
+   bool IsFullscreen() const;
+   void SetFullscreen(bool isFullscreen);
+
    // The length of the fixed step, in seconds (see "The fixed step" above), within
    // [MinFixedDeltaTime, MaxFixedDeltaTime]; SetFixedDeltaTime refuses, returning false, any
    // other. Changing it keeps the time accumulated towards the next step. Not runtime state: it
@@ -315,6 +331,7 @@ private:
    bool m_IsStepRequested = false;
    bool m_IsInputResuming = false;
    bool m_IsQuitRequested = false;
+   bool m_IsFullscreen = false;
 
    // Last, so that the systems are destroyed first, while everything they were given in their
    // context (the scene, the time scale) is still there: the script system ends its scripts
