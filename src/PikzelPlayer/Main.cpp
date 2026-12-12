@@ -95,7 +95,7 @@ Run(const std::filesystem::path& gameDirectory) {
    // Before the world and the asset manager, which run jobs on them.
    pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
    pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
-   pk::AssetManager assets({.directory = files.assetsDirectory}, backgroundJobs);
+   pk::AssetManager assets({.directory = files.assetsDirectory, .pack = files.assetPack}, backgroundJobs);
    // Before the session, so that it outlives the world's audio system, which plays through it.
    pk::Mixer mixer;
    pk::GameSession session(assets, frameJobs, settings, files.scriptAssembly);

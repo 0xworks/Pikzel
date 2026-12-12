@@ -22,11 +22,11 @@ namespace Pikzel {
 //
 // A packaged game keeps them in a folder of its own, beside the player that runs it:
 //
-//    PikzelPlayer.exe, its libraries, Shaders/, Fonts/, Managed/
+//    PikzelPlayer.exe, Shaders.pak, Fonts/, Managed/
 //    Game/
 //       Game.json                            the manifest: the game's name, where its scripts are
 //       Project.json
-//       Assets/                              compiled assets, as in a project's Library/Assets
+//       Assets.pak                           the compiled assets, in one pack (Core/PackFile.h)
 //       Scripts/<Name>.dll                   the scripts' build output, deps.json included
 //
 // The manifest is what makes a folder a packaged game rather than a project, and it names the
@@ -38,24 +38,31 @@ namespace Pikzel {
 //
 //    {
 //       "format": "Pikzel Game",
-//       "version": 1,
+//       "version": 2,
 //       "name": "My Game",
 //       "scriptAssembly": "Scripts/MyGame.dll"
 //    }
 //
 // "scriptAssembly" is relative to the Game folder, and left out for a game without scripts.
+//
+// Version 1 packages kept the compiled assets loose, in an Assets folder. They are not read:
+// package the game again.
 
 inline constexpr std::string_view GameManifestFileName = "Game.json";
 // The folder a packaged game is in, beside the player.
 inline constexpr std::string_view PackagedGameDirectoryName = "Game";
+// The pack of compiled assets in a packaged game's folder.
+inline constexpr std::string_view AssetPackFileName = "Assets.pak";
 
 struct GameFiles {
    // What to call the game, such as in its window's title.
    std::string name;
    // The directory holding Project.json (see LoadProjectSettings).
    std::filesystem::path settingsDirectory;
-   // The compiled assets, for the asset manager.
+   // The compiled assets, for the asset manager (see AssetManagerSettings): a project's are a
+   // directory of files, and a packaged game's a pack. Exactly one of the two is set.
    std::filesystem::path assetsDirectory;
+   std::filesystem::path assetPack;
    // The scripts' built assembly. Empty for a game without scripts.
    std::filesystem::path scriptAssembly;
 };

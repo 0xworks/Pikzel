@@ -110,6 +110,10 @@ target_sources(
       Core/JobPool.cpp
       Core/Log.h
       Core/Log.cpp
+      Core/MappedFile.h
+      Core/MappedFile.cpp
+      Core/PackFile.h
+      Core/PackFile.cpp
       Core/ParallelFor.h
       Core/Profiler.h
       Core/Reflection.h

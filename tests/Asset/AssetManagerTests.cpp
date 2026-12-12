@@ -1,11 +1,13 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/JobPool.h"
+#include "Pikzel/Core/PackFile.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <filesystem>
 #include <future>
 #include <stdexcept>
 #include <thread>
@@ -193,4 +195,39 @@ TEST_CASE("With a pool of no workers, assets load before Load returns", "[asset]
    CHECK(handle.IsReady());
    CHECK(handle.Get()->name == "Steel");
    CHECK(manager.Load<pk::MaterialAsset>(pk::GenerateGuid()).IsFailed());
+}
+
+
+TEST_CASE("Assets load from a pack as they do from files", "[asset][manager][jobs]") {
+   const TemporaryDirectory directory("AssetManagerPack");
+   const std::filesystem::path compiled = directory.GetPath() / "Assets";
+   const pk::AssetId steel = pk::GenerateGuid();
+   const pk::AssetId copper = pk::GenerateGuid();
+   pk::WriteAssetFile(compiled, steel, MakeMaterial("Steel"));
+   pk::WriteAssetFile(compiled, copper, MakeMaterial("Copper"));
+   const std::filesystem::path pack = directory.GetPath() / "Assets.pak";
+   pk::WritePackFile(pack, {
+                              {.name = pk::GetPackedAssetName(steel), .file = pk::GetCompiledAssetPath(compiled, steel)},
+                              {.name = pk::GetPackedAssetName(copper), .file = pk::GetCompiledAssetPath(compiled, copper)},
+                           });
+   // Read from the pack only.
+   std::filesystem::remove_all(compiled);
+
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
+   {
+      pk::AssetManager manager({.pack = pack}, backgroundJobs);
+      const auto steelHandle = manager.Load<pk::MaterialAsset>(steel);
+      const auto copperHandle = manager.Load<pk::MaterialAsset>(copper);
+      CHECK(steelHandle.Wait().name == "Steel");
+      CHECK(copperHandle.Wait().name == "Copper");
+
+      // One the pack does not hold, and one asked for as the wrong type.
+      const auto missing = manager.Load<pk::MaterialAsset>(pk::GenerateGuid());
+      CHECK_THROWS_AS(missing.Wait(), std::runtime_error);
+      const auto wrongType = manager.Load<pk::TextureAsset>(steel);
+      CHECK_THROWS_AS(wrongType.Wait(), std::runtime_error);
+   }
+
+   CHECK_THROWS_AS(pk::AssetManager({.directory = compiled, .pack = pack}, backgroundJobs), std::runtime_error);
+   CHECK_THROWS_AS(pk::AssetManager({.pack = directory.GetPath() / "Missing.pak"}, backgroundJobs), std::runtime_error);
 }

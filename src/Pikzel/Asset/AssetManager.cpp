@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/PackFile.h"
 #include "Pikzel/Core/Profiler.h"
 
 #include <exception>
@@ -11,14 +12,17 @@ namespace AssetDetail {
 
 template<typename T>
 void
-Slot<T>::Load(const std::filesystem::path& directory) {
+Slot<T>::Load(const std::filesystem::path& directory, const PackFile* pack) {
    PKZL_PROFILE_SCOPE("Load asset");
    PKZL_PROFILE_ZONE_TEXT("{} {}", GetAssetTypeName(AssetTraits<T>::Type), id);
    try {
-      if (directory.empty()) {
-         throw std::runtime_error(std::format("Asset {} has not been added, and there is no asset directory to load it from", id));
+      if (pack) {
+         asset = std::make_unique<const T>(ReadAssetFile<T>(*pack, id));
+      } else if (!directory.empty()) {
+         asset = std::make_unique<const T>(ReadAssetFile<T>(directory, id));
+      } else {
+         throw std::runtime_error(std::format("Asset {} has not been added, and there is no asset directory or pack to load it from", id));
       }
-      asset = std::make_unique<const T>(ReadAssetFile<T>(directory, id));
       Finish(AssetStatus::Loaded);
    } catch (const std::exception& e) {
       error = e.what();
@@ -50,7 +54,14 @@ template struct Slot<FontAsset>;
 AssetManager::AssetManager(const AssetManagerSettings& settings, JobPool& jobs)
 : m_Directory(settings.directory)
 , m_Jobs(jobs)
-, m_Loads(jobs) {}
+, m_Loads(jobs) {
+   if (!settings.pack.empty()) {
+      if (!settings.directory.empty()) {
+         throw std::runtime_error("An asset manager reads from a directory or a pack, not both");
+      }
+      m_Pack = std::make_unique<const PackFile>(settings.pack);
+   }
+}
 
 
 AssetManager::~AssetManager() {
@@ -87,13 +98,13 @@ AssetManager::FindSlot(const AssetId id) {
 void
 AssetManager::StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
    if (m_Jobs.GetThreadCount() == 0) {
-      slot->Load(m_Directory);
+      slot->Load(m_Directory, m_Pack.get());
       return;
    }
    PKZL_PROFILE_PLOT("Assets queued", m_QueuedCount.fetch_add(1) + 1);
    // The job holds what it needs by value, apart from the count, which the destructor's wait
    // keeps alive. The slot is held weakly, so that a load nobody wants any more is skipped.
-   m_Loads.Run([this, weakSlot = std::weak_ptr(slot), directory = m_Directory, stopToken = m_StopSource.get_token()] {
+   m_Loads.Run([this, weakSlot = std::weak_ptr(slot), directory = m_Directory, pack = m_Pack.get(), stopToken = m_StopSource.get_token()] {
       PKZL_PROFILE_PLOT("Assets queued", m_QueuedCount.fetch_sub(1) - 1);
       // Null if every handle to it went before its turn came: nobody wants it any more.
       const std::shared_ptr<AssetDetail::SlotBase> slot = weakSlot.lock();
@@ -105,7 +116,7 @@ AssetManager::StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
          slot->Finish(AssetStatus::Failed);
          return;
       }
-      slot->Load(directory);
+      slot->Load(directory, pack);
    });
 }
 

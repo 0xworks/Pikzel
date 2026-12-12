@@ -17,7 +17,7 @@ namespace Pikzel {
 namespace {
 
 constexpr std::string_view s_Format = "Pikzel Game";
-constexpr int64_t s_Version = 1;
+constexpr int64_t s_Version = 2;
 
 
 // Whether path stays inside the directory it is relative to, so that a manifest cannot point the
@@ -72,10 +72,10 @@ FindPackagedGameFiles(const std::filesystem::path& gameDirectory) {
    GameFiles files{
       .name = manifest.name,
       .settingsDirectory = directory,
-      .assetsDirectory = directory / "Assets",
+      .assetPack = directory / AssetPackFileName,
    };
-   if (!std::filesystem::is_directory(files.assetsDirectory)) {
-      throw std::runtime_error(std::format("The game in '{}' is incomplete: it has no Assets folder.", Filesystem::ToUtf8(directory)));
+   if (!std::filesystem::is_regular_file(files.assetPack)) {
+      throw std::runtime_error(std::format("The game in '{}' is incomplete: it has no {}.", Filesystem::ToUtf8(directory), AssetPackFileName));
    }
    if (!manifest.scriptAssembly.empty()) {
       files.scriptAssembly = (directory / manifest.scriptAssembly).make_preferred();
@@ -106,6 +106,9 @@ LoadGameManifest(const std::filesystem::path& gameDirectory) {
          throw std::runtime_error("it is not a game manifest");
       }
       const int64_t version = json.at("version").get<int64_t>();
+      if (version == 1) {
+         throw std::runtime_error("it was packaged by an earlier version of the engine, which kept the assets in a folder rather than a pack. Package the game again.");
+      }
       if (version < 1 || version > s_Version) {
          throw std::runtime_error(std::format("version {} is not supported", version));
       }

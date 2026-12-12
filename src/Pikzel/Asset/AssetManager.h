@@ -21,8 +21,10 @@
 // The asset manager loads compiled assets (see AssetFile.h) by id, in the background, and
 // shares each loaded asset between everything that asked for it. It is part of the
 // runtime: it knows nothing about source files, .meta files or importing (that is the
-// asset database's job, in tools and the editor), and needs no GPU. A game would point it
-// at its packaged assets; the editor points it at the project's compiled asset cache.
+// asset database's job, in tools and the editor), and needs no GPU. The editor points it at
+// the project's compiled asset cache, a folder of files; a packaged game points it at the
+// one pack file that holds the same files (see Core/PackFile.h). Nothing else about loading
+// differs between the two.
 //
 // Lifetime
 // --------
@@ -61,6 +63,8 @@
 // destroying thread helps run the queued loads, and possibly other jobs on the same pool.
 namespace Pikzel {
 
+class PackFile;
+
 enum class AssetStatus : uint8_t {
    Loading,
    Loaded,
@@ -81,8 +85,9 @@ struct SlotBase {
    SlotBase(const SlotBase&) = delete;
    SlotBase& operator=(const SlotBase&) = delete;
 
-   // Reads the asset from its compiled file under directory. Called by a load job.
-   virtual void Load(const std::filesystem::path& directory) = 0;
+   // Reads the asset from its compiled file: from pack if there is one, otherwise from under
+   // directory. Called by a load job.
+   virtual void Load(const std::filesystem::path& directory, const PackFile* pack) = 0;
 
    // Publishes the outcome of a load and wakes any thread waiting for it.
    void Finish(const AssetStatus outcome) {
@@ -103,7 +108,7 @@ struct Slot : SlotBase {
    explicit Slot(const AssetId id)
    : SlotBase(id, AssetTraits<T>::Type) {}
 
-   void Load(const std::filesystem::path& directory) override;
+   void Load(const std::filesystem::path& directory, const PackFile* pack) override;
 
    // Set before status becomes Loaded, and not changed afterwards.
    std::unique_ptr<const T> asset;
@@ -178,16 +183,20 @@ private:
 
 
 struct AssetManagerSettings {
-   // Where compiled asset files are read from. Empty for a manager that only holds assets
-   // given to it with Add (as tests and ModelViewer do).
+   // Where compiled asset files are read from: a directory of them, as in a project's
+   // Library/Assets, or a pack of them (see Core/PackFile.h), as in a packaged game. At most
+   // one of the two. Both empty for a manager that only holds assets given to it with Add (as
+   // tests and ModelViewer do).
    std::filesystem::path directory;
+   std::filesystem::path pack;
 };
 
 
 class AssetManager {
 public:
    // Loads run on jobs, which should be a pool for background work, as loads block on file
-   // I/O. The pool must outlive the manager.
+   // I/O. The pool must outlive the manager. A pack is opened here, and throws
+   // std::runtime_error if it cannot be read, as does giving both a directory and a pack.
    AssetManager(const AssetManagerSettings& settings, JobPool& jobs);
    // Waits for any load in progress to finish; queued loads are abandoned (see "Shutdown").
    ~AssetManager();
@@ -223,6 +232,9 @@ private:
    void StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot);
 
    const std::filesystem::path m_Directory;
+   // Null without a pack. Loads read from it on any thread, which a pack allows (it never
+   // changes once opened), and it outlives them, as m_Loads is destroyed first.
+   std::unique_ptr<const PackFile> m_Pack;
    JobPool& m_Jobs;
 
    std::mutex m_CacheMutex;

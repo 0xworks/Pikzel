@@ -4,7 +4,9 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Core/PackFile.h"
 #include "Pikzel/Game/GameFiles.h"
+#include "Pikzel/Renderer/Shader.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -121,6 +124,20 @@ ReadPlayerFileList(const std::filesystem::path& playerDirectory) {
 }
 
 
+// Packs entries into path, counting it in result.
+void
+WritePack(const std::filesystem::path& path, std::vector<PackFileEntry> entries, GamePackageResult& result) {
+   std::error_code error;
+   std::filesystem::create_directories(path.parent_path(), error);
+   if (error) {
+      throw std::runtime_error(std::format("Failed to create '{}': {}", Filesystem::ToUtf8(path.parent_path()), error.message()));
+   }
+   WritePackFile(path, std::move(entries));
+   ++result.fileCount;
+   result.byteCount += std::filesystem::file_size(path, error);
+}
+
+
 void
 CopyDirectory(const std::filesystem::path& from, const std::filesystem::path& to, GamePackageResult& result) {
    if (!std::filesystem::is_directory(from)) {
@@ -198,21 +215,32 @@ WriteGamePackage(const GamePackageContents& contents, const std::filesystem::pat
    PrepareOutputDirectory(contents, outputDirectory);
    GamePackageResult result;
 
-   // The player and the engine's files it reads, from beside it.
+   // The player and the engine's files it reads, from beside it: the shaders packed, the rest as
+   // they are.
    result.executable = outputDirectory / MakeGameExecutableName(contents.name, contents.playerExecutable);
    CopyFile(contents.playerExecutable, result.executable, result);
+   std::vector<PackFileEntry> shaders;
    for (const std::filesystem::path& file : playerFiles) {
-      CopyFile(playerDirectory / file, outputDirectory / file, result);
+      if (*file.begin() == "Shaders") {
+         shaders.push_back({.name = Filesystem::ToUtf8(file.lexically_relative("Shaders").generic_u8string()), .file = playerDirectory / file});
+      } else {
+         CopyFile(playerDirectory / file, outputDirectory / file, result);
+      }
+   }
+   if (!shaders.empty()) {
+      WritePack(outputDirectory / ShaderPackFileName, std::move(shaders), result);
    }
 
-   // The game.
+   // The game. The pack is written even with no assets in it, as the player refuses a game
+   // without one.
    const std::filesystem::path gameDirectory = outputDirectory / PackagedGameDirectoryName;
    CopyFile(contents.projectDirectory / "Project.json", gameDirectory / "Project.json", result);
+   std::vector<PackFileEntry> assets;
+   assets.reserve(contents.assets.size());
    for (const AssetId id : contents.assets) {
-      CopyFile(GetCompiledAssetPath(contents.compiledAssetsDirectory, id), GetCompiledAssetPath(gameDirectory / "Assets", id), result);
+      assets.push_back({.name = GetPackedAssetName(id), .file = GetCompiledAssetPath(contents.compiledAssetsDirectory, id)});
    }
-   // The player refuses a game without an Assets folder, even one with no assets.
-   std::filesystem::create_directories(gameDirectory / "Assets");
+   WritePack(gameDirectory / AssetPackFileName, std::move(assets), result);
 
    GameManifest manifest{.name = contents.name};
    if (!contents.scriptAssembly.empty()) {

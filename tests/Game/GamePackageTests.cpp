@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Guid.h"
+#include "Pikzel/Core/PackFile.h"
 #include "Pikzel/Game/GameFiles.h"
 #include "Pikzel/Game/GamePackage.h"
 
@@ -8,7 +9,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -21,6 +24,17 @@ void
 WriteText(const std::filesystem::path& path, const std::string_view text) {
    std::filesystem::create_directories(path.parent_path());
    pk::Filesystem::WriteFile(path, std::as_bytes(std::span(text)));
+}
+
+
+// The text of the entry named name in pack, or nothing if it has none.
+std::optional<std::string_view>
+FindText(const pk::PackFile& pack, const std::string_view name) {
+   const std::optional<std::span<const std::byte>> data = pack.Find(name);
+   if (!data) {
+      return std::nullopt;
+   }
+   return std::string_view(reinterpret_cast<const char*>(data->data()), data->size());
 }
 
 
@@ -91,28 +105,41 @@ TEST_CASE("A package holds the player, its engine files and the game, as the pla
    const std::filesystem::path& output = fixture.output;
    CHECK(result.executable == output / "My Game.exe");
    CHECK(std::filesystem::exists(output / "My Game.exe"));
-   CHECK(std::filesystem::exists(output / "Shaders" / "Model.spv"));
    CHECK(std::filesystem::exists(output / "Fonts" / "Default.ttf"));
    CHECK(std::filesystem::exists(output / "Managed" / "Pikzel.Managed.dll"));
+   // The shaders are packed, under their file names, and only the player's.
+   CHECK_FALSE(std::filesystem::exists(output / "Shaders"));
+   {
+      const pk::PackFile shaders(output / "Shaders.pak");
+      CHECK(shaders.GetEntryCount() == 1);
+      CHECK(FindText(shaders, "Model.spv") == "shader");
+   }
    // Only the player's files, not everything else in the folders it shares.
-   CHECK_FALSE(std::filesystem::exists(output / "Shaders" / "SelectionOutline.spv"));
    CHECK_FALSE(std::filesystem::exists(output / "Fonts" / "Icons.ttf"));
    CHECK_FALSE(std::filesystem::exists(output / "Fonts" / "README.md"));
    CHECK_FALSE(std::filesystem::exists(output / "Managed" / "Pikzel.Managed.pdb"));
    CHECK_FALSE(std::filesystem::exists(output / pk::PlayerFileListName));
    CHECK(std::filesystem::exists(output / "Game" / "Project.json"));
    CHECK(std::filesystem::exists(output / "Game" / "Scripts" / "GameScripts.deps.json"));
-   // Only the assets named: not one left in the project's cache by a deleted source.
-   CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(output / "Game" / "Assets", fixture.scene)));
-   CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(output / "Game" / "Assets", fixture.model)));
-   CHECK_FALSE(std::filesystem::exists(pk::GetCompiledAssetPath(output / "Game" / "Assets", fixture.deleted)));
-   // The player, three engine files, Project.json, two assets, two script files and the manifest.
-   CHECK(result.fileCount == 10);
+   // The assets are packed, by id. Only the assets named: not one left in the project's cache by a
+   // deleted source.
+   CHECK_FALSE(std::filesystem::exists(output / "Game" / "Assets"));
+   {
+      const pk::PackFile assets(output / "Game" / "Assets.pak");
+      CHECK(assets.GetEntryCount() == 2);
+      CHECK(FindText(assets, pk::GetPackedAssetName(fixture.scene)) == "asset");
+      CHECK(FindText(assets, pk::GetPackedAssetName(fixture.model)) == "asset");
+      CHECK_FALSE(assets.Find(pk::GetPackedAssetName(fixture.deleted)));
+   }
+   // The player, the shader pack, two other engine files, Project.json, the asset pack, two script
+   // files and the manifest.
+   CHECK(result.fileCount == 9);
 
    // The player finds the game in it.
    const pk::GameFiles files = pk::FindGameFiles(output / "Game");
    CHECK(files.name == "My Game");
-   CHECK(files.assetsDirectory == output / "Game" / "Assets");
+   CHECK(files.assetsDirectory.empty());
+   CHECK(files.assetPack == output / "Game" / "Assets.pak");
    CHECK(files.scriptAssembly == output / "Game" / "Scripts" / "GameScripts.dll");
 }
 
@@ -124,6 +151,16 @@ TEST_CASE("A game without scripts is packaged without them", "[game][package]") 
 
    CHECK_FALSE(std::filesystem::exists(fixture.output / "Game" / "Scripts"));
    CHECK(pk::LoadGameManifest(fixture.output / "Game").scriptAssembly.empty());
+}
+
+
+TEST_CASE("A game without assets still has an asset pack, which the player requires", "[game][package]") {
+   PackageFixture fixture("GamePackageNoAssets");
+   fixture.contents.assets.clear();
+   pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   CHECK(pk::PackFile(fixture.output / "Game" / "Assets.pak").GetEntryCount() == 0);
+   CHECK_NOTHROW(pk::FindGameFiles(fixture.output / "Game"));
 }
 
 

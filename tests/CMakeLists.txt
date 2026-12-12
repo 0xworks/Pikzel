@@ -48,6 +48,7 @@ target_sources(
       Audio/WavFile.h
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp
+      Core/PackFileTests.cpp
       Game/GameFilesTests.cpp
       Game/GamePackageTests.cpp
       Game/GameSessionTests.cpp

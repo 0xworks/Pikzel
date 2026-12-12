@@ -37,11 +37,11 @@ A packaged game is a folder named `Game`, beside the player:
 
 ```
 PikzelPlayer.exe
-Shaders/  Fonts/  Managed/          the engine's own files
+Shaders.pak  Fonts/  Managed/       the engine's own files
 Game/
    Game.json                        the manifest
    Project.json
-   Assets/                          compiled assets, as in a project's Library/Assets
+   Assets.pak                       the compiled assets, packed into one file (see Packs)
    Scripts/<Name>.dll               the scripts' build output, with its deps.json
 ```
 
@@ -50,19 +50,19 @@ The manifest is what makes a folder a packaged game rather than a project, so a 
 ```json
 {
    "format": "Pikzel Game",
-   "version": 1,
+   "version": 2,
    "name": "My Game",
    "scriptAssembly": "Scripts/MyGame.dll"
 }
 ```
 
-`name` is the window's title, since the folder's own name is no longer the game's. `scriptAssembly` is relative to the `Game` folder, and left out for a game without scripts. It is named rather than found because the assembly keeps the file name of its script project, which only whatever built the package knows. The file name matters because .NET resolves the assembly's own dependencies through the `deps.json` beside it, by name (see `Interop/GameLoadContext.cs` in `Pikzel.Managed`). A manifest whose `scriptAssembly` leads outside the `Game` folder is refused.
+`name` is the window's title, since the folder's own name is no longer the game's. `scriptAssembly` is relative to the `Game` folder, and left out for a game without scripts. It is named rather than found because the assembly keeps the file name of its script project, which only whatever built the package knows. The file name matters because .NET resolves the assembly's own dependencies through the `deps.json` beside it, by name (see `Interop/GameLoadContext.cs` in `Pikzel.Managed`). A manifest whose `scriptAssembly` leads outside the `Game` folder is refused. Version 1 packages kept their compiled assets loose, in an `Assets` folder; the player refuses them with a message to package the game again.
 
 The engine's files are separate from the game's, beside the executable rather than in `Game`, because they belong to the player: one build of the player runs any game. The engine links statically, so the player needs no libraries of its own beside it.
 
-A package of AnimationTest is 106 MB in a debug build, almost all of it the debug executable.
+A package of AnimationTest is 104 MB in a debug build: 82 MB of assets, 23 MB of debug executable, and 3 MB of shaders carrying their source as debug information.
 
-Everything else it needs is found next to the executable: compiled shaders in `Shaders/`, the default font in `Fonts/`, and the engine's managed assembly in `Managed/`. Nothing points into the source tree or the build tree, so a copy of the executable and those folders runs wherever it is put.
+Everything else it needs is found next to the executable: compiled shaders in `Shaders/` (or in `Shaders.pak`, in a package), the default font in `Fonts/`, and the engine's managed assembly in `Managed/`. Nothing points into the source tree or the build tree, so a copy of the executable and those folders runs wherever it is put.
 
 ## Packaging
 
@@ -77,7 +77,7 @@ Both take the same steps (see `Game/GamePackage.h`):
 1. **Compile the project's assets.** The tool compiles them as `PikzelAssetCompiler` does; the editor compiles whatever changed on disk, as it does when it gets the focus back.
 2. **Check that everything compiled** (`CollectPackageAssets`). A source that failed to compile stops packaging: a game shipped without one of its assets would fail later, and less clearly. So does a project with no startup scene, which the player could not start.
 3. **Build the scripts in Release** (`ScriptBuilder::BuildRelease`), into `Library/Scripts/bin/Release`, beside the editor's Debug builds. The editor builds Debug so that a debugger can step through scripts; a shipped game should run optimised code.
-4. **Write the folder** (`WriteGamePackage`): the player, the engine's files it needs from beside it, and the game's `Project.json`, compiled assets and script build output, then the manifest.
+4. **Write the folder** (`WriteGamePackage`): the player, the engine's files it needs from beside it with the shaders packed, and the game's `Project.json`, packed compiled assets and script build output, then the manifest.
 
 **Shaders without their source.** Package from a release build. A debug build's shaders carry their whole Slang source as debug information, and are about sixteen times the size (3.1 MB against 0.2 MB for the engine's shaders; see [Shaders](Renderer.md#shaders) in Renderer.md).
 
@@ -90,6 +90,22 @@ The executable is the player, renamed after the game (`--name`, or the project f
 **Only the assets the project has.** `Library/Assets` is a cache, and can still hold the compiled files of sources since deleted. The packager copies the compiled assets of the sources the asset database finds, and nothing else. It copies all of those, not only the ones the startup scene uses: scripts can load assets the scenes never mention, and nothing can see which yet.
 
 **Writing over a package.** The output directory is created if it does not exist. If it holds an earlier package (a `Game/Game.json`), it is emptied first, so a package never keeps files its game no longer has. Any other directory must be empty, and the packager refuses to write over the project or the player: a mistyped path must not delete anything but a package. The manifest is written last, so a package that failed partway is not mistaken for a whole one. It is not taken for an earlier package either, so delete it by hand before trying again.
+
+### Packs
+
+The compiled assets go into one file, `Game/Assets.pak`, and the player's shaders into another, `Shaders.pak` beside the executable, rather than being copied as folders of loose files. AnimationTest has 161 compiled assets, and a larger game has thousands.
+
+**Why.** Opening a file is one of the slower things loading does. The operating system resolves the path and checks permissions on every open, and on Windows an antivirus scanner may inspect the file before the open returns. A pack is opened once, when the game starts. Finding a file in it after that is a binary search in memory. A pack also makes the package tidier, and keeps a player from swapping one asset for another by accident.
+
+**The format** (`Core/PackFile.h`) is a header, a table of contents sorted by name, the names, and then the files' bytes, each starting on a 16-byte boundary. Each entry is the file it was made from, unchanged: an asset under its id in hex, a shader under its file name. A pack knows nothing about what it holds. A compiled asset already carries its own header, type, id and version, and they are checked as it is read, whichever place it is read from. So `ReadAssetFile` has one overload for a directory and one for a pack, and both end in the same `DeserializeAsset`. The table is sorted so that a lookup needs no hash table built at startup, only `std::ranges::lower_bound` over the table as it is.
+
+**Reading.** `PackFile` maps the file into memory (`Core/MappedFile.h`, the engine's one wrapper around `CreateFileMapping`/`MapViewOfFile` and `mmap`) and reads only the header and table. An entry is a span into the mapping. The operating system reads its pages from disk when they are first touched, and keeps them in its file cache. Nothing changes a pack once it is open, so the asset manager's load jobs read from it on any thread without locking. The pack's offsets and sizes are all checked against the file's size when it is opened, so a truncated or corrupt pack fails there, with a message, instead of being read out of bounds later.
+
+**Who reads which.** `AssetManagerSettings` takes either a `directory` (a project's `Library/Assets`) or a `pack` (a package's `Assets.pak`), and `GameFiles` gives the player whichever the game has. `Shader` reads from `Shaders.pak` if there is one beside the executable, and from the `Shaders` folder otherwise. Builds have no pack, so a recompiled shader is picked up as before. Many parts of the renderer create shaders, so the shader pack is opened the first time one is loaded, and kept in a function-local static rather than passed to each of them. It is never written after it is opened, so this is not shared mutable state.
+
+**Left loose.** The font stays a file, because its licence has to go with it as a file anyone can read. The managed assemblies stay files, because .NET loads them by path. A pack's entries are not compressed. Most of a pack's size is uncompressed RGBA8 textures, and the right fix for those is compressing them to block formats when they are compiled (see [AssetSystem.md](AssetSystem.md#not-yet)), which also saves GPU memory. Compressing the pack as well would add a dependency and decompression time for a smaller saving.
+
+On Windows a mapped file cannot be replaced while it is mapped, so a package cannot be written over while its game is running. Packaging fails then, and says so.
 
 The copying is apart from the compiling and building so that it can be tested without a .NET SDK or a project to compile (`tests/Game/GamePackageTests.cpp`).
 
@@ -142,7 +158,8 @@ The editor does the same steps in a different setting. There, the game is drawn 
 
 - **Package settings in the editor.** The editor names the package after the project folder, and has no field for another name, as `--name` gives the tool.
 - **A release player.** The packager copies whichever player it was built with, so a debug build packages a debug player, with Vulkan validation on. Package from a release build to ship.
-- **Archives and icons.** A package is a folder of loose files, without an icon of the game's own. Packing compiled assets into a few large files is in [AssetSystem.md](AssetSystem.md#not-yet).
+- **Icons.** A package has no icon of the game's own.
+- **Several packs.** A game's assets are one pack. Splitting them, such as per level or for patches and downloadable content, waits for a game that needs it.
 - **Changing the window while playing.** A game cannot switch between a window and full screen, or change its size, from a script, and there is no Alt+Enter. The project's settings apply when the game starts.
 - **Changing scenes.** The player plays the startup scene only. Scripts cannot load another scene yet.
 - **Self-contained .NET.** Scripts run on the .NET runtime installed on the machine, so a player that ships needs it installed too, or the runtime packaged with the game.

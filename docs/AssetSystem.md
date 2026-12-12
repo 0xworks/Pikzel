@@ -216,7 +216,7 @@ if (const Pikzel::MeshAsset* data = mesh.Get()) { /* loaded */ }
 const Pikzel::ModelAsset& model = assets.Load<Pikzel::ModelAsset>(modelId).Wait();
 ```
 
-`Load` returns at once, and the file is read by a job on the job pool the manager was given. The compiled file's header names the asset's type and id, and the reader checks both, along with every count, index and size in the data, against what it asked for, so a damaged or mismatched file fails to load with an error rather than being misread. A failed load is reported through the handle (`IsFailed`, `GetError`, or the exception `Wait` throws), and logged once.
+`Load` returns at once, and the file is read by a job on the job pool the manager was given. The manager reads compiled files from a directory, or from a pack of them in a packaged game (`AssetManagerSettings::pack`; see [Packs](Player.md#packs)), which holds the same files unchanged, so everything below applies to both. The compiled file's header names the asset's type and id, and the reader checks both, along with every count, index and size in the data, against what it asked for, so a damaged or mismatched file fails to load with an error rather than being misread. A failed load is reported through the handle (`IsFailed`, `GetError`, or the exception `Wait` throws), and logged once.
 
 ### Lifetime: shared ownership, for once
 
@@ -385,4 +385,3 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - **More dependencies**: recorded for scenes only so far (see [Scenes](#scenes)). A binary form for compiled scenes, and data baked from them, are what compiling a scene would add next.
 - **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.
 - **Unloading GPU copies** that no scene uses. The renderer keeps what it has loaded until the scene changes.
-- **Packaging** compiled assets into a few large files for shipping, which the asset manager would read in place of the `Library` folder.

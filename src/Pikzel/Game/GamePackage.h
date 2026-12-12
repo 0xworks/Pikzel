@@ -16,11 +16,11 @@ class AssetDatabase;
 // laid out as the player reads it (see Game/GameFiles.h and docs/Player.md):
 //
 //    MyGame.exe                    the player, named after the game
-//    Shaders/  Fonts/  Managed/    the engine's files the player needs, from beside it
+//    Shaders.pak  Fonts/  Managed/ the engine's files the player needs, from beside it
 //    Game/
 //       Game.json                  the manifest
 //       Project.json
-//       Assets/                    the game's compiled assets
+//       Assets.pak                 the game's compiled assets
 //       Scripts/<Name>.dll         the scripts' build output, deps.json included
 //
 // Packaging a project takes four steps, which PikzelPackager and the editor's File > Package Game
@@ -30,7 +30,7 @@ class AssetDatabase;
 //     own, the editor with the one it compiles in the background.
 //  2. CollectPackageAssets: check that everything compiled, and list what to copy.
 //  3. Build the scripts in Release (ScriptBuilder::BuildRelease).
-//  4. WriteGamePackage: copy it all.
+//  4. WriteGamePackage: copy it all, packing the compiled assets and the shaders.
 //
 // Only the copying needs no .NET SDK or project to compile, so it can be tested on its own.
 //
@@ -42,6 +42,15 @@ class AssetDatabase;
 // and Managed folders beside it, which every program in the build shares: the editor's shaders
 // and fonts are there too. The build lists the player's files, beside it, in PikzelPlayerFiles.txt
 // (see cmake/PlayerFiles.cmake), and the list is what is copied.
+//
+// Packs
+// -----
+// The compiled assets are packed into Game/Assets.pak, and the player's shaders, the files the
+// list names under Shaders/, into Shaders.pak beside the executable (see Core/PackFile.h for the
+// format and why). Each file goes into its pack unchanged, named as it was: an asset by its id,
+// and a shader by its file name, which is what the asset manager and Shader look for. The fonts
+// and the managed files stay loose: a font's licence must go with it as a file anyone can read,
+// and .NET loads assemblies by path.
 
 // What goes into a package.
 struct GamePackageContents {

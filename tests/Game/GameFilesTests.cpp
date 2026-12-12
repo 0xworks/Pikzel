@@ -35,6 +35,7 @@ TEST_CASE("A project's game files are where the editor and tools put them", "[ga
    CHECK(files.name == "My Game");
    CHECK(files.settingsDirectory == project);
    CHECK(files.assetsDirectory == project / "Library" / "Assets");
+   CHECK(files.assetPack.empty());
    CHECK(files.scriptAssembly.empty());
 }
 
@@ -54,7 +55,7 @@ TEST_CASE("A project whose scripts have not been built has no game files", "[gam
 TEST_CASE("A packaged game's files are found through its manifest", "[game][files]") {
    const TemporaryDirectory directory("GameFilesPackaged");
    const std::filesystem::path game = directory.GetPath() / "Game";
-   std::filesystem::create_directories(game / "Assets");
+   WriteText(game / pk::AssetPackFileName, "pack");
    WriteText(game / "Scripts" / "GameScripts.dll", "built");
    pk::SaveGameManifest(game, {.name = "Courier", .scriptAssembly = "Scripts/GameScripts.dll"});
 
@@ -65,7 +66,8 @@ TEST_CASE("A packaged game's files are found through its manifest", "[game][file
    const pk::GameFiles files = pk::FindGameFiles(game);
    CHECK(files.name == "Courier");
    CHECK(files.settingsDirectory == game);
-   CHECK(files.assetsDirectory == game / "Assets");
+   CHECK(files.assetsDirectory.empty());
+   CHECK(files.assetPack == game / "Assets.pak");
    CHECK(files.scriptAssembly == game / "Scripts" / "GameScripts.dll");
 
    SECTION("without scripts") {
@@ -80,7 +82,7 @@ TEST_CASE("A packaged game's files are found through its manifest", "[game][file
    }
 
    SECTION("missing its assets") {
-      std::filesystem::remove(game / "Assets");
+      std::filesystem::remove(game / pk::AssetPackFileName);
       CHECK_THROWS_AS(pk::FindGameFiles(game), std::runtime_error);
    }
 }
@@ -96,8 +98,12 @@ TEST_CASE("A game manifest is refused if it is not one, or points outside its ga
    WriteText(game / pk::GameManifestFileName, R"({"format": "Pikzel Game", "version": 99, "name": "Future"})");
    CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
 
+   // Packaged with loose assets, which the player no longer reads.
+   WriteText(game / pk::GameManifestFileName, R"({"format": "Pikzel Game", "version": 1, "name": "Old"})");
+   CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
+
    for (const std::string_view escaping : {"../Elsewhere.dll", "Scripts/../../Elsewhere.dll", "C:/Windows/Elsewhere.dll", "/Elsewhere.dll"}) {
-      WriteText(game / pk::GameManifestFileName, std::format(R"({{"format": "Pikzel Game", "version": 1, "name": "Escaping", "scriptAssembly": "{}"}})", escaping));
+      WriteText(game / pk::GameManifestFileName, std::format(R"({{"format": "Pikzel Game", "version": 2, "name": "Escaping", "scriptAssembly": "{}"}})", escaping));
       CAPTURE(escaping);
       CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
    }

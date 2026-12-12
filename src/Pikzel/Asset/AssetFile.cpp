@@ -1,6 +1,7 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/BinaryStream.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/PackFile.h"
 
 #include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
@@ -12,6 +13,7 @@
 #include <bit>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -1402,6 +1404,12 @@ GetCompiledAssetPath(const std::filesystem::path& directory, const AssetId id) {
 }
 
 
+std::string
+GetPackedAssetName(const AssetId id) {
+   return std::format("{}", id);
+}
+
+
 std::vector<std::byte>
 SerializeAsset(const AssetId id, const TextureAsset& asset) {
    return Serialize(id, asset);
@@ -1521,6 +1529,21 @@ ReadAssetFile(const std::filesystem::path& directory, const AssetId id) {
 }
 
 
+template<typename T>
+T
+ReadAssetFile(const PackFile& pack, const AssetId id) {
+   try {
+      const std::optional<std::span<const std::byte>> data = pack.Find(GetPackedAssetName(id));
+      if (!data) {
+         throw std::runtime_error(std::format("'{}' does not hold it", Filesystem::ToUtf8(pack.GetPath())));
+      }
+      return DeserializeAsset<T>(*data, id);
+   } catch (const std::exception& e) {
+      throw std::runtime_error(std::format("Failed to load {} {}: {}", GetAssetTypeName(AssetTraits<T>::Type), id, e.what()));
+   }
+}
+
+
 // The description comes before the texels, so the first few kilobytes of the file hold it, unless
 // the texture has an unusually long name.
 TextureAsset
@@ -1591,5 +1614,20 @@ template SceneAsset ReadAssetFile<SceneAsset>(const std::filesystem::path&, Asse
 template PrefabAsset ReadAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId);
 template AudioClipAsset ReadAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId);
 template FontAsset ReadAssetFile<FontAsset>(const std::filesystem::path&, AssetId);
+
+template TextureAsset ReadAssetFile<TextureAsset>(const PackFile&, AssetId);
+template MaterialAsset ReadAssetFile<MaterialAsset>(const PackFile&, AssetId);
+template MeshAsset ReadAssetFile<MeshAsset>(const PackFile&, AssetId);
+template ModelAsset ReadAssetFile<ModelAsset>(const PackFile&, AssetId);
+template EnvironmentAsset ReadAssetFile<EnvironmentAsset>(const PackFile&, AssetId);
+template SkeletonAsset ReadAssetFile<SkeletonAsset>(const PackFile&, AssetId);
+template ClipAsset ReadAssetFile<ClipAsset>(const PackFile&, AssetId);
+template AnimationGraphAsset ReadAssetFile<AnimationGraphAsset>(const PackFile&, AssetId);
+template BoneMaskAsset ReadAssetFile<BoneMaskAsset>(const PackFile&, AssetId);
+template RagdollAsset ReadAssetFile<RagdollAsset>(const PackFile&, AssetId);
+template SceneAsset ReadAssetFile<SceneAsset>(const PackFile&, AssetId);
+template PrefabAsset ReadAssetFile<PrefabAsset>(const PackFile&, AssetId);
+template AudioClipAsset ReadAssetFile<AudioClipAsset>(const PackFile&, AssetId);
+template FontAsset ReadAssetFile<FontAsset>(const PackFile&, AssetId);
 
 }
