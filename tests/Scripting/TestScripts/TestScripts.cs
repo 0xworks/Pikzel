@@ -97,6 +97,19 @@ public class QuitScript : Script {
 }
 
 
+// Loads the scene its Next field names on its second frame, as a level's Next button would.
+public class SceneLoadScript : Script {
+   public Scene Next;
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      if (++_frame == 2) {
+         Next.Load();
+      }
+   }
+}
+
+
 // Logs the clock.
 public class TimeScript : Script {
    protected override void OnUpdate(float deltaTime) {

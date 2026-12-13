@@ -9,7 +9,9 @@
 //
 // The scene is loaded as a game would load it: as the compiled scene asset, by its id, through the
 // asset manager, not from its source file. A scene whose source has changed since it was compiled
-// plays as it was compiled, with a warning.
+// plays as it was compiled, with a warning. So is a scene the game changes to (Scene.Load in a
+// script), between frames, without counting a frame for it; one that cannot be loaded ends the run
+// as a failure.
 //
 // There is no keyboard, so input is scripted: --hold W:0-120 holds the W key down from frame 0 up
 // to (not including) frame 120. Key names are those of the project file's bindings ("W", "Space",
@@ -219,6 +221,11 @@ Run(const Arguments& arguments) {
       if (world.IsQuitRequested()) {
          PKZL_LOG_INFO("The game quit at frame {}", frame);
          break;
+      }
+      // The game asked for another scene (Scene.Load), after the frame it asked from.
+      if (const pk::AssetId scene = world.GetRequestedScene(); !scene.IsNull()) {
+         PKZL_LOG_INFO("Loading scene {} at frame {}", scene, frame);
+         session.LoadScene(scene);
       }
    }
    PKZL_LOG_INFO("Stopped after {} frames ({:.1f} s)", frameCount, static_cast<float>(frameCount) * s_DeltaTime);

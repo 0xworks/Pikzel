@@ -14,10 +14,11 @@ namespace {
 // Runs on the background thread. Logs nothing, as a script build does not, so that the outcome is
 // logged in order with everything else, on the editor's thread.
 PackageOutcome
-Package(GamePackageContents contents, const ScriptBuilder& scripts, const std::filesystem::path& outputDirectory) {
+Package(GamePackageContents contents, const ScriptBuilder& scripts, const std::filesystem::path& outputDirectory, std::atomic<PackageStage>& stage) {
    PackageOutcome outcome;
    try {
       if (scripts.HasScripts()) {
+         stage = PackageStage::BuildingScripts;
          outcome.scriptBuild = scripts.BuildRelease();
          if (!outcome.scriptBuild->isSuccess) {
             outcome.error = "The scripts failed to build, so the game is not packaged";
@@ -25,6 +26,7 @@ Package(GamePackageContents contents, const ScriptBuilder& scripts, const std::f
          }
          contents.scriptAssembly = outcome.scriptBuild->assemblyPath;
       }
+      stage = PackageStage::WritingPackage;
       outcome.package = WriteGamePackage(contents, outputDirectory);
       outcome.isSuccess = true;
    } catch (const std::exception& e) {
@@ -46,9 +48,10 @@ PackageJob::~PackageJob() {
 void
 PackageJob::Start(GamePackageContents contents, const ScriptBuilder& scripts, std::filesystem::path outputDirectory) {
    assert(!IsRunning() && "a game is already being packaged");
-   m_Job = std::async(std::launch::async, [contents = std::move(contents), &scripts, outputDirectory = std::move(outputDirectory)]() mutable {
+   m_Stage = scripts.HasScripts() ? PackageStage::BuildingScripts : PackageStage::WritingPackage;
+   m_Job = std::async(std::launch::async, [this, contents = std::move(contents), &scripts, outputDirectory = std::move(outputDirectory)]() mutable {
       PKZL_PROFILE_SCOPE("Package game");
-      return Package(std::move(contents), scripts, outputDirectory);
+      return Package(std::move(contents), scripts, outputDirectory, m_Stage);
    });
 }
 
@@ -56,6 +59,12 @@ PackageJob::Start(GamePackageContents contents, const ScriptBuilder& scripts, st
 bool
 PackageJob::IsRunning() const {
    return m_Job.valid();
+}
+
+
+PackageStage
+PackageJob::GetStage() const {
+   return m_Stage;
 }
 
 

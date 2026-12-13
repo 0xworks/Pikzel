@@ -657,6 +657,27 @@ SetFullscreen(ScriptContext* context, const int32_t isFullscreen) {
    });
 }
 
+
+int32_t
+RequestSceneLoad(ScriptContext* context, const ScriptGuid* scene) {
+   return CallSafely("RequestSceneLoad", 0, [&] {
+      if (!IsScriptContextValid(context) || !scene) {
+         return 0;
+      }
+      if (!context->requestedScene) {
+         PKZL_LOG_ERROR("A script asked to load a scene where there is no game to load it into (outside a world). It was ignored.");
+         return 0;
+      }
+      const AssetId id{.High = scene->high, .Low = scene->low};
+      if (id.IsNull()) {
+         PKZL_LOG_ERROR("A script loaded a Scene that names no scene (Scene.Null): set the script's field in the editor. It was ignored.");
+         return 0;
+      }
+      *context->requestedScene = id;
+      return 1;
+   });
+}
+
 }
 
 
@@ -764,6 +785,7 @@ SetScriptApiFunctions(NativeApi& api) {
    api.requestQuit = &RequestQuit;
    api.getFullscreen = &GetFullscreen;
    api.setFullscreen = &SetFullscreen;
+   api.requestSceneLoad = &RequestSceneLoad;
    api.getParent = &GetParent;
    api.setParent = &SetParent;
    api.getChildren = &GetChildren;

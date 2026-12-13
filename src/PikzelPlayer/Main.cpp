@@ -17,7 +17,9 @@
 // PikzelAssetCompiler and "dotnet build" in the project's Scripts folder.
 //
 // While the startup scene loads, the window shows a loading screen (see LoadingScreen.h), rather
-// than the blank the system fills a window with until something is drawn in it.
+// than the blank the system fills a window with until something is drawn in it. So it does while
+// any scene the game changes to loads (Scene.Load in a script, see "Changing scene" in
+// Scene/World.h).
 //
 // The cursor is the game's: hidden and captured for turning a camera, or shown while the game's
 // UI asks for it (a menu; see UI/UiContext.h). Escape is the game's too, for its own pause menu.
@@ -132,9 +134,10 @@ Run(const std::filesystem::path& gameDirectory) {
    pk::SwapChain swapChain(device, window, {.depthFormat = pk::Format::D32Float});
    pk::UiRenderer uiRenderer(device, assets, swapChain.GetFormat(), swapChain.GetFramesInFlight());
 
-   // The loading screen, drawn at opacity, which DrawLoadingScreen works out.
+   // The loading screen, drawn at opacity, which DrawLoadingScreen works out. Its time starts
+   // again with each scene loaded.
    pk::LoadingScreen loadingScreen(assets, title);
-   const auto loadingStart = std::chrono::steady_clock::now();
+   auto loadingStart = std::chrono::steady_clock::now();
    const auto getLoadingTime = [&] {
       return std::chrono::duration<float>(std::chrono::steady_clock::now() - loadingStart).count();
    };
@@ -170,39 +173,48 @@ Run(const std::filesystem::path& gameDirectory) {
       PKZL_LOG_WARN("Sound is unavailable: {}", e.what());
    }
 
-   // Fully loaded before the first frame, so the game does not start with its models popping in.
-   // The scene's own file, and the prefabs in it, are small, and read at once; its meshes,
-   // materials and textures load in the background meanwhile, while the loading screen is drawn.
-   // The game's time starts once they are all loaded and the screen has faded out.
-   session.LoadScene(settings.startupScene);
-   sceneRenderer.RequestAssets(world.GetScene());
-   std::optional<float> fadeOutStart;
-   while (!window.ShouldClose()) {
-      pk::Window::PollEvents();
-      const float time = getLoadingTime();
-      if (!fadeOutStart && !sceneRenderer.ContinueLoadingAssets(s_LoadingUploadBudget) && time >= s_LoadingScreenMinimumTime) {
-         fadeOutStart = time;
-      }
-      float opacity = std::min(time / s_LoadingScreenFadeTime, 1.0f);
-      if (fadeOutStart) {
-         const float fadeOut = (time - *fadeOutStart) / s_LoadingScreenFadeTime;
-         if (fadeOut >= 1.0f) {
-            break;
+   // Each scene is fully loaded before its first frame, so the game does not start with its models
+   // popping in. The scene's own file, and the prefabs in it, are small, and read at once; its
+   // meshes, materials and textures load in the background meanwhile, while the loading screen is
+   // drawn. The scene's time starts once they are all loaded and the screen has faded out. Returns
+   // false if the window was closed meanwhile. Throws, leaving the scene that was playing, if the
+   // scene cannot be loaded or read.
+   const auto loadScene = [&](const pk::AssetId scene) {
+      loadingStart = std::chrono::steady_clock::now();
+      session.LoadScene(scene);
+      sceneRenderer.RequestAssets(world.GetScene());
+      std::optional<float> fadeOutStart;
+      while (!window.ShouldClose()) {
+         pk::Window::PollEvents();
+         const float time = getLoadingTime();
+         if (!fadeOutStart && !sceneRenderer.ContinueLoadingAssets(s_LoadingUploadBudget) && time >= s_LoadingScreenMinimumTime) {
+            fadeOutStart = time;
          }
-         opacity = std::min(opacity, 1.0f - fadeOut);
+         float opacity = std::min(time / s_LoadingScreenFadeTime, 1.0f);
+         if (fadeOutStart) {
+            const float fadeOut = (time - *fadeOutStart) / s_LoadingScreenFadeTime;
+            if (fadeOut >= 1.0f) {
+               break;
+            }
+            opacity = std::min(opacity, 1.0f - fadeOut);
+         }
+         // A minimised window has nothing to draw into, but loading goes on.
+         if (!window.IsMinimized()) {
+            drawLoadingScreen(opacity);
+         }
       }
-      // A minimised window has nothing to draw into, but loading goes on.
-      if (!window.IsMinimized()) {
-         drawLoadingScreen(opacity);
+      if (window.ShouldClose()) {
+         return false;
       }
-   }
-   if (window.ShouldClose()) {
+      // Keys and buttons pressed while loading were not the game's.
+      window.ConsumeInputFrame();
+      world.ResumeInput();
+      return true;
+   };
+   if (!loadScene(settings.startupScene)) {
       device.WaitIdle();
       return;
    }
-   // Keys and buttons pressed while loading were not the game's.
-   window.ConsumeInputFrame();
-   world.ResumeInput();
    PKZL_LOG_INFO("Playing '{}' from '{}'", files.name, pk::Filesystem::ToUtf8(files.settingsDirectory));
 
    // Whether the game had the window last frame: focused, and not minimised. When it gets it back,
@@ -251,6 +263,22 @@ Run(const std::filesystem::path& gameDirectory) {
       }
       if (world.IsFullscreen() != window.IsFullscreen()) {
          window.SetFullscreen(world.IsFullscreen());
+      }
+      // The game asked for another scene (Scene.Load). The frame it asked from is not drawn: the
+      // loading screen replaces it. A scene that cannot be loaded leaves the game where it was.
+      if (const pk::AssetId scene = world.GetRequestedScene(); !scene.IsNull()) {
+         try {
+            if (!loadScene(scene)) {
+               break;
+            }
+         } catch (const std::exception& e) {
+            PKZL_LOG_ERROR("The game asked for scene {}, which could not be loaded: {}", scene, e.what());
+            world.RequestScene({});
+         }
+         exposedCamera = {};
+         isMissingCameraReported = false;
+         lastFrameTime = std::chrono::steady_clock::now();
+         continue;
       }
 
       // The game's UI may have asked for the cursor this frame, or given it up.

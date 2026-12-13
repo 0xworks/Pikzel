@@ -156,6 +156,18 @@ class JobPool;
 // gameplay's changes then have no effect beyond what it reads back. It is runtime state, false when
 // play stops.
 //
+// Changing scene
+// --------------
+// Gameplay can ask for another scene to play in place of this one (GameplayContext::
+// requestedScene, a script's Scene.Load), such as from a level's Next button. It works as
+// quitting does: the world only remembers the request, by the scene's asset id, and the program
+// running it loads the scene after the frame (GetRequestedScene) and makes it the world's
+// (SetScene), which forgets the request with the rest of the runtime state. Loading is the
+// program's because how it finds a scene is: a game's player loads the compiled asset, behind its
+// loading screen, and an editor reads the scene's file. The frame asked from runs to its end.
+// Asking again before then changes which scene is loaded; asking for the scene that is playing
+// starts it afresh.
+//
 // The fixed step
 // --------------
 // Each frame, gameplay is told how many steps of a fixed length are due (see GameplaySystem.h),
@@ -260,6 +272,12 @@ public:
    bool IsQuitRequested() const;
    void RequestQuit(bool isRequested = true);
 
+   // The scene gameplay has asked to change to (see "Changing scene" above), for the program to
+   // load after Update, or null if none has been. Stays set until the scene changes (SetScene),
+   // play stops, or RequestScene({}).
+   AssetId GetRequestedScene() const;
+   void RequestScene(AssetId scene);
+
    // Whether the game is, or should be, full screen (see "Full screen" above): what the program set
    // before Update, as gameplay changed it.
    bool IsFullscreen() const;
@@ -332,6 +350,7 @@ private:
    bool m_IsInputResuming = false;
    bool m_IsQuitRequested = false;
    bool m_IsFullscreen = false;
+   AssetId m_RequestedScene;
 
    // Last, so that the systems are destroyed first, while everything they were given in their
    // context (the scene, the time scale) is still there: the script system ends its scripts

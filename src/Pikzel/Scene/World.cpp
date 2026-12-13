@@ -108,6 +108,7 @@ World::Update(InputFrame input, const float deltaTime) {
       .timeScale = m_TimeScale,
       .isQuitRequested = m_IsQuitRequested,
       .isFullscreen = m_IsFullscreen,
+      .requestedScene = m_RequestedScene,
       .deltaTime = m_DeltaTime,
       .unscaledDeltaTime = m_UnscaledDeltaTime,
       .fixedDeltaTime = m_FixedDeltaTime,
@@ -253,6 +254,18 @@ World::IsQuitRequested() const {
 void
 World::RequestQuit(const bool isRequested) {
    m_IsQuitRequested = isRequested;
+}
+
+
+AssetId
+World::GetRequestedScene() const {
+   return m_RequestedScene;
+}
+
+
+void
+World::RequestScene(const AssetId scene) {
+   m_RequestedScene = scene;
 }
 
 
@@ -452,6 +465,7 @@ World::ClearRuntimeState() {
    m_TimeScale = 1.0f;
    m_IsQuitRequested = false;
    m_IsFullscreen = false;
+   m_RequestedScene = {};
    m_FixedAccumulator = 0.0f;
    m_FixedStepCount = 0;
 }

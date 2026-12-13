@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scripting/ScriptComponents.h"
@@ -89,6 +90,10 @@ struct ScriptContext {
    // GameplayContext::isFullscreen). Null where there is none (a context made outside a World),
    // which they report.
    bool* isFullscreen = nullptr;
+   // The scene the game should change to, which requestSceneLoad sets (see
+   // GameplayContext::requestedScene). Null where there is none (a context made outside a World),
+   // which requestSceneLoad reports.
+   AssetId* requestedScene = nullptr;
    // The world's sounds, which the audio functions play AudioEmitters through. Null where there
    // is none (a context made outside a World), which they report.
    AudioSystem* audio = nullptr;

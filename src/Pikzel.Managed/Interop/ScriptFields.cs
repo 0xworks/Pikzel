@@ -33,7 +33,7 @@ namespace Pikzel.Interop {
 // A reload is within one play, and writes the script handle, a number. A scene outlives the play
 // session, and handles with it, so the scene form writes the entity's Id instead, as 16
 // hexadecimal digits, as a scene file writes Ids everywhere else, or "" for none (FieldForm).
-// A Prefab, Font or Texture is written as its asset id in both: 32 hexadecimal digits, or "" for none.
+// A Prefab, Font, Texture or Scene is written as its asset id in both: 32 hexadecimal digits, or "" for none.
 //
 // The state is captured as text, not kept as objects: nothing in it can refer to the old
 // assembly's types (a boxed enum would), which would stop the old assembly unloading.
@@ -41,7 +41,7 @@ namespace Pikzel.Interop {
 // The types are a closed set, as the engine's component fields are (see ComponentReflection.md):
 // bool, int, uint, long, ulong, float, double, string, Vector2, Vector3, Vector4, Quaternion,
 // Entity, any enum, stored by name, the engine's views of an entity's physics (RigidBody,
-// CharacterController and the joints), which are an Entity and nothing else, and the assets Prefab, Font and Texture. Fields of other types
+// CharacterController and the joints), which are an Entity and nothing else, and the assets Prefab, Font, Texture and Scene. Fields of other types
 // (arrays, lists, classes, other scripts) are neither carried nor exposed.
 internal static class ScriptFields {
    // How entities are written: as script handles, for a reload, or as Ids, for a scene.
@@ -283,6 +283,7 @@ internal static class ScriptFields {
          _ when type == typeof(Prefab) => "Prefab",
          _ when type == typeof(Font) => "Font",
          _ when type == typeof(Texture) => "Texture",
+         _ when type == typeof(Scene) => "Scene",
          _ => null,
       };
    }
@@ -351,6 +352,7 @@ internal static class ScriptFields {
          Prefab prefab => AssetIdToJson(prefab.Id),
          Font font => AssetIdToJson(font.Id),
          Texture texture => AssetIdToJson(texture.Id),
+         Scene scene => AssetIdToJson(scene.Id),
          _ => throw new ArgumentException($"{type} cannot be saved as a script field"),
       };
    }
@@ -373,10 +375,10 @@ internal static class ScriptFields {
          value = FromEntity(entity, type);
          return true;
       }
-      if (type == typeof(Prefab) || type == typeof(Font) || type == typeof(Texture)) {
+      if (type == typeof(Prefab) || type == typeof(Font) || type == typeof(Texture) || type == typeof(Scene)) {
          string text = (string)node!;
          AssetId id = AssetId.Parse(text);
-         value = type == typeof(Prefab) ? new Prefab(id) : type == typeof(Font) ? new Font(id) : new Texture(id);
+         value = type == typeof(Prefab) ? new Prefab(id) : type == typeof(Font) ? new Font(id) : type == typeof(Texture) ? new Texture(id) : new Scene(id);
          return text.Length == 0 || !id.IsNull;
       }
       value = type switch {

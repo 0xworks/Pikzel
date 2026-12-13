@@ -276,6 +276,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, int> RequestQuit;
    public delegate* unmanaged<void*, int*, int> GetFullscreen;
    public delegate* unmanaged<void*, int, int> SetFullscreen;
+   public delegate* unmanaged<void*, AssetId*, int> RequestSceneLoad;
 
    public delegate* unmanaged<void*, ulong, int*, int> GetSkeletonJointCount;
    public delegate* unmanaged<void*, ulong, byte*, int, int> FindSkeletonJoint;

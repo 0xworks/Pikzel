@@ -440,6 +440,9 @@ struct NativeApi {
    // has a window to change: the editor keeps its own.
    int32_t (*getFullscreen)(ScriptContext* context, int32_t* isFullscreen);
    int32_t (*setFullscreen)(ScriptContext* context, int32_t isFullscreen);
+   // Asks for the scene with the given asset id to play in place of this one once this frame is
+   // over (Pikzel.Scene.Load, see "Changing scene" in Scene/World.h). A null id is refused.
+   int32_t (*requestSceneLoad)(ScriptContext* context, const ScriptGuid* scene);
 
    // Skeletons (Pikzel.SkeletonPose, see "Procedural animation" in docs/Scripting.md), by joint
    // index, on an entity with a SkeletonPose; one without is reported (once) and refused. A

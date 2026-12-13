@@ -3,6 +3,7 @@
 #include "Pikzel/Game/GamePackage.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
 
+#include <atomic>
 #include <filesystem>
 #include <future>
 #include <optional>
@@ -18,6 +19,12 @@ struct PackageOutcome {
    GamePackageResult package;
    // Why packaging failed, when it did. The script build's errors are in scriptBuild.
    std::string error;
+};
+
+// Which step of packaging is running, for the editor to show.
+enum class PackageStage {
+   BuildingScripts,
+   WritingPackage,
 };
 
 // The editor's File > Package Game, once its assets are compiled: builds the scripts in Release
@@ -46,6 +53,9 @@ public:
    // packaging running already.
    void Start(GamePackageContents contents, const ScriptBuilder& scripts, std::filesystem::path outputDirectory);
    bool IsRunning() const;
+   // The step under way, while packaging is running. Written by the background thread, so it is
+   // only a hint for the progress shown: the outcome comes from TakeResult.
+   PackageStage GetStage() const;
    // The outcome once packaging has finished, and nothing before that. Each is returned once.
    std::optional<PackageOutcome> TakeResult();
    // Waits for the packaging under way, and returns its outcome. There must be one.
@@ -53,6 +63,7 @@ public:
 
 private:
    std::future<PackageOutcome> m_Job;
+   std::atomic<PackageStage> m_Stage = PackageStage::BuildingScripts;
 };
 
 }

@@ -58,6 +58,7 @@ enum class ScriptFieldType {
    Prefab,  // "Prefab": a prefab asset (Pikzel.Prefab), by its asset id
    Font,    // "Font": a font asset (Pikzel.Font), by its asset id
    Texture, // "Texture": a texture asset (Pikzel.Texture), by its asset id
+   Scene,   // "Scene": a scene asset (Pikzel.Scene), by its asset id
 };
 
 // Whether fields of the type name an asset (a Guid value), and the type of asset they name.
@@ -77,7 +78,7 @@ std::string_view GetScriptViewComponent(ScriptFieldType type);
 // A field's value. Which alternative it holds follows from the type: bool for Bool; int64_t for
 // Int and Long; uint64_t for Uint and Ulong; double for Float and Double; std::string for String
 // and Enum; four floats for the vectors and Quaternion (unused ones zero); an Id for Entity and
-// the physics views; a Guid, the asset's id, for Prefab, Font and Texture.
+// the physics views; a Guid, the asset's id, for Prefab, Font, Texture and Scene.
 using ScriptValue = std::variant<bool, int64_t, uint64_t, double, std::string, std::array<float, 4>, Id, Guid>;
 
 struct ScriptFieldValue {

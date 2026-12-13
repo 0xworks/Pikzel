@@ -76,8 +76,8 @@ VisitScriptEntityReferences(Script& script, const EntityReferenceVisitor& visit)
 }
 
 
-// The prefabs a Script's Prefab fields name, for the scene's dependencies (see AssetReferences.h),
-// so that a scene is compiled, and a game packaged, with the prefabs its scripts spawn.
+// The assets a Script's asset fields name (prefabs, fonts, textures, scenes), for the scene's
+// dependencies (see AssetReferences.h), so that tools can tell what a scene's scripts use.
 void
 VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& visit) {
    const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(script.Fields);
@@ -135,6 +135,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_TimeScale = &context.timeScale;
    m_IsQuitRequested = &context.isQuitRequested;
    m_IsFullscreen = &context.isFullscreen;
+   m_RequestedScene = &context.requestedScene;
    m_ElapsedTime += context.deltaTime;
 
    m_Destroyed.clear();
@@ -458,6 +459,7 @@ ScriptSystem::MakeContext() {
       .timeScale = m_TimeScale,
       .isQuitRequested = m_IsQuitRequested,
       .isFullscreen = m_IsFullscreen,
+      .requestedScene = m_RequestedScene,
       .audio = m_Audio,
       .prefabs = &m_Prefabs,
       .registry = &m_Registry,

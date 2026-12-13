@@ -524,6 +524,9 @@ Editor::Run() {
          Stop();
          m_Toasts.Show("The game quit, so play has stopped.", ToastKind::Info);
       }
+      if (IsPlaying() && !m_SceneDocument.world.GetRequestedScene().IsNull()) {
+         LoadRequestedPlayScene();
+      }
       m_PrefabEditor->Update(std::min(deltaTime, World::MaxDeltaTime));
       m_MaterialEditor->StopEditingIfClosed();
 
@@ -1176,6 +1179,8 @@ Editor::AskToPackage() {
    if (IsSceneModified()) {
       m_Toasts.Show("The scene has unsaved changes, which the package will not have. It is made from the files as saved.", ToastKind::Warning);
    }
+   m_PackageDirectory = *m_PackageRequest;
+   m_PackageStartTime = std::chrono::steady_clock::now();
    // The package is made from what is compiled, so whatever changed on disk is compiled first.
    CompileChangedAssets();
    PKZL_LOG_INFO("Packaging the game into '{}'", Filesystem::ToUtf8(*m_PackageRequest));
@@ -1228,16 +1233,79 @@ Editor::FinishPackaging(const PackageOutcome& outcome) {
    }
    const std::filesystem::path directory = outcome.package.executable.parent_path();
    PKZL_LOG_INFO("Packaged the game: {} files, {:.1f} MB, in '{}'", outcome.package.fileCount, static_cast<double>(outcome.package.byteCount) / (1024.0 * 1024.0), Filesystem::ToUtf8(directory));
-   m_Toasts.Show(std::format("Packaged the game. Start it with {}.", Filesystem::ToUtf8(outcome.package.executable.filename())), ToastKind::Info, false);
-   TryFileAction([&] {
-      OpenWithDefaultApplication(Filesystem::ToUtf8(directory));
-   });
+   m_Toasts.Show(std::format("Packaged the game into {}. Start it with {}.", Filesystem::ToUtf8(directory), Filesystem::ToUtf8(outcome.package.executable.filename())), ToastKind::Info, false);
 }
 
 
 bool
 Editor::IsPackaging() const {
    return m_PackageRequest.has_value() || m_PackageJob.IsRunning();
+}
+
+
+// A card in the bottom-right corner of the editor, above the panels, naming the step under way
+// with a bar for it. Only compiling the assets can be counted; the Release build is a dotnet
+// process that reports nothing until it finishes, and writing the package is mostly one pack, so
+// those bars only move to show that something is happening, with the elapsed time beside them.
+//
+// It takes no input, so the editor can be used, and clicked, through and around it.
+void
+Editor::DrawPackagingProgress() {
+   if (!IsPackaging()) {
+      return;
+   }
+   const bool hasScripts = m_ScriptProject.GetBuilder().HasScripts();
+   const int stepCount = hasScripts ? 3 : 2;
+   int step = 1;
+   const char* label = "Compiling the assets";
+   // Negative for a bar that moves without measuring anything (ImGui's indeterminate bar).
+   float fraction = -static_cast<float>(ImGui::GetTime());
+   std::string overlay;
+   if (m_PackageJob.IsRunning()) {
+      if (m_PackageJob.GetStage() == PackageStage::BuildingScripts) {
+         step = 2;
+         label = "Building the scripts in Release";
+      } else {
+         step = stepCount;
+         label = "Writing the package";
+      }
+   } else if (m_AssetDatabase.IsCompiling()) {
+      const CompileProgress progress = m_AssetDatabase.GetCompileProgress();
+      if (progress.sourceCount > 0) {
+         fraction = static_cast<float>(progress.importedCount) / static_cast<float>(progress.sourceCount);
+         overlay = std::format("{} of {} sources", progress.importedCount, progress.sourceCount);
+      }
+   } else if (m_ScriptProject.GetBuilder().IsBuilding()) {
+      label = "Waiting for the scripts' build to finish";
+   }
+
+   const ImGuiViewport* viewport = ImGui::GetMainViewport();
+   const float margin = 16_lp;
+   ImGui::SetNextWindowViewport(viewport->ID);
+   ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + viewport->WorkSize.y - margin), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+   const float width = 360_lp;
+   ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
+   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize;
+   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(12_lp, 10_lp));
+   if (ImGui::Begin("Packaging Progress", nullptr, flags)) {
+      // Drawn after the panels, but a floating panel clicked since would otherwise cover it.
+      ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+      ImGui::TextUnformatted(std::format("Packaging {}", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory().filename())).c_str());
+      {
+         const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+         ImGui::TextUnformatted(std::format("Step {} of {}: {}", step, stepCount, label).c_str());
+      }
+      {
+         const ScopedColor bar(ImGuiCol_PlotHistogram, Theme::Accent);
+         ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), overlay.c_str());
+      }
+      const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_PackageStartTime).count();
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextWrapped("%d:%02d  %s", static_cast<int>(seconds / 60), static_cast<int>(seconds % 60), Filesystem::ToUtf8(m_PackageDirectory).c_str());
+      ImGui::PopTextWrapPos();
+   }
+   ImGui::End();
 }
 
 
@@ -1683,8 +1751,17 @@ Editor::Stop() {
    // Play ends before the scene is put back, so that scripts' OnDestroy runs against the scene
    // they played in.
    const std::vector<EntitySnapshot> snapshot = std::move(m_EditSnapshot);
+   const bool isSceneChanged = m_IsPlaySceneChanged;
    DiscardPlay();
-   RestoreScene(m_SceneDocument.world.GetScene(), m_Components, snapshot);
+   if (isSceneChanged) {
+      Scene edited;
+      RestoreScene(edited, m_Components, snapshot);
+      edited.UpdateWorldTransforms();
+      m_SceneDocument.world.SetScene(std::move(edited));
+      m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
+   } else {
+      RestoreScene(m_SceneDocument.world.GetScene(), m_Components, snapshot);
+   }
    // An entity created while playing is gone again. One that survived keeps its handle, and
    // stays selected.
    if (!m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection)) {
@@ -1706,6 +1783,7 @@ Editor::DiscardPlay() {
       return;
    }
    m_EditSnapshot.clear();
+   m_IsPlaySceneChanged = false;
    // Back to previewing. That also clears the world's runtime state, such as cameras pushed while
    // playing, which restoring the scene's entities does not undo.
    m_SceneDocument.world.SetSimulating(false);
@@ -1718,6 +1796,39 @@ Editor::DiscardPlay() {
 bool
 Editor::IsPlaying() const {
    return m_SceneDocument.world.IsSimulating();
+}
+
+
+// From the scene's file, not its compiled asset, as the editor opens scenes: the compiled scene
+// holds the same text, but may not have caught up with a save moments ago.
+void
+Editor::LoadRequestedPlayScene() {
+   World& world = m_SceneDocument.world;
+   const AssetId id = world.GetRequestedScene();
+   world.RequestScene({});
+   try {
+      const AssetSource* source = m_AssetDatabase.FindSource(id);
+      if (source == nullptr) {
+         throw std::runtime_error(std::format("There is no scene with id {} in the project: it may have been deleted, or moved without its .meta file.", id));
+      }
+      Scene scene = LoadScene(m_AssetDatabase.GetAssetsDirectory() / source->path, m_Components);
+      // Its prefab instances follow their prefabs, as when a scene is opened (see SetScene).
+      const auto findPrefab = [&](const AssetId prefab) {
+         return m_SceneDocument.prefabs.Find(prefab);
+      };
+      if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
+         scene.UpdateWorldTransforms();
+      }
+      world.SetScene(std::move(scene));
+      m_SceneRenderer.LoadAssets(world.GetScene());
+      // Edits made while playing the old scene name its entities, not this one's.
+      m_SceneDocument.history = UndoHistory();
+      m_SceneDocument.context.selection = {};
+      m_IsPlaySceneChanged = true;
+      PKZL_LOG_INFO("The game changed scene to '{}'. Stopping play goes back to the scene being edited.", Filesystem::ToUtf8(source->path.generic_u8string()));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("The game asked for another scene, which could not be loaded, so play goes on in this one. {}", e.what()), ToastKind::Error);
+   }
 }
 
 
@@ -1988,6 +2099,7 @@ Editor::DrawUi() {
       panel->Draw(m_SceneDocument.context);
    }
    RunPrefabRequest();
+   DrawPackagingProgress();
    DrawUnsavedChangesPopup();
    // Windows appearing for the first time take the focus, so the last panel drawn would
    // otherwise be the tab shown in a node it shares.
@@ -2366,7 +2478,7 @@ Editor::DrawStatus(const float leftX, const float rightX) {
       statuses.push_back({std::format("Compiling assets {}/{}...", progress.importedCount, progress.sourceCount), Theme::TextMuted, "Sources are being compiled in the background. The assets they produce replace the ones in use once every source is done."});
    }
    if (IsPackaging()) {
-      statuses.push_back({"Packaging game...", Theme::TextMuted, "The game is being packaged: its assets compiled, its scripts built in Release, and its files copied. The folder opens when it is done."});
+      statuses.push_back({"Packaging game...", Theme::TextMuted, "The game is being packaged: its assets compiled, its scripts built in Release, and its files copied. A toast says where it is when it is done."});
    }
    const bool isBuilding = m_ScriptProject.GetBuilder().IsBuilding();
    if (isBuilding) {

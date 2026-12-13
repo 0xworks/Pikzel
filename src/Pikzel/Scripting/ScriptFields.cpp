@@ -56,6 +56,7 @@ constexpr std::array s_TypeTags = {
    TypeTag{ScriptFieldType::Prefab, "Prefab", ""},
    TypeTag{ScriptFieldType::Font, "Font", ""},
    TypeTag{ScriptFieldType::Texture, "Texture", ""},
+   TypeTag{ScriptFieldType::Scene, "Scene", ""},
 };
 
 
@@ -216,6 +217,7 @@ ReadValue(const ScriptFieldType type, const Json& value) {
       case ScriptFieldType::Prefab:
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
+      case ScriptFieldType::Scene:
          // An asset id as scene files write them: 32 hexadecimal digits, or "" for none.
          if (!value.is_string()) {
             return std::nullopt;
@@ -314,7 +316,8 @@ WriteValue(const ScriptFieldValue& field) {
       }
       case ScriptFieldType::Prefab:
       case ScriptFieldType::Font:
-      case ScriptFieldType::Texture: {
+      case ScriptFieldType::Texture:
+      case ScriptFieldType::Scene: {
          const Guid id = std::get<Guid>(value);
          return id.IsNull() ? std::string() : std::format("{}", id);
       }
@@ -388,7 +391,7 @@ FindScriptFieldType(const std::string_view tag) {
 
 bool
 IsScriptAssetFieldType(const ScriptFieldType type) {
-   return type == ScriptFieldType::Prefab || type == ScriptFieldType::Font || type == ScriptFieldType::Texture;
+   return type == ScriptFieldType::Prefab || type == ScriptFieldType::Font || type == ScriptFieldType::Texture || type == ScriptFieldType::Scene;
 }
 
 
@@ -399,6 +402,8 @@ GetScriptAssetFieldType(const ScriptFieldType type) {
          return AssetType::Font;
       case ScriptFieldType::Texture:
          return AssetType::Texture;
+      case ScriptFieldType::Scene:
+         return AssetType::Scene;
       default:
          return AssetType::Prefab;
    }
@@ -451,6 +456,7 @@ MakeDefaultScriptFieldValue(const ScriptFieldType type) {
       case ScriptFieldType::Prefab:
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
+      case ScriptFieldType::Scene:
          field.value = Guid{};
          break;
       default:

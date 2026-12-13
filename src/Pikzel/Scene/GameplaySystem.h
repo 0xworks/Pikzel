@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
+
 #include <cstdint>
 
 namespace Pikzel {
@@ -54,6 +56,10 @@ struct GameplayContext {
    // that, such as from a settings menu; the program running the world changes its window to match
    // after the frame.
    bool& isFullscreen;
+   // The scene the game should change to (see "Changing scene" in World.h), or null for none.
+   // Gameplay sets it to ask, such as from a level's Next button; the program running the world
+   // loads the scene after the frame.
+   AssetId& requestedScene;
    // How far the clock advanced this frame, in seconds (see World::GetDeltaTime): the frame's
    // length, or one step's, times the time scale. Gameplay does not run while the world is paused.
    float deltaTime = 0.0f;

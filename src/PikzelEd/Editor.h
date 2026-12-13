@@ -123,6 +123,14 @@ struct EditorSettings {
 // meanwhile, and comes back matching the restored scene. Saving is disabled while playing, so
 // a played scene is never saved by mistake.
 //
+// A game may change scene while it plays (Scene.Load, see "Changing scene" in Scene/World.h), such
+// as from a level's Next button. The editor then plays the other scene's file as last saved, in
+// the same world, so the game goes on as it would out of the editor, while the document stays the
+// scene being edited (see LoadRequestedPlayScene). Stop puts that back: the world is given a scene
+// rebuilt from what was captured, rather than having the played one restored in place, since
+// nothing of the played scene is left worth keeping, and the world then loads the edited scene's
+// assets again, as for any scene it is given.
+//
 // While playing, clicking in the viewport gives the game the mouse and keyboard: the cursor is
 // captured (hidden, and free to turn a camera all the way round), the editor's UI ignores the
 // mouse, and keys go to the game rather than to the editor's shortcuts, except Ctrl+P and
@@ -157,8 +165,10 @@ struct EditorSettings {
 // made from what the editor compiles and builds anyway, once that has caught up: the request
 // waits (UpdatePackaging) until the assets have been refreshed and compiled and no script build
 // is running. The Release build of the scripts and the copying then run in the background
-// (PackageJob), with the menu bar's status showing it, and the folder is opened once it is done.
-// The editor starts no script builds while it runs, and play waits for it.
+// (PackageJob). A card over the bottom of the editor shows each step as it happens, and a toast
+// says where the package is once it is done. The folder is not opened: that would take the user
+// out of the editor, which they can carry on using all the while. The editor starts no script
+// builds while it runs, and play waits for it.
 //
 // Documents
 // ---------
@@ -344,6 +354,8 @@ private:
    void UpdatePackaging();
    void FinishPackaging(const PackageOutcome& outcome);
    bool IsPackaging() const;
+   // The card showing packaging's progress, drawn over the editor while it runs.
+   void DrawPackagingProgress();
    // Open a file, a script class's source, or the scripts' whole C# project, in the code editor.
    // Failures, such as a code editor that cannot be found, are reported in the console.
    void OpenInCodeEditor(const SourceLocation& location);
@@ -380,6 +392,9 @@ private:
    void Stop();
    void DiscardPlay();
    bool IsPlaying() const;
+   // Plays the scene the game asked for (World::GetRequestedScene) in place of the one playing,
+   // read from its file. A scene that cannot be found or read is reported, and play goes on.
+   void LoadRequestedPlayScene();
    // Pauses a playing scene, if it is not paused already, and advances it by one frame.
    void StepFrame();
    // The input the game is given this frame: the window's while it has captured the input, and
@@ -469,6 +484,9 @@ private:
    std::optional<std::filesystem::path> m_PackageRequest;
    // The directory the last package was asked for in, where the next one's dialog starts.
    std::filesystem::path m_LastPackageParent;
+   // Where the package under way is being written, and when it was asked for, for its progress.
+   std::filesystem::path m_PackageDirectory;
+   std::chrono::steady_clock::time_point m_PackageStartTime;
    // After the script project, as it uses its builder.
    PackageJob m_PackageJob;
    // Owned by the world. Null if .NET could not be started.
@@ -505,6 +523,9 @@ private:
    // play.
    std::vector<EntitySnapshot> m_EditSnapshot;
    UndoHistory m_EditHistory;
+   // Whether the game has changed scene since play started (see "Play mode" above), so that Stop
+   // gives the world the edited scene again rather than restoring the played one in place.
+   bool m_IsPlaySceneChanged = false;
    // Prefabs compiled again while playing, whose instances are updated once play stops: updating
    // them in the scene being played would be undone by Stop.
    std::vector<AssetId> m_PendingPrefabUpdates;
