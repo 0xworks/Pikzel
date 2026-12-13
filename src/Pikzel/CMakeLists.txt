@@ -425,6 +425,12 @@ target_link_libraries(
       miniaudio::miniaudio
 )
 
+# Finding the user's local application data folder (Filesystem::GetUserDataDirectory) uses the
+# shell's known folders, and frees the path it returns with COM's allocator.
+if(WIN32)
+   target_link_libraries(Pikzel PRIVATE shell32 ole32)
+endif()
+
 # The Vulkan binding offsets are defined once, in cmake/Shaders.cmake, and shared with
 # the shader compiler.
 target_compile_definitions(

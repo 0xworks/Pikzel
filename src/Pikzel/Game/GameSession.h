@@ -39,12 +39,13 @@ public:
    // actions, collision layers and fixed update rate, running the engine's gameplay systems and
    // then the scripts. Adds the engine's built-in assets (primitive meshes, the default font) to
    // assets. Loads the game's scripts from scriptAssembly, the assembly a project's Scripts build
-   // into; empty for a game without scripts.
+   // into; empty for a game without scripts. scriptHost says where .NET and Pikzel.Managed are:
+   // by default, the installed .NET, and the Managed folder beside the program.
    //
    // assets and frameJobs must outlive the session. Throws std::runtime_error if .NET cannot be
    // started or the scripts cannot be loaded. A missing default font is only logged: the game
    // runs without it, though text with no font of its own is not shown.
-   GameSession(AssetManager& assets, JobPool& frameJobs, const ProjectSettings& settings, const std::filesystem::path& scriptAssembly);
+   GameSession(AssetManager& assets, JobPool& frameJobs, const ProjectSettings& settings, const std::filesystem::path& scriptAssembly, const ScriptHostSettings& scriptHost = {});
 
    GameSession(const GameSession&) = delete;
    GameSession& operator=(const GameSession&) = delete;

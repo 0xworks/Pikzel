@@ -17,6 +17,16 @@ namespace Pikzel::Filesystem {
 // directory, which depends on how the program was launched.
 std::filesystem::path GetExecutableDirectory();
 
+// Returns the path of the running executable itself.
+std::filesystem::path GetExecutablePath();
+
+// Returns the directory where a program keeps files of its own for the current user on this
+// machine, such as logs: %LOCALAPPDATA% on Windows (not the roaming AppData, which follows the
+// user between machines), and $XDG_DATA_HOME, or ~/.local/share, elsewhere. A program keeps its
+// files in a folder of its own inside it. Unlike the executable's directory, it is writable
+// wherever the program is installed. Throws std::runtime_error if it cannot be found.
+std::filesystem::path GetUserDataDirectory();
+
 // Reads an entire file into memory. Throws std::runtime_error if the file cannot be read.
 std::vector<std::byte> ReadBinaryFile(const std::filesystem::path& path);
 

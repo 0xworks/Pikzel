@@ -19,12 +19,37 @@ struct ScriptHostSettings {
    // The directory holding Pikzel.Managed.dll and its runtimeconfig.json. Empty means the
    // Managed directory next to the executable, where the build puts them.
    std::filesystem::path assemblyDirectory;
+   // A private copy of .NET to run on, laid out as an installation is (host/fxr/<version>/ and
+   // shared/Microsoft.NETCore.App/<version>/ under it), such as the one a packaged game carries
+   // (see "Packaged .NET" in docs/Player.md). Empty means the .NET installed on the machine, found
+   // through DOTNET_ROOT or the default install location.
+   std::filesystem::path dotnetRoot;
 };
+
+// The files of the .NET runtime a ScriptHost with the same settings runs on: what a package copies
+// to carry its own (see FindDotnetRuntime).
+struct DotnetRuntimeFiles {
+   // The installation the runtime is in.
+   std::filesystem::path dotnetRoot;
+   // The hosting library: host/fxr/<version>/hostfxr.dll (or libhostfxr) under the root.
+   std::filesystem::path hostfxr;
+   // The shared framework chosen for Pikzel.Managed's runtimeconfig.json:
+   // shared/Microsoft.NETCore.App/<version>/ under the root. It holds the runtime itself
+   // (CoreCLR), hostpolicy, and the base class library.
+   std::filesystem::path framework;
+};
+
+// Works out which .NET runtime a ScriptHost made with settings would run on, the way it would:
+// hostfxr resolves the framework for the assembly's runtimeconfig.json, with its roll-forward
+// rules, without starting it. In a program where .NET is already running, it is that runtime.
+// Throws std::runtime_error, with the reason, if no runtime is found that would do.
+DotnetRuntimeFiles FindDotnetRuntime(const ScriptHostSettings& settings = {});
 
 // Hosts the .NET runtime and the engine's managed assembly, Pikzel.Managed (see
 // docs/Scripting.md).
 //
-// Creating a ScriptHost finds the installed .NET runtime through nethost and hostfxr, starts it
+// Creating a ScriptHost finds the .NET runtime (the installed one, or the private copy named in
+// its settings) through nethost and hostfxr, starts it
 // with the assembly's runtimeconfig.json, loads the assembly, and calls its Initialize entry point
 // to exchange tables of function pointers (see ScriptInterop.h). Destroying it calls the managed
 // Shutdown. Failures to find or start .NET, or to load the assembly, throw std::runtime_error

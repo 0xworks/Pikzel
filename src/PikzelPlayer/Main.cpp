@@ -24,6 +24,13 @@
 // The cursor is the game's: hidden and captured for turning a camera, or shown while the game's
 // UI asks for it (a menu; see UI/UiContext.h). Escape is the game's too, for its own pause menu.
 // Closing the window ends the game, as does the game itself (Application.Quit in a script).
+//
+// On Windows it is a windowed program, with no console of its own (see CMakeLists.txt), so it
+// writes its log to a file in the user's local application data, in a folder named after the
+// executable: %LOCALAPPDATA%\<Game>\Player.log for a package, whose executable is named after the
+// game. The last run's log is kept as Player-prev.log. Started from a terminal, it writes to the
+// terminal too. If the game cannot start, or fails, a message box says why and where the log is,
+// as a game started by double-clicking has nowhere else to say it.
 
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -49,6 +56,10 @@
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/UI/UiContext.h"
 #include "PikzelPlayer/LoadingScreen.h"
+
+#if defined(_WIN32)
+   #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -116,7 +127,15 @@ Run(const std::filesystem::path& gameDirectory) {
    pk::AssetManager assets({.directory = files.assetsDirectory, .pack = files.assetPack}, backgroundJobs);
    // Before the session, so that it outlives the world's audio system, which plays through it.
    pk::Mixer mixer;
-   pk::GameSession session(assets, frameJobs, settings, files.scriptAssembly);
+   // A packaged player runs on the .NET packaged beside it; one built with the engine has none
+   // there, and runs on the installed .NET, as the editor does.
+   pk::ScriptHostSettings scriptHost;
+   const std::filesystem::path packagedDotnet = pk::Filesystem::GetExecutableDirectory() / pk::PackagedDotnetDirectoryName;
+   if (std::filesystem::exists(packagedDotnet)) {
+      scriptHost.dotnetRoot = packagedDotnet;
+      PKZL_LOG_INFO("Running on the .NET packaged with the game, in '{}'", pk::Filesystem::ToUtf8(packagedDotnet));
+   }
+   pk::GameSession session(assets, frameJobs, settings, files.scriptAssembly, scriptHost);
    pk::World& world = session.GetWorld();
 
    // As the project asks (see GameWindowSettings). A title left empty is the game's name. Hidden
@@ -324,9 +343,75 @@ Run(const std::filesystem::path& gameDirectory) {
 }
 
 
+namespace {
+
+// A windowed program starts with no console, so its standard output goes nowhere. Started from a
+// terminal, it takes that terminal's console for its standard output and error, so that the log
+// shows there while a game is developed. The terminal does not wait for a windowed program, so its
+// prompt comes back at once and the log prints after it. Output that was redirected, to a file or
+// a pipe, is left where it was sent. Must run before logging starts, as the log's console sink
+// takes the standard output handle when it is made.
+//
+// Returns whether standard output goes somewhere someone may read it: a terminal, or wherever it
+// was redirected. If not, the game was started from the desktop.
+bool
+AttachParentConsole() {
+#if defined(_WIN32)
+   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+   if (output != nullptr && output != INVALID_HANDLE_VALUE) {
+      return true;
+   }
+   if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
+      return false;
+   }
+   // The C runtime's streams too, for anything that writes to them rather than through the log.
+   FILE* stream = nullptr;
+   freopen_s(&stream, "CONOUT$", "w", stdout);
+   freopen_s(&stream, "CONOUT$", "w", stderr);
+   return true;
+#else
+   return true;
+#endif
+}
+
+
+// Where the log is written: in the user's local application data, under the executable's name,
+// which is the game's in a package. Empty, with logging to standard output alone, if that folder
+// cannot be found.
+std::filesystem::path
+GetLogFilePath() {
+   try {
+      return pk::Filesystem::GetUserDataDirectory() / pk::Filesystem::GetExecutablePath().stem() / "Player.log";
+   } catch (const std::exception&) {
+      return {};
+   }
+}
+
+
+// Tells the player why the game stopped, when it was started from the desktop, with no terminal
+// to show the log in: on Windows, with a message box. Started from a terminal or a script, the log
+// already says it there, and a box would only hold up a script until someone closed it.
+void
+ShowFatalError([[maybe_unused]] const std::string_view message, [[maybe_unused]] const std::filesystem::path& logFile) {
+#if defined(_WIN32)
+   std::string text = std::string(message);
+   if (!logFile.empty()) {
+      text += std::format("\n\nThe log is in {}", pk::Filesystem::ToUtf8(logFile));
+   }
+   const std::filesystem::path wideText = pk::Filesystem::FromUtf8(text);
+   const std::filesystem::path wideTitle = pk::Filesystem::GetExecutablePath().stem();
+   MessageBoxW(nullptr, wideText.c_str(), wideTitle.c_str(), MB_OK | MB_ICONERROR);
+#endif
+}
+
+}
+
+
 int
 main(const int argc, char* argv[]) {
-   pk::Log::Init();
+   const bool hasOutput = AttachParentConsole();
+   const std::filesystem::path logFile = GetLogFilePath();
+   pk::Log::Init({.file = logFile});
 
    int exitCode = 0;
    try {
@@ -334,6 +419,10 @@ main(const int argc, char* argv[]) {
    } catch (const std::exception& e) {
       PKZL_LOG_FATAL("{}", e.what());
       exitCode = 1;
+      // After the log has it, and with the window already gone, so the box is not hidden behind it.
+      if (!hasOutput) {
+         ShowFatalError(e.what(), logFile);
+      }
    }
 
    pk::Log::Shutdown();

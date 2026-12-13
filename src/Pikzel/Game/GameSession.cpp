@@ -46,8 +46,9 @@ UpdatePrefabInstancesFromAssets(Scene& scene, const ComponentRegistry& component
 }
 
 
-GameSession::GameSession(AssetManager& assets, JobPool& frameJobs, const ProjectSettings& settings, const std::filesystem::path& scriptAssembly)
+GameSession::GameSession(AssetManager& assets, JobPool& frameJobs, const ProjectSettings& settings, const std::filesystem::path& scriptAssembly, const ScriptHostSettings& scriptHost)
 : m_Assets(assets)
+, m_ScriptHost(scriptHost)
 , m_World(assets, frameJobs, settings.inputActions) {
    AddPrimitiveAssets(m_Assets);
    try {

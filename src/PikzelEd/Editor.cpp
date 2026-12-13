@@ -1213,6 +1213,9 @@ Editor::UpdatePackaging() {
    };
    try {
       contents.assets = CollectPackageAssets(m_AssetDatabase, m_ProjectSettings.startupScene);
+      // Here, on the main thread, where the editor's own .NET is hosted: hostfxr resolves the
+      // runtime the player would run on, which is the one the editor runs on too.
+      contents.dotnetRuntime = FindDotnetRuntime({.assemblyDirectory = contents.playerExecutable.parent_path() / "Managed"});
    } catch (const std::exception& e) {
       FinishPackaging({.error = e.what()});
       return;

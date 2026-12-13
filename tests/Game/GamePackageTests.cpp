@@ -144,6 +144,53 @@ TEST_CASE("A package holds the player, its engine files and the game, as the pla
 }
 
 
+TEST_CASE("A package carries the .NET runtime it is given, laid out as an installation", "[game][package]") {
+   PackageFixture fixture("GamePackageDotnet");
+   const std::filesystem::path dotnet = fixture.directory.GetPath() / "dotnet";
+   WriteText(dotnet / "LICENSE.txt", "MIT");
+   WriteText(dotnet / "ThirdPartyNotices.txt", "notices");
+   WriteText(dotnet / "host" / "fxr" / "10.0.1" / "hostfxr.dll", "hostfxr");
+   WriteText(dotnet / "host" / "fxr" / "9.0.0" / "hostfxr.dll", "older hostfxr");
+   WriteText(dotnet / "shared" / "Microsoft.NETCore.App" / "10.0.1" / "coreclr.dll", "runtime");
+   WriteText(dotnet / "shared" / "Microsoft.NETCore.App" / "10.0.1" / "System.Private.CoreLib.dll", "corelib");
+   WriteText(dotnet / "shared" / "Microsoft.NETCore.App" / "9.0.0" / "coreclr.dll", "older runtime");
+   WriteText(dotnet / "shared" / "Microsoft.AspNetCore.App" / "10.0.1" / "Web.dll", "other framework");
+   fixture.contents.dotnetRuntime = pk::DotnetRuntimeFiles{
+      .dotnetRoot = dotnet,
+      .hostfxr = dotnet / "host" / "fxr" / "10.0.1" / "hostfxr.dll",
+      .framework = dotnet / "shared" / "Microsoft.NETCore.App" / "10.0.1",
+   };
+   const pk::GamePackageResult result = pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   // Only the runtime resolved, with its licence: not other versions or other frameworks.
+   const std::filesystem::path packaged = fixture.output / pk::PackagedDotnetDirectoryName;
+   CHECK(std::filesystem::exists(packaged / "LICENSE.txt"));
+   CHECK(std::filesystem::exists(packaged / "ThirdPartyNotices.txt"));
+   CHECK(std::filesystem::exists(packaged / "host" / "fxr" / "10.0.1" / "hostfxr.dll"));
+   CHECK(std::filesystem::exists(packaged / "shared" / "Microsoft.NETCore.App" / "10.0.1" / "coreclr.dll"));
+   CHECK(std::filesystem::exists(packaged / "shared" / "Microsoft.NETCore.App" / "10.0.1" / "System.Private.CoreLib.dll"));
+   CHECK_FALSE(std::filesystem::exists(packaged / "host" / "fxr" / "9.0.0"));
+   CHECK_FALSE(std::filesystem::exists(packaged / "shared" / "Microsoft.NETCore.App" / "9.0.0"));
+   CHECK_FALSE(std::filesystem::exists(packaged / "shared" / "Microsoft.AspNetCore.App"));
+   // Nine files as without it (see above), and the five of the runtime.
+   CHECK(result.fileCount == 9 + 5);
+}
+
+
+TEST_CASE("A package's .NET runtime must be inside its root", "[game][package]") {
+   PackageFixture fixture("GamePackageDotnetOutside");
+   const std::filesystem::path root = fixture.directory.GetPath();
+   WriteText(root / "dotnet" / "host" / "fxr" / "10.0.1" / "hostfxr.dll", "hostfxr");
+   WriteText(root / "Elsewhere" / "coreclr.dll", "runtime");
+   fixture.contents.dotnetRuntime = pk::DotnetRuntimeFiles{
+      .dotnetRoot = root / "dotnet",
+      .hostfxr = root / "dotnet" / "host" / "fxr" / "10.0.1" / "hostfxr.dll",
+      .framework = root / "Elsewhere",
+   };
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
+}
+
+
 TEST_CASE("A game without scripts is packaged without them", "[game][package]") {
    PackageFixture fixture("GamePackageNoScripts");
    fixture.contents.scriptAssembly.clear();

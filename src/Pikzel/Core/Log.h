@@ -2,6 +2,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -22,8 +23,18 @@
 // while no other threads are logging.
 namespace Pikzel::Log {
 
-// Creates the loggers. Must be called before any logging macro is used.
-void Init();
+struct LogSettings {
+   // A file to write the log to as well as standard output, for a program that may have no console
+   // to show it, such as a game's player. Empty for none. Its folder is created if need be. The file
+   // the last run wrote, if there is one, is kept beside it as <name>-prev<extension> (Player.log
+   // becomes Player-prev.log), so that a run that went wrong can still be read after the program
+   // has been started again.
+   std::filesystem::path file;
+};
+
+// Creates the loggers. Must be called before any logging macro is used. A log file that cannot be
+// written does not fail it: the program logs to standard output alone, and says so.
+void Init(const LogSettings& settings = {});
 
 // Flushes and destroys the loggers. Logging after this point is a programmer error.
 void Shutdown();

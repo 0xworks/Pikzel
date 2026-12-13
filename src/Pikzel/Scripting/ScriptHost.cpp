@@ -130,10 +130,12 @@ LogHostMessage(const char_t* message) {
 }
 
 
-// The hostfxr functions the engine uses.
+// The hostfxr library loaded, and the functions the engine uses.
 struct Hostfxr {
+   std::filesystem::path path;
    hostfxr_initialize_for_runtime_config_fn initializeForRuntimeConfig = nullptr;
    hostfxr_get_runtime_delegate_fn getRuntimeDelegate = nullptr;
+   hostfxr_resolve_frameworks_for_runtime_config_fn resolveFrameworks = nullptr;
    hostfxr_close_fn close = nullptr;
    hostfxr_set_error_writer_fn setErrorWriter = nullptr;
 };
@@ -153,22 +155,29 @@ GetExport(void* library, const char* name) {
 }
 
 
-// Finds the installed .NET's hostfxr library with nethost, and loads it.
+// Finds .NET's hostfxr library with nethost, and loads it: the newest under dotnetRoot's
+// host/fxr if a private copy is given, otherwise the installed one's.
 //
 // The library is never unloaded. It, and the runtime it starts, stay loaded until the process
 // exits: CoreCLR does not support being shut down and started again in one process.
 Hostfxr
-LoadHostfxr() {
-   // get_hostfxr_path looks in the DOTNET_ROOT environment variable, then the default install
-   // location (and on Windows, the location recorded in the registry by the installer).
+LoadHostfxr(const std::filesystem::path& dotnetRoot) {
+   // Without a root, get_hostfxr_path looks in the DOTNET_ROOT environment variable, then the
+   // default install location (and on Windows, the location recorded in the registry by the
+   // installer). With one, it looks only there.
+   get_hostfxr_parameters parameters{.size = sizeof(get_hostfxr_parameters), .assembly_path = nullptr, .dotnet_root = dotnetRoot.c_str()};
+   const get_hostfxr_parameters* parametersOrNull = dotnetRoot.empty() ? nullptr : &parameters;
    std::vector<char_t> path(512);
    size_t size = path.size();
-   int32_t result = get_hostfxr_path(path.data(), &size, nullptr);
+   int32_t result = get_hostfxr_path(path.data(), &size, parametersOrNull);
    if (static_cast<uint32_t>(result) == 0x80008098) { // HostApiBufferTooSmall: size is now the length needed
       path.resize(size);
-      result = get_hostfxr_path(path.data(), &size, nullptr);
+      result = get_hostfxr_path(path.data(), &size, parametersOrNull);
    }
    if (result != 0) {
+      if (!dotnetRoot.empty()) {
+         throw std::runtime_error(std::format("The .NET runtime in {} was not found ({}): it should hold host/fxr/<version>/ and shared/Microsoft.NETCore.App/<version>/", Filesystem::ToUtf8(dotnetRoot), DescribeHostError(result)));
+      }
       throw std::runtime_error(std::format("The .NET runtime was not found ({}). C# scripting needs .NET 10 or later: install it from https://dotnet.microsoft.com/download, or set DOTNET_ROOT to its location.", DescribeHostError(result)));
    }
    const std::filesystem::path hostfxrPath(path.data());
@@ -184,8 +193,10 @@ LoadHostfxr() {
    PKZL_CORE_LOG_DEBUG("Loaded {}", Filesystem::ToUtf8(hostfxrPath));
 
    return {
+      .path = hostfxrPath,
       .initializeForRuntimeConfig = reinterpret_cast<hostfxr_initialize_for_runtime_config_fn>(GetExport(library, "hostfxr_initialize_for_runtime_config")),
       .getRuntimeDelegate = reinterpret_cast<hostfxr_get_runtime_delegate_fn>(GetExport(library, "hostfxr_get_runtime_delegate")),
+      .resolveFrameworks = reinterpret_cast<hostfxr_resolve_frameworks_for_runtime_config_fn>(GetExport(library, "hostfxr_resolve_frameworks_for_runtime_config")),
       .close = reinterpret_cast<hostfxr_close_fn>(GetExport(library, "hostfxr_close")),
       .setErrorWriter = reinterpret_cast<hostfxr_set_error_writer_fn>(GetExport(library, "hostfxr_set_error_writer")),
    };
@@ -240,26 +251,64 @@ private:
 };
 
 
-// Starts the runtime (or joins it, if it is already running) with the configuration in
-// runtimeConfigPath, and returns its function for loading assemblies.
-load_assembly_and_get_function_pointer_fn
-GetLoadAssemblyFunction(const Hostfxr& hostfxr, const std::filesystem::path& runtimeConfigPath) {
+// Pikzel.Managed.dll and its runtimeconfig.json, in the settings' directory.
+struct ManagedAssemblyFiles {
+   std::filesystem::path assembly;
+   std::filesystem::path runtimeConfig;
+};
+
+
+ManagedAssemblyFiles
+FindManagedAssembly(const ScriptHostSettings& settings) {
+   const auto directory = settings.assemblyDirectory.empty() ? Filesystem::GetExecutableDirectory() / "Managed" : settings.assemblyDirectory;
+   const ManagedAssemblyFiles files{
+      .assembly = directory / std::format("{}.dll", AssemblyName),
+      .runtimeConfig = directory / std::format("{}.runtimeconfig.json", AssemblyName),
+   };
+   // hostfxr would report these too, but as a generic file-not-found code.
+   for (const auto& path : {files.assembly, files.runtimeConfig}) {
+      if (!std::filesystem::exists(path)) {
+         throw std::runtime_error(std::format("The managed assembly file {} was not found. It is built with the engine (the PikzelManaged target).", Filesystem::ToUtf8(path)));
+      }
+   }
+   return files;
+}
+
+
+// Makes a host context for the configuration in runtimeConfigPath: resolves the framework it asks
+// for and works out the runtime's properties, but does not start the runtime yet. If the runtime
+// is already running, the context joins it instead. The caller closes the context.
+//
+// With a private copy of .NET, hostfxr is told its root, so that it looks for frameworks there
+// rather than where it would for an installed .NET.
+hostfxr_handle
+InitializeHostContext(const Hostfxr& hostfxr, const std::filesystem::path& runtimeConfigPath, const std::filesystem::path& dotnetRoot) {
+   const hostfxr_initialize_parameters parameters{.size = sizeof(hostfxr_initialize_parameters), .host_path = nullptr, .dotnet_root = dotnetRoot.c_str()};
    hostfxr_handle context = nullptr;
-   const int32_t initializeResult = hostfxr.initializeForRuntimeConfig(runtimeConfigPath.c_str(), nullptr, &context);
+   const int32_t result = hostfxr.initializeForRuntimeConfig(runtimeConfigPath.c_str(), dotnetRoot.empty() ? nullptr : &parameters, &context);
 
    // Success_HostAlreadyInitialized and Success_DifferentRuntimeProperties are successes: the
    // runtime was already started, by an earlier ScriptHost, and this context joins it. The second
    // means the configuration asked for properties the running runtime does not have, which only
    // happens if the runtimeconfig.json changed while the program ran.
-   if (initializeResult < 0 || !context) {
+   if (result < 0 || !context) {
       if (context) {
          hostfxr.close(context);
       }
-      throw std::runtime_error(std::format("Failed to start the .NET runtime with {} ({})", Filesystem::ToUtf8(runtimeConfigPath), DescribeHostError(initializeResult)));
+      throw std::runtime_error(std::format("Failed to start the .NET runtime with {} ({})", Filesystem::ToUtf8(runtimeConfigPath), DescribeHostError(result)));
    }
-   if (static_cast<uint32_t>(initializeResult) == 0x00000002) {
+   if (static_cast<uint32_t>(result) == 0x00000002) {
       PKZL_CORE_LOG_WARN("The .NET runtime is already running with different properties from {}", Filesystem::ToUtf8(runtimeConfigPath));
    }
+   return context;
+}
+
+
+// Starts the runtime (or joins it, if it is already running) with the configuration in
+// runtimeConfigPath, and returns its function for loading assemblies.
+load_assembly_and_get_function_pointer_fn
+GetLoadAssemblyFunction(const Hostfxr& hostfxr, const std::filesystem::path& runtimeConfigPath, const std::filesystem::path& dotnetRoot) {
+   const hostfxr_handle context = InitializeHostContext(hostfxr, runtimeConfigPath, dotnetRoot);
 
    void* loadAssembly = nullptr;
    const int32_t delegateResult = hostfxr.getRuntimeDelegate(context, hdt_load_assembly_and_get_function_pointer, &loadAssembly);
@@ -378,23 +427,67 @@ ToLength(const std::string_view text) {
 }
 
 
+DotnetRuntimeFiles
+FindDotnetRuntime(const ScriptHostSettings& settings) {
+   const ManagedAssemblyFiles files = FindManagedAssembly(settings);
+   const Hostfxr hostfxr = LoadHostfxr(settings.dotnetRoot);
+   const HostErrorWriterScope errorWriter(hostfxr);
+
+   // hostfxr is at <root>/host/fxr/<version>/, and the root is where it looks for frameworks
+   // (unless it is given another, which it is only for a private copy, and that is the same root).
+   DotnetRuntimeFiles runtime{
+      .dotnetRoot = settings.dotnetRoot.empty() ? hostfxr.path.parent_path().parent_path().parent_path().parent_path() : settings.dotnetRoot,
+      .hostfxr = hostfxr.path,
+   };
+
+   // Resolves the frameworks the runtimeconfig.json asks for, as starting the runtime would, but
+   // only reports them. Pikzel.Managed asks for one: Microsoft.NETCore.App.
+   struct Resolution {
+      std::filesystem::path framework;
+      std::string unresolved;
+   } resolution;
+   const auto collect = [](const hostfxr_resolve_frameworks_result* result, void* context) {
+      auto& resolution = *static_cast<Resolution*>(context);
+      for (size_t i = 0; i < result->resolved_count; ++i) {
+         const hostfxr_framework_result& framework = result->resolved_frameworks[i];
+         if (std::filesystem::path(framework.name) == std::filesystem::path(PKZL_HOST_TEXT("Microsoft.NETCore.App"))) {
+            resolution.framework = framework.resolved_path;
+         }
+      }
+      for (size_t i = 0; i < result->unresolved_count; ++i) {
+         const hostfxr_framework_result& framework = result->unresolved_frameworks[i];
+         resolution.unresolved += std::format("{}{} {}", resolution.unresolved.empty() ? "" : ", ", Filesystem::ToUtf8(framework.name), Filesystem::ToUtf8(framework.requested_version));
+      }
+   };
+   const hostfxr_initialize_parameters parameters{.size = sizeof(hostfxr_initialize_parameters), .host_path = nullptr, .dotnet_root = settings.dotnetRoot.c_str()};
+   const int32_t result = hostfxr.resolveFrameworks(files.runtimeConfig.c_str(), settings.dotnetRoot.empty() ? nullptr : &parameters, collect, &resolution);
+   if (result != 0 || !resolution.unresolved.empty()) {
+      std::string reason = result != 0 ? std::string(DescribeHostError(result)) : std::string();
+      if (!resolution.unresolved.empty()) {
+         reason += std::format("{}missing {}", reason.empty() ? "" : "; ", resolution.unresolved);
+      }
+      throw std::runtime_error(std::format("No .NET runtime in {} will run {} ({})", Filesystem::ToUtf8(runtime.dotnetRoot), Filesystem::ToUtf8(files.runtimeConfig), reason));
+   }
+   if (resolution.framework.empty()) {
+      throw std::runtime_error(std::format("{} does not ask for the Microsoft.NETCore.App framework", Filesystem::ToUtf8(files.runtimeConfig)));
+   }
+   // Canonical, so that a package can place each under the root by its path relative to it.
+   runtime.dotnetRoot = std::filesystem::weakly_canonical(runtime.dotnetRoot);
+   runtime.hostfxr = std::filesystem::weakly_canonical(runtime.hostfxr);
+   runtime.framework = std::filesystem::weakly_canonical(resolution.framework);
+   return runtime;
+}
+
+
 ScriptHost::ScriptHost(const ScriptHostSettings& settings)
 : m_OwnerThread(std::this_thread::get_id()) {
-   const auto directory = settings.assemblyDirectory.empty() ? Filesystem::GetExecutableDirectory() / "Managed" : settings.assemblyDirectory;
-   const auto assemblyPath = directory / std::format("{}.dll", AssemblyName);
-   const auto runtimeConfigPath = directory / std::format("{}.runtimeconfig.json", AssemblyName);
-
-   // hostfxr would report these too, but as a generic file-not-found code.
-   for (const auto& path : {assemblyPath, runtimeConfigPath}) {
-      if (!std::filesystem::exists(path)) {
-         throw std::runtime_error(std::format("The managed assembly file {} was not found. It is built with the engine (the PikzelManaged target).", Filesystem::ToUtf8(path)));
-      }
-   }
+   const ManagedAssemblyFiles files = FindManagedAssembly(settings);
+   const std::filesystem::path& assemblyPath = files.assembly;
 
    const FloatingPointEnvironmentScope floatingPointEnvironment;
-   const Hostfxr hostfxr = LoadHostfxr();
+   const Hostfxr hostfxr = LoadHostfxr(settings.dotnetRoot);
    const HostErrorWriterScope errorWriter(hostfxr);
-   const auto loadAssembly = GetLoadAssemblyFunction(hostfxr, runtimeConfigPath);
+   const auto loadAssembly = GetLoadAssemblyFunction(hostfxr, files.runtimeConfig, settings.dotnetRoot);
 
    // Loads the assembly (into its own AssemblyLoadContext, the first time) and gets a pointer to
    // its Initialize method. UNMANAGEDCALLERSONLY_METHOD says the method is marked

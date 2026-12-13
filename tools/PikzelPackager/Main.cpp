@@ -35,6 +35,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
+#include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
 
 #include <cstddef>
@@ -141,6 +142,9 @@ Package(const Arguments& arguments) {
       .playerExecutable = pk::Filesystem::GetExecutableDirectory() / s_PlayerFileName,
    };
    contents.assets = CompileAssets(arguments.projectDirectory, settings.startupScene, contents.compiledAssetsDirectory);
+   // The .NET the player beside this would run on, to package with it.
+   contents.dotnetRuntime = pk::FindDotnetRuntime({.assemblyDirectory = contents.playerExecutable.parent_path() / "Managed"});
+   PKZL_LOG_INFO("Packaging the .NET runtime in '{}'", pk::Filesystem::ToUtf8(contents.dotnetRuntime->framework));
 
    const pk::ScriptBuilder scripts(arguments.projectDirectory);
    if (scripts.HasScripts()) {

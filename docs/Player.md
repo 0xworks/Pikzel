@@ -38,6 +38,7 @@ A packaged game is a folder named `Game`, beside the player:
 ```
 PikzelPlayer.exe
 Shaders.pak  Fonts/  Managed/       the engine's own files
+dotnet/                             the .NET runtime the scripts run on (see Packaged .NET)
 Game/
    Game.json                        the manifest
    Project.json
@@ -77,7 +78,7 @@ Both take the same steps (see `Game/GamePackage.h`):
 1. **Compile the project's assets.** The tool compiles them as `PikzelAssetCompiler` does; the editor compiles whatever changed on disk, as it does when it gets the focus back.
 2. **Check that everything compiled** (`CollectPackageAssets`). A source that failed to compile stops packaging: a game shipped without one of its assets would fail later, and less clearly. So does a project with no startup scene, which the player could not start.
 3. **Build the scripts in Release** (`ScriptBuilder::BuildRelease`), into `Library/Scripts/bin/Release`, beside the editor's Debug builds. The editor builds Debug so that a debugger can step through scripts; a shipped game should run optimised code.
-4. **Write the folder** (`WriteGamePackage`): the player, the engine's files it needs from beside it with the shaders packed, and the game's `Project.json`, packed compiled assets and script build output, then the manifest.
+4. **Write the folder** (`WriteGamePackage`): the player, the engine's files it needs from beside it with the shaders packed, the .NET runtime (see [Packaged .NET](#packaged-net)), and the game's `Project.json`, packed compiled assets and script build output, then the manifest.
 
 **Shaders without their source.** Package from a release build. A debug build's shaders carry their whole Slang source as debug information, and are about sixteen times the size (3.1 MB against 0.2 MB for the engine's shaders; see [Shaders](Renderer.md#shaders) in Renderer.md).
 
@@ -109,6 +110,23 @@ On Windows a mapped file cannot be replaced while it is mapped, so a package can
 
 The copying is apart from the compiling and building so that it can be tested without a .NET SDK or a project to compile (`tests/Game/GamePackageTests.cpp`).
 
+### Packaged .NET
+
+The scripts run on .NET, which the machine a game is played on may not have. A package therefore carries its own copy, in a `dotnet` folder beside the player, laid out as an installation of .NET is:
+
+```
+dotnet/
+   LICENSE.txt  ThirdPartyNotices.txt
+   host/fxr/<version>/hostfxr.dll
+   shared/Microsoft.NETCore.App/<version>/      CoreCLR, hostpolicy and the base class library
+```
+
+**Which runtime.** The packager copies the runtime the player would run on where it is packaged: `FindDotnetRuntime` (`Scripting/ScriptHost.h`) asks hostfxr which framework it would choose for `Pikzel.Managed.runtimeconfig.json`, with the same roll-forward rules as starting it (`hostfxr_resolve_frameworks_for_runtime_config`, which resolves without starting anything). So a game ships on the runtime it was built and tested on, rather than on whichever version a player has installed. In the editor this is worked out on the main thread before packaging starts, as that is where the editor hosts .NET. Only that one framework is copied, with the hostfxr that resolved it, not the other versions and frameworks (ASP.NET Core and so on) an installation may hold. Its licence and third-party notices go with it, as its MIT licence asks.
+
+**How the player uses it.** If there is a `dotnet` folder beside the player, it passes it to `ScriptHost` as its `dotnetRoot`. nethost then finds hostfxr under it (`get_hostfxr_path` with `dotnet_root`), and hostfxr resolves the framework under it (`hostfxr_initialize_for_runtime_config` with `dotnet_root`). Given a root, .NET looks nowhere else, so a package never mixes its runtime with an installed one. A player built with the engine has no `dotnet` beside it, and runs on the installed .NET, as the editor and `PikzelRun` do.
+
+**Why a private installation, rather than a self-contained app.** .NET's own way to ship a runtime is to publish an application self-contained: the runtime's files flat beside the app, and a runtimeconfig that names them instead of a framework. That would mean publishing `Pikzel.Managed` and the game's scripts that way, merging their dependency files, and changing how the game's assembly finds its dependencies (see `Interop/GameLoadContext.cs`). The private installation needs none of that: the runtimeconfig, the deps.json files and the loading of the game's scripts stay exactly as they are in development, and the only difference is the root hostfxr is given. What self-contained publishing would allow is trimming the runtime to what the code uses, but the script field system finds fields by reflection, which trimming breaks unless every use is described to it. The whole framework is about 70 MB, which is the price.
+
 ## How it starts a game
 
 The player and `PikzelRun` start a game the same way, through `GameSession` (`Game/GameSession.h`; see [The world](Scene.md#the-world-running-a-scene) in Scene.md). The session registers the components, starts .NET, loads the scripts, and makes a world from the project's settings. The player then adds what a headless run does not need:
@@ -133,6 +151,18 @@ The scene's own file is read at once, but its meshes, materials and textures loa
 The screen stays up for at least a second, so that a game that loads in a moment does not flash it too briefly to read, and fades in and out over a quarter of a second. The game's time starts only after it has faded out, and keys pressed meanwhile are dropped. Closing the window while loading ends the player.
 
 The order in which these objects are declared is their lifetime. The job pools come first and the asset manager after them, because the session's world runs jobs on both. The mixer comes before the session, so it outlives the world's audio system, and the audio device comes after the mixer, so it stops pulling sound first. Before anything is destroyed, the player waits for the GPU to finish the frames in flight.
+
+## No console, and the log
+
+On Windows the player is a windowed program (`WIN32_EXECUTABLE` in its CMakeLists), not a console one, so that a game started from the desktop opens no console window beside its own. It still starts at `main`, through `/ENTRY:mainCRTStartup`, rather than the `WinMain` a windowed program starts at by default, so that it reads its arguments as it does everywhere else. `PikzelRun`, `PikzelPackager` and the other tools stay console programs. On other platforms a program has no console unless a terminal started it, so there is nothing to change.
+
+Without a console, the log needs somewhere else to go, and so does an error that stops the game:
+
+- **A log file.** The player logs to `Player.log` in a folder named after its executable, in the user's local application data (`Filesystem::GetUserDataDirectory`): `%LOCALAPPDATA%\Courier\Player.log` for a package whose executable is `Courier.exe`. Not beside the game, as a game installed under Program Files cannot write there. The last run's log is kept as `Player-prev.log`, so a run that went wrong can be read after the game has been started again (`LogSettings` in `Core/Log.h`). Warnings and errors are written to the file at once, and the rest within a second, so a crash, or the game being ended from outside, loses little.
+- **A terminal still shows it.** Started from a terminal, the player takes that terminal's console for its output (`AttachConsole(ATTACH_PARENT_PROCESS)`), so the log shows there while a game is developed. The terminal does not wait for a windowed program, so its prompt comes back at once and the log prints after it. Output redirected to a file or a pipe stays where it was sent.
+- **A message box for a fatal error**, saying what went wrong and where the log is, when the game was started from the desktop and so has no terminal to say it in. Started from a terminal or a script, the player only logs the error and exits with 1: a box would hold a script up until someone closed it.
+
+Making the player a console program and having the packager change the copy's subsystem (as `editbin /SUBSYSTEM:WINDOWS` does) was the alternative. It keeps a console during development, but the package would then run a different program from the one built and tested.
 
 ## The window
 
@@ -174,4 +204,3 @@ The editor does the same steps in a different setting. There, the game is drawn 
 - **Several packs.** A game's assets are one pack. Splitting them, such as per level or for patches and downloadable content, waits for a game that needs it.
 - **Changing the window while playing.** A game cannot switch between a window and full screen, or change its size, from a script, and there is no Alt+Enter. The project's settings apply when the game starts.
 - **Changing scenes.** The player plays the startup scene only. Scripts cannot load another scene yet.
-- **Self-contained .NET.** Scripts run on the .NET runtime installed on the machine, so a player that ships needs it installed too, or the runtime packaged with the game.

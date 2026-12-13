@@ -23,6 +23,7 @@ namespace Pikzel {
 // A packaged game keeps them in a folder of its own, beside the player that runs it:
 //
 //    PikzelPlayer.exe, Shaders.pak, Fonts/, Managed/
+//    dotnet/                              the .NET runtime the game runs on (see below)
 //    Game/
 //       Game.json                            the manifest: the game's name, where its scripts are
 //       Project.json
@@ -47,10 +48,18 @@ namespace Pikzel {
 //
 // Version 1 packages kept the compiled assets loose, in an Assets folder. They are not read:
 // package the game again.
+//
+// A package carries the .NET runtime its scripts run on, in the dotnet folder beside the player,
+// laid out as a .NET installation is, so that the game runs on a machine without .NET installed
+// (see "Packaged .NET" in docs/Player.md). The runtime belongs to the player, as the engine's other
+// files beside it do, not to the game, so it is not part of GameFiles: the player looks for it
+// beside itself.
 
 inline constexpr std::string_view GameManifestFileName = "Game.json";
 // The folder a packaged game is in, beside the player.
 inline constexpr std::string_view PackagedGameDirectoryName = "Game";
+// The .NET runtime a package carries, beside the player.
+inline constexpr std::string_view PackagedDotnetDirectoryName = "dotnet";
 // The pack of compiled assets in a packaged game's folder.
 inline constexpr std::string_view AssetPackFileName = "Assets.pak";
 
@@ -74,9 +83,9 @@ struct GameManifest {
    std::filesystem::path scriptAssembly;
 };
 
-// The files of the project in projectDirectory. Throws std::runtime_error if the project has
-// scripts that have not been built: a game that plays without the code its scenes expect would
-// only fail in stranger ways later.
+// The files of the project in projectDirectory. Throws std::runtime_error if the directory holds
+// no project (no Project.json), or if the project has scripts that have not been built: a game
+// that plays without the code its scenes expect would only fail in stranger ways later.
 GameFiles FindProjectGameFiles(const std::filesystem::path& projectDirectory);
 
 // The files of the packaged game in gameDirectory, from its manifest. Throws std::runtime_error if
@@ -84,6 +93,7 @@ GameFiles FindProjectGameFiles(const std::filesystem::path& projectDirectory);
 GameFiles FindPackagedGameFiles(const std::filesystem::path& gameDirectory);
 
 // The files of the game in directory: a packaged game if it has a manifest, otherwise a project.
+// Throws std::runtime_error, saying which, if the directory does not exist or holds neither.
 GameFiles FindGameFiles(const std::filesystem::path& directory);
 
 // Reads and writes a packaged game's manifest, in gameDirectory. Reading throws

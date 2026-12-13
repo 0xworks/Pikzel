@@ -11,6 +11,9 @@
    #include <xmmintrin.h>
 #endif
 
+#include <filesystem>
+#include <string>
+
 // These tests start the real .NET runtime, so they need .NET 10 (or later) installed. If it is
 // missing they fail, with ScriptHost's message saying so, rather than being skipped: building the
 // engine needs the .NET SDK, which includes the runtime, so a missing runtime means a broken
@@ -80,6 +83,32 @@ TEST_CASE("Managed exceptions are reported, not propagated", "[Scripting]") {
 
    // The host is still usable afterwards.
    CHECK(host.Add(1, 1) == 2);
+}
+
+
+TEST_CASE("The .NET runtime a ScriptHost runs on is found without starting it", "[Scripting]") {
+   const DotnetRuntimeFiles runtime = FindDotnetRuntime();
+   CHECK(std::filesystem::is_directory(runtime.dotnetRoot));
+   CHECK(std::filesystem::is_regular_file(runtime.hostfxr));
+   CHECK(runtime.hostfxr.parent_path().parent_path().parent_path() == runtime.dotnetRoot / "host");
+   // The framework, chosen for Pikzel.Managed: a version of Microsoft.NETCore.App in the same
+   // installation, holding the runtime itself.
+   CHECK(runtime.framework.parent_path() == runtime.dotnetRoot / "shared" / "Microsoft.NETCore.App");
+   CHECK(std::filesystem::exists(runtime.framework / "System.Private.CoreLib.dll"));
+   CHECK(std::stoi(runtime.framework.filename().string()) >= 10);
+
+   // Given that installation as a private copy, it finds the same.
+   const DotnetRuntimeFiles again = FindDotnetRuntime({.dotnetRoot = runtime.dotnetRoot});
+   CHECK(again.hostfxr == runtime.hostfxr);
+   CHECK(again.framework == runtime.framework);
+}
+
+
+TEST_CASE("A private .NET that is not there is reported", "[Scripting]") {
+   const TemporaryDirectory directory("EmptyDotnetRoot");
+   // Named in the message, whichever step finds nothing there: no hostfxr, or, in a process where
+   // one is already loaded, no framework.
+   CHECK_THROWS_WITH(FindDotnetRuntime({.dotnetRoot = directory.GetPath()}), Catch::Matchers::ContainsSubstring("EmptyDotnetRoot"));
 }
 
 

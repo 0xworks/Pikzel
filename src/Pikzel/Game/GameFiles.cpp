@@ -1,4 +1,6 @@
 #include "Pikzel/Game/GameFiles.h"
+
+#include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
@@ -49,6 +51,11 @@ NormaliseDirectory(const std::filesystem::path& directory) {
 GameFiles
 FindProjectGameFiles(const std::filesystem::path& projectDirectory) {
    const std::filesystem::path directory = NormaliseDirectory(projectDirectory);
+   // Checked here, as reading a project's settings without the file gives the defaults, which
+   // would only fail later, for want of a startup scene.
+   if (!std::filesystem::is_regular_file(directory / ProjectSettingsFileName)) {
+      throw std::runtime_error(std::format("'{}' is not a project or a packaged game: it has no {} or {}", Filesystem::ToUtf8(directory), ProjectSettingsFileName, GameManifestFileName));
+   }
    GameFiles files{
       .name = Filesystem::ToUtf8(directory.filename()),
       .settingsDirectory = directory,
@@ -89,6 +96,9 @@ FindPackagedGameFiles(const std::filesystem::path& gameDirectory) {
 
 GameFiles
 FindGameFiles(const std::filesystem::path& directory) {
+   if (!std::filesystem::is_directory(directory)) {
+      throw std::runtime_error(std::format("There is no game in '{}': {}", Filesystem::ToUtf8(directory), std::filesystem::exists(directory) ? "it is a file, not a folder" : "the folder does not exist"));
+   }
    if (std::filesystem::exists(directory / GameManifestFileName)) {
       return FindPackagedGameFiles(directory);
    }

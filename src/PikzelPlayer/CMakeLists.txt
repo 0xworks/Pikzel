@@ -12,6 +12,17 @@ target_sources(PikzelPlayer
 
 target_link_libraries(PikzelPlayer PRIVATE Pikzel::Pikzel)
 
+# On Windows a game is a windowed program, not a console one, so that starting it opens no console
+# window beside the game's. It still starts at main, rather than the WinMain a windowed program
+# starts at by default, so that it reads its arguments the same way everywhere. Started from a
+# terminal, it writes its log there (see AttachParentConsole in Main.cpp).
+if(WIN32)
+   set_target_properties(PikzelPlayer PROPERTIES WIN32_EXECUTABLE TRUE)
+   if(MSVC)
+      target_link_options(PikzelPlayer PRIVATE /ENTRY:mainCRTStartup)
+   endif()
+endif()
+
 # Runs C# scripts, so needs the engine's managed assembly built.
 add_dependencies(PikzelPlayer PikzelManaged)
 

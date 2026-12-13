@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Scripting/ScriptHost.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +19,7 @@ class AssetDatabase;
 //
 //    MyGame.exe                    the player, named after the game
 //    Shaders.pak  Fonts/  Managed/ the engine's files the player needs, from beside it
+//    dotnet/                       the .NET runtime the scripts run on
 //    Game/
 //       Game.json                  the manifest
 //       Project.json
@@ -51,6 +54,22 @@ class AssetDatabase;
 // and a shader by its file name, which is what the asset manager and Shader look for. The fonts
 // and the managed files stay loose: a font's licence must go with it as a file anyone can read,
 // and .NET loads assemblies by path.
+//
+// .NET
+// ----
+// The scripts need .NET, which a player's machine may not have. A package carries a private copy,
+// in a dotnet folder beside the player that is laid out as an installation is, so that hostfxr
+// finds it there as it would an installed one (see ScriptHostSettings::dotnetRoot):
+//
+//    dotnet/
+//       LICENSE.txt  ThirdPartyNotices.txt
+//       host/fxr/<version>/hostfxr.dll
+//       shared/Microsoft.NETCore.App/<version>/   the runtime and the base class library
+//
+// The copy is of the runtime the packaging program resolves for the player's Pikzel.Managed (see
+// FindDotnetRuntime), so the game runs on the runtime it was built and tested against, not on
+// whichever a player has. It is the whole framework, about 70 MB: trimming it to what the scripts
+// use would need the reflection the script fields rely on to be described to the trimmer.
 
 // What goes into a package.
 struct GamePackageContents {
@@ -67,6 +86,9 @@ struct GamePackageContents {
    // The player executable. The engine's files it needs are beside it, and listed in the
    // PlayerFileListName file beside it.
    std::filesystem::path playerExecutable;
+   // The .NET runtime to carry (see ".NET" above), from FindDotnetRuntime. Without one, the game
+   // runs on the .NET installed where it plays.
+   std::optional<DotnetRuntimeFiles> dotnetRuntime;
 };
 
 // What writing a package did.

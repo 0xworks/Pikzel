@@ -4,6 +4,7 @@
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
 #include <format>
@@ -28,7 +29,7 @@ WriteText(const std::filesystem::path& path, const std::string_view text) {
 TEST_CASE("A project's game files are where the editor and tools put them", "[game][files]") {
    const TemporaryDirectory directory("GameFilesProject");
    const std::filesystem::path project = directory.GetPath() / "My Game";
-   std::filesystem::create_directories(project);
+   WriteText(project / "Project.json", "{}");
 
    // Named with a trailing separator, as a shell's completion leaves it.
    const pk::GameFiles files = pk::FindGameFiles(project / "");
@@ -43,12 +44,24 @@ TEST_CASE("A project's game files are where the editor and tools put them", "[ga
 TEST_CASE("A project whose scripts have not been built has no game files", "[game][files]") {
    const TemporaryDirectory directory("GameFilesUnbuilt");
    const std::filesystem::path project = directory.GetPath() / "Unbuilt";
+   WriteText(project / "Project.json", "{}");
    WriteText(project / "Scripts" / "Unbuilt.csproj", "<Project />");
 
    CHECK_THROWS_AS(pk::FindGameFiles(project), std::runtime_error);
 
    WriteText(project / "Library" / "Scripts" / "bin" / "Debug" / "Unbuilt.dll", "built");
    CHECK(pk::FindGameFiles(project).scriptAssembly == project / "Library" / "Scripts" / "bin" / "Debug" / "Unbuilt.dll");
+}
+
+
+TEST_CASE("A folder that is missing, or holds no game, says so", "[game][files]") {
+   const TemporaryDirectory directory("GameFilesMissing");
+   const std::filesystem::path root = directory.GetPath();
+   CHECK_THROWS_WITH(pk::FindGameFiles(root / "Nowhere"), Catch::Matchers::ContainsSubstring("does not exist"));
+   WriteText(root / "File.txt", "text");
+   CHECK_THROWS_WITH(pk::FindGameFiles(root / "File.txt"), Catch::Matchers::ContainsSubstring("is a file"));
+   std::filesystem::create_directories(root / "Empty");
+   CHECK_THROWS_WITH(pk::FindGameFiles(root / "Empty"), Catch::Matchers::ContainsSubstring("not a project or a packaged game"));
 }
 
 

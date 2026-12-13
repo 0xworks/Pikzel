@@ -8,12 +8,23 @@
 
 #if defined(_WIN32)
    #include <windows.h>
+
+   #include <shlobj.h>
 #endif
+
+#include <cstdint>
+#include <cstdlib>
 
 namespace Pikzel::Filesystem {
 
 std::filesystem::path
 GetExecutableDirectory() {
+   return GetExecutablePath().parent_path();
+}
+
+
+std::filesystem::path
+GetExecutablePath() {
 #if defined(_WIN32)
    // GetModuleFileNameW truncates silently if the buffer is too small, so grow it until
    // the returned length is less than the buffer size.
@@ -29,11 +40,40 @@ GetExecutableDirectory() {
       }
       buffer.resize(buffer.size() * 2);
    }
-   return std::filesystem::path(buffer).parent_path();
+   return std::filesystem::path(buffer);
 #elif defined(__linux__)
-   return std::filesystem::canonical("/proc/self/exe").parent_path();
+   return std::filesystem::canonical("/proc/self/exe");
 #else
-   #error "GetExecutableDirectory() is not implemented for this platform"
+   #error "GetExecutablePath() is not implemented for this platform"
+#endif
+}
+
+
+std::filesystem::path
+GetUserDataDirectory() {
+#if defined(_WIN32)
+   // The known folder, rather than the LOCALAPPDATA environment variable, which a parent process
+   // may have changed or removed.
+   PWSTR path = nullptr;
+   const HRESULT result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &path);
+   std::filesystem::path directory;
+   if (SUCCEEDED(result)) {
+      directory = path;
+   }
+   // Freed even on failure, as the function's documentation asks.
+   CoTaskMemFree(path);
+   if (!SUCCEEDED(result)) {
+      throw std::runtime_error(std::format("The local application data folder was not found (0x{:08x})", static_cast<uint32_t>(result)));
+   }
+   return directory;
+#else
+   if (const char* dataHome = std::getenv("XDG_DATA_HOME"); dataHome && *dataHome) {
+      return std::filesystem::path(dataHome);
+   }
+   if (const char* home = std::getenv("HOME"); home && *home) {
+      return std::filesystem::path(home) / ".local" / "share";
+   }
+   throw std::runtime_error("Neither XDG_DATA_HOME nor HOME is set, so there is no folder for the user's data");
 #endif
 }
 

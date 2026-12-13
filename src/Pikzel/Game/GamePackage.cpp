@@ -150,6 +150,29 @@ CopyDirectory(const std::filesystem::path& from, const std::filesystem::path& to
    }
 }
 
+
+// Copies the runtime into outputDirectory/dotnet, at the same places under it as under its own
+// root, with the runtime's licence and notices, which its MIT licence asks to go with it.
+void
+CopyDotnetRuntime(const DotnetRuntimeFiles& runtime, const std::filesystem::path& outputDirectory, GamePackageResult& result) {
+   const std::filesystem::path dotnetDirectory = outputDirectory / PackagedDotnetDirectoryName;
+   for (const auto& path : {runtime.hostfxr, runtime.framework}) {
+      if (!IsSameOrInside(path, runtime.dotnetRoot)) {
+         throw std::runtime_error(std::format("The .NET runtime's '{}' is not in its root, '{}'", Filesystem::ToUtf8(path), Filesystem::ToUtf8(runtime.dotnetRoot)));
+      }
+   }
+   CopyFile(runtime.hostfxr, dotnetDirectory / runtime.hostfxr.lexically_relative(runtime.dotnetRoot), result);
+   CopyDirectory(runtime.framework, dotnetDirectory / runtime.framework.lexically_relative(runtime.dotnetRoot), result);
+   for (const std::string_view notice : {"LICENSE.txt", "ThirdPartyNotices.txt"}) {
+      const std::filesystem::path path = runtime.dotnetRoot / notice;
+      if (std::filesystem::is_regular_file(path)) {
+         CopyFile(path, dotnetDirectory / notice, result);
+      } else {
+         PKZL_LOG_WARN("The .NET runtime's {} was not found in '{}', so the package goes without it", notice, Filesystem::ToUtf8(runtime.dotnetRoot));
+      }
+   }
+}
+
 }
 
 
@@ -229,6 +252,9 @@ WriteGamePackage(const GamePackageContents& contents, const std::filesystem::pat
    }
    if (!shaders.empty()) {
       WritePack(outputDirectory / ShaderPackFileName, std::move(shaders), result);
+   }
+   if (contents.dotnetRuntime) {
+      CopyDotnetRuntime(*contents.dotnetRuntime, outputDirectory, result);
    }
 
    // The game. The pack is written even with no assets in it, as the player refuses a game
